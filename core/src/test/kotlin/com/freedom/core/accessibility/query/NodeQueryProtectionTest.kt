@@ -512,6 +512,82 @@ class NodeQueryBudgetTest {
 
 class NodeSelectorExplainerTest {
     @Test
+    fun everyFieldPredicateIsSharedByShortCircuitMatchingAndExplanation() {
+        val node = AccessibilityNodeSnapshot(
+            path = NodePath(listOf(0)),
+            className = "android.widget.Button",
+            viewId = "com.example:id/action",
+            text = "hello world",
+            contentDescription = "primary action",
+            bounds = ScreenRect(10, 20, 90, 60),
+            visible = true,
+            enabled = true,
+            checkable = false,
+            checked = false,
+            clickable = true,
+            longClickable = false,
+            scrollable = true,
+            editable = false,
+            selected = true,
+            focused = false,
+            childCount = 2,
+            focusable = true,
+            contextClickable = false,
+            dismissable = true,
+            accessibilityFocused = true,
+            multiLine = false,
+            contentInvalid = false,
+            importantForAccessibility = true,
+            screenReaderFocusable = false,
+            heading = true,
+            showingHintText = false,
+            captureEvidence = AccessibilityNodeCaptureEvidence()
+        )
+        val selectors = listOf(
+            NodeSelector(viewId = node.viewId),
+            NodeSelector(className = node.className),
+            NodeSelector(textEquals = "hello world"),
+            NodeSelector(textContains = "hello"),
+            NodeSelector(textStartsWith = "hello"),
+            NodeSelector(textEndsWith = "world"),
+            NodeSelector(textRegex = "hello\\s+world"),
+            NodeSelector(contentDescriptionEquals = node.contentDescription),
+            NodeSelector(contentDescriptionContains = "primary"),
+            NodeSelector(visible = true),
+            NodeSelector(enabled = true),
+            NodeSelector(clickable = true),
+            NodeSelector(longClickable = false),
+            NodeSelector(scrollable = true),
+            NodeSelector(editable = false),
+            NodeSelector(checkable = false),
+            NodeSelector(checked = false),
+            NodeSelector(selected = true),
+            NodeSelector(focused = false),
+            NodeSelector(focusable = true),
+            NodeSelector(contextClickable = false),
+            NodeSelector(dismissable = true),
+            NodeSelector(accessibilityFocused = true),
+            NodeSelector(multiLine = false),
+            NodeSelector(contentInvalid = false),
+            NodeSelector(importantForAccessibility = true),
+            NodeSelector(screenReaderFocusable = false),
+            NodeSelector(heading = true),
+            NodeSelector(showingHintText = false),
+            NodeSelector(boundsIntersects = ScreenRect(40, 30, 100, 70)),
+            NodeSelector(minDepth = 1),
+            NodeSelector(maxDepth = 1),
+            NodeSelector(childCount = 2),
+            NodeSelector(anyOf = listOf(NodeSelector(textContains = "hello"), NodeSelector(viewId = "missing"))),
+            NodeSelector(noneOf = listOf(NodeSelector(textEquals = "different")))
+        )
+
+        selectors.forEach { selector ->
+            assertTrue("short-circuit: ${selector.describe()}", selector.matches(node))
+            assertTrue("explanation: ${selector.describe()}", selector.criteria().all { it.matches(node) })
+        }
+    }
+
+    @Test
     fun explainsTheFirstFailingFilterAndRetainsTotalMatchesBeyondKeepLimit() {
         val snapshot = snapshot(
             node(emptyList(), "Root", childCount = 3),

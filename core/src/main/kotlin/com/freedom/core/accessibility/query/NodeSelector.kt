@@ -1,3 +1,5 @@
+@file:Suppress("NOTHING_TO_INLINE")
+
 package com.freedom.core.accessibility.query
 
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
@@ -56,46 +58,20 @@ data class NodeSelector(
 
     internal val compiledTextRegex: Regex? = textRegex?.let(::Regex)
 
-    fun matches(node: AccessibilityNodeSnapshot): Boolean {
-        val text = node.text
-        val description = node.contentDescription
-        val depth = node.path.childIndices.size
-        return (viewId == null || node.hasCapturedField(AccessibilityNodeField.VIEW_ID) && node.viewId == viewId) &&
-            (className == null || node.hasCapturedField(AccessibilityNodeField.CLASS_NAME) && node.className == className) &&
-            (textEquals == null || node.hasCapturedField(AccessibilityNodeField.TEXT) && text != null && text == textEquals) &&
-            (textContains == null || node.hasCapturedField(AccessibilityNodeField.TEXT) && text != null && text.contains(textContains)) &&
-            (textStartsWith == null || node.hasCapturedField(AccessibilityNodeField.TEXT) && text != null && text.startsWith(textStartsWith)) &&
-            (textEndsWith == null || node.hasCapturedField(AccessibilityNodeField.TEXT) && text != null && text.endsWith(textEndsWith)) &&
-            (compiledTextRegex == null || node.hasCapturedField(AccessibilityNodeField.TEXT) && text != null && compiledTextRegex.containsMatchIn(text)) &&
-            (contentDescriptionEquals == null || node.hasCapturedField(AccessibilityNodeField.CONTENT_DESCRIPTION) && description != null && description == contentDescriptionEquals) &&
-            (contentDescriptionContains == null || node.hasCapturedField(AccessibilityNodeField.CONTENT_DESCRIPTION) && description != null && description.contains(contentDescriptionContains)) &&
-            (visible == null || node.hasCapturedField(AccessibilityNodeField.VISIBLE) && node.visible == visible) &&
-            (enabled == null || node.hasCapturedField(AccessibilityNodeField.ENABLED) && node.enabled == enabled) &&
-            (clickable == null || node.hasCapturedField(AccessibilityNodeField.CLICKABLE) && node.clickable == clickable) &&
-            (longClickable == null || node.hasCapturedField(AccessibilityNodeField.LONG_CLICKABLE) && node.longClickable == longClickable) &&
-            (scrollable == null || node.hasCapturedField(AccessibilityNodeField.SCROLLABLE) && node.scrollable == scrollable) &&
-            (editable == null || node.hasCapturedField(AccessibilityNodeField.EDITABLE) && node.editable == editable) &&
-            (checkable == null || node.hasCapturedField(AccessibilityNodeField.CHECKABLE) && node.checkable == checkable) &&
-            (checked == null || node.hasCapturedField(AccessibilityNodeField.CHECKED) && node.checked == checked) &&
-            (selected == null || node.hasCapturedField(AccessibilityNodeField.SELECTED) && node.selected == selected) &&
-            (focused == null || node.hasCapturedField(AccessibilityNodeField.FOCUSED) && node.focused == focused) &&
-            (focusable == null || node.hasCapturedField(AccessibilityNodeField.FOCUSABLE) && node.focusable == focusable) &&
-            (contextClickable == null || node.hasCapturedField(AccessibilityNodeField.CONTEXT_CLICKABLE) && node.contextClickable == contextClickable) &&
-            (dismissable == null || node.hasCapturedField(AccessibilityNodeField.DISMISSABLE) && node.dismissable == dismissable) &&
-            (accessibilityFocused == null || node.hasCapturedField(AccessibilityNodeField.ACCESSIBILITY_FOCUSED) && node.accessibilityFocused == accessibilityFocused) &&
-            (multiLine == null || node.hasCapturedField(AccessibilityNodeField.MULTI_LINE) && node.multiLine == multiLine) &&
-            (contentInvalid == null || node.hasCapturedField(AccessibilityNodeField.CONTENT_INVALID) && node.contentInvalid == contentInvalid) &&
-            (importantForAccessibility == null || node.hasCapturedField(AccessibilityNodeField.IMPORTANT_FOR_ACCESSIBILITY) && node.importantForAccessibility == importantForAccessibility) &&
-            (screenReaderFocusable == null || node.hasCapturedField(AccessibilityNodeField.SCREEN_READER_FOCUSABLE) && node.screenReaderFocusable == screenReaderFocusable) &&
-            (heading == null || node.hasCapturedField(AccessibilityNodeField.HEADING) && node.heading == heading) &&
-            (showingHintText == null || node.hasCapturedField(AccessibilityNodeField.SHOWING_HINT_TEXT) && node.showingHintText == showingHintText) &&
-            (boundsIntersects == null || node.hasCapturedField(AccessibilityNodeField.BOUNDS) && node.bounds.intersects(boundsIntersects)) &&
-            (minDepth == null || depth >= minDepth) &&
-            (maxDepth == null || depth <= maxDepth) &&
-            (childCount == null || node.hasCapturedField(AccessibilityNodeField.CHILD_COUNT) && node.childCount == childCount) &&
-            (anyOf.isEmpty() || anyOf.any { it.matches(node) }) &&
-            noneOf.none { it.matches(node) }
-    }
+    fun matches(node: AccessibilityNodeSnapshot): Boolean =
+        matchesViewId(node) && matchesClassName(node) && matchesTextEquals(node) &&
+            matchesTextContains(node) && matchesTextStartsWith(node) && matchesTextEndsWith(node) &&
+            matchesTextRegex(node) && matchesContentDescriptionEquals(node) &&
+            matchesContentDescriptionContains(node) && matchesVisible(node) && matchesEnabled(node) &&
+            matchesClickable(node) && matchesLongClickable(node) && matchesScrollable(node) &&
+            matchesEditable(node) && matchesCheckable(node) && matchesChecked(node) &&
+            matchesSelected(node) && matchesFocused(node) && matchesFocusable(node) &&
+            matchesContextClickable(node) && matchesDismissable(node) &&
+            matchesAccessibilityFocused(node) && matchesMultiLine(node) && matchesContentInvalid(node) &&
+            matchesImportantForAccessibility(node) && matchesScreenReaderFocusable(node) &&
+            matchesHeading(node) && matchesShowingHintText(node) && matchesBoundsIntersects(node) &&
+            matchesMinDepth(node) && matchesMaxDepth(node) && matchesChildCount(node) &&
+            matchesAnyOf(node) && matchesNoneOf(node)
 
     fun describe(): String = buildList {
         viewId?.let { add("viewId=$it") }
@@ -139,6 +115,82 @@ data class NodeSelector(
 internal fun ScreenRect.intersects(other: ScreenRect): Boolean =
     left < other.right && right > other.left && top < other.bottom && bottom > other.top
 
+private inline fun NodeSelector.matchesViewId(node: AccessibilityNodeSnapshot) =
+    viewId == null || node.hasCapturedField(AccessibilityNodeField.VIEW_ID) && node.viewId == viewId
+private inline fun NodeSelector.matchesClassName(node: AccessibilityNodeSnapshot) =
+    className == null || node.hasCapturedField(AccessibilityNodeField.CLASS_NAME) && node.className == className
+private inline fun NodeSelector.matchesTextEquals(node: AccessibilityNodeSnapshot) =
+    textEquals == null || node.hasCapturedField(AccessibilityNodeField.TEXT) && node.text != null && node.text == textEquals
+private inline fun NodeSelector.matchesTextContains(node: AccessibilityNodeSnapshot) =
+    textContains == null || node.hasCapturedField(AccessibilityNodeField.TEXT) && node.text?.contains(textContains.orEmpty()) == true
+private inline fun NodeSelector.matchesTextStartsWith(node: AccessibilityNodeSnapshot) =
+    textStartsWith == null || node.hasCapturedField(AccessibilityNodeField.TEXT) && node.text?.startsWith(textStartsWith.orEmpty()) == true
+private inline fun NodeSelector.matchesTextEndsWith(node: AccessibilityNodeSnapshot) =
+    textEndsWith == null || node.hasCapturedField(AccessibilityNodeField.TEXT) && node.text?.endsWith(textEndsWith.orEmpty()) == true
+private inline fun NodeSelector.matchesTextRegex(node: AccessibilityNodeSnapshot) =
+    compiledTextRegex == null || node.hasCapturedField(AccessibilityNodeField.TEXT) &&
+        node.text?.let { compiledTextRegex?.containsMatchIn(it) == true } == true
+private inline fun NodeSelector.matchesContentDescriptionEquals(node: AccessibilityNodeSnapshot) =
+    contentDescriptionEquals == null || node.hasCapturedField(AccessibilityNodeField.CONTENT_DESCRIPTION) &&
+        node.contentDescription != null && node.contentDescription == contentDescriptionEquals
+private inline fun NodeSelector.matchesContentDescriptionContains(node: AccessibilityNodeSnapshot) =
+    contentDescriptionContains == null || node.hasCapturedField(AccessibilityNodeField.CONTENT_DESCRIPTION) &&
+        node.contentDescription?.contains(contentDescriptionContains.orEmpty()) == true
+private inline fun NodeSelector.matchesVisible(node: AccessibilityNodeSnapshot) =
+    visible == null || node.hasCapturedField(AccessibilityNodeField.VISIBLE) && node.visible == visible
+private inline fun NodeSelector.matchesEnabled(node: AccessibilityNodeSnapshot) =
+    enabled == null || node.hasCapturedField(AccessibilityNodeField.ENABLED) && node.enabled == enabled
+private inline fun NodeSelector.matchesClickable(node: AccessibilityNodeSnapshot) =
+    clickable == null || node.hasCapturedField(AccessibilityNodeField.CLICKABLE) && node.clickable == clickable
+private inline fun NodeSelector.matchesLongClickable(node: AccessibilityNodeSnapshot) =
+    longClickable == null || node.hasCapturedField(AccessibilityNodeField.LONG_CLICKABLE) && node.longClickable == longClickable
+private inline fun NodeSelector.matchesScrollable(node: AccessibilityNodeSnapshot) =
+    scrollable == null || node.hasCapturedField(AccessibilityNodeField.SCROLLABLE) && node.scrollable == scrollable
+private inline fun NodeSelector.matchesEditable(node: AccessibilityNodeSnapshot) =
+    editable == null || node.hasCapturedField(AccessibilityNodeField.EDITABLE) && node.editable == editable
+private inline fun NodeSelector.matchesCheckable(node: AccessibilityNodeSnapshot) =
+    checkable == null || node.hasCapturedField(AccessibilityNodeField.CHECKABLE) && node.checkable == checkable
+private inline fun NodeSelector.matchesChecked(node: AccessibilityNodeSnapshot) =
+    checked == null || node.hasCapturedField(AccessibilityNodeField.CHECKED) && node.checked == checked
+private inline fun NodeSelector.matchesSelected(node: AccessibilityNodeSnapshot) =
+    selected == null || node.hasCapturedField(AccessibilityNodeField.SELECTED) && node.selected == selected
+private inline fun NodeSelector.matchesFocused(node: AccessibilityNodeSnapshot) =
+    focused == null || node.hasCapturedField(AccessibilityNodeField.FOCUSED) && node.focused == focused
+private inline fun NodeSelector.matchesFocusable(node: AccessibilityNodeSnapshot) =
+    focusable == null || node.hasCapturedField(AccessibilityNodeField.FOCUSABLE) && node.focusable == focusable
+private inline fun NodeSelector.matchesContextClickable(node: AccessibilityNodeSnapshot) =
+    contextClickable == null || node.hasCapturedField(AccessibilityNodeField.CONTEXT_CLICKABLE) && node.contextClickable == contextClickable
+private inline fun NodeSelector.matchesDismissable(node: AccessibilityNodeSnapshot) =
+    dismissable == null || node.hasCapturedField(AccessibilityNodeField.DISMISSABLE) && node.dismissable == dismissable
+private inline fun NodeSelector.matchesAccessibilityFocused(node: AccessibilityNodeSnapshot) =
+    accessibilityFocused == null || node.hasCapturedField(AccessibilityNodeField.ACCESSIBILITY_FOCUSED) && node.accessibilityFocused == accessibilityFocused
+private inline fun NodeSelector.matchesMultiLine(node: AccessibilityNodeSnapshot) =
+    multiLine == null || node.hasCapturedField(AccessibilityNodeField.MULTI_LINE) && node.multiLine == multiLine
+private inline fun NodeSelector.matchesContentInvalid(node: AccessibilityNodeSnapshot) =
+    contentInvalid == null || node.hasCapturedField(AccessibilityNodeField.CONTENT_INVALID) && node.contentInvalid == contentInvalid
+private inline fun NodeSelector.matchesImportantForAccessibility(node: AccessibilityNodeSnapshot) =
+    importantForAccessibility == null || node.hasCapturedField(AccessibilityNodeField.IMPORTANT_FOR_ACCESSIBILITY) &&
+        node.importantForAccessibility == importantForAccessibility
+private inline fun NodeSelector.matchesScreenReaderFocusable(node: AccessibilityNodeSnapshot) =
+    screenReaderFocusable == null || node.hasCapturedField(AccessibilityNodeField.SCREEN_READER_FOCUSABLE) &&
+        node.screenReaderFocusable == screenReaderFocusable
+private inline fun NodeSelector.matchesHeading(node: AccessibilityNodeSnapshot) =
+    heading == null || node.hasCapturedField(AccessibilityNodeField.HEADING) && node.heading == heading
+private inline fun NodeSelector.matchesShowingHintText(node: AccessibilityNodeSnapshot) =
+    showingHintText == null || node.hasCapturedField(AccessibilityNodeField.SHOWING_HINT_TEXT) && node.showingHintText == showingHintText
+private inline fun NodeSelector.matchesBoundsIntersects(node: AccessibilityNodeSnapshot) =
+    boundsIntersects == null || node.hasCapturedField(AccessibilityNodeField.BOUNDS) && node.bounds.intersects(boundsIntersects)
+private inline fun NodeSelector.matchesMinDepth(node: AccessibilityNodeSnapshot) =
+    minDepth == null || node.path.childIndices.size >= minDepth
+private inline fun NodeSelector.matchesMaxDepth(node: AccessibilityNodeSnapshot) =
+    maxDepth == null || node.path.childIndices.size <= maxDepth
+private inline fun NodeSelector.matchesChildCount(node: AccessibilityNodeSnapshot) =
+    childCount == null || node.hasCapturedField(AccessibilityNodeField.CHILD_COUNT) && node.childCount == childCount
+private inline fun NodeSelector.matchesAnyOf(node: AccessibilityNodeSnapshot) =
+    anyOf.isEmpty() || anyOf.any { it.matches(node) }
+private inline fun NodeSelector.matchesNoneOf(node: AccessibilityNodeSnapshot) =
+    noneOf.none { it.matches(node) }
+
 internal data class SelectorCriterion(
     val description: String,
     val matches: (AccessibilityNodeSnapshot) -> Boolean
@@ -148,84 +200,41 @@ internal fun NodeSelector.criteria(): List<SelectorCriterion> = buildList {
     fun addIf(label: String, present: Boolean, test: (AccessibilityNodeSnapshot) -> Boolean) {
         if (present) add(SelectorCriterion(label, test))
     }
-    addIf("viewId=$viewId", viewId != null) { it.hasCapturedField(AccessibilityNodeField.VIEW_ID) && it.viewId == viewId }
-    addIf("className=$className", className != null) { it.hasCapturedField(AccessibilityNodeField.CLASS_NAME) && it.className == className }
-    addIf("text==$textEquals", textEquals != null) {
-        it.hasCapturedField(AccessibilityNodeField.TEXT) && it.text != null && it.text == textEquals
-    }
-    addIf("text~=$textContains", textContains != null) {
-        it.hasCapturedField(AccessibilityNodeField.TEXT) && it.text?.contains(textContains.orEmpty()) == true
-    }
-    addIf("text^=$textStartsWith", textStartsWith != null) {
-        it.hasCapturedField(AccessibilityNodeField.TEXT) && it.text?.startsWith(textStartsWith.orEmpty()) == true
-    }
-    addIf("text$=$textEndsWith", textEndsWith != null) {
-        it.hasCapturedField(AccessibilityNodeField.TEXT) && it.text?.endsWith(textEndsWith.orEmpty()) == true
-    }
-    addIf("text~/$textRegex/", textRegex != null) { node ->
-        node.hasCapturedField(AccessibilityNodeField.TEXT) &&
-            node.text?.let { text -> compiledTextRegex?.containsMatchIn(text) == true } == true
-    }
-    addIf("description==$contentDescriptionEquals", contentDescriptionEquals != null) {
-        it.hasCapturedField(AccessibilityNodeField.CONTENT_DESCRIPTION) &&
-            it.contentDescription != null && it.contentDescription == contentDescriptionEquals
-    }
-    addIf("description~=$contentDescriptionContains", contentDescriptionContains != null) {
-        it.hasCapturedField(AccessibilityNodeField.CONTENT_DESCRIPTION) &&
-            it.contentDescription?.contains(contentDescriptionContains.orEmpty()) == true
-    }
-    addIf("visible=$visible", visible != null) { it.hasCapturedField(AccessibilityNodeField.VISIBLE) && it.visible == visible }
-    addIf("enabled=$enabled", enabled != null) { it.hasCapturedField(AccessibilityNodeField.ENABLED) && it.enabled == enabled }
-    addIf("clickable=$clickable", clickable != null) { it.hasCapturedField(AccessibilityNodeField.CLICKABLE) && it.clickable == clickable }
-    addIf("longClickable=$longClickable", longClickable != null) {
-        it.hasCapturedField(AccessibilityNodeField.LONG_CLICKABLE) && it.longClickable == longClickable
-    }
-    addIf("scrollable=$scrollable", scrollable != null) { it.hasCapturedField(AccessibilityNodeField.SCROLLABLE) && it.scrollable == scrollable }
-    addIf("editable=$editable", editable != null) { it.hasCapturedField(AccessibilityNodeField.EDITABLE) && it.editable == editable }
-    addIf("checkable=$checkable", checkable != null) { it.hasCapturedField(AccessibilityNodeField.CHECKABLE) && it.checkable == checkable }
-    addIf("checked=$checked", checked != null) { it.hasCapturedField(AccessibilityNodeField.CHECKED) && it.checked == checked }
-    addIf("selected=$selected", selected != null) { it.hasCapturedField(AccessibilityNodeField.SELECTED) && it.selected == selected }
-    addIf("focused=$focused", focused != null) { it.hasCapturedField(AccessibilityNodeField.FOCUSED) && it.focused == focused }
-    addIf("focusable=$focusable", focusable != null) { it.hasCapturedField(AccessibilityNodeField.FOCUSABLE) && it.focusable == focusable }
-    addIf("contextClickable=$contextClickable", contextClickable != null) {
-        it.hasCapturedField(AccessibilityNodeField.CONTEXT_CLICKABLE) && it.contextClickable == contextClickable
-    }
-    addIf("dismissable=$dismissable", dismissable != null) {
-        it.hasCapturedField(AccessibilityNodeField.DISMISSABLE) && it.dismissable == dismissable
-    }
-    addIf("accessibilityFocused=$accessibilityFocused", accessibilityFocused != null) {
-        it.hasCapturedField(AccessibilityNodeField.ACCESSIBILITY_FOCUSED) && it.accessibilityFocused == accessibilityFocused
-    }
-    addIf("multiLine=$multiLine", multiLine != null) {
-        it.hasCapturedField(AccessibilityNodeField.MULTI_LINE) && it.multiLine == multiLine
-    }
-    addIf("contentInvalid=$contentInvalid", contentInvalid != null) {
-        it.hasCapturedField(AccessibilityNodeField.CONTENT_INVALID) && it.contentInvalid == contentInvalid
-    }
-    addIf("importantForAccessibility=$importantForAccessibility", importantForAccessibility != null) {
-        it.hasCapturedField(AccessibilityNodeField.IMPORTANT_FOR_ACCESSIBILITY) &&
-            it.importantForAccessibility == importantForAccessibility
-    }
-    addIf("screenReaderFocusable=$screenReaderFocusable", screenReaderFocusable != null) {
-        it.hasCapturedField(AccessibilityNodeField.SCREEN_READER_FOCUSABLE) &&
-            it.screenReaderFocusable == screenReaderFocusable
-    }
-    addIf("heading=$heading", heading != null) {
-        it.hasCapturedField(AccessibilityNodeField.HEADING) && it.heading == heading
-    }
-    addIf("showingHintText=$showingHintText", showingHintText != null) {
-        it.hasCapturedField(AccessibilityNodeField.SHOWING_HINT_TEXT) && it.showingHintText == showingHintText
-    }
-    addIf("boundsIntersects=$boundsIntersects", boundsIntersects != null) {
-        it.hasCapturedField(AccessibilityNodeField.BOUNDS) && boundsIntersects != null && it.bounds.intersects(boundsIntersects)
-    }
-    addIf("minDepth=$minDepth", minDepth != null) { it.path.childIndices.size >= (minDepth ?: 0) }
-    addIf("maxDepth=$maxDepth", maxDepth != null) { it.path.childIndices.size <= (maxDepth ?: Int.MAX_VALUE) }
-    addIf("childCount=$childCount", childCount != null) {
-        it.hasCapturedField(AccessibilityNodeField.CHILD_COUNT) && it.childCount == childCount
-    }
-    addIf("anyOf", anyOf.isNotEmpty()) { node -> anyOf.any { it.matches(node) } }
-    addIf("noneOf", noneOf.isNotEmpty()) { node -> noneOf.none { it.matches(node) } }
+    addIf("viewId=$viewId", viewId != null) { matchesViewId(it) }
+    addIf("className=$className", className != null) { matchesClassName(it) }
+    addIf("text==$textEquals", textEquals != null) { matchesTextEquals(it) }
+    addIf("text~=$textContains", textContains != null) { matchesTextContains(it) }
+    addIf("text^=$textStartsWith", textStartsWith != null) { matchesTextStartsWith(it) }
+    addIf("text$=$textEndsWith", textEndsWith != null) { matchesTextEndsWith(it) }
+    addIf("text~/$textRegex/", textRegex != null) { matchesTextRegex(it) }
+    addIf("description==$contentDescriptionEquals", contentDescriptionEquals != null) { matchesContentDescriptionEquals(it) }
+    addIf("description~=$contentDescriptionContains", contentDescriptionContains != null) { matchesContentDescriptionContains(it) }
+    addIf("visible=$visible", visible != null) { matchesVisible(it) }
+    addIf("enabled=$enabled", enabled != null) { matchesEnabled(it) }
+    addIf("clickable=$clickable", clickable != null) { matchesClickable(it) }
+    addIf("longClickable=$longClickable", longClickable != null) { matchesLongClickable(it) }
+    addIf("scrollable=$scrollable", scrollable != null) { matchesScrollable(it) }
+    addIf("editable=$editable", editable != null) { matchesEditable(it) }
+    addIf("checkable=$checkable", checkable != null) { matchesCheckable(it) }
+    addIf("checked=$checked", checked != null) { matchesChecked(it) }
+    addIf("selected=$selected", selected != null) { matchesSelected(it) }
+    addIf("focused=$focused", focused != null) { matchesFocused(it) }
+    addIf("focusable=$focusable", focusable != null) { matchesFocusable(it) }
+    addIf("contextClickable=$contextClickable", contextClickable != null) { matchesContextClickable(it) }
+    addIf("dismissable=$dismissable", dismissable != null) { matchesDismissable(it) }
+    addIf("accessibilityFocused=$accessibilityFocused", accessibilityFocused != null) { matchesAccessibilityFocused(it) }
+    addIf("multiLine=$multiLine", multiLine != null) { matchesMultiLine(it) }
+    addIf("contentInvalid=$contentInvalid", contentInvalid != null) { matchesContentInvalid(it) }
+    addIf("importantForAccessibility=$importantForAccessibility", importantForAccessibility != null) { matchesImportantForAccessibility(it) }
+    addIf("screenReaderFocusable=$screenReaderFocusable", screenReaderFocusable != null) { matchesScreenReaderFocusable(it) }
+    addIf("heading=$heading", heading != null) { matchesHeading(it) }
+    addIf("showingHintText=$showingHintText", showingHintText != null) { matchesShowingHintText(it) }
+    addIf("boundsIntersects=$boundsIntersects", boundsIntersects != null) { matchesBoundsIntersects(it) }
+    addIf("minDepth=$minDepth", minDepth != null) { matchesMinDepth(it) }
+    addIf("maxDepth=$maxDepth", maxDepth != null) { matchesMaxDepth(it) }
+    addIf("childCount=$childCount", childCount != null) { matchesChildCount(it) }
+    addIf("anyOf", anyOf.isNotEmpty()) { matchesAnyOf(it) }
+    addIf("noneOf", noneOf.isNotEmpty()) { matchesNoneOf(it) }
 }
 
 /** True only when the source field was actually read rather than supplied by an exception fallback. */
