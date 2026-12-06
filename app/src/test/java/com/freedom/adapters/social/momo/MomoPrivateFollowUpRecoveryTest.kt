@@ -676,9 +676,10 @@ class MomoPrivateFollowUpRecoveryTest {
             val before = snapshot(original, 1)
             val baseline = MomoImageSendEvidenceInspector.baseline(before, target, "media-1")!!
             assertNull(MomoImageSendEvidenceInspector.newImage(before, baseline, target))
-            val after = snapshot(original.copy(generation = 4L), 2)
+            val after = snapshot(original.copy(activityClass = "", generation = 4L), 2)
             assertNotNull(MomoImageSendEvidenceInspector.newImage(after, baseline, target))
             assertNull(MomoImageSendEvidenceInspector.newImage(snapshot(original.copy(windowId = 8), 2), baseline, target))
+            assertNull(MomoImageSendEvidenceInspector.newImage(snapshot(original.copy(generation = 0L), 2), baseline, target))
             assertNull(MomoImageSendEvidenceInspector.newImage(snapshot(original, 3), baseline, target))
             assertNull(MomoImageSendEvidenceInspector.newImage(after.copy(nodes = after.nodes.map {
                 if (it.viewId.endsWith(":id/message_layout_avatarcontainer")) it.copy(viewId = "$pkg:id/message_iv_avatar_container") else it

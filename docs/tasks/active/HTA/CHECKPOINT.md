@@ -705,11 +705,20 @@
 
 ## P4 批次 6：私聊图片相册局部证据接管（B-27）
 
-- 状态：方法级旧链退役与调用者回归通过；待与本检查点原子提交/推送及CI。
+- 状态：已提交并推送 `509355f7e87fd26144623dc6960b2e3e48bb6c28`；CI run `47700822848` 当前仍运行。
 - B-27迁移：生产路径仍唯一使用`resolveOwned`、真实树`MomoAlbumSelectorInspector.inspect`、`MomoAlbumDirectoryInspector.isConfirmed/resolveFreedomName`及`MomoFreedomAlbumInspector.ownedSelectionTarget/ownedUnselectedTarget/ownedSendTarget`。删除无生产调用的`MomoImageEntryPolicy.resolve`及其过期parent ID字段/常量、`MomoAlbumDirectoryInspector.resolveFreedom`、`MomoFreedomAlbumInspector.inspect`及仅服务全页聚合的Evidence/Candidate DTO；不会删文件、selector.inspect、`isConfirmed`或任何owned target。SelectionCount解析仍是owned选择/发送步骤共享内部能力。
 - 测试迁移：私聊图片测试改用生产resolveOwned与owned target：精确唯一可选目标、重复selector、错包/错页/错窗、截断/预算超时、零选择重试、单选发送、多选和非法计数字串都保留断言。Freedom目录target测试转用`resolveFreedomName`并检查其只返回唯一名称bounds/可选count；`isConfirmed`现有完整目录列表/行层级/非截断/同窗断言保留。全页inspect的图片候选/整页统计不对应任何生产消费者，不再冒充业务回归；当前选择只依赖完整且非截断新鲜树上的唯一当步目标，发送仅依赖新鲜树明确单选状态。
 - 保留差异：`MomoAlbumSelectorInspector.resolve`为测试专用旧纯策略，测试覆盖重复title/arrow、祖先包含、控件可用/有效bounds；生产真实节点`inspect`没有可直接等价构造的本地Android节点fixture，因此依据任务书“不等价则保留独立合同”条件KEEP，本批不伪称退役。它无生产caller、无接线、无动作授权能力，不阻断其它B27迁移。
 - 验证：`:app:testDebugUnitTest --tests MomoPrivateFollowUpRecoveryTest --tests MomoIdentityProfileRecoveryTest --rerun-tasks`通过（65 Gradle tasks executed）；`verify_boundaries.py`、结果映射JSON解析、`git diff --check`通过。旧resolve/full-inspect符号的源码与测试调用检索无命中。
 - 差异：7个既有源码/测试/治理映射文件`+47/-130`行，无新增文件。保留相册入口/新目录窗口代次、完整目录认可、真实安全权限弹窗、唯一即时目标及回执事实。
 - 未核销阻塞：B-18 ACTION_DISMISS授权冲突、B-10 Activity代次正反证据、B-11 X02关闭目标、B-29媒体页面指纹证据继续隔离；不影响B-28/B-46独立闭环。
-- 下一位置：P4继续B-28图片发送回执和B-46弹窗共享事实闭环；其后完成P5旧链治理批次与P6集中退化/全回归/APK/最终SHA CI/真机未验收清单。
+- 下一位置：B-28正在实施，随后完成B-46弹窗共享事实闭环；其后完成P5旧链治理批次与P6集中退化/全回归/APK/最终SHA CI/真机未验收清单。
+
+## P4 批次 7：图片消息发送回执身份核验（B-28）
+
+- 状态：B-28实施及专项回归通过；待同本检查点原子提交/推送及CI。B-27 CI run `47700822848` 仍在运行，可与本批并行跟踪。
+- 修改：`MomoImageSendEvidenceInspector.newImage`不再要求新鲜快照Activity严格等于baseline Activity；`confirmedMessageList`不再把空Activity当作结构读取失败。真实window ID仍必须精确相同，window generation不可倒退，baseline仍绑定原transaction/conversation/lease；目标包、fresh EPHEMERAL完整树、唯一conversation title、composer/emotes、唯一真实消息列表、原count/append边界、行索引、sender、图片状态等真实证据保持不变。没有回执仍为UNKNOWN，不因缺Activity标记发送成功。
+- 测试迁移：`MomoPrivateFollowUpRecoveryTest.newOutgoingImageMustBeNewTailOfOriginalChat`现将正例快照Activity置空并保留同一window/新代次和真实新增图片；原错window拒绝保留，增加旧代次拒绝，并继续验证原发送行不重复、非图片/错误append拒绝。
+- 本地验证：`:app:testDebugUnitTest --tests MomoPrivateFollowUpRecoveryTest --rerun-tasks`通过（65 Gradle tasks executed）；`git diff --check`通过。无旧同Activity equality或非空Activity门禁残留。
+- 差异：2个既有app文件，`+3/-3`行，无新增文件；本检查点随本批原子更新。
+- 下一位置：完成P4 B-46 popup扫描共享事实与严格安全投影闭环；之后按既有P5/P6批次完成旧实现退役、集中退化和总验收。B-10/B-11/B-18/B-29保留原阻塞范围，不以本批改变裁决。

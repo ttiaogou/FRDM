@@ -136,7 +136,6 @@ internal object MomoImageSendEvidenceInspector {
         }
         if (!baseline.belongsTo(target, baseline.transactionId) ||
             snapshot.window.windowId != baseline.originalWindow.windowId ||
-            snapshot.window.activityClass != baseline.originalWindow.activityClass ||
             snapshot.window.generation < baseline.originalWindow.generation) return reject("UNKNOWN_IMAGE_ORIGINAL_WINDOW_MISMATCH")
         val list = confirmedMessageList(snapshot, target, onRejected) ?: return null
         val count = list.collection!!.rowCount
@@ -286,7 +285,7 @@ internal object MomoImageSendEvidenceInspector {
         }
         if (snapshot.truncated || snapshot.timeBudgetExceeded || snapshot.textCapture != NodeTextCapture.EPHEMERAL ||
             snapshot.window.packageName != target.packageName || target.packageName != "com.immomo.momo" ||
-            snapshot.window.windowId < 0 || snapshot.window.activityClass.isBlank()) return reject("UNKNOWN_IMAGE_SNAPSHOT_OR_WINDOW")
+            snapshot.window.windowId < 0) return reject("UNKNOWN_IMAGE_SNAPSHOT_OR_WINDOW")
         val nodes = scopedNodes(snapshot)
         val title = nodes.singleOrNull {
             it.viewId == MomoChatPageContract.CHAT_TITLE_VIEW_ID && it.usable()
