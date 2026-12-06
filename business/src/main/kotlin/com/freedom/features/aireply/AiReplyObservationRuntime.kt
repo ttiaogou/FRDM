@@ -6615,16 +6615,17 @@ class AiReplyObservationRuntime(
         if (!unreadableVisualReturnIdle() || receivedGreetingsTaskActive ||
             !canPerformPrivateMessagesUiAction() || !privateDetailSearchEligible(snapshot) ||
             snapshot.packageName != targetPackage() || snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
-            currentSessionHeaderMatchMode(snapshot) == null ||
             isSemanticallyUnconfirmed(snapshot) ||
             chatSessionManagementPort.hasPendingIdentityReturnReinspectionRequest()
         ) return false
         val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding
-            ?: return isSelectedUnreadSearchVisit(snapshot)
+            ?: return currentSessionHeaderMatchMode(snapshot) != null && isSelectedUnreadSearchVisit(snapshot)
         val target = binding.observedDetailTarget
         if (target != null && !binding.observedBusinessAdmitted) {
-            // The original recovery already earned two samples and the task lease.
-            // This grants a list-only structural probe/swipe, not platform identity or business authority.
+            // The original recovery already earned two samples and the task lease. Its retained
+            // source snapshot and binding.matches prove this conversation title; currentSessionName
+            // may be absent because the list visit was not a selected unread row. This grants only
+            // a list-only structural probe/swipe, not platform identity or business authority.
             return sessionManagerState == SessionManagerState.WAITING_FOR_SESSION_LIST &&
                 target.runGeneration == currentRunGeneration() && observedTaskLeaseCurrent(binding) &&
                 target.sourceWindow() != null && target.sourceWindow() == snapshot.messageListTarget?.window &&
@@ -6633,6 +6634,7 @@ class AiReplyObservationRuntime(
                 !chatSessionManagementPort.hasPendingObservedPrivateChatIdentityCapture(target) &&
                 !chatSessionManagementPort.hasObservedPrivateChatIdentityReturn(target)
         }
+        if (currentSessionHeaderMatchMode(snapshot) == null) return false
         return sessionManagerState == SessionManagerState.READING_SESSION &&
             currentSessionWindowKey != null && currentSessionWindowKey == searchChatWindowSessionKey(snapshot) &&
             isVerifiedRecoveredPrivateDetail(snapshot)
