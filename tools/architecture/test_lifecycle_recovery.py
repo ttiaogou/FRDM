@@ -133,11 +133,23 @@ class RecoveredDetailSearchTest(unittest.TestCase):
                       "hasObservedPrivateChatIdentityReturn(target)",
                       "observedTaskLeaseCurrent(binding)", "target.runGeneration == currentRunGeneration()",
                       "binding.matches(snapshot, windowSessionKey(snapshot))",
-                      "AndroidRecoveryExecutionGate.assess", "privateDetailSearchReady(active)",
+                      "privateDetailSearchReady(active)",
                       "matchesMessageReadWindowEvidence", "::isPrivateDetailSearchResultCurrent",
                       "PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(initial)",
                       "gesturePolicy.execute(request)", "privateDetailSearchAttemptVisit == visit"):
             self.assertIn(token, search)
+        search_ready_start = runtime.index("    private fun privateDetailSearchReady(")
+        search_ready_end = runtime.index("    /** Search-only admission for the selected unread row", search_ready_start)
+        search_ready = runtime[search_ready_start:search_ready_end]
+        self.assertNotIn("AndroidRecoveryExecutionGate.assess", search_ready)
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        gesture_readiness = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoGesturePageReadinessInspector.kt").read_text(encoding="utf-8")
+        self.assertIn("privateDetailSearchCommandConfirmed = mode == RunMode.AI_REPLY &&", adapter)
+        self.assertIn("isPrivateDetailSearchCommand(commandId)", adapter)
+        self.assertIn("searchCommandConfirmed &&", gesture_readiness)
+        self.assertIn("activityClass.isBlank()", gesture_readiness)
+        self.assertIn("inspection.pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE", gesture_readiness)
+        self.assertIn("!AndroidRecoveryExecutionGate.assess(fresh, targetPackage()", runtime)
         for forbidden in ("onDraftConversationObserved", "prepareDraftHistory(", "onSendTransaction(", "dispatchGesture("):
             self.assertNotIn(forbidden, search)
         probe = reader[reader.index("    fun readFreshStructureForSearch("):reader.index("    fun requestOcr(")]

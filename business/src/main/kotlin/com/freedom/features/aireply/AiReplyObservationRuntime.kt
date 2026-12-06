@@ -6606,9 +6606,7 @@ class AiReplyObservationRuntime(
             !canPerformPrivateMessagesUiAction() || !privateDetailSearchEligible(snapshot) ||
             snapshot.packageName != targetPackage() || snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
             isSemanticallyUnconfirmed(snapshot) ||
-            chatSessionManagementPort.hasPendingIdentityReturnReinspectionRequest() ||
-            !AndroidRecoveryExecutionGate.assess(snapshot, targetPackage(),
-                runCatching { inspectAndroidRecoveryReadiness(snapshot) }.getOrNull()).allowed
+            chatSessionManagementPort.hasPendingIdentityReturnReinspectionRequest()
         ) return false
         val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding
             ?: return isSelectedUnreadSearchVisit(snapshot)
@@ -6648,7 +6646,11 @@ class AiReplyObservationRuntime(
             snapshot.messageListTarget?.window != null && windowSessionKey(snapshot) != null
     }
 
-    /** Search-only validation; ordinary message/OCR/send result validation remains unchanged. */
+    /**
+     * Search-only validation for an already-owned private visit. Android recovery READY is not
+     * repeated here: the exact search command still receives live bound page/safety validation at
+     * final dispatch. Recovery, return, identity and send paths retain their own fail-closed gate.
+     */
     private fun isPrivateDetailSearchResultCurrent(
         snapshot: ChatPageSnapshot, batch: ChatMessageBatch, active: ChatPageSnapshot
     ): Boolean = batch.status != MessageReadStatus.WINDOW_STALE &&

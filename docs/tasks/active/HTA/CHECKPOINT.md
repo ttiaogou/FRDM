@@ -70,14 +70,23 @@
 - 已提交并正常推送：`0242338530083ce9cffdac0f32b1d6db569fff05`；远端分支回读一致。Freedom CI `47682524852` 完整SUCCESS：Group 1 architecture/action safety/resources、六模块Gradle tests与Gesture/Business结果门禁、Freedom/OCR APK及适用签名检查均PASS；CodeQL及发布按workflow条件SKIPPED。此CI不代表设备验收。
 - 下一步：提交并验证 P1 A-03 的当前代码修复；之后继续P2剩余B-01/02/03/05/09/13/21/23/25/29及其必要闭环。
 
-## P1 A-03 页面归属与动作就绪解耦（IN_PROGRESS；基线 `0242338530083ce9cffdac0f32b1d6db569fff05`）
+## P1 A-03 页面归属与动作就绪解耦（COMMITTED; CI_PASS；基线 `0242338530083ce9cffdac0f32b1d6db569fff05`）
 
 - 根因复核：`MomoSocialAdapter.inspectUnifiedEntryPage` 对 ACCOUNT_BROWSE 未分类子页把 `inspectObservedBrowseCommentReadiness(...).ready` / `inspectGesturePageReadiness(...).ready` 作为 `ownedNestedPage`，再交给 `RunSessionCoordinator.reconcileUnclassifiedPage`。暂态遮挡/不完整动作安全检查因此会否定当前父任务归属。改为仅按当前任务仍是 ACCOUNT_BROWSE、没有识别到冲突顶层业务入口、且当前 live 页面不是私聊详情来保留 route ownership/read-only hold；`inspectUnifiedEntryPage` 仍只从目标包活动窗口取证，其他主入口识别/切换路径不变。
 - 动作安全保留：此结论只维护父路由生命周期，不生成 UI 写 token。`AndroidAccessibilityGateway.evaluateCurrentReadiness` 的当前包/Activity/窗口/页面/弹层检查、TaskCoordinator租约、`UiWriteAuthorization`、命令目标与最终派发新鲜复核均未改。A-02 的 AccountBrowse详情无Activity通路仍仅能由已绑定命令、当前完整详情结构身份与同一窗口确认给出 `transactionChildWindowConfirmed`；普通观察/过期窗口仍拒绝写入。
 - 定向保留项：B-14 Service窗口转换须保持代次失效/旧坐标及手势清理顺序；B-22 chat list 稳定化要求同Activity、同window generation和当次tab/list/viewport锚点，负例保护存在；B-26 greetings fingerprint 唯一生产者 `MomoSocialAdapter.receivedGreetingsListWindowIdentity` 需当前目标包、有效精确窗口和收到招呼列表结构指纹，Registry再按 `allowedTaskIds` 限定，跨模式/无指纹负例已有 `UnifiedRecoveryRouteRegistrationTest`；B-32 `RecoveryContext.observeTarget` 用于跨route/run/checkpoint恢复目标双样本，和页面局部稳定采样不是同一权威事实，现有 `BusinessRecoveryProtectionTest` 覆盖不同route、变更fingerprint、失效与verified checkpoint交接。上述均KEEP/REUSE，不作无证据删除。
 - 新增保护测试位于 `MomoPageObservationProtectionTest.AccountBrowseNestedPageOwnershipTest`，验证同父任务下的UNKNOWN/NON_CHAT且无顶层冲突保持归属；已识别顶层、私聊详情、其他任务或缺少页面事实均不保持。其与 `RunSessionLifecycleProtectionTest.unknownEntryRevokesWriteTokenButRetainsRuntimeAndRequiresFreshOwnedPageProof` 共同覆盖只读 hold/重新授权路径。
-- 此批本地验证：架构 unittest 311 PASS；`verify_boundaries.py` PASS；`git diff --check` PASS。app Kotlin测试不可本地运行（未安装Gradle/Android SDK），该代码提交后的完整CI及设备结果待验。
-- 本批实际差异为2个既有文件，+41/-4行（含测试+24）；没有新增/删除文件。待提交到PP-DEV并跑完整CI。
+- 此批本地验证：架构 unittest 311 PASS；`verify_boundaries.py` PASS；`git diff --check` PASS。代码提交 `471361d38d9ea4bf0cc628e22a69f776b6ea6a14` 的 Freedom CI `47683316450` 完整SUCCESS：架构/动作安全/资源，六模块测试/手势与业务证据，Freedom/OCR APK与适用签名检查均PASS；CodeQL条件跳过。设备未验证。
+- 本批代码实际差异为2个既有文件，+41/-4行（含测试+24）；没有新增/删除文件。代码提交 SHA 及完整CI见上。
+
+## P2 B-01 普通私聊详情历史搜索与恢复门禁分离（IN_PROGRESS；基线 `471361d38d9ea4bf0cc628e22a69f776b6ea6a14`）
+
+- 当前调用区分：保留 `AndroidRecoveryExecutionGate` 的真正 checkpoint/跨route恢复、身份/返回确认、读取延期、不可读视觉返回等调用；仅普通已持有私聊任务的历史搜索 `privateDetailSearchReady` 去掉重复的通用 Android recovery READY 判定。业务侧仍要求当前私聊任务/租约、已选未读候选或已恢复绑定、session/window键、无身份返回/发送/草稿挂起、fresh structure、消息列表安全视口与窗口证据。
+- 对应旧阻断等效迁移至最终执行安全层：唯一 `private-detail-search-` command 在 Momo UI 安全完整、实时包/window、绑定的 `CHAT_DETAIL_CANDIDATE` 都确认后，且仅当 Activity 字段为空时，设置 `transactionChildWindowConfirmed`。Gateway 与原 GestureExecutionCoordinator 仍检查 UI授权、当前run/命令目标、窗口代次、弹层和实际派发；真实恢复 gate 保持 fail closed。`isReadyForWindow` 不转换为可复用写许可。
+- 测试/硬检测迁移：新增 `PrivateDetailSearchReadinessContractTest` 覆盖 exact命令前缀、空Activity、详情页、命令/页面类型负例；保留 `AndroidRecoveryExecutionGateTest.nodeFreeGreetingsPageStillRequiresTrustedActivityAndLiveAndroidReady` 等恢复负例。`test_lifecycle_recovery.py` 已从“普通搜索必须调用恢复gate”迁移为要求精确command、空Activity、实时CHAT_DETAIL及保留恢复gate的检测。
+- 本地验证：B-01相关 architecture tests 3 PASS；全套 architecture 311 PASS；`verify_boundaries.py` PASS；`git diff --check` PASS。Kotlin/app tests及APK需此批CI验证（本环境无Gradle/Android SDK）；设备未验证。
+- 旧代码处置/范围：普通搜索重复业务恢复READY阻断 `REMOVED`；原恢复授权、发送身份、页面指纹、窗口/触摸/overlay与最终dispatch门禁 `KEEP`。当前变更5个既有文件，暂无新文件。
+- 下一步：复核全部实际diff及B-01 gate剩余生产调用后，原子提交并跟踪CI；通过后进入P2下一批。
 
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 

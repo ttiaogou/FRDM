@@ -569,3 +569,30 @@ class AccountBrowseNestedPageOwnershipTest {
         ))
     }
 }
+
+class PrivateDetailSearchReadinessContractTest {
+    @Test
+    fun onlyExactPrivateDetailSearchCanUseTheActivityMissingChildPath() {
+        assertTrue(isPrivateDetailSearchCommand("private-detail-search-command-1"))
+        assertFalse(isPrivateDetailSearchCommand("private-detail-send-command-1"))
+        assertFalse(isPrivateDetailSearchCommand("other-private-detail-search-command-1"))
+        assertFalse(isPrivateDetailSearchCommand(null))
+
+        assertTrue(confirmsActivityMissingPrivateDetailSearchChild(
+            activityClass = "", pageType = MomoChatPageType.CHAT_DETAIL_CANDIDATE,
+            searchCommandConfirmed = true
+        ))
+        assertFalse(confirmsActivityMissingPrivateDetailSearchChild(
+            activityClass = "com.immomo.momo.maintab.MaintabActivity",
+            pageType = MomoChatPageType.CHAT_DETAIL_CANDIDATE, searchCommandConfirmed = true
+        ))
+        assertFalse(confirmsActivityMissingPrivateDetailSearchChild(
+            activityClass = "", pageType = MomoChatPageType.CHAT_LIST,
+            searchCommandConfirmed = true
+        ))
+        assertFalse(confirmsActivityMissingPrivateDetailSearchChild(
+            activityClass = "", pageType = MomoChatPageType.CHAT_DETAIL_CANDIDATE,
+            searchCommandConfirmed = false
+        ))
+    }
+}

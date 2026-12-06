@@ -124,6 +124,9 @@ internal fun retainsAccountBrowseOwnershipForUnclassifiedPage(
 ): Boolean = currentTaskId == "ACCOUNT_BROWSE" && recognizedTopLevelMatches == 0 &&
     chatPageType != null && chatPageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE
 
+internal fun isPrivateDetailSearchCommand(commandId: String?): Boolean =
+    commandId?.startsWith("private-detail-search-") == true
+
 /**
  * Android-side Momo adapter. It owns app-specific inspectors and controllers and exposes
  * platform-neutral evidence and short-lived locators through SocialBrowsePort / ChatPagePort.
@@ -513,7 +516,9 @@ internal class MomoSocialAdapter(
             ownedBrowseDetailCommandConfirmed = mode == RunMode.ACCOUNT_BROWSE && commandId != null,
             allowLocationReturn = mode == RunMode.ACCOUNT_BROWSE &&
                 (commandId == null || commandId.startsWith("accountbrowse-location-return-")) &&
-                isBrowseLocationRecoveryWindow(root.windowId)
+                isBrowseLocationRecoveryWindow(root.windowId),
+            privateDetailSearchCommandConfirmed = mode == RunMode.AI_REPLY &&
+                isPrivateDetailSearchCommand(commandId)
         )
     }
 
