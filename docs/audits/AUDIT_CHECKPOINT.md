@@ -47,6 +47,13 @@
 - 基线 `d0ae22b916c2d8ceb5ae972d23fcafef001dec69`。生产引用闭合确认动态详情/地点/恢复、聊天/资料页/招呼交接、附近及拦截设置入口。平台 BACK 保留底层 API；弹窗 ACTION_DISMISS 在现有独立处置链，X01/X02 保留原执行路径，X03/X04 延期。
 - 现有 MomoNavigationController 负责 T01–T08 的只读组件证据，MomoSocialAdapter 复用现有 GestureApi 和一次性终态收据。目前业务调用仍保持原行为，URV-B 首先消费图片及动态返回组件。后续还需独立目的地验证及真机验收。
 
+## NB-R3 附近误入恢复闭环
+
+- 基线 `704f6ea6c17696e7fcddf94c9533d88d5bbbc1b0`，R2 CI [47614197869](https://github.com/ttiaogou/FRDM/actions/runs/47614197869) SUCCESS。
+- 原访问自身导航关联仅提名误入窗口；复用已验证的图片/视频/详情/地点结构和对应返回组件，当前窗口、原租约、READY、遮挡和命令授权仍独立校验。正常附近返回及误入返回统一走原 submitPageReturn；只有实际附近列表回归才释放该轮，误入恢复不得记为正常访问完成。无组件则保持现有退避，记录一次当前窗口缺口；不增加系统 Back、猜测坐标或新返回识别规则。
+- 真机直播 page-2 树 41 节点没有可点击返回组件，聊天室已关联 VoiceChatRoomActivity 后只取得独立权限弹窗及浮窗树；不能证明其退出组件。该两个实测误入场景主动退出仍 VERIFY_PENDING，不能假报已核销；待完整退出组件节点证据后接入原返回契约。R1 预防规则仍有效。
+- 原 B03 测试新增独立误入恢复用例及映射，保护错误窗口、无组件、写权、重取新坐标、结果未知、实际列表确认及不计正常闭环。CI_PENDING，真机 NOT_RUN；公共动态生产行为不修改。R4 故障证据、R5 综合验收待施工。
+
 ## NB-R2 附近首次资料页归属及导航关联
 
 - 基线 `6045b67eb0633ccbdb35d67bf89a5743cfe14d53`，R1 CI [47613577720](https://github.com/ttiaogou/FRDM/actions/runs/47613577720) SUCCESS。

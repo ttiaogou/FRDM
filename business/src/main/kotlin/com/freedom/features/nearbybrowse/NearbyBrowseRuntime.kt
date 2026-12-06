@@ -5,6 +5,8 @@ import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.events.SelfNavigationTransition
 import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
 import kotlin.random.Random
 import com.freedom.core.accessibility.api.WindowRef
 
@@ -14,7 +16,11 @@ sealed interface NearbyPage {
     data class ListPage(val viewport: ScreenRect, val userTargets: List<ScreenRect>) : NearbyPage
     data class Profile(val count: Int?, val tab: ScreenRect?, val selected: Boolean) : NearbyPage
     data class Dynamic(val viewport: ScreenRect, val atBottom: Boolean) : NearbyPage
+    /** Only an existing adapter-verified return component may make an unexpected entry writable. */
+    data class Recovery(val source: NearbyRecoverySource?, val target: ScreenRect?) : NearbyPage
 }
+
+enum class NearbyRecoverySource { IMAGE, DETAIL, VIDEO, LOCATION }
 
 data class NearbyObservation(
     val window: WindowRef, val page: NearbyPage,
@@ -31,7 +37,8 @@ enum class NearbyActionKind { LIST_SCROLL, USER_TAP, DYNAMIC_TAB, DYNAMIC_SCROLL
 
 data class NearbyAction(
     val id: String, val run: Long, val window: WindowRef, val kind: NearbyActionKind, val bounds: ScreenRect?,
-    val dynamicBottom: Boolean = false
+    val dynamicBottom: Boolean = false,
+    val recoverySource: NearbyRecoverySource? = null
 ) {
     fun matches(snapshot: NearbyObservation): Boolean {
         if (snapshot.window != window) return false
@@ -42,7 +49,10 @@ data class NearbyAction(
             NearbyActionKind.DYNAMIC_TAB -> page is NearbyPage.Profile && !page.selected &&
                 page.count?.let { it > 5 } == true && page.tab == bounds
             NearbyActionKind.DYNAMIC_SCROLL -> page is NearbyPage.Dynamic && !page.atBottom && page.viewport == bounds
-            NearbyActionKind.BACK -> if (dynamicBottom) page is NearbyPage.Dynamic && page.atBottom
+            NearbyActionKind.BACK -> if (recoverySource != null)
+                page is NearbyPage.Recovery && page.source == recoverySource &&
+                    bounds != null && !bounds.isEmpty && page.target == bounds && snapshot.returnBounds == bounds
+                else if (dynamicBottom) page is NearbyPage.Dynamic && page.atBottom
                 else page is NearbyPage.Profile && !page.selected && (page.count ?: 0) <= 5
         }
     }
@@ -69,6 +79,7 @@ class NearbyBrowseRuntime(
     private var tabTransitionExpected = false
     private var returnedFrom: NearbyAction? = null
     private var requireEntryNavigation = false
+    private var reportedRecoveryGap: WindowRef? = null
 
     fun start(generation: Long) {
         if (run == generation) return
@@ -93,6 +104,7 @@ class NearbyBrowseRuntime(
         tabTransitionExpected = false
         returnedFrom = null
         requireEntryNavigation = false
+        reportedRecoveryGap = null
     }
 
     fun interrupt(): NearbyAction? {
@@ -158,16 +170,34 @@ class NearbyBrowseRuntime(
         }
         val source = selectedFrom ?: return false
         if (window.packageName != source.window.packageName) return false
-        return (!requireEntryNavigation && window == source.window) || transition?.let {
+        return (!requireEntryNavigation && window == source.window) || matchesAttachedEntry(window)
+    }
+
+    private fun matchesAttachedEntry(window: WindowRef): Boolean {
+        val source = selectedFrom ?: return false
+        if (run != source.run || window.packageName != source.window.packageName) return false
+        return transition?.let {
             it.sourceCommandId == source.id && it.sourceWindowId == source.window.windowId &&
+                it.sourcePageGeneration == source.window.generation &&
                 it.targetWindowId == window.windowId && it.targetPageGeneration <= window.generation &&
                 it.targetActivityClass == window.activityClass
         } == true
     }
 
-    fun ownsChild(snapshot: NearbyObservation): Boolean =
-        run != null && phase in setOf(Phase.PROFILE, Phase.DYNAMIC, Phase.WAIT_RETURN, Phase.VERIFY_DYNAMIC) &&
-            snapshot.page !is NearbyPage.ListPage && matchesChild(snapshot)
+    /** Read-only nomination. It is not a page classification or a write permit. */
+    fun ownsRecoveryWindow(window: WindowRef): Boolean =
+        childWindow == null && (phase == Phase.PROFILE ||
+            (phase == Phase.WAIT_RETURN && returnedFrom?.recoverySource != null)) &&
+            matchesAttachedEntry(window)
+
+    fun ownsChild(snapshot: NearbyObservation): Boolean {
+        val page = snapshot.page
+        if (page is NearbyPage.Recovery) return ownsRecoveryWindow(snapshot.window) &&
+            page.source != null && page.target?.isEmpty == false && snapshot.returnBounds == page.target
+        if (phase == Phase.WAIT_RETURN && returnedFrom?.recoverySource != null) return false
+        return run != null && phase in setOf(Phase.PROFILE, Phase.DYNAMIC, Phase.WAIT_RETURN, Phase.VERIFY_DYNAMIC) &&
+            page !is NearbyPage.ListPage && matchesChild(snapshot)
+    }
 
     fun observe(
         generation: Long, writeReady: Boolean,
@@ -180,12 +210,21 @@ class NearbyBrowseRuntime(
         if (page is NearbyPage.ListPage && phase !in setOf(Phase.LIST, Phase.SELECT)) {
             if (phase == Phase.PROFILE && childWindow == null && nowMs() <= childDeadline) return false
             if (phase == Phase.WAIT_RETURN) returnedFrom?.let {
-                record(BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED, it, snapshot.window)
+                if (it.recoverySource == null)
+                    record(BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED, it, snapshot.window)
             }
             resetVisit()
             return true
         }
-        if (page !is NearbyPage.ListPage) {
+        if (page is NearbyPage.Recovery) {
+            if (!ownsRecoveryWindow(snapshot.window)) return false
+            if (!ownsChild(snapshot)) {
+                reportRecoveryGap(snapshot.window)
+                return false
+            }
+            // Keep the originating navigation ticket until the actual list returns.
+            // A recovery surface does not become a normal user-profile visit.
+        } else if (page !is NearbyPage.ListPage) {
             if (!ownsChild(snapshot)) return false
             childWindow = snapshot.window
             if (page is NearbyPage.Dynamic) tabTransitionExpected = false
@@ -214,13 +253,18 @@ class NearbyBrowseRuntime(
                 kind = NearbyActionKind.USER_TAP
             }
             Phase.PROFILE -> {
-                if (page !is NearbyPage.Profile || page.selected) return false
-                if ((page.count ?: 0) > 5) {
-                    bounds = page.tab ?: return false
-                    kind = NearbyActionKind.DYNAMIC_TAB
-                } else {
-                    bounds = null
+                if (page is NearbyPage.Recovery) {
+                    bounds = page.target ?: return false
                     kind = NearbyActionKind.BACK
+                } else {
+                    if (page !is NearbyPage.Profile || page.selected) return false
+                    if ((page.count ?: 0) > 5) {
+                        bounds = page.tab ?: return false
+                        kind = NearbyActionKind.DYNAMIC_TAB
+                    } else {
+                        bounds = null
+                        kind = NearbyActionKind.BACK
+                    }
                 }
             }
             Phase.DYNAMIC -> {
@@ -249,15 +293,19 @@ class NearbyBrowseRuntime(
                 // A delayed/unknown Back must not be replayed on a different page.
                 // Only the same owned source, with the original positive Back reason,
                 // can be re-observed after the transition wait.
-                if (nowMs() < childDeadline ||
-                    !source.copy(window = snapshot.window).matches(snapshot)) return false
+                if (nowMs() < childDeadline) return false
+                if (source.recoverySource != null) {
+                    if (page !is NearbyPage.Recovery || page.source != source.recoverySource ||
+                        !ownsChild(snapshot)) return false
+                } else if (!source.copy(window = snapshot.window).matches(snapshot)) return false
                 phase = if (source.dynamicBottom) Phase.DYNAMIC else Phase.PROFILE
                 return true
             }
             Phase.VERIFY_LIST -> return false
         }
         val action = NearbyAction("nearby-$generation-${++nextCommand}", generation, snapshot.window, kind, bounds,
-            dynamicBottom = page is NearbyPage.Dynamic && page.atBottom)
+            dynamicBottom = page is NearbyPage.Dynamic && page.atBottom,
+            recoverySource = (page as? NearbyPage.Recovery)?.source)
         if (!action.matches(snapshot)) return false
         if (kind == NearbyActionKind.USER_TAP) {
             selection = action
@@ -296,10 +344,12 @@ class NearbyBrowseRuntime(
                 returnedFrom = action
                 childDeadline = nowMs() + TRANSITION_WAIT_MS
                 phase = Phase.WAIT_RETURN
-                record(if (action.dynamicBottom) BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM
-                    else BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, action)
-                if (fact == ActionDispatchFact.COMPLETED || fact == ActionDispatchFact.PLATFORM_ACCEPTED)
-                    record(BusinessCycleBoundary.NEARBY_BACK_ADMITTED, action)
+                if (action.recoverySource == null) {
+                    record(if (action.dynamicBottom) BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM
+                        else BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, action)
+                    if (fact == ActionDispatchFact.COMPLETED || fact == ActionDispatchFact.PLATFORM_ACCEPTED)
+                        record(BusinessCycleBoundary.NEARBY_BACK_ADMITTED, action)
+                }
             }
         }
         return true
@@ -311,6 +361,24 @@ class NearbyBrowseRuntime(
                 "NearbyBrowseRuntime", action.kind.name).copy(
                 actionId = action.id, windowId = window.windowId, windowGeneration = window.generation,
                 pageGeneration = window.generation, packageName = window.packageName, activityClass = window.activityClass
+            ))
+        }
+    }
+
+    private fun reportRecoveryGap(window: WindowRef) {
+        val source = selectedFrom ?: return
+        if (reportedRecoveryGap == window) return
+        reportedRecoveryGap = window
+        runCatching {
+            onDiagnostic(RunDiagnosticInput(
+                eventType = "NEARBY_RECOVERY_RETURN_UNAVAILABLE", level = RunLogLevel.WARN,
+                category = RunLogCategory.NAVIGATION, component = "NearbyBrowseRuntime",
+                message = "附近自身导航误入页面；当前无已确认返回组件，保留只读恢复",
+                taskId = NEARBY_BROWSE_TASK, requestGeneration = source.run, actionId = source.id,
+                traceId = source.id, currentState = diagnostics(), result = "WAITING",
+                reason = "RETURN_COMPONENT_NOT_CONFIRMED", packageName = window.packageName,
+                activityClass = window.activityClass, windowId = window.windowId,
+                pageGeneration = window.generation, windowGeneration = window.generation
             ))
         }
     }

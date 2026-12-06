@@ -5,6 +5,7 @@ import com.freedom.core.accessibility.api.AccessibilityGateway
 import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.api.GestureFeedbackIntent
 import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.events.AccessibilityEventType
 import com.freedom.core.accessibility.events.SelfNavigationTransition
 import com.freedom.core.accessibility.gesture.GestureExecutionListener
@@ -37,6 +38,7 @@ internal class NearbyBrowseModeRuntimeAdapter(
     private val port: NearbyBrowsePort,
     gateway: () -> AccessibilityGateway,
     gestures: () -> GestureApi,
+    private val submitReturn: (NearbyAction, () -> Boolean, () -> Boolean, (ActionDispatchFact) -> Unit) -> GestureSubmission,
     private val swipeDurationMs: () -> Long,
     private val isReady: () -> Boolean,
     private val isTouchActive: () -> Boolean,
@@ -63,6 +65,9 @@ internal class NearbyBrowseModeRuntimeAdapter(
     fun ownsChild(snapshot: NearbyObservation) =
         execution.owns(NEARBY_BROWSE_TASK) && !isTouchActive() && runtime.ownsChild(snapshot)
 
+    fun ownsRecoveryWindow(window: WindowRef): Boolean =
+        execution.owns(NEARBY_BROWSE_TASK) && !isTouchActive() && runtime.ownsRecoveryWindow(window)
+
     fun permitsCommand(snapshot: NearbyObservation, commandId: String): Boolean =
         runtime.pendingAction()?.let {
             it.id == commandId && it.run == currentRunGeneration() && canWrite() && it.matches(snapshot)
@@ -87,9 +92,17 @@ internal class NearbyBrowseModeRuntimeAdapter(
             finish(ActionDispatchFact.NOT_DISPATCHED)
             return
         }
-        val bounds = if (action.kind == NearbyActionKind.BACK) {
-            port.observe()?.takeIf(action::matches)?.returnBounds
-        } else action.bounds
+        if (action.kind == NearbyActionKind.BACK) {
+            // Use the existing page-return transaction, including its last-moment
+            // component re-location and physical gesture terminal receipt.
+            runCatching {
+                submitReturn(action, ::current, {
+                    current() && canWrite() && port.observe()?.let(action::matches) == true
+                }, ::finish)
+            }.onFailure { finish(ActionDispatchFact.UNKNOWN) }
+            return
+        }
+        val bounds = action.bounds
         val context = gestures.captureContext(action.window, accessibilityGateway.displayMetrics().toGestureCoordinateContext())
         if (bounds == null || bounds.isEmpty || context == null) {
             finish(ActionDispatchFact.NOT_DISPATCHED)
@@ -100,8 +113,7 @@ internal class NearbyBrowseModeRuntimeAdapter(
                 feedbackIntent = GestureFeedbackIntent.NAVIGATION_ENTRY)
             NearbyActionKind.DYNAMIC_TAB -> GestureIntent.Tap(bounds, bounds, 90L,
                 feedbackIntent = GestureFeedbackIntent.NAVIGATION_TAB)
-            NearbyActionKind.BACK -> GestureIntent.Tap(bounds, bounds, 90L,
-                feedbackIntent = GestureFeedbackIntent.NAVIGATION_ENTRY)
+            NearbyActionKind.BACK -> return // handled by the shared return transaction above
             else -> {
                 val duration = swipeDurationMs()
                 if (duration <= 0L) {
@@ -117,10 +129,7 @@ internal class NearbyBrowseModeRuntimeAdapter(
             gestures.execute(request, object : GestureExecutionListener {
                 override fun isDispatchTargetCurrent(commandId: String): Boolean =
                     receipt.isPending(commandId) && canWrite() && accessibilityGateway.isWindowCurrent(action.window) &&
-                        port.observe()?.let { observed ->
-                            action.matches(observed) &&
-                                (action.kind != NearbyActionKind.BACK || observed.returnBounds == bounds)
-                        } == true
+                        port.observe()?.let(action::matches) == true
 
                 override fun onResult(result: GestureExecutionResult) {
                     if (receipt.claimResult(result)) finish(result.dispatchFact)

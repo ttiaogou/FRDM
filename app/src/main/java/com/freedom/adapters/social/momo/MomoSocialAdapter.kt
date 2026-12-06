@@ -2,6 +2,9 @@ package com.freedom.adapters.social.momo
 
 import com.freedom.features.nearbybrowse.NearbyObservation
 import com.freedom.features.nearbybrowse.NearbyPage
+import com.freedom.features.nearbybrowse.NearbyAction
+import com.freedom.features.nearbybrowse.NearbyActionKind
+import com.freedom.features.nearbybrowse.NearbyRecoverySource
 import com.freedom.gesture.api.GestureApi
 import com.freedom.adapters.social.momo.MomoChatPageContract.unknownChatPageSnapshot
 import com.freedom.adapters.social.momo.MomoChatPageContract.receivedGreetingsListChatPagePlaceholder
@@ -142,6 +145,7 @@ internal class MomoSocialAdapter(
     private val captureOcrTaskLease: () -> com.freedom.core.runtime.TaskLease? = { null },
     private val isBrowseLocationRecoveryWindow: (Int) -> Boolean = { false },
     private val nearbyChildOwner: (NearbyObservation) -> Boolean = { false },
+    private val nearbyRecoveryWindowOwner: (WindowRef) -> Boolean = { false },
     private val nearbyCommandOwner: (NearbyObservation, String) -> Boolean = { _, _ -> false },
     private val browseCommentScope: (String?, Boolean) -> ImageCommentReadinessScope? = { _, _ -> null },
     private val onCycleLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) }
@@ -604,11 +608,12 @@ internal class MomoSocialAdapter(
         val eligibleReturn = when (val page = observation.page) {
             is NearbyPage.Profile -> !page.selected && (page.count ?: 0) <= 5
             is NearbyPage.Dynamic -> page.atBottom
-            is NearbyPage.ListPage -> false
+            is NearbyPage.ListPage, is NearbyPage.Recovery -> false
         }
         val target = if (eligibleReturn)
             findPageReturnTarget(MomoNavigationController.ReturnSource.PROFILE, observation.window) else null
-        return observation.copy(returnBounds = target?.bounds).takeIf {
+        val bounds = if (observation.page is NearbyPage.Recovery) observation.returnBounds else target?.bounds
+        return observation.copy(returnBounds = bounds).takeIf {
             accessibilityGateway.isWindowCurrent(observation.window)
         }
     }
@@ -616,11 +621,65 @@ internal class MomoSocialAdapter(
     private fun observeNearbyRoot(root: AccessibilityNodeInfo, window: WindowRef): NearbyObservation? {
         if (observedDialogWindowIdFor(window) != null) return null
         val evidence = inspectTopLevelSurfaceEvidence(root, window) ?: return null
-        val page = evidence.nearby ?: return null
-        val expectedMatches = if (page is NearbyPage.ListPage) 1 else 0
-        if (evidence.matches != expectedMatches || evidence.chat?.pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE)
-            return null
-        return NearbyObservation(window, page).takeIf { accessibilityGateway.isWindowCurrent(window) }
+        return nearbyObservationFromEvidence(root, window, evidence)
+    }
+
+    private fun nearbyObservationFromEvidence(
+        root: AccessibilityNodeInfo, window: WindowRef, evidence: TopLevelSurfaceEvidence
+    ): NearbyObservation? {
+        if (observedDialogWindowIdFor(window) != null ||
+            evidence.chat?.pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE
+        ) return null
+        val normal = evidence.nearby
+        if (normal != null) {
+            val expectedMatches = if (normal is NearbyPage.ListPage) 1 else 0
+            return NearbyObservation(window, normal).takeIf {
+                evidence.matches == expectedMatches && accessibilityGateway.isWindowCurrent(window)
+            }
+        }
+        // Only the exact still-held entry transaction may nominate an unexpected
+        // window. Reuse the existing positive browse surface and return-component
+        // contracts; do not infer a live/room exit from Activity or geometry alone.
+        if (evidence.matches != 0 || evidence.chat == null || !nearbyRecoveryWindowOwner(window)) return null
+        val inspector = browseComponents.pageInspector
+        val detail = inspector.inspectCurrentDynamicDetailIdentity(root, window.activityClass)
+        val source = when {
+            detail.identityConfirmed && detail.videoViewer -> NearbyRecoverySource.VIDEO
+            detail.identityConfirmed -> NearbyRecoverySource.DETAIL
+            inspector.hasLocationFeedFingerprint(root) -> NearbyRecoverySource.LOCATION
+            confirmedImageBrowserIdentity(root, window) != null -> NearbyRecoverySource.IMAGE
+            else -> null
+        }
+        val target = source?.let { findPageReturnTarget(nearbyReturnSource(it), window) }
+        return NearbyObservation(window, NearbyPage.Recovery(source, target?.bounds), target?.bounds)
+            .takeIf { accessibilityGateway.isWindowCurrent(window) }
+    }
+
+    private fun nearbyReturnSource(source: NearbyRecoverySource?): MomoNavigationController.ReturnSource =
+        when (source) {
+            NearbyRecoverySource.IMAGE -> MomoNavigationController.ReturnSource.IMAGE
+            NearbyRecoverySource.DETAIL -> MomoNavigationController.ReturnSource.DETAIL
+            NearbyRecoverySource.VIDEO -> MomoNavigationController.ReturnSource.VIDEO
+            NearbyRecoverySource.LOCATION -> MomoNavigationController.ReturnSource.LOCATION
+            null -> MomoNavigationController.ReturnSource.PROFILE
+        }
+
+    internal fun submitNearbyReturn(
+        action: NearbyAction,
+        ownerCurrent: () -> Boolean,
+        sourceCurrent: () -> Boolean,
+        onResult: (ActionDispatchFact) -> Unit
+    ): GestureSubmission {
+        val target = if (action.kind == NearbyActionKind.BACK && ownerCurrent() && sourceCurrent())
+            observeNearbyPage()?.takeIf(action::matches)?.returnBounds else null
+        if (target == null || target.isEmpty) {
+            onResult(ActionDispatchFact.NOT_DISPATCHED)
+            return GestureSubmission.DEFERRED_NOT_READY
+        }
+        return submitPageReturn(
+            MomoNavigationController.ReturnTarget(nearbyReturnSource(action.recoverySource), action.window, target),
+            action.id, ownerCurrent, sourceCurrent, onResult
+        )
     }
 
     internal fun inspectUnifiedEntryPage(currentTaskId: String?): Pair<PageFingerprint, Boolean>? =
@@ -651,11 +710,8 @@ internal class MomoSocialAdapter(
             // using the same fresh root and existing structural evidence.
             val ownedNestedPage = if (matches == 0 && currentTaskId != null && chat != null) {
                 val verified = when (currentTaskId) {
-                    "NEARBY_BROWSE" -> evidence.nearby?.let {
-                        chat.pageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
-                            observedDialogWindowIdFor(window) == null &&
-                            nearbyChildOwner(NearbyObservation(window, it))
-                    } == true
+                    "NEARBY_BROWSE" -> nearbyObservationFromEvidence(root, window, evidence)
+                        ?.let(nearbyChildOwner) == true
                     "ACCOUNT_BROWSE" ->
                         chat.pageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
                             (inspectObservedBrowseCommentReadiness(root, window.activityClass, RunMode.ACCOUNT_BROWSE, window)?.ready

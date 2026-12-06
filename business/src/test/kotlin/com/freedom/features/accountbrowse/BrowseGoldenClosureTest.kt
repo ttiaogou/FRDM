@@ -7,6 +7,7 @@ import com.freedom.features.nearbybrowse.NearbyActionKind
 import com.freedom.features.nearbybrowse.NearbyBrowseRuntime
 import com.freedom.features.nearbybrowse.NearbyObservation
 import com.freedom.features.nearbybrowse.NearbyPage
+import com.freedom.features.nearbybrowse.NearbyRecoverySource
 import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
 
 import com.freedom.features.accountbrowse.ports.BrowseContentCount
@@ -305,6 +306,58 @@ class BrowseGoldenClosureTest {
         assertFalse(manual.settle(cancelled))
         manual.page = NearbyObservation(cancelled.window, NearbyPage.Profile(21, manual.viewport, false))
         manual.noAction() // A manual entry without an attached action cannot inherit ownership.
+    }
+
+    @Test
+    fun nearbyUnexpectedEntryReturnsOnlyThroughVerifiedOwnedComponent() {
+        val f = NearbyFixture()
+        f.settle(f.step(NearbyActionKind.LIST_SCROLL))
+        val tap = f.step(NearbyActionKind.USER_TAP)
+        f.settle(tap)
+        val unexpected = f.child.copy(activityClass = "UnexpectedVideo")
+        val exit = ScreenRect(20, 40, 100, 100)
+        val observation = NearbyObservation(unexpected,
+            NearbyPage.Recovery(NearbyRecoverySource.VIDEO, exit), exit)
+        f.page = observation
+        f.noAction()
+        assertFalse(f.runtime.ownsChild(observation))
+        f.runtime.attachNavigation(f.navigation(tap).copy(targetActivityClass = unexpected.activityClass))
+        f.page = observation.copy(window = unexpected.copy(windowId = unexpected.windowId + 1))
+        f.noAction()
+        f.page = NearbyObservation(unexpected, NearbyPage.Recovery(null, null))
+        f.noAction()
+        f.noAction()
+        assertEquals(1, f.diagnostics.count { it.eventType == "NEARBY_RECOVERY_RETURN_UNAVAILABLE" })
+        assertFalse(f.runtime.ownsChild(requireNotNull(f.page)))
+        f.page = observation
+        assertTrue(f.runtime.ownsChild(observation))
+        f.noAction(ready = false)
+        val back = f.step(NearbyActionKind.BACK)
+        assertEquals(NearbyRecoverySource.VIDEO, back.recoverySource)
+        assertTrue(back.matches(observation))
+        assertFalse(back.matches(observation.copy(returnBounds = null)))
+        assertFalse(back.matches(observation.copy(page = NearbyPage.Recovery(NearbyRecoverySource.IMAGE, exit))))
+        assertFalse(back.matches(observation.copy(window = unexpected.copy(generation = unexpected.generation + 1))))
+        f.settle(back, ActionDispatchFact.NOT_DISPATCHED)
+        val movedExit = exit.copy(left = 25)
+        f.page = observation.copy(page = NearbyPage.Recovery(NearbyRecoverySource.VIDEO, movedExit), returnBounds = movedExit)
+        val retry = f.step(NearbyActionKind.BACK)
+        assertEquals(movedExit, retry.bounds)
+        assertTrue(retry.id != back.id)
+        assertFalse(f.settle(back))
+        f.settle(retry, ActionDispatchFact.UNKNOWN)
+        f.noAction()
+        f.now += 12_001L
+        f.noAction()
+        val finalBack = f.step(NearbyActionKind.BACK)
+        f.settle(finalBack)
+        f.noAction()
+        f.list()
+        f.noAction()
+        assertFalse(f.diagnostics.any { it.result in setOf("NEARBY_DYNAMIC_SKIPPED",
+            "NEARBY_DYNAMIC_BOTTOM", "NEARBY_BACK_ADMITTED", "NEARBY_RETURN_CONFIRMED") })
+        f.step(NearbyActionKind.LIST_SCROLL)
+        assertFalse(f.runtime.ownsRecoveryWindow(unexpected))
     }
 
     private class NearbyFixture {

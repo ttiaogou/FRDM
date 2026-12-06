@@ -523,6 +523,7 @@
       "nearbyWriteAndReturnRemainBoundToCurrentRound",
       "nearbyUnknownEntryAndTabRecoverFromFreshOwnedPage",
       "nearbyTouchAndWindowChangeKeepOnlyTheOwnedVisit",
+      "nearbyUnexpectedEntryReturnsOnlyThroughVerifiedOwnedComponent",
       "acceptsOnlyUniqueValidLabelAndPreservesWindowEvidence",
       "allPositionsStayWithinSequenceAndSeededPlansAreRepeatable",
       "cancellationCancelsOnlyTheActiveTaskAndIgnoresLateCallbacks",
