@@ -47,62 +47,14 @@
 - 基线 `d0ae22b916c2d8ceb5ae972d23fcafef001dec69`。生产引用闭合确认动态详情/地点/恢复、聊天/资料页/招呼交接、附近及拦截设置入口。平台 BACK 保留底层 API；弹窗 ACTION_DISMISS 在现有独立处置链，X01/X02 保留原执行路径，X03/X04 延期。
 - 现有 MomoNavigationController 负责 T01–T08 的只读组件证据，MomoSocialAdapter 复用现有 GestureApi 和一次性终态收据。目前业务调用仍保持原行为，URV-B 首先消费图片及动态返回组件。后续还需独立目的地验证及真机验收。
 
-## NB-R4 CI 返工：诊断归属收敛
+## NB-R5 附近专项综合工程验收（CI SUCCESS / DEVICE NOT_RUN）
 
-- 基线 `6c2da9f3c1afba8474ca523a9ca704ce7b166d10`，[47616716135](https://github.com/ttiaogou/FRDM/actions/runs/47616716135) Group 1 307 项中 4 项失败，Groups 2–3 SUCCESS；Group 4 未运行。根因是组合根重复生命周期判断（4 > 2）及附近适配器新增 RouteFault 声明。
-- 原 RunSessionCoordinator 输出只读路由诊断结果，复用既有 UNCLASSIFIED 判定及 currentWriteRoute，组合根仅转发已确认状态；附近适配器仅保留最后一次诊断 trace/窗口去重键，不新增运行时状态类型。不改任何架构门禁、测试阈值或业务算法。
-- 原生命周期测试补证首次未知、恢复、错误任务/代次拒绝；原 R4 取证路径及决策证据保留。新 CI_PENDING，真机 NOT_RUN；R5 待施工。
-
-## NB-R4 附近故障现场及决策证据
-
-- 基线 `61efc91086695ef2bd2712d538763d1a1676e638`，R3 CI [47615235842](https://github.com/ttiaogou/FRDM/actions/runs/47615235842) SUCCESS。
-- OBS-F01：原附近投影仅输出同一有界扫描的数量与坐标，不留存个人文本；原 Runtime 记录选择/无候选、关联 ID、子页归属、阈值/到底及返回事实；原派发账本记录原 commandId 与实际平台 actionId。正常记录依原滚动容量，不建独立日志。
-- 原统一入口在首次实际 UNCLASSIFIED 时发出同轮路由异常；原统一观测 ingress 对附近明确故障的生产者窗口、当前代次及租约再次核验，原节点树/截图 worker 与 writer 沿精确触发序号取证。缺失、过期或换窗明确拒绝，不将后续页面冒充原现场；未分类重复观察按同一路由/窗口合并，真实路由重新确认不等于业务完成。
-- 原 B03/B05 测试补证混排统计、决策链、同一触发截图/节点树、缺失窗口及过期拒绝、准确终态和唯一导出。无新增文件、无手势/公共动态业务改动；CI_PENDING、真机 NOT_RUN。R5 综合验收待施工，NB-DEVICE-001 不核销。
-
-## NB-R3 附近误入恢复闭环
-
-- 基线 `704f6ea6c17696e7fcddf94c9533d88d5bbbc1b0`，R2 CI [47614197869](https://github.com/ttiaogou/FRDM/actions/runs/47614197869) SUCCESS。
-- 原访问自身导航关联仅提名误入窗口；复用已验证的图片/视频/详情/地点结构和对应返回组件，当前窗口、原租约、READY、遮挡和命令授权仍独立校验。正常附近返回及误入返回统一走原 submitPageReturn；只有实际附近列表回归才释放该轮，误入恢复不得记为正常访问完成。无组件则保持现有退避，记录一次当前窗口缺口；不增加系统 Back、猜测坐标或新返回识别规则。
-- 真机直播 page-2 树 41 节点没有可点击返回组件，聊天室已关联 VoiceChatRoomActivity 后只取得独立权限弹窗及浮窗树；不能证明其退出组件。该两个实测误入场景主动退出仍 VERIFY_PENDING，不能假报已核销；待完整退出组件节点证据后接入原返回契约。R1 预防规则仍有效。
-- 原 B03 测试新增独立误入恢复用例及映射，保护错误窗口、无组件、写权、重取新坐标、结果未知、实际列表确认及不计正常闭环。CI_PENDING，真机 NOT_RUN；公共动态生产行为不修改。R4 故障证据、R5 综合验收待施工。
-
-## NB-R2 附近首次资料页归属及导航关联
-
-- 基线 `6045b67eb0633ccbdb35d67bf89a5743cfe14d53`，R1 CI [47613577720](https://github.com/ttiaogou/FRDM/actions/runs/47613577720) SUCCESS。
-- NB-F04：原 dispatchGesture 账本保留平台 actionId 与业务 sourceCommandId、来源窗口，原唯一导航关联向业务携带这些事实；附近按当前动作/运行/来源代次/窗口匹配，不再比较两种 ID。首次目标允许同一 Activity/窗口的更新代次，仍须实时正向页面证据、原稳定采样及写权；错误窗口、错误命令、旧代次不继承；NOT_DISPATCHED 清除未生效关联。
-- 原 InputEventObservationTest 与 BrowseGoldenClosureTest 既有方法补证不同 ID、296 动态、初次遮挡、当前窗口代次及错误来源。原能力映射不变。无新增文件、无手势算法和公共动态业务决策改动。CI_PENDING、真机 NOT_RUN；R3 恢复、R4 观测、R5 综合验收待施工。
-
-## NB-R1 附近整容器安全区域裁决
-
-- 基线 `89210c76ac3859f289d92b16e5f12a5e56de2c18`，基线 CI [47610028535](https://github.com/ttiaogou/FRDM/actions/runs/47610028535) SUCCESS。
-- NB-F05：三份原始附近列表节点树显示普通、直播、聊天室用户共享基础信息；直播 badge 是内容区域内无 ID TextView，聊天室 badge 是头像区域内无 ID TextView。用户实测带标志的整行点击均进入对应内容。原扫描仅保留三个结构文本 ID，丢失入口文字；原安全计算只避让独立控件。附近扫描在 pager/view_root 内仅保留精确“直播”“聊天室”标志，不留存其他用户文本；原正向识别及手势派发/复查不变，在每行的安全区域计算前拒绝整行入口标志，视口边界可能截断的行暂不选。底部导航标志、其他行及普通图片/年龄图标不否决正常行。
-- 原三份节点树按修订前后投影条件进行独立结构复算：纯列表 7→6，直播 6→3（排除两个带标志行及一个边缘行），聊天室 7→4（排除一个带标志行及两个边缘行）。均保留正常候选；复算不是 Kotlin CI 或真机执行证据。
-- 原 MomoBrowsePageEvidenceProtectionTest 的 B03 生产投影用例补充两种真实 badge 位置、混排、边界裁剪、页面外标志、精确文本及隐私断言；原能力映射入口不变，不新增文件。CI_PENDING，真机待复测，NB-DEVICE-001 不核销。
-- 后续按 R2（业务请求与底层导航关联、首次子窗暂态恢复）→ R3（有证据的错误进入恢复）→ R4（现有统一观测补齐决策与现场节点树/截图关联）→ R5（综合验收）执行；本提交只实施 R1，公共动态业务不修改。
-
-## NB-F01～F03 附近正向识别与自动恢复返工
-
-- 基线 `dcb212e3270b215ff88674f2a4043683be8ab1c9`，基线 CI [47567409967](https://github.com/ttiaogou/FRDM/actions/runs/47567409967) SUCCESS。
-- F01：真实用户信息区包含年龄/性别 ImageView 及独立点击控件；旧整块否决导致样本零候选。保留行结构正向识别，每行选择一个实际非点击文字安全区域并排除独立可点击控件重叠。原三份节点树脱敏结构复算候选为纯列表 7、直播 6、聊天室 7；复算非 Android 实测。
-- F02/F03：原 NearbyBrowseRuntime 持有同一轮访问、已关联导航及已确认子窗；未知进入/标签结果按实际新鲜页面续接；触摸取消旧动作不清除已确认访问，原窗同 Activity 新代次重检，不继承其他窗口或未关联手动进入。原 12s 转场等待复用；未知或延迟 Back 仅在原安全返回条件仍成立时重新观察并生成新动作，不增加正常 Back 次数。旧代次、错误窗口、未授权操作仍拒绝。
-- 仅修改既有 Inspector、Runtime、原 B03 测试及能力映射、当前治理记录；无新增文件，不改公共路由/手势/授权或规范。CI_PENDING，真机 NOT_RUN；不宣称已经 DEVICE_ACCEPTED。
-
-## NB-C 附近观测闭环与交付
-
-- 附近任务阶段及访问事实经现有统一观测写入，依次证明开始、行点击完成、合法跳过或 footer 到底、Back 接受及实际列表返回。空候选、未知结果和部分闭环不覆盖最近完整槽。诊断不会授权动作。
-- `normal-latest-NEARBY_BROWSE.jsonl` 使用原 writer、封存和导出。正常总预算和原 fallback 保留不变；原任务在实际容量压力下优先取得原容量，附近槽淘汰记录原因、字节和行数，其他业务槽和故障保护不被挤占。
-- B03/CANDIDATE，设备验收 NOT_RUN。真实系统 Back 目的地、动态阈值场景、遮挡恢复、现场节点及截图见 NB-DEVICE-001。最终 CI 按实际提交 SHA 回读。
-
-## NB-B 附近随机访问闭环
-
-- 附近每轮先上滑并等待真实终态，再从同源可见用户区域随机选择一次。资料读取及尾部判断沿原入口，新动作绑定运行、窗口、实际目标及统一写权。正常结束只请求一次主 Back，直到原附近列表正向确认。
-- 原 B03 文件补组合闭环、阈值和旧回调/错误目的地保护，并登记执行证据。提交 `ba87d901d60806f7a2d8e57b3527e8bad8d45fbc` 完整 CI [47566485588](https://github.com/ttiaogou/FRDM/actions/runs/47566485588) SUCCESS。六种隔离退化均被原测试拦截，分别是提前点击、重复点击、等于 5 时点击、未到 footer 即 Back、未确认返回推进及旧代次继续写。设备 NOT_RUN。
-
-## NB-A 附近业务入口与只读准备
-
-- 基线 `f8eec6fd1d77f108362f493ba9309b51dedd9f18`，基线 CI [47562393636](https://github.com/ttiaogou/FRDM/actions/runs/47562393636) SUCCESS。附近以独立 mode/task 进入原路由、观察、租约及写权链。
-- 新增 `NearbyBrowseRuntime.kt` 与 `NearbyBrowseModeRuntimeAdapter.kt`。本阶段只建立生命周期、正向结构及只读观察，附近生产动作尚未接入。OWN-04/05/06/07 权威保持原归属。提交 `709851fa8e4d635bb6bfd9daa47d7a8567c00b4b` 完整 CI [47565503597](https://github.com/ttiaogou/FRDM/actions/runs/47565503597) SUCCESS，设备 NOT_RUN。
+- 初始基线 `89210c76ac3859f289d92b16e5f12a5e56de2c18`，最终生产基线 [`2a961467451bef2a983530356c17adb006237a04`](https://github.com/ttiaogou/FRDM/commit/2a961467451bef2a983530356c17adb006237a04)；R1 `6045b67`、R2 `704f6ea`、R3 `61efc91`、R4 `6c2da9f` 及 R4 架构返工 `2a96146` 共五次提交、19 个既有文件，无新增/删除文件。原三条黄金入口及 B03/B05 既有文件、规范、公共动态业务行为未重建或放宽。
+- 工程证据：[R1 47613577720](https://github.com/ttiaogou/FRDM/actions/runs/47613577720)、[R2 47614197869](https://github.com/ttiaogou/FRDM/actions/runs/47614197869)、[R3 47615235842](https://github.com/ttiaogou/FRDM/actions/runs/47615235842) SUCCESS；[R4 初次 47616716135](https://github.com/ttiaogou/FRDM/actions/runs/47616716135) 架构 4 项失败，原协调器收回生命周期判断并删除未登记诊断类型，未改检测。[最终 CI 47617704108](https://github.com/ttiaogou/FRDM/actions/runs/47617704108) SUCCESS：Group 1 307 项通过、Groups 2–3 通过、Freedom/OCR 双 APK 构建通过；CodeQL 与正式发布依 PP-DEV 条件 SKIPPED。候选产物及测试报告已上传，非正式交付。
+- R1：共用正向行识别不变，保留精确入口标志，整行排除直播/聊天室及裁剪边缘；原三份结构复算为 6/3/4 个安全候选，不等同真机。R2：原账本关联业务 commandId、平台 actionId 与来源窗，首次子窗同 Activity/窗口代次续接。R3：原统一组件返回事务处理已证实误入页面；实际直播/聊天室无已证实返回组件仍为只读恢复。R4：同一扫描数量及安全区域、导航关联、动态数量、归属、返回决策进入原观测链；故障生产窗口、代次和租约在原 ingress 复核，同触发序号关联截图/无文本节点树，缺失或过期拒绝，不借用新现场。原容量/唯一导出保留。
+- B03 原浏览入口的附近用例、原 MomoDynamicDetailFingerprintPolicyTest、InputEventObservationTest、RunSessionLifecycleProtectionTest、RunDiagnosticsStabilityTest 及既有滚动槽位测试承载自动化证据；未独立执行退化注入或真实 Android 设备测试，不据 CI 宣称 DEVICE_ACCEPTED/PROTECTED。
+- NB-DEVICE-001 继续 VERIFY_PENDING：用同生产基线候选 APK 检查普通/直播/聊天室混排、>5 动态进入、≤5 跳过、精确「已加载全部」后单次组件返回附近列表、暂态遮挡和触摸恢复；若实际出现故障，导出原 ZIP 核对触发序号、窗口代次、截图、节点树、选区/关联/动态决策及缺失原因。真实直播/聊天室退出需进一步节点证据，资源/时效限制仍可能拒绝取证；公共动态故障不在本次范围。不核销。
+- R5 仅治理文档更新，生产及测试源码不变；工程 CI 绑定上述实际已验证生产 SHA，而非文档更新 SHA。无需为刷新台账重复触发验收循环，后续以真机原始证据裁决。
 
 ## 动态浏览子业务职责与丰富度采集 · DB-D
 
