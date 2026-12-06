@@ -33,7 +33,10 @@ data class SelfNavigationTransition(
     val targetActivityClass: String,
     val targetPageGeneration: Long,
     val targetWindowId: Int,
-    val transitionAtUptimeMs: Long
+    val transitionAtUptimeMs: Long,
+    /** Original business command and physical source window from the dispatch ledger. */
+    val sourceCommandId: String? = null,
+    val sourceWindowId: Int? = null
 )
 
 enum class InputOriginEvidence {
@@ -173,6 +176,7 @@ class InputOriginClassifier(
         var expiresAtUptimeMs: Long,
         val strokes: List<StrokeShape>,
         val feedbackIntent: GestureFeedbackIntent,
+        val sourceCommandId: String?,
         var state: DispatchState,
         var settledAtUptimeMs: Long? = null,
         var navigationTransitionTicket: NavigationTransitionTicket? = null,
@@ -220,7 +224,8 @@ class InputOriginClassifier(
         pageGeneration: Long,
         windowId: Int,
         gesture: GestureSpec,
-        submittedAtUptimeMs: Long
+        submittedAtUptimeMs: Long,
+        sourceCommandId: String? = null
     ) {
         require(actionId.isNotBlank()) { "actionId cannot be blank" }
         val strokes = buildList {
@@ -244,6 +249,7 @@ class InputOriginClassifier(
             expiresAtUptimeMs = submittedAtUptimeMs + maxEndOffset + retentionAfterCompletionMs,
             strokes = strokes,
             feedbackIntent = gesture.feedbackIntent,
+            sourceCommandId = sourceCommandId?.takeIf { it.isNotBlank() },
             state = DispatchState.ACTIVE
         )
         synchronized(lock) {
@@ -406,7 +412,9 @@ class InputOriginClassifier(
                         targetActivityClass = targetActivityClass,
                         targetPageGeneration = targetPageGeneration,
                         targetWindowId = targetWindowId,
-                        transitionAtUptimeMs = transitionAtUptimeMs
+                        transitionAtUptimeMs = transitionAtUptimeMs,
+                        sourceCommandId = record.sourceCommandId,
+                        sourceWindowId = record.windowId
                     )
                     "导航事务[ATTACHED]：sourceActionId=${record.id}；sourceActivity=${record.activityClass}；" +
                         "sourcePageGeneration=$sourcePageGeneration；targetActivity=$targetActivityClass；" +

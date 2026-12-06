@@ -599,7 +599,8 @@ class InputOriginClassifierTest {
         val classifier = InputOriginClassifier()
         classifier.registerDispatchGesture(
             "open-greetings", TARGET_PACKAGE, ACTIVITY, 7L, 12,
-            tap(242f, 883f, GestureFeedbackIntent.NAVIGATION_ENTRY), 10_000L
+            tap(242f, 883f, GestureFeedbackIntent.NAVIGATION_ENTRY), 10_000L,
+            sourceCommandId = "business-entry-7"
         )
         classifier.settleDispatchGesture("open-greetings", completed = true, settledAtUptimeMs = 10_100L)
         classifier.noteActivityTransition(
@@ -610,6 +611,15 @@ class InputOriginClassifierTest {
             targetWindowId = 21,
             transitionAtUptimeMs = 10_180L
         )
+
+        val attached = requireNotNull(classifier.takeAttachedSelfNavigation())
+        assertEquals("open-greetings", attached.actionId)
+        assertEquals("business-entry-7", attached.sourceCommandId)
+        assertEquals(12, attached.sourceWindowId)
+        assertEquals(7L, attached.sourcePageGeneration)
+        assertEquals(8L, attached.targetPageGeneration)
+        assertEquals(21, attached.targetWindowId)
+        assertNull(classifier.takeAttachedSelfNavigation())
 
         val first = classifier.classify(
             event(AccessibilityEventType.VIEW_SCROLLED, 10_220L, ScreenRect(0, 100, 720, 1_400), 21, scrollable = true),

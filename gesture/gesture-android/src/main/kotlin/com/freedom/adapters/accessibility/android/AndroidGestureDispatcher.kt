@@ -134,7 +134,8 @@ class AndroidGestureDispatcher(
             pageGeneration = windowGeneration,
             windowId = activeWindowId(),
             gesture = spec,
-            submittedAtUptimeMs = SystemClock.uptimeMillis()
+            submittedAtUptimeMs = SystemClock.uptimeMillis(),
+            sourceCommandId = commandId
         )
 
         var terminalDelivered = false

@@ -137,8 +137,13 @@ class NearbyBrowseRuntime(
 
     fun attachNavigation(evidence: SelfNavigationTransition) {
         val source = pending?.takeIf { it.kind == NearbyActionKind.USER_TAP } ?: selectedFrom ?: return
-        if (evidence.actionId == source.id && evidence.sourcePageGeneration == source.window.generation &&
-            evidence.targetPageGeneration > source.window.generation && evidence.targetWindowId >= 0
+        // Platform action ID and business command ID are distinct. The original
+        // dispatch ledger, not a string convention or a matching rectangle, links them.
+        if (run == source.run && transition == null && evidence.sourceCommandId == source.id &&
+            source.window.windowId >= 0 && evidence.sourceWindowId == source.window.windowId &&
+            evidence.sourcePageGeneration == source.window.generation &&
+            evidence.targetPageGeneration > source.window.generation && evidence.targetWindowId >= 0 &&
+            evidence.targetActivityClass.isNotBlank()
         ) transition = evidence
     }
 
@@ -154,8 +159,9 @@ class NearbyBrowseRuntime(
         val source = selectedFrom ?: return false
         if (window.packageName != source.window.packageName) return false
         return (!requireEntryNavigation && window == source.window) || transition?.let {
-            it.actionId == source.id && it.targetWindowId == window.windowId &&
-                it.targetPageGeneration == window.generation && it.targetActivityClass == window.activityClass
+            it.sourceCommandId == source.id && it.sourceWindowId == source.window.windowId &&
+                it.targetWindowId == window.windowId && it.targetPageGeneration <= window.generation &&
+                it.targetActivityClass == window.activityClass
         } == true
     }
 
@@ -253,7 +259,10 @@ class NearbyBrowseRuntime(
         val action = NearbyAction("nearby-$generation-${++nextCommand}", generation, snapshot.window, kind, bounds,
             dynamicBottom = page is NearbyPage.Dynamic && page.atBottom)
         if (!action.matches(snapshot)) return false
-        if (kind == NearbyActionKind.USER_TAP) selection = action
+        if (kind == NearbyActionKind.USER_TAP) {
+            selection = action
+            transition = null
+        }
         pending = action
         if (kind == NearbyActionKind.LIST_SCROLL) record(BusinessCycleBoundary.NEARBY_STARTED, action)
         dispatch(action)
@@ -263,7 +272,10 @@ class NearbyBrowseRuntime(
     fun settle(action: NearbyAction, fact: ActionDispatchFact): Boolean {
         if (run != action.run || pending != action || fact == ActionDispatchFact.ADMITTED) return false
         pending = null
-        if (fact == ActionDispatchFact.NOT_DISPATCHED) return true
+        if (fact == ActionDispatchFact.NOT_DISPATCHED) {
+            if (action.kind == NearbyActionKind.USER_TAP) transition = null
+            return true
+        }
         when (action.kind) {
             NearbyActionKind.LIST_SCROLL -> {
                 scrollWindow = action.window.takeIf { fact == ActionDispatchFact.COMPLETED }

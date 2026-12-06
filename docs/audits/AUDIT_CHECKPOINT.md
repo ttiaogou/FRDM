@@ -47,6 +47,12 @@
 - 基线 `d0ae22b916c2d8ceb5ae972d23fcafef001dec69`。生产引用闭合确认动态详情/地点/恢复、聊天/资料页/招呼交接、附近及拦截设置入口。平台 BACK 保留底层 API；弹窗 ACTION_DISMISS 在现有独立处置链，X01/X02 保留原执行路径，X03/X04 延期。
 - 现有 MomoNavigationController 负责 T01–T08 的只读组件证据，MomoSocialAdapter 复用现有 GestureApi 和一次性终态收据。目前业务调用仍保持原行为，URV-B 首先消费图片及动态返回组件。后续还需独立目的地验证及真机验收。
 
+## NB-R2 附近首次资料页归属及导航关联
+
+- 基线 `6045b67eb0633ccbdb35d67bf89a5743cfe14d53`，R1 CI [47613577720](https://github.com/ttiaogou/FRDM/actions/runs/47613577720) SUCCESS。
+- NB-F04：原 dispatchGesture 账本保留平台 actionId 与业务 sourceCommandId、来源窗口，原唯一导航关联向业务携带这些事实；附近按当前动作/运行/来源代次/窗口匹配，不再比较两种 ID。首次目标允许同一 Activity/窗口的更新代次，仍须实时正向页面证据、原稳定采样及写权；错误窗口、错误命令、旧代次不继承；NOT_DISPATCHED 清除未生效关联。
+- 原 InputEventObservationTest 与 BrowseGoldenClosureTest 既有方法补证不同 ID、296 动态、初次遮挡、当前窗口代次及错误来源。原能力映射不变。无新增文件、无手势算法和公共动态业务决策改动。CI_PENDING、真机 NOT_RUN；R3 恢复、R4 观测、R5 综合验收待施工。
+
 ## NB-R1 附近整容器安全区域裁决
 
 - 基线 `89210c76ac3859f289d92b16e5f12a5e56de2c18`，基线 CI [47610028535](https://github.com/ttiaogou/FRDM/actions/runs/47610028535) SUCCESS。

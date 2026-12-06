@@ -220,8 +220,28 @@ class BrowseGoldenClosureTest {
         f.noAction()
         f.page = NearbyObservation(f.child, NearbyPage.Profile(21, f.viewport, false))
         f.noAction() // An unrelated window is not an entry receipt.
-        f.attachProfile(tap, 21)
+        val navigation = f.navigation(tap)
+        val recoveredProfile = f.child.copy(generation = f.child.generation + 1)
+        f.page = NearbyObservation(recoveredProfile, NearbyPage.Profile(296, f.viewport, false))
+        f.runtime.attachNavigation(navigation.copy(sourceCommandId = "old-command"))
+        f.noAction()
+        f.runtime.attachNavigation(navigation.copy(sourceWindowId = tap.window.windowId + 1))
+        f.noAction()
+        f.runtime.attachNavigation(navigation.copy(sourceCommandId = null))
+        f.noAction()
+        f.runtime.attachNavigation(navigation)
+        f.page = null // Overlay temporarily hides the first target observation.
+        f.noAction()
+        f.page = NearbyObservation(recoveredProfile.copy(windowId = recoveredProfile.windowId + 1),
+            NearbyPage.Profile(296, f.viewport, false))
+        f.noAction()
+        f.page = NearbyObservation(recoveredProfile.copy(generation = f.child.generation - 1),
+            NearbyPage.Profile(296, f.viewport, false))
+        f.noAction()
+        f.page = NearbyObservation(recoveredProfile, NearbyPage.Profile(296, f.viewport, false))
+        f.noAction(ready = false)
         val tab = f.step(NearbyActionKind.DYNAMIC_TAB)
+        assertEquals(recoveredProfile, tab.window)
         f.settle(tab, ActionDispatchFact.UNKNOWN)
         f.noAction()
         f.now += 12_001L
@@ -304,9 +324,12 @@ class BrowseGoldenClosureTest {
             page = NearbyObservation(source, NearbyPage.ListPage(viewport, targets))
         }
 
+        fun navigation(tap: NearbyAction) = SelfNavigationTransition(
+            "freedom-dispatch-100-${tap.id}", source.generation, child.activityClass,
+            child.generation, child.windowId, 100L, sourceCommandId = tap.id, sourceWindowId = source.windowId)
+
         fun attachProfile(tap: NearbyAction, count: Int?) {
-            runtime.attachNavigation(SelfNavigationTransition(tap.id, source.generation, child.activityClass,
-                child.generation, child.windowId, 100L))
+            runtime.attachNavigation(navigation(tap))
             page = NearbyObservation(child, NearbyPage.Profile(count, viewport, false))
         }
 
