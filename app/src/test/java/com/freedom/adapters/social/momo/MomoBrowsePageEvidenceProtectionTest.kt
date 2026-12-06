@@ -795,6 +795,31 @@ class AndroidBrowseWorkflowReturnTest {
     }
 
     @Test
+    fun retainedPageGateUsesStructuredObstructionAndIgnoresDiagnosticWording() {
+        val recovery = com.freedom.adapters.accessibility.android.AccountBrowseRecoveryExecutor()
+        val page = BrowsePageEvidence(
+            packageName = "com.immomo.momo", activityClass = "FeedActivity",
+            pageKind = BrowsePageKind.DETAIL, fingerprint = "detail-fingerprint",
+            confidence = 100, reason = "diagnostic mentions 遮挡 but tree shows page"
+        )
+
+        assertFalse(recovery.isRetainedObstructionEvidence(page))
+        assertTrue(recovery.isConfirmedDetailPage(page))
+
+        val retained = page.copy(
+            confidence = 35,
+            reason = "logger text changed",
+            obstructionEvidence = BrowsePageObstructionEvidence(
+                source = BrowsePageObstructionEvidence.Source.DIALOG_WINDOW,
+                blockingWindowId = 91
+            )
+        )
+        assertTrue(recovery.isRetainedObstructionEvidence(retained))
+        assertFalse(recovery.isConfirmedDetailPage(retained))
+        assertEquals(91, retained.obstructionEvidence?.blockingWindowId)
+    }
+
+    @Test
     fun onlyConfirmedNotDispatchedDismissMayUseSameFreshCloseTargetAndDoesNotSpendBudget() {
         data class Outcome(val inspections: Int, val contextCaptures: Int, val submissions: Int, val attempts: Int)
         val window = WindowRef("com.immomo.momo", "DialogActivity", 4L, 31)
@@ -1089,7 +1114,13 @@ class AndroidBrowseWorkflowReturnTest {
                         observedObstruction = true
                     }
                     if (page == detail && observedObstruction && overlayState == ImageCommentOverlay.OPEN)
-                        page.copy(pageKind = BrowsePageKind.UNKNOWN, confidence = 0, reason = "页面遮挡")
+                        page.copy(
+                            pageKind = BrowsePageKind.UNKNOWN, confidence = 0,
+                            reason = "temporary obstruction observed",
+                            obstructionEvidence = BrowsePageObstructionEvidence(
+                                BrowsePageObstructionEvidence.Source.SAME_WINDOW_POPUP
+                            )
+                        )
                     else page
                 }
                 "inspectPopup" -> null

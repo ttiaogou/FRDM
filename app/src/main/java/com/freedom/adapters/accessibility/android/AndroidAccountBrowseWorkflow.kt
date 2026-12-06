@@ -475,7 +475,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseRuntime.observeRecoveryPage(page)
         val verifiedRoute = page.pageKind == BrowsePageKind.DYNAMIC_FEED &&
             matchDynamicFeedRoute(page)
-        val inspection = if (verifiedRoute && !isRetainedObstructionEvidence(page.reason) &&
+        val inspection = if (verifiedRoute && !isRetainedObstructionEvidence(page) &&
             socialBrowsePort.inspectPopup() == null
         ) socialBrowsePort.inspectFeed() else null
         // Read-only observation must also invalidate a previous sample when the
@@ -899,8 +899,8 @@ internal class AndroidAccountBrowseWorkflow(
         scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
     }
 
-    private fun isRetainedObstructionEvidence(reason: String): Boolean =
-        recoveryExecutor.isRetainedObstructionEvidence(reason)
+    private fun isRetainedObstructionEvidence(page: BrowsePageEvidence): Boolean =
+        recoveryExecutor.isRetainedObstructionEvidence(page)
 
     private fun waitForMomoDynamicTab() {
         val page = socialBrowsePort.inspectPage()
@@ -916,7 +916,7 @@ internal class AndroidAccountBrowseWorkflow(
             }
         } else if (handleMomoPopup()) {
             return
-        } else if (isRetainedObstructionEvidence(page.reason)) {
+        } else if (isRetainedObstructionEvidence(page)) {
             if (reason != accountBrowseSession.lastDynamicTabWaitReason) {
                 accountBrowseSession.lastDynamicTabWaitReason = reason
                 addLog("动态页面身份仍在同一窗口代次内有效，但当前被遮挡；不重复点击导航、不终止任务，等待遮挡消失后重新识别")
@@ -949,7 +949,7 @@ internal class AndroidAccountBrowseWorkflow(
 
                 val tabEvidence = socialBrowsePort.inspectDynamicTab()
                 val structuralFeed = if (page.pageKind == BrowsePageKind.DYNAMIC_FEED &&
-                    page.confidence >= 80 && !isRetainedObstructionEvidence(page.reason)
+                    page.confidence >= 80 && !isRetainedObstructionEvidence(page)
                 ) {
                     socialBrowsePort.inspectFeed()
                 } else null
@@ -1256,7 +1256,7 @@ internal class AndroidAccountBrowseWorkflow(
             currentFingerprint != accountBrowseSession.navigationBeforeFingerprint
         val backPageEvidence = if (actionKey == NAV_ACTION_BACK) {
             val tabs = socialBrowsePort.inspectDynamicTab()
-            page.confidence >= 80 && !isRetainedObstructionEvidence(page.reason) &&
+            page.confidence >= 80 && !isRetainedObstructionEvidence(page) &&
                 (page.pageKind == BrowsePageKind.HOME || page.pageKind == BrowsePageKind.DYNAMIC_FEED ||
                     (tabs.bounds != null && structureChanged))
         } else false
@@ -1266,7 +1266,7 @@ internal class AndroidAccountBrowseWorkflow(
                 (tabEvidence?.bounds != null && structureChanged)
             NAV_ACTION_HOME_TAB -> feedConfirmed ||
                 (page.pageKind == BrowsePageKind.HOME && page.confidence >= 80 &&
-                    !isRetainedObstructionEvidence(page.reason) && tabEvidence?.bounds != null) ||
+                    !isRetainedObstructionEvidence(page) && tabEvidence?.bounds != null) ||
                 (tabEvidence?.bounds != null && structureChanged)
             NAV_ACTION_BACK -> backPageEvidence
             else -> false
@@ -1327,7 +1327,7 @@ internal class AndroidAccountBrowseWorkflow(
             return "Debug 恢复启动等待：尚未通过首页/动态页结构指纹确认；当前 Activity=${page.activityClass.ifBlank { "尚未报告" }}；pageKind=$pageKind"
         }
 
-        if (page.confidence < 80 || isRetainedObstructionEvidence(page.reason)) {
+        if (page.confidence < 80 || isRetainedObstructionEvidence(page)) {
             return "已确认页面身份仅为短期上下文，当前页面仍被遮挡；等待新鲜指纹，不授权刷新或导航"
         }
         val feedReady = pageKind == BrowsePageKind.DYNAMIC_FEED && socialBrowsePort.inspectFeed().ready
@@ -1353,7 +1353,7 @@ internal class AndroidAccountBrowseWorkflow(
             return
         }
         if (handleMomoPopup()) return
-        if (isRetainedObstructionEvidence(page.reason)) {
+        if (isRetainedObstructionEvidence(page)) {
             addLog("动态页已由先前成功指纹确认；当前识别锚点被遮挡，保留任务并等待遮挡消失，不执行滑动")
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
@@ -1484,7 +1484,7 @@ internal class AndroidAccountBrowseWorkflow(
             (tabEvidence.selectionKnown && tabEvidence.selected) ||
                 (!tabEvidence.selectionKnown && accountBrowseSession.dynamicTabClickConfirmed)
             )) || (page.pageKind == BrowsePageKind.DYNAMIC_FEED && page.confidence >= 80 &&
-            !isRetainedObstructionEvidence(page.reason) && readiness.ready)
+            !isRetainedObstructionEvidence(page) && readiness.ready)
         if (!readiness.ready || !dynamicTabConfirmed) {
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_DYNAMIC_TAB
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
@@ -1680,12 +1680,12 @@ internal class AndroidAccountBrowseWorkflow(
             (tabEvidence.selectionKnown && tabEvidence.selected) ||
                 (!tabEvidence.selectionKnown && accountBrowseSession.dynamicTabClickConfirmed)
             )) || (page.pageKind == BrowsePageKind.DYNAMIC_FEED && page.confidence >= 80 &&
-            !isRetainedObstructionEvidence(page.reason) && readiness.ready)
+            !isRetainedObstructionEvidence(page) && readiness.ready)
         val homeConfirmed = (tabEvidence.homeTabBounds != null && (
             (tabEvidence.homeSelectionKnown && tabEvidence.homeSelected) ||
                 (!tabEvidence.homeSelectionKnown && dynamicTabConfirmed)
             )) || (page.pageKind == BrowsePageKind.DYNAMIC_FEED && page.confidence >= 80 &&
-            !isRetainedObstructionEvidence(page.reason) && readiness.ready)
+            !isRetainedObstructionEvidence(page) && readiness.ready)
         val currentSnapshot = if (readiness.ready && dynamicTabConfirmed && homeConfirmed &&
             readiness.scrollBounds != null
         ) socialBrowsePort.captureVisibleFeedSnapshot(listOnly = true) else ""
@@ -2139,7 +2139,7 @@ internal class AndroidAccountBrowseWorkflow(
             socialBrowsePort.captureVisibleFeedSnapshot(listOnly = false)
         } else ""
         val afterPage = socialBrowsePort.inspectPage()
-        val obstructionRetained = isRetainedObstructionEvidence(afterPage.reason)
+        val obstructionRetained = isRetainedObstructionEvidence(afterPage)
         log("第 ${accountBrowseSession.swipeCount + 1} 轮滑动后可见节点快照：${afterSnapshot.ifBlank { "动态列表快照不可用" }}")
         // Check for an observed obstruction before treating a missing scroll event as gesture
         // failure. A foreground banner/modal may intercept the swipe while the underlying feed
@@ -2527,7 +2527,7 @@ internal class AndroidAccountBrowseWorkflow(
     /** Phase reconciliation only: no gesture, BACK, or new list position proof is minted here. */
     private fun resumeFeedReturnIfConfirmed(page: BrowsePageEvidence): Boolean {
         if (page.pageKind != BrowsePageKind.DYNAMIC_FEED ||
-            isRetainedObstructionEvidence(page.reason) ||
+            isRetainedObstructionEvidence(page) ||
             !accountBrowseRuntime.canResumeFeedReturn(page, matchDynamicFeedRoute(page)) ||
             socialBrowsePort.inspectPopup() != null
         ) return false
@@ -2700,7 +2700,7 @@ internal class AndroidAccountBrowseWorkflow(
     private fun currentObservedContentWindow(page: BrowsePageEvidence): WindowRef? =
         page.observedWindow?.takeIf {
             page.pageKind.isDynamicContent && page.windowAvailable && page.confidence >= 80 &&
-                page.fingerprint.isNotBlank() && !isRetainedObstructionEvidence(page.reason) &&
+                page.fingerprint.isNotBlank() && !isRetainedObstructionEvidence(page) &&
                 it.packageName == page.packageName && it.activityClass == page.activityClass &&
                 it.windowId == page.windowId && accessibilityGateway.isWindowCurrent(it)
         }
@@ -2853,7 +2853,7 @@ internal class AndroidAccountBrowseWorkflow(
         comment: ImageCommentReadingProgress
     ): BrowseContentEvidence.Image? {
         if (page.pageKind != BrowsePageKind.IMAGE_VIEWER || page.confidence < 80 ||
-            page.fingerprint != comment.request.fingerprint || isRetainedObstructionEvidence(page.reason) ||
+            page.fingerprint != comment.request.fingerprint || isRetainedObstructionEvidence(page) ||
             !accessibilityGateway.isWindowCurrent(comment.request.window) ||
             socialBrowsePort.inspectPopup() != null
         ) return null
@@ -3182,7 +3182,7 @@ internal class AndroidAccountBrowseWorkflow(
                     val dispatchPage = socialBrowsePort.inspectPage()
                     return dispatchPage.pageKind == BrowsePageKind.IMAGE_VIEWER &&
                         dispatchPage.confidence >= 80 && dispatchPage.fingerprint == progress.fingerprint &&
-                        !isRetainedObstructionEvidence(dispatchPage.reason) &&
+                        !isRetainedObstructionEvidence(dispatchPage) &&
                         socialBrowsePort.inspectPopup() == null && hasUnobstructedImageReading(dispatchPage)
                 }
 
@@ -3309,7 +3309,7 @@ internal class AndroidAccountBrowseWorkflow(
             !accountBrowseSession.touchActive && !isGlobalTouchActive() &&
                 accountBrowseRuntime.canExecuteAutomaticStep() &&
                 accessibilityGateway.isWindowCurrent(window) && fresh.confidence >= 80 &&
-                !isRetainedObstructionEvidence(fresh.reason) &&
+                !isRetainedObstructionEvidence(fresh) &&
                 fresh.fingerprint == page.fingerprint && fresh.pageKind == page.pageKind &&
                 (source != MomoNavigationController.ReturnSource.LOCATION ||
                     accountBrowseRuntime.isLocationRecoveryWindow(window))
@@ -3390,7 +3390,7 @@ internal class AndroidAccountBrowseWorkflow(
         if (accountBrowseSession.imageBrowserActive) {
             val returnedPage = socialBrowsePort.inspectPage()
             val returnedToDetail = returnedPage.pageKind == BrowsePageKind.DETAIL &&
-                returnedPage.confidence >= 80 && !isRetainedObstructionEvidence(returnedPage.reason)
+                returnedPage.confidence >= 80 && !isRetainedObstructionEvidence(returnedPage)
             if (accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_DYNAMIC_TAB ||
                 accountBrowsePhase == AccountBrowsePhase.VERIFY_NAVIGATION_ACTION ||
                 accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_FEED_STABLE
@@ -3663,7 +3663,7 @@ internal class AndroidAccountBrowseWorkflow(
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
-        if (isRetainedObstructionEvidence(page.reason)) {
+        if (isRetainedObstructionEvidence(page)) {
             resetReturnSourceSamples()
             log("动态详情返回后检测到临时遮挡；仅保留上一页面上下文，不认定已经返回列表，等待遮挡消失后重新确认")
             accountBrowseSession.returnedStableSamples = 0

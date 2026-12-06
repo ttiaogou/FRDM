@@ -1035,7 +1035,13 @@ internal class MomoSocialAdapter(
                     confidence = 35,
                     reason = "页面遮挡（dialogWindowId=${dialogWindowId ?: "same-window-popup"}）；沿用同一窗口代次内最近确认的${retainedKind.name}身份；" +
                         "仅保留页面上下文，不授权点击/滚动/OCR/BACK，等待遮挡消失后重新识别",
-                    nodeCount = 0
+                    nodeCount = 0,
+                    obstructionEvidence = BrowsePageObstructionEvidence(
+                        source = if (dialogWindowId != null)
+                            BrowsePageObstructionEvidence.Source.DIALOG_WINDOW
+                        else BrowsePageObstructionEvidence.Source.SAME_WINDOW_POPUP,
+                        blockingWindowId = dialogWindowId
+                    )
                 )
             }
         }

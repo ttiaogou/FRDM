@@ -664,19 +664,30 @@
 
 ## P4 批次 2：手势运行时未派发事实传递（B-24）
 
-- 状态：专项测试通过；已完成差异核验，待与本检查点一同原子提交/推送及CI。
+- 状态：已随B-19完整弹窗闭环合并原子提交 `2739cfa4f2bdd18e30e68947a9fc83aecc83ee18` 并推送；CI run `47698801753` SUCCESS（完整工作流）。
 - `GestureExecutionResult.dispatchFact` 从仅由status推导的只读属性改为显式事实字段，默认仍保持既有status映射；`GestureExecutionCoordinator` 仅在持有正向平台前撤销证据的四条路径（执行上下文在派发前失效、活动命令派发前撤销、排队命令取消、页面代次变化清除过期排队命令）显式回传 `NOT_DISPATCHED`。派发后平台取消/终态仍使用status默认的 `UNKNOWN`；`COMPLETED` 仍为 `COMPLETED`，未改手势派发/可视化/槽位/算法。
 - `MomoInterceptionRecoveryPolicy.admissionStatus` 的 reason 正则与策略包装已移除；唯一适配consumer直接读 `result.dispatchFact`，只有 `NOT_DISPATCHED` 才映射到该child状态机既有 `DEFERRED`分支。取消 reason 内容被改写不再影响回退决策；正常取消不被提升为未派发。
 - 验证：`:gesture-runtime:test`通过；`MomoPrivateFollowUpRecoveryTest` app单测通过。运行时测试明确断言 queued/page-transition pre-dispatch 为 `NOT_DISPATCHED`，已平台派发后出现页面切换终态仍为 `UNKNOWN`；适配器保护测试覆盖同样的回退与UNKNOWN重检/限时行为。旧 `pageTransitionBeforeDispatch`/`admissionStatus`符号全仓 `rg`无生产或测试残留；`git diff --check`通过。
 - 保留的原因字符串仍仅用于诊断展示，不参与行为分类；未改变私聊拦截开关读取、相册控制、平台终态、撤销状态机或用户触摸控制。
-- 下一位置：P4批次3已实施B-19，精确结果与验证见下节。B-18 ACTION_DISMISS授权冲突仍独立阻塞关闭动作契约扩展；B-20/33/35结构化页面事实、B-27/28/46继续逐批施工，不受该冲突阻塞。
+- 下一位置：P4批次3 B-19与本批B-24均已包含在 `2739cfa4`；随后实施B-20结构化obstruction事实。B-18 ACTION_DISMISS授权冲突仍独立阻塞关闭动作契约扩展；B-33/35、B-27/28/46继续逐批施工，不受该冲突阻塞。
 
-## P4 批次 3：弹窗动作派发事实与不重放回执（B-19）
+## P4 批次 3：弹窗动作与手势派发事实闭环（B-19/B-24）
 
-- 状态：实现及专项闭环测试通过；待本次提交、推送与CI。
+- 状态：已原子提交 `2739cfa4f2bdd18e30e68947a9fc83aecc83ee18` 并推送；CI run `47698801753` SUCCESS（完整工作流）。
 - 合同：`ActionResult`沿用既有`ActionDispatchFact`，旧构造默认正向`performed`映射`PLATFORM_ACCEPTED`、其余保守为`UNKNOWN`；Android Gateway 对租约/ready/window/目标解析等平台调用前拒绝明确返回`NOT_DISPATCHED`，只在进入`performSemanticNodeAction`后分别返回`PLATFORM_ACCEPTED`或`UNKNOWN`。不再把`performed=false`本身当成未执行事实。
 - Workflow：语义dismiss只有`NOT_DISPATCHED`才可尝试物理回退；回退前重新检查非敏感弹窗、相同签名、同一精确window及完全一致的关闭bounds/target bounds。`UNKNOWN`/`ADMITTED`/`PLATFORM_ATTEMPTED`不改用坐标、不直接重试，按现有弹窗签名保存未知结果闩锁，只读重扫；弹窗消失或签名改变才重置。仅真实已派发/不确定调用占用既有attempt budget；手势正向未派发结果退款，目标无效/失效不计真实尝试。已接受关闭继续等待重新扫描证明消失，确认仍在时沿用原两次上限和延迟。
 - 所有自动动作仍受原Browse节点动作授权、gesture统一通道及popup敏感分类保护。未扩大`ACTION_DISMISS`可适用的弹窗或审批范围；B-18关于当前`ACTION_DISMISS`与规范关系的原冲突仍待既定裁决。
 - 新增/迁移测试：`AndroidBrowseWorkflowReturnTest.unknownSystemDismissResultIsNotReplayedOrConvertedToCoordinateFallback`验证UNKNOWN不调用坐标、同popup不二次调用；`onlyConfirmedNotDispatchedDismissMayUseSameFreshCloseTargetAndDoesNotSpendBudget`验证仅已证未派发且bounds未变才尝试回退，未派发不消耗计数、目标变化拒绝。`AccountBrowseSessionStateOwnerTest.unknownPopupOutcomeIsRetainedUntilPopupStateChangesOrSessionReset`验证闩锁的runtime所有权和清理；现有`MomoPrivateFollowUpRecoveryTest`的真实关闭失败预算、未知不重放仍保留。
-- 本地验证：`:gesture-runtime:test`、`:business:test --tests BrowseGoldenClosureTest --tests AccountBrowseSessionStateOwnerTest`、`:app:testDebugUnitTest --tests AndroidBrowseWorkflowReturnTest --tests MomoPrivateFollowUpRecoveryTest`通过；`verify_boundaries.py`、`git diff --check`通过。并发测试最初遇到共享Gradle缓存文件模式写竞争，串行单任务重跑通过，未有代码编译/断言失败。
-- B-19当前实现范围完成；P4剩余闭环从B-20结构化obstruction证据迁移开始，独立保留B-18授权冲突和B-29页面指纹证据门槛。
+- 本地验证：`:gesture-runtime:test`、`:business:test --tests BrowseGoldenClosureTest --tests AccountBrowseSessionStateOwnerTest`、`:app:testDebugUnitTest --tests AndroidBrowseWorkflowReturnTest --tests MomoPrivateFollowUpRecoveryTest`通过；`verify_boundaries.py`、`git diff --check`通过。并发测试最初遇到共享Gradle缓存文件模式写竞争，串行单任务重跑通过，未有代码编译/断言失败。推送后完整CI成功。
+- B-19当前实现范围完成；P4后续完整业务闭环从B-20结构化obstruction证据迁移开始，独立保留B-18授权冲突和B-29页面指纹证据门槛。
+
+## P4 批次 4：动态浏览遮挡结构事实闭环（B-20）
+
+- 状态：实现和目标业务回归通过；`git diff --check`通过。已完成差异核验，待与本检查点原子提交/推送及CI。
+- 实施：`BrowsePageEvidence`增加可空`BrowsePageObstructionEvidence`，来源枚举区分同窗popup与独立dialog window，并携带可用的阻挡window ID。`MomoSocialAdapter.inspectPage`只在确实通过popup检查或观察到dialog window、且保留已有页面身份的分支产出该事实。`AccountBrowseRecoveryExecutor`及workflow现有全部遮挡分流统一消费该结构化事实。
+- 旧代码退役：彻底删除以`reason.lowercase().contains(...)`判断“页面遮挡/仅保留上下文/dialogWindowId/modal overlay/遮挡消失”的字符串分类；workflow无任何reason字符串遮挡调用或重复分类器。`reason`保留原诊断用途，安全闸门仍要求原页面置信度、身份/指纹、window/generation、实时目标与popup检查。
+- 回归迁移：保留原workflow中的安全阻断位置；原来仅用中文原因模拟遮挡的测试夹具改为真实类型事实。新增测试证明诊断文案可任意改变、包含“遮挡”也不会成为分类输入；真实结构事实会阻止详情确认并保留dialog window ID。
+- 本地验证：`:business:test --tests BrowseGoldenClosureTest`与`:app:testDebugUnitTest --tests AndroidBrowseWorkflowReturnTest --tests MomoPageObservationProtectionTest`以`--rerun-tasks`强制执行并通过（67个Gradle任务执行完成）；`verify_boundaries.py`通过、架构gesture safety unittest 23项通过、`git diff --check`通过。CI待本批提交后确认。
+- 变更：5个既有源/测试文件加检查点，共`+90/-38`行，无新文件；四个生产Kotlin文件+41/-31行，测试+32/-1行，检查点+17/-6行。差异已完成逐文件核验。
+- 未解决事项：B-18 ACTION_DISMISS授权冲突、B-10 Activity代次正反例证据缺口、B-11 X02 dialog close目标证据缺口、B-29受授权保护的页面指纹证据缺口均保持未核销，不由本批替代或扩大授权。
+- 下一位置：继续B-33/B-35动态返回观察旧链定向替代核验与条件退役，再做B-27/B-28/B-46媒体及图片闭环；P5后进入P6集中退化、全量回归、APK构建、最终SHA CI与真机待验收清单。

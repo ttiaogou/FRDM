@@ -18,8 +18,18 @@ data class BrowsePageEvidence(
     /** Fresh window for a verified non-content location page. */
     val locationWindow: WindowRef? = null,
     /** Window observed with this positive classification. Carries no write permission. */
-    val observedWindow: WindowRef? = null
+    val observedWindow: WindowRef? = null,
+    /** Current physical obstruction that caused an already-known page identity to be retained. */
+    val obstructionEvidence: BrowsePageObstructionEvidence? = null
 )
+
+/** Structural source of a retained-page obstruction; diagnostic reason text is never consulted. */
+data class BrowsePageObstructionEvidence(
+    val source: Source,
+    val blockingWindowId: Int? = null
+) {
+    enum class Source { SAME_WINDOW_POPUP, DIALOG_WINDOW }
+}
 
 enum class BrowsePageKind {
     UNKNOWN,
