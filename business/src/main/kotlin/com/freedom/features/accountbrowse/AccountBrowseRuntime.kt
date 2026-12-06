@@ -1138,7 +1138,8 @@ class AccountBrowseRuntime(
         val entry = session.cardEntryEvidence ?: return false
         val destination = entry.destination ?: return false
         return isSessionEnabled() && !isTouchActive() && restoredBusinessCheckpoint == null &&
-            phase in setOf(AccountBrowsePhase.WAIT_FOR_CARD_OPEN, AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD) &&
+            (phase in setOf(AccountBrowsePhase.WAIT_FOR_CARD_OPEN, AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD) ||
+                (phase == AccountBrowsePhase.WAIT_FOR_LIST_RETURN && session.detailFingerprint.isBlank())) &&
             (phase == AccountBrowsePhase.WAIT_FOR_CARD_OPEN || entry.completed) &&
             entry.runGeneration == currentRunGeneration() && session.sourceFingerprint.isNotBlank() &&
             session.sourceSnapshot.isNotBlank() && window.packageName == targetPackage() &&

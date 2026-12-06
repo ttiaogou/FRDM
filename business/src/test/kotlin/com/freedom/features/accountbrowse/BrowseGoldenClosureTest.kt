@@ -627,8 +627,15 @@ class BrowseGoldenClosureTest {
         assertTrue(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1003L))
         assertEquals(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, runtime.phase)
         assertEquals("original-position", runtime.session.sourceSnapshot)
-        runtime.clearCardEntryEvidence()
         runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+        // Terminal return alone must not erase the exact card-to-location ledger.
+        assertTrue(runtime.isLocationRecoveryWindow(destination))
+        assertFalse(runtime.isLocationRecoveryWindow(destination.copy(generation = 17L)))
+        assertFalse(runtime.isLocationRecoveryWindow(destination.copy(windowId = 368)))
+        runtime.session.detailFingerprint = "unrelated-detail"
+        assertFalse(runtime.isLocationRecoveryWindow(destination))
+        runtime.session.detailFingerprint = ""
+        runtime.clearCardEntryEvidence()
         assertFalse(runtime.isLocationRecoveryWindow(destination))
         assertEquals("original-position", runtime.session.sourceSnapshot)
     }

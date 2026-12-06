@@ -2488,6 +2488,17 @@ internal class AndroidAccountBrowseWorkflow(
             socialBrowsePort.inspectPopup() != null
         ) return false
         accountBrowseRuntime.cancelScheduledStep()
+        // A fresh feed may arrive before the terminal callback. Retire only
+        // the pending return belonging to the visit being reconciled here.
+        activeBrowseGestureRequestId?.takeIf {
+            it.startsWith("accountbrowse-detail-return-") ||
+                it.startsWith("accountbrowse-detail-comment-return-") ||
+                it.startsWith("accountbrowse-location-return-")
+        }?.let { commandId ->
+            activeBrowseGestureRequestId = null
+            accountBrowseSession.gestureInFlight = false
+            gesturePolicy.cancelActive(commandId, "account_browse_feed_already_returned")
+        }
         accountBrowseSession.imageBrowserActive = false
         accountBrowseSession.imageBrowserReturnActivityClass = ""
         accountBrowseSession.imagePagingProgress = null
@@ -2616,6 +2627,11 @@ internal class AndroidAccountBrowseWorkflow(
             awaitContentPageEvidence(fresh, "地点动态返回前页面复核失败；不执行 BACK")
             return
         }
+        if (accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_LIST_RETURN) {
+            resetReturnSourceSamples()
+            accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
+            addLog("地点动态返回未确认；原卡片归属与当前窗口连续复核成立，重新定位返回组件")
+        }
         dispatchBrowseReturn(fresh, window) { fact ->
             if (fact == ActionDispatchFact.NOT_DISPATCHED) {
                 scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
@@ -2624,7 +2640,7 @@ internal class AndroidAccountBrowseWorkflow(
     }
 
     private fun finishLocationReturn() {
-        accountBrowseRuntime.clearCardEntryEvidence()
+        // Keep the actual card navigation ledger until destination proof, not a gesture receipt.
         accountBrowseSession.detailFingerprint = ""
         accountBrowseSession.detailActivityClass = ""
         accountBrowseSession.lastStableFingerprint = ""
@@ -3611,6 +3627,18 @@ internal class AndroidAccountBrowseWorkflow(
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
+        if (page.pageKind == BrowsePageKind.LOCATION_FEED && page.windowAvailable &&
+            page.confidence >= 80 && page.fingerprint.isNotBlank() &&
+            page.locationWindow?.let(accountBrowseRuntime::isLocationRecoveryWindow) == true
+        ) {
+            accountBrowseSession.returnedStableSamples = 0
+            accountBrowseSession.lastReturnedSnapshot = ""
+            if (System.currentTimeMillis() < accountBrowseSession.deadlineAt) {
+                resetReturnSourceSamples()
+                scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            } else recoverUnexpectedLocation(page)
+            return
+        }
         if (!page.windowAvailable || page.confidence < 80 || page.fingerprint.isBlank() ||
             page.pageKind == BrowsePageKind.UNKNOWN || page.pageKind == BrowsePageKind.OTHER ||
             page.pageKind == BrowsePageKind.LOCATION_FEED
@@ -3632,6 +3660,7 @@ internal class AndroidAccountBrowseWorkflow(
         if ((lateContentArrival || mediaReturnedToDetail) &&
             page.confidence >= 80 && page.fingerprint.isNotBlank()
         ) {
+            if (lateContentArrival) accountBrowseRuntime.clearCardEntryEvidence()
             accountBrowseSession.detailFingerprint = ""
             accountBrowseSession.detailActivityClass = ""
             accountBrowseSession.lastStableFingerprint = ""
