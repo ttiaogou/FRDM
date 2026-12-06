@@ -120,6 +120,56 @@ class MomoDynamicDetailFingerprintPolicyTest {
             val projected = MomoPageInspector.projectNearbyPage(display, list + actualInfo + extra) as NearbyPage.ListPage
             assertEquals(listOf(description), projected.userTargets)
         }
+        // Actual live badge is a non-clickable label inside the media entry;
+        // actual room badge is a clickable label under the avatar. Either makes
+        // the entire positive user container unsafe, including nickname/description.
+        val liveMedia = node(shell + 1, kind = "ViewGroup", bounds = ScreenRect(180, 450, 510, 590))
+        val liveEntry = node(shell + listOf(1, 0), bounds = ScreenRect(180, 450, 340, 590), clickable = true)
+        val liveBadge = node(shell + listOf(1, 0, 1), kind = "TextView",
+            bounds = ScreenRect(277, 480, 343, 520), label =
+                MomoPageInspector.nearbyNodeLabel("", "TextView", true) { "直播" })
+        val roomInfo = actualInfo.map { item ->
+            if (item.path == base + 0) item.copy(kind = "FrameLayout", clickable = true) else item
+        }
+        val avatar = node(base + listOf(0, 0), kind = "ImageView", bounds = ScreenRect(0, 300, 150, 400))
+        val roomBadge = node(base + listOf(0, 1), kind = "TextView",
+            bounds = ScreenRect(57, 365, 145, 400), clickable = true, label =
+                MomoPageInspector.nearbyNodeLabel("", "TextView", true) { "聊天室" })
+        val bottomNavigation = node(listOf(9), id = "tab_item_tv_label", kind = "TextView",
+            bounds = ScreenRect(180, 1520, 240, 1590), label = "直播")
+        fun projectedTargets(extra: List<MomoPageInspector.NearbyNode>) =
+            (MomoPageInspector.projectNearbyPage(display, list + actualInfo + extra) as NearbyPage.ListPage).userTargets
+        assertEquals(listOf(description), projectedTargets(listOf(bottomNavigation)))
+        assertTrue(projectedTargets(listOf(liveMedia, liveEntry, liveBadge, bottomNavigation)).isEmpty())
+        assertTrue((MomoPageInspector.projectNearbyPage(display,
+            list + roomInfo + avatar + roomBadge + bottomNavigation) as NearbyPage.ListPage).userTargets.isEmpty())
+        assertTrue(projectedTargets(listOf(liveMedia, liveEntry, liveBadge.copy(visible = false))).isEmpty())
+        assertEquals("", MomoPageInspector.nearbyNodeLabel("", "TextView", true) { "直播第三天" })
+        assertEquals("", MomoPageInspector.nearbyNodeLabel("", "TextView", true) { "ordinary description" })
+        assertEquals("", MomoPageInspector.nearbyNodeLabel("tab_item_tv_label", "TextView", false) {
+            error("out-of-scope user text must not be read")
+        })
+        assertEquals("动态296", MomoPageInspector.nearbyNodeLabel("tv_tab_title", "TextView", false) { "动态296" })
+
+        // A mixed screen must keep its ordinary user; do not blacklist the page.
+        fun translated(nodes: List<MomoPageInspector.NearbyNode>, rowIndex: Int, dy: Int) =
+            nodes.map { item ->
+                val b = item.bounds
+                item.copy(path = row.dropLast(1) + rowIndex + item.path.drop(row.size),
+                    bounds = ScreenRect(b.left, b.top + dy, b.right, b.bottom + dy))
+            }
+        val mixed = MomoPageInspector.projectNearbyPage(display, list.dropLast(1) + actualInfo +
+            translated(actualInfo + liveMedia + liveEntry + liveBadge, 1, 400) +
+            translated(roomInfo + avatar + roomBadge, 2, 800) + bottomNavigation) as NearbyPage.ListPage
+        assertEquals(listOf(description), mixed.userTargets)
+        // The platform clips bounds to the visible list, so absence of a badge in
+        // a boundary row cannot establish safety even when some text is visible.
+        val clipped = actualInfo.map { item ->
+            if (item.path == row) item.copy(bounds = ScreenRect(0, 100, 720, 600)) else item
+        }
+        assertTrue((MomoPageInspector.projectNearbyPage(display, list + clipped) as NearbyPage.ListPage)
+            .userTargets.isEmpty())
+
         val partialCover = node(listOf(8), bounds = description, clickable = true)
         val covered = MomoPageInspector.projectNearbyPage(display, list + actualInfo + partialCover) as NearbyPage.ListPage
         assertEquals(listOf(nickname), covered.userTargets)

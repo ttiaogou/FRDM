@@ -134,7 +134,9 @@ internal class MomoPageInspector(
                             ?.substringAfterLast('/').orEmpty()
                     }
                     val id = contentId ?: rawId.substringAfterLast('/').substringAfterLast(':')
-                    val className = runCatching { node.className?.toString().orEmpty().substringAfterLast('.') }
+                    val className = if (nearbyWindow != null)
+                        read("") { node.className?.toString().orEmpty().substringAfterLast('.') }
+                    else runCatching { node.className?.toString().orEmpty().substringAfterLast('.') }
                         .getOrDefault("")
                     val bounds = Rect()
                     if (strictWindow != null) node.getBoundsInScreen(bounds)
@@ -144,8 +146,12 @@ internal class MomoPageInspector(
                         ancestors = ancestors,
                         id = id,
                         className = className,
-                        text = if (nearbyWindow == null || id in NEARBY_TEXT_IDS)
-                            read("") { node.text?.toString()?.trim().orEmpty() } else "",
+                        text = if (nearbyWindow == null)
+                            read("") { node.text?.toString()?.trim().orEmpty() }
+                        else nearbyNodeLabel(id, className,
+                            "pagertabcontent" in ancestors && "view_root" in ancestors) {
+                            read("") { node.text?.toString()?.trim().orEmpty() }
+                        },
                         visible = read(false) { node.isVisibleToUser } &&
                             bounds.width() > 0 && bounds.height() > 0,
                         selected = runCatching { node.isSelected || node.isChecked }.getOrDefault(false),
@@ -1227,6 +1233,17 @@ internal class MomoPageInspector(
         private const val CONTENT_MAX_DURATION_NS = 350_000_000L
 
         private val NEARBY_TEXT_IDS = setOf("tab_title", "tv_tab_title", "loading_more_text")
+        private val NEARBY_UNSAFE_ENTRY_LABELS = setOf("直播", "聊天室")
+
+        // Only retain the existing structural labels or exact entry badges.
+        // No nickname, description or other user text survives the nearby scan.
+        internal fun nearbyNodeLabel(id: String, kind: String, insidePager: Boolean,
+                                     readText: () -> String): String = when {
+            id in NEARBY_TEXT_IDS -> readText()
+            insidePager && kind == "TextView" ->
+                readText().takeIf { it in NEARBY_UNSAFE_ENTRY_LABELS }.orEmpty()
+            else -> ""
+        }
         private val nearbyDynamicCount = Regex("动态\\s*([0-9]+)")
 
         internal fun projectNearbyPage(display: ScreenRect, nodes: List<NearbyNode>): NearbyPage? {
@@ -1260,8 +1277,15 @@ internal class MomoPageInspector(
                             group.childOf(info) && group.kind == "ViewGroup" &&
                                 descendants(group).count { it.kind == "TextView" } >= 2
                         } ?: return@mapNotNull null
-                        // The positive user-info structure can contain age/gender icons and
-                        // independently clickable badges. They are not a reason to reject the row.
+                        // User recognition above is unchanged. A live/room badge makes the
+                        // entire recognized row an unsafe navigation target, not just the badge.
+                        // Viewport-edge rows may hide such a badge in clipped descendants.
+                        if (row.bounds.top <= viewport.top || row.bounds.bottom >= viewport.bottom ||
+                            nodes.any { it.below(row) && it.kind == "TextView" &&
+                                it.label in NEARBY_UNSAFE_ENTRY_LABELS }
+                        ) return@mapNotNull null
+
+                        // Ordinary age/gender icons and independent media are not entry badges.
                         // Choose one actual non-clickable text region, not the whole info block.
                         descendants(textGroup).asSequence()
                             .filter { it.kind == "TextView" && !it.clickable }
