@@ -189,3 +189,19 @@
 - **B-09 精确裁决**：`ReceivedGreetingsChatEvidence.kt` 的三个函数 `matchesReceivedGreetingsChatHeader`、`collectReceivedGreetingsChatWindowEvidence`、`verifyReceivedGreetingsChatWindowEvidence` 均是委托给 `AiReplyPageEvidence.kt` 中 `chatHeaderMatchMode/collectChatWindowEvidence/verifyChatWindowEvidence` 的薄层；唯一生产consumer为 `AiReplyObservationRuntime.inspectGreetingChatAdmission` (`:1104–1109`)，三组实际负例/正例位于 `ReceivedGreetingsGoldenClosureTest.kt:485–588`。P2可迁移该runtime调用与测试到共享owner，实际删除三个转发函数；不得删除整文件或把unique `hasOffscreenGreetingChatLocators`（同文件另有runtime多处生产调用、明确延迟离屏locators admission，保护路径及树完整性）一并删除。必须原样保留wrong package/window/session/title拒绝和offscreen延迟断言；现阶段尚未退役。
 - **B-16/B-17 执行链核验**：全仓唯一平台 `GestureExecutionPort` 实现为 `gesture/gesture-android/.../AndroidGestureDispatcher.kt`，经 `AndroidAccessibilityGateway` 接入；`GestureExecutionCoordinator` 在原有command/lease边界向5参数入口传递精确 command ID 与`canDispatch`。接口仍有2/3/4/5参数默认重载，2–4参默认实现会降级/丢失commandId；生产使用5参由Android override接收，测试fake数量需在P1迁移前逐一核。Android平台实现：连续手势仅index=0调用`canDispatch`；后续`dispatchSegment(index+1)`在前段完成callback中直接派发，未重验撤权；`releaseContinuedPointer`通过零距离1ms、`willContinue=false`的实际平台stroke闭合仍按下的pointer，是保护所需动作，不得因canDispatch拒绝而省略释放。`gesture-android`模块 `build.gradle.kts`只选入4个Android主源码、无test sourceSet；CI没有该模块JUnit任务，Runtime mock测试不能冒充真实平台链验证。P1需保留算法/轨迹/时间/释放，建立执行期拒绝后“只释放、不新增空间移动”的等效可执行验证；若当前测试环境不能构造平台手势回调，明示设备待验，不用假测试声称已覆盖平台实现。
 - 本轮仅更新检查点，无生产/测试源码变更、无符号退役。P0仍未达§3 B9退出条件；继续针对全部463条覆盖逐文件关闭213 PARTIAL与249 caller-pending，并逐项闭合B01–51引用/处置矩阵。不得进入P1或将本增量冒充全仓审计完成。
+
+### P0/B9 接续增量：B01 逐调用分类与 B49 公共调用边界（2026-12-06）
+
+- **B-01 12个调用逐点分类**（旧 gate 本身不可整类删除）：
+  - `ensureAndroidRecoveryReady`（`AiReplyObservationRuntime.kt:1642`）是持久恢复的 live Android READY 闸门，KEEP；不可替换成普通页面准入。
+  - `handleInspectionSnapshot`（`:1969`）是已验证收到招呼主列表之后的普通列表进入首动作安全观察，保留当前包/实时READY及拒绝后只读等待，迁移为“父任务/主入口已授权 + 动作实时保护”，不依赖异常恢复总闸。
+  - `handlePrivateStartupDetailOwnership`（`:4133,4193`）把“真正待恢复列表”与“历史/已选择任务下手动观察详情”共享 gate；仅`pendingListRecovery`仍受恢复gate，其余合法已有任务的只读身份准备移到普通访问READY，保留双样本、路由、任务租约、窗口及无绑定不读/不写。
+  - `handleObservedPrivateDetail`（`:4408,4464`）是已持有或待确认的观察详情业务访问/身份回返；保留任务lease、同窗会话、当前主任务和触摸保护，普通详情缺Activity不能被异常恢复READY阻断；返回/跨窗仍要求既有真实来源身份及精确窗口。
+  - `privateDetailSearchReady`（`:6719`）合法私聊子事务内只读搜索准备，允许输入子控件未就绪时在同页安全搜索；不放开联系人绑定与发送资格。
+  - `observedConflictSourceCurrent`（`:9848`）仅给已观察冲突详情的安全返回源当前证据使用；保留原绑定、相同包/window/session、未发送、未触摸和访问lease，移除多余恢复业务READY后仍要由真实当前派发安全复核。
+  - `verifyConfirmedPrivateReturn`（`:10126`）、`scheduleReturnToSessionList`延迟执行的ObservedVisit二次确认（`:10260`）及 `privateReadDeferralPageReady`（`:11011`）是已有私聊访问的完成/局部阅读/返回验证；保留同window/session、发送与读取义务和父列表确认；仅恢复事务保留Recovery READY。
+  - `tryDeferUnreadableVisualVisit`（`:11039`，另一判定在`:11011`）是有界未读视觉样本重检/安全返回安排；普通详情只读不应要求恢复专用Activity，但当前会话、窗口代次、稳定样本、空闲发送状态及原Retry时序保留。
+- 上述普通/恢复分界已逐函数查看 `AiReplyObservationRuntime.kt` 的具体条件。实际批次仍须在调用处用已有权威 `MomoWindowPageFingerprint`/window generation 与动作层实时校验，不增加授权中心。`AndroidRecoveryExecutionGate`类型/真正恢复消费者和 READY 正负测试保持；不把缺Activity作为普遍放行条件。
+- **B-49 引用及模块合同**：`OcrPluginInstaller.downloadLatestPluginApk()` (`app/src/main/java/com/freedom/ocr/OcrPluginInstaller.kt:137`) 只转发 `downloadPluginApk(DEFAULT_PLUGIN_PACKAGE)`，常量定义位于`:349`；对全仓 app、business、资源、Gradle、测试、外部接口可见搜索无调用。`MainActivity.kt:1545` 当前实际按清单项 `packageName` 调用 `downloadPluginApk`，应用由`:app`作为application构建，非已发布library/SDK。P5可方法级删除旧无参包装和仅其使用的默认包常量；保留目录选择、HTTPS/哈希/包/version/signer验证、系统安装用户确认及FileProvider边界。当前未修改或删除。
+- 检索证据：`rg -n -E 'downloadLatestPluginApk|DEFAULT_PLUGIN_PACKAGE|downloadPluginApk\\(' app/src/main/java app/src/test ocr-plugin* -g '*.kt' -g '*.xml' -g '*.gradle*' -g '*.kts'`；实际caller为 `MainActivity.kt:1545`。B36的旧AIDL binder在`OcrPluginService.onBind`对legacy action仍真注册，继续KEEP/BLOCKED，不能据B49移除。
+- B01当前实际调用集合与上述位置在B9候选索引逐条对照；其中混合函数要按条件分支拆分职责，矩阵全局裁决仍未最终签署。无生产代码变更；P0/B9尚未退出。
