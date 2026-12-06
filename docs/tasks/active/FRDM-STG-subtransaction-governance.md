@@ -1,6 +1,6 @@
 # STG — 全业务子事务准入、职责唯一与共享实现专项
 
-> 状态：STG-B1/B2 CI SUCCESS，真机待验；STG-C ID采集执行共用已实施，当前 CI/真机待验；执行分支：PP-DEV；审计证据基线：68d53f134b6c7e703c3795bb1e9563d25f342d9e；日期：2026-12-06。
+> 状态：STG-B1/B2/C CI SUCCESS，真机待验；STG-D 个人动态访问执行迁移已实施，当前 CI/真机待验；执行分支：PP-DEV；审计证据基线：68d53f134b6c7e703c3795bb1e9563d25f342d9e；日期：2026-12-06。
 > 本任务包含第一批全仓子事务专项审计及后续真机节点树复核的全部已识别问题，不是仅修资料页。任务书中的阶段、编号和候选接口是施工组织，不是新增架构层、状态中心或生产 API 的授权。
 > 用户裁决：主事务负责决策与授权，子事务负责执行与结果反馈。治理并非取消安全机制，而是消除重复安全所有权及额外业务阻断点，并消除重复生产代码。私聊、收到的招呼、附近的人必须共用个人资料页与现有个人动态浏览实现；前两者采集 ID，附近的人不采集 ID。
 
@@ -127,8 +127,8 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 |---|---|---|
 | A | 阶段台账已登记；实现待后续阶段 | 本轮固定 HEAD e520d120e3632ddcebc65efe9f700002fd1976ee；36对象定向裁决见 §6.1；G07 RETAIN、G11 OPEN；没有生产/测试改动，不核销 |
 | B | B1/B2 CI SUCCESS | 47631237404、47634370840；G11 设备待验，不核销 |
-| C | 实施，CI待验 | 同一 advanceIdentityProfileCapture、ProfileCapture.readVerifiedProfile、超时退休、原执行/返回；两来源隔离与现有架构断言迁移待CI |
-| D | 待施工 | 迁移个人动态 |
+| C | CI SUCCESS | [47636204638](https://github.com/ttiaogou/FRDM/actions/runs/47636204638)；真机/集中退化待验 |
+| D | 实施，CI待验 | PersonalDynamicVisit 独立访问实例；附近实际切流；原阈值/采样/动作事实/等待及父目的地证明保留；E 待接入 |
 | E | 待施工 | 三入口实际接入 |
 | F | 待施工 | 四路径与准入分层 |
 | G | 待施工 | 卡片/动态/其他门禁逐项裁决 |
@@ -206,6 +206,13 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 - 原两个入口只提供已有扫描预算、身份实例/运行及阶段守卫、招呼筛选证据观察和父阶段回调；返回结果为 Waiting、SourcePage 或 Finished(readout)。原资料页未确认时保持只读；招呼保留既有缺失快照/截断局部退出规则，私聊保留待新鲜证据；共同 viewport 不可用仍按既有超时，显式歧义不降级为缺失。最终身份解析/归档、原目标返回证明与缓存处理仍分别归原 owner，返回经既有共享 submitVerifiedProfileBackNavigation。无新状态中心，无附近 ID 调用，无 D/E 动态接入提前实施。
 - 现有 MomoIdentityProfileRecoveryTest 补两个访问实例的真实节点解析、不可见 ID、上滑后新鲜 ID、缺失/歧义、禁止二次滑动与隔离；保留原有回执和原返回验证测试。三个现有架构检测仅迁移重复方法体定位到共同实现，并加强两个真实调用者、单一实现、原守卫、预留先于执行及原返回保护；不删除检测、原语义断言不放宽。代码静态检查与提交后文件核验，CI/设备/集中退化待验；后续 D。
 - 安全边界：节点扫描和上滑前仍验证当前窗/实际资料结构，最终命令及租约门禁未改；初始多候选仍沿现有一次安全搜索判定，最终冲突不发布已验证 ID。不同业务的历史退出条件保留，未声明所有资料页执行（含 D/E）已经完成共享。
+
+### 6.5 STG-D 实施检查点（基线 `58ad702cc4bc49f015b2335d675588c1a2cff352`）
+
+- C CI [47636204638](https://github.com/ttiaogou/FRDM/actions/runs/47636204638) SUCCESS（架构、动作/黄金闭环、Freedom/OCR debug APK）；CodeQL/发布跳过。D 在现有 business/features/nearbybrowse/NearbyBrowseRuntime.kt 中提取 PersonalDynamicVisit，作为原个人动态子流程的唯一实现，不新增文件、模块、调度器、授权、平台识别或手势通道。原附近父事务已实际切流；只持有 LIST/SELECT/VISIT/VERIFY_LIST、选择与导航归属、唯一 pending、run/窗口、列表结果与业务诊断。子流程唯一持有 PROFILE/DYNAMIC/WAIT_RETURN/VERIFY_DYNAMIC、动态目标、去重行、实际滑动证据、无进展、返回源及过渡等待，每次访问新实例。
+- 原 sampleTarget/observeDynamicProgress 原样迁移（6–10 全部；11–30 抽 10–min(20,count)；31+ 抽 20–min(50,count)；原随机源；实际三次无进展探测）。count null/0–5 直接 BACK，>5 才进入动态；loading/incomplete、互关/已加载全部、抽样完成、滚动终点优先级、12 秒原有等待、未知回执不重放、动作动态证据及 matches 原语义保留。子流程从新鲜已归属的 observation 生成原 NearbyAction，并在父事务匹配/退休精确 pending 后消费回执；不持有独立 pending 或租约；父事务实际列表确认才记原闭环。异常误入的归属和返回组件仍由附近父事务确定，子流程只复用既有返回等待与回执状态。
+- 原 NearbyBrowseModeRuntimeAdapter/平台手势/统一返回/资料及动态指纹未改。D 的共用契约是 PersonalDynamicVisit 的 Step、advanceOwned、settleOwned、interruptOwned、observeOwnedSurface、resetScrollProof；调用方提供原命令 ID、当前访问的 run/时钟/随机源，且负责当前访问身份、授权、准确 pending、实际回归目标，不可将 Step.Dispatch 当授权。E 负责 AI 两来源接入当前实际平台执行与统一返回，禁止复制平台动作路径或启动整个附近模式；此阶段仅附近调用，不声称三源已接通。
+- 原 B03 BrowseGoldenClosureTest 不删改既有断言，新用例直接调用同一生产执行体，覆盖无附近列表入口、6 条抽样、未知数量跳过、两访问状态隔离、错误 run/非终态回执拒绝、返回等待不重放到不同来源、新访问重置。原 B03 全套阈值/采样、进度、误入、导航归属、触摸和返回闭环继续执行。静态核对原算法正文未变、唯一实现、提交后差异；本次 CI、集中退化/真机待验，NB-DEVICE-001 保持 VERIFY_PENDING。下一步 E，先核验 D CI。
 
 ## 7. Codex 工作入口（直接使用）
 

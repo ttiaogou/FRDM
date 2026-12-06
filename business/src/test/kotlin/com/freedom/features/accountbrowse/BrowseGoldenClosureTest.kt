@@ -5,6 +5,7 @@ import com.freedom.core.accessibility.events.SelfNavigationTransition
 import com.freedom.features.nearbybrowse.NearbyAction
 import com.freedom.features.nearbybrowse.NearbyActionKind
 import com.freedom.features.nearbybrowse.NearbyBrowseRuntime
+import com.freedom.features.nearbybrowse.PersonalDynamicVisit
 import com.freedom.features.nearbybrowse.NearbyObservation
 import com.freedom.features.nearbybrowse.NearbyPage
 import com.freedom.features.nearbybrowse.NearbyRecoverySource
@@ -184,6 +185,66 @@ class BrowseGoldenClosureTest {
                 f.step(NearbyActionKind.DYNAMIC_SCROLL)
             }
         }
+    }
+
+    @Test
+    fun personalDynamicVisitExecutesWithoutNearbyListAndIsolatesVisitProgress() {
+        var now = 100L
+        val window = WindowRef("com.immomo.momo", "Profile", 2L, 14)
+        val viewport = ScreenRect(0, 100, 700, 1400)
+        val first = PersonalDynamicVisit(8L, { now }, Random(17))
+        val second = PersonalDynamicVisit(9L, { now }, Random(17))
+        var sequence = 0
+        fun action(visit: PersonalDynamicVisit, page: NearbyPage, kind: NearbyActionKind): NearbyAction {
+            val snapshot = NearbyObservation(window, page)
+            visit.observeOwnedSurface(page)
+            val step = visit.advanceOwned(snapshot) { "visit-${++sequence}" }
+            assertTrue(step is PersonalDynamicVisit.Step.Dispatch)
+            return (step as PersonalDynamicVisit.Step.Dispatch).action.also {
+                assertEquals(kind, it.kind)
+                assertTrue(it.matches(snapshot))
+            }
+        }
+        val tab = action(first, NearbyPage.Profile(6, viewport, false), NearbyActionKind.DYNAMIC_TAB)
+        assertEquals(6, first.dynamicTarget)
+        val skip = action(second, NearbyPage.Profile(null, null, false), NearbyActionKind.BACK)
+        assertNull(second.dynamicTarget)
+        assertFalse(second.settleOwned(tab, ActionDispatchFact.COMPLETED))
+        assertFalse(first.settleOwned(tab, ActionDispatchFact.ADMITTED))
+        assertEquals(PersonalDynamicVisit.Stage.PROFILE, first.stage)
+        assertTrue(first.settleOwned(tab, ActionDispatchFact.COMPLETED))
+        assertTrue(second.settleOwned(skip, ActionDispatchFact.UNKNOWN))
+        assertEquals(PersonalDynamicVisit.Stage.WAIT_RETURN, second.stage)
+        assertEquals(skip, second.returnedFrom)
+        assertEquals(PersonalDynamicVisit.Step.Waiting,
+            second.advanceOwned(NearbyObservation(window, NearbyPage.Profile(null, null, false))) {
+                error("a return receipt cannot immediately create another command")
+            })
+        fun rows(count: Int) = NearbyPage.Dynamic(viewport, false, progress = NearbyDynamicProgress(
+            (0 until count).associateWith { index ->
+                ScreenRect(0, 100 + index * 100, 700, 200 + index * 100)
+            }, 6, canScrollForward = true, loading = false, complete = true))
+        val scroll = action(first, rows(5), NearbyActionKind.DYNAMIC_SCROLL)
+        assertEquals(5, first.sampledRowCount)
+        assertEquals(0, second.sampledRowCount)
+        assertTrue(first.settleOwned(scroll, ActionDispatchFact.COMPLETED))
+        val back = action(first, rows(6), NearbyActionKind.BACK)
+        assertEquals(NearbyDynamicEndReason.SAMPLE_TARGET_REACHED, back.dynamicExitReason)
+        assertFalse(back.dynamicBottom)
+        assertTrue(first.settleOwned(back, ActionDispatchFact.COMPLETED))
+        assertEquals(PersonalDynamicVisit.Stage.WAIT_RETURN, first.stage)
+        assertEquals(back, first.returnedFrom)
+        assertEquals(skip, second.returnedFrom)
+        now += 12_001L
+        assertEquals(PersonalDynamicVisit.Step.Waiting,
+            first.advanceOwned(NearbyObservation(window, NearbyPage.Profile(6, viewport, false))) {
+                error("a dynamic return must not replay on a different source")
+            })
+        val fresh = PersonalDynamicVisit(8L, { now }, Random(17))
+        assertNull(fresh.dynamicTarget)
+        assertEquals(0, fresh.sampledRowCount)
+        assertNull(fresh.returnedFrom)
+        assertEquals(PersonalDynamicVisit.Stage.PROFILE, fresh.stage)
     }
 
     @Test

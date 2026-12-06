@@ -1,5 +1,8 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## STG-D 个人动态访问执行迁移（CI_PENDING / 设备 NOT_RUN）
+- 基线 `58ad702cc4bc49f015b2335d675588c1a2cff352`，C CI 47636204638 SUCCESS。现有 NearbyBrowseRuntime.kt 提取 PersonalDynamicVisit，原附近主事务实际切流；每访问独立采样、阶段、回执/返回等待，父保留唯一 pending、选择、导航归属、实际列表确认及诊断。原随机/阈值/无进展/互关/底部/12s 等待、手势、平台及指纹不变。原 B03 补共享实例独立性测试，原断言保留。E 尚未接入私聊/招呼。当前 CI、退化、真机待验，NB-DEVICE-001 不核销。详见 STG §6.5。
+
 ## STG-C ID采集执行共享（CI_PENDING / 设备 NOT_RUN）
 - 基线 `99f94985f9f5b773bb96fd6ead60462d5287a255`，B2 CI 47634370840 SUCCESS。两入口接入 MomoSocialAdapter.advanceIdentityProfileCapture、ProfileCapture.readVerifiedProfile；旧两套 dispatch 退役，原状态、回执、租约、返回及父业务结果处理不变。共同超时退休；附近 ID 不接入。原 B01/B02 支撑测试与三处架构结构断言迁移，保留原保护、待CI及真机；STG-G01/G02 尚未核销，下一步 D。详见 STG §6.4。
 

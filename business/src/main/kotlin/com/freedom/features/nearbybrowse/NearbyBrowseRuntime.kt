@@ -97,40 +97,56 @@ data class NearbyAction(
     }
 }
 
-/** One transient visit. Platform receipts and positive observations each prove different facts. */
-class NearbyBrowseRuntime(
-    private val port: NearbyBrowsePort,
+private const val PROFILE_TRANSITION_WAIT_MS = 12_000L
+
+/**
+ * One personal-profile visit's dynamic execution, independent of the originating list
+ * or business. The parent supplies a fresh owned observation and the unique command ID,
+ * owns the pending command/lease, dispatches through the existing platform channel and
+ * confirms the actual return destination. This component neither grants write access
+ * nor chooses a contact or a return destination.
+ *
+ * A new instance is required for each visit. No sampled row, target, receipt or wait
+ * state is shared between callers.
+ */
+class PersonalDynamicVisit(
+    private val generation: Long,
     private val nowMs: () -> Long,
-    private val random: Random = Random.Default,
-    private val onDiagnostic: (RunDiagnosticInput) -> Unit = {}
+    private val random: Random
 ) {
-    private enum class Phase { LIST, SELECT, PROFILE, DYNAMIC, WAIT_RETURN, VERIFY_LIST, VERIFY_DYNAMIC }
-    private var run: Long? = null
-    private var phase = Phase.LIST
-    private var nextCommand = 0L
-    private var pending: NearbyAction? = null
-    private var scrollWindow: WindowRef? = null
-    private var selection: NearbyAction? = null
-    private var selectedFrom: NearbyAction? = null
-    private var transition: SelfNavigationTransition? = null
-    private var childWindow: WindowRef? = null
-    private var childDeadline = 0L
+    enum class Stage { PROFILE, DYNAMIC, WAIT_RETURN, VERIFY_DYNAMIC }
+
+    sealed interface Step {
+        data object Waiting : Step
+        data object Advanced : Step
+        data class Blocked(val reason: String) : Step
+        data class Dispatch(val action: NearbyAction) : Step
+    }
+
+    var stage = Stage.PROFILE
+        private set
+    private var transitionDeadline = 0L
     private var tabTransitionExpected = false
-    private var returnedFrom: NearbyAction? = null
-    private var requireEntryNavigation = false
-    private var reportedRecoveryGap: WindowRef? = null
-    private var reportedDecisionGap: Pair<WindowRef, String>? = null
-    private var roundActionId: String? = null
-    private var dynamicTarget: Int? = null
+    var returnedFrom: NearbyAction? = null
+        private set
+    var dynamicTarget: Int? = null
+        private set
     private val sampledRows = mutableSetOf<Int>()
     private var completedDynamicScroll: NearbyAction? = null
-    private var noDynamicProgress = 0
+    var noDynamicProgress = 0
+        private set
     private var stalledDynamicPage: NearbyPage.Dynamic? = null
+    val sampledRowCount: Int get() = sampledRows.size
 
-    private fun resetScrollProof() {
+    fun resetScrollProof() {
         completedDynamicScroll = null
         noDynamicProgress = 0
         stalledDynamicPage = null
+    }
+
+    /** A positive owned observation may establish the tab even while write access is held. */
+    fun observeOwnedSurface(page: NearbyPage) {
+        if (page is NearbyPage.Dynamic) tabTransitionExpected = false
     }
 
     private fun sampleTarget(count: Int): Int = when (count) {
@@ -159,6 +175,162 @@ class NearbyBrowseRuntime(
         }
     }
 
+    /**
+     * Plan one action using the current owned surface. Call only when the parent has no
+     * pending command and its existing write gate permits work. The parent still reserves
+     * the exact action and validates its target/lease at dispatch.
+     */
+    fun advanceOwned(snapshot: NearbyObservation, nextActionId: () -> String): Step {
+        val page = snapshot.page
+        val kind: NearbyActionKind
+        val bounds: ScreenRect?
+        var dynamicExit: NearbyDynamicEndReason? = null
+        when (stage) {
+            Stage.PROFILE -> {
+                if (page !is NearbyPage.Profile || page.selected) return Step.Waiting
+                if ((page.count ?: 0) > 5) {
+                    bounds = page.tab ?: return Step.Blocked("DYNAMIC_TAB_NOT_CONFIRMED")
+                    if (dynamicTarget == null) dynamicTarget = sampleTarget(requireNotNull(page.count))
+                    kind = NearbyActionKind.DYNAMIC_TAB
+                } else {
+                    bounds = null
+                    kind = NearbyActionKind.BACK
+                }
+            }
+            Stage.DYNAMIC -> {
+                if (page is NearbyPage.Profile && !page.selected) {
+                    // A terminal gesture receipt is not proof that its tab changed.
+                    // Wait for the transition, then use the fresh owned profile to retry.
+                    if (tabTransitionExpected && nowMs() < transitionDeadline) return Step.Waiting
+                    tabTransitionExpected = false
+                    stage = Stage.PROFILE
+                    return Step.Advanced
+                }
+                if (page !is NearbyPage.Dynamic) return Step.Waiting
+                observeDynamicProgress(snapshot.window, page)
+                dynamicExit = when {
+                    page.atBottom -> page.endReason ?: NearbyDynamicEndReason.LOADED_ALL
+                    dynamicTarget?.let { sampledRows.size >= it } == true ->
+                        NearbyDynamicEndReason.SAMPLE_TARGET_REACHED
+                    stalledDynamicPage == page -> NearbyDynamicEndReason.SCROLL_END_CONFIRMED
+                    else -> null
+                }
+                if (dynamicExit == null && page.progress?.loading == true) return Step.Waiting
+                if (dynamicExit == null && page.progress?.complete == false)
+                    return Step.Blocked("DYNAMIC_ROW_EVIDENCE_UNAVAILABLE")
+                bounds = if (dynamicExit == null) page.viewport else null
+                kind = if (dynamicExit == null) NearbyActionKind.DYNAMIC_SCROLL else NearbyActionKind.BACK
+            }
+            Stage.VERIFY_DYNAMIC -> {
+                stage = when (page) {
+                    is NearbyPage.Dynamic -> Stage.DYNAMIC
+                    is NearbyPage.Profile -> if (!page.selected) Stage.PROFILE else return Step.Waiting
+                    else -> return Step.Waiting
+                }
+                return Step.Advanced
+            }
+            Stage.WAIT_RETURN -> {
+                val source = returnedFrom ?: return Step.Waiting
+                // A receipt is not destination proof. Re-evaluate only the same owned
+                // source after the original transition wait; the parent proves arrival.
+                if (nowMs() < transitionDeadline) return Step.Waiting
+                if (source.recoverySource != null) {
+                    if (page !is NearbyPage.Recovery || page.source != source.recoverySource)
+                        return Step.Waiting
+                } else if (source.dynamicExitReason != null || source.dynamicBottom) {
+                    if (page !is NearbyPage.Dynamic) return Step.Waiting
+                } else if (!source.copy(window = snapshot.window).matches(snapshot)) return Step.Waiting
+                stage = if (source.dynamicExitReason != null || source.dynamicBottom)
+                    Stage.DYNAMIC else Stage.PROFILE
+                return Step.Advanced
+            }
+        }
+        val action = NearbyAction(nextActionId(), generation, snapshot.window, kind, bounds,
+            dynamicBottom = page is NearbyPage.Dynamic && page.atBottom,
+            dynamicExitReason = dynamicExit,
+            dynamicEvidence = (page as? NearbyPage.Dynamic)?.takeIf {
+                kind == NearbyActionKind.DYNAMIC_SCROLL || dynamicExit == NearbyDynamicEndReason.SCROLL_END_CONFIRMED
+            })
+        return if (action.matches(snapshot)) Step.Dispatch(action) else Step.Waiting
+    }
+
+    private fun awaitDynamic() {
+        tabTransitionExpected = true
+        transitionDeadline = nowMs() + PROFILE_TRANSITION_WAIT_MS
+        stage = Stage.DYNAMIC
+    }
+
+    private fun awaitReturn(action: NearbyAction) {
+        returnedFrom = action
+        transitionDeadline = nowMs() + PROFILE_TRANSITION_WAIT_MS
+        stage = Stage.WAIT_RETURN
+    }
+
+    /** Only the parent's exact pending command, once matched and retired, reaches here. */
+    fun settleOwned(action: NearbyAction, fact: ActionDispatchFact): Boolean {
+        if (action.run != generation || fact == ActionDispatchFact.ADMITTED ||
+            action.kind !in setOf(NearbyActionKind.DYNAMIC_TAB, NearbyActionKind.DYNAMIC_SCROLL, NearbyActionKind.BACK)
+        ) return false
+        if (fact == ActionDispatchFact.NOT_DISPATCHED) {
+            if (action.kind == NearbyActionKind.DYNAMIC_SCROLL) resetScrollProof()
+            return true
+        }
+        when (action.kind) {
+            NearbyActionKind.DYNAMIC_TAB -> awaitDynamic()
+            NearbyActionKind.DYNAMIC_SCROLL -> {
+                if (fact == ActionDispatchFact.COMPLETED) completedDynamicScroll = action
+                else {
+                    resetScrollProof()
+                    stage = Stage.VERIFY_DYNAMIC
+                }
+            }
+            NearbyActionKind.BACK -> awaitReturn(action)
+            else -> return false
+        }
+        return true
+    }
+
+    /** The parent first retires its pending command; no cancelled receipt can be replayed. */
+    fun interruptOwned(action: NearbyAction) {
+        if (action.run != generation) return
+        resetScrollProof()
+        when (action.kind) {
+            NearbyActionKind.DYNAMIC_TAB -> awaitDynamic()
+            NearbyActionKind.DYNAMIC_SCROLL -> stage = Stage.VERIFY_DYNAMIC
+            NearbyActionKind.BACK -> awaitReturn(action)
+            else -> Unit
+        }
+    }
+
+    private companion object {
+        const val DYNAMIC_NO_PROGRESS_PROBES = 3
+    }
+}
+
+/** Nearby parent: owns list selection, entry association, pending commands and destination proof. */
+class NearbyBrowseRuntime(
+    private val port: NearbyBrowsePort,
+    private val nowMs: () -> Long,
+    private val random: Random = Random.Default,
+    private val onDiagnostic: (RunDiagnosticInput) -> Unit = {}
+) {
+    private enum class Phase { LIST, SELECT, VISIT, VERIFY_LIST }
+    private var run: Long? = null
+    private var phase = Phase.LIST
+    private var nextCommand = 0L
+    private var pending: NearbyAction? = null
+    private var scrollWindow: WindowRef? = null
+    private var selection: NearbyAction? = null
+    private var selectedFrom: NearbyAction? = null
+    private var transition: SelfNavigationTransition? = null
+    private var childWindow: WindowRef? = null
+    private var entryDeadline = 0L
+    private var visit: PersonalDynamicVisit? = null
+    private var requireEntryNavigation = false
+    private var reportedRecoveryGap: WindowRef? = null
+    private var reportedDecisionGap: Pair<WindowRef, String>? = null
+    private var roundActionId: String? = null
+
     fun start(generation: Long) {
         if (run == generation) return
         stop()
@@ -178,22 +350,18 @@ class NearbyBrowseRuntime(
         selectedFrom = null
         transition = null
         childWindow = null
-        childDeadline = 0L
-        tabTransitionExpected = false
-        returnedFrom = null
+        entryDeadline = 0L
+        visit = null
         requireEntryNavigation = false
         reportedRecoveryGap = null
         reportedDecisionGap = null
         roundActionId = null
-        dynamicTarget = null
-        sampledRows.clear()
-        resetScrollProof()
     }
 
     fun interrupt(): NearbyAction? {
         val cancelled = pending
         pending = null
-        resetScrollProof()
+        visit?.resetScrollProof()
         // A touch suspends an in-flight action, not the already owned visit.
         // Never inherit a newly opened profile from an uncorrelated manual touch.
         when {
@@ -201,14 +369,10 @@ class NearbyBrowseRuntime(
                 awaitProfile(cancelled)
                 requireEntryNavigation = true
             }
-            phase == Phase.PROFILE && childWindow == null -> requireEntryNavigation = true
-            cancelled?.kind == NearbyActionKind.DYNAMIC_TAB -> awaitDynamic()
-            cancelled?.kind == NearbyActionKind.DYNAMIC_SCROLL -> phase = Phase.VERIFY_DYNAMIC
-            cancelled?.kind == NearbyActionKind.BACK -> {
-                returnedFrom = cancelled
-                childDeadline = nowMs() + TRANSITION_WAIT_MS
-                phase = Phase.WAIT_RETURN
-            }
+            phase == Phase.VISIT && visit?.stage == PersonalDynamicVisit.Stage.PROFILE &&
+                childWindow == null -> requireEntryNavigation = true
+            cancelled?.kind in setOf(NearbyActionKind.DYNAMIC_TAB, NearbyActionKind.DYNAMIC_SCROLL,
+                NearbyActionKind.BACK) -> visit?.interruptOwned(requireNotNull(cancelled))
             phase == Phase.LIST || phase == Phase.SELECT || phase == Phase.VERIFY_LIST -> {
                 resetVisit()
                 phase = Phase.VERIFY_LIST
@@ -218,15 +382,10 @@ class NearbyBrowseRuntime(
     }
 
     private fun awaitProfile(action: NearbyAction) {
-        phase = Phase.PROFILE
+        phase = Phase.VISIT
         selectedFrom = action
-        childDeadline = nowMs() + TRANSITION_WAIT_MS
-    }
-
-    private fun awaitDynamic() {
-        tabTransitionExpected = true
-        childDeadline = nowMs() + TRANSITION_WAIT_MS
-        phase = Phase.DYNAMIC
+        entryDeadline = nowMs() + PROFILE_TRANSITION_WAIT_MS
+        visit = PersonalDynamicVisit(action.run, nowMs, random)
     }
 
     fun pendingAction() = pending
@@ -302,20 +461,22 @@ class NearbyBrowseRuntime(
 
     /** Read-only nomination. It is not a page classification or a write permit. */
     fun ownsRecoveryWindow(window: WindowRef): Boolean =
-        childWindow == null && (phase == Phase.PROFILE ||
-            (phase == Phase.WAIT_RETURN && returnedFrom?.recoverySource != null)) &&
+        childWindow == null && phase == Phase.VISIT &&
+            (visit?.stage == PersonalDynamicVisit.Stage.PROFILE ||
+                (visit?.stage == PersonalDynamicVisit.Stage.WAIT_RETURN && visit?.returnedFrom?.recoverySource != null)) &&
             transition?.observedDestination != true && matchesAttachedEntry(window)
 
     fun ownsChild(snapshot: NearbyObservation): Boolean {
         val page = snapshot.page
         if (page is NearbyPage.Recovery) return ownsRecoveryWindow(snapshot.window) &&
             page.source != null && page.target?.isEmpty == false && snapshot.returnBounds == page.target
-        if (phase == Phase.WAIT_RETURN && returnedFrom?.recoverySource != null) return false
+        if (visit?.stage == PersonalDynamicVisit.Stage.WAIT_RETURN && visit?.returnedFrom?.recoverySource != null)
+            return false
         // An observed destination proves only the actual profile entry, not an
         // unexpected recovery surface or an initially selected dynamic tab.
         if (childWindow == null && transition?.observedDestination == true &&
             (page !is NearbyPage.Profile || page.selected)) return false
-        return run != null && phase in setOf(Phase.PROFILE, Phase.DYNAMIC, Phase.WAIT_RETURN, Phase.VERIFY_DYNAMIC) &&
+        return run != null && phase == Phase.VISIT && visit != null &&
             page !is NearbyPage.ListPage && matchesChild(snapshot)
     }
 
@@ -327,7 +488,7 @@ class NearbyBrowseRuntime(
     ): Boolean {
         if (run != generation || pending != null) return false
         val snapshot = port.observe() ?: run {
-            resetScrollProof()
+            visit?.resetScrollProof()
             return false
         }
         if (run != generation) return false
@@ -335,7 +496,8 @@ class NearbyBrowseRuntime(
         // Only the parent consumes a platform receipt on a fresh positive profile
         // observation; ownership queries remain read-only.
         var intermediateConfirmed = false
-        if (phase == Phase.PROFILE && childWindow == null && page is NearbyPage.Profile && !page.selected) {
+        if (visit?.stage == PersonalDynamicVisit.Stage.PROFILE && childWindow == null &&
+            page is NearbyPage.Profile && !page.selected) {
             val intermediate = transition?.takeIf { it.intermediateWindow }
             if (intermediate != null) {
                 val destination = confirmIntermediateDestination(intermediate, snapshot)
@@ -350,8 +512,9 @@ class NearbyBrowseRuntime(
             }
         }
         if (page is NearbyPage.ListPage && phase !in setOf(Phase.LIST, Phase.SELECT)) {
-            if (phase == Phase.PROFILE && childWindow == null && nowMs() <= childDeadline) return false
-            if (phase == Phase.WAIT_RETURN) returnedFrom?.let {
+            if (visit?.stage == PersonalDynamicVisit.Stage.PROFILE && childWindow == null &&
+                nowMs() <= entryDeadline) return false
+            if (visit?.stage == PersonalDynamicVisit.Stage.WAIT_RETURN) visit?.returnedFrom?.let {
                 decision(snapshot.window, it.id, "RETURN_DESTINATION", "LIST_CONFIRMED",
                     "recoverySource=${it.recoverySource?.name ?: "NORMAL"}")
                 if (it.recoverySource == null)
@@ -374,27 +537,24 @@ class NearbyBrowseRuntime(
                 return false
             }
             if (childWindow != snapshot.window) {
-                resetScrollProof()
+                visit?.resetScrollProof()
                 decision(snapshot.window, diagnosticActionId(), "CHILD_OWNERSHIP", "CONFIRMED",
                     "page=${if (page is NearbyPage.Profile) "PROFILE" else "DYNAMIC"};" +
                         "navigationAttached=${transition != null}")
             }
             childWindow = snapshot.window
-            if (page is NearbyPage.Dynamic) tabTransitionExpected = false
+            visit?.observeOwnedSurface(page)
             if (intermediateConfirmed) onIntermediateDestinationConfirmed()
         }
         if (!writeReady) {
-            resetScrollProof()
+            visit?.resetScrollProof()
             return false
         }
-        val kind: NearbyActionKind
-        val bounds: ScreenRect?
-        var dynamicExit: NearbyDynamicEndReason? = null
-        when (phase) {
+        fun nextId() = "nearby-$generation-${++nextCommand}"
+        val action = when (phase) {
             Phase.LIST -> {
                 if (page !is NearbyPage.ListPage) return false
-                kind = NearbyActionKind.LIST_SCROLL
-                bounds = page.viewport
+                NearbyAction(nextId(), generation, snapshot.window, NearbyActionKind.LIST_SCROLL, page.viewport)
             }
             Phase.SELECT -> {
                 if (page !is NearbyPage.ListPage) return false
@@ -403,93 +563,37 @@ class NearbyBrowseRuntime(
                     resetVisit()
                     return true
                 }
-                bounds = prior?.bounds ?: page.userTargets.takeIf { it.isNotEmpty() }?.random(random)
+                val bounds = prior?.bounds ?: page.userTargets.takeIf { it.isNotEmpty() }?.random(random)
                 if (bounds == null || bounds !in page.userTargets) {
                     decision(snapshot.window, roundActionId, "USER_SELECTION", "NO_SAFE_CANDIDATE",
                         listDecision(page))
                     resetVisit()
                     return true
                 }
-                kind = NearbyActionKind.USER_TAP
+                NearbyAction(nextId(), generation, snapshot.window, NearbyActionKind.USER_TAP, bounds)
             }
-            Phase.PROFILE -> {
-                if (page is NearbyPage.Recovery) {
-                    bounds = page.target ?: return false
-                    kind = NearbyActionKind.BACK
-                } else {
-                    if (page !is NearbyPage.Profile || page.selected) return false
-                    if ((page.count ?: 0) > 5) {
-                        bounds = page.tab ?: run {
-                            decisionGap(snapshot.window, "DYNAMIC_TAB_NOT_CONFIRMED", fault = true)
-                            return false
-                        }
-                        if (dynamicTarget == null) dynamicTarget = sampleTarget(requireNotNull(page.count))
-                        kind = NearbyActionKind.DYNAMIC_TAB
-                    } else {
-                        bounds = null
-                        kind = NearbyActionKind.BACK
+            Phase.VISIT -> {
+                val current = visit ?: return false
+                if (page is NearbyPage.Recovery && current.stage == PersonalDynamicVisit.Stage.PROFILE) {
+                    // The nearby parent alone nominates and verifies exceptional recovery.
+                    val bounds = page.target ?: return false
+                    NearbyAction(nextId(), generation, snapshot.window, NearbyActionKind.BACK, bounds,
+                        recoverySource = page.source)
+                } else when (val step = current.advanceOwned(snapshot, ::nextId)) {
+                    PersonalDynamicVisit.Step.Waiting -> return false
+                    PersonalDynamicVisit.Step.Advanced -> return true
+                    is PersonalDynamicVisit.Step.Blocked -> {
+                        decisionGap(snapshot.window, step.reason, fault = true)
+                        return false
                     }
+                    is PersonalDynamicVisit.Step.Dispatch -> step.action
                 }
-            }
-            Phase.DYNAMIC -> {
-                if (page is NearbyPage.Profile && !page.selected) {
-                    // A terminal gesture receipt is not proof that its tab changed.
-                    // Wait for the transition, then use the fresh owned profile to retry.
-                    if (tabTransitionExpected && nowMs() < childDeadline) return false
-                    tabTransitionExpected = false
-                    phase = Phase.PROFILE
-                    return true
-                }
-                if (page !is NearbyPage.Dynamic) return false
-                observeDynamicProgress(snapshot.window, page)
-                dynamicExit = when {
-                    page.atBottom -> page.endReason ?: NearbyDynamicEndReason.LOADED_ALL
-                    dynamicTarget?.let { sampledRows.size >= it } == true ->
-                        NearbyDynamicEndReason.SAMPLE_TARGET_REACHED
-                    stalledDynamicPage == page -> NearbyDynamicEndReason.SCROLL_END_CONFIRMED
-                    else -> null
-                }
-                if (dynamicExit == null && page.progress?.loading == true) return false
-                if (dynamicExit == null && page.progress?.complete == false) {
-                    decisionGap(snapshot.window, "DYNAMIC_ROW_EVIDENCE_UNAVAILABLE", fault = true)
-                    return false
-                }
-                bounds = if (dynamicExit == null) page.viewport else null
-                kind = if (dynamicExit == null) NearbyActionKind.DYNAMIC_SCROLL else NearbyActionKind.BACK
-            }
-            Phase.VERIFY_DYNAMIC -> {
-                phase = when (page) {
-                    is NearbyPage.Dynamic -> Phase.DYNAMIC
-                    is NearbyPage.Profile -> if (!page.selected) Phase.PROFILE else return false
-                    else -> return false
-                }
-                return true
-            }
-            Phase.WAIT_RETURN -> {
-                val source = returnedFrom ?: return false
-                // A delayed/unknown Back must not be replayed on a different page.
-                // Only the same owned source, with the original positive Back reason,
-                // can be re-observed after the transition wait.
-                if (nowMs() < childDeadline) return false
-                if (source.recoverySource != null) {
-                    if (page !is NearbyPage.Recovery || page.source != source.recoverySource ||
-                        !ownsChild(snapshot)) return false
-                } else if (source.dynamicExitReason != null || source.dynamicBottom) {
-                    // Re-evaluate the same owned dynamic visit, including a changed end marker.
-                    if (page !is NearbyPage.Dynamic) return false
-                } else if (!source.copy(window = snapshot.window).matches(snapshot)) return false
-                phase = if (source.dynamicExitReason != null || source.dynamicBottom) Phase.DYNAMIC else Phase.PROFILE
-                return true
             }
             Phase.VERIFY_LIST -> return false
         }
-        val action = NearbyAction("nearby-$generation-${++nextCommand}", generation, snapshot.window, kind, bounds,
-            dynamicBottom = page is NearbyPage.Dynamic && page.atBottom,
-            recoverySource = (page as? NearbyPage.Recovery)?.source,
-            dynamicExitReason = dynamicExit,
-            dynamicEvidence = (page as? NearbyPage.Dynamic)?.takeIf {
-                kind == NearbyActionKind.DYNAMIC_SCROLL || dynamicExit == NearbyDynamicEndReason.SCROLL_END_CONFIRMED
-            })
+        val kind = action.kind
+        val bounds = action.bounds
+        val dynamicExit = action.dynamicExitReason
         if (!action.matches(snapshot)) return false
         if (kind == NearbyActionKind.USER_TAP) {
             selection = action
@@ -505,10 +609,10 @@ class NearbyBrowseRuntime(
             val detail = when (page) {
                 is NearbyPage.ListPage -> listDecision(page)
                 is NearbyPage.Profile -> "dynamicCount=${page.count ?: "UNKNOWN"};selected=${page.selected};" +
-                    "sampleTarget=${dynamicTarget ?: "NONE"}"
+                    "sampleTarget=${visit?.dynamicTarget ?: "NONE"}"
                 is NearbyPage.Dynamic -> "atBottom=${page.atBottom};endReason=${dynamicExit?.name ?: "NONE"};" +
-                    "sampleTarget=${dynamicTarget ?: "UNKNOWN"};sampledRows=${sampledRows.size};" +
-                    "noProgress=$noDynamicProgress"
+                    "sampleTarget=${visit?.dynamicTarget ?: "UNKNOWN"};sampledRows=${visit?.sampledRowCount ?: 0};" +
+                    "noProgress=${visit?.noDynamicProgress ?: 0}"
                 is NearbyPage.Recovery -> "recoverySource=${page.source?.name ?: "UNKNOWN"}"
             }
             val target = if (kind == NearbyActionKind.BACK) snapshot.returnBounds else bounds
@@ -528,7 +632,8 @@ class NearbyBrowseRuntime(
         }
         if (fact == ActionDispatchFact.NOT_DISPATCHED) {
             if (action.kind == NearbyActionKind.USER_TAP) transition = null
-            if (action.kind == NearbyActionKind.DYNAMIC_SCROLL) resetScrollProof()
+            if (action.kind in setOf(NearbyActionKind.DYNAMIC_TAB, NearbyActionKind.DYNAMIC_SCROLL, NearbyActionKind.BACK))
+                visit?.settleOwned(action, fact)
             return true
         }
         when (action.kind) {
@@ -543,18 +648,10 @@ class NearbyBrowseRuntime(
                 if (fact == ActionDispatchFact.COMPLETED)
                     record(BusinessCycleBoundary.NEARBY_USER_CLICK_COMPLETED, action)
             }
-            NearbyActionKind.DYNAMIC_TAB -> awaitDynamic()
-            NearbyActionKind.DYNAMIC_SCROLL -> {
-                if (fact == ActionDispatchFact.COMPLETED) completedDynamicScroll = action
-                else {
-                    resetScrollProof()
-                    phase = Phase.VERIFY_DYNAMIC
-                }
-            }
+            NearbyActionKind.DYNAMIC_TAB, NearbyActionKind.DYNAMIC_SCROLL ->
+                visit?.settleOwned(action, fact)
             NearbyActionKind.BACK -> {
-                returnedFrom = action
-                childDeadline = nowMs() + TRANSITION_WAIT_MS
-                phase = Phase.WAIT_RETURN
+                visit?.settleOwned(action, fact)
                 if (action.recoverySource == null) {
                     record(when (action.dynamicExitReason) {
                         NearbyDynamicEndReason.SAMPLE_TARGET_REACHED ->
@@ -634,10 +731,5 @@ class NearbyBrowseRuntime(
         }
     }
 
-    fun diagnostics() = "NEARBY_${phase.name};pending=${pending?.kind?.name ?: "NONE"}"
-
-    private companion object {
-        const val TRANSITION_WAIT_MS = 12_000L
-        const val DYNAMIC_NO_PROGRESS_PROBES = 3
-    }
+    fun diagnostics() = "NEARBY_${visit?.stage?.name ?: phase.name};pending=${pending?.kind?.name ?: "NONE"}"
 }
