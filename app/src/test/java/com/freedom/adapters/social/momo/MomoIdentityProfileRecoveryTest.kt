@@ -564,6 +564,51 @@ class MomoIdentityProfileRecoveryTest {
     }
 
     @Test
+    fun bothProfileVisitorsParseFreshIdentityEvidenceThroughSharedReadDecision() {
+        val privateCapture = MomoInboxIdentityCaptureState.ProfileCapture(6000L)
+        val greetingCapture = MomoInboxIdentityCaptureState.ProfileCapture(5000L)
+        fun node(path: List<Int>, id: String, value: String, visible: Boolean = true) =
+            AccessibilityNodeSnapshot(
+                path = NodePath(path), className = "android.widget.TextView",
+                viewId = "com.immomo.momo:id/$id", text = value, contentDescription = null,
+                bounds = ScreenRect(0, 100, 200, 140), visible = visible, enabled = true,
+                checkable = false, checked = false, clickable = false, longClickable = false,
+                scrollable = false, editable = false, selected = false, focused = false,
+                childCount = 0, packageName = window.packageName, windowId = window.windowId
+            )
+        val hidden = node(listOf(0), "user_id", "sample123", visible = false)
+        val visible = hidden.copy(visible = true)
+        val conflict = node(listOf(1), "user_id", "other456")
+        val unrelated = node(listOf(2), "age", "25")
+        val missingNodes = listOf(hidden, unrelated)
+        for ((index, capture) in listOf(privateCapture, greetingCapture).withIndex()) {
+            val initial = capture.readVerifiedProfile(missingNodes)
+            assertEquals(MomoSayHiPlatformIdentityStatus.MISSING, initial.readout.status)
+            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.NEED_SCROLL, initial.decision)
+            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.UNIQUE_ID,
+                capture.readVerifiedProfile(listOf(visible, unrelated)).decision)
+            assertFalse(capture.profileScrollAttempted)
+            val command = "fresh-scan-$index"
+            assertTrue(capture.reserveProfileScroll(command, window, 1000L))
+            assertTrue(capture.settleProfileScroll(command, ProfileScrollOutcome.COMPLETED, 1100L, 1100L))
+            val reread = capture.readVerifiedProfile(listOf(visible, unrelated))
+            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.UNIQUE_ID, reread.decision)
+            assertEquals("sample123", reread.readout.value)
+            val finalMissing = capture.readVerifiedProfile(missingNodes)
+            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.FINAL_UNVERIFIED, finalMissing.decision)
+            assertNull(finalMissing.readout.value)
+            val ambiguous = capture.readVerifiedProfile(listOf(visible, conflict))
+            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.FINAL_UNVERIFIED, ambiguous.decision)
+            assertEquals(MomoSayHiPlatformIdentityStatus.AMBIGUOUS, ambiguous.readout.status)
+            assertEquals(MomoIdentityVerificationResult.IDENTITY_CONFLICT, classifyMomoProfileIdentity(ambiguous.readout, null))
+            assertFalse(capture.reserveProfileScroll("second-$index", window, 2000L))
+        }
+        privateCapture.resetProfileCapture()
+        assertTrue(greetingCapture.profileScrollAttempted)
+        assertFalse(privateCapture.profileScrollAttempted)
+    }
+
+    @Test
     fun profileReturnReservationNeverConsumesAttemptOrAcceptsOldVisitCallback() {
         val privateCapture = MomoInboxIdentityCaptureState.ProfileCapture(6000L)
         val greetingCapture = MomoInboxIdentityCaptureState.ProfileCapture(5000L)

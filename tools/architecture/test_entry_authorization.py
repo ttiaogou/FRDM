@@ -601,12 +601,15 @@ class HistoricalArchitectureA03BoundaryTest(unittest.TestCase):
         self.assertFalse(("passesSayHiListFilter" in recoveryCandidates))
         processing_code = mask_kotlin_non_code(processing)
         self.assertTrue(0 <= processing_code.find("val pendingReturns =") < processing_code.find("val unprocessedCandidates ="))
-        profile = adapter.split("private fun inspectPendingSayHiAvatarProfile(", 1)[-1].split("private fun dispatchSayHiProfileIdentityScroll(", 1)[0]
+        profile = adapter.split("private fun inspectPendingSayHiAvatarProfile(", 1)[-1].split("private sealed class IdentityProfileReadStep", 1)[0]
         profile_code = mask_kotlin_non_code(profile)
-        self.assertEqual(1, len(re.findall(r"\baccessibilityGateway\s*\.\s*inspectActiveWindow\s*\(", profile_code)))
-        evidence = profile_code.find("MomoConversationFilterEvidenceParser.fromProfile(tree)")
-        self.assertTrue(0 <= profile_code.find("if (isReceivedGreetingsListConfirmed())") < evidence)
-        self.assertTrue(0 <= evidence < profile_code.find("return dispatchSayHiProfileIdentityScroll(tree)"))
+        shared = adapter.split("private fun advanceIdentityProfileCapture(", 1)[-1].split("private fun isIdentityProfileActionWindow(", 1)[0]
+        shared_code = mask_kotlin_non_code(shared)
+        self.assertEqual(0, len(re.findall(r"\baccessibilityGateway\s*\.\s*inspectActiveWindow\s*\(", profile_code)))
+        self.assertEqual(1, len(re.findall(r"\baccessibilityGateway\s*\.\s*inspectActiveWindow\s*\(", shared_code)))
+        self.assertTrue(0 <= profile_code.find("advanceIdentityProfileCapture(") < profile_code.find("MomoConversationFilterEvidenceParser.fromProfile(tree)"))
+        self.assertTrue(0 <= shared_code.find("val greetingsList = isReceivedGreetingsListConfirmed()") < shared_code.find("onProfileObserved(tree)"))
+        self.assertTrue(0 <= shared_code.find("onProfileObserved(tree)") < shared_code.find("executeIdentityProfileScroll("))
         self.assertTrue(("root.taskLaunchParametersRepository.read().conversationFilterSettings()" in composition))
 
     # ArchitectureBoundaryTest#presentationRefreshCannotWakeTheBusinessRuntime

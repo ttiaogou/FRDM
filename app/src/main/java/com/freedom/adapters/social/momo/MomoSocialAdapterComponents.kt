@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicLong
 import com.freedom.adapters.social.momo.MomoSayHiIdentityFingerprintPolicy.sha256IdentityAnchor
 import com.freedom.adapters.social.momo.MomoSayHiIdentityFingerprintPolicy.normalizeIdentityDisplayName
 import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.features.aireply.ports.ChatListCandidateSnapshot
 import com.freedom.features.aireply.ports.ChatPageSnapshot
@@ -278,6 +279,17 @@ internal class MomoInboxIdentityCaptureState(
         val profileScrollInFlight: Boolean get() = activeScroll != null
         val profileScrollAttempted: Boolean get() = scrollOutcome == ProfileScrollOutcome.COMPLETED
         val profileScrollOutcomeUnknown: Boolean get() = scrollOutcome == ProfileScrollOutcome.UNKNOWN
+
+        data class VerifiedProfileRead(
+            val readout: MomoSayHiPlatformIdentityReadout,
+            val decision: ReadDecision
+        )
+
+        /** Shared ephemeral read; the adapter must already have confirmed the current profile. */
+        fun readVerifiedProfile(nodes: List<AccessibilityNodeSnapshot>): VerifiedProfileRead {
+            val readout = MomoSayHiPlatformIdentityParser.parse(nodes)
+            return VerifiedProfileRead(readout, decideRead(readout))
+        }
 
         /** This is evidence classification only. Callers still verify the exact profile window. */
         @Synchronized

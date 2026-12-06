@@ -1681,14 +1681,11 @@ internal class MomoSocialAdapter(
             SayHiReadOnlyStage.WAITING_PROFILE -> return inspectPendingSayHiAvatarProfile(currentActivity)
             SayHiReadOnlyStage.PROFILE_SCROLL_PENDING -> {
                 if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs > SAYHI_PROFILE_SCROLL_TIMEOUT_MS) {
-                    val retired = greetingProfile.retireProfileScroll(System.currentTimeMillis())
-                    if (retired == null) return true
-                    sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
-                    sayHiNonSearchGestureInFlight = false
-                    sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
-                    runCatching { gesturePolicy.cancelActive(retired.requestId, "profile_scroll_callback_timeout") }
-                    recordIdentityProfileScrollResult("AI_REPLY_RECEIVED_GREETINGS", retired.requestId,
-                        ProfileScrollOutcome.UNKNOWN, "CALLBACK_TIMEOUT", windowId = retired.window.windowId)
+                    retireIdentityProfileScroll(greetingProfile, "AI_REPLY_RECEIVED_GREETINGS") {
+                        sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+                        sayHiNonSearchGestureInFlight = false
+                        sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
+                    }
                 }
                 return true
             }
@@ -3890,70 +3887,56 @@ internal class MomoSocialAdapter(
         }
         if (greetingProfile.isProfileScrollSettling(System.currentTimeMillis(), SAYHI_PROFILE_SCROLL_SETTLE_MS)) return true
 
-        val tree = accessibilityGateway.inspectActiveWindow(
-            TreeInspectionRequest(
-                maxNodes = 1_200,
-                textCapture = NodeTextCapture.EPHEMERAL,
-                maxDepth = 48,
-                maxDurationMs = 800L
-            )
+        val callbackGeneration = sayHiRunGenerationGuard.capture()
+        fun visitCurrent(): Boolean = sayHiRunGenerationGuard.isCurrent(callbackGeneration) &&
+            sayHiSelectedGreeting?.rowKey == selected.rowKey
+        val step = advanceIdentityProfileCapture(
+            capture = greetingProfile,
+            taskId = "AI_REPLY_RECEIVED_GREETINGS",
+            ageMs = ageMs,
+            scan = TreeInspectionRequest(maxNodes = 1_200, textCapture = NodeTextCapture.EPHEMERAL,
+                maxDepth = 48, maxDurationMs = 800L),
+            finishUnavailableScan = true,
+            commandPrefix = "momo-sayhi-profile-id-scroll",
+            description = "收到招呼用户资料页身份字段只读上滑",
+            isReadCurrent = { visitCurrent() && sayHiReadOnlyStage == SayHiReadOnlyStage.WAITING_PROFILE },
+            isScrollCurrent = { visitCurrent() && sayHiReadOnlyStage == SayHiReadOnlyStage.PROFILE_SCROLL_PENDING },
+            onProfileObserved = { tree ->
+                // Optional filter evidence belongs only to this greeting row; preserve the
+                // first-screen fields across the one ID swipe without granting page identity.
+                if (!sayHiTraversalState.isDeferredRow(selected.rowKey) &&
+                    readSayHiFilterSettings()?.hasEnabledConditions == true
+                ) {
+                    val observed = MomoConversationFilterEvidenceParser.fromProfile(tree)
+                    if (sayHiSelectedGreeting === selected) {
+                        sayHiSelectedGreeting = selected.copy(
+                            profileFilterEvidence = selected.profileFilterEvidence?.supplementedBy(observed) ?: observed
+                        )
+                    }
+                }
+            },
+            onScrollReserved = {
+                sayHiReadOnlyStage = SayHiReadOnlyStage.PROFILE_SCROLL_PENDING
+                sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+                sayHiNonSearchGestureInFlight = true
+            },
+            onScrollSettled = {
+                sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+                sayHiNonSearchGestureInFlight = false
+                sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
+            }
         )
-        if (tree == null || tree.window.packageName != targetPackage ||
-            tree.window.windowId < 0 || !accessibilityGateway.isWindowCurrent(tree.window)) {
-            if (greetingProfile.profileScrollOutcomeUnknown || ageMs < SAYHI_PROFILE_PAGE_TIMEOUT_MS) return true
-            sayHiSelectedIdentityStatus = MomoSayHiPlatformIdentityStatus.MISSING
-            sessionComponents.sampleStore.persistSayHiIdentityResult(
-                selected.rowKey, selected.displayName, sayHiSelectedIdentityStatus,
-                0, "PROFILE_SNAPSHOT_UNAVAILABLE", null
-            )
-            onLog("收到招呼头像身份采集暂停：资料页快照持续不可用；不猜测 ID、不点击消息行")
-            return returnFromSayHiIdentityProfile(true)
-        }
-
-        greetingProfile.profileReadAttempts++
-        if (tree.truncated) {
-            if (greetingProfile.profileScrollOutcomeUnknown || greetingProfile.profileReadAttempts < SAYHI_PROFILE_ID_MAX_ATTEMPTS) return true
-            sayHiSelectedIdentityStatus = MomoSayHiPlatformIdentityStatus.MISSING
-            sessionComponents.sampleStore.persistSayHiIdentityResult(
-                selected.rowKey, selected.displayName, sayHiSelectedIdentityStatus,
-                0,
-                if (greetingProfile.profileScrollAttempted) "PROFILE_TREE_INCOMPLETE_AFTER_SCROLL" else "PROFILE_TREE_INCOMPLETE",
-                null
-            )
-            onLog("收到招呼头像身份采集：资料页节点树不完整；不把未扫描区域判定为没有 ID")
-            return returnFromSayHiIdentityProfile(true)
-        }
-
-        // Parse ephemeral evidence, but consume it only after confirming the shared profile layout.
-        // The optional identity field is not a page prerequisite.
-        val readout = MomoSayHiPlatformIdentityParser.parse(tree.nodes)
-        if (isReceivedGreetingsListConfirmed()) {
-            if (ageMs >= SAYHI_PROFILE_PAGE_TIMEOUT_MS) {
-                return returnFromSayHiIdentityProfile(false)
+        if (!visitCurrent()) return true
+        val readout = when (step) {
+            IdentityProfileReadStep.Waiting -> return true
+            is IdentityProfileReadStep.SourcePage -> {
+                if (step.greetingsList && ageMs >= SAYHI_PROFILE_PAGE_TIMEOUT_MS)
+                    return returnFromSayHiIdentityProfile(false)
+                return true
             }
-            return true
+            is IdentityProfileReadStep.Finished -> step.readout
         }
-        if (inspectCurrentChatDetailFingerprint() != null ||
-            !accessibilityGateway.isWindowCurrent(tree.window)
-        ) return true
-        // An unknown scroll result must be reconciled on the actual fresh profile,
-        // not treated as either a completed swipe or permission for another swipe.
-        if (!hasCurrentPersonalProfileStructure(tree)) return true
-        // Reuse only the already acquired identity snapshot. Keep the first-screen evidence
-        // across the existing one allowed ID swipe; later available fields may fill gaps.
-        // None of these optional fields can authorize a profile, ID or navigation action.
-        if (!sayHiTraversalState.isDeferredRow(selected.rowKey) &&
-            readSayHiFilterSettings()?.hasEnabledConditions == true
-        ) {
-            val observed = MomoConversationFilterEvidenceParser.fromProfile(tree)
-            if (sayHiSelectedGreeting === selected) {
-                sayHiSelectedGreeting = selected.copy(
-                    profileFilterEvidence = selected.profileFilterEvidence?.supplementedBy(observed) ?: observed
-                )
-            }
-        }
-        val readDecision = greetingProfile.decideRead(readout)
-        if (readDecision == MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.UNIQUE_ID) {
+        if (readout.status == MomoSayHiPlatformIdentityStatus.CONFIRMED && !readout.value.isNullOrBlank()) {
             val resolved = sessionComponents.inboxIdentity.resolveCapturedProfileIdentity(
                 snapshotId = "sayhi-${System.currentTimeMillis()}-${selected.rowKey.take(12)}",
                 displayName = selected.displayName,
@@ -3985,20 +3968,6 @@ internal class MomoSocialAdapter(
             return returnFromSayHiIdentityProfile(true)
         }
 
-        if (readDecision == MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.NEED_SCROLL) {
-            // The ID is missing; only the existing safe profile-scroll path may move the UI.
-            // A deferred swipe must not be resubmitted on every identical observation.
-            if (!greetingProfile.mayAttemptProfileScroll(tree.window, SystemClock.uptimeMillis())) {
-                return true
-            }
-            onLog(
-                "收到招呼头像身份采集[INITIAL_SCAN]：资料页首次完整节点扫描未取得唯一用户 ID；" +
-                    "status=${readout.status}；准备执行且仅执行一次纵向向上滑动"
-            )
-            return dispatchSayHiProfileIdentityScroll(tree)
-        }
-
-        if (!isIdentityProfileActionWindow(tree)) return true
         val verification = classifyMomoProfileIdentity(readout, null)
         sayHiSelectedContactIdentity = null
         sayHiSelectedIdentityStatus = if (verification == MomoIdentityVerificationResult.IDENTITY_CONFLICT)
@@ -4010,107 +3979,132 @@ internal class MomoSocialAdapter(
             if (greetingProfile.profileScrollOutcomeUnknown) "PROFILE_SCROLL_OUTCOME_UNKNOWN_FRESH_SCAN" else readout.source,
             null
         )
-        onLog(
-            if (greetingProfile.profileScrollOutcomeUnknown) {
-                "收到招呼身份采集：手势结果未知，已复核新鲜资料页但未取得唯一 ID；不重放，不声称上滑成功，沿原安全返回流程"
-            } else if (readout.status == MomoSayHiPlatformIdentityStatus.AMBIGUOUS) {
-                "收到招呼头像身份采集[POST_SCROLL]：上滑后仍出现多个不同的明确身份候选；标记身份冲突，不关联联系人"
-            } else {
-                "收到招呼头像身份采集[POST_SCROLL]：完成唯一一次向上滑动和第二次节点扫描；仍未找到明确 ID，保留 UNKNOWN"
-            }
-        )
         return returnFromSayHiIdentityProfile(true)
     }
 
-    /** Dispatches the one allowed upward profile scroll through the shared gesture policy path. */
-    private fun dispatchSayHiProfileIdentityScroll(tree: AccessibilityTreeSnapshot): Boolean {
-        if (greetingProfile.profileScrollAttempted || greetingProfile.profileScrollOutcomeUnknown || greetingProfile.profileScrollInFlight) return true
-        val selected = sayHiSelectedGreeting ?: return false
-        if (!isIdentityProfileActionWindow(tree)) {
-            onLog("收到招呼身份采集：资料页滑动安全条件尚未确认；等待新鲜快照，不消耗滑动机会")
-            return true
-        }
-        val metrics = accessibilityGateway.displayMetrics()
-        val decision = MomoSayHiProfileScrollPolicy.resolveIdentityViewport(
-            nodes = tree.nodes,
-            displayWidth = metrics.widthPixels,
-            displayHeight = metrics.heightPixels
-        )
-        val viewport = decision.viewport
-        if (viewport == null) {
-            if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs < SAYHI_PROFILE_PAGE_TIMEOUT_MS) {
-                onLog("收到招呼身份采集：安全滑动视口暂不可用；reason=${decision.reason}；等待新鲜快照，不消耗滑动机会")
-                return true
-            }
-            sayHiSelectedIdentityStatus = MomoSayHiPlatformIdentityStatus.MISSING
-            sessionComponents.sampleStore.persistSayHiIdentityResult(
-                selected.rowKey, selected.displayName, sayHiSelectedIdentityStatus,
-                0, "PROFILE_SCROLL_VIEWPORT_UNAVAILABLE:${decision.reason}", null
-            )
-            onLog(
-                "收到招呼身份采集：首次扫描未找到 ID，但无法唯一确认安全滑动视口；" +
-                    "candidates=${decision.candidateCount}；reason=${decision.reason}；不猜测坐标"
-            )
-            return returnFromSayHiIdentityProfile(true)
-        }
-        if (!isIdentityProfileActionWindow(tree)) {
-            onLog("收到招呼身份采集：资料页窗口在滑动准备期间发生变化；丢弃旧坐标")
-            return true
-        }
-        val executionContext = gesturePolicy.captureContext(
-            tree.window,
-            metrics.toGestureCoordinateContext()
-        ) ?: run {
-            // No platform gesture was submitted. Preserve the one permitted scroll attempt for
-            // a later fresh snapshot instead of consuming it on a stale execution context.
-            onLog("收到招呼身份采集：资料页滑动坐标上下文已失效；等待新鲜快照，不使用旧视口")
-            return true
-        }
-        val request = GestureIntentRequest(
-            id = "momo-sayhi-profile-id-scroll-${System.nanoTime()}",
-            intent = GestureIntent.VerticalSwipe(
-                viewport = viewport,
-                direction = VerticalSwipeDirection.UP,
-                durationMs = SAYHI_PROFILE_IDENTITY_SCROLL_DURATION_MS
-            ),
-            description = "收到招呼用户资料页身份字段只读上滑",
-            executionContext = executionContext
-        )
-        if (!greetingProfile.reserveProfileScroll(request.id, tree.window, SystemClock.uptimeMillis())) return true
-        sayHiReadOnlyStage = SayHiReadOnlyStage.PROFILE_SCROLL_PENDING
-        sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
-        sayHiNonSearchGestureInFlight = true
-        onLog(
-            "收到招呼身份采集[PROFILE_SCROLL]：已唯一确认可滚动资料内容视口；" +
-                "candidates=${decision.candidateCount}；fingerprint=${decision.reason}；" +
-                "targetPath=${decision.targetPath ?: "none"}；" +
-                "bounds=${viewport.left},${viewport.top},${viewport.right},${viewport.bottom}；" +
-                "direction=UP；count=1"
-        )
-        val callbackGeneration = sayHiRunGenerationGuard.capture()
-        executeIdentityProfileScroll(
-            taskId = "AI_REPLY_RECEIVED_GREETINGS",
-            request = request,
-            capture = greetingProfile,
-            isVisitCurrent = {
-                sayHiRunGenerationGuard.isCurrent(callbackGeneration) &&
-                    sayHiSelectedGreeting?.rowKey == selected.rowKey &&
-                    sayHiReadOnlyStage == SayHiReadOnlyStage.PROFILE_SCROLL_PENDING
-            }
-        ) {
-            sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
-            sayHiNonSearchGestureInFlight = false
-            sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
-        }
-        return true
+    /** Read-only result of the current visit; no contact resolution or navigation ownership. */
+    private sealed class IdentityProfileReadStep {
+        object Waiting : IdentityProfileReadStep()
+        data class SourcePage(val greetingsList: Boolean) : IdentityProfileReadStep()
+        data class Finished(val readout: MomoSayHiPlatformIdentityReadout) : IdentityProfileReadStep()
     }
 
     /**
-     * Read-only identity is established by the existing unique-ID parser. For a UI action
-     * before an ID becomes visible, require the existing profile Activity in a fresh
-     * current target window. Never issue a profile action on a confirmed source page.
-     * This is action safety, not a prerequisite for extracting an ID.
+     * The sole ID collection executor for both profile visitors. The caller supplies only
+     * its existing scan budget, visit guards, optional metadata observer and stage callbacks.
+     * No cached tree, viewport, candidate ID or action is shared across visits.
      */
+    private fun advanceIdentityProfileCapture(
+        capture: MomoInboxIdentityCaptureState.ProfileCapture,
+        taskId: String,
+        ageMs: Long,
+        scan: TreeInspectionRequest,
+        finishUnavailableScan: Boolean,
+        commandPrefix: String,
+        description: String,
+        isReadCurrent: () -> Boolean,
+        isScrollCurrent: () -> Boolean,
+        onProfileObserved: (AccessibilityTreeSnapshot) -> Unit = {},
+        onScrollReserved: () -> Unit,
+        onScrollSettled: () -> Unit
+    ): IdentityProfileReadStep {
+        val waiting = IdentityProfileReadStep.Waiting
+        if (!isReadCurrent() || capture.profileReadCompleted || capture.profileBackInFlight ||
+            capture.profileScrollInFlight ||
+            capture.isProfileScrollSettling(System.currentTimeMillis(), SAYHI_PROFILE_SCROLL_SETTLE_MS)
+        ) return waiting
+        fun unavailable(reason: String): IdentityProfileReadStep {
+            onLog("IDENTITY_PROFILE_READ task=$taskId;reason=$reason;result=RETRYABLE;rawId=false")
+            return IdentityProfileReadStep.Finished(
+                MomoSayHiPlatformIdentityReadout(null, MomoSayHiPlatformIdentityStatus.MISSING, 0, reason)
+            )
+        }
+        val tree = accessibilityGateway.inspectActiveWindow(scan)
+        if (!isReadCurrent()) return waiting
+        if (tree == null || tree.window.packageName != targetPackage ||
+            tree.window.windowId < 0 || !accessibilityGateway.isWindowCurrent(tree.window)
+        ) {
+            if (finishUnavailableScan && !capture.profileScrollOutcomeUnknown && ageMs >= SAYHI_PROFILE_PAGE_TIMEOUT_MS)
+                return unavailable("PROFILE_SNAPSHOT_UNAVAILABLE")
+            return waiting
+        }
+        if (finishUnavailableScan) capture.profileReadAttempts++
+        if (tree.truncated || tree.walkTruncated || tree.depthTruncated || tree.timeBudgetExceeded ||
+            tree.stopReason != null
+        ) {
+            if (finishUnavailableScan && !capture.profileScrollOutcomeUnknown &&
+                capture.profileReadAttempts >= SAYHI_PROFILE_ID_MAX_ATTEMPTS
+            ) return unavailable(if (capture.profileScrollAttempted)
+                "PROFILE_TREE_INCOMPLETE_AFTER_SCROLL" else "PROFILE_TREE_INCOMPLETE")
+            return waiting
+        }
+        val greetingsList = isReceivedGreetingsListConfirmed()
+        if (greetingsList || inspectCurrentChatDetailFingerprint() != null) {
+            if (!isReadCurrent() || !accessibilityGateway.isWindowCurrent(tree.window)) return waiting
+            return IdentityProfileReadStep.SourcePage(greetingsList)
+        }
+        if (!hasCurrentPersonalProfileStructure(tree)) return waiting
+        if (!isReadCurrent()) return waiting
+        onProfileObserved(tree)
+        if (!isReadCurrent() || !accessibilityGateway.isWindowCurrent(tree.window)) return waiting
+        val (readout, readDecision) = capture.readVerifiedProfile(tree.nodes)
+        when (readDecision) {
+            MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.UNIQUE_ID ->
+                return IdentityProfileReadStep.Finished(readout)
+            MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.FINAL_UNVERIFIED -> {
+                onLog("IDENTITY_PROFILE_READ task=$taskId;status=${readout.status};" +
+                    "scrollUnknown=${capture.profileScrollOutcomeUnknown};rawId=false;nextAction=VERIFY_ORIGINAL_RETURN")
+                return IdentityProfileReadStep.Finished(readout)
+            }
+            MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.NEED_SCROLL -> Unit
+        }
+
+        // The same one-swipe budget and deferred gate own both callers. Read success
+        // never depends on scroll readiness. A gesture not submitted consumes no attempt.
+        if (!capture.mayAttemptProfileScroll(tree.window, SystemClock.uptimeMillis())) return waiting
+        if (!isReadCurrent() || !isIdentityProfileActionWindow(tree)) return waiting
+        val metrics = accessibilityGateway.displayMetrics()
+        val decision = MomoSayHiProfileScrollPolicy.resolveIdentityViewport(
+            nodes = tree.nodes, displayWidth = metrics.widthPixels, displayHeight = metrics.heightPixels
+        )
+        val viewport = decision.viewport
+        if (viewport == null) {
+            onLog("IDENTITY_PROFILE_SCROLL task=$taskId;reason=${decision.reason};" +
+                "candidates=${decision.candidateCount};viewportUnavailable=true")
+            if (ageMs < SAYHI_PROFILE_PAGE_TIMEOUT_MS) return waiting
+            // Preserve explicit ambiguity; a missing viewport cannot invent a successful read.
+            return IdentityProfileReadStep.Finished(readout.copy(
+                source = "PROFILE_SCROLL_VIEWPORT_UNAVAILABLE:${decision.reason}"))
+        }
+        if (!isReadCurrent() || !accessibilityGateway.isWindowCurrent(tree.window)) return waiting
+        val executionContext = gesturePolicy.captureContext(
+            tree.window, metrics.toGestureCoordinateContext()
+        ) ?: return waiting
+        if (!isReadCurrent() || !isBoundAiReplyUiOperationOwned(executionContext.taskLease) ||
+            !accessibilityGateway.isWindowCurrent(tree.window)
+        ) return waiting
+        val request = GestureIntentRequest(
+            id = "$commandPrefix-${System.nanoTime()}",
+            intent = GestureIntent.VerticalSwipe(
+                viewport = viewport, direction = VerticalSwipeDirection.UP,
+                durationMs = SAYHI_PROFILE_IDENTITY_SCROLL_DURATION_MS
+            ),
+            description = description,
+            executionContext = executionContext
+        )
+        if (!capture.reserveProfileScroll(request.id, tree.window, SystemClock.uptimeMillis())) return waiting
+        onScrollReserved()
+        onLog("IDENTITY_PROFILE_SCROLL task=$taskId;fingerprint=${decision.reason};" +
+            "candidates=${decision.candidateCount};targetPath=${decision.targetPath ?: "none"};" +
+            "bounds=${viewport.left},${viewport.top},${viewport.right},${viewport.bottom};direction=UP;count=1")
+        executeIdentityProfileScroll(
+            taskId = taskId, request = request, capture = capture,
+            isVisitCurrent = isScrollCurrent, onSettled = onScrollSettled
+        )
+        return waiting
+    }
+
+    /** A profile action uses current shared structural evidence, not a self-proving ID result. */
     private fun isIdentityProfileActionWindow(tree: AccessibilityTreeSnapshot): Boolean {
         if (!hasCurrentPersonalProfileStructure(tree)) return false
         if (isReceivedGreetingsListConfirmed() || inspectCurrentChatDetailFingerprint() != null) return false
@@ -7954,11 +7948,9 @@ internal class MomoSocialAdapter(
             InboxIdentityCaptureStage.WAITING_PROFILE -> {
                 if (pending.profileScrollInFlight) {
                     if (ageMs <= SAYHI_PROFILE_SCROLL_TIMEOUT_MS) return true
-                    val retired = pending.retireProfileScroll(System.currentTimeMillis()) ?: return true
-                    pending.lastTransitionAtMs = System.currentTimeMillis()
-                    runCatching { gesturePolicy.cancelActive(retired.requestId, "profile_scroll_callback_timeout") }
-                    recordIdentityProfileScrollResult(pending.anchor.taskId, retired.requestId,
-                        ProfileScrollOutcome.UNKNOWN, "CALLBACK_TIMEOUT", windowId = retired.window.windowId)
+                    retireIdentityProfileScroll(pending, pending.anchor.taskId) {
+                        pending.lastTransitionAtMs = System.currentTimeMillis()
+                    }
                     return true
                 }
                 if (pending.isProfileScrollSettling(System.currentTimeMillis(), SAYHI_PROFILE_SCROLL_SETTLE_MS)) return true
@@ -7972,60 +7964,47 @@ internal class MomoSocialAdapter(
                 }
 
                 if (!pending.profileReadCompleted) {
-                    val tree = accessibilityGateway.inspectActiveWindow(
-                        TreeInspectionRequest(
-                            maxNodes = 1_800,
-                            maxDepth = 48,
-                            maxDurationMs = 1_000L,
-                            allowVisibleWindowFallback = false,
-                            textCapture = NodeTextCapture.EPHEMERAL
-                        )
+                    fun visitCurrent(): Boolean =
+                        sessionComponents.inboxIdentity.pendingInboxIdentityCapture === pending &&
+                            pending.stage == InboxIdentityCaptureStage.WAITING_PROFILE &&
+                            greetingIdentityChildCurrent(pending.anchor)
+                    val step = advanceIdentityProfileCapture(
+                        capture = pending,
+                        taskId = pending.anchor.taskId,
+                        ageMs = ageMs,
+                        scan = TreeInspectionRequest(maxNodes = 1_800, maxDepth = 48,
+                            maxDurationMs = 1_000L, allowVisibleWindowFallback = false,
+                            textCapture = NodeTextCapture.EPHEMERAL),
+                        finishUnavailableScan = false,
+                        commandPrefix = "momo-inbox-profile-id-scroll",
+                        description = "陌陌私人会话资料页身份字段只读上滑",
+                        isReadCurrent = ::visitCurrent,
+                        isScrollCurrent = ::visitCurrent,
+                        onScrollReserved = { pending.lastTransitionAtMs = System.currentTimeMillis() },
+                        onScrollSettled = { pending.lastTransitionAtMs = System.currentTimeMillis() }
                     )
-                    if (tree == null || tree.truncated || tree.window.packageName != targetPackage ||
-                        tree.window.windowId < 0 || !accessibilityGateway.isWindowCurrent(tree.window)
-                    ) return true
-
-                    val readout = MomoSayHiPlatformIdentityParser.parse(tree.nodes)
-                    if (inspectCurrentChatDetailFingerprint() != null || isReceivedGreetingsListConfirmed()) {
-                        if (ageMs > SAYHI_PROFILE_PAGE_TIMEOUT_MS) {
-                            sessionComponents.inboxIdentity.releaseAvatarCaptureAfterProfileMiss(
-                                pending, MomoAvatarClickFailureReason.PROFILE_PAGE_NOT_CONFIRMED,
-                                onLog
-                            )
-                            return false
+                    if (!visitCurrent()) return true
+                    val readout = when (step) {
+                        IdentityProfileReadStep.Waiting -> return true
+                        is IdentityProfileReadStep.SourcePage -> {
+                            if (ageMs > SAYHI_PROFILE_PAGE_TIMEOUT_MS) {
+                                sessionComponents.inboxIdentity.releaseAvatarCaptureAfterProfileMiss(
+                                    pending, MomoAvatarClickFailureReason.PROFILE_PAGE_NOT_CONFIRMED, onLog
+                                )
+                                return false
+                            }
+                            return true
                         }
-                        return true
+                        is IdentityProfileReadStep.Finished -> step.readout
                     }
-                    if (!accessibilityGateway.isWindowCurrent(tree.window)) return true
-                    if (!hasCurrentPersonalProfileStructure(tree)) return true
-                    val readDecision = pending.decideRead(readout)
                     pending.platformUserId = readout.value.takeIf {
-                        readDecision == MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.UNIQUE_ID
+                        readout.status == MomoSayHiPlatformIdentityStatus.CONFIRMED
                     }
-                    if (pending.platformUserId != null) {
-                        pending.profileEntryVerified = true
-                        pending.profileReadCompleted = true
-                        onLog("AI 联系人身份采集：资料页已读取唯一平台 ID；原始 ID 不写入运行日志")
-                    } else if (pending.profileScrollOutcomeUnknown) {
-                        pending.profileIdentityConflict =
-                            classifyMomoProfileIdentity(readout, null) == MomoIdentityVerificationResult.IDENTITY_CONFLICT
-                        pending.profileReadCompleted = true
-                        onLog("AI 联系人身份采集：手势结果未知，已复核新鲜资料页但未取得唯一 ID；不重放，不声称上滑成功，沿原安全返回流程")
-                    } else if (readDecision == MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.NEED_SCROLL) {
-                        if (!isIdentityProfileActionWindow(tree)) return true
-                        if (!pending.mayAttemptProfileScroll(tree.window, SystemClock.uptimeMillis())) return true
-                        if (dispatchInboxProfileIdentityScroll(pending, tree)) return true
-                        if (ageMs < SAYHI_PROFILE_PAGE_TIMEOUT_MS) return true
-                        pending.profileIdentityConflict =
-                            classifyMomoProfileIdentity(readout, null) == MomoIdentityVerificationResult.IDENTITY_CONFLICT
-                        pending.profileReadCompleted = true
-                    } else {
-                        if (!isIdentityProfileActionWindow(tree)) return true
-                        pending.profileIdentityConflict =
-                            classifyMomoProfileIdentity(readout, null) == MomoIdentityVerificationResult.IDENTITY_CONFLICT
-                        pending.profileReadCompleted = true
-                        onLog("AI 联系人身份采集：单次上滑后仍未取得唯一 ID；按明确冲突或暂态缺失分类，不关联历史")
-                    }
+                    pending.profileEntryVerified = pending.platformUserId != null
+                    pending.profileIdentityConflict =
+                        classifyMomoProfileIdentity(readout, null) == MomoIdentityVerificationResult.IDENTITY_CONFLICT
+                    pending.profileReadCompleted = true
+                    onLog("AI 联系人身份采集：资料页读取结束；status=${readout.status}；原始 ID 不写入运行日志；等待原会话返回证明")
                 }
 
                 submitInboxIdentityProfileBack(pending)
@@ -8163,61 +8142,15 @@ internal class MomoSocialAdapter(
         }
     }
 
-    private fun dispatchInboxProfileIdentityScroll(
-        pending: PendingInboxIdentityCapture,
-        tree: AccessibilityTreeSnapshot
-    ): Boolean {
-        if (pending.profileScrollAttempted || pending.profileScrollOutcomeUnknown || pending.profileScrollInFlight ||
-            sessionComponents.inboxIdentity.pendingInboxIdentityCapture !== pending
-        ) return true
-        val metrics = accessibilityGateway.displayMetrics()
-        val decision = MomoSayHiProfileScrollPolicy.resolveIdentityViewport(
-            nodes = tree.nodes,
-            displayWidth = metrics.widthPixels,
-            displayHeight = metrics.heightPixels
-        )
-        val viewport = decision.viewport ?: run {
-            onLog(
-                "AI 联系人身份采集失败：PROFILE_SCROLL_VIEWPORT_UNAVAILABLE；" +
-                    "candidates=${decision.candidateCount}；reason=${decision.reason}"
-            )
-            return false
-        }
-        if (!isIdentityProfileActionWindow(tree)) {
-            onLog("AI 联系人身份采集[PROFILE_SCROLL_WINDOW_NOT_CURRENT]：等待新鲜资料页，不使用旧窗口")
-            return true
-        }
-        val executionContext = gesturePolicy.captureContext(
-            tree.window,
-            metrics.toGestureCoordinateContext()
-        ) ?: run {
-            onLog("AI 联系人身份采集[PROFILE_SCROLL_CONTEXT_UNAVAILABLE]：等待新鲜资料页，不使用旧视口")
-            return true
-        }
-        val request = GestureIntentRequest(
-            id = "momo-inbox-profile-id-scroll-${System.nanoTime()}",
-            intent = GestureIntent.VerticalSwipe(
-                viewport = viewport,
-                direction = VerticalSwipeDirection.UP,
-                durationMs = SAYHI_PROFILE_IDENTITY_SCROLL_DURATION_MS
-            ),
-            description = "陌陌私人会话资料页身份字段只读上滑",
-            executionContext = executionContext
-        )
-        if (!pending.reserveProfileScroll(request.id, tree.window, SystemClock.uptimeMillis())) return true
-        pending.lastTransitionAtMs = System.currentTimeMillis()
-        executeIdentityProfileScroll(
-            taskId = pending.anchor.taskId,
-            request = request,
-            capture = pending,
-            isVisitCurrent = {
-                sessionComponents.inboxIdentity.pendingInboxIdentityCapture === pending &&
-                    pending.stage == InboxIdentityCaptureStage.WAITING_PROFILE && greetingIdentityChildCurrent(pending.anchor)
-            }
-        ) {
-            pending.lastTransitionAtMs = System.currentTimeMillis()
-        }
-        return true
+    /** Both callers retire the same exact request as UNKNOWN, never as a completed swipe. */
+    private fun retireIdentityProfileScroll(
+        capture: MomoInboxIdentityCaptureState.ProfileCapture, taskId: String, onRetired: () -> Unit
+    ) {
+        val retired = capture.retireProfileScroll(System.currentTimeMillis()) ?: return
+        onRetired()
+        runCatching { gesturePolicy.cancelActive(retired.requestId, "profile_scroll_callback_timeout") }
+        recordIdentityProfileScrollResult(taskId, retired.requestId,
+            ProfileScrollOutcome.UNKNOWN, "CALLBACK_TIMEOUT", windowId = retired.window.windowId)
     }
 
     /**

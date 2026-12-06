@@ -1,5 +1,8 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## STG-C ID采集执行共享（CI_PENDING / 设备 NOT_RUN）
+- 基线 `99f94985f9f5b773bb96fd6ead60462d5287a255`，B2 CI 47634370840 SUCCESS。两入口接入 MomoSocialAdapter.advanceIdentityProfileCapture、ProfileCapture.readVerifiedProfile；旧两套 dispatch 退役，原状态、回执、租约、返回及父业务结果处理不变。共同超时退休；附近 ID 不接入。原 B01/B02 支撑测试与三处架构结构断言迁移，保留原保护、待CI及真机；STG-G01/G02 尚未核销，下一步 D。详见 STG §6.4。
+
 ## STG-B2 中间导航归属与精确命令准入（CI_PENDING / 设备 NOT_RUN）
 - 基线 `b7a4644595c7b71e19b704b39845670a011eb3cb`，B1 CI 47631237404 SUCCESS。原 ZIP seq317/328–344/349–352 已复核：792 中间弹窗，791 真实窗口，NULL 包名窗口事件仍按原过滤，已接受目标包内容事件提供同代次窗口证据。
 - 在 InputOriginClassifier 原有限票据内一次性补证；NearbyBrowseRuntime 在实际新鲜 Profile 时消费，原 route owner 重检；普通空 Activity 不放行，仅附近已归属子页精确 pending command 复用 transactionChildWindowConfirmed。保留最终 lease/window/遮挡/返回定位、物理手势及目的地确认。原 B03、输入归属、READY 测试补正反例，G07 保留，G11 设备 VERIFY_PENDING。详见 STG §6.3；C 尚未开始。

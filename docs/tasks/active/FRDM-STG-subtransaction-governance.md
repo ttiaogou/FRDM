@@ -1,6 +1,6 @@
 # STG — 全业务子事务准入、职责唯一与共享实现专项
 
-> 状态：STG-B1 CI SUCCESS；STG-B2 导航归属与精确命令准入已实施，当前 CI/真机待验；执行分支：PP-DEV；审计证据基线：68d53f134b6c7e703c3795bb1e9563d25f342d9e；日期：2026-12-06。
+> 状态：STG-B1/B2 CI SUCCESS，真机待验；STG-C ID采集执行共用已实施，当前 CI/真机待验；执行分支：PP-DEV；审计证据基线：68d53f134b6c7e703c3795bb1e9563d25f342d9e；日期：2026-12-06。
 > 本任务包含第一批全仓子事务专项审计及后续真机节点树复核的全部已识别问题，不是仅修资料页。任务书中的阶段、编号和候选接口是施工组织，不是新增架构层、状态中心或生产 API 的授权。
 > 用户裁决：主事务负责决策与授权，子事务负责执行与结果反馈。治理并非取消安全机制，而是消除重复安全所有权及额外业务阻断点，并消除重复生产代码。私聊、收到的招呼、附近的人必须共用个人资料页与现有个人动态浏览实现；前两者采集 ID，附近的人不采集 ID。
 
@@ -126,8 +126,8 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 | 阶段 | 当前状态 | 证据/变更/验证 |
 |---|---|---|
 | A | 阶段台账已登记；实现待后续阶段 | 本轮固定 HEAD e520d120e3632ddcebc65efe9f700002fd1976ee；36对象定向裁决见 §6.1；G07 RETAIN、G11 OPEN；没有生产/测试改动，不核销 |
-| B | B1 CI SUCCESS；B2 实施待验 | B1：共同结构/ID 准入；B2：原导航票据中间窗口与真实目的地分离，父事务确认、原 READY 精确命令能力；G11 不核销，当前 CI/真机待验 |
-| C | 待施工 | ID 流程共用 |
+| B | B1/B2 CI SUCCESS | 47631237404、47634370840；G11 设备待验，不核销 |
+| C | 实施，CI待验 | 同一 advanceIdentityProfileCapture、ProfileCapture.readVerifiedProfile、超时退休、原执行/返回；两来源隔离与现有架构断言迁移待CI |
 | D | 待施工 | 迁移个人动态 |
 | E | 待施工 | 三入口实际接入 |
 | F | 待施工 | 四路径与准入分层 |
@@ -199,6 +199,13 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 - MomoSocialAdapter.inspectGesturePageReadiness 仅在当前已归属 profile/dynamic 子页且同一个 pending command 匹配时复用既有 transactionChildWindowConfirmed；TargetAppReadinessController.evaluate 对附近模式接受该精确命令能力（不是 Activity 伪造或普通 READY）。普通空 Activity、错任务、错误窗、遮挡、未确认页面继续拒绝；isReadyForWindow 不接受空 Activity 快照作可复用授权，原 dispatcher/最终租约与返回组件新鲜验证不变。未知 count 原规则直接 BACK；实际列表确认才完成。
 - 原 B03 golden 追加真实故障形态回放（中间票据、错误收据、route 未 READY、确认后 null count BACK、异窗/代次拒绝及实际列表）；原输入归属与 READY 测试入口追加独立正负场景。无新增/删除测试文件，无放宽原断言。新 CI 架构/Gradle/构建待验，未完成真机或代表性退化注入。设备安装 SHA 未知，不能宣称实机解决。
 - 限制：仅在同一原导航代次及原有短期票据内补证；多候选、超时、不同代次且缺独立 Activity 因果、用户触摸、缺实际资料页结构均保持受控只读，不能放宽窗口检查。G11 保留 VERIFY_PENDING；C 待施工，先检查本阶段 CI 并修复真实失败。
+
+### 6.4 STG-C 实施检查点（基线 `99f94985f9f5b773bb96fd6ead60462d5287a255`）
+
+- B2 CI [47634370840](https://github.com/ttiaogou/FRDM/actions/runs/47634370840) SUCCESS，G11 仍需真机。C 由现有 MomoSocialAdapter.advanceIdentityProfileCapture 单一执行体负责新鲜树、真实资料结构与源页排斥、ProfileCapture.readVerifiedProfile 唯一解析决策、局部 viewport、单次实际滑动预算、预留、原 executeIdentityProfileScroll 与回执。两套旧 dispatch 方法及平行读取体已移除；共同退役超时请求保留 UNKNOWN、不重放。
+- 原两个入口只提供已有扫描预算、身份实例/运行及阶段守卫、招呼筛选证据观察和父阶段回调；返回结果为 Waiting、SourcePage 或 Finished(readout)。原资料页未确认时保持只读；招呼保留既有缺失快照/截断局部退出规则，私聊保留待新鲜证据；共同 viewport 不可用仍按既有超时，显式歧义不降级为缺失。最终身份解析/归档、原目标返回证明与缓存处理仍分别归原 owner，返回经既有共享 submitVerifiedProfileBackNavigation。无新状态中心，无附近 ID 调用，无 D/E 动态接入提前实施。
+- 现有 MomoIdentityProfileRecoveryTest 补两个访问实例的真实节点解析、不可见 ID、上滑后新鲜 ID、缺失/歧义、禁止二次滑动与隔离；保留原有回执和原返回验证测试。三个现有架构检测仅迁移重复方法体定位到共同实现，并加强两个真实调用者、单一实现、原守卫、预留先于执行及原返回保护；不删除检测、原语义断言不放宽。代码静态检查与提交后文件核验，CI/设备/集中退化待验；后续 D。
+- 安全边界：节点扫描和上滑前仍验证当前窗/实际资料结构，最终命令及租约门禁未改；初始多候选仍沿现有一次安全搜索判定，最终冲突不发布已验证 ID。不同业务的历史退出条件保留，未声明所有资料页执行（含 D/E）已经完成共享。
 
 ## 7. Codex 工作入口（直接使用）
 
