@@ -359,6 +359,8 @@
 - `MomoConversationFilterEvidenceParser` (`app/src/main/java/com/freedom/adapters/social/momo/MomoConversationFilterEvidenceParser.kt:11–100`) 生产caller为`MomoSayHiAccessibilityInspector.kt:651`完整列表行和`MomoSocialAdapter.kt:3995`已获授权资料访次；它读取可见唯一资源节点，仅从已验证的profile容器内匹配距离+活动组合、三类相对时间以及badge同级图标数字推导年龄，冲突/多值/树截断/错包均回UNKNOWN/空证据；不会获取页面、保存原始文本、改变身份指纹或取得页面准入权。`MomoIdentityProfileRecoveryTest.MomoConversationFilterEvidenceParserTest`覆盖冲突距离、未知格式/溢出、唯一徽章结构、资料页完整性。KEEP既有用户过滤输入，未知不自动排除/放行。
 - 全文与生产/测试引用已分别用`rg -n 'MomoChatOcrResult|MomoChatOcrDisposition|hostBatchTimeout' app/src/main app/src/test`及`rg -n 'MomoConversationFilterEvidenceParser' app/src/main app/src/test`核对；无退役候选或共享架构新入口。当前审阅增量只补证据，未运行测试、未改任何业务代码。P0仍开放。
 
+- 检查点提交 `8db92c3d28a9df95a4aaf7d2598fc98b80f10cff` 的 Freedom CI `47666041619` SUCCESS：架构/动作安全/资源、全部Gradle测试和结果门禁、Freedom/OCR debug APK及适用签名均成功；CodeQL与发布条件性SKIPPED。CI不证明真机或未施工HTA行为。
+
 ### P0/B9 用户启动参数与偏好持久化增量核验（2026-12-06）
 
 - `TaskLaunchParameters` (`app/src/main/java/com/freedom/application/TaskLaunchParameters.kt:8–43`) 经`ConfigurationHome`编辑、`AppCompositionRoot` repository注入；`AppCompositionRoot.kt:834,1166–1174`按运行任务读取会话过滤/文字与图片发送阈值/图片资源URI。该模型承载用户参数、图片发送依赖校验及有序导入去重，不做准入授权；`RunSessionLifecycleProtectionTest.TaskLaunchParametersTest`覆盖默认0值、筛选映射、threshold依赖、URI保序/去重和原值不可变。KEEP用户可配置合同。
@@ -370,3 +372,36 @@
 - `MomoAlbumDirectoryInspector`全文确认目录window增代次、完整tree唯一列表/目录行/数量的`isConfirmed`仍由`MomoImageSendTransactionController.kt:156`实际生产消费；新进入目录的轻量`resolveFreedomName`/`isNewDirectoryWindow`用于`MomoSocialAdapter.kt:6901–6927,7304`，只返回当前窗口里唯一Freedom名称位置和可选数量，随后adapter仍将目标限制到名称矩形。旧`resolveFreedom`只有`MomoPrivateFollowUpRecoveryTest.kt:794,798–799`，要求完整目录list、全层级唯一名称、正数数量并验证几何containment；它不能替代新轻量生产入口。`MomoAlbumDirectoryInspectorTest`覆盖新window、错包/同窗/截断/重复list/跨窗/重复目标、零数拒绝和Activity缺失下只读目标。
 - `MomoFreedomAlbumInspector`全文确认生产只使用`ownedSelectionTarget/ownedUnselectedTarget/ownedSendTarget` (`MomoSocialAdapter.kt:6946–6968,7294,7299`; `MomoImageSendTransactionController.kt:160,240–242,261`)，需要同包、非截断EPHEMERAL的Freedom标题，选择按钮唯一可见可点；重试要求同树发送数为0；发送需要当前发送按钮数恰为1。全页`inspect`/`selectionCount`目前只有`MomoIdentityProfileRecoveryTest.kt:3828–3844`直接测试引用，重扫整屏/相册网格，并与局部步骤target存在重复；P4迁移必须先将完整网格、重复selector、错页、截断和选择数保护转移到现有owned调用者测试，再方法级删除，不能删除Inspector文件或owned职责。
 - 查询命令：`rg -n 'MomoAlbumDirectoryInspector|MomoFreedomAlbumInspector' app/src/main app/src/test --glob '*.kt'`。本次为B-27调用裁决和两个部分文件全文核验，不退役方法、不修改选择或发送门禁；测试中旧接口仍在，故当前处置为KEEP到P4等效迁移，不伪报REMOVED。
+
+### P0/B9 私聊暂时空树重试策略全文/调用链核验（2026-12-06）
+
+- `AiReplySessionTraversalCoordinator` (`business/src/main/kotlin/com/freedom/features/aireply/AiReplySessionTraversalCoordinator.kt:10–41`) 当前唯一生产构造点为`AiReplyObservationRuntime.kt:705`，注入共享`RecoveryScheduler.fastRetryDelaysMs()`；仅当snapshot严格属于TEMPORARILY_UNAVAILABLE才由runtime用于暂时空root观察。快速延迟用尽后继续低频只读检查，计数器与snapshot recovery episode分别管理；reset不会清除episode起点，必须收到fresh page proof才更新。单测`BusinessMessageSessionProtectionTest`：5566+覆盖注入节律、空root持续重试、共享delay一致及reset行为；`BusinessRecoveryProtectionTest`和招呼黄金闭环保护中央延迟500/1000/2000/5000/10000/30000ms及上限。
+- 对照B-30：此类本身不内置另一组默认数字，属于独立私聊空root episode状态；只在P4迁移`MomoSayHiListSnapshotRecoveryPolicy`精确重复delay表时保留可测试注入与窗口/尝试状态，不把私聊/招呼episode合并，也不改变原低频等待。该短文件已全文与唯一构造、状态消费者核对；未改策略或节律。
+
+### P0/B9 Android component与无障碍配置入口全文核验（2026-12-06）
+
+- `app/src/main/AndroidManifest.xml`全文与所有声明caller核对：launcher为`MainActivity`; `FreedomAccessibilityService`由系统BIND_ACCESSIBILITY_SERVICE保护并加载唯一`@xml/accessibility_service_config`; `FloatingWindowHostService`和`MonitorKeepAliveService`均非exported；OCR FileProvider非exported并只授权URI；boot receiver只接收BOOT_COMPLETED并由持久运行意图作read-only恢复。可见插件由signature permission保护，宿主同时声明插件package与AutoJS/Freedom action visibility；不可按“组件不是主任务入口”删注册。
+- `accessibility_service_config.xml`读取能力限包名`com.immomo.momo`，请求交互窗口/资源ID/必要事件、可访问树、截图、手势，100ms通知timeout；触摸start/end由该唯一service事件流上报。它是动作与观察底层权限能力配置，不应拆成按业务的一组平行服务或在HTA调节权限。架构保护在`test_entry_authorization.py`与`test_gesture_safety.py`中覆盖“不要求canDrawOverlays作为监控或手势可视化的直接前置”。
+- `gesture/gesture-android/src/main/AndroidManifest.xml`只有空library manifest根节点，无service/activity/provider/permission，实际平台派发能力由Android module Kotlin实现接入；不能因空文件误认平台模块无运行时能力或删掉应用manifest服务配置。
+- 关联源码：`FreedomAccessibilityService.kt`从`FreedomApplication`建service依赖；`AppCompositionRoot.kt:1424`与`MainActivity.kt:319,326,2119,2136`管理keepalive；`MonitorOverlay.kt`管理浮窗；`OcrPluginInstaller.kt:147`取得URI授权。三份XML此前为PARTIAL_ENTRY，本轮完成全文/注册和关键owner核验，无改manifest/config。
+
+### P0/B9 AI模型共享HTTP底层全文/调用者核验（2026-12-06）
+
+- `AiHttpTransportSupport` (`app/src/main/java/com/freedom/adapters/ai/AiHttpTransportSupport.kt:12–105`) 由`DeepSeekAiModelTransport.kt:27–35`及`OpenAiCompatibleAiModelTransport.kt:171–179`共享；供应商专属payload/response仍归各自transport。公共底层强制HTTPS、禁redirect、按用户timeout设connect/read timeout、有界request/response、分类HTTP 401/403/404/408/413/429/5xx、对异常包装真实retryable语义，且在所有路径`disconnect()`。`AiTransportSecurityProtectionTest.AiHttpTransportSupportTest`覆盖HTTPS拒绝、边界大小、状态码、timeout、response parsing和secret diagnostic不泄露。
+- 仅有一个共享无状态协议层，不是并行协调器；KEEP所有现有网络/保密门禁。文件此前为PARTIAL_B8，本轮全文与两供应商唯一生产caller及测试引用核对，无HTA目标动作/准入权。
+
+### P0/B9 弹窗候选page-aware结构策略调用核验（2026-12-06）
+
+- `MomoPopupCandidatePolicy` (`app/src/main/java/com/freedom/adapters/social/momo/MomoPopupCandidatePolicy.kt:11–114`) 由唯一扫描器`MomoPopupInspector.kt:392–451`生产消费；只抑制招呼carousel已识别deck内弱几何overlay和聊天已识别内联卡片，不抑制显式Dialog/Popup class、deck外已dismissable target或未知遮挡。`candidateScore`维持dismissable优先于Dialog，`isExpectedDeckCandidateSuppressed`再次要求精确已知Activity/deck且非Dialog。`MomoPrivateFollowUpRecoveryTest.MomoPopupCandidatePolicyTest`覆盖页面/内联例外、已知deck和未知dismissable/对话框负例。
+- 这不是B-46候选旧整扫描的替代：`MomoPopupInspector.inspectWithDeadline`继续查完整节点树/普通popup，`inspectBlockingOverlay`由`MomoGesturePageReadinessInspector`及`MomoSocialAdapter`安全调用，必须独立保留敏感和未知遮挡的blocking结果。不得以候选评分为由合并不同输出或让普通扫描结果直接放行动作。核验生产引用：`rg -n 'MomoPopupCandidatePolicy|inspectWithDeadline|inspectBlockingOverlay' app/src/main app/src/test --glob '*.kt'`。
+
+### P0/B9 私聊页面诊断格式全文/隐私调用链核验（2026-12-06）
+
+- `AiReplyPageDiagnostics.kt` 全文为纯格式化：`AiReplyObservationRuntime.kt:3232`只在观察状态/页面key变化时调用`summarize`，`:11267–11289`对结构证据逐项格式化并按预算分块。摘要只输出计数、几何/结构属性与页面识别类别；chat-list文本仅统计可读来源与数量，不输出名称/预览；节点详情不序列化节点文本、description或联系人数据。节点树探针显式标为只读且不参与消息读取。
+- `AiReplyObservationRuntimeProtectionTest.kt:10008–10020`保护截断、chunk数/每段长度、路径/层级/结构标记及敏感正文sentinel不输出。`formatNodeEvidence`由runtime一次引用，不是未用可删除符号。处置KEEP诊断与隐私过滤；不得将日志字段作为业务裁决事实或扩展日志持久化。
+
+### P0/B9 运行诊断端口全文与B41 legacy/typed ingress所有权核验（2026-12-06）
+
+- `RunDiagnosticsPort` (`app/src/main/java/com/freedom/application/ports/RunDiagnosticsPort.kt:11–105`) 是应用面唯一抽象；实际单一production owner `RunDiagnosticsManager` 通过`AppCompositionRoot.kt:154`注入。端口涵盖同一run的typed记录/异常、原run callback、sealed export、既有OCR screenshot/tree及独立OCR test证据，端口默认no-op保障轻量fixture/非生产实现，不表示生产sink缺失。
+- B-41相关：legacy string通过`RunDiagnosticsManager.recordLogWithOrigin`脱敏、`RunLogBudgetPolicy.toEvent`兼容分类与统一sequence/dedup后进入相同store；typed入口`recordInput/recordInputForRun`通过`recordTypedInput`保持caller既定dedup admission。`recordLogForRun/recordLogForCycle`拒绝迟到回调借用新run；`AppCompositionRoot.kt:320,878–879`是受源cycle/run绑定的legacy消费者。没有发现额外独立运行时log中心，也不能在P5前删除历史schema/展示formatter或旧输入兼容。旧文本分类迁移需逐producer迁移及一致性测试，尚未实施。
+- 该端口此前PARTIAL_B7全文现已核验；`RunDiagnosticsManager`全生命周期与消费者仍有其他覆盖条目，不能据这一接口全文宣布B-41或全部诊断治理完成。未改端口或治理规范。
