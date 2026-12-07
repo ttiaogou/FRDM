@@ -3,13 +3,23 @@ package com.freedom.features.accountbrowse
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 import com.freedom.core.accessibility.events.AccessibilityEventType
 
-/** Diagnostic-only result. It must never decide whether AccountBrowse pauses or resumes. */
+/** Typed facts for the existing interaction classifier; the category string is a log projection. */
+enum class AccountBrowseInteractionKind {
+    SELF_CLICK_LEDGER_MATCH, PROGRAMMATIC_ACTION_ASSOCIATED, STARTUP_OR_LAYOUT_EVENT,
+    TOUCH_CORRELATED_CLOSE_CONTROL_CLICK, CLOSE_CONTROL_CLICK_UNCONFIRMED,
+    TOUCH_CORRELATED_SCROLL, TOUCH_CORRELATED_CLICK, TOUCH_CORRELATED_TARGET_EVENT,
+    POSSIBLE_DELAYED_PROGRAMMATIC_SCROLL, UNATTRIBUTED_TARGET_SCROLL, UNATTRIBUTED_TARGET_INTERACTION
+}
+
 data class AccountBrowseInteractionEvidence(
-    val category: String,
+    val kind: AccountBrowseInteractionKind,
     val description: String,
     val hasIndependentTouchEvidence: Boolean = false,
-    val isCloseControlCandidate: Boolean = false
-)
+    val isCloseControlCandidate: Boolean = false,
+    val hasTouchOverlap: Boolean = false
+) {
+    val category: String get() = kind.name
+}
 
 /**
  * Describes the evidence available for a target-app interaction without changing the
@@ -30,24 +40,29 @@ class AccountBrowseInteractionEvidenceClassifier(
         lastProgrammaticScrollLabel: String
     ): AccountBrowseInteractionEvidence {
         val hasTouch = hasIndependentTouchEvidence(now, context)
+        val overlap = context.lastGlobalTouchDuringGesture && context.lastGlobalTouchEventAt > 0L &&
+            now - context.lastGlobalTouchEventAt in 0..GLOBAL_TOUCH_EVENT_ASSOCIATION_MS
         val closeControlCandidate = event.type == AccessibilityEventType.VIEW_CLICKED &&
             hasCloseControlSemantics(event)
 
-        if (eventClassifier.isVerifiedSelfClick(event, context.touchActive)) {
+        if (!eventClassifier.requiresInteractionRecheck(event, now, context) &&
+            eventClassifier.isVerifiedSelfClick(event, context.touchActive)) {
             return AccountBrowseInteractionEvidence(
-                category = "SELF_CLICK_LEDGER_MATCH",
+                kind = AccountBrowseInteractionKind.SELF_CLICK_LEDGER_MATCH,
                 description = "点击事件已匹配实际平台手势账本；actionId=${event.inputOriginDecision?.actionId}"
             )
         }
         if (eventClassifier.isProgrammaticInteractionEvent(event.type, now, context)) {
-            val touchOverlap = if (hasTouch) {
-                "；同时存在近期独立全局触摸证据，无法区分自动动作反馈与同期人工触摸"
-            } else {
-                ""
+            val touchOverlap = when {
+                hasTouch -> "；同时存在近期独立全局触摸证据，无法区分自动动作反馈与同期人工触摸"
+                overlap -> "；同期触摸来源待确认，不能排除外部触摸"
+                else -> ""
             }
             return AccountBrowseInteractionEvidence(
-                category = "PROGRAMMATIC_ACTION_ASSOCIATED",
-                description = "与 Freedom 自动动作关联的事件；动作=${context.programmaticActionLabel.ifBlank { "自动动作" }}；当前处于原有程序动作关联窗口或自动滑动确认阶段；不据此认定为人工操作$touchOverlap"
+                kind = AccountBrowseInteractionKind.PROGRAMMATIC_ACTION_ASSOCIATED,
+                description = "与 Freedom 自动动作关联的事件；动作=${context.programmaticActionLabel.ifBlank { "自动动作" }}；当前处于原有程序动作关联窗口或自动滑动确认阶段；不据此认定为人工操作$touchOverlap",
+                hasIndependentTouchEvidence = hasTouch,
+                hasTouchOverlap = overlap
             )
         }
 
@@ -57,9 +72,9 @@ class AccountBrowseInteractionEvidenceClassifier(
             isRecyclerView = isRecyclerView,
             context = context
         )
-        if (startupSuppression != null) {
+        if (startupSuppression != null && !eventClassifier.requiresInteractionRecheck(event, now, context)) {
             return AccountBrowseInteractionEvidence(
-                category = "STARTUP_OR_LAYOUT_EVENT",
+                kind = AccountBrowseInteractionKind.STARTUP_OR_LAYOUT_EVENT,
                 description = "$startupSuppression；此事件按现有启动/页面验证策略处理，不单独认定为人工操作"
             )
         }
@@ -71,23 +86,25 @@ class AccountBrowseInteractionEvidenceClassifier(
                 "没有收到独立全局触摸证据"
             }
             return AccountBrowseInteractionEvidence(
-                category = if (hasTouch) "TOUCH_CORRELATED_CLOSE_CONTROL_CLICK" else "CLOSE_CONTROL_CLICK_UNCONFIRMED",
+                kind = if (hasTouch) AccountBrowseInteractionKind.TOUCH_CORRELATED_CLOSE_CONTROL_CLICK else AccountBrowseInteractionKind.CLOSE_CONTROL_CLICK_UNCONFIRMED,
                 description = "检测到目标控件点击事件，控件文本/描述/ViewId 含关闭或跳过语义；$touchDescription；只能标记为关闭控件点击候选，不能确认是否关闭了广告",
                 hasIndependentTouchEvidence = hasTouch,
-                isCloseControlCandidate = true
+                isCloseControlCandidate = true,
+                hasTouchOverlap = overlap
             )
         }
 
         if (hasTouch) {
-            val category = when {
-                event.type == AccessibilityEventType.VIEW_SCROLLED && isRecyclerView -> "TOUCH_CORRELATED_SCROLL"
-                event.type == AccessibilityEventType.VIEW_CLICKED -> "TOUCH_CORRELATED_CLICK"
-                else -> "TOUCH_CORRELATED_TARGET_EVENT"
+            val kind = when {
+                event.type == AccessibilityEventType.VIEW_SCROLLED && isRecyclerView -> AccountBrowseInteractionKind.TOUCH_CORRELATED_SCROLL
+                event.type == AccessibilityEventType.VIEW_CLICKED -> AccountBrowseInteractionKind.TOUCH_CORRELATED_CLICK
+                else -> AccountBrowseInteractionKind.TOUCH_CORRELATED_TARGET_EVENT
             }
             return AccountBrowseInteractionEvidence(
-                category = category,
+                kind = kind,
                 description = "目标应用控件事件与近期全局触摸事件在时间上相关；最近触摸事件=${context.lastGlobalTouchEventName}；系统未提供手指坐标，无法确认具体触点或操作目标",
-                hasIndependentTouchEvidence = true
+                hasIndependentTouchEvidence = true,
+                hasTouchOverlap = overlap
             )
         }
 
@@ -97,19 +114,22 @@ class AccountBrowseInteractionEvidenceClassifier(
                 elapsedSinceProgrammaticScroll in 0..DELAYED_PROGRAMMATIC_SCROLL_DIAGNOSTIC_WINDOW_MS
             ) {
                 return AccountBrowseInteractionEvidence(
-                    category = "POSSIBLE_DELAYED_PROGRAMMATIC_SCROLL",
-                    description = "距最近一次 Freedom 自动滚动动作 ${elapsedSinceProgrammaticScroll}ms；动作=${lastProgrammaticScrollLabel.ifBlank { "自动滚动" }}；可能是延迟滚动反馈，但证据不足以确认；来源仍未知，不据此认定为人工操作或自主动作"
+                    kind = AccountBrowseInteractionKind.POSSIBLE_DELAYED_PROGRAMMATIC_SCROLL,
+                    description = "距最近一次 Freedom 自动滚动动作 ${elapsedSinceProgrammaticScroll}ms；动作=${lastProgrammaticScrollLabel.ifBlank { "自动滚动" }}；可能是延迟滚动反馈，但证据不足以确认；来源仍未知，不据此认定为人工操作或自主动作",
+                    hasTouchOverlap = overlap
                 )
             }
             return AccountBrowseInteractionEvidence(
-                category = "UNATTRIBUTED_TARGET_SCROLL",
-                description = "检测到目标应用 RecyclerView 滚动事件，但没有独立全局触摸证据，也没有落在自动滚动诊断关联窗口内；来源未知；控件滚动事件不等于手指坐标，仅用于安全复核"
+                kind = AccountBrowseInteractionKind.UNATTRIBUTED_TARGET_SCROLL,
+                description = "检测到目标应用 RecyclerView 滚动事件，但没有独立全局触摸证据，也没有落在自动滚动诊断关联窗口内；来源未知；控件滚动事件不等于手指坐标，仅用于安全复核",
+                hasTouchOverlap = overlap
             )
         }
 
         return AccountBrowseInteractionEvidence(
-            category = "UNATTRIBUTED_TARGET_INTERACTION",
-            description = "检测到目标应用控件交互事件，但没有独立全局触摸证据，也未匹配到已知 Freedom 自动动作；事件来源未知，仅用于安全复核，不认定为人工操作"
+            kind = AccountBrowseInteractionKind.UNATTRIBUTED_TARGET_INTERACTION,
+            description = "检测到目标应用控件交互事件，但没有独立全局触摸证据，也未匹配到已知 Freedom 自动动作；事件来源未知，仅用于安全复核，不认定为人工操作",
+            hasTouchOverlap = overlap
         )
     }
 
@@ -117,16 +137,16 @@ class AccountBrowseInteractionEvidenceClassifier(
         now: Long,
         lastGlobalTouchEventAt: Long,
         lastGlobalTouchEventName: String,
-        lastGlobalTouchEventOrigin: String,
+        lastGlobalTouchDuringGesture: Boolean,
         lastTargetInteractionAt: Long,
-        lastTargetInteractionCategory: String,
+        lastTargetInteractionKind: AccountBrowseInteractionKind?,
         lastTargetInteractionDescription: String
     ): String {
         val targetInteractionAge = now - lastTargetInteractionAt
         if (lastTargetInteractionAt > 0L &&
             targetInteractionAge in 0..PAGE_TRANSITION_ASSOCIATION_WINDOW_MS &&
-            (lastTargetInteractionCategory == "TOUCH_CORRELATED_CLOSE_CONTROL_CLICK" ||
-                lastTargetInteractionCategory == "CLOSE_CONTROL_CLICK_UNCONFIRMED")
+            (lastTargetInteractionKind == AccountBrowseInteractionKind.TOUCH_CORRELATED_CLOSE_CONTROL_CLICK ||
+                lastTargetInteractionKind == AccountBrowseInteractionKind.CLOSE_CONTROL_CLICK_UNCONFIRMED)
         ) {
             return "页面切换发生在关闭语义候选点击后 ${targetInteractionAge}ms；前序证据=$lastTargetInteractionDescription；只能判断为疑似关闭控件点击后的页面变化，不能确认是广告关闭"
         }
@@ -134,7 +154,7 @@ class AccountBrowseInteractionEvidenceClassifier(
         val touchAge = now - lastGlobalTouchEventAt
         val independentTouch = lastGlobalTouchEventAt > 0L &&
             touchAge in 0..GLOBAL_TOUCH_EVENT_ASSOCIATION_MS &&
-            !lastGlobalTouchEventOrigin.contains("Freedom 自动滑动期间")
+            !lastGlobalTouchDuringGesture
         if (independentTouch) {
             return "页面切换发生在全局触摸事件=${lastGlobalTouchEventName} 后 ${touchAge}ms；只能确认时间相邻，无法定位具体按钮或确认页面切换原因"
         }
@@ -152,8 +172,8 @@ class AccountBrowseInteractionEvidenceClassifier(
         now: Long,
         context: AccountBrowseInteractionContext
     ): Boolean {
-        if (context.lastGlobalTouchEventOrigin.contains("Freedom 自动滑动期间")) return false
         if (context.touchActive) return true
+        if (context.lastGlobalTouchDuringGesture) return false
         val elapsed = now - context.lastGlobalTouchEventAt
         return context.lastGlobalTouchEventAt > 0L && elapsed in 0..GLOBAL_TOUCH_EVENT_ASSOCIATION_MS
     }

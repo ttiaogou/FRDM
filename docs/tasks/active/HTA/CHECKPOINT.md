@@ -836,3 +836,10 @@
 - B-02：已选未读 OPENING_SESSION 未具备 composer 时，接既有隔离结构搜索；已绑定、观察式访问用当前消息区窗口+会话键+真实父租约，不使用完整 composer/surface 绑定。Momo 实际 resolveChatDetailSearchSwipeViewport 退役 composer 必须存在的判断，但存在的 composer 必须仍属同一窗口；保留实时结构、标题、窗口、唯一可滚列表、遮挡及安全范围。普通消息批次回调不接受 composer 缺失的私聊数据；历史、未决发送及 OCR/模型/发送严格门禁原样保留。标题完全缺失或页指纹不成立仍不放行：缺可靠同联系人证据，原 reader/fingerprint 合同未获修改授权；明确留项，不冒充闭环。
 - B-21：观察式详情双样本使用本次真实消息区及会话证据，允许已确认详情暂缺输入框。身份捕获继续复用原 ObservedPrivateChatIdentityTarget/Adapter/真实 profile return；空 surface 只是准备态，真实 ID 和返回可先确认，完整 surface 在同一会话窗口新鲜出现后才接续业务；错误窗口、错会话、旧代次、截断扫描及冷启动仍拒绝，身份冲突仍需安全返回，不降低发送绑定。历史手动详情仍需完整绑定证据，历史键只在双样本/真实准入完成后赋值，不改持久化及遍历规则。
 - 在既有 PrivateMessagesGoldenClosureTest 增加同一黄金搜索场景的无输入框变体、完整父租约普通观察式无输入框采集/返回后等完整绑定才业务接纳变体、错窗/标题等负例；原测试仍执行。迁移现有 A05 定位与安全断言至实际新证据链。无新增/删除文件；不改 AGENTS、指纹算法、手势算法/参数/默认配置。未独立运行完整 Gradle/架构 unittest，远端 CI_PENDING；Android 实际页面指纹、头像采集/返回、空输入框及设备行为 NOT_RUN。未核销；下一批 R3 在工程门禁通过后进行。
+
+## HTA-R3 — A-04 / B-34（返工实施，CI_PENDING；未核销）
+
+- 基线 PP-DEV `09415318b41b4bf3dc574c9dfddf268b0fb9b89f`；R2 CI [47746982627](https://github.com/ttiaogou/FRDM/actions/runs/47746982627) SUCCESS，R2 真机 NOT_RUN；标题完全缺失的可靠身份留项保持。
+- A-04：共享 dispatchBrowseReturn 对缺目标、预约失败、NOT_DISPATCHED 统一交原 Runtime 单待办步骤与 RecoveryScheduler.readOnlyRetryDelayMs 的 500/1000/2000/5000/10000/30000ms 有界退避；保留原 visit、列表位置和阶段，未派发不进入目的页验证、不消耗派发次数、不刷新返回验证期限。实际返回结果或合法阶段转换重置退避；仍重新读取页面及实时定位返回组件，不重放原命令。原返回位置双样本与正常读取、节律不动。
+- B-34：动作关联 kind 与显示 label 同次写入原 session；触摸同期事实使用布尔值，证据 kind 使用 enum，原日志 category 由 kind.name 投影。原 ledger 确证与真实触摸/明确外部来源/未确证重叠分开，局部关联、启动布局、图片阶段不能覆盖需要安全复核的输入；未知不升级为 SELF_INJECTED。删除原 contains 文案控制及 category 字符串控制，未新增授权中心或恢复事务。
+- 在既有 BrowseGoldenClosureTest、MomoBrowsePageEvidenceProtectionTest 及 A05 检测扩充退避、同 visit、命令新鲜性、文案改名、实际来源及重叠负例。未新增或删除文件；手势算法、参数、页面指纹、默认配置、规范和其他批次不改。仅远端 GitHub 接口，无本地完整 Gradle 环境，静态定向复核后提交；本批 CI_PENDING，真机 NOT_RUN，不核销。B-10 等 R4 项及 B-36 独立复核不提前施工。

@@ -32,6 +32,7 @@ import com.freedom.core.runtime.PageFingerprint
 import com.freedom.features.accountbrowse.DynamicFeedRecoveryRouteAdapter
 import com.freedom.features.recovery.UnifiedRecoveryTransactionManager
 import com.freedom.core.runtime.PageObservationSubscription
+import com.freedom.features.accountbrowse.AccountBrowseActionKind
 import com.freedom.features.accountbrowse.AccountBrowseInteractionContext
 import com.freedom.features.accountbrowse.AccountBrowseInteractionEventClassifier
 import com.freedom.features.accountbrowse.AccountBrowseInteractionEvidence
@@ -365,11 +366,7 @@ internal class AndroidAccountBrowseWorkflow(
             AccessibilityEvent.TYPE_TOUCH_INTERACTION_START -> {
                 accountBrowseSession.lastGlobalTouchEventAt = System.currentTimeMillis()
                 accountBrowseSession.lastGlobalTouchEventName = "TYPE_TOUCH_INTERACTION_START"
-                accountBrowseSession.lastGlobalTouchEventOrigin = if (accountBrowseSession.gestureInFlight) {
-                    "Freedom 自动滑动期间收到；具体来源待确认"
-                } else {
-                    "全局触摸事件；系统未提供来源应用"
-                }
+                accountBrowseSession.lastGlobalTouchDuringGesture = accountBrowseSession.gestureInFlight
                 if (accountBrowseSession.gestureInFlight) {
                     accountBrowseSession.touchStartedDuringGesture = true
                     addLog(
@@ -399,11 +396,7 @@ internal class AndroidAccountBrowseWorkflow(
             AccessibilityEvent.TYPE_TOUCH_INTERACTION_END -> {
                 accountBrowseSession.lastGlobalTouchEventAt = System.currentTimeMillis()
                 accountBrowseSession.lastGlobalTouchEventName = "TYPE_TOUCH_INTERACTION_END"
-                accountBrowseSession.lastGlobalTouchEventOrigin = if (accountBrowseSession.gestureInFlight) {
-                    "Freedom 自动滑动期间收到；具体来源待确认"
-                } else {
-                    "全局触摸事件；系统未提供来源应用"
-                }
+                accountBrowseSession.lastGlobalTouchDuringGesture = accountBrowseSession.gestureInFlight
                 if (accountBrowseSession.gestureInFlight) {
                     accountBrowseSession.touchEndedDuringGesture = true
                     addLog(
@@ -796,7 +789,7 @@ internal class AndroidAccountBrowseWorkflow(
                     accountBrowseSession.popupActionAttempts++
                     accountBrowseSession.popupDismissPending = true
                     accountBrowseSession.popupDismissDeadlineAt = now + POPUP_DISMISS_VERIFY_TIMEOUT_MS
-                    accountBrowseSession.programmaticActionLabel = "Freedom ACTION_DISMISS 弹窗关闭"
+                    accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.DISMISS, "Freedom ACTION_DISMISS 弹窗关闭")
                     accountBrowseSession.ignoreManualEventsUntil = now + POPUP_DISMISS_VERIFY_TIMEOUT_MS
                     addLog("识别到可安全关闭的陌陌弹窗：${popup.description}；系统语义 ACTION_DISMISS 已接受，等待重新扫描验证关闭结果")
                     scheduleAccountBrowseStep(POPUP_VERIFY_POLL_MS)
@@ -831,13 +824,13 @@ internal class AndroidAccountBrowseWorkflow(
             }
 
             accountBrowseSession.popupActionAttempts++
-            accountBrowseSession.programmaticActionLabel = "Freedom COORDINATE_TAP 弹窗关闭"
+            accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.TAP, "Freedom COORDINATE_TAP 弹窗关闭")
             accountBrowseSession.ignoreManualEventsUntil = now + POPUP_DISMISS_VERIFY_TIMEOUT_MS
             accountBrowseSession.gestureInFlight = true
             fun deferBeforeDispatch() {
                 accountBrowseSession.gestureInFlight = false
                 accountBrowseSession.refundUndispatchedAttempt(BrowseAttempt.POPUP)
-                accountBrowseSession.programmaticActionLabel = ""
+                accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
                 accountBrowseSession.ignoreManualEventsUntil = 0L
                 accountBrowseSession.popupNextAttemptAt = System.currentTimeMillis() + POPUP_RETRY_DELAY_MS
                 addLog("弹窗关闭手势因页面/窗口暂时不可操作而延期；未派发动作、不消耗关闭尝试次数，等待遮挡变化后重新扫描")
@@ -899,7 +892,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.imageBrowserReturnActivityClass = ""
         accountBrowseSession.detailActivityClass = ""
         accountBrowseSession.detailFingerprint = ""
-        accountBrowseSession.programmaticActionLabel = ""
+        accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
         accountBrowseRuntime.clearDetailReading()
         accountBrowseSession.detailDwellDueAt = 0L
         accountBrowseSession.detailDwellStartedAt = 0L
@@ -1108,7 +1101,7 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.navigationBeforeFingerprint = ""
             accountBrowseSession.navigationActionDeadlineAt = 0L
             accountBrowseSession.navigationActionAttempts = 0
-            accountBrowseSession.programmaticActionLabel = ""
+            accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
             accountBrowsePhase = if (accountBrowseSession.feedRefreshRecoveryActive) {
                 AccountBrowsePhase.REFRESH_DYNAMIC_FEED
             } else {
@@ -1136,7 +1129,7 @@ internal class AndroidAccountBrowseWorkflow(
         }
 
         val actionAt = System.currentTimeMillis()
-        accountBrowseSession.programmaticActionLabel = "Freedom COORDINATE_TAP $actionDescription"
+        accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.TAP, "Freedom COORDINATE_TAP $actionDescription")
         accountBrowseSession.ignoreManualEventsUntil = actionAt + NAVIGATION_ACTION_EVENT_WINDOW_MS
         accountBrowseSession.navigationActionKey = actionKey
         accountBrowseSession.navigationBeforeActivity = beforeActivity
@@ -1157,7 +1150,7 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.navigationBeforeFingerprint = ""
             accountBrowseSession.navigationActionDeadlineAt = 0L
             accountBrowseSession.navigationActionAttempts = 0
-            accountBrowseSession.programmaticActionLabel = ""
+            accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
             accountBrowseSession.ignoreManualEventsUntil = 0L
             accountBrowsePhase = if (accountBrowseSession.feedRefreshRecoveryActive) {
                 AccountBrowsePhase.REFRESH_DYNAMIC_FEED
@@ -1227,10 +1220,7 @@ internal class AndroidAccountBrowseWorkflow(
     }
 
     private fun finishNavigationBack(beforeFingerprint: String, beforeActivity: String, fact: ActionDispatchFact) {
-        if (fact == ActionDispatchFact.NOT_DISPATCHED) {
-            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
-            return
-        }
+        if (fact == ActionDispatchFact.NOT_DISPATCHED) return // Shared return entry schedules the recheck.
         accountBrowseSession.recoveryBackAttempts++
 
         accountBrowseSession.navigationActionKey = NAV_ACTION_BACK
@@ -1567,7 +1557,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.feedRefreshVerificationDeadlineAt = accountBrowseSession.feedRefreshActionAt + DYNAMIC_FEED_REFRESH_VERIFY_TIMEOUT_MS
         accountBrowseSession.feedRefreshWaitReason = ""
         accountBrowsePhase = AccountBrowsePhase.VERIFY_DYNAMIC_FEED_REFRESH
-        accountBrowseSession.programmaticActionLabel = "Freedom COORDINATE_DOUBLE_TAP 首页刷新动态"
+        accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.DOUBLE_TAP, "Freedom COORDINATE_DOUBLE_TAP 首页刷新动态")
         accountBrowseSession.ignoreManualEventsUntil = accountBrowseSession.feedRefreshActionAt + HOME_REFRESH_PROGRAMMATIC_EVENT_WINDOW_MS
         accountBrowseSession.gestureInFlight = true
         accountBrowseSession.touchStartedDuringGesture = false
@@ -1591,7 +1581,7 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.feedRefreshBeforeSnapshot = ""
             accountBrowseSession.feedRefreshVerificationDeadlineAt = 0L
             accountBrowseSession.feedRefreshWaitReason = ""
-            accountBrowseSession.programmaticActionLabel = ""
+            accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
             restoreMonitorOverlayTouchPassthrough("首页双击刷新上下文暂时失效")
             accountBrowsePhase = AccountBrowsePhase.REFRESH_DYNAMIC_FEED
             addLog("首页双击刷新窗口/显示上下文在派发前发生变化；未消耗刷新次数、拒绝旧坐标，等待新快照后重新确认")
@@ -1613,7 +1603,7 @@ internal class AndroidAccountBrowseWorkflow(
         fun deferBeforeDispatch() {
             accountBrowseSession.gestureInFlight = false
             accountBrowseSession.refundUndispatchedAttempt(BrowseAttempt.REFRESH)
-            accountBrowseSession.programmaticActionLabel = ""
+            accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
             accountBrowseSession.feedRefreshVerificationDeadlineAt = 0L
             restoreMonitorOverlayTouchPassthrough("首页刷新因页面遮挡而延期")
             accountBrowsePhase = AccountBrowsePhase.REFRESH_DYNAMIC_FEED
@@ -1834,7 +1824,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.feedRefreshRecoveryActive = false
         accountBrowseSession.detailActivityClass = ""
         accountBrowseSession.detailFingerprint = ""
-        accountBrowseSession.programmaticActionLabel = ""
+        accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
         accountBrowseRuntime.clearDetailReading()
         accountBrowseSession.detailDwellDueAt = 0L
         accountBrowseSession.detailDwellStartedAt = 0L
@@ -2001,7 +1991,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SCROLL_SETTLE
         accountBrowseSession.scrollEventSeen = false
         accountBrowseSession.scrollEventCount = 0
-        accountBrowseSession.programmaticActionLabel = "Freedom dispatchGesture 自动坐标滑动"
+        accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.SWIPE, "Freedom dispatchGesture 自动坐标滑动")
         accountBrowseSession.lastProgrammaticScrollAt = System.currentTimeMillis()
         accountBrowseSession.lastProgrammaticScrollLabel = accountBrowseSession.programmaticActionLabel
         accountBrowseSession.ignoreManualEventsUntil = System.currentTimeMillis() + profile.durationMillis + 2_000L
@@ -2037,7 +2027,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.gestureInFlight = false
                 accountBrowseSession.lastProgrammaticScrollAt = 0L
                 accountBrowseSession.lastProgrammaticScrollLabel = ""
-                accountBrowseSession.programmaticActionLabel = ""
+                accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
                 accountBrowseSession.scrollEventSeen = false
                 accountBrowseSession.scrollEventCount = 0
                 restoreMonitorOverlayTouchPassthrough("列表滑动窗口或显示上下文暂时失效")
@@ -2061,7 +2051,7 @@ internal class AndroidAccountBrowseWorkflow(
                         accountBrowseSession.gestureInFlight = false
                         accountBrowseSession.lastProgrammaticScrollAt = 0L
                         accountBrowseSession.lastProgrammaticScrollLabel = ""
-                        accountBrowseSession.programmaticActionLabel = ""
+                        accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
                         accountBrowseSession.scrollEventSeen = false
                         accountBrowseSession.scrollEventCount = 0
                         restoreMonitorOverlayTouchPassthrough("动态列表滑动在平台派发前延期")
@@ -2109,7 +2099,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.gestureInFlight = false
                 accountBrowseSession.lastProgrammaticScrollAt = 0L
                 accountBrowseSession.lastProgrammaticScrollLabel = ""
-                accountBrowseSession.programmaticActionLabel = ""
+                accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
                 accountBrowseSession.scrollEventSeen = false
                 accountBrowseSession.scrollEventCount = 0
                 restoreMonitorOverlayTouchPassthrough("动态列表滑动因遮挡而延期")
@@ -2225,7 +2215,7 @@ internal class AndroidAccountBrowseWorkflow(
             }
 
             accountBrowseSession.fallbackScrollAttempted = true
-            accountBrowseSession.programmaticActionLabel = "Freedom COORDINATE_SWIPE 备用滚动"
+            accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.SWIPE, "Freedom COORDINATE_SWIPE 备用滚动")
             accountBrowseSession.lastProgrammaticScrollAt = System.currentTimeMillis()
             accountBrowseSession.lastProgrammaticScrollLabel = accountBrowseSession.programmaticActionLabel
             accountBrowseSession.ignoreManualEventsUntil =
@@ -2256,7 +2246,7 @@ internal class AndroidAccountBrowseWorkflow(
                     accountBrowseSession.gestureInFlight = false
                     accountBrowseSession.lastProgrammaticScrollAt = 0L
                     accountBrowseSession.lastProgrammaticScrollLabel = ""
-                    accountBrowseSession.programmaticActionLabel = ""
+                    accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
                     accountBrowseSession.fallbackScrollAttempted = false
                     restoreMonitorOverlayTouchPassthrough("备用滑动窗口或显示上下文暂时失效")
                     accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
@@ -2285,7 +2275,7 @@ internal class AndroidAccountBrowseWorkflow(
                             accountBrowseSession.gestureInFlight = false
                             accountBrowseSession.lastProgrammaticScrollAt = 0L
                             accountBrowseSession.lastProgrammaticScrollLabel = ""
-                            accountBrowseSession.programmaticActionLabel = ""
+                            accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
                             accountBrowseSession.fallbackScrollAttempted = false
                             restoreMonitorOverlayTouchPassthrough("备用坐标滑动在平台派发前延期")
                             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
@@ -2310,7 +2300,7 @@ internal class AndroidAccountBrowseWorkflow(
                     accountBrowseSession.gestureInFlight = false
                     accountBrowseSession.lastProgrammaticScrollAt = 0L
                     accountBrowseSession.lastProgrammaticScrollLabel = ""
-                    accountBrowseSession.programmaticActionLabel = ""
+                    accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
                     accountBrowseSession.fallbackScrollAttempted = false
                     restoreMonitorOverlayTouchPassthrough("备用坐标滑动因遮挡而延期")
                     accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
@@ -2411,7 +2401,7 @@ internal class AndroidAccountBrowseWorkflow(
         if (accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_SAFE_CARD) {
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_CARD_OPEN
         }
-        accountBrowseSession.programmaticActionLabel = "Freedom COORDINATE_TAP 动态卡片"
+        accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.TAP, "Freedom COORDINATE_TAP 动态卡片")
         // The queue/pre-dispatch delay is not a click feedback window. Only the
         // platform ledger may identify this card click as our own action.
         accountBrowseSession.ignoreManualEventsUntil = 0L
@@ -2476,7 +2466,7 @@ internal class AndroidAccountBrowseWorkflow(
                             setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED),
                             accessibilityGateway.currentGestureWindow(), actionId = tap.request.id)
                     }
-                    accountBrowseSession.programmaticActionLabel = ""
+                    accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
                     accountBrowseSession.sourceFingerprint = ""
                     accountBrowseSession.sourceSnapshot = ""
                     accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
@@ -2519,7 +2509,7 @@ internal class AndroidAccountBrowseWorkflow(
             }
             accountBrowseRuntime.clearCardEntryEvidence()
             accountBrowseSession.gestureInFlight = false
-            accountBrowseSession.programmaticActionLabel = ""
+            accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
             accountBrowseSession.sourceFingerprint = ""
             accountBrowseSession.sourceSnapshot = ""
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
@@ -2549,6 +2539,7 @@ internal class AndroidAccountBrowseWorkflow(
             socialBrowsePort.inspectPopup() != null
         ) return false
         accountBrowseRuntime.cancelScheduledStep()
+        accountBrowseRuntime.resetDeferredReturnRecheck()
         // A fresh feed may arrive before the terminal callback. Retire only
         // the pending return belonging to the visit being reconciled here.
         activeBrowseGestureRequestId?.takeIf {
@@ -2690,13 +2681,10 @@ internal class AndroidAccountBrowseWorkflow(
         }
         if (accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_LIST_RETURN) {
             resetReturnSourceSamples()
-            accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
             addLog("地点动态返回未确认；原卡片归属与当前窗口连续复核成立，重新定位返回组件")
         }
         dispatchBrowseReturn(fresh, window) { fact ->
-            if (fact == ActionDispatchFact.NOT_DISPATCHED) {
-                scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
-            } else finishLocationReturn()
+            if (fact != ActionDispatchFact.NOT_DISPATCHED) finishLocationReturn()
         }
     }
 
@@ -2785,7 +2773,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.gestureInFlight = true
         accountBrowseSession.touchStartedDuringGesture = false
         accountBrowseSession.touchEndedDuringGesture = false
-        accountBrowseSession.programmaticActionLabel = "Freedom 详情纵向滑动"
+        accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.SWIPE, "Freedom 详情纵向滑动")
         accountBrowseSession.lastProgrammaticScrollAt = System.currentTimeMillis()
         accountBrowseSession.lastProgrammaticScrollLabel = accountBrowseSession.programmaticActionLabel
         accountBrowseSession.ignoreManualEventsUntil =
@@ -2938,7 +2926,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.gestureInFlight = true
         accountBrowseSession.touchStartedDuringGesture = false
         accountBrowseSession.touchEndedDuringGesture = false
-        accountBrowseSession.programmaticActionLabel = "Freedom 图片评论入口"
+        accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.TAP, "Freedom 图片评论入口")
         accountBrowseSession.ignoreManualEventsUntil = System.currentTimeMillis() + NAVIGATION_ACTION_VERIFY_TIMEOUT_MS
 
         fun settle(completed: Boolean) {
@@ -3148,7 +3136,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.gestureInFlight = true
         accountBrowseSession.touchStartedDuringGesture = false
         accountBrowseSession.touchEndedDuringGesture = false
-        accountBrowseSession.programmaticActionLabel = "Freedom 图片横向滑动"
+        accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.SWIPE, "Freedom 图片横向滑动")
         accountBrowseSession.lastProgrammaticScrollAt = now
         accountBrowseSession.lastProgrammaticScrollLabel = accountBrowseSession.programmaticActionLabel
         accountBrowseSession.ignoreManualEventsUntil = now + SCROLL_SETTLE_MS + NAVIGATION_ACTION_VERIFY_TIMEOUT_MS
@@ -3261,8 +3249,7 @@ internal class AndroidAccountBrowseWorkflow(
         }
         dispatchBrowseReturn(preBackPage, currentWindow) { fact ->
             log("浏览详情组件返回执行证据：fact=$fact")
-            if (fact == ActionDispatchFact.NOT_DISPATCHED) scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
-            else finishDetailReturn(preBackPage, fact)
+            if (fact != ActionDispatchFact.NOT_DISPATCHED) finishDetailReturn(preBackPage, fact)
         }
     }
 
@@ -3299,7 +3286,7 @@ internal class AndroidAccountBrowseWorkflow(
         }
         val target = findReturnTarget(source, window)
         if (target == null) {
-            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            accountBrowseRuntime.scheduleDeferredReturnRecheck()
             return
         }
         val comment = accountBrowseRuntime.imageCommentProgress()?.takeIf {
@@ -3310,7 +3297,7 @@ internal class AndroidAccountBrowseWorkflow(
             "accountbrowse-location-return-" else "accountbrowse-detail-return-"
         val commandId = if (comment != null) {
             accountBrowseRuntime.reserveImageCommentReturnCommand(comment) ?: run {
-                scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+                accountBrowseRuntime.scheduleDeferredReturnRecheck()
                 return
             }
         } else "$prefix${System.nanoTime()}"
@@ -3334,7 +3321,13 @@ internal class AndroidAccountBrowseWorkflow(
             if (!ownerCurrent()) return@submitPageReturn
             activeBrowseGestureRequestId = null
             accountBrowseSession.gestureInFlight = false
-            onTerminal(fact)
+            if (fact == ActionDispatchFact.NOT_DISPATCHED) {
+                addLog("浏览组件返回未派发；保留原访问，按共享退避重新读取页面")
+                accountBrowseRuntime.scheduleDeferredReturnRecheck()
+            } else {
+                accountBrowseRuntime.resetDeferredReturnRecheck()
+                onTerminal(fact)
+            }
         }
     }
 
@@ -3370,9 +3363,9 @@ internal class AndroidAccountBrowseWorkflow(
                 now = System.currentTimeMillis(),
                 lastGlobalTouchEventAt = accountBrowseSession.lastGlobalTouchEventAt,
                 lastGlobalTouchEventName = accountBrowseSession.lastGlobalTouchEventName,
-                lastGlobalTouchEventOrigin = accountBrowseSession.lastGlobalTouchEventOrigin,
+                lastGlobalTouchDuringGesture = accountBrowseSession.lastGlobalTouchDuringGesture,
                 lastTargetInteractionAt = accountBrowseSession.lastTargetInteractionAt,
-                lastTargetInteractionCategory = accountBrowseSession.lastTargetInteractionCategory,
+                lastTargetInteractionKind = accountBrowseSession.lastTargetInteractionKind,
                 lastTargetInteractionDescription = accountBrowseSession.lastTargetInteractionDescription
             )
             addLog(
@@ -3541,24 +3534,26 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseRuntime.observeDetailScrollPosition(event)
         val now = System.currentTimeMillis()
         val interactionContext = interactionContext()
-        if (interactionEventClassifier.isVerifiedSelfClick(event, interactionContext.touchActive)) {
-            addLog("动态浏览点击来源[SELF_CONFIRMED]：actionId=${event.inputOriginDecision?.actionId}；保留原业务阶段")
+        val requiresRecheck = interactionEventClassifier.requiresInteractionRecheck(event, now, interactionContext)
+        if (!requiresRecheck && interactionEventClassifier.isVerifiedSelfInteraction(event, interactionContext.touchActive)) {
+            val eventLabel = if (eventType == AccessibilityEventType.VIEW_CLICKED) "点击" else "滚动"
+            addLog("动态浏览${eventLabel}来源[SELF_CONFIRMED]：actionId=${event.inputOriginDecision?.actionId}；保留原业务阶段")
             return
         }
-        if (interactionEventClassifier.isProgrammaticInteractionEvent(eventType, now, interactionContext)) return
+        if (!requiresRecheck && interactionEventClassifier.isProgrammaticInteractionEvent(eventType, now, interactionContext)) return
         val startupSuppressionLog = interactionEventClassifier.startupScrollSuppressionLog(
             eventType = eventType,
             now = now,
             isRecyclerView = isRecyclerViewClass(event.className),
             context = interactionContext
         )
-        if (startupSuppressionLog != null) {
+        if (!requiresRecheck && startupSuppressionLog != null) {
             addLog(startupSuppressionLog)
             return
         }
-        if (accountBrowseSession.imageBrowserActive ||
+        if (!requiresRecheck && (accountBrowseSession.imageBrowserActive ||
             accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_IMAGE_BROWSER_RETURN ||
-            accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE
+            accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE)
         ) return
 
         val eventName = AccessibilityEventFormatter.rawEventName(
@@ -3572,7 +3567,7 @@ internal class AndroidAccountBrowseWorkflow(
         val sourceDetails = AccessibilityEventFormatter.sourceDetails(event.source)
         val evidence = classifyInteractionEventEvidence(event, now)
         accountBrowseSession.lastTargetInteractionAt = now
-        accountBrowseSession.lastTargetInteractionCategory = evidence.category
+        accountBrowseSession.lastTargetInteractionKind = evidence.kind
         accountBrowseSession.lastTargetInteractionDescription = evidence.description
         val reason = if (evidence.hasIndependentTouchEvidence) {
             "检测到与全局触摸证据相关的目标应用交互事件（$eventName；控件：${className.substringAfterLast('.')}；内容：$target）"
@@ -3641,9 +3636,8 @@ internal class AndroidAccountBrowseWorkflow(
             return true
         }
         resetReturnSourceSamples()
-        // Each retry gets its own bounded verification interval even if the target
-        // is temporarily unavailable or the gesture is refused before dispatch.
-        accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
+        // A refused dispatch is not a new verification interval. Only the actual
+        // terminal return path starts a new destination-verification deadline.
         runCatching {
             onDiagnosticLog(com.freedom.core.logging.RunDiagnosticInput(
                 eventType = "BROWSE_RETURN_SOURCE_RECONFIRMED",
@@ -3659,8 +3653,7 @@ internal class AndroidAccountBrowseWorkflow(
             ))
         }
         dispatchBrowseReturn(page, window) { fact ->
-            if (fact == ActionDispatchFact.NOT_DISPATCHED) scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
-            else finishDetailReturn(page, fact)
+            if (fact != ActionDispatchFact.NOT_DISPATCHED) finishDetailReturn(page, fact)
         }
         return true
     }
@@ -3753,7 +3746,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.detailActivityClass = ""
                 accountBrowseSession.detailFingerprint = ""
                 accountBrowseSession.imagePagingProgress = null
-                accountBrowseSession.programmaticActionLabel = ""
+                accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
                 accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
                 accountBrowseSession.returnedStableSamples = 0
                 accountBrowseSession.lastReturnedSnapshot = ""

@@ -1273,7 +1273,12 @@ class BrowseRecoveryBoundaryTest(unittest.TestCase):
         self.assertIn("if (!isTrackedInteractionEvent(eventType)) return", fallback)
         self.assertIn("!evidence.hasIndependentTouchEvidence", hint)
         self.assertIn("!touchActive", hint)
-        self.assertIn('"UNATTRIBUTED_TARGET_SCROLL"', hint)
+        self.assertIn("AccountBrowseInteractionKind.UNATTRIBUTED_TARGET_SCROLL", hint)
+        self.assertIn("!evidence.hasTouchOverlap", hint)
+        self.assertNotIn("evidence.category", hint)
+        self.assertNotIn("programmaticActionLabel.contains(", classifier)
+        self.assertIn("requiresInteractionRecheck(event, now, interactionContext)", fallback)
+        self.assertIn("!requiresRecheck && interactionEventClassifier.isProgrammaticInteractionEvent(", fallback)
         for origin in ("InputOrigin.PHYSICAL_USER", "InputOrigin.EXTERNAL_INJECTED", "InputOrigin.SELF_INJECTED"):
             self.assertIn(origin, hint)
         self.assertIn("event.inputOriginDecision?.origin !in setOf(", hint)

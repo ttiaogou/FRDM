@@ -55,13 +55,15 @@ interface AccountBrowseSessionStatePort {
     var detailDwellRemainingMs: Long
     var imagePagingProgress: ImagePagingProgress?
     var ignoreManualEventsUntil: Long
-    var programmaticActionLabel: String
+    val programmaticActionLabel: String
+    val programmaticActionKind: AccountBrowseActionKind
+    fun setProgrammaticAction(kind: AccountBrowseActionKind, label: String)
     var safeCardRecheckCount: Int
     var lastGlobalTouchEventAt: Long
     var lastGlobalTouchEventName: String
-    var lastGlobalTouchEventOrigin: String
+    var lastGlobalTouchDuringGesture: Boolean
     var lastTargetInteractionAt: Long
-    var lastTargetInteractionCategory: String
+    var lastTargetInteractionKind: AccountBrowseInteractionKind?
     var lastTargetInteractionDescription: String
     var lastProgrammaticScrollAt: Long
     var lastProgrammaticScrollLabel: String
@@ -135,12 +137,13 @@ data class AccountBrowseSessionSnapshot(
     internal val imageReading: ImageReadingProgress? = null,
     val ignoreManualEventsUntil: Long = 0L,
     val programmaticActionLabel: String = "",
+    val programmaticActionKind: AccountBrowseActionKind = AccountBrowseActionKind.NONE,
     val safeCardRecheckCount: Int = 0,
     val lastGlobalTouchEventAt: Long = 0L,
     val lastGlobalTouchEventName: String = "",
-    val lastGlobalTouchEventOrigin: String = "",
+    val lastGlobalTouchDuringGesture: Boolean = false,
     val lastTargetInteractionAt: Long = 0L,
-    val lastTargetInteractionCategory: String = "",
+    val lastTargetInteractionKind: AccountBrowseInteractionKind? = null,
     val lastTargetInteractionDescription: String = "",
     val lastProgrammaticScrollAt: Long = 0L,
     val lastProgrammaticScrollLabel: String = "",
@@ -284,9 +287,13 @@ internal class AccountBrowseSessionStateOwner {
         override var ignoreManualEventsUntil: Long
             get() = snapshot().ignoreManualEventsUntil
             set(value) = update { it.copy(ignoreManualEventsUntil = value) }
-        override var programmaticActionLabel: String
+        override val programmaticActionLabel: String
             get() = snapshot().programmaticActionLabel
-            set(value) = update { it.copy(programmaticActionLabel = value) }
+        override val programmaticActionKind: AccountBrowseActionKind
+            get() = snapshot().programmaticActionKind
+        override fun setProgrammaticAction(kind: AccountBrowseActionKind, label: String) {
+            update { it.copy(programmaticActionKind = kind, programmaticActionLabel = label) }
+        }
         override var safeCardRecheckCount: Int
             get() = snapshot().safeCardRecheckCount
             set(value) = update { it.copy(safeCardRecheckCount = value) }
@@ -296,15 +303,15 @@ internal class AccountBrowseSessionStateOwner {
         override var lastGlobalTouchEventName: String
             get() = snapshot().lastGlobalTouchEventName
             set(value) = update { it.copy(lastGlobalTouchEventName = value) }
-        override var lastGlobalTouchEventOrigin: String
-            get() = snapshot().lastGlobalTouchEventOrigin
-            set(value) = update { it.copy(lastGlobalTouchEventOrigin = value) }
+        override var lastGlobalTouchDuringGesture: Boolean
+            get() = snapshot().lastGlobalTouchDuringGesture
+            set(value) = update { it.copy(lastGlobalTouchDuringGesture = value) }
         override var lastTargetInteractionAt: Long
             get() = snapshot().lastTargetInteractionAt
             set(value) = update { it.copy(lastTargetInteractionAt = value) }
-        override var lastTargetInteractionCategory: String
-            get() = snapshot().lastTargetInteractionCategory
-            set(value) = update { it.copy(lastTargetInteractionCategory = value) }
+        override var lastTargetInteractionKind: AccountBrowseInteractionKind?
+            get() = snapshot().lastTargetInteractionKind
+            set(value) = update { it.copy(lastTargetInteractionKind = value) }
         override var lastTargetInteractionDescription: String
             get() = snapshot().lastTargetInteractionDescription
             set(value) = update { it.copy(lastTargetInteractionDescription = value) }
@@ -471,12 +478,13 @@ internal class AccountBrowseSessionStateOwner {
             imageReading = null,
             ignoreManualEventsUntil = 0L,
             programmaticActionLabel = "",
+            programmaticActionKind = AccountBrowseActionKind.NONE,
             safeCardRecheckCount = 0,
             lastGlobalTouchEventAt = 0L,
             lastGlobalTouchEventName = "",
-            lastGlobalTouchEventOrigin = "",
+            lastGlobalTouchDuringGesture = false,
             lastTargetInteractionAt = 0L,
-            lastTargetInteractionCategory = "",
+            lastTargetInteractionKind = null,
             lastTargetInteractionDescription = "",
             lastProgrammaticScrollAt = 0L,
             lastProgrammaticScrollLabel = "",

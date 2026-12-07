@@ -5,6 +5,9 @@ import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 import com.freedom.core.accessibility.events.InputOrigin
 import com.freedom.core.accessibility.events.InputOriginEvidence
 
+/** Action association only; actual injection is proved by the existing platform ledger. */
+enum class AccountBrowseActionKind { NONE, SWIPE, TAP, DOUBLE_TAP, DISMISS }
+
 /** Immutable, platform-neutral state required to classify one target-app interaction event. */
 data class AccountBrowseInteractionContext(
     val phase: AccountBrowsePhase,
@@ -13,14 +16,15 @@ data class AccountBrowseInteractionContext(
     val touchActive: Boolean,
     val lastGlobalTouchEventAt: Long,
     val lastGlobalTouchEventName: String,
-    val lastGlobalTouchEventOrigin: String,
+    val lastGlobalTouchDuringGesture: Boolean,
     val gestureInFlight: Boolean,
     val ignoreManualEventsUntil: Long,
     val programmaticActionLabel: String,
     val dynamicTabWaitStartedAt: Long,
     val feedRefreshRecoveryActive: Boolean,
     val detailDwellStartedAt: Long,
-    val feedRefreshActionAt: Long
+    val feedRefreshActionAt: Long,
+    val programmaticActionKind: AccountBrowseActionKind = AccountBrowseActionKind.NONE
 )
 
 /**
@@ -46,26 +50,47 @@ class AccountBrowseInteractionEventClassifier {
             !decision.actionId.isNullOrBlank()
     }
 
-    /** True only when the current event matches an action Freedom itself submitted. */
+    /** A source-proven scroll or click may be correlated even outside a local label window. */
+    fun isVerifiedSelfInteraction(event: AccessibilityEventEnvelope, touchActive: Boolean): Boolean {
+        if (isVerifiedSelfClick(event, touchActive)) return true
+        val decision = event.inputOriginDecision ?: return false
+        return !touchActive && event.type == AccessibilityEventType.VIEW_SCROLLED &&
+            decision.origin == InputOrigin.SELF_INJECTED && !decision.actionId.isNullOrBlank() &&
+            decision.evidence in setOf(InputOriginEvidence.FREEDOM_DISPATCH_GESTURE_LEDGER_MATCH,
+                InputOriginEvidence.AUTONOMOUS_NAVIGATION_TRANSITION_MATCH)
+    }
+
+    /** Ambiguous overlap is not actor proof; it must still veto local suppression. */
+    fun requiresInteractionRecheck(event: AccessibilityEventEnvelope, now: Long,
+                                  context: AccountBrowseInteractionContext): Boolean {
+        val decision = event.inputOriginDecision
+        return context.touchActive || decision == null ||
+            decision.origin in setOf(InputOrigin.UNKNOWN, InputOrigin.PHYSICAL_USER, InputOrigin.EXTERNAL_INJECTED) ||
+            (decision.origin == InputOrigin.SELF_INJECTED && !isVerifiedSelfInteraction(event, false)) ||
+            decision.evidence == InputOriginEvidence.POSSIBLE_EXTERNAL_TOUCH_OVERLAP ||
+            (hasTouchEvidence(now, context) &&
+                (!context.lastGlobalTouchDuringGesture || !isVerifiedSelfInteraction(event, false)))
+    }
+
+    /** Local association is not proof of SELF_INJECTED; callers must apply the touch/source veto. */
     fun isProgrammaticInteractionEvent(
         eventType: AccessibilityEventType,
         now: Long,
         context: AccountBrowseInteractionContext
     ): Boolean {
         if (eventType == AccessibilityEventType.VIEW_SCROLLED &&
-            (context.gestureInFlight || context.phase == AccountBrowsePhase.WAIT_FOR_SCROLL_SETTLE)
+            ((context.gestureInFlight && context.programmaticActionKind == AccountBrowseActionKind.SWIPE) ||
+                context.phase == AccountBrowsePhase.WAIT_FOR_SCROLL_SETTLE)
         ) {
             return true
         }
         if (now >= context.ignoreManualEventsUntil) return false
         return when {
             eventType == AccessibilityEventType.VIEW_SCROLLED &&
-                (context.programmaticActionLabel.contains("滑动") ||
-                    context.programmaticActionLabel.contains("滚动")) -> true
+                context.programmaticActionKind == AccountBrowseActionKind.SWIPE -> true
             eventType == AccessibilityEventType.VIEW_CLICKED &&
-                (context.programmaticActionLabel.contains("COORDINATE_TAP") ||
-                    context.programmaticActionLabel.contains("COORDINATE_DOUBLE_TAP") ||
-                    context.programmaticActionLabel.contains("弹窗关闭")) -> true
+                context.programmaticActionKind in setOf(AccountBrowseActionKind.TAP,
+                    AccountBrowseActionKind.DOUBLE_TAP, AccountBrowseActionKind.DISMISS) -> true
             else -> false
         }
     }
@@ -108,8 +133,13 @@ class AccountBrowseInteractionEventClassifier {
     ): Boolean = !touchActive && !evidence.hasIndependentTouchEvidence &&
         event.inputOriginDecision?.origin !in setOf(InputOrigin.PHYSICAL_USER, InputOrigin.EXTERNAL_INJECTED,
             InputOrigin.SELF_INJECTED) &&
-        evidence.category in setOf("UNATTRIBUTED_TARGET_SCROLL", "UNATTRIBUTED_TARGET_INTERACTION",
-            "POSSIBLE_DELAYED_PROGRAMMATIC_SCROLL", "CLOSE_CONTROL_CLICK_UNCONFIRMED")
+        !evidence.hasTouchOverlap &&
+        event.inputOriginDecision?.evidence != InputOriginEvidence.POSSIBLE_EXTERNAL_TOUCH_OVERLAP &&
+        evidence.kind in setOf(AccountBrowseInteractionKind.UNATTRIBUTED_TARGET_SCROLL,
+            AccountBrowseInteractionKind.UNATTRIBUTED_TARGET_INTERACTION,
+            AccountBrowseInteractionKind.POSSIBLE_DELAYED_PROGRAMMATIC_SCROLL,
+            AccountBrowseInteractionKind.CLOSE_CONTROL_CLICK_UNCONFIRMED,
+            AccountBrowseInteractionKind.PROGRAMMATIC_ACTION_ASSOCIATED)
 
     /** Same event-origin descriptions previously emitted by the workflow/service. */
     fun classifyOrigin(

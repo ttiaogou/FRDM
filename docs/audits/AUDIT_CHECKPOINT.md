@@ -1,5 +1,12 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-R3 — A-04 / B-34（返工实施，CI_PENDING；未核销）
+
+- 基线 PP-DEV `09415318b41b4bf3dc574c9dfddf268b0fb9b89f`；R2 CI [47746982627](https://github.com/ttiaogou/FRDM/actions/runs/47746982627) SUCCESS，R2 真机 NOT_RUN；标题完全缺失的可靠身份留项保持。
+- A-04：共享 dispatchBrowseReturn 对缺目标、预约失败、NOT_DISPATCHED 统一交原 Runtime 单待办步骤与 RecoveryScheduler.readOnlyRetryDelayMs 的 500/1000/2000/5000/10000/30000ms 有界退避；保留原 visit、列表位置和阶段，未派发不进入目的页验证、不消耗派发次数、不刷新返回验证期限。实际返回结果或合法阶段转换重置退避；仍重新读取页面及实时定位返回组件，不重放原命令。原返回位置双样本与正常读取、节律不动。
+- B-34：动作关联 kind 与显示 label 同次写入原 session；触摸同期事实使用布尔值，证据 kind 使用 enum，原日志 category 由 kind.name 投影。原 ledger 确证与真实触摸/明确外部来源/未确证重叠分开，局部关联、启动布局、图片阶段不能覆盖需要安全复核的输入；未知不升级为 SELF_INJECTED。删除原 contains 文案控制及 category 字符串控制，未新增授权中心或恢复事务。
+- 在既有 BrowseGoldenClosureTest、MomoBrowsePageEvidenceProtectionTest 及 A05 检测扩充退避、同 visit、命令新鲜性、文案改名、实际来源及重叠负例。未新增或删除文件；手势算法、参数、页面指纹、默认配置、规范和其他批次不改。仅远端 GitHub 接口，无本地完整 Gradle 环境，静态定向复核后提交；本批 CI_PENDING，真机 NOT_RUN，不核销。B-10 等 R4 项及 B-36 独立复核不提前施工。
+
 ## HTA-R2 — B-01 / B-02 / B-21（返工实施，CI_PENDING；未核销）
 
 - 基线 PP-DEV `3088d1903274a5e326689d31c3258a221e585c2c`，R1 修复 CI [47745265124](https://github.com/ttiaogou/FRDM/actions/runs/47745265124) SUCCESS；R1 工程门禁通过，真机仍 NOT_RUN。已阅读 AGENTS.md、适用分片、专项方案及治理台账。

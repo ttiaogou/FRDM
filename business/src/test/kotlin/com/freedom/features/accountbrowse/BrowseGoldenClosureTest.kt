@@ -1034,7 +1034,7 @@ class BrowseGoldenClosureTest {
         val context = AccountBrowseInteractionContext(
             phase = AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, isMainActivity = false,
             isDetailActivity = false, touchActive = false, lastGlobalTouchEventAt = 0L,
-            lastGlobalTouchEventName = "", lastGlobalTouchEventOrigin = "",
+            lastGlobalTouchEventName = "", lastGlobalTouchDuringGesture = false,
             gestureInFlight = false, ignoreManualEventsUntil = 0L,
             programmaticActionLabel = "", dynamicTabWaitStartedAt = 0L,
             feedRefreshRecoveryActive = false, detailDwellStartedAt = 0L, feedRefreshActionAt = 0L
@@ -1059,6 +1059,28 @@ class BrowseGoldenClosureTest {
             com.freedom.core.accessibility.events.InputOrigin.PHYSICAL_USER,
             com.freedom.core.accessibility.events.InputOriginEvidence.PRIVILEGED_PHYSICAL_INPUT_PROVENANCE))
         assertFalse(classifier.isUnattributedObservationHint(physical, clickEvidence, false))
+        val associated = context.copy(programmaticActionKind = AccountBrowseActionKind.TAP,
+            programmaticActionLabel = "任意新文案", ignoreManualEventsUntil = now + 500L)
+        assertTrue(classifier.isProgrammaticInteractionEvent(click.type, now, associated))
+        assertFalse(classifier.isProgrammaticInteractionEvent(click.type, now,
+            associated.copy(programmaticActionKind = AccountBrowseActionKind.NONE,
+                programmaticActionLabel = "Freedom COORDINATE_TAP 弹窗关闭")))
+        assertTrue(classifier.requiresInteractionRecheck(physical, now, associated))
+        assertTrue(classifier.requiresInteractionRecheck(click, now, associated))
+        val appFeedback = click.copy(inputOriginDecision = com.freedom.core.accessibility.events.InputOriginDecision(
+            com.freedom.core.accessibility.events.InputOrigin.APPLICATION_INTERNAL,
+            com.freedom.core.accessibility.events.InputOriginEvidence.TARGET_APPLICATION_CONTROL_FEEDBACK))
+        assertFalse(classifier.requiresInteractionRecheck(appFeedback, now, associated))
+        val overlapping = associated.copy(lastGlobalTouchDuringGesture = true,
+            lastGlobalTouchEventAt = now - 10L)
+        assertTrue(classifier.requiresInteractionRecheck(click, now, overlapping))
+        val ledgerClick = click.copy(inputOriginDecision = com.freedom.core.accessibility.events.InputOriginDecision(
+            com.freedom.core.accessibility.events.InputOrigin.SELF_INJECTED,
+            com.freedom.core.accessibility.events.InputOriginEvidence.FREEDOM_DISPATCH_GESTURE_LEDGER_MATCH, "real-command"))
+        assertTrue(classifier.isVerifiedSelfInteraction(ledgerClick, false))
+        assertFalse(classifier.requiresInteractionRecheck(ledgerClick, now, associated))
+        assertTrue(classifier.requiresInteractionRecheck(ledgerClick, now, associated.copy(touchActive = true)))
+        assertFalse(classifier.isVerifiedSelfInteraction(click, false))
         val correlated = diagnostic.classifyTargetEvent(click, now, false,
             context.copy(touchActive = true), 0L, "")
         assertTrue(correlated.hasIndependentTouchEvidence)
@@ -1828,10 +1850,11 @@ class BrowseGoldenClosureTest {
             touchActive: Boolean = false,
             lastGlobalTouchEventAt: Long = 0L,
             lastGlobalTouchEventName: String = "TYPE_TOUCH_INTERACTION_END",
-            lastGlobalTouchEventOrigin: String = "全局触摸事件；系统未提供来源应用",
+            lastGlobalTouchDuringGesture: Boolean = false,
             gestureInFlight: Boolean = false,
             ignoreManualEventsUntil: Long = 0L,
             programmaticActionLabel: String = "",
+            programmaticActionKind: AccountBrowseActionKind = AccountBrowseActionKind.NONE,
             dynamicTabWaitStartedAt: Long = 0L,
             feedRefreshRecoveryActive: Boolean = false,
             detailDwellStartedAt: Long = 0L,
@@ -1843,10 +1866,11 @@ class BrowseGoldenClosureTest {
             touchActive = touchActive,
             lastGlobalTouchEventAt = lastGlobalTouchEventAt,
             lastGlobalTouchEventName = lastGlobalTouchEventName,
-            lastGlobalTouchEventOrigin = lastGlobalTouchEventOrigin,
+            lastGlobalTouchDuringGesture = lastGlobalTouchDuringGesture,
             gestureInFlight = gestureInFlight,
             ignoreManualEventsUntil = ignoreManualEventsUntil,
             programmaticActionLabel = programmaticActionLabel,
+            programmaticActionKind = programmaticActionKind,
             dynamicTabWaitStartedAt = dynamicTabWaitStartedAt,
             feedRefreshRecoveryActive = feedRefreshRecoveryActive,
             detailDwellStartedAt = detailDwellStartedAt,
@@ -1871,7 +1895,7 @@ class BrowseGoldenClosureTest {
                 context(phase = AccountBrowsePhase.WAIT_FOR_SCROLL_SETTLE,
                     lastGlobalTouchEventAt = 10_200L,
                     lastGlobalTouchEventName = "TYPE_TOUCH_INTERACTION_START",
-                    lastGlobalTouchEventOrigin = "全局触摸事件；系统未提供来源应用"),
+                    lastGlobalTouchDuringGesture = false),
                 lastProgrammaticScrollAt = 10_000L,
                 lastProgrammaticScrollLabel = "Freedom dispatchGesture 自动坐标滑动"
             )
@@ -1886,9 +1910,9 @@ class BrowseGoldenClosureTest {
                 now = 12_000L,
                 lastGlobalTouchEventAt = 0L,
                 lastGlobalTouchEventName = "",
-                lastGlobalTouchEventOrigin = "",
+                lastGlobalTouchDuringGesture = false,
                 lastTargetInteractionAt = 11_500L,
-                lastTargetInteractionCategory = "CLOSE_CONTROL_CLICK_UNCONFIRMED",
+                lastTargetInteractionKind = AccountBrowseInteractionKind.CLOSE_CONTROL_CLICK_UNCONFIRMED,
                 lastTargetInteractionDescription = "关闭语义控件点击候选"
             )
 
@@ -1901,10 +1925,11 @@ class BrowseGoldenClosureTest {
             touchActive: Boolean = false,
             lastGlobalTouchEventAt: Long = 0L,
             lastGlobalTouchEventName: String = "TYPE_TOUCH_INTERACTION_END",
-            lastGlobalTouchEventOrigin: String = "全局触摸事件；系统未提供来源应用",
+            lastGlobalTouchDuringGesture: Boolean = false,
             gestureInFlight: Boolean = false,
             ignoreManualEventsUntil: Long = 0L,
             programmaticActionLabel: String = "",
+            programmaticActionKind: AccountBrowseActionKind = AccountBrowseActionKind.NONE,
             dynamicTabWaitStartedAt: Long = 0L
         ) = AccountBrowseInteractionContext(
             phase = phase,
@@ -1913,10 +1938,11 @@ class BrowseGoldenClosureTest {
             touchActive = touchActive,
             lastGlobalTouchEventAt = lastGlobalTouchEventAt,
             lastGlobalTouchEventName = lastGlobalTouchEventName,
-            lastGlobalTouchEventOrigin = lastGlobalTouchEventOrigin,
+            lastGlobalTouchDuringGesture = lastGlobalTouchDuringGesture,
             gestureInFlight = gestureInFlight,
             ignoreManualEventsUntil = ignoreManualEventsUntil,
             programmaticActionLabel = programmaticActionLabel,
+            programmaticActionKind = programmaticActionKind,
             dynamicTabWaitStartedAt = dynamicTabWaitStartedAt,
             feedRefreshRecoveryActive = false,
             detailDwellStartedAt = 0L,
@@ -2221,7 +2247,8 @@ class AccountBrowseInteractionEventClassifierTest {
         val context = context(
             phase = AccountBrowsePhase.WAIT_FOR_CARD_OPEN,
             ignoreManualEventsUntil = 5_000L,
-            programmaticActionLabel = "Freedom COORDINATE_TAP 动态卡片"
+            programmaticActionLabel = "renamed display label",
+            programmaticActionKind = AccountBrowseActionKind.TAP
         )
         assertTrue(
             classifier.isProgrammaticInteractionEvent(
@@ -2244,7 +2271,8 @@ class AccountBrowseInteractionEventClassifierTest {
         val context = context(
             phase = AccountBrowsePhase.VERIFY_DYNAMIC_FEED_REFRESH,
             ignoreManualEventsUntil = 8_000L,
-            programmaticActionLabel = "Freedom COORDINATE_DOUBLE_TAP 首页刷新动态"
+            programmaticActionLabel = "renamed double tap",
+            programmaticActionKind = AccountBrowseActionKind.DOUBLE_TAP
         )
         assertTrue(
             classifier.isProgrammaticInteractionEvent(
@@ -2269,10 +2297,11 @@ class AccountBrowseInteractionEventClassifierTest {
         touchActive: Boolean = false,
         lastGlobalTouchEventAt: Long = 0L,
         lastGlobalTouchEventName: String = "TYPE_TOUCH_INTERACTION_END",
-        lastGlobalTouchEventOrigin: String = "全局触摸事件；系统未提供来源应用",
+        lastGlobalTouchDuringGesture: Boolean = false,
         gestureInFlight: Boolean = false,
         ignoreManualEventsUntil: Long = 0L,
         programmaticActionLabel: String = "",
+        programmaticActionKind: AccountBrowseActionKind = AccountBrowseActionKind.NONE,
         dynamicTabWaitStartedAt: Long = 0L,
         feedRefreshRecoveryActive: Boolean = false,
         detailDwellStartedAt: Long = 0L,
@@ -2284,10 +2313,11 @@ class AccountBrowseInteractionEventClassifierTest {
         touchActive = touchActive,
         lastGlobalTouchEventAt = lastGlobalTouchEventAt,
         lastGlobalTouchEventName = lastGlobalTouchEventName,
-        lastGlobalTouchEventOrigin = lastGlobalTouchEventOrigin,
+        lastGlobalTouchDuringGesture = lastGlobalTouchDuringGesture,
         gestureInFlight = gestureInFlight,
         ignoreManualEventsUntil = ignoreManualEventsUntil,
         programmaticActionLabel = programmaticActionLabel,
+        programmaticActionKind = programmaticActionKind,
         dynamicTabWaitStartedAt = dynamicTabWaitStartedAt,
         feedRefreshRecoveryActive = feedRefreshRecoveryActive,
         detailDwellStartedAt = detailDwellStartedAt,
@@ -2303,7 +2333,10 @@ class AccountBrowseInteractionEvidenceClassifierTest {
     @Test
     fun startupListLayoutScrollIsLoggedAsStartupEvidenceNotManualCandidate() {
         val result = classifier.classifyTargetEvent(
-            event = event(AccessibilityEventType.VIEW_SCROLLED),
+            event = event(AccessibilityEventType.VIEW_SCROLLED).copy(inputOriginDecision =
+                com.freedom.core.accessibility.events.InputOriginDecision(
+                    com.freedom.core.accessibility.events.InputOrigin.APPLICATION_INTERNAL,
+                    com.freedom.core.accessibility.events.InputOriginEvidence.TARGET_APPLICATION_CONTROL_FEEDBACK)),
             now = 2_000L,
             isRecyclerView = true,
             context = context(
@@ -2380,7 +2413,7 @@ class AccountBrowseInteractionEvidenceClassifierTest {
             isRecyclerView = true,
             context = context(
                 lastGlobalTouchEventAt = 9_900L,
-                lastGlobalTouchEventOrigin = "Freedom 自动滑动期间收到；具体来源待确认"
+                lastGlobalTouchDuringGesture = true
             ),
             lastProgrammaticScrollAt = 0L,
             lastProgrammaticScrollLabel = ""
@@ -2388,6 +2421,9 @@ class AccountBrowseInteractionEvidenceClassifierTest {
 
         assertEquals("UNATTRIBUTED_TARGET_SCROLL", result.category)
         assertTrue(!result.hasIndependentTouchEvidence)
+        assertTrue(result.hasTouchOverlap)
+        assertFalse(AccountBrowseInteractionEventClassifier().isUnattributedObservationHint(
+            event(AccessibilityEventType.VIEW_SCROLLED), result, false))
     }
 
     @Test
@@ -2399,7 +2435,8 @@ class AccountBrowseInteractionEvidenceClassifierTest {
             context = context(
                 phase = AccountBrowsePhase.WAIT_FOR_FEED_STABLE,
                 ignoreManualEventsUntil = 11_000L,
-                programmaticActionLabel = "Freedom dispatchGesture 自动坐标滑动"
+                programmaticActionLabel = "renamed scroll",
+                programmaticActionKind = AccountBrowseActionKind.SWIPE
             ),
             lastProgrammaticScrollAt = 10_000L,
             lastProgrammaticScrollLabel = "Freedom dispatchGesture 自动坐标滑动"
@@ -2433,9 +2470,9 @@ class AccountBrowseInteractionEvidenceClassifierTest {
             now = 12_000L,
             lastGlobalTouchEventAt = 11_700L,
             lastGlobalTouchEventName = "TYPE_TOUCH_INTERACTION_END",
-            lastGlobalTouchEventOrigin = "全局触摸事件；系统未提供来源应用",
+            lastGlobalTouchDuringGesture = false,
             lastTargetInteractionAt = 0L,
-            lastTargetInteractionCategory = "",
+            lastTargetInteractionKind = null,
             lastTargetInteractionDescription = ""
         )
 
@@ -2449,9 +2486,9 @@ class AccountBrowseInteractionEvidenceClassifierTest {
             now = 20_000L,
             lastGlobalTouchEventAt = 0L,
             lastGlobalTouchEventName = "",
-            lastGlobalTouchEventOrigin = "",
+            lastGlobalTouchDuringGesture = false,
             lastTargetInteractionAt = 0L,
-            lastTargetInteractionCategory = "",
+            lastTargetInteractionKind = null,
             lastTargetInteractionDescription = ""
         )
 
@@ -2463,10 +2500,11 @@ class AccountBrowseInteractionEvidenceClassifierTest {
         touchActive: Boolean = false,
         lastGlobalTouchEventAt: Long = 0L,
         lastGlobalTouchEventName: String = "TYPE_TOUCH_INTERACTION_END",
-        lastGlobalTouchEventOrigin: String = "全局触摸事件；系统未提供来源应用",
+        lastGlobalTouchDuringGesture: Boolean = false,
         gestureInFlight: Boolean = false,
         ignoreManualEventsUntil: Long = 0L,
         programmaticActionLabel: String = "",
+        programmaticActionKind: AccountBrowseActionKind = AccountBrowseActionKind.NONE,
         dynamicTabWaitStartedAt: Long = 0L
     ) = AccountBrowseInteractionContext(
         phase = phase,
@@ -2475,10 +2513,11 @@ class AccountBrowseInteractionEvidenceClassifierTest {
         touchActive = touchActive,
         lastGlobalTouchEventAt = lastGlobalTouchEventAt,
         lastGlobalTouchEventName = lastGlobalTouchEventName,
-        lastGlobalTouchEventOrigin = lastGlobalTouchEventOrigin,
+        lastGlobalTouchDuringGesture = lastGlobalTouchDuringGesture,
         gestureInFlight = gestureInFlight,
         ignoreManualEventsUntil = ignoreManualEventsUntil,
         programmaticActionLabel = programmaticActionLabel,
+        programmaticActionKind = programmaticActionKind,
         dynamicTabWaitStartedAt = dynamicTabWaitStartedAt,
         feedRefreshRecoveryActive = false,
         detailDwellStartedAt = 0L,
@@ -3732,6 +3771,34 @@ class AccountBrowseManualRecoveryTest {
             now = entry.due
             entry.callback()
         }
+    }
+
+    @Test
+    fun undispatchedReturnUsesSharedBackoffAndKeepsTheVisitUntilActualReturn() {
+        val scheduler = QueuedScheduler()
+        var reads = 0
+        lateinit var runtime: AccountBrowseRuntime
+        runtime = runtime(scheduler = scheduler, onDetailReturn = {
+            reads++
+            runtime.scheduleDeferredReturnRecheck()
+        })
+        runtime.transitionTo(AccountBrowsePhase.DETAIL_DWELL)
+        runtime.session.sourceFingerprint = "original-feed"
+        runtime.session.sourceSnapshot = "original-position"
+        runtime.session.detailFingerprint = "same-detail"
+        runtime.scheduleDeferredReturnRecheck()
+        for (delay in listOf(500L, 1000L, 2000L, 5000L, 10000L, 30000L, 30000L)) {
+            assertEquals(delay, scheduler.nextDelay())
+            assertEquals(AccountBrowsePhase.DETAIL_DWELL, runtime.phase)
+            assertEquals("same-detail", runtime.session.detailFingerprint)
+            assertEquals("original-position", runtime.session.sourceSnapshot)
+            scheduler.runNext()
+        }
+        assertEquals(7, reads)
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+        runtime.cancelScheduledStep()
+        runtime.scheduleDeferredReturnRecheck()
+        assertEquals(500L, scheduler.nextDelay())
     }
 
     @Test

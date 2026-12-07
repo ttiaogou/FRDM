@@ -984,6 +984,11 @@ class AndroidBrowseWorkflowReturnTest {
         verifyWorkflowReturn(openImageCard = false, textEvidenceFailure = BrowseContentUnavailable.CHILD_UNAVAILABLE)
     }
 
+    @Test
+    fun detailReturnNotDispatchedUsesBackoffAndReacquiresTarget() {
+        verifyWorkflowReturn(openImageCard = false, deferredReturns = 3)
+    }
+
     private fun verifyWorkflowReturn(
         openImageCard: Boolean,
         deferredTaps: Int = 0,
@@ -1009,7 +1014,8 @@ class AndroidBrowseWorkflowReturnTest {
         parseVisibleDetail: Boolean = false,
         missingAuxWindowDuringContent: Boolean = false,
         samePhysicalWindow: Boolean = false,
-        firstReturnStaysOnSource: Boolean = false
+        firstReturnStaysOnSource: Boolean = false,
+        deferredReturns: Int = 0
     ) {
         val pkg = "com.immomo.momo"
         val feedWindow = WindowRef(pkg, "MainActivity", 2L, 22)
@@ -1065,6 +1071,8 @@ class AndroidBrowseWorkflowReturnTest {
         val requests = mutableListOf<GestureIntentRequest>()
         val actions = mutableListOf<MomoNavigationController.ReturnSource>()
         val returnCommands = mutableListOf<String>()
+        val deferredReturnCommands = mutableListOf<String>()
+        var returnTargetReads = 0
         val callbacks = mutableListOf<() -> Unit>()
         val pendingCardTerminals = mutableListOf<() -> Unit>()
         val diagnostics = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
@@ -1328,6 +1336,7 @@ class AndroidBrowseWorkflowReturnTest {
             readingClockMs = { readingClock },
             onDiagnosticLog = diagnostics::add,
             findReturnTarget = { source, window ->
+                returnTargetReads++
                 MomoNavigationController.ReturnTarget(source, window, ScreenRect(25, 40, 100, 120))
             },
             submitPageReturn = { target, command, owner, currentSource, terminal ->
@@ -1336,27 +1345,33 @@ class AndroidBrowseWorkflowReturnTest {
                 assertEquals(imageWindow, target.window)
                 assertEquals(if (openImageCard) MomoNavigationController.ReturnSource.IMAGE
                     else MomoNavigationController.ReturnSource.DETAIL, target.source)
-                actions += target.source
-                returnCommands += command
-                if (readImageComments && overlayState == ImageCommentOverlay.OPEN) {
-                    val scope = requireNotNull(workflow.imageCommentReadinessScope(command, false))
-                    assertTrue(scope.comment.ownsReturn)
-                    assertEquals(command, scope.comment.returnCommandId)
-                    assertNull(scope.scroll)
-                    assertNull(workflow.imageCommentReadinessScope("wrong-return-command", false))
-                    assertNull(workflow.imageCommentReadinessScope(null, false))
-                    assertEquals(if (commentBodyUnavailable) 0 else commentScreens - 1, commentScreen)
-                    assertEquals(2, imageIndex)
-                    returnCommands.dropLast(1).forEach {
-                        assertNull(workflow.imageCommentReadinessScope(it, false))
+                if (deferredReturnCommands.size < deferredReturns) {
+                    deferredReturnCommands += command
+                    terminal(ActionDispatchFact.NOT_DISPATCHED)
+                    GestureSubmission.DEFERRED_NOT_READY
+                } else {
+                    actions += target.source
+                    returnCommands += command
+                    if (readImageComments && overlayState == ImageCommentOverlay.OPEN) {
+                        val scope = requireNotNull(workflow.imageCommentReadinessScope(command, false))
+                        assertTrue(scope.comment.ownsReturn)
+                        assertEquals(command, scope.comment.returnCommandId)
+                        assertNull(scope.scroll)
+                        assertNull(workflow.imageCommentReadinessScope("wrong-return-command", false))
+                        assertNull(workflow.imageCommentReadinessScope(null, false))
+                        assertEquals(if (commentBodyUnavailable) 0 else commentScreens - 1, commentScreen)
+                        assertEquals(2, imageIndex)
+                        returnCommands.dropLast(1).forEach {
+                            assertNull(workflow.imageCommentReadinessScope(it, false))
+                        }
                     }
+                    if (!firstReturnStaysOnSource || actions.size > 1) {
+                        overlayState = ImageCommentOverlay.CLOSED
+                        page = feed
+                    }
+                    terminal(com.freedom.core.accessibility.api.ActionDispatchFact.COMPLETED)
+                    GestureSubmission.ACCEPTED
                 }
-                if (!firstReturnStaysOnSource || actions.size > 1) {
-                    overlayState = ImageCommentOverlay.CLOSED
-                    page = feed
-                }
-                terminal(com.freedom.core.accessibility.api.ActionDispatchFact.COMPLETED)
-                GestureSubmission.ACCEPTED
             }
         )
         // Seed only the visit already opened by the preceding card-selection phase.
@@ -1614,6 +1629,18 @@ class AndroidBrowseWorkflowReturnTest {
             assertFalse(requests.any { it.id.startsWith("accountbrowse-detail-comment-open-") })
         }
         if (singleImage) assertEquals(0, imageObstructionReads)
+        repeat(deferredReturns) { index ->
+            assertEquals(AccountBrowsePhase.DETAIL_DWELL, workflow.phase)
+            assertEquals(detail, page)
+            assertTrue(actions.isEmpty())
+            assertEquals(listOf(500L, 1000L, 2000L)[index], scheduledDelays.last())
+            assertEquals(original, runtime.session.sourceSnapshot)
+            step()
+        }
+        if (deferredReturns > 0) {
+            assertEquals(deferredReturns + 1, returnTargetReads)
+            assertEquals(deferredReturns + 1, (deferredReturnCommands + returnCommands).toSet().size)
+        }
         if (firstReturnStaysOnSource) {
             assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
             assertEquals(detail, page)

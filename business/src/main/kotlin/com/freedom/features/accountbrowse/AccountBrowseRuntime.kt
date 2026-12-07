@@ -23,6 +23,7 @@ import com.freedom.features.accountbrowse.ports.ImageIndexReadResult
 import com.freedom.features.accountbrowse.ports.ImageCommentOverlay
 import com.freedom.features.accountbrowse.ports.AccountBrowseCheckpoint
 import com.freedom.features.accountbrowse.ports.AccountBrowseCheckpointRepository
+import com.freedom.features.recovery.RecoveryScheduler
 import com.freedom.features.recovery.RecoveryTransactionState
 import com.freedom.features.recovery.UnifiedRecoveryTransactionManager
 import com.freedom.features.recovery.RecoveryScheduleRepository
@@ -786,10 +787,11 @@ class AccountBrowseRuntime(
         touchActive = session.touchActive,
         lastGlobalTouchEventAt = session.lastGlobalTouchEventAt,
         lastGlobalTouchEventName = session.lastGlobalTouchEventName,
-        lastGlobalTouchEventOrigin = session.lastGlobalTouchEventOrigin,
+        lastGlobalTouchDuringGesture = session.lastGlobalTouchDuringGesture,
         gestureInFlight = session.gestureInFlight,
         ignoreManualEventsUntil = session.ignoreManualEventsUntil,
         programmaticActionLabel = session.programmaticActionLabel,
+        programmaticActionKind = session.programmaticActionKind,
         dynamicTabWaitStartedAt = session.dynamicTabWaitStartedAt,
         feedRefreshRecoveryActive = session.feedRefreshRecoveryActive,
         detailDwellStartedAt = session.detailDwellStartedAt,
@@ -797,6 +799,23 @@ class AccountBrowseRuntime(
     )
 
     fun scheduleStep(delayMs: Long) = stepScheduler.schedule(delayMs)
+
+    // Retain the original visit and phase. Only known non-dispatch uses this cadence;
+    // the next ordinary step re-reads the page and locates a new return component.
+    private var deferredReturnRecheckAttempt = 0
+
+    fun scheduleDeferredReturnRecheck() {
+        if (!isSessionEnabled() || phase == AccountBrowsePhase.IDLE ||
+            phase == AccountBrowsePhase.PAUSED || recoveryState() != RecoveryTransactionState.ACTIVE
+        ) return
+        deferredReturnRecheckAttempt = (deferredReturnRecheckAttempt + 1)
+            .coerceAtMost(RecoveryScheduler.fastRetryCount + 1)
+        val delay = RecoveryScheduler.readOnlyRetryDelayMs(deferredReturnRecheckAttempt)
+        cancelScheduledStep()
+        scheduleStep(delay)
+    }
+
+    fun resetDeferredReturnRecheck() { deferredReturnRecheckAttempt = 0 }
 
     /** A page observer cannot decide phases or advance tasks; runtime owns that decision. */
     fun onCoalescedPageObservation(eligiblePhases: Set<AccountBrowsePhase>, delayMs: Long) {
@@ -884,6 +903,7 @@ class AccountBrowseRuntime(
 
     /** Reset transient execution state; persisted progress and recovery schedule survive. */
     fun suspendSession() {
+        resetDeferredReturnRecheck()
         finishCardAdmissionEpisode("INTERRUPTED")
         cancelScheduledStep()
         dynamicPageRecovery.suspendAndResetVolatileState()
@@ -1295,6 +1315,7 @@ class AccountBrowseRuntime(
 
     /** The AccountBrowse workflow owns all phase transitions. */
     fun transitionTo(nextPhase: AccountBrowsePhase) {
+        if (phase != nextPhase) resetDeferredReturnRecheck()
         stateMachine.transitionTo(nextPhase)
         persistCheckpoint()
     }
@@ -1378,6 +1399,7 @@ class AccountBrowseRuntime(
         afterReset: () -> Unit
     ) {
         beforeReset()
+        resetDeferredReturnRecheck()
         finishCardAdmissionEpisode("INTERRUPTED")
         cancelScheduledStep()
         checkpointRepository?.clear()
@@ -1463,6 +1485,7 @@ class AccountBrowseRuntime(
         scheduleStep: (Long) -> Unit
     ) {
         beforeRecovery()
+        resetDeferredReturnRecheck()
         session.pauseReason = reason
         session.navigationActionKey = ""
         session.navigationBeforeActivity = ""
