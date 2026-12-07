@@ -1,6 +1,7 @@
 package com.freedom.ui.aimodel
 
 import android.content.Context
+import android.os.Build
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.text.InputType
@@ -206,7 +207,9 @@ class AiModelPage(context: Context, private val onBack: () -> Unit) : LinearLayo
         val input = EditText(context).apply {
             hint = "输入 API Key"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            }
             textSize = 16f
             setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
             background = context.roundedBackground(context.color(UiColors.surface), 10f, context.color(UiColors.divider))

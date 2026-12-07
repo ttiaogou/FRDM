@@ -7,6 +7,9 @@ import com.freedom.ui.calibration.CalibrationPreview
 import com.freedom.ui.personalization.PersonalizationPage
 import com.freedom.ui.home.HomePage
 import com.freedom.ui.ocr.OcrPreviewScreens
+import com.freedom.ui.export.ExportPreview
+import com.freedom.ui.floating.FloatingPreview
+import com.freedom.ui.inspector.InspectorPreview
 import com.freedom.ui.settings.MenuDestination
 import com.freedom.ui.settings.SettingsMenu
 
@@ -14,17 +17,40 @@ import com.freedom.ui.settings.SettingsMenu
 class UiHost(context: Context) : FrameLayout(context) {
     private var floatingPreviewEnabled = true
     private lateinit var homePage: HomePage
+    private var currentPage: android.view.View? = null
 
     init {
         homePage = HomePage(context,
             onOpenMenu = { openMenu() },
-            onOpenPersonalization = { openPersonalization() })
+            onOpenPersonalization = { openPersonalization() },
+            onOpenExport = { ExportPreview(context).show() })
         display(homePage)
     }
 
     private fun display(view: android.view.View) {
         removeAllViews()
+        currentPage = view
         addView(view, LayoutParams(-1, -1))
+        if (floatingPreviewEnabled && view !is InspectorPreview) attachFloatingPreview()
+    }
+
+    private fun attachFloatingPreview() {
+        addView(FloatingPreview(context,
+            onExport = { ExportPreview(context).show() },
+            onInspect = { openInspector() }
+        ), LayoutParams(-1, -1))
+    }
+
+    private fun openInspector() {
+        val previous = currentPage ?: homePage
+        lateinit var inspector: InspectorPreview
+        inspector = InspectorPreview(context) {
+            removeView(inspector)
+            currentPage = previous
+            if (floatingPreviewEnabled) attachFloatingPreview()
+        }
+        if (childCount > 1) removeViewAt(1)
+        addView(inspector, LayoutParams(-1, -1))
     }
 
     private fun openPersonalization() {
@@ -33,7 +59,7 @@ class UiHost(context: Context) : FrameLayout(context) {
 
     private fun openMenu() {
         SettingsMenu(context, floatingPreviewEnabled,
-            onFloatingChanged = { floatingPreviewEnabled = it },
+            onFloatingChanged = { floatingPreviewEnabled = it; currentPage?.let(::display) },
             onDestination = { destination ->
                 when (destination) {
                     MenuDestination.AI_MODEL -> display(AiModelPage(context) { display(homePage) })

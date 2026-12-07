@@ -16,4 +16,20 @@
     <color name="freedom_panel_divider">#465149</color>
     <color name="freedom_age_input">#2D3931</color>
     <color name="freedom_age_stroke">#68736A</color>
+    <color name="freedom_floating_green_start">#314D3A</color>
+    <color name="freedom_floating_green_end">#17281F</color>
+    <color name="freedom_floating_export_start">#E1F66A</color>
+    <color name="freedom_floating_export_end">#7DAE25</color>
+    <color name="freedom_floating_surface_end">#EEEFE5</color>
+    <color name="freedom_floating_outline">#B9DF3B</color>
+    <color name="freedom_inspector_menu">#F8F8F7F0</color>
+    <color name="freedom_inspector_border">#FFA3ACA1</color>
+    <color name="freedom_inspector_node">#CCA5C331</color>
+    <color name="freedom_inspector_parent">#CC314D3A</color>
+    <color name="freedom_inspector_selected">#FFF04438</color>
+    <color name="freedom_inspector_selected_fill">#33F04438</color>
+    <color name="freedom_inspector_match">#FF93652E</color>
+    <color name="freedom_inspector_region">#33D8EF68</color>
+    <color name="freedom_inspector_panel">#F217281F</color>
+    <color name="freedom_inspector_info">#EFEEE7</color>
 </resources>
