@@ -93,3 +93,7 @@ R2-01 完成限定分类任务，当前索引和纠正以 `BIR-01-R2-01-REPORT.m
 ## R2-04 公共读取、OCR 与会话事务设计
 
 已完成限定设计，见 `BIR-01-R2-04-READ-OCR-SESSION-DESIGN.md`、`BIR-01-R2-04-SYMBOL-DISPOSITION.tsv`。源码锚点 `419f6dcf59771e199bf446cb6e598deae7ab1b06`。冻结单一结构/OCR flight、现有平台读取 owner 与 OCR 资源/证据归属、两业务独立绑定和 baseline、严格 session vs structure-only search 契约；招呼专属搜索边界与 viewport evidence 分离，保留第三方平台系统行排除事实。模型失败 lane 与 send-proof retry 需 R2-05 联合精确接线，R2-06 生命周期，R2-07 余下 wrapper/全引用及工程合同闭合。未修改生产代码、未编译/CI/真机。NOT_FOR_IMPLEMENTATION。
+
+## R2-05 公共 AI 回复、草稿及发送事务设计
+
+已完成限定设计，见 `BIR-01-R2-05-REPLY-SEND-DESIGN.md`、`BIR-01-R2-05-SYMBOL-DISPOSITION.tsv`。源码锚点 `26fd46888171f6c2fae96bff3d91d75365469cb3`。保留单一 draft/send owner、原账本字段和严格历史来源；纠正 R2-04 私聊真实 TraversalTaskExecutor owner，确定两业务独立 model lane 与现有 page observation 独立 send-proof backoff。R2-06 交接生命周期、R2-07 全引用与工程合同、R2-08 冻结待完成。未修改生产代码、未执行构建/CI/真机；NOT_FOR_IMPLEMENTATION。
