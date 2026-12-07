@@ -1,6 +1,6 @@
 # BIR-01-R2｜Chat 源码复审与架构裁决（阶段性证据）
  
-状态：PARTIAL / NOT_FOR_IMPLEMENTATION。不是 Codex 的新审计任务或代码施工授权。
+状态：R2-01～R2-07 补充设计完成；R2-08 架构冻结与正式施工任务书待执行 / NOT_FOR_IMPLEMENTATION。不是 Codex 的新审计任务或代码施工授权。
 基线：PP-DEV 0421acf2553c7606f36b082a2fcb283b32c2b6ee。R1 审计基线 e1bc4ed7 已前进，B-41 涉及 AiReplyDraftCoordinator、AndroidAccessibilityGateway、AppCompositionRoot、诊断接口及相关工程检测；本文件以当前读取的源码为证据，不能沿用旧行号假装完成核验。原 R1 文档保留，以下已明确的纠正优先于其矛盾描述。
  
 ## 1. 复审分工与范围
@@ -112,7 +112,7 @@ R2-01 完成限定分类任务，当前索引和纠正以 `BIR-01-R2-01-REPORT.m
 
 ## R2-07 最终源码收尾裁决（取代此前 07A/07B 的阶段状态）
 
-状态：**SOURCE_STATIC_COVERAGE_COMPLETE / DESIGN_INTEGRATION_PENDING_R2-08–11 / NOT_FOR_IMPLEMENTATION**。本次静态生产源码范围已完成；不再增加 R2-07 子阶段。既有各阶段设计及本节接线继续有效，本节与新增 R2_07 台账列优先于旧行号或冲突的中间描述。并非编译、生产迁移或物理删除验收。
+状态：**SOURCE_STATIC_COVERAGE_COMPLETE / R2-08_FREEZE_PENDING / NOT_FOR_IMPLEMENTATION**。本次静态生产源码范围已完成；不再增加 R2-07 子阶段。既有各阶段设计及本节接线继续有效，本节与新增 R2_07 台账列优先于旧行号或冲突的中间描述。并非编译、生产迁移或物理删除验收。
 
 ### 1. 真实覆盖、基线及直接引用
 
@@ -121,7 +121,7 @@ R2-01 完成限定分类任务，当前索引和纠正以 `BIR-01-R2-01-REPORT.m
 - 正则 greeting|sayhi|EntryTargetStabilityResult（大小写不敏感）：101 文件、4118 命中行、353 文本文件无该范围命中。查原两根包 wildcard import（momo.*、aireply.*）无命中。数值为词面行而非调用边。
 - 30 专属候选文件逐一实际读取顶层声明，合入伴随类型/函数、ChatPagePort 三状态与 39 个去重专属方法名称（原重载声明保持），形成 92 个命名扫描范围。对全部 101 命中路径作精确 token 扫描，38 个路径有精确命中；并行变更后重新生成全部 38 路径的实际行号。声明、注释、同名 wrapper 可能在其中；不宣称 JVM 语义引用图。CLASSIFICATION-BASELINE.tsv 追加当前源码 SHA、词面命中行数、精确符号:行号和覆盖状态，456 条均有记录。旧列保留其历史来源；当前实际 blob 以 R2_07_verified_blob_sha 为准。
 - 更新 PORT-CONSUMERS.tsv 为 Runtime、Executor 实际 receiver.method 调用，原 capability 行遗漏的 supportsReceivedGreetingsPageRecognition :91 已并入。Adapter 的实现/内部调用、Flow 的同名 wrapper、watcher/status 消费者分别见精确索引。ChatPagePort:94–290 所有专属方法及 10–49 三类型整体移动，51–91 共享合同不动；默认拒绝、重载回调、owner/sourceCurrent 原样，禁止旧接口长期 forwarding。
-- 无招呼前缀的 EntryTargetStabilityResult 仅 NavigationFlowController 与 Adapter，随专属控制器迁移。130 NicknameClickHitPolicy/Result 的精确命中仅自身，HOLD_NO_LIVE_PRODUCTION_REFERENCE，R2-09 查测试消费者、R2-10 退役裁决；不据此删除。
+- 无招呼前缀的 EntryTargetStabilityResult 仅 NavigationFlowController 与 Adapter，随专属控制器迁移。130 NicknameClickHitPolicy/Result 生产直接命中仅自身；本轮最终退役裁决已核实 8 项有效测试并登记，原实现及测试随专属包迁移，不新增生产调用、不删除。
 - 下列旧台账 blob 与当前基线不同，全部实际刷新到新列，旧审计锚点不得当当前行号使用：
 - BIR-PROD-019: 3ba44d96e58942f78666040ba7307f5526c8de82 → 507d59520c42887c654c8898fbcc9f48e36b663f
 - BIR-PROD-089: 65f8216fa2cca680865b7758c0b206370fcd7430 → c4e400607984534ca23b4b26efb8c179595d6068
@@ -163,15 +163,30 @@ A=app/src/main/java/com/freedom/adapters/social/momo/；B=business/src/main/kotl
 - Runtime 剩余片段：2058–2198 原 private startup/pairWake 优先、completion return hold、inboxReturnCandidate→verify handoff→失败保存 inspection 后 return、非候选 reset、suspended private checkpoint 优先保留 I；公共 pendingNavigationSourceResult 只证明导航归属，不证明 recovery。currentEntryCardEvidence 首门 run、非 user/return/send/draft/control、CONFIRMED_PAGE、目标包、NON_CHAT、publishedRunGeneration=current 后才 07B-02 原 owner/route。旧 3014–3138 active shared recovery 只排下一观察，否则原 start(UnifiedRecoveryVerified)；原 hasSendReadObligation 优先 draft/遍历；draft pending 的 G control recovery 原 read+retry，I pairWake 等待；G 无 lease PAUSED 只读，P 原 claim；离开 detail invalidate 的 activeGreetingDetail 否决保留。旧 7050–7263 private identity、history/observed route 留 P；7400–7449 shared draft retry 保持 700L*计数、两次、retryGeneration/visit/sessionActionGeneration/AI/fresh same-window 与 trace/cancel；7500–7530 private durable request-key link 留 P。以上补 07B-02 所列实际间接片段，不搬 shared read/draft timer。
 - 对本轮目标接口的已知生产 direct consumer 全量精确索引见台账；共享 generic/member 迁移保持 R2-02–06、07A、07B 原实际源证据，不把历史 diagnostic/task-id 字符串机械当活跃依赖。无直接命中不证明无间接依赖。当前不能声称 JVM 语义签名或仓外消费者闭合。
 
-### 4. 重排后唯一施工设计阶段
+### 4. 原八阶段计划恢复（现行，取代擅自扩展的规划）
 
-| 阶段 | 当前目标 |
+| 阶段 | 状态 |
 |---|---|
-| R2-07 | 456 文件生产覆盖及 92 名称静态引用索引完成；已知剩余宿主接线归档。不再拆子阶段。 |
-| R2-08 | 私聊与招呼设计统一裁决：目录、公共能力与配对状态权威、双方接口冲突。 |
-| R2-09 | 测试与工程检测精确迁移：实际 fixture、构造、规则、断言和负向退化。 |
-| R2-10 | 完整旧实现退役与接入清单，隔离删除模拟的验证设计；130 HOLD 裁决。 |
-| R2-11 | 汇总唯一施工材料及短提示词；最终 READY 门禁、不得交 Codex 自主审计或架构推理。 |
+| R2-01 | 基线与职责归属：完成 |
+| R2-02 | 公共导航与弹窗：完成 |
+| R2-03 | 公共资料页与身份采集：完成 |
+| R2-04 | 公共消息读取、OCR与会话：完成 |
+| R2-05 | 公共AI回复、草稿与发送：完成 |
+| R2-06 | 任务交接、恢复与状态归属：完成 |
+| R2-07 | 混合职责拆分与依赖闭合：本次补齐退役设计和静态接线证据 |
+| R2-08 | 架构冻结与正式施工任务书：待执行 |
 
-实际限制：容器 git ls-remote DNS 失败，未取得本地 checkout；已用授权 API 完成全仓生产文本扫描及 delta。没有编译器/IDE 语义引用图、生成代码/仓外消费者证明；未执行 Kotlin/Gradle、CI、真机或删除实验。若最终签名/语义证据不足，R2-11 不得宣布 READY。仅更新设计主台账、覆盖表、端口消费表，未改生产/测试/规范/数据。本节并非 B-29 的核销或施工授权。
+用户要求恢复原任务，不增加阶段。原擅自扩展的 R2-09～11 规划取消；原有有效材料保留，退役设计归 R2-07，架构冻结、跨文档冲突定稿、测试/工程检测正式施工任务与最终交付条件归原 R2-08。不得再次拆分阶段或将 Chat 的架构裁决交给 Codex。
 
+### 5. R2-07 最终退役清单与静态依赖闭合
+
+设计收尾基线 PP-DEV 63fae69ed2201018445c0b891a5c7829048f5c70；实际生产源码仍为 6757a837ead2206bc01fb5a8352713fe2851183b 的 B-29 后树。此前 07A、07B 的阶段性 PARTIAL 描述均为历史记录，不是当前阶段结论。现行以本节和更新后的原台账为准。
+
+- 原 LEGACY-RETIREMENT.tsv 45 条记录修正并补齐为 **1059 条设计裁决**：原记录、R2-02～06 已有 110 条精确符号裁决的归并、四宿主 860 条旧位置的逐项处置、37 项命名的命名时序/路由常量及 B-29/样本/watcher 的新增显式接线。条目包括保留与迁移两类，并非 1059 个需要删除的独立实现；重叠的早期合同与宿主记录是互相校验的同一迁移，不重复施工。860 个旧声明均在当前源码匹配实际声明文本；这是文本锚点，不是编译器 AST。旧 host 索引的 blob/行号作为历史定位，现行锚点以退役表为准。
+- 30 个专属文件均具备明确原路径及目标路径；其中 130 是测试专用：MomoReceivedGreetingsProtectionTest:3759 起 MomoSayHiNicknameClickHitPolicyTest 的 8 项原正负例，business_capability_evidence.json:171/1486 明确登记。原策略与测试随业务包迁移，不新增生产调用、不删测试；旧路径仅在接线切流后退出。119 不在 30 个专属整文件搬移对象中；旧台账对其整文件迁移错误已纠正，共享 raw-root/full-list/subtree fingerprint 永久保留于 shared/page；独有行/卡片检查归 G。
+- 原 HOST-SYMBOL-INDEX 的 53 项混合/组合主干（17 Adapter + 36 Runtime）不得整函数盲搬；按 07B-1、07B-02、17 条 BRANCH-CAPTURE 与本主台账明确的切线删除旧专属分支并保留共享主干及原顺序。七个构造回调在 AppCompositionRoot 的真实接入点为 1015/1067/1093/1099/1116/1122/1164，保留原签名和 callback 语义，仅按 R2-05 既定来源合同改接。旧共享字段 receivedGreetingsQuietTask/Generation/UserActive 留原共同交互权威；原 shared read-only navigation source、共享页面拒绝事实、个人访问终止超时、消息 Tab 与身份点击共用时序常量不得因名称随招呼删除。B-29 新 cardListRequest、精确 command/window/target signature、resolveConfirmedForeground、confirmedSayHiCard 等接线一并进入清单，禁止退回旧无参授权或 Activity 强制否决。
+- 更新既有 BUSINESS-INTEGRATION-MANIFEST 的 20 类明确接入。正式独立化中保留 task、route、policy、lease、recovery、store、watcher、golden suite 的有效注册，只把原实现移至目标 owner 并改调用；实际下线才在独立授权的临时实验中先断新 admission，原 unknown send 只读核实、在途 generation/lease/callback 安全失效，再断明确接入、移除专属目录；历史 schema、其他业务、共享安全仍存在。不得把历史日志字符串、旧 archive reader 或第三方页面识别当成待删除活跃调用。
+- 继承生产覆盖 456 项（454 份文本，2 PNG），92 名称/101 命中路径/4,118 命中行、43 项端口调用；本轮实际补读完整 Git 树中 **45/45 份 Kotlin/Java 测试文件**，27 份有本轮定义的招呼或共享目标名称命中、18 份无该范围命中。FIXTURE-REFERENCES.tsv 保留原历史逐行证据并追加 45 条现行 blob/符号:行号索引。实际直接 ChatPagePort fixture：RuntimeProtectionTest 11569/12092，PrivateMessagesGoldenClosureTest 6646，ReceivedGreetingsGoldenClosureTest 186/1188/1819，BusinessTaskAuthorityProtectionTest 290；同一 fixture 继续实现其原共享 ChatPagePort 并明确实现 ReceivedGreetingsPagePort，原专属 super<ChatPagePort> 两处改 super<ReceivedGreetingsPagePort>（Private 6965、Greetings 1847）。RuntimeProtectionTest、PrivateGolden 的所有现有 Runtime 构造均以原 fixture 实例同时明确注入原共享 port 和新专属 port，保持每一场景的默认拒绝和模拟回调。生产 AppCompositionRoot 原组合保留唯一 adapter/workflow 实例。其余测试保留原断言，按实际索引及冻结落点改 import/fixture；工程 rule 的正式目标与施工批次在原 R2-08 统一定稿，不拆新阶段、不删已有保护。
+- 退役验收必须区分两种结果：独立化施工是迁移成功、旧位置零活动调用、正常业务完整；产品下线实验是专属目录与外部接入点物理移除、无 G 活动写入/恢复/回调、私聊与浏览仍完整。此时只核销设计清单及限定静态依赖证据；尚未实际执行任何移除、生产修改、Kotlin/Gradle 构建、CI、真机或隔离实验。无法获取本地 checkout，未获得 JVM/IDE 语义引用图或生成/仓外消费者证明，不能宣称物理删除已经成功，或保证全部隐式引用消失。R2-08 最终冻结仍须如实检查这些边界及两套设计的明确冲突，不允许把未知语义决策包装为 Codex 施工约束。
+
+**R2-07：DESIGN_CLOSED / STATIC_REFERENCE_REVIEW_COMPLETE / BUILD_AND_DELETE_NOT_RUN。下一步仅原 R2-08「架构冻结与正式施工任务书」。** 本次没有实际进入 R2-08；不修改其他任务、生产、测试、规则、默认配置或历史数据。
