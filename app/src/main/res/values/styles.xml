@@ -1,0 +1,17 @@
+<resources>
+    <style name="FreedomTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/freedom_accent_dark</item>
+        <item name="android:statusBarColor">@color/freedom_background</item>
+        <item name="android:navigationBarColor">@color/freedom_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">@color/freedom_background</item>
+    </style>
+
+    <style name="FreedomDialogBackground" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_freedom_dialog</item>
+        <item name="android:windowMinWidthMajor">90%</item>
+        <item name="android:windowMinWidthMinor">90%</item>
+    </style>
+</resources>

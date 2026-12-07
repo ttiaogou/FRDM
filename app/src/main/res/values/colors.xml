@@ -1,0 +1,19 @@
+<resources>
+    <color name="freedom_background">#F8F7F0</color>
+    <color name="freedom_surface">#FBFAF5</color>
+    <color name="freedom_forest">#23372B</color>
+    <color name="freedom_secondary">#56665B</color>
+    <color name="freedom_muted">#7D887E</color>
+    <color name="freedom_divider">#DDE2D8</color>
+    <color name="freedom_forest_dark">#17281F</color>
+    <color name="freedom_lime">#D8EF68</color>
+    <color name="freedom_lime_dark">#A5C331</color>
+    <color name="freedom_lime_wash">#EAF2CF</color>
+    <color name="freedom_error">#9B5145</color>
+    <color name="freedom_accent_dark">#718E22</color>
+    <color name="freedom_dark_panel">#202A24</color>
+    <color name="freedom_panel_muted">#B7C0B5</color>
+    <color name="freedom_panel_divider">#465149</color>
+    <color name="freedom_age_input">#2D3931</color>
+    <color name="freedom_age_stroke">#68736A</color>
+</resources>
