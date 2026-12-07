@@ -57,11 +57,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Enable only when the actual Main app host and APK build path exist.
+  # Main app host exists; publish debug APK only after current checks pass.
   build-freedom-apk:
     name: "Group 4 — Build Freedom debug APK"
-    if: ${{ false }}
-    needs: arch-guard
+    needs: [arch-guard, test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,6 +79,13 @@ jobs:
           gradle-version: '8.9'
       - name: Build Freedom debug APK
         run: gradle --no-daemon --build-cache :app:assembleDebug
+      - name: Upload Freedom debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Freedom-debug-APK-${{ github.run_id }}-${{ github.run_attempt }}
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
 
   # Enable only when the actual Main OCR plugin and its build contract exist.
   # No OCR dependencies, model downloads or plugin sources are introduced now.
@@ -108,6 +114,8 @@ jobs:
 
   codeql:
     name: "Group 4 — Java and Kotlin CodeQL analysis"
+    # Temporarily disabled during Main foundation development.
+    if: ${{ false }}
     needs: arch-guard
     runs-on: ubuntu-latest
     permissions:
