@@ -71,6 +71,20 @@ class PageObservationVerifierTest(unittest.TestCase):
 
     def test_p2_observation_ownership_accepts_injected_production_paths(self):
         self.assertEqual(guard.unified_page_observation_violations(self.recovery_code), [])
+        runtime = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
+        flow = "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskFlowController.kt"
+        for path, old, new in (
+            (runtime, "observeTaskPageArrival(watch = true)", "observeTaskPageArrival(watch = false)"),
+            (runtime, "arrivalStatus.confirmed ->", "true ->"),
+            (flow, "confirmed = status == ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED", "confirmed = true"),
+            (flow, "if (watch) onReceivedGreetingsPageSnapshot(observed) else observed", "observed"),
+        ):
+            with self.subTest(path=path, old=old):
+                changed = dict(self.recovery_code)
+                self.assertIn(old, changed[path])
+                changed[path] = changed[path].replace(old, new)
+                self.assertTrue(any("missing required wiring" in item
+                                    for item in guard.unified_page_observation_violations(changed)))
 
     def test_p2_observation_guard_rejects_local_fallback_construction(self):
         changed = dict(self.recovery_code)

@@ -395,6 +395,8 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
             (coordinator, "else if (onRejectedResult())", "else if (false)"),
             (runtime, "if (batch.status == MessageReadStatus.WINDOW_STALE) return false", "Unit"),
             (runtime, "if (hasProtectedSendInspection()) return", "Unit"),
+            (runtime, "receivedGreetingsTaskActive && greetingReadEvidence.rejectFresh(fresh) == null &&", "receivedGreetingsTaskActive &&"),
+            (runtime, "ownsTask(greetingReadEvidence.taskId)", "true"),
             (runtime, "receivedGreetingsTaskFlow?.persistConfirmedSend(id) == true", "true"),
             (runtime, "greetingFlow.completeDetailInspection(true, owner, source, result)", "true"),
             (greeting_flow, "pagePort?.persistReceivedGreetingConfirmedSend(confirmationId) == true", "true"),

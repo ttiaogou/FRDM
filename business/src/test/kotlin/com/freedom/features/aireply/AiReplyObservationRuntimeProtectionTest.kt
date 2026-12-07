@@ -89,7 +89,7 @@ import com.freedom.features.aireply.ports.ChatPagePort
 import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPagePort
 import com.freedom.features.aireply.createTestReceivedGreetingsTaskIntegration
 import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskController
-import com.freedom.features.aireply.receivedgreetings.GreetingAdmissionContext
+import com.freedom.features.aireply.shared.task.TaskAdmissionFacts
 import com.freedom.features.aireply.ports.ChatRegionSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPort
 import com.freedom.features.aireply.ports.ContactIdentityCaptureOutcome
@@ -9249,14 +9249,19 @@ class AiReplyObservationRuntimeTest {
         val flow = AiReplyObservationRuntime::class.java.getDeclaredField("receivedGreetingsTaskFlow")
             .apply { isAccessible = true }.get(runtime) as ReceivedGreetingsTaskFlowController
         val context = AiReplyObservationRuntime::class.java.getDeclaredMethod("currentGreetingAdmissionContext")
-            .apply { isAccessible = true }.invoke(runtime) as GreetingAdmissionContext
+            .apply { isAccessible = true }.invoke(runtime) as TaskAdmissionFacts
         val invalidate = AiReplyObservationRuntime::class.java.getDeclaredMethod(
             "invalidatePendingMessageRead", Boolean::class.javaPrimitiveType
         ).apply { isAccessible = true }
-        return flow.ensureGreetingChatBinding(
+        // Exercise the current production read-admission contract in these idle-read fixtures.
+        return flow.prepareRead(
             snapshot = snapshot,
-            context = context,
+            context = { context },
+            conversationDraftPending = { false },
+            hasSendReadObligation = { false },
+            sendControlRecoveryPending = { false },
             invalidatePendingMessageRead = { invalidate.invoke(runtime, false); Unit },
+            scheduleRecoveryRetry = { },
             onLog = logs::add
         )
     }

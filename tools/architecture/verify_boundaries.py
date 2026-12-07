@@ -1223,7 +1223,13 @@ def unified_page_observation_violations(code_by_path: dict[str, str]) -> list[st
             r"\bsharedCoordinator\s*=\s*sharedPageObservationCoordinator\b",
             r"\bisObservationActive\s*=\s*isAiReplyActive\b",
             r"\bpageObservationCoordinator\.scheduleExplicitFullInspection\s*\(",
-            r"ReceivedGreetingsPageArrivalStatus\.LIST_CONFIRMED\s*->\s*\{\s*startReceivedGreetingsTaskFromConfirmedPage\s*\(",
+            r"\bval\s+arrivalStatus\s*=\s*greetingFlow\.observeTaskPageArrival\(watch\s*=\s*true\)",
+            r"\barrivalStatus\.confirmed\s*->\s*\{\s*startReceivedGreetingsTaskFromConfirmedPage\s*\(\s*ConfirmedGreetingsListEvidence\.Observed\(arrivalStatus\)",
+        ),
+        "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskFlowController.kt": (
+            r"\bval\s+observed\s*=\s*observeReceivedGreetingsPageForUnifiedValidation\(\)",
+            r"\bval\s+status\s*=\s*if\s*\(watch\)\s*onReceivedGreetingsPageSnapshot\(observed\)\s*else\s+observed",
+            r"\breturn\s+TaskArrivalEvidence\(\s*confirmed\s*=\s*status\s*==\s*ReceivedGreetingsPageArrivalStatus\.LIST_CONFIRMED\b",
         ),
         "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskIntegrationFactory.kt": (
             r"\bpageArrivalWatcher\s*=\s*ReceivedGreetingsPageArrivalWatcher\s*\(",
@@ -2688,7 +2694,9 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "scheduleFullInspectionAfter(delayMs, AiReplyPageReadPurpose.MESSAGE_READ_RETRY)")
     order(runtime, "fun requestPendingSendConfirmationOcr(", "fun followUpEnabled(",
           "sendConfirmation = true", "visit != messageReadCoordinator.draftVisitToken", "runGeneration != currentRunGeneration()",
-          "readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY)", "ownsTask(RECEIVED_GREETINGS_TASK_ID)",
+          "readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY)",
+          "receivedGreetingsTaskActive && greetingReadEvidence.rejectFresh(fresh) == null &&",
+          "ownsTask(greetingReadEvidence.taskId)",
           "!isMessageReadResultCurrent(snapshot, ocrBatch, fresh)", "scheduleDeferredSendProofRecheck(reason)",
           "return@sendOcr", "if (deferBusyOcrResult(ocrBatch)) return@sendOcr",
           "onSendTransaction(ocrBatch, snapshot)", "handleSendConfirmationResult(transaction, ocrBatch, snapshot)")

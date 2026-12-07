@@ -266,10 +266,14 @@ class DraftReadBoundaryTest(unittest.TestCase):
         for token in ("unreadableVisualReturnIdle()", "hasSameWindowSession(snapshot, fresh)",
                       "AndroidRecoveryExecutionGate.assess",
                       "val greetingFlow = receivedGreetingsTaskFlow ?: return false",
-                      "greetingFlow.greetingBindingRejectReason(fresh, greetingFlow.greetingChatBinding, currentGreetingAdmissionContext())",
+                      "if (greetingFlow.greetingBindingRejectReason(fresh, greetingFlow.currentVisitEvidence, currentGreetingAdmissionContext()) != null) return false",
                       "privateReadDeferralPageReady(fresh)", "repository.save(traversal.checkpoint())",
                       "禁止 BACK"):
             self.assertIn(token, region)
+        self.assertLess(region.index("if (greetingFlow.greetingBindingRejectReason("),
+                        region.index("greetingFlow.submitDetailReturn("))
+        flow = (DRAFT_AI_ROOT / "receivedgreetings/ReceivedGreetingsTaskFlowController.kt").read_text(encoding="utf-8")
+        self.assertIn("greetingBindingRejectReason(snapshot, expected as? GreetingChatBinding, admissionContext(facts))", flow)
         self.assertLess(region.index("repository.save(traversal.checkpoint())"),
                         region.index("scheduleReturnToSessionList(fresh)"))
         self.assertIn('else if (greetingDetail) {\n                // No terminal outcome or UI permit:', runtime)
