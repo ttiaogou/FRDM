@@ -77,3 +77,7 @@ B/ports/ChatPagePort.kt:10–49 的 ReceivedGreetingsTraversalStatus、ReceivedG
 - 全部修正后重新计算 R1 的分类覆盖、修复对应台账、将 TSV 链接替换/补充为真实生产符号引用、核实 20 个外部接入与全部非生产消费点；形成明确旧位置、目标文件、接口、调用、状态、回归入口一一对应的清单。
  
 本次仅文档复审、源码静态定位。未运行 JVM 编译、Gradle、CI、真机或临时删除实验；可用 GitHub 代码搜索覆盖默认分支，不得冒充 PP-DEV 编译器全引用图。源码确认到的结论已记录，尚未完成全部八项缺陷核销，不可宣布 READY，不将剩余推理交给 Codex。
+
+## 6. R2-01 分类基线收敛记录
+
+R2-01 完成限定分类任务，当前索引和纠正以 `BIR-01-R2-01-REPORT.md`、`BIR-01-R2-CLASSIFICATION-BASELINE.tsv`、`BIR-01-R2-01-EXCLUSIVE-REVERSE-CONSUMERS.tsv`、`BIR-01-R2-01-BASELINE-DELTA.tsv` 为准。源码基线 `250e6a3f437689e5eaa546ad8734b839f52736a0`。四个原专属文件（122、128、133、134）不得整文件归招呼，306 改混合，125 有状态，138/132 退役编号纠正。133/134 基于实际双业务 profile 入口已裁决为共享事务，122/128 为混合。31 个剩余专属候选中 130 暂无外部生产命中，保持 HOLD。R2-02 至 R2-08 尚未完成；仍为 NOT_FOR_IMPLEMENTATION，不授权实际删除或迁移。
