@@ -19,6 +19,7 @@ from collections import Counter
 from functools import lru_cache
 from types import MappingProxyType
 from typing import Iterable, Mapping
+from xml.etree import ElementTree
 
 EXPECTED_MODULES = {
     ":app",
@@ -468,6 +469,62 @@ def kotlin_test_baseline() -> Mapping[str, str]:
     return MappingProxyType(load_kotlin_source_graph(Path(__file__).resolve().parents[2]))
 
 
+def ocr_ipc_boundary_violations(
+    code_by_path: Mapping[str, str], legacy_aidl_paths: Iterable[str], plugin_manifest: str
+) -> list[str]:
+    """Single OCR wire protocol; retain the real host/service path and signature permission."""
+    issues: list[str] = []
+    for path in legacy_aidl_paths:
+        issues.append(f"Retired OCR AIDL present: {path}")
+    for path, code in code_by_path.items():
+        if re.search(r"\b(?:PluginManager|IOcrPluginService)\b", code):
+            issues.append(f"Retired OCR IPC client or interface referenced: {path}")
+    host = code_by_path.get("app/src/main/java/com/freedom/ocr/OcrPluginHost.kt", "")
+    manager = code_by_path.get("app/src/main/java/com/freedom/ocr/OcrManager.kt", "")
+    service = code_by_path.get("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt", "")
+    if not all(token in host for token in (
+        "IOcrPlugin.Stub.asInterface(binder)",
+        "Intent(OcrPluginContract.ACTION_OCR).setComponent(component)",
+    )) or "OcrPluginHost(context.applicationContext)" not in manager:
+        issues.append("OCR host must use the shared IOcrPlugin connection")
+    bind = service.split("override fun onBind(", 1)
+    if len(bind) != 2 or "override fun onRebind(" not in bind[1]:
+        issues.append("OCR service bind boundary is missing")
+    else:
+        body = bind[1].split("override fun onRebind(", 1)[0]
+        ordered = (
+            "if (intent?.action != OcrPluginContract.ACTION_OCR) return null",
+            "lifecycleGeneration.incrementAndGet()", "return autoJsBinder",
+        )
+        offset = 0
+        for token in ordered:
+            index = body.find(token, offset)
+            if index < 0:
+                issues.append("OCR bind must reject unknown actions before accepting the shared binder")
+                break
+            offset = index + len(token)
+    if "object : IOcrPlugin.Stub()" not in service or re.search(r"\blegacyBinder\b", service):
+        issues.append("OCR service must expose only the shared binder")
+    try:
+        manifest = ElementTree.fromstring(plugin_manifest)
+        android = "{http://schemas.android.com/apk/res/android}"
+        services = [element for element in manifest.findall("./application/service")
+                    if element.get(android + "name") == ".OcrPluginService"]
+        if len(services) != 1:
+            issues.append("OCR service registration must be unique")
+        else:
+            registered = services[0]
+            actions = [a.get(android + "name") for a in registered.findall("./intent-filter/action")]
+            categories = [a.get(android + "name") for a in registered.findall("./intent-filter/category")]
+            if actions != ["org.autojs.plugin.PADDLE_OCR"] or categories != ["paddle-ocr"]:
+                issues.append("OCR service must register only the shared action/category")
+            if registered.get(android + "permission") != "com.freedom.permission.BIND_OCR_PLUGIN":
+                issues.append("OCR service must retain the signature permission")
+    except ElementTree.ParseError:
+        issues.append("OCR plugin manifest is invalid")
+    return issues
+
+
 def inspect_project(root: Path) -> list[str]:
     root = root.resolve()
     issues: list[str] = []
@@ -538,12 +595,16 @@ def inspect_project(root: Path) -> list[str]:
     if embedded_models:
         issues.append(f"OCR ONNX model files must not be bundled in the host APK: {embedded_models}")
 
-    aidl_host = root / "app/src/main/aidl/com/freedom/ocr/ipc/IOcrPluginService.aidl"
-    aidl_plugin = root / "ocr-plugin/src/main/aidl/com/freedom/ocr/ipc/IOcrPluginService.aidl"
-    if not aidl_host.is_file() or not aidl_plugin.is_file():
-        issues.append("Host and OCR plugin must both declare IOcrPluginService.aidl")
-    elif aidl_host.read_bytes() != aidl_plugin.read_bytes():
-        issues.append("Host and OCR plugin AIDL contracts differ")
+    retired_ocr_aidl = [
+        relative(path, root)
+        for module in ("app", "ocr-plugin", "ocr-plugin-api")
+        for path in (root / module / "src/main").rglob("IOcrPluginService.aidl")
+    ]
+    plugin_manifest = root / "ocr-plugin/src/main/AndroidManifest.xml"
+    issues.extend(ocr_ipc_boundary_violations(
+        code_by_path, retired_ocr_aidl,
+        plugin_manifest.read_text(encoding="utf-8") if plugin_manifest.is_file() else "",
+    ))
     autojs_ocr_aidl = root / "ocr-plugin-api/src/main/aidl/org/autojs/plugin/paddle/ocr/api/IOcrPlugin.aidl"
     plugin_info_aidl = root / "ocr-plugin-api/src/main/aidl/org/autojs/plugin/common/api/PluginInfo.aidl"
     if not autojs_ocr_aidl.is_file() or not plugin_info_aidl.is_file():
@@ -551,7 +612,7 @@ def inspect_project(root: Path) -> list[str]:
 
     required_ocr_files = (
         "app/src/main/java/com/freedom/ocr/OcrManager.kt",
-        "app/src/main/java/com/freedom/ocr/PluginManager.kt",
+        "app/src/main/java/com/freedom/ocr/OcrPluginHost.kt",
         "app/src/main/java/com/freedom/ocr/OcrPluginInstaller.kt",
         "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt",
         "ocr-plugin/src/main/java/com/freedom/ocr/plugin/model/OcrModelManager.kt",

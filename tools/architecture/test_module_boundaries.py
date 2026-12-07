@@ -211,6 +211,37 @@ class ModuleBoundaryVerifierTest(unittest.TestCase):
         self.assertEqual(guard.ALLOWED_PROJECT_DEPENDENCIES[":ocr-plugin"], {":ocr-plugin-api"})
         self.assertIn(":ocr-plugin-api", guard.ALLOWED_PROJECT_DEPENDENCIES[":app"])
         self.assertNotIn(":ocr-plugin", guard.ALLOWED_PROJECT_DEPENDENCIES[":app"])
+        code = guard.kotlin_test_baseline()
+        manifest = (ROOT / "ocr-plugin/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+        retired_aidl = [
+            path for module in ("app", "ocr-plugin", "ocr-plugin-api")
+            for path in (ROOT / module / "src/main").rglob("IOcrPluginService.aidl")
+        ]
+        self.assertEqual([], guard.ocr_ipc_boundary_violations(code, retired_aidl, manifest))
+        self.assertFalse((ROOT / "app/src/main/java/com/freedom/ocr/PluginManager.kt").exists())
+        self.assertTrue(guard.ocr_ipc_boundary_violations(
+            code, ["app/src/main/aidl/com/freedom/ocr/ipc/IOcrPluginService.aidl"], manifest))
+        service_path = "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt"
+        host_path = "app/src/main/java/com/freedom/ocr/OcrPluginHost.kt"
+        for path, before, after in (
+            (service_path, "if (intent?.action != OcrPluginContract.ACTION_OCR) return null", ""),
+            (service_path, "return autoJsBinder", "return legacyBinder"),
+            (host_path, "IOcrPlugin.Stub.asInterface(binder)", "IOcrPluginService.Stub.asInterface(binder)"),
+        ):
+            with self.subTest(path=path, before=before):
+                degraded = dict(code)
+                self.assertIn(before, degraded[path])
+                degraded[path] = degraded[path].replace(before, after, 1)
+                self.assertTrue(guard.ocr_ipc_boundary_violations(degraded, [], manifest))
+        restored_action = manifest.replace(
+            '<action android:name="org.autojs.plugin.PADDLE_OCR" />',
+            '<action android:name="org.autojs.plugin.PADDLE_OCR" />'
+            '<action android:name="com.freedom.ocr.action.BIND_OCR_PLUGIN" />', 1)
+        self.assertNotEqual(manifest, restored_action)
+        self.assertTrue(guard.ocr_ipc_boundary_violations(code, [], restored_action))
+        unprotected = manifest.replace('android:permission="com.freedom.permission.BIND_OCR_PLUGIN"', "", 2)
+        self.assertNotEqual(manifest, unprotected)
+        self.assertTrue(guard.ocr_ipc_boundary_violations(code, [], unprotected))
 
     def test_core_test_source_cannot_import_app_implementation(self):
         import tempfile

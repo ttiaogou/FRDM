@@ -1,5 +1,14 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-B-36 — OCR 单 IPC 实际退役（CI_PENDING）
+
+- 基线 PP-DEV `d4032072c229c30b17eac90a3e22b379a5041bc2`；R6 CI [47756052346](https://github.com/ttiaogou/FRDM/actions/runs/47756052346) SUCCESS。用户明确“最终只保留一套 IPC 协议”，本批按单协议目标一次退役旧宿主/插件协议（旧 JSON IPC 停止支持），不要求修改识别算法、默认参数、签名权限或模型数据。
+- 证据：现行 MomoChatMessageOcrProcessor → OcrManager → OcrPluginHost → 共享 IOcrPlugin → autoJsBinder → recognizeBitmap；MainActivity 发现/选择亦使用 OcrPluginHost。默认分支 code search 仅有旧客户端自身、两份 AIDL、服务端旧 Binder、检测/历史冻结及同名 UI 方法；固定 PP-DEV 核对 OCR 入口、全部插件 Kotlin 源码/唯一插件测试、相关 Manifest/Gradle、现行 OCR 测试与直接检测。默认分支搜索不冒充 PP-DEV 全仓扫描；本批现行架构 guard 对固定 checkout 全生产 Kotlin graph、旧 AIDL 和注册反查，编译与 CI 验证仍待执行。
+- 整文件退役（3个）：app/src/main/java/com/freedom/ocr/PluginManager.kt、app/src/main/aidl/com/freedom/ocr/ipc/IOcrPluginService.aidl、ocr-plugin/src/main/aidl/com/freedom/ocr/ipc/IOcrPluginService.aidl。服务端删除 legacyBinder 全六方法、toLegacyJson、errorPayload、defaultOptions、旧 protocol 常量和专属 JSON imports，移除 Manifest 旧 action。OcrModelManager 删除旧 Binder 专属 ModelStatus/status/cachedSupportedModelIds；不改变 ensureInstalled、catalog、校验或下载行为，refreshSupportedModelIds 不属本次专属旧 IPC 入口，保留。旧模型选择 preferences 读取仍被 recognizeBitmap 消费，KEEP，不删除用户数据，不重置默认模型。
+- 唯一 onBind：仅 ACTION_OCR 获得 autoJsBinder；旧、未知、空 action 在生命周期 generation 更新前返回 null。原签名权限、wake、onRebind/onUnbind/onDestroy、engine lock/cleanup/watchdog、共享 IOcrPlugin v1 AIDL/Parcelable、现行 host/installer、recognizeBitmap/detect 及诊断保持。旧 JSON 客户端不得连接新版插件；同一签名的新版主程序/插件配套升级。
+- 现有 verify_boundaries.py 去除强制旧文件存在/双 AIDL 相等门禁，转为唯一共享连接、退役符号/旧 AIDL、唯一 action/category、签名权限、拒绝未知 action 检查。既有 A01 test_ocr_plugin_is_not_a_host_gradle_dependency 扩充当前树及恢复旧 AIDL/旧 Binder、跳过 action 判断、恢复旧 action、移除签名权限的负向验证；不删除用例/放宽安全断言。历史 pp_r00_freeze.json 不重写。OCR 架构与设备验收说明同步新合同。
+- 仅 PP-DEV 单次原子提交；未新增文件，不更改 AGENTS/规范分片、手势/指纹、默认配置、现行识别结果及共享协议版本。无本地完整 Gradle 工作区，实际 Android Binder/升级兼容、签名拒绝、真实 OCR、完整自动化与 APK 新 SHA CI 均待验；未正式核销，其他 HTA 留项不变。
+
 ## HTA-R6 — 最终反向复审与集中防退化（PARTIAL；CI_PENDING）
 
 - 固定返工起点 `e0af8ead2c12dad95385b24ce7779112f3364e8a` 至 R5 基线 `4b08047f66cb0ee5a65b4e1c517e2ebc817f2c77`：远端 compare ahead=8、behind=0、34 个变更文件、+1148/-563 行；无新增文件，删除仅专项授权的 1 Kotlin/6 XML。两端完整 Git tree（truncated=false）生产 src/main Kotlin 436→435 文件，6,203,694→6,224,259 bytes（净+20,565）；生产 Kotlin diff +633/-361 行，净+272。增量主要为真实子事务证据、命令绑定、私聊准备态分离、回执与退避、结构化来源及观测；非纯删减专项。未修改 AGENTS/规范分片、指纹策略文件、gesture 模块生产代码或 Gradle 配置。

@@ -31,9 +31,6 @@
                 <action android:name="org.autojs.plugin.PADDLE_OCR" />
                 <category android:name="paddle-ocr" />
             </intent-filter>
-            <intent-filter>
-                <action android:name="com.freedom.ocr.action.BIND_OCR_PLUGIN" />
-            </intent-filter>
         </service>
     </application>
 </manifest>

@@ -21,6 +21,9 @@
 
 ## 3. AIDL 接口与图片传输
 
+- [ ] 新版主程序与新版插件仅通过 `org.autojs.plugin.PADDLE_OCR` / `IOcrPlugin` 正常绑定；同签名旧 Action、未知 Action 和空 Action 的显式绑定均不得获得 Binder，原签名不匹配拒绝仍有效。
+- [ ] 覆盖安装保留原插件数据的旧版设备：原模型选择和已安装模型正常读取/校验；迁移前旧 JSON IPC 主程序不能连接新版插件，升级主程序后恢复。记录两侧版本、签名、实际绑定结果与 OCR 识别结果。
+
 - [ ] `getInfo()` 返回的 `PluginInfo` 字段及 capabilities 可被主程序正确读取。
 - [ ] `detect(ParcelFileDescriptor, OcrOptions)` 和 `recognizeText(...)` 均可往返调用。
 - [ ] 普通编码图片可正确解码；raw ARGB 图片路径（如外部 OCR 客户端使用）能按 width/height/stride 校验并解码。

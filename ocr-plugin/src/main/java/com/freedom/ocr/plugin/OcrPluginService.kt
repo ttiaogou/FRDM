@@ -32,16 +32,13 @@ import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
 import org.autojs.plugin.paddle.ocr.api.OcrPerformanceDiagnostics
 import org.autojs.plugin.paddle.ocr.api.OcrResult
 import org.autojs.plugin.paddle.ocr.api.PaddleOcrPluginCapabilityKeys
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import com.paddle.ocr.model.OCRResult as PaddleResult
 
 /**
- * Standalone OCR process. Its exported service speaks the AutoJs6 Paddle OCR AIDL contract;
- * the former Freedom JSON contract remains available as a compatibility action during migration.
+ * Standalone OCR process. Its only exported OCR protocol is the shared AutoJs6-compatible AIDL.
  */
 class OcrPluginService : Service() {
     private val modelManager by lazy { OcrModelManager(this) }
@@ -136,92 +133,10 @@ class OcrPluginService : Service() {
         }
     }
 
-    /** Compatibility binder retained so already-installed pre-migration Freedom builds can still connect. */
-    private val legacyBinder = object : com.freedom.ocr.ipc.IOcrPluginService.Stub() {
-        override fun getPluginInfo(): String = JSONObject()
-            .put("pluginId", packageName)
-            .put("pluginVersion", BuildConfig.VERSION_NAME)
-            .put("pluginVersionCode", BuildConfig.VERSION_CODE)
-            .put("protocolVersion", LEGACY_PROTOCOL_VERSION)
-            .put("minHostVersionCode", 1)
-            .put("maxHostVersionCode", Int.MAX_VALUE)
-            .put("engine", "PaddleOCR-Android-ONNX")
-            .put("supportedModels", JSONArray(modelManager.cachedSupportedModelIds().toList()))
-            .toString()
-
-        override fun getStatus(): String = runCatching {
-            val selected = selectedModelId()
-            val statuses = JSONArray()
-            modelManager.cachedSupportedModelIds().forEach { modelId ->
-                val state = modelManager.status(modelId, selected)
-                statuses.put(
-                    JSONObject()
-                        .put("modelId", state.modelId)
-                        .put("version", state.version ?: JSONObject.NULL)
-                        .put("installed", state.installed)
-                        .put("selected", state.selected)
-                        .put("sizeBytes", state.totalBytes)
-                )
-            }
-            JSONObject()
-                .put("ok", true)
-                .put("pluginVersion", BuildConfig.VERSION_NAME)
-                .put("protocolVersion", LEGACY_PROTOCOL_VERSION)
-                .put("engineLoaded", engineHolder.isLoaded)
-                .put("selectedModelId", selected ?: JSONObject.NULL)
-                .put("models", statuses)
-                .toString()
-        }.getOrElse { errorPayload(it) }
-
-        override fun ensureModelInstalled(modelId: String): String = runCatching {
-            val files = modelManager.ensureInstalled(modelId)
-            if (selectedModelId().isNullOrBlank()) {
-                preferences.edit().putString(KEY_SELECTED_MODEL, modelId).apply()
-            }
-            JSONObject()
-                .put("ok", true)
-                .put("modelId", files.modelId)
-                .put("version", files.version)
-                .put("sizeBytes", files.detectionModel.length() + files.recognitionModel.length() + files.recognitionConfig.length())
-                .toString()
-        }.getOrElse { errorPayload(it) }
-
-        override fun selectModel(modelId: String): String = runCatching {
-            val status = modelManager.status(modelId, selectedModelId())
-            check(status.installed) { "模型尚未安装：$modelId" }
-            synchronized(engineLock) {
-                if (selectedModelId() != modelId) releaseEngineWithRecovery("MODEL_SWITCH")
-                preferences.edit().putString(KEY_SELECTED_MODEL, modelId).apply()
-            }
-            JSONObject().put("ok", true).put("selectedModelId", modelId).toString()
-        }.getOrElse { errorPayload(it) }
-
-        override fun recognize(imageFileDescriptor: ParcelFileDescriptor): String = runCatching {
-            synchronized(imageRequestLock) {
-                val requestId = nextRequestId("legacy")
-                logStage(requestId, "REQUEST_RECEIVED", "contract=legacy")
-                val bitmap = traceStage(requestId, "IMAGE_DECODE") {
-                    OcrImageFdDecoder.decode(imageFileDescriptor, null)
-                }
-                try {
-                    val options = defaultOptions(bitmap)
-                    val result = recognizeBitmap(bitmap, options, requestId)
-                    result.toLegacyJson(selectedModelId() ?: DEFAULT_MODEL_ID).toString()
-                } finally {
-                    if (!bitmap.isRecycled) bitmap.recycle()
-                    logStage(requestId, "BITMAP_RELEASED")
-                }
-            }
-        }.getOrElse { errorPayload(it) }
-
-        override fun releaseEngine() {
-            synchronized(engineLock) { releaseEngineWithRecovery("EXPLICIT") }
-        }
-    }
-
-    override fun onBind(intent: Intent?): IBinder {
+    override fun onBind(intent: Intent?): IBinder? {
+        if (intent?.action != OcrPluginContract.ACTION_OCR) return null
         lifecycleGeneration.incrementAndGet()
-        return if (intent?.action == OcrPluginContract.ACTION_OCR) autoJsBinder else legacyBinder
+        return autoJsBinder
     }
 
     override fun onRebind(intent: Intent?) {
@@ -509,13 +424,6 @@ class OcrPluginService : Service() {
         )
     }
 
-    private fun defaultOptions(bitmap: android.graphics.Bitmap) = OcrOptions().apply {
-        cpuThreadNum = 2
-        detLongSize = maxOf(bitmap.width, bitmap.height)
-        scoreThreshold = 0f
-        extras = Bundle()
-    }
-
     /** Copy existing SDK measurements only; never inspect recognized text for diagnostics. */
     private fun performanceExtras(runResult: OCRRunResult, timings: Map<String, Long>): Bundle =
         Bundle().apply {
@@ -561,36 +469,7 @@ class OcrPluginService : Service() {
         }
     }
 
-    private fun OCRRunResult.toLegacyJson(modelId: String): JSONObject {
-        val lines = JSONArray()
-        results.forEach { item ->
-            val points = JSONArray()
-            item.box.points.forEach { point ->
-                points.put(JSONArray().put(point.x.toDouble()).put(point.y.toDouble()))
-            }
-            lines.put(
-                JSONObject()
-                    .put("text", item.text)
-                    .put("confidence", item.confidence.toDouble())
-                    .put("points", points)
-            )
-        }
-        return JSONObject()
-            .put("ok", true)
-            .put("modelId", modelId)
-            .put("detectionTimeMs", detectionTimeMs)
-            .put("recognitionTimeMs", recognitionTimeMs)
-            .put("totalTimeMs", totalTimeMs)
-            .put("lines", lines)
-    }
-
     private fun selectedModelId(): String? = preferences.getString(KEY_SELECTED_MODEL, null)
-
-    private fun errorPayload(failure: Throwable): String = JSONObject()
-        .put("ok", false)
-        .put("message", failure.message ?: failure.javaClass.simpleName)
-        .put("errorType", failure.javaClass.simpleName)
-        .toString()
 
     companion object {
         private val PROCESS_QUARANTINED = AtomicBoolean(false)
@@ -599,7 +478,6 @@ class OcrPluginService : Service() {
         }.apply { removeOnCancelPolicy = true }
         private const val LOG_TAG = "FreedomOcrPlugin"
         private const val PLUGIN_ID = "freedom-paddle-ocr-pp-ocrv6-small"
-        private const val LEGACY_PROTOCOL_VERSION = 1
         const val DEFAULT_MODEL_ID = "ppocrv6_small"
         private const val PREFERENCES_NAME = "ocr_plugin_settings"
         private const val KEY_SELECTED_MODEL = "selected_model_id"

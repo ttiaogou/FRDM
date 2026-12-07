@@ -8,6 +8,7 @@
 
 | ID | 分类/等级 | 证据与影响 | 状态 | 后续处置及关闭/复核依据 |
 | --- | --- | --- | --- | --- |
+| HTA-B-36 | OCR IPC/高 | 用户明确仅保留一套 IPC；删除旧宿主客户端、两份旧 AIDL、插件 JSON binder 与专属方法和旧 action；拒绝未知 action | VERIFY_PENDING | 现行 IOcrPlugin 及签名、既有模型选择数据、引擎释放与识别保护保留；旧 JSON IPC 停止支持；新 SHA CI、真机待验 |
 | HTA-B-48 | OCR旧选择器/低 | 已无生产调用的双识别器策略 | VERIFY_PENDING | R5 按专项授权删除 selector 文件和专属2用例及过期证据映射；现行多语言 OCR、Token保护及历史字段不动；R5 CI 47754815612 SUCCESS，真机待验 |
 | HTA-B-51 | 浮窗资源/低 | 六个无使用的旧drawable | VERIFY_PENDING | R5 按专项授权实际退役六资源；基线反查+21变更文件增量核验；当前菜单、历史冻结与负例保留；R5 CI 47754815612 SUCCESS，真机待验 |
 | HTA-B-10 | 个人动态访问/高 | PersonalVisit 同窗新代次 Activity 约束 | RETAINED | R4 共享执行器及异步复核保留；合法不同 Activity 正例和错误转场负例缺真机树/导航证据，不能删 owns 条件；独立补证 |

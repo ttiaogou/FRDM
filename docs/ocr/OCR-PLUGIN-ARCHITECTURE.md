@@ -46,6 +46,8 @@ Freedom OCR plugin.apk (independent installation)
 - Category：`paddle-ocr`
 - Binder API：`org.autojs.plugin.paddle.ocr.api.IOcrPlugin`
 
+B-36 退役旧 Freedom JSON IPC：主 APK 与插件只保留上述共享协议。迁移前使用 `com.freedom.ocr.ipc.IOcrPluginService` 的 Freedom 主程序不再受新版插件支持；更新时安装同一签名的新版主程序及插件。旧 Action、空 Action 和其他未知 Action 不返回 Binder。既有模型选择记录、模型校验、原生引擎及签名权限不变。现行共享 AIDL v1 与历史同协议插件的能力校验保持不变。
+
 主机通过 `PackageManager.queryIntentServices()` 查找服务，不再把某一个插件包名或 Service 类名作为发现条件。绑定后调用 `getInfo()`，读取插件名称、版本、engine、variant、能力和最低主机版本要求；选择时优先适配的 engine，再按 AutoJs6 的 variant / recommended-default / 包名规则选择默认实现。
 
 图片使用 `ParcelFileDescriptor` 传输，避免将 Bitmap 或图像字节数组直接放进 Binder transaction。插件负责在自己的进程解码图像、初始化/复用 OCR 引擎和返回识别结果。

@@ -33,14 +33,6 @@ internal class OcrModelManager(context: Context) {
         val recognitionConfig: File
     )
 
-    data class ModelStatus(
-        val modelId: String,
-        val version: String?,
-        val installed: Boolean,
-        val selected: Boolean,
-        val totalBytes: Long
-    )
-
     @Synchronized
     fun ensureInstalled(modelId: String): ModelFiles {
         val startedAt = SystemClock.elapsedRealtime()
@@ -72,36 +64,6 @@ internal class OcrModelManager(context: Context) {
             Log.e(LOG_TAG, "OCR_MODEL_STAGE stage=MODEL_PREPARE_FAILED;modelId=$modelId;durationMs=${SystemClock.elapsedRealtime() - startedAt};type=${failure.javaClass.simpleName};message=${failure.message}", failure)
             throw failure
         }
-    }
-
-    @Synchronized
-    fun status(modelId: String, selectedModelId: String?): ModelStatus {
-        val spec = modelCatalog()[modelId]
-            ?: return ModelStatus(modelId, null, false, false, 0L)
-        val directory = File(modelsRoot, modelId)
-        val fingerprint = spec.validationFingerprint()
-        val installed = if (validatedModelFingerprint == fingerprint) {
-            requiredFiles(directory).all { it.isFile && it.length() > 0L }
-        } else {
-            isInstalledAndValid(directory, spec).also { valid ->
-                if (valid) validatedModelFingerprint = fingerprint
-            }
-        }
-        val files = requiredFiles(directory)
-        return ModelStatus(
-            modelId = modelId,
-            version = if (installed) spec.version else null,
-            installed = installed,
-            selected = modelId == selectedModelId,
-            totalBytes = if (installed) files.sumOf { it.length() } else 0L
-        )
-    }
-
-    /** Returns the bundled/cached catalog without network I/O; safe during initial AIDL handshake. */
-    @Synchronized
-    fun cachedSupportedModelIds(): Set<String> {
-        val current = catalogCache ?: loadCachedOrBundledCatalog().also { catalogCache = it }
-        return current.keys
     }
 
     /** Refreshes the remote catalog when its six-hour cache has expired. */
