@@ -81,3 +81,7 @@ B/ports/ChatPagePort.kt:10–49 的 ReceivedGreetingsTraversalStatus、ReceivedG
 ## 6. R2-01 分类基线收敛记录
 
 R2-01 完成限定分类任务，当前索引和纠正以 `BIR-01-R2-01-REPORT.md`、`BIR-01-R2-CLASSIFICATION-BASELINE.tsv`、`BIR-01-R2-01-EXCLUSIVE-REVERSE-CONSUMERS.tsv`、`BIR-01-R2-01-BASELINE-DELTA.tsv` 为准。源码基线 `250e6a3f437689e5eaa546ad8734b839f52736a0`。四个原专属文件（122、128、133、134）不得整文件归招呼，306 改混合，125 有状态，138/132 退役编号纠正。133/134 基于实际双业务 profile 入口已裁决为共享事务，122/128 为混合。31 个剩余专属候选中 130 暂无外部生产命中，保持 HOLD。R2-02 至 R2-08 尚未完成；仍为 NOT_FOR_IMPLEMENTATION，不授权实际删除或迁移。
+
+## 7. R2-02 公共导航/弹窗设计记录
+
+本阶段具体设计见 `BIR-01-R2-02-NAVIGATION-POPUP-DESIGN.md` 与 `BIR-01-R2-02-SYMBOL-DISPOSITION.tsv`，源码锚点 `a416f66c6a8283e7d00216c6e9ca01b1ec984d73`。公共返回执行迁入原 MomoNavigationController，专属返回 matcher 与 deck 事实从公共层分离；共用返回采样/gate 各事务实例独立；共用取证 scanner 中性化；公共 popup inspector 统一扫描、物理关闭证据及现有无状态关闭选择，实际关闭仍由原授权父事务持有。本阶段已完成定向符号/接口/状态/旧位置设计；R2-07 全量编译级引用与工程接线闭合未完成，不作为 Codex 单独施工授权。B-10/B-11/B-18/B-29 不核销。
