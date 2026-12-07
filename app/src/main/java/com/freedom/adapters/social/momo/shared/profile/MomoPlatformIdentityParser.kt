@@ -1,16 +1,16 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.profile
 
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 
-internal enum class MomoSayHiPlatformIdentityStatus {
+internal enum class MomoPlatformIdentityStatus {
     CONFIRMED,
     MISSING,
     AMBIGUOUS
 }
 
-internal data class MomoSayHiPlatformIdentityReadout(
+internal data class MomoPlatformIdentityReadout(
     val value: String?,
-    val status: MomoSayHiPlatformIdentityStatus,
+    val status: MomoPlatformIdentityStatus,
     val candidateCount: Int,
     val source: String
 )
@@ -19,7 +19,7 @@ internal data class MomoSayHiPlatformIdentityReadout(
  * Reads only explicitly-labelled Momo/user identifiers from a profile reached by a verified
  * avatar tap. Display names, numeric ages and arbitrary digits are never promoted to identity.
  */
-internal object MomoSayHiPlatformIdentityParser {
+internal object MomoPlatformIdentityParser {
     private val labelledId = Regex(
         "(?:陌陌号|陌陌ID|用户ID|用户号|MOMO\\s*ID|ACCOUNT\\s*ID|USER\\s*ID)\\s*[:：#]?\\s*([A-Za-z0-9_-]{4,32})",
         RegexOption.IGNORE_CASE
@@ -31,7 +31,7 @@ internal object MomoSayHiPlatformIdentityParser {
     private val valueOnlyId = Regex("^[A-Za-z0-9_-]{4,32}$")
     private val numericProfileId = Regex("^\\d{6,12}$")
 
-    fun parse(nodes: List<AccessibilityNodeSnapshot>): MomoSayHiPlatformIdentityReadout {
+    fun parse(nodes: List<AccessibilityNodeSnapshot>): MomoPlatformIdentityReadout {
         val candidates = linkedSetOf<String>()
         var evidenceSources = 0
         val visible = nodes.filter { it.visible }
@@ -103,9 +103,9 @@ internal object MomoSayHiPlatformIdentityParser {
             }
         }
         return when (candidates.size) {
-            0 -> MomoSayHiPlatformIdentityReadout(null, MomoSayHiPlatformIdentityStatus.MISSING, 0, "EXPLICIT_ID_LABEL_NOT_FOUND")
-            1 -> MomoSayHiPlatformIdentityReadout(candidates.single(), MomoSayHiPlatformIdentityStatus.CONFIRMED, 1, "MOMO_PROFILE_ID_EVIDENCE:$evidenceSources")
-            else -> MomoSayHiPlatformIdentityReadout(null, MomoSayHiPlatformIdentityStatus.AMBIGUOUS, candidates.size, "CONFLICTING_EXPLICIT_IDS")
+            0 -> MomoPlatformIdentityReadout(null, MomoPlatformIdentityStatus.MISSING, 0, "EXPLICIT_ID_LABEL_NOT_FOUND")
+            1 -> MomoPlatformIdentityReadout(candidates.single(), MomoPlatformIdentityStatus.CONFIRMED, 1, "MOMO_PROFILE_ID_EVIDENCE:$evidenceSources")
+            else -> MomoPlatformIdentityReadout(null, MomoPlatformIdentityStatus.AMBIGUOUS, candidates.size, "CONFLICTING_EXPLICIT_IDS")
         }
     }
 

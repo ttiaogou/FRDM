@@ -1,6 +1,9 @@
 package com.freedom.adapters.accessibility.android
 
-import com.freedom.adapters.social.momo.MomoNavigationController
+import com.freedom.adapters.social.momo.shared.popup.MomoPopupClosePolicy
+
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationController
+
 import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.core.logging.BusinessCycleOrigin
@@ -95,7 +98,7 @@ internal class AndroidAccountBrowseWorkflow(
     private val displayMetrics get() = accessibilityGateway.displayMetrics()
     private val navigationExecutor = AccountBrowseNavigationExecutor(gesturePolicy) { displayMetrics }
     private val scrollExecutor = AccountBrowseScrollExecutor()
-    private val popupExecutor = AccountBrowsePopupExecutor()
+    private val popupExecutor = MomoPopupClosePolicy()
     private val recoveryExecutor = AccountBrowseRecoveryExecutor()
 
     // Injected once by the application composition root; no local fallback.
@@ -738,18 +741,18 @@ internal class AndroidAccountBrowseWorkflow(
             minimumPollMs = POPUP_VERIFY_POLL_MS
         )
         when (popupDecision) {
-            AccountBrowsePopupExecutor.Decision.Critical -> {
+            MomoPopupClosePolicy.Decision.Critical -> {
                 if (isNewPopup) {
                     addLog("识别到需要用户决定的弹窗：${popup.description}；检测到权限/账号/支付/删除/协议等重要内容，不自动确认或关闭")
                 }
                 scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
                 return true
             }
-            is AccountBrowsePopupExecutor.Decision.Wait -> {
+            is MomoPopupClosePolicy.Decision.Wait -> {
                 scheduleAccountBrowseStep(popupDecision.delayMs)
                 return true
             }
-            AccountBrowsePopupExecutor.Decision.NoSafeAction -> {
+            MomoPopupClosePolicy.Decision.NoSafeAction -> {
                 if (!accountBrowseSession.popupExhaustedLogged) {
                     addLog("弹窗已识别，但没有暴露可确认的安全关闭方式；保持等待用户处理，不使用屏幕外部点击或盲目返回")
                     accountBrowseSession.popupExhaustedLogged = true
@@ -757,7 +760,7 @@ internal class AndroidAccountBrowseWorkflow(
                 scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
                 return true
             }
-            AccountBrowsePopupExecutor.Decision.AttemptsExhausted -> {
+            MomoPopupClosePolicy.Decision.AttemptsExhausted -> {
                 if (!accountBrowseSession.popupExhaustedLogged) {
                     addLog("已识别弹窗，但两次安全关闭尝试后仍无法确认关闭；交由用户处理，不执行动态导航或滑动")
                     accountBrowseSession.popupExhaustedLogged = true
@@ -765,7 +768,7 @@ internal class AndroidAccountBrowseWorkflow(
                 scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
                 return true
             }
-            is AccountBrowsePopupExecutor.Decision.CoordinateTap -> Unit
+            is MomoPopupClosePolicy.Decision.CoordinateTap -> Unit
         }
         // A close is the only operation allowed here. Reacquire the same component
         // before compilation; any change defers without consuming an attempt.
@@ -777,7 +780,7 @@ internal class AndroidAccountBrowseWorkflow(
             scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
             return true
         }
-        val physical = popupDecision as AccountBrowsePopupExecutor.Decision.CoordinateTap
+        val physical = popupDecision as MomoPopupClosePolicy.Decision.CoordinateTap
         val closeBounds = physical.preferredBounds
         val closeTargetBounds = physical.targetBounds
         val closeWindow = requireNotNull(popup.targetWindow)

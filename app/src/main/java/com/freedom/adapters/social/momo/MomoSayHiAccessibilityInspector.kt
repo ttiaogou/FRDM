@@ -1,5 +1,9 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsAvatarTargetPolicy
+
+import com.freedom.adapters.social.momo.shared.profile.MomoIdentityTapTarget
+
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.features.aireply.policy.ConversationFilterEvidence
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
@@ -54,8 +58,8 @@ internal data class MomoSayHiListRow(
     val hasAvatarNode: Boolean,
     val namePath: NodePath? = null,
     val nameBounds: com.freedom.core.accessibility.api.ScreenRect? = null,
-    val avatarTapTarget: MomoSayHiTapTarget? = null,
-    val rowTapTarget: MomoSayHiTapTarget? = null,
+    val avatarTapTarget: MomoIdentityTapTarget? = null,
+    val rowTapTarget: MomoIdentityTapTarget? = null,
     /** Strict filter-only evidence; never part of the existing row identity or send journal. */
     val filterEvidence: ConversationFilterEvidence = ConversationFilterEvidence()
 )
@@ -653,8 +657,8 @@ internal class MomoSayHiAccessibilityInspector(
                 hasAvatarNode = rowNodes.any { localId(it.viewId) in avatarIds },
                 namePath = nameNode.path,
                 nameBounds = nameNode.bounds,
-                avatarTapTarget = MomoSayHiAvatarTargetPolicy.resolveAvatarTarget(index, rowNodePath),
-                rowTapTarget = MomoSayHiAvatarTargetPolicy.resolveRowTarget(index, rowNodePath, nameNode.path),
+                avatarTapTarget = MomoReceivedGreetingsAvatarTargetPolicy.resolveAvatarTarget(index, rowNodePath),
+                rowTapTarget = MomoReceivedGreetingsAvatarTargetPolicy.resolveRowTarget(index, rowNodePath, nameNode.path),
                 filterEvidence = if (completeTree) MomoConversationFilterEvidenceParser.fromListRow(rowNodes)
                     else ConversationFilterEvidence()
             )

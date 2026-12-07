@@ -1,11 +1,10 @@
-package com.freedom.adapters.social.momo
-
-import com.freedom.core.accessibility.api.NodePath
+package com.freedom.adapters.social.momo.shared.navigation
 
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.query.NodeTreeIndex
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationEvidenceInspector
 
 /**
  * Read-only structural evidence for navigating the Momo received-greetings flow and locating
@@ -25,9 +24,9 @@ internal data class MomoNavigationTargetEvidence(
     val clickableAncestorPath: List<Int>? = null,
     val clickableAncestorViewId: String? = null,
     val clickableAncestorClassName: String? = null,
-    val hasReceivedGreetingsLabel: Boolean = false,
-    val hasListRelatedLabel: Boolean = false,
-    val relatedToInterceptLabel: Boolean = false
+    val hasEntryLabel: Boolean = false,
+    val hasRelatedLabel: Boolean = false,
+    val relatedToToggleLabel: Boolean = false
 ) {
     fun structuralKey(): String = listOf(
         path.joinToString("/"), className, viewId,
@@ -35,32 +34,35 @@ internal data class MomoNavigationTargetEvidence(
         visible, enabled, clickable, checkable, checked,
         clickableAncestorPath?.joinToString("/").orEmpty(), clickableAncestorViewId.orEmpty(),
         clickableAncestorClassName.orEmpty(),
-        hasReceivedGreetingsLabel, hasListRelatedLabel, relatedToInterceptLabel
+        hasEntryLabel, hasRelatedLabel, relatedToToggleLabel
     ).joinToString(":")
 }
 
-internal data class MomoSayHiNavigationEvidence(
+internal data class MomoNavigationEvidence(
     val activityClass: String,
     val visitedNodeCount: Int,
     val truncated: Boolean,
-    val receivedGreetingsEntryTargets: List<MomoNavigationTargetEvidence>,
+    val entryTargets: List<MomoNavigationTargetEvidence>,
     val topRightActionTargets: List<MomoNavigationTargetEvidence>,
-    val interceptLabelNodeCount: Int,
+    val toggleLabelNodeCount: Int,
     val toggleTargets: List<MomoNavigationTargetEvidence>
 ) {
     fun structuralKey(): String = listOf(
         activityClass,
         visitedNodeCount,
         truncated,
-        receivedGreetingsEntryTargets.joinToString("|") { it.structuralKey() },
+        entryTargets.joinToString("|") { it.structuralKey() },
         topRightActionTargets.joinToString("|") { it.structuralKey() },
-        interceptLabelNodeCount,
+        toggleLabelNodeCount,
         toggleTargets.joinToString("|") { it.structuralKey() }
     ).joinToString("#")
 }
 
-internal class MomoSayHiNavigationEvidenceInspector(
-    private val maxCandidatesPerGroup: Int = 16
+internal class MomoNavigationEvidenceInspector(
+    private val maxCandidatesPerGroup: Int = 16,
+    private val entryLabelTokens: Set<String>,
+    private val relatedLabelTokens: Set<String>,
+    private val toggleLabelTokens: Set<String>
 ) {
     init {
         require(maxCandidatesPerGroup > 0)
@@ -78,61 +80,37 @@ internal class MomoSayHiNavigationEvidenceInspector(
                 "clickAncestor=${candidate.clickableAncestorPath?.joinToString("/") ?: "NONE"};" +
                 "clickAncestorId=${candidate.clickableAncestorViewId.orEmpty()};" +
                 "clickAncestorClass=${candidate.clickableAncestorClassName?.substringAfterLast('.') ?: "NONE"};" +
-                "listLabel=${candidate.hasListRelatedLabel};" +
-                "interceptRelated=${candidate.relatedToInterceptLabel}"
+                "listLabel=${candidate.hasRelatedLabel};" +
+                "interceptRelated=${candidate.relatedToToggleLabel}"
         }.ifBlank { "NONE" }
 
     fun formatBounds(bounds: ScreenRect): String =
         "[${bounds.left},${bounds.top}][${bounds.right},${bounds.bottom}]"
 
-    /** Contains geometry and node-path evidence only; no display name, greeting text or platform ID. */
-    fun describeSayHiRowTargetRevalidation(
-        tree: AccessibilityTreeSnapshot,
-        row: MomoSayHiListRow,
-        target: MomoSayHiTapTarget,
-        reason: String
-    ): String {
-        val index = NodeTreeIndex(tree)
-        val rowNode = index.nodeAt(NodePath(row.rowPath))
-        val targetNode = index.nodeAt(target.path)
-        val localTargetId = targetNode?.viewId.orEmpty().substringAfterLast('/')
-        val ageMs = (System.currentTimeMillis() - tree.capturedAtEpochMs).coerceAtLeast(0L)
-        return "rowPath=${row.rowPath};namePath=${row.namePath?.childIndices};" +
-            "targetPath=${target.path.childIndices};windowId=${tree.window.windowId};" +
-            "windowGeneration=${tree.window.generation};activity=${tree.window.activityClass};" +
-            "snapshotAgeMs=$ageMs;capturedAtEpochMs=${tree.capturedAtEpochMs};truncated=${tree.truncated};" +
-            "rowBounds=${formatBounds(row.bounds)};rowNodeBounds=${rowNode?.bounds?.let(::formatBounds) ?: "MISSING"};" +
-            "targetBounds=${formatBounds(target.targetBounds)};preferredBounds=${formatBounds(target.preferredBounds)};" +
-            "excludedBounds=${target.excludedBounds.joinToString(",") { formatBounds(it) }};" +
-            "targetNodeId=$localTargetId;targetNodeBounds=${targetNode?.bounds?.let(::formatBounds) ?: "MISSING"};" +
-            "targetVisible=${targetNode?.visible};targetEnabled=${targetNode?.enabled};" +
-            "targetClickable=${targetNode?.clickable};reasonCode=$reason"
-    }
-
     fun inspect(
         tree: AccessibilityTreeSnapshot,
         screenWidth: Int,
         screenHeight: Int
-    ): MomoSayHiNavigationEvidence {
+    ): MomoNavigationEvidence {
         val index = NodeTreeIndex(tree)
         val visibleNodes = tree.nodes.filter { it.visible }
         val visibleWithBounds = visibleNodes.filter { hasValidBounds(it.bounds) }
         val receivedLabels = visibleNodes.filter { node ->
-            textValues(node).any { it.contains(RECEIVED_GREETINGS_LABEL) }
+            textValues(node).any { text -> entryLabelTokens.any(text::contains) }
         }
         val interceptLabels = visibleNodes.filter { node ->
-            textValues(node).any { text -> INTERCEPT_LABEL_TOKENS.any(text::contains) }
+            textValues(node).any { text -> toggleLabelTokens.any(text::contains) }
         }
         val listLabels = visibleNodes.filter { node ->
-            textValues(node).any { text -> LIST_LABEL_TOKENS.any(text::contains) }
+            textValues(node).any { text -> relatedLabelTokens.any(text::contains) }
         }
 
         val entryTargets = receivedLabels.map { label ->
             label.toEvidence(
                 clickableAncestor = nearestClickableAncestor(label, index),
-                hasReceivedGreetingsLabel = true,
-                hasListRelatedLabel = false,
-                relatedToInterceptLabel = false
+                hasEntryLabel = true,
+                hasRelatedLabel = false,
+                relatedToToggleLabel = false
             )
         }.distinctBy { it.path }.take(maxCandidatesPerGroup)
 
@@ -156,9 +134,9 @@ internal class MomoSayHiNavigationEvidenceInspector(
                     }
                     node.toEvidence(
                         clickableAncestor = node,
-                        hasReceivedGreetingsLabel = false,
-                        hasListRelatedLabel = relatedListLabel,
-                        relatedToInterceptLabel = false
+                        hasEntryLabel = false,
+                        hasRelatedLabel = relatedListLabel,
+                        relatedToToggleLabel = false
                     )
                 }
                 .distinctBy { it.path }
@@ -174,22 +152,22 @@ internal class MomoSayHiNavigationEvidenceInspector(
                 }
                 toggle.toEvidence(
                     clickableAncestor = nearestClickableAncestor(toggle, index),
-                    hasReceivedGreetingsLabel = false,
-                    hasListRelatedLabel = false,
-                    relatedToInterceptLabel = relatedToIntercept
+                    hasEntryLabel = false,
+                    hasRelatedLabel = false,
+                    relatedToToggleLabel = relatedToIntercept
                 )
             }
             .distinctBy { it.path }
             .take(maxCandidatesPerGroup)
             .toList()
 
-        return MomoSayHiNavigationEvidence(
+        return MomoNavigationEvidence(
             activityClass = tree.window.activityClass,
             visitedNodeCount = tree.visitedNodeCount,
             truncated = tree.truncated,
-            receivedGreetingsEntryTargets = entryTargets,
+            entryTargets = entryTargets,
             topRightActionTargets = topRightTargets,
-            interceptLabelNodeCount = interceptLabels.size,
+            toggleLabelNodeCount = interceptLabels.size,
             toggleTargets = toggles
         )
     }
@@ -237,9 +215,9 @@ internal class MomoSayHiNavigationEvidenceInspector(
 
     private fun AccessibilityNodeSnapshot.toEvidence(
         clickableAncestor: AccessibilityNodeSnapshot? = null,
-        hasReceivedGreetingsLabel: Boolean,
-        hasListRelatedLabel: Boolean,
-        relatedToInterceptLabel: Boolean
+        hasEntryLabel: Boolean,
+        hasRelatedLabel: Boolean,
+        relatedToToggleLabel: Boolean
     ) = MomoNavigationTargetEvidence(
         path = path.childIndices,
         className = className,
@@ -253,18 +231,15 @@ internal class MomoSayHiNavigationEvidenceInspector(
         clickableAncestorPath = clickableAncestor?.path?.childIndices,
         clickableAncestorViewId = clickableAncestor?.viewId,
         clickableAncestorClassName = clickableAncestor?.className,
-        hasReceivedGreetingsLabel = hasReceivedGreetingsLabel,
-        hasListRelatedLabel = hasListRelatedLabel,
-        relatedToInterceptLabel = relatedToInterceptLabel
+        hasEntryLabel = hasEntryLabel,
+        hasRelatedLabel = hasRelatedLabel,
+        relatedToToggleLabel = relatedToToggleLabel
     )
 
     private fun ScreenRect.centerX(): Int = left + width / 2
     private fun ScreenRect.centerY(): Int = top + height / 2
 
     private companion object {
-        const val RECEIVED_GREETINGS_LABEL = "收到的招呼"
-        val LIST_LABEL_TOKENS = setOf("列表", "list")
-        val INTERCEPT_LABEL_TOKENS = setOf("拦截", "屏蔽消息", "消息拦截")
         const val TOP_RIGHT_MIN_X_RATIO = 0.68f
         const val TOP_RIGHT_MAX_Y_RATIO = 0.24f
         const val TOP_RIGHT_MAX_WIDTH_RATIO = 0.28f

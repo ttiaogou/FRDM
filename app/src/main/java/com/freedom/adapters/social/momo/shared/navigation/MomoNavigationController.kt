@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.navigation
 
 import android.content.Context
 import android.graphics.Rect
@@ -6,6 +6,21 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
+import com.freedom.core.accessibility.api.AccessibilityGateway
+import com.freedom.core.accessibility.api.ActionDispatchFact
+import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.gesture.api.GestureApi
+import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.GestureExecutionListener
+import com.freedom.core.accessibility.gesture.GestureExecutionResult
+import com.freedom.core.accessibility.gesture.GestureTerminalReceipt
+import com.freedom.core.accessibility.gesture.toGestureCoordinateContext
+import com.freedom.core.accessibility.api.GestureFeedbackIntent
+import com.freedom.adapters.accessibility.android.matchesLiveReturnWindow
+import com.freedom.adapters.social.momo.MomoAppDescriptor
+import com.freedom.adapters.social.momo.MomoChatPageContract
 import java.util.ArrayDeque
 
 /**
@@ -19,7 +34,12 @@ import java.util.ArrayDeque
 internal class MomoNavigationController(
     private val context: Context,
     private val dp: (Int) -> Int,
-    private val config: Config
+    private val config: Config,
+    private val accessibilityGateway: AccessibilityGateway,
+    private val gesturePolicy: GestureApi,
+    private val freshSnapshot: (WindowRef) -> AccessibilityTreeSnapshot?,
+    private val resolveReturnSlot: (ReturnSource, WindowRef) -> ScreenRect?,
+    private val greetingReturnMatcher: ((ReturnCandidateFacts) -> Boolean)? = null
 ) {
     internal data class Config(
         val maxScanNodes: Int,
@@ -142,13 +162,67 @@ internal class MomoNavigationController(
 
     data class ReturnTarget(val source: ReturnSource, val window: WindowRef, val bounds: ScreenRect)
 
+    data class ReturnCandidateFacts(
+        val node: AccessibilityNodeSnapshot,
+        val parent: AccessibilityNodeSnapshot,
+        val grandparent: AccessibilityNodeSnapshot?,
+        val leftHeader: Boolean,
+        val siblings: List<AccessibilityNodeSnapshot>
+    )
+
+    fun findPageReturnTarget(source: ReturnSource, window: WindowRef): ReturnTarget? {
+        val slot = resolveReturnSlot(source, window)
+        val tree = freshSnapshot(window) ?: return null
+        val metrics = accessibilityGateway.displayMetrics()
+        val display = ScreenRect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        return returnTarget(tree, source, display, slot, greetingReturnMatcher)
+            ?.takeIf { accessibilityGateway.isWindowCurrent(window) }
+    }
+
+    fun submitPageReturn(
+        target: ReturnTarget,
+        commandId: String,
+        ownerCurrent: () -> Boolean,
+        sourceCurrent: () -> Boolean,
+        onResult: (ActionDispatchFact) -> Unit
+    ): GestureSubmission {
+        val receipt = GestureTerminalReceipt(commandId, ownerCurrent)
+        fun reject(): GestureSubmission {
+            val result = GestureSubmission.DEFERRED_NOT_READY
+            if (receipt.claimSubmission(result)) onResult(result.dispatchFact)
+            return result
+        }
+        val liveWindow = accessibilityGateway.currentGestureWindow() ?: return reject()
+        if (!ownerCurrent() || !matchesLiveReturnWindow(target.window, liveWindow) ||
+            !accessibilityGateway.isWindowCurrent(target.window)) return reject()
+        val metrics = accessibilityGateway.displayMetrics()
+        val context = gesturePolicy.captureContext(target.window, metrics.toGestureCoordinateContext()) ?: return reject()
+        val request = GestureIntentRequest(commandId, GestureIntent.Tap(target.bounds, target.bounds,
+            90L, feedbackIntent = GestureFeedbackIntent.NAVIGATION_ENTRY),
+            "返回 ${target.source.name}", context)
+        val submission = runCatching {
+            gesturePolicy.execute(request, object : GestureExecutionListener {
+                override fun isDispatchTargetCurrent(commandId: String): Boolean =
+                    receipt.isPending(commandId) && sourceCurrent() &&
+                        findPageReturnTarget(target.source, target.window) == target
+
+                override fun onResult(result: GestureExecutionResult) {
+                    if (receipt.claimResult(result)) onResult(result.dispatchFact)
+                }
+            })
+        }.getOrDefault(GestureSubmission.REJECTED)
+        if (receipt.claimSubmission(submission)) onResult(submission.dispatchFact)
+        return submission
+    }
+
     companion object {
         /** Caller supplies a verified source page and a fresh, complete snapshot of its window. */
         internal fun returnTarget(
             snapshot: AccessibilityTreeSnapshot,
             source: ReturnSource,
             display: ScreenRect,
-            detailSlot: ScreenRect? = null
+            detailSlot: ScreenRect? = null,
+            greetingReturnMatcher: ((ReturnCandidateFacts) -> Boolean)? = null
         ): ReturnTarget? {
             val window = snapshot.window
             if (window.packageName != MomoAppDescriptor.PACKAGE_NAME || window.windowId < 0 ||
@@ -179,6 +253,10 @@ internal class MomoNavigationController(
                 fun siblings() = nodes.filter {
                     it !== node && it.visible && it.path.childIndices.dropLast(1) == parent.path.childIndices
                 }
+                val greetingFacts = ReturnCandidateFacts(
+                    node = node, parent = parent, grandparent = grandparent,
+                    leftHeader = leftHeader(node.bounds), siblings = siblings()
+                )
                 when (source) {
                     ReturnSource.CHAT -> button && leftHeader(node.bounds) &&
                         parent.viewId == MomoChatPageContract.CHAT_TOOLBAR_VIEW_ID &&
@@ -188,11 +266,7 @@ internal class MomoNavigationController(
                         greatGrandparent?.viewId == prefix + "collapsingToolbarLayout"
                     ReturnSource.GREETINGS -> button && node.viewId.isBlank() && leftHeader(node.bounds) &&
                         parent.viewId == prefix + "toolbar_id" && grandparent?.viewId == prefix + "appbar_id" &&
-                        siblings().let { items ->
-                            items.any { it.text?.trim()?.matches(Regex("收到的招呼(?:\\s*[(（][0-9]+[+]?[)）])?")) == true } &&
-                                items.any { it.viewId == prefix + "ic_toolbar_all_unread" } &&
-                                items.any { it.viewId == prefix + "ic_toolbar_all_harass" }
-                        }
+                        greetingReturnMatcher?.invoke(greetingFacts) == true
                     ReturnSource.IMAGE -> image && node.viewId == prefix + "include_feed_img_close" &&
                         parent.viewId == prefix + "include_feed_top" && parent.className == "android.widget.FrameLayout" &&
                         siblings().any { it.viewId == prefix + "include_feed_tv_index" }

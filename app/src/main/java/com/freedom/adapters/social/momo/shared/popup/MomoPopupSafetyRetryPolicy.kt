@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.popup
 
 /**
  * Tracks repeated incomplete page-safety inspections for diagnostics only.

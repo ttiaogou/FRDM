@@ -160,17 +160,17 @@
       "MomoReceivedGreetingsEntryTapPolicyTest",
       "MomoSayHiAccessibilityInspectorTest",
       "MomoSayHiAutonomousBrowseControllerTest",
-      "MomoSayHiAvatarTargetPolicyTest",
+      "MomoReceivedGreetingsAvatarTargetPolicyTest",
       "MomoSayHiCardListTapPolicyTest",
-      "MomoSayHiIdentityFingerprintPolicyTest",
-      "MomoSayHiListReturnConfirmationPolicyTest",
+      "MomoReceivedGreetingsIdentityFingerprintPolicyTest",
+      "MomoReturnStabilityConfirmationPolicyTest",
       "MomoSayHiListSnapshotCoordinatorTest",
       "MomoSayHiListSnapshotRecoveryPolicyTest",
-      "MomoSayHiNavigationEvidenceInspectorTest",
+      "MomoNavigationEvidenceInspectorTest",
       "MomoSayHiNavigationFlowControllerTest",
       "MomoSayHiNicknameClickHitPolicyTest",
-      "MomoSayHiPlatformIdentityParserTest",
-      "MomoSayHiProfileScrollPolicyTest",
+      "MomoPlatformIdentityParserTest",
+      "MomoProfileScrollPolicyTest",
       "MomoSayHiRowClickHitPolicyTest",
       "MomoSayHiRunGenerationGuardTest",
       "MomoSayHiTapReadinessPolicyTest",
@@ -180,7 +180,7 @@
       "ReceivedGreetingsCheckpointVerificationTest",
       "ReceivedGreetingsTaskControllerTest",
       "ReceivedGreetingsTaskExecutorTest",
-      "MomoSayHiProfileDeferredRetryGateTest",
+      "MomoProfileDeferredRetryGateTest",
       "MomoSayHiP4RegressionTest",
       "R05GreetingsStateTest",
       "ReceivedGreetingsPageArrivalListenerTest",
@@ -1417,7 +1417,7 @@
       "gateDeferralDoesNotCountAsGestureCancellation",
       "cancelledGestureDoesNotImmediatelyRetry"
     ],
-    "MomoSayHiAvatarTargetPolicyTest": [
+    "MomoReceivedGreetingsAvatarTargetPolicyTest": [
       "currentCardListIconUsesItsOwnImageBoundsWithoutClickingWholeRow",
       "avatarTargetUsesExactUserlistFaceControlAndKeepsRowTapSeparate",
       "ordinaryInboxIdentityTargetUsesClickableChatlistFaceContainerOnly",
@@ -1441,11 +1441,11 @@
       "requiresCardStructureAndSafeBoundsRegardlessOfActivity",
       "requiresTwoFreshSnapshotsToPreserveSameTargetGeometry"
     ],
-    "MomoSayHiIdentityFingerprintPolicyTest": [
+    "MomoReceivedGreetingsIdentityFingerprintPolicyTest": [
       "contactIdHashIsStableAndNormalizesSurroundingWhitespace",
       "differentContactIdsProduceDifferentHashes"
     ],
-    "MomoSayHiListReturnConfirmationPolicyTest": [
+    "MomoReturnStabilityConfirmationPolicyTest": [
       "confirmsOnlyAfterTwoFreshSamplesOfSameWindowGeneration",
       "missingEvidenceResetsConfirmation",
       "observationsTooCloseTogetherCannotConfirmReturn",
@@ -1466,7 +1466,7 @@
       "deferredGestureReleasesReservationWithoutConsumingSettleOrFailureState",
       "recoveryNeverExhaustsByRetryCountAndCompleteSnapshotResetsIt"
     ],
-    "MomoSayHiNavigationEvidenceInspectorTest": [
+    "MomoNavigationEvidenceInspectorTest": [
       "receivedGreetingsLabelKeepsItsPathAndReportsClickableAncestorWithoutClicking",
       "topRightClickableActionIsReportedAsEvidenceOnly",
       "interceptionSwitchIsAssociatedOnlyWithItsLocalLabelContainer",
@@ -1493,7 +1493,7 @@
       "overlappingNonClickableUnexpectedNodeIsRejected",
       "onlyKnownNicknameTextNodeOrContainingClickableAncestorIsAccepted"
     ],
-    "MomoSayHiPlatformIdentityParserTest": [
+    "MomoPlatformIdentityParserTest": [
       "onlyExplicitlyLabelledMomoIdIsAccepted",
       "conflictingExplicitIdsAreAmbiguous",
       "arbitraryNumbersAndDisplayNamesAreNotUniqueIdentityEvidence",
@@ -1507,7 +1507,7 @@
       "observedProfileLayoutRecognizesConfirmedMomoPlatformId830936401",
       "explicitIdResourceViewIsAcceptedButInvisibleNodeIsIgnored"
     ],
-    "MomoSayHiProfileScrollPolicyTest": [
+    "MomoProfileScrollPolicyTest": [
       "profilePermitRequiresExactIdentityTransactionWindowAndModeWithoutDuplicateAnchors",
       "identityViewportCanUseUniqueVerticalContentWithoutAnyProfileAnchors",
       "identitySwipeUsesNameBandAndStopsAboveAnnotatedLowerBoundary",
@@ -2003,7 +2003,7 @@
       "emptyServiceQueryDoesNotClaimThatPluginApkIsNotInstalled",
       "failedBinderValidationIsReportedSeparatelyFromMissingService"
     ],
-    "MomoSayHiProfileDeferredRetryGateTest": [
+    "MomoProfileDeferredRetryGateTest": [
       "deferredDoesNotImmediatelyResubmitSwipeOnSameWindow",
       "duplicateDeferredCallbackDoesNotConsumeSameWindowProbe",
       "newContactGetsIndependentOpportunity",

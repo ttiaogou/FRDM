@@ -1,4 +1,9 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.receivedgreetings
+
+import com.freedom.adapters.social.momo.MomoSayHiPageContract
+import com.freedom.adapters.social.momo.MomoSayHiListRow
+import com.freedom.adapters.social.momo.EvidenceStatus
+import com.freedom.adapters.social.momo.shared.profile.MomoIdentityTapTarget
 
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.NodePath
@@ -6,14 +11,6 @@ import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.query.NodeTreeIndex
 import java.util.Locale
 
-/** A short-lived, geometry-bounded target resolved from one complete accessibility snapshot. */
-internal data class MomoSayHiTapTarget(
-    val path: NodePath,
-    val targetBounds: ScreenRect,
-    val preferredBounds: ScreenRect,
-    /** Exact protected component geometry observed in the snapshot used to resolve a row tap. */
-    val excludedBounds: List<ScreenRect> = emptyList()
-)
 
 /**
  * Resolves the avatar identity target independently from the larger received-greeting row target.
@@ -21,25 +18,14 @@ internal data class MomoSayHiTapTarget(
  * navigation and safely returned from. Only independent function controls are removed from the
  * row-entry hit area.
  */
-internal object MomoSayHiAvatarTargetPolicy {
+internal object MomoReceivedGreetingsAvatarTargetPolicy {
     private val avatarContainerIds = setOf("userlist_item_iv_face", "chatlist_item_iv_face")
     private val avatarImageIds = setOf("img_avatar", "icon")
 
-    /** Resolves the other party's left-side message avatar in an already opened chat. */
-    fun resolveConversationAvatarTarget(index: NodeTreeIndex): MomoSayHiTapTarget? {
-        val container = index.snapshot.nodes.lastOrNull { node ->
-            node.visible && localId(node.viewId) == "message_iv_avatar_container" &&
-                !node.bounds.isEmpty && node.bounds.left < 180
-        } ?: return null
-        val image = index.descendantsOf(container.path, includeSelf = true).firstOrNull { node ->
-            node.visible && localId(node.viewId) == "message_iv_userphoto" && !node.bounds.isEmpty
-        } ?: return null
-        return MomoSayHiTapTarget(image.path, image.bounds, image.bounds)
-    }
-    fun resolveAvatarTarget(
+        fun resolveAvatarTarget(
         index: NodeTreeIndex,
         rowPath: NodePath
-    ): MomoSayHiTapTarget? {
+    ): MomoIdentityTapTarget? {
         val row = index.nodeAt(rowPath) ?: return null
         val descendants = index.descendantsOf(rowPath, includeSelf = false).filter { it.visible }
         val candidates = descendants.filter { localId(it.viewId) in avatarContainerIds }
@@ -58,7 +44,7 @@ internal object MomoSayHiAvatarTargetPolicy {
             if (clickNode.bounds.width > avatarContainer.bounds.width * 2.5f ||
                 clickNode.bounds.height > avatarContainer.bounds.height * 2.5f
             ) return null
-            return MomoSayHiTapTarget(
+            return MomoIdentityTapTarget(
                 path = clickNode.path,
                 targetBounds = clickNode.bounds,
                 preferredBounds = avatarContainer.bounds
@@ -76,7 +62,7 @@ internal object MomoSayHiAvatarTargetPolicy {
         if (image.bounds.width > row.bounds.width * 0.45f ||
             image.bounds.height > row.bounds.height * 0.9f
         ) return null
-        return MomoSayHiTapTarget(
+        return MomoIdentityTapTarget(
             path = image.path,
             targetBounds = image.bounds,
             preferredBounds = image.bounds
@@ -87,7 +73,7 @@ internal object MomoSayHiAvatarTargetPolicy {
         index: NodeTreeIndex,
         rowPath: NodePath,
         namePath: NodePath
-    ): MomoSayHiTapTarget? {
+    ): MomoIdentityTapTarget? {
         val row = index.nodeAt(rowPath) ?: return null
         val name = index.nodeAt(namePath) ?: return null
         if (!name.visible || !contains(row.bounds, name.bounds) || !isWithin(namePath, rowPath)) {
@@ -130,7 +116,7 @@ internal object MomoSayHiAvatarTargetPolicy {
             .toList()
 
         val safeBounds = largestSafeTapRectangle(baseBounds, excludedBounds) ?: return null
-        return MomoSayHiTapTarget(
+        return MomoIdentityTapTarget(
             path = rowClickNode.path,
             targetBounds = safeBounds,
             preferredBounds = safeBounds,
@@ -236,7 +222,7 @@ internal object MomoSayHiAvatarTargetPolicy {
         return result.takeUnless { it.isEmpty }
     }
 
-    fun sameTarget(first: MomoSayHiTapTarget, second: MomoSayHiTapTarget): Boolean =
+    fun sameTarget(first: MomoIdentityTapTarget, second: MomoIdentityTapTarget): Boolean =
         first.path == second.path && first.targetBounds == second.targetBounds &&
             first.preferredBounds == second.preferredBounds &&
             first.excludedBounds == second.excludedBounds

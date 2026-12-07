@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.profile
 
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
 import com.freedom.features.conversation.domain.contact.ContactRowIdentity
@@ -30,13 +30,13 @@ internal fun classifyMomoIdentityVerification(
 
 /** Classify a complete final profile read separately from navigation proof. */
 internal fun classifyMomoProfileIdentity(
-    readout: MomoSayHiPlatformIdentityReadout,
+    readout: MomoPlatformIdentityReadout,
     resolved: ContactRowIdentity?
 ): MomoIdentityVerificationResult = classifyMomoIdentityVerification(
     confidence = resolved?.confidence?.takeIf {
-        readout.status == MomoSayHiPlatformIdentityStatus.CONFIRMED && !readout.value.isNullOrBlank()
+        readout.status == MomoPlatformIdentityStatus.CONFIRMED && !readout.value.isNullOrBlank()
     },
     contactId = resolved?.contactId,
-    explicitIdentityConflict = readout.status == MomoSayHiPlatformIdentityStatus.AMBIGUOUS &&
+    explicitIdentityConflict = readout.status == MomoPlatformIdentityStatus.AMBIGUOUS &&
         readout.candidateCount > 1
 )

@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.navigation.MomoReturnStabilityConfirmationPolicy
+
 import android.os.SystemClock
 import com.freedom.core.accessibility.api.AccessibilityGateway
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
@@ -27,7 +29,7 @@ internal class MomoImageSendState {
     // Set only when a selection might already have been attempted. The next
     // selection must prove zero at observation AND at the actual dispatch gate.
     var selectionRecoveryRequiresZero = false
-    val navigationSourceProof = MomoSayHiListReturnConfirmationPolicy()
+    val navigationSourceProof = MomoReturnStabilityConfirmationPolicy()
 }
 
 /** Image-only observation and verification; all writes still pass the shared checkpoint/tap gates. */

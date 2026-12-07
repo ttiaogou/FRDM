@@ -1420,11 +1420,12 @@ class HistoricalAdapterA05BoundaryTest(unittest.TestCase):
     def test_profile_scroll_callbacks_preserve_both_transaction_owners_before_settlement(self):
         # A05 structural wiring check, not an Android gesture execution test.
         adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        transaction = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/shared/profile/MomoIdentityProfileTransaction.kt").read_text(encoding="utf-8")
         def body(start, end):
             self.assertIn(start, adapter)
             self.assertIn(end, adapter)
             return adapter.split(start, 1)[1].split(end, 1)[0]
-        greeting = body("private fun inspectPendingSayHiAvatarProfile(", "private sealed class IdentityProfileReadStep")
+        greeting = body("private fun inspectPendingSayHiAvatarProfile(", "private fun returnFromSayHiIdentityProfile(")
         self.assertIn("sayHiRunGenerationGuard.capture()", greeting)
         self.assertIn("sayHiRunGenerationGuard.isCurrent(callbackGeneration)", greeting)
         self.assertIn("sayHiSelectedGreeting?.rowKey == selected.rowKey", greeting)
@@ -1438,18 +1439,18 @@ class HistoricalAdapterA05BoundaryTest(unittest.TestCase):
         self.assertIn("capture = pending", private)
         self.assertIn("isScrollCurrent = ::visitCurrent", private)
         self.assertIn("greetingIdentityChildCurrent(pending.anchor)", private)
-        shared = body("private fun advanceIdentityProfileCapture(", "private fun isIdentityProfileActionWindow(")
+        shared = transaction.split("fun advanceIdentityProfileCapture(", 1)[1].split("fun isIdentityProfileActionWindow(", 1)[0]
         self.assertLess(shared.index("capture.reserveProfileScroll(request.id, tree.window"), shared.index("executeIdentityProfileScroll("))
-        self.assertIn("capture = capture", shared)
-        self.assertIn("isVisitCurrent = isScrollCurrent", shared)
-        self.assertEqual(1, adapter.count("private fun advanceIdentityProfileCapture("))
+        self.assertIn("executeIdentityProfileScroll(taskId, request, capture, isScrollCurrent, onScrollSettled)", shared)
+        self.assertEqual(0, adapter.count("private fun advanceIdentityProfileCapture("))
+        self.assertEqual(1, transaction.count("fun advanceIdentityProfileCapture("))
         self.assertNotIn("private fun dispatchSayHiProfileIdentityScroll(", adapter)
         self.assertNotIn("private fun dispatchInboxProfileIdentityScroll(", adapter)
-        settle = body("private fun executeIdentityProfileScroll(", "private fun executeIdentityGesture(")
+        settle = transaction.split("fun executeIdentityProfileScroll(", 1)[1].split("fun executeIdentityGesture(", 1)[0]
         self.assertLess(settle.index("isVisitCurrent() && capture.profileScrollRequestId == request.id"),
                         settle.index("if (!isVisitCurrent() || !capture.settleProfileScroll("))
         self.assertLess(settle.index("capture.settleProfileScroll("), settle.index("if (isVisitCurrent()) onSettled()"))
-        terminal = body("private fun executeIdentityGesture(", "private fun recordIdentityAvatarResult(")
+        terminal = transaction.split("fun executeIdentityGesture(", 1)[1].split("fun recordIdentityAvatarResult(", 1)[0]
         self.assertLess(terminal.index("if (!isCurrent() || !terminal.compareAndSet(false, true) || !isCurrent()) return"),
                         terminal.index("onOutcome(outcome, reason, dispatchObserved.get(), deferred)"))
         self.assertIn("if (result.commandId != request.id) return", terminal)
@@ -1457,13 +1458,14 @@ class HistoricalAdapterA05BoundaryTest(unittest.TestCase):
         self.assertLess(reset.index("sayHiRunGenerationGuard.invalidatePreviousRun()"), reset.index("clearSayHiSelectedGreeting()"))
         clear = body("private fun clearSayHiSelectedGreeting(", "private fun returnFromUnverifiedSayHiDetailNavigation(")
         self.assertIn("greetingProfile.resetProfileCapture()", clear)
-        components = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt").read_text(encoding="utf-8")
-        profile_reset = components.split("fun resetProfileCapture() {", 1)[1].split("\n        }", 1)[0]
+        components = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/shared/profile/MomoProfileCapture.kt").read_text(encoding="utf-8")
+        profile_reset = components.split("fun resetProfileCapture() {", 1)[1].split("\n    }", 1)[0]
         self.assertIn("activeScroll = null", profile_reset)
         self.assertIn("scrollOutcome = null", profile_reset)
         self.assertIn("profileDeferredRetryGate.reset()", profile_reset)
         self.assertIn("profileBackRetryGate.reset()", profile_reset)
-        inbox_reset = components.split("fun resetForRun() {", 1)[1].split("\n    }", 1)[0]
+        inbox_owner = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/shared/profile/MomoInboxIdentityCaptureState.kt").read_text(encoding="utf-8")
+        inbox_reset = inbox_owner.split("fun resetForRun() {", 1)[1].split("\n    }", 1)[0]
         self.assertIn("pendingInboxIdentityCapture = null", inbox_reset)
 
     # ArchitectureBoundaryTest#serviceDelegatesConnectionRecoveryAndReceiverRegistrationLifecycle

@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.profile.MomoPlatformIdentityStatus
+
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -545,7 +547,7 @@ internal class MomoChatSessionSampleStore(
     fun persistSayHiIdentityResult(
         rowKeyHash: String,
         displayName: String?,
-        status: MomoSayHiPlatformIdentityStatus,
+        status: MomoPlatformIdentityStatus,
         candidateCount: Int,
         source: String,
         identity: ContactRowIdentity?

@@ -1,5 +1,7 @@
 package com.freedom.app
 
+import com.freedom.features.shared.personalvisit.NearbyPage
+
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.core.logging.RunDiagnosticEvent
@@ -1216,8 +1218,8 @@ internal class AccessibilityServiceDependencies internal constructor(
             onDiagnosticLog = addDiagnosticLog,
             captureCycleOrigin = diagnostics::captureBusinessCycleOrigin,
             onCycleDiagnostic = ::recordCycleDiagnostic,
-            findReturnTarget = momoSocialAdapter::findPageReturnTarget,
-            submitPageReturn = momoSocialAdapter::submitPageReturn
+            findReturnTarget = momoSocialAdapter.pageNavigation::findPageReturnTarget,
+            submitPageReturn = momoSocialAdapter.pageNavigation::submitPageReturn
         )
     }
     val accountBrowseRuntimeAdapter by lazy(LazyThreadSafetyMode.NONE) {

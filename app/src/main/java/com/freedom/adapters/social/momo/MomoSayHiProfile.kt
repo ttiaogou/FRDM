@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.profile.MomoProfileDistanceEvidence
+
 /**
  * Evidence-first model for the Momo "received greetings" flow.
  *
@@ -70,8 +72,6 @@ internal object MomoSayHiPageContract {
         "com.immomo.momo.message.sayhi.activity.reflect.NewSayHiSessionListActivity"
     const val CARD_ACTIVITY =
         "com.immomo.momo.message.sayhi.activity.reflect.NewSayHiCardActivity"
-    const val PROFILE_ACTIVITY =
-        "com.immomo.momo.personalprofile.presentation.activity.PersonalProfileActivityK"
     /** The outer `listview` RecyclerView is the vertically scrolling received-greetings page. */
     const val LIST_VIEW_ID = "com.immomo.momo:id/listview"
     /** `card_list` is nested inside the list header and only contains the horizontal recommendation cards. */
@@ -106,19 +106,10 @@ internal object MomoSayHiPageContract {
 internal object MomoSayHiProfileParser {
     private val agePattern = Regex("(?<!\\d)([0-9]{1,3})\\s*岁")
     private val ageBadgePattern = Regex("([♀♂])\\s*([0-9]{1,3})")
-    private val distancePattern = Regex("(?<![0-9.])([0-9]+(?:\\.[0-9]+)?)\\s*(公里|千米|km|m)(?![a-z])", RegexOption.IGNORE_CASE)
     private val onlineTokenPattern = Regex("(^|[\\s·,:：])在线($|[\\s·,:：])")
     private val offlineTokenPattern = Regex("(^|[\\s·,:：])离线($|[\\s·,:：])")
     private val femaleTokenPattern = Regex("(^|[\\s·,:：])女(?:性)?($|[\\s·,:：])")
     private val maleTokenPattern = Regex("(^|[\\s·,:：])男(?:性)?($|[\\s·,:：])")
-
-    /** A complete, independently delimited distance field, not arbitrary profile text. */
-    fun parseDistanceToken(token: String): Double? {
-        val match = distancePattern.matchEntire(token.trim()) ?: return null
-        val amount = match.groupValues[1].toDoubleOrNull() ?: return null
-        val km = if (match.groupValues[2].equals("m", ignoreCase = true)) amount / 1_000.0 else amount
-        return km.takeIf { it.isFinite() && it >= 0.0 }
-    }
 
     /** Parses only explicit metadata found inside one already-isolated greeting row. */
     fun parseListMetadata(nodeTexts: List<String>): MomoSayHiListMetadata {
@@ -140,7 +131,7 @@ internal object MomoSayHiProfileParser {
             }
         }
         val distanceMatches = texts.mapNotNull { text ->
-            distancePattern.find(text)?.let { match ->
+            MomoProfileDistanceEvidence.pattern.find(text)?.let { match ->
                 val amount = match.groupValues[1].toDoubleOrNull()
                 val unit = match.groupValues[2].lowercase()
                 val km = when (unit) {
@@ -195,7 +186,7 @@ internal object MomoSayHiProfileParser {
             explicitAge + badgeAge
         }
         val distanceMatches = texts.mapNotNull { text ->
-            distancePattern.find(text)?.let { match ->
+            MomoProfileDistanceEvidence.pattern.find(text)?.let { match ->
                 val raw = match.value
                 val amount = match.groupValues[1].toDoubleOrNull()
                 val unit = match.groupValues[2].lowercase()
@@ -245,7 +236,7 @@ internal object MomoSayHiProfileParser {
                 else -> FieldEvidence(bios.first(), bios.first(), EvidenceStatus.CONFIRMED)
             },
             otherVisibleText = texts.filterNot { it == name || it in bios ||
-                agePattern.containsMatchIn(it) || distancePattern.containsMatchIn(it) ||
+                agePattern.containsMatchIn(it) || MomoProfileDistanceEvidence.pattern.containsMatchIn(it) ||
                 it in onlineMatches || it in genderMatches.map { pair -> pair.second }
             }
         )

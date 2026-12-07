@@ -1,5 +1,10 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.receivedgreetings
 
+import com.freedom.adapters.social.momo.EvidenceStatus
+import com.freedom.adapters.social.momo.MomoSayHiListRow
+import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy
+import com.freedom.adapters.social.momo.shared.profile.MomoIdentityTapTarget
+import com.freedom.adapters.social.momo.shared.profile.MomoIdentityVerificationResult
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -8,33 +13,17 @@ import java.security.MessageDigest
  * Content-derived SayHi identities; platform IDs and raw text are never emitted to logs.
  * 使用与原逻辑一致的输入字段生成指纹；原始文本和平台 ID 不写入常规日志。
  */
-internal object MomoSayHiIdentityFingerprintPolicy {
-    fun normalizeIdentityDisplayName(value: String?): String =
-        java.text.Normalizer.normalize(value.orEmpty().trim(), java.text.Normalizer.Form.NFC)
-            .replace(Regex("\\s+"), " ")
-
-    /** ChatActivity exposes the peer title as 与+昵称+对话; compare the extracted nickname. */
-    fun extractChatPeerName(value: String?): String {
-        val title = normalizeIdentityDisplayName(value)
-        if (!title.startsWith("与") || !title.endsWith("对话")) return ""
-        return normalizeIdentityDisplayName(title.removePrefix("与").removeSuffix("对话"))
-    }
-
-    fun sha256IdentityAnchor(value: String): String =
-        java.security.MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray(Charsets.UTF_8))
-            .joinToString("") { byte -> "%02x".format(byte) }
-
+internal object MomoReceivedGreetingsIdentityFingerprintPolicy {
     /**
      * A diagnostic hash of the CURRENT row's safe geometry and existing structural
      * fingerprint. No unredacted name, chat content, node handle, or click coordinate
      * survives beyond the current evidence check.
      */
     fun sayHiSafeTargetEvidenceHash(
-        tree: AccessibilityTreeSnapshot, row: MomoSayHiListRow, target: MomoSayHiTapTarget
+        tree: AccessibilityTreeSnapshot, row: MomoSayHiListRow, target: MomoIdentityTapTarget
     ): String {
         val evidence = listOf(
-            MomoSayHiIdentityFingerprintPolicy.treeStructureFingerprint(tree),
+            treeStructureFingerprint(tree),
             row.bounds.toString(), row.rowPath.joinToString("/"),
             target.path.childIndices.joinToString("/"),
             target.targetBounds.toString(), target.preferredBounds.toString(),
@@ -61,11 +50,11 @@ internal object MomoSayHiIdentityFingerprintPolicy {
         val exact = rows.filter { rowKey(it) == originalRowKey }
         if (exact.size == 1) return ProfileReturnRowResolution(exact.single(), false, "EXACT_ROW")
         if (exact.size > 1) return ProfileReturnRowResolution(null, false, "EXACT_ROW_AMBIGUOUS")
-        val name = normalizeIdentityDisplayName(originalDisplayName)
+        val name = MomoIdentityAnchorPolicy.normalizeIdentityDisplayName(originalDisplayName)
         if (name.isBlank()) return ProfileReturnRowResolution(null, false, "ORIGINAL_NICKNAME_MISSING")
         val candidates = rows.filter {
             it.displayName.status == EvidenceStatus.CONFIRMED &&
-                normalizeIdentityDisplayName(it.displayName.value) == name
+                MomoIdentityAnchorPolicy.normalizeIdentityDisplayName(it.displayName.value) == name
         }
         return when (candidates.size) {
             0 -> ProfileReturnRowResolution(null, false, "NICKNAME_NOT_VISIBLE")

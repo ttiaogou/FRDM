@@ -1,5 +1,7 @@
 package com.freedom.data
 
+import com.freedom.features.shared.personalvisit.NearbyPage
+
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test

@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.profile
 
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.api.ActionDispatchFact
@@ -23,7 +23,7 @@ internal enum class ProfileScrollOutcome {
  * window-generation change. Callers still own action admission and the actual swipe budget.
  * No durable cursor, identity cache or gesture trajectory is altered.
  */
-internal class MomoSayHiProfileDeferredRetryGate(
+internal class MomoProfileDeferredRetryGate(
     private val sameWindowProbeDelayMs: Long =
         TargetAppReadinessController.DEFAULT_FOREGROUND_QUIET_PERIOD_MS
 ) {

@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.profile
 
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.ScreenRect
@@ -12,7 +12,7 @@ import com.freedom.core.accessibility.api.ScreenRect
  * accessibility bounds can extend below DisplayMetrics.heightPixels (for example 1600 vs 1554),
  * so rejecting the un-clipped Rect would incorrectly discard the only valid content scroller.
  */
-internal object MomoSayHiProfileScrollPolicy {
+internal object MomoProfileScrollPolicy {
     /** Shared permit for both identity tasks; exact window and pending transaction are mandatory. */
     fun permitsIdentityProfileScroll(
         mode: com.freedom.core.runtime.RunMode,

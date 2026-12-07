@@ -1,9 +1,11 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy
+
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.adapters.accessibility.android.AndroidActiveWindowRootAccess
-import com.freedom.adapters.social.momo.MomoSayHiIdentityFingerprintPolicy.normalizeIdentityDisplayName
+import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy.normalizeIdentityDisplayName
 import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.api.NodeAction
 import com.freedom.core.accessibility.api.ScreenRect

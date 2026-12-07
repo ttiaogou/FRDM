@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.profile.MomoPlatformIdentityStatus
+
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 import com.freedom.features.conversation.domain.contact.ContactRowIdentity
@@ -82,7 +84,7 @@ internal class MomoChatSampleMetadataStore(
     fun persistSayHiIdentityResult(
         rowKeyHash: String,
         displayName: String?,
-        status: MomoSayHiPlatformIdentityStatus,
+        status: MomoPlatformIdentityStatus,
         candidateCount: Int,
         source: String,
         identity: ContactRowIdentity?

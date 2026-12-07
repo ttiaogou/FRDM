@@ -265,6 +265,8 @@ RULES = {
     ],
     "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt": [
         ["val inboxIdentity = MomoInboxIdentityCaptureState(contactIdentityManager)",1],
+    ],
+    "app/src/main/java/com/freedom/adapters/social/momo/shared/profile/MomoInboxIdentityCaptureState.kt": [
         ["internal class MomoInboxIdentityCaptureState(",1],
     ],
     "app/src/main/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpController.kt": [

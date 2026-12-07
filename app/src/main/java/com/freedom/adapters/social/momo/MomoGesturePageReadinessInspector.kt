@@ -1,5 +1,11 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.popup.MomoPopupInspector
+
+import com.freedom.adapters.social.momo.shared.popup.MomoPopupSafetyRetryPolicy
+
+import com.freedom.adapters.social.momo.shared.profile.MomoProfileScrollPolicy
+
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
@@ -48,8 +54,7 @@ internal class MomoGesturePageReadinessInspector(
         val safetyWindowKey = "$currentActivity:$rootWindowId"
         val safetyInspection = popupInspector.inspectBlockingOverlay(
             root = root,
-            currentActivity = currentActivity,
-            confirmedSayHiCard = confirmedSayHiCard
+            currentActivity = currentActivity
         )
         if (confirmedSayHiCard || currentActivity == MomoSayHiPageContract.CARD_ACTIVITY) {
             onLog(
@@ -170,7 +175,7 @@ internal class MomoGesturePageReadinessInspector(
         if (mode == RunMode.AI_REPLY && isSayHiProfileScrollPending(rootWindowId)) {
             // The adapter has prepared the swipe from a fresh profile window; require
             // the exact in-flight transaction window again after the popup checks.
-            if (!MomoSayHiProfileScrollPolicy.permitsIdentityProfileScroll(
+            if (!MomoProfileScrollPolicy.permitsIdentityProfileScroll(
                     mode = mode,
                     pendingOnCurrentWindow = isSayHiProfileScrollPending(rootWindowId),
                     activeWindowId = rootWindowId,

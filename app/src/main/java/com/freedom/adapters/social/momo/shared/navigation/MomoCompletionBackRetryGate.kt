@@ -1,8 +1,10 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.navigation
+
+import com.freedom.adapters.social.momo.shared.navigation.MomoReturnStabilityConfirmationPolicy
 
 /** A submitted BACK cannot be replayed until its settle interval and fresh source proof pass. */
 internal class MomoCompletionBackRetryGate(private val timeoutMs: Long) {
-    private val confirmation = MomoSayHiListReturnConfirmationPolicy()
+    private val confirmation = MomoReturnStabilityConfirmationPolicy()
     private var submittedAtMs: Long? = null
 
     init { require(timeoutMs > 0L) }

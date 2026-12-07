@@ -1,6 +1,7 @@
 package com.freedom.application.runtime
 
-import com.freedom.adapters.social.momo.MomoNavigationController
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationController
+
 import com.freedom.adapters.social.momo.MomoDynamicCardSelector
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.adapters.social.momo.MomoDetailStructureNode

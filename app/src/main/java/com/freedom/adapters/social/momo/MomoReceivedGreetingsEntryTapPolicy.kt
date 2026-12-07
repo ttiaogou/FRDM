@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationEvidence
+
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.ScreenRect
@@ -28,7 +30,7 @@ internal object MomoReceivedGreetingsEntryTapPolicy {
 
     fun evaluate(
         tree: AccessibilityTreeSnapshot,
-        evidence: MomoSayHiNavigationEvidence,
+        evidence: MomoNavigationEvidence,
         screenWidth: Int,
         screenHeight: Int
     ): MomoReceivedGreetingsEntryTapDecision {
@@ -38,10 +40,10 @@ internal object MomoReceivedGreetingsEntryTapPolicy {
             return rejected("EVIDENCE_ACTIVITY_MISMATCH")
         }
 
-        val labels = evidence.receivedGreetingsEntryTargets
+        val labels = evidence.entryTargets
         if (labels.size != 1) return rejected("ENTRY_LABEL_COUNT=${labels.size}")
         val label = labels.single()
-        if (!label.visible || !label.enabled || !label.hasReceivedGreetingsLabel || label.bounds.isEmpty) {
+        if (!label.visible || !label.enabled || !label.hasEntryLabel || label.bounds.isEmpty) {
             return rejected("ENTRY_LABEL_NOT_VISIBLE_ENABLED_OR_BOUNDED")
         }
         if (!isInsideScreen(label.bounds, screenWidth, screenHeight)) {

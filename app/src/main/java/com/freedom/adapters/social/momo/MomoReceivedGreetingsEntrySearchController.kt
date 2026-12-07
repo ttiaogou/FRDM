@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.navigation.MomoReturnStabilityConfirmationPolicy
+
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.features.recovery.RecoveryScheduler
 
@@ -26,10 +28,10 @@ internal class MomoReceivedGreetingsEntrySearchController(
     private var reversed = false
     private var unchangedCount = 0
     private var pendingBaseline: String? = null
-    private val edgeConfirmation = MomoSayHiListReturnConfirmationPolicy(
+    private val edgeConfirmation = MomoReturnStabilityConfirmationPolicy(
         requiredStableSamples = unchangedObservationsToConfirmBoundary
     )
-    private val retryConfirmation = MomoSayHiListReturnConfirmationPolicy()
+    private val retryConfirmation = MomoReturnStabilityConfirmationPolicy()
     private var retryAttempt = 0
     private var retryNotBeforeMs = 0L
     private var retryAdmitted = false

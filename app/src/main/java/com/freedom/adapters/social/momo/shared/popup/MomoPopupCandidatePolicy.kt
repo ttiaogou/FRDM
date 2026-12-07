@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.popup
 
 /**
  * Page-aware popup-candidate rules for the known Momo received-greetings profile-card deck.
@@ -9,7 +9,6 @@ package com.freedom.adapters.social.momo
  * classes, unknown dismissable nodes, and all candidates outside the deck remain inspectable.
  */
 internal object MomoPopupCandidatePolicy {
-    const val SAY_HI_CARD_STACK_VIEW_ID = "com.immomo.momo:id/slideStackView"
 
     private val SAFE_CLOSE_LABELS = setOf(
         "关闭", "关闭弹窗", "关闭广告", "取消", "暂不", "暂不升级", "稍后", "稍后再说",
@@ -74,19 +73,6 @@ internal object MomoPopupCandidatePolicy {
         return (safeLabel || safeId) && !CRITICAL_CUES.any { cue -> label.contains(cue, ignoreCase = true) }
     }
 
-    private val EXPECTED_CARD_DECK_VIEW_IDS = setOf(
-        SAY_HI_CARD_STACK_VIEW_ID,
-        "com.immomo.momo:id/slide_card_container",
-        "com.immomo.momo:id/slidecard_layout",
-        "com.immomo.momo:id/rv_card_content",
-        "com.immomo.momo:id/slide_like_container",
-        "com.immomo.momo:id/slide_dislike_container",
-        "com.immomo.momo:id/top_bar_container",
-        "com.immomo.momo:id/ai_reply_section",
-        "com.immomo.momo:id/svga_like_bg"
-    )
-
-
     private val CHAT_INLINE_CARD_CUES = setOf("是否关注对方", "相遇成功", "聊天助手")
 
     /** True only for the target app's known inline chat cards; this is not a blanket dialog bypass. */
@@ -123,58 +109,31 @@ internal object MomoPopupCandidatePolicy {
         else -> 0
     }
 
-    fun isInsideExpectedSayHiCardDeck(
-        activityClass: String?,
-        inherited: Boolean,
-        viewId: String,
-        confirmedSayHiCard: Boolean = false
-    ): Boolean =
-        (confirmedSayHiCard || activityClass == MomoSayHiPageContract.CARD_ACTIVITY) &&
-            (inherited || viewId == SAY_HI_CARD_STACK_VIEW_ID)
+    data class ExpectedContentFacts(val insideExpectedContent: Boolean, val knownExpectedStructure: Boolean)
 
     fun candidateScore(
-        activityClass: String?,
-        insideExpectedSayHiCardDeck: Boolean,
-        viewId: String,
+        insideExpectedContent: Boolean,
+        knownExpectedStructure: Boolean,
         dismissable: Boolean,
         dialogClass: Boolean,
-        centeredOverlay: Boolean,
-        confirmedSayHiCard: Boolean = false
+        centeredOverlay: Boolean
     ): Int {
-        val expectedDeckStructure = (confirmedSayHiCard || activityClass == MomoSayHiPageContract.CARD_ACTIVITY) &&
-            insideExpectedSayHiCardDeck && viewId in EXPECTED_CARD_DECK_VIEW_IDS
-
-        // Preserve the existing priority: dismissable evidence scores above Dialog class names.
-        // Ignore it only for the known carousel's own structural nodes. Unknown dismissable
-        // descendants remain candidates and are still checked.
-        if (dismissable && !expectedDeckStructure) return structuralCandidateScore(
+        if (dismissable && !knownExpectedStructure) return structuralCandidateScore(
             dismissable = true, dialogClass = dialogClass, centeredOverlay = centeredOverlay
         )
         if (dialogClass) return structuralCandidateScore(false, dialogClass = true, centeredOverlay = false)
-
-        // A centered rectangle is only a weak popup signal. Inside slideStackView it describes
-        // the visible card, its preloaded neighbors, and their content regions, so ignore that
-        // heuristic there while continuing to traverse and inspect every descendant.
-        if (centeredOverlay && !insideExpectedSayHiCardDeck) return structuralCandidateScore(
+        if (centeredOverlay && !insideExpectedContent) return structuralCandidateScore(
             dismissable = false, dialogClass = false, centeredOverlay = true
         )
         return 0
     }
 
-    fun isExpectedDeckCandidateSuppressed(
-        activityClass: String?,
-        insideExpectedSayHiCardDeck: Boolean,
-        viewId: String,
+    fun isExpectedContentCandidateSuppressed(
+        insideExpectedContent: Boolean,
+        knownExpectedStructure: Boolean,
         dismissable: Boolean,
         centeredOverlay: Boolean,
-        dialogClass: Boolean,
-        confirmedSayHiCard: Boolean = false
-    ): Boolean {
-        if ((!confirmedSayHiCard && activityClass != MomoSayHiPageContract.CARD_ACTIVITY) ||
-            !insideExpectedSayHiCardDeck || dialogClass
-        ) return false
-
-        val knownDeckStructure = viewId in EXPECTED_CARD_DECK_VIEW_IDS
-        return (centeredOverlay && !dismissable) || (dismissable && knownDeckStructure)
-    }
+        dialogClass: Boolean
+    ): Boolean = insideExpectedContent && !dialogClass &&
+        ((centeredOverlay && !dismissable) || (dismissable && knownExpectedStructure))
 }

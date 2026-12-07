@@ -450,12 +450,13 @@ class HistoricalGestureModuleBoundaryTest(unittest.TestCase):
             self.assertIn(token, page)
         start = "override fun inspectExternalPopup(): PopupEvidence? ="
         self.assertIn(start, adapter)
-        popup = adapter.split(start, 1)[1].split("override fun inspectFeed():", 1)[0]
+        popup = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/shared/popup/MomoPopupInspector.kt").read_text(encoding="utf-8")
+        popup = popup.split("fun inspectExternalPopup():", 1)[1].split("private fun inspectWithDeadline(", 1)[0]
         # No component identity, bounds or exact target-window evidence leaves an external window.
         for token in ("containerTarget = null", "closeTarget = null", "closeBounds = null", "closeTargetBounds = null"):
             self.assertIn(token, popup)
         self.assertNotIn("targetWindow =", popup)
-        port = (feature / "ports/SocialBrowsePort.kt").read_text(encoding="utf-8")
+        port = (ROOT / "business/src/main/kotlin/com/freedom/features/shared/popup/PopupEvidence.kt").read_text(encoding="utf-8")
         proof = port.split("fun hasSafePhysicalClose(): Boolean {", 1)[1].split("fun matchesSafePhysicalClose(", 1)[0]
         for token in ("val window = targetWindow ?: return false", "val container = containerTarget ?: return false",
                       "val close = closeTarget ?: return false", "val labelBounds = closeBounds ?: return false",

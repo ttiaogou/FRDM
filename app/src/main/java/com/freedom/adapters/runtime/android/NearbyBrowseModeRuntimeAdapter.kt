@@ -6,11 +6,11 @@ import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.events.AccessibilityEventType
 import com.freedom.core.accessibility.events.SelfNavigationTransition
-import com.freedom.features.nearbybrowse.NearbyAction
-import com.freedom.features.nearbybrowse.NearbyActionKind
+import com.freedom.features.shared.personalvisit.NearbyAction
+import com.freedom.features.shared.personalvisit.NearbyActionKind
 import com.freedom.features.nearbybrowse.NearbyBrowsePort
-import com.freedom.features.nearbybrowse.NearbyObservation
-import com.freedom.features.nearbybrowse.NearbyPage
+import com.freedom.features.shared.personalvisit.NearbyObservation
+import com.freedom.features.shared.personalvisit.NearbyPage
 import com.freedom.gesture.api.GestureApi
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 import com.freedom.core.logging.RunDiagnosticInput

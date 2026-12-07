@@ -1,5 +1,7 @@
 package com.freedom.data
 
+import com.freedom.features.shared.personalvisit.NearbyPage
+
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.NodeTextCapture
 import com.freedom.core.accessibility.diagnostics.NodeDumpFormatter

@@ -2,15 +2,15 @@ package com.freedom.features.accountbrowse
 
 import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.events.SelfNavigationTransition
-import com.freedom.features.nearbybrowse.NearbyAction
-import com.freedom.features.nearbybrowse.NearbyActionKind
+import com.freedom.features.shared.personalvisit.NearbyAction
+import com.freedom.features.shared.personalvisit.NearbyActionKind
 import com.freedom.features.nearbybrowse.NearbyBrowseRuntime
-import com.freedom.features.nearbybrowse.PersonalDynamicVisit
-import com.freedom.features.nearbybrowse.NearbyObservation
-import com.freedom.features.nearbybrowse.NearbyPage
-import com.freedom.features.nearbybrowse.NearbyRecoverySource
-import com.freedom.features.nearbybrowse.NearbyDynamicEndReason
-import com.freedom.features.nearbybrowse.NearbyDynamicProgress
+import com.freedom.features.shared.personalvisit.PersonalDynamicVisit
+import com.freedom.features.shared.personalvisit.NearbyObservation
+import com.freedom.features.shared.personalvisit.NearbyPage
+import com.freedom.features.shared.personalvisit.NearbyRecoverySource
+import com.freedom.features.shared.personalvisit.NearbyDynamicEndReason
+import com.freedom.features.shared.personalvisit.NearbyDynamicProgress
 import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
 
 import com.freedom.features.accountbrowse.ports.BrowseContentCount

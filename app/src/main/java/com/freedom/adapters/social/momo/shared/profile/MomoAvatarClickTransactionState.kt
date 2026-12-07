@@ -1,4 +1,10 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.profile
+
+import com.freedom.adapters.social.momo.shared.profile.canTransitionTo
+
+import com.freedom.adapters.social.momo.shared.profile.MomoAvatarClickFailureReason
+
+import com.freedom.adapters.social.momo.shared.profile.MomoAvatarClickTransactionState
 
 /**
  * Explicit state for the short-lived avatar/profile navigation transaction.

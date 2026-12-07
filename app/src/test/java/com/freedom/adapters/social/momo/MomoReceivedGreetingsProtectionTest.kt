@@ -1,5 +1,26 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsIdentityFingerprintPolicy
+
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsAvatarTargetPolicy
+
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsCardDeckFacts
+
+import com.freedom.adapters.social.momo.shared.popup.MomoPopupCandidatePolicy
+
+import com.freedom.adapters.social.momo.MomoInterceptionRecoveryPolicy
+
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsNavigationEvidencePolicy
+
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationEvidenceInspector
+
+import com.freedom.adapters.social.momo.shared.profile.MomoPlatformIdentityParser
+import com.freedom.adapters.social.momo.shared.profile.MomoPlatformIdentityStatus
+import com.freedom.adapters.social.momo.shared.profile.MomoProfileDeferredRetryGate
+import com.freedom.adapters.social.momo.shared.profile.MomoProfileScrollPolicy
+
+import com.freedom.adapters.social.momo.shared.navigation.MomoReturnStabilityConfirmationPolicy
+
 import org.junit.Test
 import com.freedom.core.accessibility.api.NodePath
 import com.freedom.core.accessibility.api.NodeTarget
@@ -137,14 +158,14 @@ class MomoReceivedGreetingsProtectionTest {
             val outside = cardTree(controlBounds = rect(405, 8, 530, 72), labelBounds = rect(418, 22, 490, 58))
             // A verified card changes only the deck heuristic; explicit dialogs and unknown
             // dismissable nodes still block even if Activity is missing.
-            assertTrue(MomoPopupCandidatePolicy.isInsideExpectedSayHiCardDeck("", false,
-                MomoPopupCandidatePolicy.SAY_HI_CARD_STACK_VIEW_ID, confirmedSayHiCard = true))
-            assertFalse(MomoPopupCandidatePolicy.isInsideExpectedSayHiCardDeck("", false,
-                MomoPopupCandidatePolicy.SAY_HI_CARD_STACK_VIEW_ID))
-            assertTrue(MomoPopupCandidatePolicy.candidateScore("", true, "unknown", true, false, true,
-                confirmedSayHiCard = true) > 0)
-            assertTrue(MomoPopupCandidatePolicy.candidateScore("", true, "unknown", false, true, true,
-                confirmedSayHiCard = true) > 0)
+            assertTrue(MomoReceivedGreetingsCardDeckFacts.classify(
+                MomoSayHiPageContract.CARD_ACTIVITY, false, "com.immomo.momo:id/slideStackView"
+            ).insideExpectedContent)
+            assertFalse(MomoReceivedGreetingsCardDeckFacts.classify(
+                MomoSayHiPageContract.LIST_ACTIVITY, false, "com.immomo.momo:id/slideStackView"
+            ).insideExpectedContent)
+            assertTrue(MomoPopupCandidatePolicy.candidateScore(false, false, true, false, true) > 0)
+            assertTrue(MomoPopupCandidatePolicy.candidateScore(false, false, false, true, true) > 0)
             assertEquals(
                 "CLOSE_CONTAINER_OUTSIDE_SCREEN",
                 (MomoSayHiCardListTapPolicy.evaluate(outside, 512, 910) as MomoSayHiCardListTapDecision.Rejected).reason
@@ -409,7 +430,11 @@ class MomoReceivedGreetingsProtectionTest {
     fun ambiguousReceivedGreetingsLabelsAreNotClicked() = EntryTapFixture().ambiguousReceivedGreetingsLabelsAreNotClicked()
 
     private class EntryTapFixture {
-        private val inspector = MomoSayHiNavigationEvidenceInspector()
+        private val inspector = MomoNavigationEvidenceInspector(
+            entryLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.entryLabelTokens,
+            relatedLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.relatedLabelTokens,
+            toggleLabelTokens = MomoInterceptionRecoveryPolicy.navigationToggleLabelTokens
+        )
 
         fun freshSnapshotMustPreserveUniqueLabelAndClickableParentPositionBeforeTap() {
             val firstTree = entryTree(labelBounds = rect(157, 863, 327, 903), rowBounds = rect(0, 840, 720, 970))
@@ -765,7 +790,7 @@ class MomoReceivedGreetingsProtectionTest {
     fun structurallyVerifiedReturnDoesNotAuthorizeActionUntilFreshActivityAndReady() = VerifiedReturnFixture().structurallyVerifiedReturnDoesNotAuthorizeActionUntilFreshActivityAndReady()
 
     private class VerifiedReturnFixture {
-        private val policy = MomoSayHiListReturnConfirmationPolicy(
+        private val policy = MomoReturnStabilityConfirmationPolicy(
             requiredStableSamples = 2,
             minimumSampleSpacingMs = 500L
         )
@@ -1528,7 +1553,11 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
 }
 
 class MomoReceivedGreetingsEntryTapPolicyTest {
-    private val inspector = MomoSayHiNavigationEvidenceInspector()
+    private val inspector = MomoNavigationEvidenceInspector(
+            entryLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.entryLabelTokens,
+            relatedLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.relatedLabelTokens,
+            toggleLabelTokens = MomoInterceptionRecoveryPolicy.navigationToggleLabelTokens
+        )
 
     @Test
     fun fullWidthClickableRowSamplesInsideTheLabelInsteadOfTheRow() {
@@ -2566,7 +2595,7 @@ class MomoSayHiAutonomousBrowseControllerTest {
     }
 }
 
-class MomoSayHiAvatarTargetPolicyTest {
+class MomoReceivedGreetingsAvatarTargetPolicyTest {
     private fun node(
         path: List<Int>,
         id: String = "",
@@ -2642,7 +2671,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             truncated = false
         )
 
-        val target = MomoSayHiAvatarTargetPolicy.resolveAvatarTarget(
+        val target = MomoReceivedGreetingsAvatarTargetPolicy.resolveAvatarTarget(
             NodeTreeIndex(tree), NodePath(listOf(0, 0))
         )
 
@@ -2705,7 +2734,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             truncated = false
         )
 
-        val target = MomoSayHiAvatarTargetPolicy.resolveAvatarTarget(
+        val target = MomoReceivedGreetingsAvatarTargetPolicy.resolveAvatarTarget(
             NodeTreeIndex(tree), NodePath(rowPath)
         )
 
@@ -2732,7 +2761,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             truncated = false
         )
 
-        val target = MomoSayHiAvatarTargetPolicy.resolveRowTarget(
+        val target = MomoReceivedGreetingsAvatarTargetPolicy.resolveRowTarget(
             NodeTreeIndex(tree), NodePath(listOf(0, 0)), NodePath(listOf(0, 0, 0))
         )
         assertNotNull(target)
@@ -2756,7 +2785,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             truncated = false
         )
 
-        val target = MomoSayHiAvatarTargetPolicy.resolveRowTarget(
+        val target = MomoReceivedGreetingsAvatarTargetPolicy.resolveRowTarget(
             NodeTreeIndex(tree), NodePath(listOf(0, 0)), NodePath(listOf(0, 0, 0))
         )
         assertEquals(listOf(0, 0), target?.path?.childIndices)
@@ -2777,7 +2806,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             truncated = false
         )
         assertNotNull(
-            MomoSayHiAvatarTargetPolicy.resolveRowTarget(
+            MomoReceivedGreetingsAvatarTargetPolicy.resolveRowTarget(
                 NodeTreeIndex(tree), NodePath(listOf(0, 0)), NodePath(listOf(0, 0, 0))
             )
         )
@@ -2796,7 +2825,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             visitedNodeCount = 5,
             truncated = false
         )
-        val target = MomoSayHiAvatarTargetPolicy.resolveRowTarget(
+        val target = MomoReceivedGreetingsAvatarTargetPolicy.resolveRowTarget(
             NodeTreeIndex(tree), NodePath(listOf(0, 0)), NodePath(listOf(0, 0, 0))
         )
         assertNotNull(target)
@@ -2817,7 +2846,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             truncated = false
         )
         val index = NodeTreeIndex(tree)
-        val target = MomoSayHiAvatarTargetPolicy.resolveAvatarTarget(index, NodePath(listOf(0)))
+        val target = MomoReceivedGreetingsAvatarTargetPolicy.resolveAvatarTarget(index, NodePath(listOf(0)))
         assertEquals(listOf(0, 0), target?.path?.childIndices)
     }
 
@@ -2836,7 +2865,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             visitedNodeCount = 7,
             truncated = false
         )
-        val target = MomoSayHiAvatarTargetPolicy.resolveRowTarget(
+        val target = MomoReceivedGreetingsAvatarTargetPolicy.resolveRowTarget(
             NodeTreeIndex(tree), NodePath(listOf(0, 0)), NodePath(listOf(0, 0, 0))
         )
         assertNotNull(target)
@@ -2869,7 +2898,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             truncated = false
         )
 
-        val target = MomoSayHiAvatarTargetPolicy.resolveRowTarget(
+        val target = MomoReceivedGreetingsAvatarTargetPolicy.resolveRowTarget(
             NodeTreeIndex(tree), NodePath(listOf(0, 0)), NodePath(listOf(0, 0, 0))
         )
 
@@ -2899,7 +2928,7 @@ class MomoSayHiAvatarTargetPolicyTest {
         )
 
         assertNull(
-            MomoSayHiAvatarTargetPolicy.resolveRowTarget(
+            MomoReceivedGreetingsAvatarTargetPolicy.resolveRowTarget(
                 NodeTreeIndex(tree), NodePath(listOf(0, 0)), NodePath(listOf(0, 0, 0))
             )
         )
@@ -2919,7 +2948,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             visitedNodeCount = 6,
             truncated = false
         )
-        val target = MomoSayHiAvatarTargetPolicy.resolveRowTarget(
+        val target = MomoReceivedGreetingsAvatarTargetPolicy.resolveRowTarget(
             NodeTreeIndex(tree), NodePath(listOf(0, 0, 0)), NodePath(listOf(0, 0, 0, 0))
         )
         assertNotNull(target)
@@ -2946,7 +2975,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             truncated = false
         )
 
-        val target = MomoSayHiAvatarTargetPolicy.resolveRowTarget(
+        val target = MomoReceivedGreetingsAvatarTargetPolicy.resolveRowTarget(
             NodeTreeIndex(tree), NodePath(listOf(0, 0)), NodePath(listOf(0, 0, 0))
         )
 
@@ -2969,7 +2998,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             truncated = false
         )
         assertNull(
-            MomoSayHiAvatarTargetPolicy.resolveRowTarget(
+            MomoReceivedGreetingsAvatarTargetPolicy.resolveRowTarget(
                 NodeTreeIndex(tree), NodePath(listOf(0, 0)), NodePath(listOf(0, 0, 0))
             )
         )
@@ -2988,7 +3017,7 @@ class MomoSayHiAvatarTargetPolicyTest {
             visitedNodeCount = 5,
             truncated = false
         )
-        val target = MomoSayHiAvatarTargetPolicy.resolveRowTarget(
+        val target = MomoReceivedGreetingsAvatarTargetPolicy.resolveRowTarget(
             NodeTreeIndex(tree), NodePath(listOf(0, 0)), NodePath(listOf(0, 0, 0))
         )
         assertNotNull(target)
@@ -3024,11 +3053,11 @@ class MomoSayHiCardListTapPolicyTest {
         MomoReceivedGreetingsProtectionTest.CardListTargetFixture().requiresTwoFreshSnapshotsToPreserveSameTargetGeometry()
 }
 
-class MomoSayHiIdentityFingerprintPolicyTest {
+class MomoReceivedGreetingsIdentityFingerprintPolicyTest {
     @Test
     fun contactIdHashIsStableAndNormalizesSurroundingWhitespace() {
-        val first = MomoSayHiIdentityFingerprintPolicy.contactIdHash("platform-user-123")
-        val second = MomoSayHiIdentityFingerprintPolicy.contactIdHash("  platform-user-123  ")
+        val first = MomoReceivedGreetingsIdentityFingerprintPolicy.contactIdHash("platform-user-123")
+        val second = MomoReceivedGreetingsIdentityFingerprintPolicy.contactIdHash("  platform-user-123  ")
 
         assertEquals(first, second)
         assertEquals(64, first.length)
@@ -3039,14 +3068,14 @@ class MomoSayHiIdentityFingerprintPolicyTest {
     @Test
     fun differentContactIdsProduceDifferentHashes() {
         assertNotEquals(
-            MomoSayHiIdentityFingerprintPolicy.contactIdHash("platform-user-123"),
-            MomoSayHiIdentityFingerprintPolicy.contactIdHash("platform-user-124")
+            MomoReceivedGreetingsIdentityFingerprintPolicy.contactIdHash("platform-user-123"),
+            MomoReceivedGreetingsIdentityFingerprintPolicy.contactIdHash("platform-user-124")
         )
     }
 }
 
-class MomoSayHiListReturnConfirmationPolicyTest {
-    private val policy = MomoSayHiListReturnConfirmationPolicy(
+class MomoReturnStabilityConfirmationPolicyTest {
+    private val policy = MomoReturnStabilityConfirmationPolicy(
         requiredStableSamples = 2,
         minimumSampleSpacingMs = 500L
     )
@@ -3094,7 +3123,7 @@ class MomoSayHiListReturnConfirmationPolicyTest {
         assertTrue(journal.recordConfirmedSend("row-hash", "contact-hash", "send-hash"))
 
         val afterProcessRestart = com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnJournal(storage)
-        val returnCheck = MomoSayHiListReturnConfirmationPolicy()
+        val returnCheck = MomoReturnStabilityConfirmationPolicy()
         assertEquals(
             com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED,
             afterProcessRestart.findByRow("row-hash")?.phase
@@ -3409,8 +3438,12 @@ class MomoSayHiListSnapshotRecoveryPolicyTest {
 
 }
 
-class MomoSayHiNavigationEvidenceInspectorTest {
-    private val inspector = MomoSayHiNavigationEvidenceInspector()
+class MomoNavigationEvidenceInspectorTest {
+    private val inspector = MomoNavigationEvidenceInspector(
+            entryLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.entryLabelTokens,
+            relatedLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.relatedLabelTokens,
+            toggleLabelTokens = MomoInterceptionRecoveryPolicy.navigationToggleLabelTokens
+        )
 
     @Test
     fun receivedGreetingsLabelKeepsItsPathAndReportsClickableAncestorWithoutClicking() {
@@ -3428,12 +3461,12 @@ class MomoSayHiNavigationEvidenceInspectorTest {
         )
 
         val evidence = inspector.inspect(tree, screenWidth = 1_000, screenHeight = 2_000)
-        val entry = evidence.receivedGreetingsEntryTargets.single()
+        val entry = evidence.entryTargets.single()
 
         assertEquals(listOf(0, 0), entry.path)
         assertEquals(listOf(0), entry.clickableAncestorPath)
         assertEquals("com.immomo.momo:id/entry_container", entry.clickableAncestorViewId)
-        assertTrue(entry.hasReceivedGreetingsLabel)
+        assertTrue(entry.hasEntryLabel)
         assertFalse(entry.clickable)
     }
 
@@ -3452,7 +3485,7 @@ class MomoSayHiNavigationEvidenceInspectorTest {
 
         assertEquals("com.immomo.momo:id/action_list", action.viewId)
         assertEquals(listOf(0), action.clickableAncestorPath)
-        assertFalse(action.hasReceivedGreetingsLabel)
+        assertFalse(action.hasEntryLabel)
     }
 
     @Test
@@ -3483,10 +3516,10 @@ class MomoSayHiNavigationEvidenceInspectorTest {
         val related = evidence.toggleTargets.single { it.viewId.endsWith("intercept_switch") }
         val unrelated = evidence.toggleTargets.single { it.viewId.endsWith("unrelated_switch") }
 
-        assertEquals(1, evidence.interceptLabelNodeCount)
-        assertTrue(related.relatedToInterceptLabel)
+        assertEquals(1, evidence.toggleLabelNodeCount)
+        assertTrue(related.relatedToToggleLabel)
         assertTrue(related.checked)
-        assertFalse(unrelated.relatedToInterceptLabel)
+        assertFalse(unrelated.relatedToToggleLabel)
     }
 
     @Test
@@ -3505,9 +3538,9 @@ class MomoSayHiNavigationEvidenceInspectorTest {
 
         val evidence = inspector.inspect(tree, screenWidth = 1_000, screenHeight = 2_000)
 
-        assertEquals(1, evidence.receivedGreetingsEntryTargets.size)
-        assertTrue(evidence.receivedGreetingsEntryTargets.single().bounds.isEmpty)
-        assertNull(evidence.receivedGreetingsEntryTargets.single().clickableAncestorPath)
+        assertEquals(1, evidence.entryTargets.size)
+        assertTrue(evidence.entryTargets.single().bounds.isEmpty)
+        assertNull(evidence.entryTargets.single().clickableAncestorPath)
         assertTrue(evidence.topRightActionTargets.isEmpty())
         assertTrue(evidence.toggleTargets.isEmpty())
     }
@@ -3835,7 +3868,7 @@ class MomoSayHiNicknameClickHitPolicyTest {
 
 }
 
-class MomoSayHiPlatformIdentityParserTest {
+class MomoPlatformIdentityParserTest {
     private fun node(id: String = "", text: String?, visible: Boolean = true) =
         AccessibilityNodeSnapshot(
             path = NodePath(emptyList()), className = "android.widget.TextView", viewId = id,
@@ -3846,48 +3879,48 @@ class MomoSayHiPlatformIdentityParserTest {
         )
 
     @Test fun onlyExplicitlyLabelledMomoIdIsAccepted() {
-        val result = MomoSayHiPlatformIdentityParser.parse(
+        val result = MomoPlatformIdentityParser.parse(
             listOf(node(text = "小雨"), node(text = "陌陌号：momo_123456"), node(text = "26岁"))
         )
-        assertEquals(MomoSayHiPlatformIdentityStatus.CONFIRMED, result.status)
+        assertEquals(MomoPlatformIdentityStatus.CONFIRMED, result.status)
         assertEquals("momo_123456", result.value)
     }
 
     @Test fun conflictingExplicitIdsAreAmbiguous() {
-        val result = MomoSayHiPlatformIdentityParser.parse(
+        val result = MomoPlatformIdentityParser.parse(
             listOf(node(text = "陌陌号：10001"), node(text = "用户ID: 10002"))
         )
-        assertEquals(MomoSayHiPlatformIdentityStatus.AMBIGUOUS, result.status)
+        assertEquals(MomoPlatformIdentityStatus.AMBIGUOUS, result.status)
         assertNull(result.value)
         assertEquals(2, result.candidateCount)
     }
 
     @Test fun arbitraryNumbersAndDisplayNamesAreNotUniqueIdentityEvidence() {
-        val result = MomoSayHiPlatformIdentityParser.parse(
+        val result = MomoPlatformIdentityParser.parse(
             listOf(node(text = "小雨"), node(text = "26岁"), node(text = "0.8km"), node(text = "10001"))
         )
-        assertEquals(MomoSayHiPlatformIdentityStatus.MISSING, result.status)
+        assertEquals(MomoPlatformIdentityStatus.MISSING, result.status)
         assertNull(result.value)
     }
 
     @Test fun adjacentValueIsAcceptedOnlyAfterExplicitMomoIdLabel() {
-        val result = MomoSayHiPlatformIdentityParser.parse(
+        val result = MomoPlatformIdentityParser.parse(
             listOf(
                 node(text = "陌陌号："),
                 node(text = "momo_7654321"),
                 node(text = "26岁")
             ).mapIndexed { index, item -> item.copy(path = NodePath(listOf(index))) }
         )
-        assertEquals(MomoSayHiPlatformIdentityStatus.CONFIRMED, result.status)
+        assertEquals(MomoPlatformIdentityStatus.CONFIRMED, result.status)
         assertEquals("momo_7654321", result.value)
     }
 
     @Test fun adjacentNumberWithoutExplicitLabelIsNotAnIdentity() {
-        val result = MomoSayHiPlatformIdentityParser.parse(
+        val result = MomoPlatformIdentityParser.parse(
             listOf(node(text = "26岁"), node(text = "7654321"))
                 .mapIndexed { index, item -> item.copy(path = NodePath(listOf(index))) }
         )
-        assertEquals(MomoSayHiPlatformIdentityStatus.MISSING, result.status)
+        assertEquals(MomoPlatformIdentityStatus.MISSING, result.status)
     }
 
     private fun structuralNode(
@@ -3908,7 +3941,7 @@ class MomoSayHiPlatformIdentityParserTest {
     )
 
     @Test fun numericNameTextViewIsAcceptedOnlyInObservedMomoIdRowStructure() {
-        val result = MomoSayHiPlatformIdentityParser.parse(
+        val result = MomoPlatformIdentityParser.parse(
             listOf(
                 structuralNode(listOf(0), "android.widget.LinearLayout", clickable = true,
                     longClickable = true, childCount = 2),
@@ -3916,14 +3949,14 @@ class MomoSayHiPlatformIdentityParserTest {
                 structuralNode(listOf(0, 1), "android.widget.TextView", "com.immomo.momo:id/name", "701402902")
             )
         )
-        assertEquals(MomoSayHiPlatformIdentityStatus.CONFIRMED, result.status)
+        assertEquals(MomoPlatformIdentityStatus.CONFIRMED, result.status)
         assertEquals("701402902", result.value)
         assertEquals(1, result.candidateCount)
         assertTrue(result.source.startsWith("MOMO_PROFILE_ID_EVIDENCE:"))
     }
 
     @Test fun numericNameTextViewWithoutClickableIconParentIsNotAnIdentity() {
-        val result = MomoSayHiPlatformIdentityParser.parse(
+        val result = MomoPlatformIdentityParser.parse(
             listOf(
                 structuralNode(listOf(0), "android.widget.LinearLayout", clickable = true,
                     longClickable = false, childCount = 2),
@@ -3931,34 +3964,34 @@ class MomoSayHiPlatformIdentityParserTest {
                 structuralNode(listOf(0, 1), "android.widget.TextView", "com.immomo.momo:id/name", "701402902")
             )
         )
-        assertEquals(MomoSayHiPlatformIdentityStatus.MISSING, result.status)
+        assertEquals(MomoPlatformIdentityStatus.MISSING, result.status)
     }
 
     @Test fun numericNameTextViewWithoutIconSiblingIsNotAnIdentity() {
-        val result = MomoSayHiPlatformIdentityParser.parse(
+        val result = MomoPlatformIdentityParser.parse(
             listOf(
                 structuralNode(listOf(0), "android.widget.LinearLayout", clickable = true,
                     longClickable = true, childCount = 2),
                 structuralNode(listOf(0, 1), "android.widget.TextView", "com.immomo.momo:id/name", "701402902")
             )
         )
-        assertEquals(MomoSayHiPlatformIdentityStatus.MISSING, result.status)
+        assertEquals(MomoPlatformIdentityStatus.MISSING, result.status)
     }
 
     @Test fun arbitraryPageNumbersRemainUntrustedWithoutTheNameIconRowStructure() {
-        val result = MomoSayHiPlatformIdentityParser.parse(
+        val result = MomoPlatformIdentityParser.parse(
             listOf(
                 node("com.immomo.momo:id/name", "175"),
                 node(text = "701402902")
             )
         )
-        assertEquals(MomoSayHiPlatformIdentityStatus.MISSING, result.status)
+        assertEquals(MomoPlatformIdentityStatus.MISSING, result.status)
     }
 
 
     @Test fun capturedProfileIdRowWithDeepPathIsRecognizedAlongsideOtherNameFields() {
         val parentPath = listOf(0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5)
-        val result = MomoSayHiPlatformIdentityParser.parse(
+        val result = MomoPlatformIdentityParser.parse(
             listOf(
                 // Other profile metadata rows also use id=name, but their containers are not
                 // the observed clickable + long-clickable Momo ID row.
@@ -3972,14 +4005,14 @@ class MomoSayHiPlatformIdentityParserTest {
                 structuralNode(parentPath + 1, "android.widget.TextView", "com.immomo.momo:id/name", "1171000256")
             )
         )
-        assertEquals(MomoSayHiPlatformIdentityStatus.CONFIRMED, result.status)
+        assertEquals(MomoPlatformIdentityStatus.CONFIRMED, result.status)
         assertEquals("1171000256", result.value)
         assertEquals(1, result.candidateCount)
     }
 
     @Test fun observedProfileLayoutRecognizesConfirmedMomoPlatformId830936401() {
         val idRowPath = listOf(0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 6)
-        val result = MomoSayHiPlatformIdentityParser.parse(
+        val result = MomoPlatformIdentityParser.parse(
             listOf(
                 // Demographic rows also use TextView[id=name], but lack the verified ID-row
                 // parent contract and therefore must not become platform identity candidates.
@@ -3992,25 +4025,25 @@ class MomoSayHiPlatformIdentityParserTest {
             )
         )
 
-        assertEquals(MomoSayHiPlatformIdentityStatus.CONFIRMED, result.status)
+        assertEquals(MomoPlatformIdentityStatus.CONFIRMED, result.status)
         assertEquals("830936401", result.value)
         assertEquals(1, result.candidateCount)
     }
 
     @Test fun explicitIdResourceViewIsAcceptedButInvisibleNodeIsIgnored() {
-        val visible = MomoSayHiPlatformIdentityParser.parse(
+        val visible = MomoPlatformIdentityParser.parse(
             listOf(node("com.immomo.momo:id/tv_user_id", "abc12345"))
         )
-        val invisible = MomoSayHiPlatformIdentityParser.parse(
+        val invisible = MomoPlatformIdentityParser.parse(
             listOf(node("com.immomo.momo:id/tv_user_id", "abc12345", visible = false))
         )
-        assertEquals(MomoSayHiPlatformIdentityStatus.CONFIRMED, visible.status)
+        assertEquals(MomoPlatformIdentityStatus.CONFIRMED, visible.status)
         assertEquals("abc12345", visible.value)
-        assertEquals(MomoSayHiPlatformIdentityStatus.MISSING, invisible.status)
+        assertEquals(MomoPlatformIdentityStatus.MISSING, invisible.status)
     }
 }
 
-class MomoSayHiProfileScrollPolicyTest {
+class MomoProfileScrollPolicyTest {
     private fun node(
         path: List<Int>,
         className: String,
@@ -4081,7 +4114,7 @@ class MomoSayHiProfileScrollPolicyTest {
     }
 
     @Test fun profilePermitRequiresExactIdentityTransactionWindowAndModeWithoutDuplicateAnchors() {
-        val policy = MomoSayHiProfileScrollPolicy
+        val policy = MomoProfileScrollPolicy
         val mode = com.freedom.core.runtime.RunMode.AI_REPLY
         assertTrue(policy.permitsIdentityProfileScroll(mode, true, 10, 10))
         assertTrue(!policy.permitsIdentityProfileScroll(mode, true, 10, 11))
@@ -4095,20 +4128,20 @@ class MomoSayHiProfileScrollPolicyTest {
             bounds = ScreenRect(0, 478, 720, 1600), scrollable = true)
         val horizontal = node(listOf(1), "androidx.viewpager.widget.ViewPager",
             bounds = ScreenRect(0, 478, 720, 1600), scrollable = true)
-        val decision = MomoSayHiProfileScrollPolicy.resolveIdentityViewport(listOf(vertical, horizontal), 720, 1554)
+        val decision = MomoProfileScrollPolicy.resolveIdentityViewport(listOf(vertical, horizontal), 720, 1554)
         assertEquals(ScreenRect(0, 478, 720, 1274), decision.viewport)
         assertEquals(listOf(0), decision.targetPath)
-        assertNull(MomoSayHiProfileScrollPolicy.resolveIdentityViewport(listOf(horizontal), 720, 1554).viewport)
-        assertNull(MomoSayHiProfileScrollPolicy.resolveIdentityViewport(
+        assertNull(MomoProfileScrollPolicy.resolveIdentityViewport(listOf(horizontal), 720, 1554).viewport)
+        assertNull(MomoProfileScrollPolicy.resolveIdentityViewport(
             listOf(vertical, vertical.copy(path = NodePath(listOf(2)))), 720, 1554
         ).viewport)
-        assertNull(MomoSayHiProfileScrollPolicy.resolveIdentityViewport(
+        assertNull(MomoProfileScrollPolicy.resolveIdentityViewport(
             listOf(vertical.copy(bounds = ScreenRect(0, 1500, 720, 1600))), 720, 1554
         ).viewport)
     }
 
     @Test fun identitySwipeUsesNameBandAndStopsAboveAnnotatedLowerBoundary() {
-        val decision = MomoSayHiProfileScrollPolicy.resolveIdentityViewport(observedProfileNodes(), 720, 1554)
+        val decision = MomoProfileScrollPolicy.resolveIdentityViewport(observedProfileNodes(), 720, 1554)
         assertEquals(ScreenRect(0, 758, 720, 1274), decision.viewport)
         assertEquals(listOf(2, 0), decision.targetPath)
         assertEquals("PROFILE_VIEWPORT_FINGERPRINT_CONFIRMED", decision.reason)
@@ -4117,16 +4150,16 @@ class MomoSayHiProfileScrollPolicyTest {
     @Test fun identitySwipeExcludesEarlierFixedActionAndRejectsInsufficientSpace() {
         val action = node(listOf(3), "android.widget.TextView", text = "对话",
             bounds = ScreenRect(100, 1190, 300, 1260))
-        val safe = MomoSayHiProfileScrollPolicy.resolveIdentityViewport(observedProfileNodes() + action, 720, 1554)
+        val safe = MomoProfileScrollPolicy.resolveIdentityViewport(observedProfileNodes() + action, 720, 1554)
         assertEquals(ScreenRect(0, 758, 720, 1190), safe.viewport)
         val noHeader = observedProfileNodes().filterNot { it.viewId.endsWith("/personal_profile_name") }
-        val unsafe = MomoSayHiProfileScrollPolicy.resolveIdentityViewport(noHeader, 720, 1554)
+        val unsafe = MomoProfileScrollPolicy.resolveIdentityViewport(noHeader, 720, 1554)
         assertNull(unsafe.viewport)
         assertEquals("IDENTITY_SCROLL_SAFE_SPACE_INSUFFICIENT", unsafe.reason)
     }
 
     @Test fun selectsObservedProfileRecyclerViewAndClipsAccessibilityBoundsToDisplay() {
-        val decision = MomoSayHiProfileScrollPolicy.resolveViewport(
+        val decision = MomoProfileScrollPolicy.resolveViewport(
             nodes = observedProfileNodes(),
             displayWidth = 720,
             displayHeight = 1554
@@ -4138,7 +4171,7 @@ class MomoSayHiProfileScrollPolicyTest {
     }
 
     @Test fun usesOnlyTheUniqueRecyclerViewUnderTheProfilePagerWhenHeadingIsNotVisible() {
-        val decision = MomoSayHiProfileScrollPolicy.resolveViewport(
+        val decision = MomoProfileScrollPolicy.resolveViewport(
             nodes = observedProfileNodes(includeHeading = false),
             displayWidth = 720,
             displayHeight = 1554
@@ -4151,13 +4184,13 @@ class MomoSayHiProfileScrollPolicyTest {
         val nodes = observedProfileNodes().filterNot {
             it.viewId.endsWith("/tv_multi_info")
         }
-        val decision = MomoSayHiProfileScrollPolicy.resolveViewport(nodes, 720, 1554)
+        val decision = MomoProfileScrollPolicy.resolveViewport(nodes, 720, 1554)
         assertEquals(ScreenRect(0, 1065, 720, 1554), decision.viewport)
         assertEquals("PROFILE_VIEWPORT_FINGERPRINT_CONFIRMED", decision.reason)
     }
 
     @Test fun refusesTheOuterViewPagerWhenItsContentRecyclerViewIsMissing() {
-        val decision = MomoSayHiProfileScrollPolicy.resolveViewport(
+        val decision = MomoProfileScrollPolicy.resolveViewport(
             observedProfileNodes(includeRecyclerView = false), 720, 1554
         )
         assertNull(decision.viewport)
@@ -4178,7 +4211,7 @@ class MomoSayHiProfileScrollPolicyTest {
             bounds = ScreenRect(30, 1117, 158, 1160),
             childCount = 0
         )
-        val decision = MomoSayHiProfileScrollPolicy.resolveViewport(withTwoAnchors, 720, 1554)
+        val decision = MomoProfileScrollPolicy.resolveViewport(withTwoAnchors, 720, 1554)
         assertNull(decision.viewport)
         assertEquals("AMBIGUOUS_PROFILE_CONTENT_RECYCLERVIEWS", decision.reason)
     }
@@ -4189,7 +4222,7 @@ class MomoSayHiProfileScrollPolicyTest {
                 node.copy(bounds = ScreenRect(0, 1500, 720, 1600))
             } else node
         }
-        val decision = MomoSayHiProfileScrollPolicy.resolveViewport(nodes, 720, 1554)
+        val decision = MomoProfileScrollPolicy.resolveViewport(nodes, 720, 1554)
         assertNull(decision.viewport)
         assertEquals("PROFILE_CONTENT_RECYCLERVIEW_BOUNDS_INVALID", decision.reason)
     }
@@ -4201,7 +4234,7 @@ class MomoSayHiProfileScrollPolicyTest {
             bounds = ScreenRect(0, 0, 720, 1554),
             scrollable = true
         )
-        val decision = MomoSayHiProfileScrollPolicy.resolveViewport(nodes, 720, 1554)
+        val decision = MomoProfileScrollPolicy.resolveViewport(nodes, 720, 1554)
         assertNull(decision.viewport)
         assertTrue(decision.reason == "PROFILE_CONTENT_RECYCLERVIEW_NOT_FOUND")
     }
@@ -4862,11 +4895,11 @@ class MomoSayHiTraversalStateTest {
 }
 
 
-class MomoSayHiProfileDeferredRetryGateTest {
+class MomoProfileDeferredRetryGateTest {
     private val original = WindowRef("com.immomo.momo", "NewSayHiSessionListActivity", 5L, 12)
 
     @Test fun deferredDoesNotImmediatelyResubmitSwipeOnSameWindow() {
-        val gate = MomoSayHiProfileDeferredRetryGate(sameWindowProbeDelayMs = 5_000L)
+        val gate = MomoProfileDeferredRetryGate(sameWindowProbeDelayMs = 5_000L)
         assertTrue(gate.mayAttempt(original, 1_000L))
         gate.onDeferred("request-1", original, 1_000L)
         assertFalse(gate.mayAttempt(original, 1_001L))
@@ -4875,20 +4908,20 @@ class MomoSayHiProfileDeferredRetryGateTest {
     }
 
     @Test fun newlyConfirmedActivityBindingReleasesOldDeferral() {
-        val gate = MomoSayHiProfileDeferredRetryGate()
+        val gate = MomoProfileDeferredRetryGate()
         gate.onDeferred("request-1", original, 1_000L)
         assertTrue(gate.mayAttempt(original.copy(activityClass = "PersonalProfileActivityK"), 1_001L))
     }
 
     @Test fun duplicateDeferredCallbackDoesNotConsumeSameWindowProbe() {
-        val gate = MomoSayHiProfileDeferredRetryGate()
+        val gate = MomoProfileDeferredRetryGate()
         gate.onDeferred("request-1", original, 1_000L)
         gate.onDeferred("request-1", original, 1_100L)
         assertTrue(gate.mayAttempt(original, 6_000L))
     }
 
     @Test fun newContactGetsIndependentOpportunity() {
-        val gate = MomoSayHiProfileDeferredRetryGate()
+        val gate = MomoProfileDeferredRetryGate()
         gate.onDeferred("request-1", original, 1_000L)
         gate.onDeferred("request-2", original, 6_000L)
         gate.reset()
@@ -4943,19 +4976,19 @@ class MomoSayHiP4RegressionTest {
 
     @Test
     fun staleActivityAloneCannotBypassExactIdentityTransactionWindowPermit() {
-        assertTrue(MomoSayHiProfileScrollPolicy.permitsIdentityProfileScroll(
+        assertTrue(MomoProfileScrollPolicy.permitsIdentityProfileScroll(
             RunMode.AI_REPLY, true, window.windowId, window.windowId
         ))
-        assertFalse(MomoSayHiProfileScrollPolicy.permitsIdentityProfileScroll(
+        assertFalse(MomoProfileScrollPolicy.permitsIdentityProfileScroll(
             RunMode.AI_REPLY, true, window.windowId, window.windowId + 1
         ))
-        assertFalse(MomoSayHiProfileScrollPolicy.permitsIdentityProfileScroll(
+        assertFalse(MomoProfileScrollPolicy.permitsIdentityProfileScroll(
             RunMode.AI_REPLY, false, window.windowId, window.windowId
         ))
-        assertFalse(MomoSayHiProfileScrollPolicy.permitsIdentityProfileScroll(
+        assertFalse(MomoProfileScrollPolicy.permitsIdentityProfileScroll(
             RunMode.ACCOUNT_BROWSE, true, window.windowId, window.windowId
         ))
-        assertFalse(MomoSayHiProfileScrollPolicy.permitsIdentityProfileScroll(
+        assertFalse(MomoProfileScrollPolicy.permitsIdentityProfileScroll(
             RunMode.AI_REPLY, true, -1, -1
         ))
     }

@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationController
+
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
@@ -183,10 +185,13 @@ class MomoWindowPageFingerprintTest {
         val shared = MomoNavigationController.ReturnSource.PROFILE
         val handoff = MomoNavigationController.ReturnSource.GREETINGS
         assertEquals(back, MomoNavigationController.returnTarget(tree(profile), shared, screen)?.bounds)
-        assertEquals(back, MomoNavigationController.returnTarget(tree(greetings), handoff, screen)?.bounds)
+        assertNull(MomoNavigationController.returnTarget(tree(greetings), handoff, screen))
+        assertEquals(back, MomoNavigationController.returnTarget(tree(greetings), handoff, screen,
+            greetingReturnMatcher = com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsReturnTargetPolicy::matches)?.bounds)
         assertNull(MomoNavigationController.returnTarget(tree(profile), handoff, screen))
         assertNull(MomoNavigationController.returnTarget(tree(greetings), shared, screen))
-        assertNull(MomoNavigationController.returnTarget(tree(greetings.filterNot { it.text?.contains("收到的招呼") == true }), handoff, screen))
+        assertNull(MomoNavigationController.returnTarget(tree(greetings.filterNot { it.text?.contains("收到的招呼") == true }), handoff, screen,
+            greetingReturnMatcher = com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsReturnTargetPolicy::matches))
         val card = listOf(
             node(emptyList(), "android.widget.FrameLayout", "root", screen),
             node(listOf(0), "android.widget.LinearLayout", "close_container", header, true, "列表"),

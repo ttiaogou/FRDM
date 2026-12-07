@@ -1,10 +1,10 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.navigation
 
 /**
  * Confirms a received-greetings return only from consecutive fresh observations of the same
  * active window generation. A missing/stale observation or a window change restarts the count.
  */
-internal class MomoSayHiListReturnConfirmationPolicy(
+internal class MomoReturnStabilityConfirmationPolicy(
     private val requiredStableSamples: Int = 2,
     private val minimumSampleSpacingMs: Long = 500L
 ) {

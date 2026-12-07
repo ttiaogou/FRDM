@@ -1,10 +1,11 @@
-package com.freedom.adapters.accessibility.android
+package com.freedom.adapters.social.momo.shared.popup
 
-import com.freedom.features.accountbrowse.ports.PopupEvidence
+import com.freedom.features.shared.popup.PopupEvidence
+
 import com.freedom.core.accessibility.api.ScreenRect
 
 /** Stateless safe-popup action selection; the Feature-owned popup counters remain outside. */
-internal class AccountBrowsePopupExecutor {
+internal class MomoPopupClosePolicy {
     sealed interface Decision {
         data object Critical : Decision
         data class Wait(val delayMs: Long) : Decision

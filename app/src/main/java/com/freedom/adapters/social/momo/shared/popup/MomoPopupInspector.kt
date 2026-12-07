@@ -1,8 +1,14 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.popup
 
 import android.content.Context
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
+import com.freedom.adapters.accessibility.android.AndroidActiveWindowRootAccess
+import com.freedom.adapters.accessibility.android.AndroidDialogWindowObservation
+import com.freedom.core.accessibility.api.AccessibilityGateway
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.features.shared.popup.PopupEvidence
 import java.util.ArrayDeque
 
 /**
@@ -15,6 +21,11 @@ internal class MomoPopupInspector(
     private val context: Context,
     private val maxScanNodes: Int,
     private val findClickableAncestor: (AccessibilityNodeInfo, Rect) -> AccessibilityNodeInfo?,
+    private val rootAccess: AndroidActiveWindowRootAccess,
+    private val accessibilityGateway: AccessibilityGateway,
+    private val targetPackage: String,
+    private val latestDialogWindowObservation: () -> AndroidDialogWindowObservation?,
+    private val expectedContentFacts: (String?, Boolean, String) -> MomoPopupCandidatePolicy.ExpectedContentFacts = { _, _, _ -> MomoPopupCandidatePolicy.ExpectedContentFacts(false, false) },
     private val maxScanDurationMs: Long = 800L,
     // Momo's profile/card view hierarchy can exceed 24 wrapper levels. Keep the traversal
     // bounded by the existing node and wall-clock budgets, but allow realistic nested pages.
@@ -55,12 +66,65 @@ internal class MomoPopupInspector(
         val node: AccessibilityNodeInfo,
         val depth: Int,
         val candidateIndexes: List<Int>,
-        val insideExpectedSayHiCardDeck: Boolean,
+        val insideExpectedContent: Boolean,
         val insideKnownChatInlineCard: Boolean
     )
 
     fun inspect(root: AccessibilityNodeInfo): PopupInspection? =
         inspectWithDeadline(root, deadlineAfter(maxScanDurationMs))
+
+    private fun popupEvidence(root: AccessibilityNodeInfo, window: WindowRef, popup: PopupInspection): PopupEvidence =
+        PopupEvidence(
+            signature = popup.signature,
+            critical = popup.critical || popup.inspectionIncomplete,
+            containerTarget = popup.container?.let { rootAccess.targetFor(root, it, window) },
+            closeTarget = popup.closeTarget?.let { rootAccess.targetFor(root, it, window) },
+            closeBounds = popup.closeTapBounds?.let { ScreenRect(it.left, it.top, it.right, it.bottom) },
+            closeTargetBounds = popup.closeTarget?.let {
+                val bounds = Rect()
+                runCatching { it.getBoundsInScreen(bounds) }.getOrNull()
+                ScreenRect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+            },
+            description = popup.description,
+            targetWindow = window
+        )
+
+    fun inspectPopup(): PopupEvidence? = rootAccess.withActiveTargetRoot { root, window ->
+        val popup = inspect(root) ?: return@withActiveTargetRoot null
+        try { popupEvidence(root, window, popup) } finally { recycle(popup) }
+    }
+
+    fun isSafePopupCloseCurrent(expected: PopupEvidence): Boolean {
+        val expectedWindow = expected.targetWindow ?: return false
+        if (!expected.hasSafePhysicalClose() || expectedWindow.packageName != targetPackage) return false
+        return rootAccess.withActiveTargetRoot { root, window ->
+            if (window != expectedWindow || !accessibilityGateway.isWindowCurrent(window)) return@withActiveTargetRoot false
+            val otherDialog = latestDialogWindowObservation()?.windowId
+            if (otherDialog != null && otherDialog >= 0 && otherDialog != window.windowId &&
+                rootAccess.isTargetWindowPresent(otherDialog) != false
+            ) return@withActiveTargetRoot false
+            val popup = inspect(root) ?: return@withActiveTargetRoot false
+            try {
+                if (!expected.matchesSafePhysicalClose(popupEvidence(root, window, popup))) return@withActiveTargetRoot false
+                val safety = inspectBlockingOverlay(root, window.activityClass, allowedClose = popup)
+                safety.complete && safety.safeCloseConfirmed && safety.blockingReason.isNullOrBlank() &&
+                    accessibilityGateway.currentGestureWindow() == window && accessibilityGateway.isWindowCurrent(window)
+            } finally { recycle(popup) }
+        } ?: false
+    }
+
+    fun inspectExternalPopup(): PopupEvidence? = rootAccess.withActiveWindowRoot { root ->
+        val packageName = runCatching { root.packageName?.toString().orEmpty() }.getOrDefault("")
+        if (packageName == targetPackage) return@withActiveWindowRoot null
+        val popup = inspect(root) ?: return@withActiveWindowRoot null
+        try {
+            PopupEvidence(
+                signature = popup.signature, critical = popup.critical,
+                containerTarget = null, closeTarget = null, closeBounds = null,
+                closeTargetBounds = null, description = popup.description
+            )
+        } finally { recycle(popup) }
+    }
 
     private fun inspectWithDeadline(root: AccessibilityNodeInfo, deadlineNanos: Long): PopupInspection? {
         val metrics = context.resources.displayMetrics
@@ -306,7 +370,6 @@ internal class MomoPopupInspector(
         root: AccessibilityNodeInfo,
         currentActivity: String? = null,
         allowedClose: PopupInspection? = null,
-        confirmedSayHiCard: Boolean = false
     ): SafetyInspectionResult {
         val startedAtNanos = System.nanoTime()
         val deadlineNanos = deadlineAfter(maxScanDurationMs)
@@ -342,7 +405,7 @@ internal class MomoPopupInspector(
                         false
                     }
                     var activeCandidateIndexes = pending.candidateIndexes
-                    var insideExpectedSayHiCardDeck = pending.insideExpectedSayHiCardDeck
+                    var insideExpectedContent = pending.insideExpectedContent
                     var insideKnownChatInlineCard = pending.insideKnownChatInlineCard
 
                     if (visible && stopReason == null) {
@@ -379,13 +442,8 @@ internal class MomoPopupInspector(
                                 text = text,
                                 description = description
                             )
-                        insideExpectedSayHiCardDeck =
-                            MomoPopupCandidatePolicy.isInsideExpectedSayHiCardDeck(
-                                activityClass = currentActivity,
-                                inherited = pending.insideExpectedSayHiCardDeck,
-                                viewId = viewId,
-                                confirmedSayHiCard = confirmedSayHiCard
-                            )
+                        val expectedFacts = expectedContentFacts(currentActivity, pending.insideExpectedContent, viewId)
+                        insideExpectedContent = expectedFacts.insideExpectedContent
 
                         val textForCues = (text + " " + description).trim().take(240)
                         val visibleLaunchAdCue = VISIBLE_LAUNCH_AD_CUES.firstOrNull { cue ->
@@ -402,7 +460,7 @@ internal class MomoPopupInspector(
                             // Freedom's own floating action button is not a Momo modal. Keep walking
                             // its descendants for completeness, but do not count it as a popup.
                             0
-                        } else if (!confirmedSayHiCard && currentActivity == "com.immomo.momo.message.activity.ChatActivity") {
+                        } else if (currentActivity == "com.immomo.momo.message.activity.ChatActivity") {
                             MomoPopupCandidatePolicy.chatCandidateScore(
                                 insideKnownInlineCard = insideKnownChatInlineCard,
                                 dismissable = dismissable,
@@ -415,20 +473,16 @@ internal class MomoPopupInspector(
                             )
                         } else {
                             MomoPopupCandidatePolicy.candidateScore(
-                                activityClass = currentActivity,
-                                insideExpectedSayHiCardDeck = insideExpectedSayHiCardDeck,
-                                viewId = viewId,
-                                confirmedSayHiCard = confirmedSayHiCard,
+                                insideExpectedContent = expectedFacts.insideExpectedContent,
+                                knownExpectedStructure = expectedFacts.knownExpectedStructure,
                                 dismissable = dismissable,
                                 dialogClass = dialogClass,
                                 centeredOverlay = centeredOverlay
                             )
                         }
-                        if (score == 0 && MomoPopupCandidatePolicy.isExpectedDeckCandidateSuppressed(
-                                activityClass = currentActivity,
-                                insideExpectedSayHiCardDeck = insideExpectedSayHiCardDeck,
-                                viewId = viewId,
-                                confirmedSayHiCard = confirmedSayHiCard,
+                        if (score == 0 && MomoPopupCandidatePolicy.isExpectedContentCandidateSuppressed(
+                                insideExpectedContent = expectedFacts.insideExpectedContent,
+                                knownExpectedStructure = expectedFacts.knownExpectedStructure,
                                 dismissable = dismissable,
                                 centeredOverlay = centeredOverlay,
                                 dialogClass = dialogClass
@@ -518,7 +572,7 @@ internal class MomoPopupInspector(
                                         node = child,
                                         depth = pending.depth + 1,
                                         candidateIndexes = activeCandidateIndexes,
-                                        insideExpectedSayHiCardDeck = insideExpectedSayHiCardDeck,
+                                        insideExpectedContent = insideExpectedContent,
                                         insideKnownChatInlineCard = insideKnownChatInlineCard
                                     )
                                 )

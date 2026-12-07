@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.popup
 
 /** Depth guard shared by the popup tree, text and close-target traversals. */
 internal object MomoPopupScanDepthPolicy {

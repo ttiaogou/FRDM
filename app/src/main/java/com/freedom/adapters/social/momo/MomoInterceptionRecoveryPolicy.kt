@@ -2,6 +2,7 @@ package com.freedom.adapters.social.momo
 
 /** Pure state reconciliation for the existing private interception child. */
 internal object MomoInterceptionRecoveryPolicy {
+    val navigationToggleLabelTokens: Set<String> = setOf("拦截", "屏蔽消息", "消息拦截")
     enum class Page {
         ORIGINAL_CHAT, SETTINGS_OFF, SETTINGS_ON, POPUP_OFF, POPUP_ON,
         SETTINGS_IDENTITY_UNCONFIRMED, SETTINGS_STATE_UNKNOWN,

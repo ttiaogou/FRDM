@@ -1,6 +1,15 @@
 package com.freedom.adapters.social.momo
 
-import com.freedom.features.nearbybrowse.NearbyPage
+import com.freedom.features.shared.personalvisit.NearbyDynamicEndReason
+import com.freedom.features.shared.personalvisit.NearbyListDecision
+
+import com.freedom.adapters.social.momo.shared.profile.MomoPersonalProfileProjection
+
+import com.freedom.features.shared.popup.PopupEvidence
+
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationController
+
+import com.freedom.features.shared.personalvisit.NearbyPage
 import com.freedom.core.accessibility.api.*
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 import com.freedom.core.accessibility.events.AccessibilityEventType
@@ -63,7 +72,7 @@ class MomoDynamicDetailFingerprintPolicyTest {
         fun node(path: List<Int>, id: String = "", kind: String = "FrameLayout",
                  bounds: ScreenRect = ScreenRect(0, 0, 720, 1600), label: String = "",
                  selected: Boolean = false, clickable: Boolean = false, visible: Boolean = true) =
-            MomoPageInspector.NearbyNode(path, id, kind, label, bounds, visible, selected, clickable)
+            MomoPersonalProfileProjection.NearbyNode(path, id, kind, label, bounds, visible, selected, clickable)
         val display = ScreenRect(0, 0, 720, 1600)
         val userArea = ScreenRect(180, 300, 510, 400)
         val list = listOf(
@@ -137,7 +146,7 @@ class MomoDynamicDetailFingerprintPolicyTest {
                 MomoPageInspector.nearbyNodeLabel("", "TextView", true) { "聊天室" })
         val bottomNavigation = node(listOf(9), id = "tab_item_tv_label", kind = "TextView",
             bounds = ScreenRect(180, 1520, 240, 1590), label = "直播")
-        fun projectedTargets(extra: List<MomoPageInspector.NearbyNode>) =
+        fun projectedTargets(extra: List<MomoPersonalProfileProjection.NearbyNode>) =
             (MomoPageInspector.projectNearbyPage(display, list + actualInfo + extra) as NearbyPage.ListPage).userTargets
         assertEquals(listOf(description), projectedTargets(listOf(bottomNavigation)))
         assertTrue(projectedTargets(listOf(liveMedia, liveEntry, liveBadge, bottomNavigation)).isEmpty())
@@ -152,7 +161,7 @@ class MomoDynamicDetailFingerprintPolicyTest {
         assertEquals("动态296", MomoPageInspector.nearbyNodeLabel("tv_tab_title", "TextView", false) { "动态296" })
 
         // A mixed screen must keep its ordinary user; do not blacklist the page.
-        fun translated(nodes: List<MomoPageInspector.NearbyNode>, rowIndex: Int, dy: Int) =
+        fun translated(nodes: List<MomoPersonalProfileProjection.NearbyNode>, rowIndex: Int, dy: Int) =
             nodes.map { item ->
                 val b = item.bounds
                 item.copy(path = row.dropLast(1) + rowIndex + item.path.drop(row.size),
@@ -162,7 +171,7 @@ class MomoDynamicDetailFingerprintPolicyTest {
             translated(actualInfo + liveMedia + liveEntry + liveBadge, 1, 400) +
             translated(roomInfo + avatar + roomBadge, 2, 800) + bottomNavigation) as NearbyPage.ListPage
         assertEquals(listOf(description), mixed.userTargets)
-        assertEquals(com.freedom.features.nearbybrowse.NearbyListDecision(3, 2, 0, 0), mixed.decision)
+        assertEquals(com.freedom.features.shared.personalvisit.NearbyListDecision(3, 2, 0, 0), mixed.decision)
         // The platform clips bounds to the visible list, so absence of a badge in
         // a boundary row cannot establish safety even when some text is visible.
         val clipped = actualInfo.map { item ->
@@ -170,7 +179,7 @@ class MomoDynamicDetailFingerprintPolicyTest {
         }
         val clippedPage = MomoPageInspector.projectNearbyPage(display, list + clipped) as NearbyPage.ListPage
         assertTrue(clippedPage.userTargets.isEmpty())
-        assertEquals(com.freedom.features.nearbybrowse.NearbyListDecision(1, 0, 1, 0), clippedPage.decision)
+        assertEquals(com.freedom.features.shared.personalvisit.NearbyListDecision(1, 0, 1, 0), clippedPage.decision)
 
         val partialCover = node(listOf(8), bounds = description, clickable = true)
         val covered = MomoPageInspector.projectNearbyPage(display, list + actualInfo + partialCover) as NearbyPage.ListPage
@@ -178,7 +187,7 @@ class MomoDynamicDetailFingerprintPolicyTest {
         val fullyCovered = MomoPageInspector.projectNearbyPage(display, list + actualInfo +
             node(listOf(8), bounds = userArea, clickable = true)) as NearbyPage.ListPage
         assertTrue(fullyCovered.userTargets.isEmpty())
-        assertEquals(com.freedom.features.nearbybrowse.NearbyListDecision(1, 0, 0, 1), fullyCovered.decision)
+        assertEquals(com.freedom.features.shared.personalvisit.NearbyListDecision(1, 0, 0, 1), fullyCovered.decision)
         assertNull(MomoPageInspector.projectNearbyPage(display, list + users +
             node(listOf(8), "bg_click_intercept_view")))
         val tabBounds = ScreenRect(0, 80, 240, 190)
@@ -223,7 +232,7 @@ class MomoDynamicDetailFingerprintPolicyTest {
         val mutual = MomoPageInspector.projectNearbyPage(display, personal + listOf(mutualRow, mutualGroup, mutualText))
             as NearbyPage.Dynamic
         assertTrue(mutual.atBottom)
-        assertEquals(com.freedom.features.nearbybrowse.NearbyDynamicEndReason.MUTUAL_FOLLOW_REQUIRED, mutual.endReason)
+        assertEquals(com.freedom.features.shared.personalvisit.NearbyDynamicEndReason.MUTUAL_FOLLOW_REQUIRED, mutual.endReason)
         assertEquals(mapOf(16 to postBounds), mutual.progress?.rows)
         assertEquals(false, mutual.progress?.canScrollForward)
         assertEquals(true, mutual.progress?.complete)
@@ -244,7 +253,7 @@ class MomoDynamicDetailFingerprintPolicyTest {
         val window = WindowRef("com.immomo.momo", "", 19L, 791)
         fun node(path: List<Int>, id: String, kind: String, bounds: ScreenRect = display,
                  label: String = "", selected: Boolean = false, clickable: Boolean = false) =
-            MomoPageInspector.NearbyNode(path, id, kind, label, bounds, true, selected, clickable)
+            MomoPersonalProfileProjection.NearbyNode(path, id, kind, label, bounds, true, selected, clickable)
         // Common anonymous hierarchy from the three real profile layouts.
         // The two header heights are intentionally different; no user payload is required.
         for ((height, text, count) in listOf(
@@ -266,7 +275,7 @@ class MomoDynamicDetailFingerprintPolicyTest {
                 node(listOf(1, 0, 1, 0, 0), "tv_tab_title", "TextView", tabBounds, text),
                 node(listOf(1, 1), "pagertabcontent", "ViewPager", body)
             )
-            fun tree(input: List<MomoPageInspector.NearbyNode>, truncated: Boolean = false) =
+            fun tree(input: List<MomoPersonalProfileProjection.NearbyNode>, truncated: Boolean = false) =
                 AccessibilityTreeSnapshot(window, input.map {
                     AccessibilityNodeSnapshot(
                         path = NodePath(it.path), className = it.kind,
@@ -280,34 +289,34 @@ class MomoDynamicDetailFingerprintPolicyTest {
                 }, input.size, truncated)
             val expected = NearbyPage.Profile(count, tabBounds, false)
             assertEquals(expected, MomoPageInspector.projectNearbyPage(display, nodes))
-            assertEquals(expected, MomoPageInspector.projectIdentityProfile(display, tree(nodes)))
+            assertEquals(expected, MomoPersonalProfileProjection.projectIdentityProfile(display, tree(nodes)))
             for (activity in listOf("", "OtherActivity")) {
                 val original = tree(nodes)
-                assertEquals(expected, MomoPageInspector.projectIdentityProfile(display,
+                assertEquals(expected, MomoPersonalProfileProjection.projectIdentityProfile(display,
                     original.copy(window = original.window.copy(activityClass = activity))))
             }
-            assertEquals(expected, MomoPageInspector.projectIdentityProfile(display, tree(nodes.filterNot {
+            assertEquals(expected, MomoPersonalProfileProjection.projectIdentityProfile(display, tree(nodes.filterNot {
                 it.id == "personal_root_image"
             })))
-            assertNull(MomoPageInspector.projectIdentityProfile(display, tree(nodes, truncated = true)))
-            assertNull(MomoPageInspector.projectIdentityProfile(display, tree(nodes.filterNot {
+            assertNull(MomoPersonalProfileProjection.projectIdentityProfile(display, tree(nodes, truncated = true)))
+            assertNull(MomoPersonalProfileProjection.projectIdentityProfile(display, tree(nodes.filterNot {
                 it.id == "root_layout"
             })))
-            assertNull(MomoPageInspector.projectIdentityProfile(display, tree(nodes.filterNot {
+            assertNull(MomoPersonalProfileProjection.projectIdentityProfile(display, tree(nodes.filterNot {
                 it.id == "personal_root_image" || it.id == "iv_back"
             })))
             val missingLabel = nodes.filterNot { it.id == "tv_tab_title" }
             assertEquals(NearbyPage.Profile(null, null, false),
                 MomoPageInspector.projectNearbyPage(display, missingLabel))
             assertEquals(NearbyPage.Profile(null, null, false),
-                MomoPageInspector.projectIdentityProfile(display, tree(missingLabel)))
-            assertNull(MomoPageInspector.projectIdentityProfile(display, tree(nodes.map {
+                MomoPersonalProfileProjection.projectIdentityProfile(display, tree(missingLabel)))
+            assertNull(MomoPersonalProfileProjection.projectIdentityProfile(display, tree(nodes.map {
                 if (it.id == "tv_tab_title") it.copy(selected = true) else it
             })))
             val wrongPager = nodes.map {
                 if (it.id == "pagertabcontent") it.copy(path = listOf(3)) else it
             }
-            assertNull(MomoPageInspector.projectIdentityProfile(display, tree(wrongPager)))
+            assertNull(MomoPersonalProfileProjection.projectIdentityProfile(display, tree(wrongPager)))
         }
     }
 

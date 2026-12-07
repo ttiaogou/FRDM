@@ -1,5 +1,40 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsIdentityFingerprintPolicy
+
+import com.freedom.adapters.social.momo.shared.profile.MomoInboxIdentityCaptureState
+import com.freedom.adapters.social.momo.shared.profile.PendingInboxIdentityCapture
+import com.freedom.adapters.social.momo.shared.profile.InboxIdentityAnchor
+import com.freedom.adapters.social.momo.shared.profile.InboxIdentityCaptureStage
+import com.freedom.adapters.social.momo.shared.profile.InboxIdentityRowAnchor
+import com.freedom.adapters.social.momo.shared.profile.ObservedDetailIdentityAnchor
+
+import com.freedom.adapters.social.momo.shared.profile.canTransitionTo
+
+import com.freedom.adapters.social.momo.shared.profile.MomoAvatarClickFailureReason
+
+import com.freedom.adapters.social.momo.shared.profile.MomoAvatarClickTransactionState
+
+import com.freedom.adapters.social.momo.shared.profile.MomoProfileCapture
+
+import com.freedom.features.shared.personalvisit.NearbyAction
+import com.freedom.features.shared.personalvisit.NearbyActionKind
+import com.freedom.features.shared.personalvisit.NearbyObservation
+import com.freedom.features.shared.personalvisit.NearbyPage
+import com.freedom.features.shared.personalvisit.PersonalDynamicVisit
+
+import com.freedom.adapters.social.momo.shared.profile.isTerminalFailure
+
+import com.freedom.adapters.social.momo.shared.profile.MomoIdentityVerificationResult
+import com.freedom.adapters.social.momo.shared.profile.classifyMomoIdentityVerification
+import com.freedom.adapters.social.momo.shared.profile.classifyMomoProfileIdentity
+import com.freedom.adapters.social.momo.shared.profile.MomoPlatformIdentityReadout
+import com.freedom.adapters.social.momo.shared.profile.MomoPlatformIdentityStatus
+import com.freedom.adapters.social.momo.shared.profile.MomoProfileDeferredRetryGate
+import com.freedom.adapters.social.momo.shared.profile.ProfileScrollOutcome
+
+import com.freedom.adapters.social.momo.shared.navigation.MomoCompletionBackRetryGate
+
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
@@ -496,9 +531,9 @@ class MomoIdentityProfileRecoveryTest {
         val greetingCapture = state.greetingProfileCapture(5000L)
         assertTrue(greetingCapture === state.greetingProfileCapture(5000L))
         val captures = listOf(privateCapture, greetingCapture)
-        val missing = MomoSayHiPlatformIdentityReadout(null, MomoSayHiPlatformIdentityStatus.MISSING, 0, "missing")
-        val unique = MomoSayHiPlatformIdentityReadout("sample-id", MomoSayHiPlatformIdentityStatus.CONFIRMED, 1, "unique")
-        val decision = MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.NEED_SCROLL
+        val missing = MomoPlatformIdentityReadout(null, MomoPlatformIdentityStatus.MISSING, 0, "missing")
+        val unique = MomoPlatformIdentityReadout("sample-id", MomoPlatformIdentityStatus.CONFIRMED, 1, "unique")
+        val decision = MomoProfileCapture.ReadDecision.NEED_SCROLL
         for ((index, capture) in captures.withIndex()) {
             val first = "first-$index"
             val second = "second-$index"
@@ -526,8 +561,8 @@ class MomoIdentityProfileRecoveryTest {
             assertFalse(capture.mayAttemptProfileScroll(window.copy(generation = 7L), 60000L))
             assertTrue(capture.isProfileScrollSettling(6699L, 500L))
             assertFalse(capture.isProfileScrollSettling(6700L, 500L))
-            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.FINAL_UNVERIFIED, capture.decideRead(missing))
-            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.UNIQUE_ID, capture.decideRead(unique))
+            assertEquals(MomoProfileCapture.ReadDecision.FINAL_UNVERIFIED, capture.decideRead(missing))
+            assertEquals(MomoProfileCapture.ReadDecision.UNIQUE_ID, capture.decideRead(unique))
             capture.resetProfileCapture()
             assertTrue(capture.reserveProfileScroll("completed-$index", window, 3000L))
             assertTrue(capture.settleProfileScroll("completed-$index", ProfileScrollOutcome.COMPLETED, 3100L, 3100L))
@@ -565,8 +600,8 @@ class MomoIdentityProfileRecoveryTest {
 
     @Test
     fun bothProfileVisitorsParseFreshIdentityEvidenceThroughSharedReadDecision() {
-        val privateCapture = MomoInboxIdentityCaptureState.ProfileCapture(6000L)
-        val greetingCapture = MomoInboxIdentityCaptureState.ProfileCapture(5000L)
+        val privateCapture = MomoProfileCapture(6000L)
+        val greetingCapture = MomoProfileCapture(5000L)
         fun node(path: List<Int>, id: String, value: String, visible: Boolean = true) =
             AccessibilityNodeSnapshot(
                 path = NodePath(path), className = "android.widget.TextView",
@@ -583,23 +618,23 @@ class MomoIdentityProfileRecoveryTest {
         val missingNodes = listOf(hidden, unrelated)
         for ((index, capture) in listOf(privateCapture, greetingCapture).withIndex()) {
             val initial = capture.readVerifiedProfile(missingNodes)
-            assertEquals(MomoSayHiPlatformIdentityStatus.MISSING, initial.readout.status)
-            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.NEED_SCROLL, initial.decision)
-            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.UNIQUE_ID,
+            assertEquals(MomoPlatformIdentityStatus.MISSING, initial.readout.status)
+            assertEquals(MomoProfileCapture.ReadDecision.NEED_SCROLL, initial.decision)
+            assertEquals(MomoProfileCapture.ReadDecision.UNIQUE_ID,
                 capture.readVerifiedProfile(listOf(visible, unrelated)).decision)
             assertFalse(capture.profileScrollAttempted)
             val command = "fresh-scan-$index"
             assertTrue(capture.reserveProfileScroll(command, window, 1000L))
             assertTrue(capture.settleProfileScroll(command, ProfileScrollOutcome.COMPLETED, 1100L, 1100L))
             val reread = capture.readVerifiedProfile(listOf(visible, unrelated))
-            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.UNIQUE_ID, reread.decision)
+            assertEquals(MomoProfileCapture.ReadDecision.UNIQUE_ID, reread.decision)
             assertEquals("sample123", reread.readout.value)
             val finalMissing = capture.readVerifiedProfile(missingNodes)
-            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.FINAL_UNVERIFIED, finalMissing.decision)
+            assertEquals(MomoProfileCapture.ReadDecision.FINAL_UNVERIFIED, finalMissing.decision)
             assertNull(finalMissing.readout.value)
             val ambiguous = capture.readVerifiedProfile(listOf(visible, conflict))
-            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.FINAL_UNVERIFIED, ambiguous.decision)
-            assertEquals(MomoSayHiPlatformIdentityStatus.AMBIGUOUS, ambiguous.readout.status)
+            assertEquals(MomoProfileCapture.ReadDecision.FINAL_UNVERIFIED, ambiguous.decision)
+            assertEquals(MomoPlatformIdentityStatus.AMBIGUOUS, ambiguous.readout.status)
             assertEquals(MomoIdentityVerificationResult.IDENTITY_CONFLICT, classifyMomoProfileIdentity(ambiguous.readout, null))
             assertFalse(capture.reserveProfileScroll("second-$index", window, 2000L))
         }
@@ -612,18 +647,18 @@ class MomoIdentityProfileRecoveryTest {
     fun personalDynamicVisitCommandsStayBoundToOriginalIdentityCaptureAndLease() {
         val ownership = TaskCoordinator(UiOperationOwnershipCoordinator())
         val privateLease = requireNotNull(ownership.tryAcquire("AI_REPLY_PRIVATE_MESSAGES", 1L))
-        val capture = MomoInboxIdentityCaptureState.ProfileCapture(5000L)
+        val capture = MomoProfileCapture(5000L)
         val win = WindowRef("com.immomo.momo", "Profile", 3L, 91)
         val bounds = ScreenRect(0, 200, 700, 1200)
         var now = 100L
         assertTrue(capture.beginPersonalVisit(win, privateLease, { now }, kotlin.random.Random(7)))
         capture.profileReadCompleted = true
         val first = requireNotNull(capture.personalVisit)
-        val page = com.freedom.features.nearbybrowse.NearbyObservation(win,
-            com.freedom.features.nearbybrowse.NearbyPage.Profile(6, bounds, false))
+        val page = com.freedom.features.shared.personalvisit.NearbyObservation(win,
+            com.freedom.features.shared.personalvisit.NearbyPage.Profile(6, bounds, false))
         val step = first.plan(page, privateLease) { "personal-visit-tab" }
-            as com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Dispatch
-        assertEquals(com.freedom.features.nearbybrowse.NearbyActionKind.DYNAMIC_TAB, step.action.kind)
+            as com.freedom.features.shared.personalvisit.PersonalDynamicVisit.Step.Dispatch
+        assertEquals(com.freedom.features.shared.personalvisit.NearbyActionKind.DYNAMIC_TAB, step.action.kind)
         assertFalse(first.permits(page, step.action.id, privateLease))
         assertTrue(first.reserve(step.action, now))
         assertTrue(first.permits(page, step.action.id, privateLease))
@@ -634,10 +669,10 @@ class MomoIdentityProfileRecoveryTest {
         assertFalse(first.settle(step.action.copy(id = "late"), ActionDispatchFact.COMPLETED))
         assertTrue(first.settle(step.action, ActionDispatchFact.COMPLETED))
         assertFalse(first.settle(step.action, ActionDispatchFact.COMPLETED))
-        val dynamic = page.copy(page = com.freedom.features.nearbybrowse.NearbyPage.Dynamic(bounds, true))
+        val dynamic = page.copy(page = com.freedom.features.shared.personalvisit.NearbyPage.Dynamic(bounds, true))
         val back = (first.plan(dynamic, privateLease) { "personal-visit-back" }
-            as com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Dispatch).action
-        assertEquals(com.freedom.features.nearbybrowse.NearbyActionKind.BACK, back.kind)
+            as com.freedom.features.shared.personalvisit.PersonalDynamicVisit.Step.Dispatch).action
+        assertEquals(com.freedom.features.shared.personalvisit.NearbyActionKind.BACK, back.kind)
         assertTrue(first.reserve(back, now))
         val greetingsLease = requireNotNull(ownership.transfer(privateLease, "AI_REPLY_RECEIVED_GREETINGS"))
         assertFalse(first.permits(dynamic, back.id, greetingsLease))
@@ -647,12 +682,12 @@ class MomoIdentityProfileRecoveryTest {
         val second = requireNotNull(capture.personalVisit)
         assertNotSame(first, second)
         assertNull(second.pending)
-        assertEquals(com.freedom.features.nearbybrowse.PersonalDynamicVisit.Stage.PROFILE, second.execution.stage)
+        assertEquals(com.freedom.features.shared.personalvisit.PersonalDynamicVisit.Stage.PROFILE, second.execution.stage)
         assertFalse(second.settle(back, ActionDispatchFact.UNKNOWN))
-        val unknown = page.copy(page = com.freedom.features.nearbybrowse.NearbyPage.Profile(null, null, false))
+        val unknown = page.copy(page = com.freedom.features.shared.personalvisit.NearbyPage.Profile(null, null, false))
         val skip = (second.plan(unknown, greetingsLease) { "personal-visit-skip" }
-            as com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Dispatch).action
-        assertEquals(com.freedom.features.nearbybrowse.NearbyActionKind.BACK, skip.kind)
+            as com.freedom.features.shared.personalvisit.PersonalDynamicVisit.Step.Dispatch).action
+        assertEquals(com.freedom.features.shared.personalvisit.NearbyActionKind.BACK, skip.kind)
         assertNull(second.execution.dynamicTarget)
     }
 
@@ -661,19 +696,19 @@ class MomoIdentityProfileRecoveryTest {
         for (taskId in listOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")) {
             val ownership = TaskCoordinator(UiOperationOwnershipCoordinator())
             val lease = requireNotNull(ownership.tryAcquire(taskId, 1L))
-            val capture = MomoInboxIdentityCaptureState.ProfileCapture(5000L)
+            val capture = MomoProfileCapture(5000L)
             val source = WindowRef("com.immomo.momo", "Profile", 3L, 91)
             val destination = source.copy(activityClass = "Dynamic", generation = 4L)
             val bounds = ScreenRect(0, 200, 700, 1200)
-            val profile = com.freedom.features.nearbybrowse.NearbyObservation(source,
-                com.freedom.features.nearbybrowse.NearbyPage.Profile(6, bounds, false))
-            val dynamic = com.freedom.features.nearbybrowse.NearbyObservation(destination,
-                com.freedom.features.nearbybrowse.NearbyPage.Dynamic(bounds, true))
+            val profile = com.freedom.features.shared.personalvisit.NearbyObservation(source,
+                com.freedom.features.shared.personalvisit.NearbyPage.Profile(6, bounds, false))
+            val dynamic = com.freedom.features.shared.personalvisit.NearbyObservation(destination,
+                com.freedom.features.shared.personalvisit.NearbyPage.Dynamic(bounds, true))
             assertTrue(capture.beginPersonalVisit(source, lease, { 100L }, kotlin.random.Random(7)))
             capture.profileReadCompleted = true
             val visit = requireNotNull(capture.personalVisit)
             val tab = (visit.plan(profile, lease) { "personal-visit-tab-$taskId" }
-                as com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Dispatch).action
+                as com.freedom.features.shared.personalvisit.PersonalDynamicVisit.Step.Dispatch).action
             assertTrue(visit.reserve(tab, 100L))
             val entry = com.freedom.core.accessibility.events.SelfNavigationTransition(
                 "physical-tab", source.generation, destination.activityClass, destination.generation,
@@ -691,9 +726,9 @@ class MomoIdentityProfileRecoveryTest {
             assertFalse(visit.owns(dynamic.copy(page = profile.page), lease))
             assertTrue(visit.owns(dynamic, lease))
             val back = (visit.plan(dynamic, lease) { "personal-visit-back-$taskId" }
-                as com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Dispatch).action
+                as com.freedom.features.shared.personalvisit.PersonalDynamicVisit.Step.Dispatch).action
             assertEquals(destination, back.window)
-            assertEquals(com.freedom.features.nearbybrowse.NearbyActionKind.BACK, back.kind)
+            assertEquals(com.freedom.features.shared.personalvisit.NearbyActionKind.BACK, back.kind)
             assertFalse(visit.reserve(tab, 102L))
             assertTrue(visit.reserve(back, 102L))
             assertTrue(visit.permits(dynamic, back.id, lease))
@@ -709,10 +744,10 @@ class MomoIdentityProfileRecoveryTest {
             assertFalse(visit.owns(restored, null))
             assertFalse(visit.owns(restored.copy(page = dynamic.page), lease))
             assertTrue(visit.owns(restored, lease))
-            assertEquals(com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Advanced,
+            assertEquals(com.freedom.features.shared.personalvisit.PersonalDynamicVisit.Step.Advanced,
                 visit.plan(restored, lease) { error("no replay on confirmed intermediate return") })
             val exit = (visit.plan(restored, lease) { "personal-visit-exit-$taskId" }
-                as com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Dispatch).action
+                as com.freedom.features.shared.personalvisit.PersonalDynamicVisit.Step.Dispatch).action
             assertTrue(exit.profileExitAfterDynamic)
             assertEquals(restored.window, exit.window)
             assertTrue(visit.reserve(exit, 104L))
@@ -724,8 +759,8 @@ class MomoIdentityProfileRecoveryTest {
 
     @Test
     fun profileReturnReservationNeverConsumesAttemptOrAcceptsOldVisitCallback() {
-        val privateCapture = MomoInboxIdentityCaptureState.ProfileCapture(6000L)
-        val greetingCapture = MomoInboxIdentityCaptureState.ProfileCapture(5000L)
+        val privateCapture = MomoProfileCapture(6000L)
+        val greetingCapture = MomoProfileCapture(5000L)
         for (capture in listOf(privateCapture, greetingCapture)) {
             assertTrue(capture.reserveProfileBack("first"))
             assertTrue(capture.profileBackInFlight)
@@ -777,9 +812,9 @@ class MomoIdentityProfileRecoveryTest {
                 MomoAvatarClickTransactionState.AVATAR_LOCATING,
                 MomoAvatarClickTransactionState.AVATAR_IDENTITY_VERIFYING,
                 MomoAvatarClickTransactionState.AVATAR_CLICKING).forEach {
-                owner.transitionAvatarClickState(capture, it, "source proof fixture", {})
+                capture.transitionAvatarClickState(it, "source proof fixture", {})
             }
-            owner.settleAvatarOutcome(capture, ProfileScrollOutcome.UNKNOWN, {})
+            capture.settleAvatarOutcome(ProfileScrollOutcome.UNKNOWN, {})
             assertEquals(MomoAvatarClickTransactionState.AVATAR_ENTRY_VERIFYING, capture.avatarClickState)
             assertFalse(capture.profileReadCompleted)
             assertFalse(capture.profileScrollAttempted)
@@ -835,36 +870,36 @@ class MomoIdentityProfileRecoveryTest {
             unread = confirmed(true), hasAvatarNode = true
         )
         val old = row("Target", "hello", "10.31km", 300)
-        val oldKey = MomoSayHiIdentityFingerprintPolicy.rowKey(old)
+        val oldKey = MomoReceivedGreetingsIdentityFingerprintPolicy.rowKey(old)
         val unrelated = row("New greeting", "new", "1km", 300)
         val moved = old.copy(rowPath = listOf(9), bounds = ScreenRect(0, 600, 1080, 900))
-        val exact = MomoSayHiIdentityFingerprintPolicy.resolveProfileReturnRow(listOf(unrelated, moved), oldKey, "Target")
+        val exact = MomoReceivedGreetingsIdentityFingerprintPolicy.resolveProfileReturnRow(listOf(unrelated, moved), oldKey, "Target")
         assertEquals(moved, exact.row)
         assertFalse(exact.requiresIdentityRecheck)
         val changedDistance = moved.copy(distanceText = confirmed("10.24km"))
         val changedMessage = old.copy(greetingText = confirmed("new message"))
         for (changed in listOf(changedDistance, changedMessage)) {
-            assertFalse(oldKey == MomoSayHiIdentityFingerprintPolicy.rowKey(changed))
-            val result = MomoSayHiIdentityFingerprintPolicy.resolveProfileReturnRow(listOf(unrelated, changed), oldKey, "Target")
+            assertFalse(oldKey == MomoReceivedGreetingsIdentityFingerprintPolicy.rowKey(changed))
+            val result = MomoReceivedGreetingsIdentityFingerprintPolicy.resolveProfileReturnRow(listOf(unrelated, changed), oldKey, "Target")
             assertEquals(changed, result.row)
             assertTrue(result.requiresIdentityRecheck)
             assertEquals("NICKNAME_RECHECK_REQUIRED", result.reason)
         }
-        assertNull(MomoSayHiIdentityFingerprintPolicy.resolveProfileReturnRow(listOf(unrelated), oldKey, "Target").row)
-        val duplicate = MomoSayHiIdentityFingerprintPolicy.resolveProfileReturnRow(
+        assertNull(MomoReceivedGreetingsIdentityFingerprintPolicy.resolveProfileReturnRow(listOf(unrelated), oldKey, "Target").row)
+        val duplicate = MomoReceivedGreetingsIdentityFingerprintPolicy.resolveProfileReturnRow(
             listOf(changedDistance, changedMessage), oldKey, "Target"
         )
         assertNull(duplicate.row)
         assertEquals("NICKNAME_AMBIGUOUS", duplicate.reason)
-        assertNull(MomoSayHiIdentityFingerprintPolicy.resolveProfileReturnRow(
+        assertNull(MomoReceivedGreetingsIdentityFingerprintPolicy.resolveProfileReturnRow(
             listOf(changedDistance.copy(displayName = unknown())), oldKey, "Target"
         ).row)
         val verified = MomoIdentityVerificationResult.IDENTITY_VERIFIED
         val retryable = MomoIdentityVerificationResult.IDENTITY_RETRYABLE
-        assertEquals(verified, MomoSayHiIdentityFingerprintPolicy.classifyRecoveredContact("contact-a", "contact-a", verified))
+        assertEquals(verified, MomoReceivedGreetingsIdentityFingerprintPolicy.classifyRecoveredContact("contact-a", "contact-a", verified))
         assertEquals(MomoIdentityVerificationResult.IDENTITY_CONFLICT,
-            MomoSayHiIdentityFingerprintPolicy.classifyRecoveredContact("contact-a", "contact-b", verified))
-        assertEquals(retryable, MomoSayHiIdentityFingerprintPolicy.classifyRecoveredContact("contact-a", null, retryable))
+            MomoReceivedGreetingsIdentityFingerprintPolicy.classifyRecoveredContact("contact-a", "contact-b", verified))
+        assertEquals(retryable, MomoReceivedGreetingsIdentityFingerprintPolicy.classifyRecoveredContact("contact-a", null, retryable))
     }
 
     @Test
@@ -904,7 +939,7 @@ class MomoIdentityProfileRecoveryTest {
 
     @Test
     fun repeatedUnsubmittedSwipesRecoverOnTheSameWindowAfterBoundedWait() {
-        val gate = MomoSayHiProfileDeferredRetryGate(sameWindowProbeDelayMs = 500L)
+        val gate = MomoProfileDeferredRetryGate(sameWindowProbeDelayMs = 500L)
         assertTrue(gate.mayAttempt(window, 1000L))
         gate.onDeferred("first", window, 1000L)
         assertFalse(gate.mayAttempt(window, 1499L))
@@ -925,9 +960,9 @@ class MomoIdentityProfileRecoveryTest {
     @Test
     fun rejectedAndDeferredProfileScrollsShareRetryBudgetWithoutClaimingCompletion() {
         // Both existing adapter owners call this same production classification and gate.
-        val gate = MomoSayHiProfileDeferredRetryGate(sameWindowProbeDelayMs = 500L)
+        val gate = MomoProfileDeferredRetryGate(sameWindowProbeDelayMs = 500L)
         fun result(status: GestureExecutionStatus, id: String, at: Long) =
-            gate.settle(MomoSayHiProfileDeferredRetryGate.classifyResult(status), id, window, at)
+            gate.settle(MomoProfileDeferredRetryGate.classifyResult(status), id, window, at)
 
         assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED, result(GestureExecutionStatus.DEFERRED, "rejected-before-dispatch", 1000L))
         assertFalse(gate.mayAttempt(window, 1499L))
@@ -941,7 +976,7 @@ class MomoIdentityProfileRecoveryTest {
 
     @Test
     fun uncertainProfileScrollResultsNeverQualifyAsDefiniteNonExecution() {
-        val policy = MomoSayHiProfileDeferredRetryGate.Companion
+        val policy = MomoProfileDeferredRetryGate.Companion
         assertEquals(ProfileScrollOutcome.UNKNOWN, policy.classifyResult(GestureExecutionStatus.CANCELLED))
         assertEquals(ProfileScrollOutcome.UNKNOWN, policy.classifyResult(GestureExecutionStatus.FAILED))
         assertNull(policy.classifySubmission(GestureSubmission.ACCEPTED, false))
@@ -1035,7 +1070,7 @@ class MomoIdentityProfileRecoveryTest {
         assertEquals(verified, state.completePendingInboxIdentityBinding(different, true, {}, returnedToOriginalChat = true))
         val otherId = state.observeContactIdentityCapture(anchor, { error("must consume current outcome") }, {}).verifiedIdentity?.contactId
         assertEquals(MomoIdentityVerificationResult.IDENTITY_CONFLICT,
-            MomoSayHiIdentityFingerprintPolicy.classifyRecoveredContact(original, otherId, verified))
+            MomoReceivedGreetingsIdentityFingerprintPolicy.classifyRecoveredContact(original, otherId, verified))
         state.cancelObservedCapture(anchor.opaqueKey())
         val retired = begin("platform-a")
         state.cancelObservedCapture(anchor.opaqueKey())
@@ -1046,9 +1081,9 @@ class MomoIdentityProfileRecoveryTest {
     @Test
     fun profileReadAndResolverResultsDistinguishMissingFromExplicitConflict() {
         val verified = ContactRowIdentity("snapshot", "row", "contact", ContactIdentityConfidence.PLATFORM_ID_VERIFIED)
-        val missing = MomoSayHiPlatformIdentityReadout(null, MomoSayHiPlatformIdentityStatus.MISSING, 0, "missing")
-        val conflict = MomoSayHiPlatformIdentityReadout(null, MomoSayHiPlatformIdentityStatus.AMBIGUOUS, 2, "conflict")
-        val unique = MomoSayHiPlatformIdentityReadout("sample-id", MomoSayHiPlatformIdentityStatus.CONFIRMED, 1, "unique")
+        val missing = MomoPlatformIdentityReadout(null, MomoPlatformIdentityStatus.MISSING, 0, "missing")
+        val conflict = MomoPlatformIdentityReadout(null, MomoPlatformIdentityStatus.AMBIGUOUS, 2, "conflict")
+        val unique = MomoPlatformIdentityReadout("sample-id", MomoPlatformIdentityStatus.CONFIRMED, 1, "unique")
         assertEquals(MomoIdentityVerificationResult.IDENTITY_RETRYABLE, classifyMomoProfileIdentity(missing, null))
         assertEquals(MomoIdentityVerificationResult.IDENTITY_RETRYABLE, classifyMomoProfileIdentity(unique, null))
         assertEquals(MomoIdentityVerificationResult.IDENTITY_RETRYABLE, classifyMomoProfileIdentity(missing, verified))
@@ -1132,7 +1167,7 @@ class MomoIdentityProfileRecoveryTest {
                 MomoAvatarClickTransactionState.AVATAR_LOCATING,
                 MomoAvatarClickTransactionState.AVATAR_IDENTITY_VERIFYING,
                 MomoAvatarClickTransactionState.AVATAR_CLICKING).forEach {
-                state.transitionAvatarClickState(this, it, "fixture", {})
+                this.transitionAvatarClickState(it, "fixture", {})
             }
         }
         val rejected = begin()
@@ -1159,13 +1194,13 @@ class MomoIdentityProfileRecoveryTest {
         assertEquals(InboxIdentityCaptureStage.WAITING_PROFILE, retry.stage)
         state.applyAvatarGestureResult(retry, GestureExecutionStatus.REJECTED, {})
         assertTrue(state.pendingInboxIdentityCapture === retry)
-        val gate = MomoSayHiProfileDeferredRetryGate(sameWindowProbeDelayMs = 500L)
+        val gate = MomoProfileDeferredRetryGate(sameWindowProbeDelayMs = 500L)
         assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED,
-            gate.settle(MomoSayHiProfileDeferredRetryGate.classifyResult(GestureExecutionStatus.DEFERRED), "first", window, 1000L))
+            gate.settle(MomoProfileDeferredRetryGate.classifyResult(GestureExecutionStatus.DEFERRED), "first", window, 1000L))
         assertFalse(gate.mayAttempt(window, 1499L))
         assertTrue(gate.mayAttempt(window, 1500L))
         assertEquals(ProfileScrollOutcome.COMPLETED,
-            gate.settle(MomoSayHiProfileDeferredRetryGate.classifyResult(GestureExecutionStatus.COMPLETED), "second", window, 1500L))
+            gate.settle(MomoProfileDeferredRetryGate.classifyResult(GestureExecutionStatus.COMPLETED), "second", window, 1500L))
         assertNull(state.cachedPlatformId(key))
         assertFalse(state.hasReturnReinspection(key))
         // Independent source verification and ID read are supplied by the fixture.
@@ -3768,13 +3803,13 @@ class R05AvatarTransactionMigrationTest {
         assertNull(state.checkCaptureAdmission(key, log))
         assertNull(state.registerCapture(key, first, log))
         assertEquals(ContactIdentityCaptureRequestResult.IN_PROGRESS, state.checkCaptureAdmission(key, log))
-        state.transitionAvatarClickState(first, MomoAvatarClickTransactionState.AVATAR_COMPLETED, "illegal", log)
+        first.transitionAvatarClickState(MomoAvatarClickTransactionState.AVATAR_COMPLETED, "illegal", log)
         assertEquals(MomoAvatarClickTransactionState.AVATAR_CLICK_PREPARING, first.avatarClickState)
         listOf(MomoAvatarClickTransactionState.AVATAR_PAGE_READING,
             MomoAvatarClickTransactionState.AVATAR_LOCATING,
             MomoAvatarClickTransactionState.AVATAR_IDENTITY_VERIFYING,
             MomoAvatarClickTransactionState.AVATAR_CLICKING).forEach {
-            state.transitionAvatarClickState(first, it, "fixture", log)
+            first.transitionAvatarClickState(it, "fixture", log)
         }
         state.applyAvatarGestureResult(first, GestureExecutionStatus.COMPLETED, log)
         assertEquals(InboxIdentityCaptureStage.WAITING_PROFILE, first.stage)

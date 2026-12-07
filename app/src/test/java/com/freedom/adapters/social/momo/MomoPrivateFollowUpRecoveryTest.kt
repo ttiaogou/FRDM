@@ -1,5 +1,25 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsAvatarTargetPolicy
+
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsCardDeckFacts
+
+import com.freedom.features.shared.popup.PopupEvidence
+
+import com.freedom.adapters.social.momo.shared.popup.MomoPopupSafetyRetryPolicy
+
+import com.freedom.adapters.social.momo.shared.popup.MomoPopupScanDepthPolicy
+
+import com.freedom.adapters.social.momo.shared.popup.MomoPopupCandidatePolicy
+
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsNavigationEvidencePolicy
+
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationTargetEvidence
+
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationEvidenceInspector
+
+import com.freedom.adapters.social.momo.shared.navigation.MomoCompletionBackRetryGate
+
 import com.freedom.core.accessibility.api.*
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.core.runtime.TaskCoordinator
@@ -1263,6 +1283,30 @@ class MomoInterceptionRecoveryPolicyTest {
 class MomoPopupCandidatePolicyTest {
     private val cardActivity = MomoSayHiPageContract.CARD_ACTIVITY
 
+
+    private fun isExpectedGreetingsDeck(activityClass: String?, inherited: Boolean, viewId: String): Boolean =
+        MomoReceivedGreetingsCardDeckFacts.classify(activityClass, inherited, viewId).insideExpectedContent
+
+    private fun scoreDeckCandidate(
+        activityClass: String?, insideExpectedSayHiCardDeck: Boolean, viewId: String,
+        dismissable: Boolean, dialogClass: Boolean, centeredOverlay: Boolean
+    ): Int {
+        val facts = MomoReceivedGreetingsCardDeckFacts.classify(activityClass, insideExpectedSayHiCardDeck, viewId)
+        return MomoPopupCandidatePolicy.candidateScore(
+            facts.insideExpectedContent, facts.knownExpectedStructure, dismissable, dialogClass, centeredOverlay
+        )
+    }
+
+    private fun expectedCandidateSuppressed(
+        activityClass: String?, insideExpectedSayHiCardDeck: Boolean, viewId: String,
+        dismissable: Boolean, centeredOverlay: Boolean, dialogClass: Boolean
+    ): Boolean {
+        val facts = MomoReceivedGreetingsCardDeckFacts.classify(activityClass, insideExpectedSayHiCardDeck, viewId)
+        return MomoPopupCandidatePolicy.isExpectedContentCandidateSuppressed(
+            facts.insideExpectedContent, facts.knownExpectedStructure, dismissable, centeredOverlay, dialogClass
+        )
+    }
+
     @Test
     fun ordinaryAndSafetyInspectionSharePopupGeometryCueAndCloseFacts() {
         assertTrue(MomoPopupCandidatePolicy.isDialogLikeClassName("android.app.AlertDialog"))
@@ -1278,7 +1322,7 @@ class MomoPopupCandidatePolicyTest {
         assertTrue(MomoPopupCandidatePolicy.hasPopupContentCue(listOf("系统提示")))
         assertTrue(MomoPopupCandidatePolicy.isSafeCloseControl("关闭", ""))
         assertFalse(MomoPopupCandidatePolicy.isSafeCloseControl("允许", "com.immomo.momo:id/close"))
-        assertEquals(0, MomoPopupCandidatePolicy.candidateScore(
+        assertEquals(0, scoreDeckCandidate(
             activityClass = cardActivity,
             insideExpectedSayHiCardDeck = true,
             viewId = "com.immomo.momo:id/slideStackView",
@@ -1291,21 +1335,21 @@ class MomoPopupCandidatePolicyTest {
     @Test
     fun recognizesOnlyTheProfileCardSlideStackAsExpectedDeck() {
         assertTrue(
-            MomoPopupCandidatePolicy.isInsideExpectedSayHiCardDeck(
+            isExpectedGreetingsDeck(
                 activityClass = cardActivity,
                 inherited = false,
-                viewId = MomoPopupCandidatePolicy.SAY_HI_CARD_STACK_VIEW_ID
+                viewId = com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsCardDeckFacts.STACK_VIEW_ID
             )
         )
         assertFalse(
-            MomoPopupCandidatePolicy.isInsideExpectedSayHiCardDeck(
+            isExpectedGreetingsDeck(
                 activityClass = MomoSayHiPageContract.LIST_ACTIVITY,
                 inherited = false,
-                viewId = MomoPopupCandidatePolicy.SAY_HI_CARD_STACK_VIEW_ID
+                viewId = com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsCardDeckFacts.STACK_VIEW_ID
             )
         )
         assertFalse(
-            MomoPopupCandidatePolicy.isInsideExpectedSayHiCardDeck(
+            isExpectedGreetingsDeck(
                 activityClass = cardActivity,
                 inherited = false,
                 viewId = "com.immomo.momo:id/view_container"
@@ -1315,7 +1359,7 @@ class MomoPopupCandidatePolicyTest {
 
     @Test
     fun centeredCardLayersAndTheirContentAreNotCountedAsSeparatePopups() {
-        val insideDeck = MomoPopupCandidatePolicy.isInsideExpectedSayHiCardDeck(
+        val insideDeck = isExpectedGreetingsDeck(
             activityClass = cardActivity,
             inherited = true,
             viewId = "com.immomo.momo:id/slidecard_layout"
@@ -1323,14 +1367,14 @@ class MomoPopupCandidatePolicyTest {
 
         assertEquals(
             0,
-            MomoPopupCandidatePolicy.candidateScore(
+            scoreDeckCandidate(
                 cardActivity, insideDeck, "com.immomo.momo:id/slidecard_layout",
                 dismissable = false, dialogClass = false, centeredOverlay = true
             )
         )
         assertEquals(
             0,
-            MomoPopupCandidatePolicy.candidateScore(
+            scoreDeckCandidate(
                 cardActivity, insideDeck, "", 
                 dismissable = false, dialogClass = false, centeredOverlay = true
             )
@@ -1349,12 +1393,12 @@ class MomoPopupCandidatePolicyTest {
         var candidates = 0
         var ignoredExpectedDeckCandidates = 0
         expectedDeckNodes.forEach { viewId ->
-            val insideDeck = MomoPopupCandidatePolicy.isInsideExpectedSayHiCardDeck(
+            val insideDeck = isExpectedGreetingsDeck(
                 activityClass = cardActivity,
                 inherited = true,
                 viewId = viewId
             )
-            val score = MomoPopupCandidatePolicy.candidateScore(
+            val score = scoreDeckCandidate(
                 activityClass = cardActivity,
                 insideExpectedSayHiCardDeck = insideDeck,
                 viewId = viewId,
@@ -1363,7 +1407,7 @@ class MomoPopupCandidatePolicyTest {
                 centeredOverlay = true
             )
             if (score > 0) candidates++
-            if (score == 0 && MomoPopupCandidatePolicy.isExpectedDeckCandidateSuppressed(
+            if (score == 0 && expectedCandidateSuppressed(
                     activityClass = cardActivity,
                     insideExpectedSayHiCardDeck = insideDeck,
                     viewId = viewId,
@@ -1385,14 +1429,14 @@ class MomoPopupCandidatePolicyTest {
         val insideDeck = true
         assertEquals(
             90,
-            MomoPopupCandidatePolicy.candidateScore(
+            scoreDeckCandidate(
                 cardActivity, insideDeck, "", 
                 dismissable = false, dialogClass = true, centeredOverlay = true
             )
         )
         assertEquals(
             100,
-            MomoPopupCandidatePolicy.candidateScore(
+            scoreDeckCandidate(
                 cardActivity, insideDeck, "com.immomo.momo:id/unknown_overlay",
                 dismissable = true, dialogClass = false, centeredOverlay = false
             )
@@ -1403,21 +1447,21 @@ class MomoPopupCandidatePolicyTest {
     fun realOverlaysOutsideExpectedDeckKeepTheirExistingScores() {
         assertEquals(
             100,
-            MomoPopupCandidatePolicy.candidateScore(
+            scoreDeckCandidate(
                 cardActivity, false, "com.immomo.momo:id/external_dialog",
                 dismissable = true, dialogClass = false, centeredOverlay = true
             )
         )
         assertEquals(
             90,
-            MomoPopupCandidatePolicy.candidateScore(
+            scoreDeckCandidate(
                 cardActivity, false, "com.immomo.momo:id/external_dialog",
                 dismissable = false, dialogClass = true, centeredOverlay = true
             )
         )
         assertEquals(
             20,
-            MomoPopupCandidatePolicy.candidateScore(
+            scoreDeckCandidate(
                 MomoSayHiPageContract.LIST_ACTIVITY, false, "",
                 dismissable = false, dialogClass = false, centeredOverlay = true
             )
@@ -1427,19 +1471,19 @@ class MomoPopupCandidatePolicyTest {
     @Test
     fun expectedDeckSuppressionDoesNotHideExplicitModalSemantics() {
         assertTrue(
-            MomoPopupCandidatePolicy.isExpectedDeckCandidateSuppressed(
+            expectedCandidateSuppressed(
                 cardActivity, true, "com.immomo.momo:id/slidecard_layout",
                 dismissable = false, centeredOverlay = true, dialogClass = false
             )
         )
         assertFalse(
-            MomoPopupCandidatePolicy.isExpectedDeckCandidateSuppressed(
+            expectedCandidateSuppressed(
                 cardActivity, true, "", 
                 dismissable = false, centeredOverlay = true, dialogClass = true
             )
         )
         assertFalse(
-            MomoPopupCandidatePolicy.isExpectedDeckCandidateSuppressed(
+            expectedCandidateSuppressed(
                 MomoSayHiPageContract.LIST_ACTIVITY, true, "",
                 dismissable = false, centeredOverlay = true, dialogClass = false
             )
@@ -2305,7 +2349,7 @@ class MomoCompletionBackRetryGateTest {
 
 class R04HelperConvergenceTest {
     @Test fun sharedGeometryKeepsInclusiveEdgesAndRejectsEmptyBounds() {
-        val policy = MomoSayHiAvatarTargetPolicy
+        val policy = MomoReceivedGreetingsAvatarTargetPolicy
         val outer = ScreenRect(10, 20, 100, 200)
         assertTrue(policy.contains(outer, outer))
         assertTrue(policy.contains(outer, ScreenRect(10, 20, 20, 30)))
@@ -2320,7 +2364,11 @@ class R04HelperConvergenceTest {
     }
 
     @Test fun diagnosticFormattingKeepsExactFieldsOrderAndLimit() {
-        val inspector = MomoSayHiNavigationEvidenceInspector()
+        val inspector = MomoNavigationEvidenceInspector(
+            entryLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.entryLabelTokens,
+            relatedLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.relatedLabelTokens,
+            toggleLabelTokens = MomoInterceptionRecoveryPolicy.navigationToggleLabelTokens
+        )
         val evidence = MomoNavigationTargetEvidence(
             path = listOf(0, 2), className = "android.widget.TextView", viewId = "fixture:id/title",
             bounds = ScreenRect(10, 20, 30, 40), visible = true, enabled = true,
@@ -2337,7 +2385,7 @@ class R04HelperConvergenceTest {
 /** R04: fixed original policy outcomes, including rejected evidence and opaque keys. */
 class R04MomoReadOnlyMigrationTest {
     @Test fun titleNormalizationAndAnchorHashKeepOriginalExactSemantics() {
-        val policy = MomoSayHiIdentityFingerprintPolicy
+        val policy = com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy
         assertEquals("", policy.normalizeIdentityDisplayName(null))
         assertEquals("é A", policy.normalizeIdentityDisplayName("  e\u0301\t A  "))
         assertEquals("é A", policy.extractChatPeerName(" 与e\u0301\t A对话 "))

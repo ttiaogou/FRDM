@@ -221,7 +221,7 @@ class IdentityReuseAuthorityTest(unittest.TestCase):
             self.assertIn(token, body)
         for token in ("upsertContact", "idFactory(", "dispatchGesture", "AccessibilityNodeInfo"):
             self.assertNotIn(token, body)
-        components = (ROOT / COMPONENTS).read_text(encoding="utf-8")
+        components = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/shared/profile/MomoInboxIdentityCaptureState.kt").read_text(encoding="utf-8")
         self.assertIn("key in failedInboxIdentityCaptureKeys ||", components)
         self.assertIn("pendingInboxIdentityCapture?.anchor?.opaqueKey() == key", components)
         runtime = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
@@ -650,14 +650,15 @@ class HistoricalArchitectureA03BoundaryTest(unittest.TestCase):
         self.assertFalse(("passesSayHiListFilter" in recoveryCandidates))
         processing_code = mask_kotlin_non_code(processing)
         self.assertTrue(0 <= processing_code.find("val pendingReturns =") < processing_code.find("val unprocessedCandidates ="))
-        profile = adapter.split("private fun inspectPendingSayHiAvatarProfile(", 1)[-1].split("private sealed class IdentityProfileReadStep", 1)[0]
+        transaction = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/shared/profile/MomoIdentityProfileTransaction.kt").read_text(encoding="utf-8")
+        profile = adapter.split("private fun inspectPendingSayHiAvatarProfile(", 1)[-1].split("private fun returnFromSayHiIdentityProfile(", 1)[0]
         profile_code = mask_kotlin_non_code(profile)
-        shared = adapter.split("private fun advanceIdentityProfileCapture(", 1)[-1].split("private fun isIdentityProfileActionWindow(", 1)[0]
+        shared = transaction.split("fun advanceIdentityProfileCapture(", 1)[-1].split("fun isIdentityProfileActionWindow(", 1)[0]
         shared_code = mask_kotlin_non_code(shared)
         self.assertEqual(0, len(re.findall(r"\baccessibilityGateway\s*\.\s*inspectActiveWindow\s*\(", profile_code)))
         self.assertEqual(1, len(re.findall(r"\baccessibilityGateway\s*\.\s*inspectActiveWindow\s*\(", shared_code)))
         self.assertTrue(0 <= profile_code.find("advanceIdentityProfileCapture(") < profile_code.find("MomoConversationFilterEvidenceParser.fromProfile(tree)"))
-        self.assertTrue(0 <= shared_code.find("val greetingsList = isReceivedGreetingsListConfirmed()") < shared_code.find("onProfileObserved(tree)"))
+        self.assertTrue(0 <= shared_code.find("val source = currentSourceEvidence()") < shared_code.find("onProfileObserved(tree)"))
         self.assertTrue(0 <= shared_code.find("onProfileObserved(tree)") < shared_code.find("executeIdentityProfileScroll("))
         self.assertTrue(("root.taskLaunchParametersRepository.read().conversationFilterSettings()" in composition))
 

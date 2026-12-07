@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.profile.MomoProfileDistanceEvidence
+
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.features.aireply.policy.ConversationFilterEvidence
@@ -22,7 +24,7 @@ internal object MomoConversationFilterEvidenceParser {
         }
         val distance = listOf("hi_message_timestamp", "hilist_tv_distance").flatMap { id ->
             visible.filter { it.viewId == PREFIX + id }.flatMap { tokens(it.text) }
-        }.mapNotNull(MomoSayHiProfileParser::parseDistanceToken).distinct().singleOrNull()
+        }.mapNotNull(MomoProfileDistanceEvidence::parseDistanceToken).distinct().singleOrNull()
         // Device cross-check: profile_container/hi_message_timestamp has the same
         // distance + activity pair as the verified profile. The greeting clock instead
         // belongs to hi_message_msg_container/hilist_tv_distance. Do not infer presence
@@ -33,7 +35,7 @@ internal object MomoConversationFilterEvidenceParser {
         }
         val pair = timestamp?.text?.split('·')?.map(String::trim)
         val activeMinutes = pair?.takeIf { it.size == 2 && distance != null &&
-            MomoSayHiProfileParser.parseDistanceToken(it[0]) == distance
+            MomoProfileDistanceEvidence.parseDistanceToken(it[0]) == distance
         }?.get(1)?.let(::parseActivityMinutes)
         return ConversationFilterEvidence(
             lastActiveMinutes = activeMinutes,
@@ -54,7 +56,7 @@ internal object MomoConversationFilterEvidenceParser {
         val fields = tokens(info?.text)
         return ConversationFilterEvidence(
             lastActiveMinutes = fields.mapNotNull(::parseActivityMinutes).distinct().singleOrNull(),
-            distanceKm = fields.mapNotNull(MomoSayHiProfileParser::parseDistanceToken).distinct().singleOrNull(),
+            distanceKm = fields.mapNotNull(MomoProfileDistanceEvidence::parseDistanceToken).distinct().singleOrNull(),
             age = readAge(scoped, badge)
         )
     }
