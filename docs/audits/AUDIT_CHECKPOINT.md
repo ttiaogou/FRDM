@@ -1,5 +1,14 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-R6 — 最终反向复审与集中防退化（PARTIAL；CI_PENDING）
+
+- 固定返工起点 `e0af8ead2c12dad95385b24ce7779112f3364e8a` 至 R5 基线 `4b08047f66cb0ee5a65b4e1c517e2ebc817f2c77`：远端 compare ahead=8、behind=0、34 个变更文件、+1148/-563 行；无新增文件，删除仅专项授权的 1 Kotlin/6 XML。两端完整 Git tree（truncated=false）生产 src/main Kotlin 436→435 文件，6,203,694→6,224,259 bytes（净+20,565）；生产 Kotlin diff +633/-361 行，净+272。增量主要为真实子事务证据、命令绑定、私聊准备态分离、回执与退避、结构化来源及观测；非纯删减专项。未修改 AGENTS/规范分片、指纹策略文件、gesture 模块生产代码或 Gradle 配置。
+- 最新 R5 [CI 47754815612](https://github.com/ttiaogou/FRDM/actions/runs/47754815612) SUCCESS：从实际 job 日志核实 Group 1 312 tests OK；Groups 2–3 六模块 Gradle BUILD SUCCESSFUL，BUSINESS_CAPABILITY_EVIDENCE_PASSED 289 current-run reports、13 capability groups；Freedom/OCR 两 debug APK 构建及 FREEDOM_DEV_APK_SIGNING_VERIFIED 通过。CodeQL、Publish 按 workflow 条件 SKIPPED，非正式发布。此前 R1 47745265124、R2 47746982627、R3 47752739020、R4 47753644120 通过记录均保留。
+- 反向核验（定向当前 HEAD + 完整 diff/树，非再做八轮全仓语义审计）：A-03/B-06 消费实际 browsePageOwner/privateSearchCommandOwner 及原运行时 owner，旧 ownedBrowseDetailCommandConfirmed 不在 adapter/inspector；B-01/B-02/B-21 的普通观察式详情与真实恢复分离，AndroidRecoveryExecutionGate.assess 当前保留8处，观察式源/完整绑定与 strict send 合同分开；A-04 共用返回入口三条非派发路径进入 scheduleDeferredReturnRecheck，实际回执才进入 terminal，现有 AccountBrowseScheduler 单待办；B-34 原 programmaticActionLabel.contains/category 字符串控制已退役，滚动/点击 producer 有分类后传递；B-41 TouchInteractionMonitor 已直接接 addDiagnosticLog，其他 String producer 仍在；B-48/B-51 七文件确实不在当前树，专属 selector 测试和证据映射已退出，原菜单负例保留。历史冻结清单不重写。
+- 本批补强原 A05 `test_unattributedScrollRecoveryDoesNotSynthesizeTouchEndOrRepeatPreparation`：对真实 pipeline 源码做两个内存退化——恢复 click-only 分类、fallback 改回 raw normalizedEvent；两者必须被同一 producer→consumer 检查拒绝。对当前 HEAD 用等价字符串谓词现场复核 1 正 2 负结果符合预期；正式 Python unittest 仍由本次 CI 执行。原 B03 `undispatchedReturnUsesSharedBackoffAndKeepsTheVisitUntilActualReturn` 扩展 WAIT_FOR_LIST_RETURN 两个退避周期各20次普通 coalesced event，断言原 callback 不被替换、500/1000ms 与原 visit/列表位置保留；防止普通观察把退避重置为300ms。不新增测试用例/文件，不修改已有预期和生产代码。
+- 原 P6 10 个集中退化注入证据仍属于当时 SHA，不计为本轮重新执行；本环境无法通过 git 取得工作区（github.com DNS 不可达），没有完整 Gradle/Android SDK，因此本轮 Kotlin 实际退化执行 NOT_RUN，正式 R6 CI_PENDING。当前两处增强需在新 SHA CI 验证后才记工程门禁通过；不使用旧 CI 冒充新 SHA，不新增临时远端分支或变更正式 workflow。真机全部 NOT_RUN，正式核销不成立。
+- 剩余明确未核销：B-10 同窗不同 Activity 真实导航证据；B-11 X02 安全关闭目标/系统BACK规则冲突；B-18 普通 READY 弹窗关闭自锁及 ACTION_DISMISS 规则；B-29 真实媒体/资料/招呼转场证据及指纹授权；B-41 剩余 producer 类型/级别/cycle 迁移和统一 ZIP 设备验证；B-02/B-21 标题完全缺失无可靠身份的安全留项；B-36 OCR 双 IPC 外部兼容单独复核。R6 不将这些留项改成 CLOSED，不重复已通过的施工，下一阶段按独立 B-36 与剩余实际证据/授权处理。
+
 ## HTA-R5 — B-48 / B-51（实际退役；CI_PENDING）
 
 - 基线 PP-DEV `18c5bccaed8353042a24f7dfbc4aa840aa9d63c4`；R4 CI [47753644120](https://github.com/ttiaogou/FRDM/actions/runs/47753644120) SUCCESS；真机 NOT_RUN。用户此前明确批准 B-48 选择器及专属冗余测试、B-51 六个旧浮窗 XML 的整文件退役。仅此七个生产文件属授权删除范围。

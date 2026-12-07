@@ -1279,6 +1279,34 @@ class BrowseRecoveryBoundaryTest(unittest.TestCase):
         self.assertNotIn("programmaticActionLabel.contains(", classifier)
         self.assertIn("requiresInteractionRecheck(event, now, interactionContext)", fallback)
         self.assertIn("!requiresRecheck && interactionEventClassifier.isProgrammaticInteractionEvent(", fallback)
+        # R3 regressed when the producer still classified clicks only. Check
+        # the actual producer -> fallback contract, not the display label.
+        pipeline = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventPipeline.kt").read_text(encoding="utf-8")
+
+        def has_classified_browse_feedback(source):
+            start = "val browseInteractionEvent = if"
+            end = "val appLabel ="
+            if source.count(start) != 1 or end not in source.split(start, 1)[1]:
+                return False
+            producer, consumer = source.split(start, 1)[1].split(end, 1)
+            return all(token in producer for token in (
+                "RunMode.ACCOUNT_BROWSE", "AccessibilityEventType.VIEW_CLICKED",
+                "AccessibilityEventType.VIEW_SCROLLED",
+                "inputOriginDecision = inputOriginClassifier.classify(",
+                "event = normalizedEvent")) and (
+                "handleManualInteractionFallback(browseInteractionEvent)" in consumer
+                and "handleManualInteractionFallback(normalizedEvent)" not in consumer)
+
+        self.assertTrue(has_classified_browse_feedback(pipeline))
+        click_only = pipeline.replace(
+            "normalizedEvent.type in setOf(AccessibilityEventType.VIEW_CLICKED,\n                AccessibilityEventType.VIEW_SCROLLED)",
+            "normalizedEvent.type == AccessibilityEventType.VIEW_CLICKED")
+        self.assertNotEqual(pipeline, click_only)
+        self.assertFalse(has_classified_browse_feedback(click_only))
+        raw_feedback = pipeline.replace("handleManualInteractionFallback(browseInteractionEvent)",
+                                        "handleManualInteractionFallback(normalizedEvent)")
+        self.assertNotEqual(pipeline, raw_feedback)
+        self.assertFalse(has_classified_browse_feedback(raw_feedback))
         for origin in ("InputOrigin.PHYSICAL_USER", "InputOrigin.EXTERNAL_INJECTED", "InputOrigin.SELF_INJECTED"):
             self.assertIn(origin, hint)
         self.assertIn("event.inputOriginDecision?.origin !in setOf(", hint)

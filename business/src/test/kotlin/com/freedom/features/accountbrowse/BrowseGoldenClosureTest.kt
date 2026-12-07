@@ -3808,6 +3808,25 @@ class AccountBrowseManualRecoveryTest {
         runtime.cancelScheduledStep()
         runtime.scheduleDeferredReturnRecheck()
         assertEquals(500L, scheduler.nextDelay())
+        // An ordinary coalesced page event is not proof of a changed return
+        // condition. It may not replace an already armed return recheck.
+        val firstReturnRecheck = scheduler.nextCallback()
+        repeat(20) {
+            runtime.onCoalescedPageObservation(setOf(AccountBrowsePhase.WAIT_FOR_LIST_RETURN), 300L)
+        }
+        assertTrue(firstReturnRecheck === scheduler.nextCallback())
+        assertEquals(500L, scheduler.nextDelay())
+        scheduler.runNext()
+        runtime.scheduleDeferredReturnRecheck()
+        val secondReturnRecheck = scheduler.nextCallback()
+        repeat(20) {
+            runtime.onCoalescedPageObservation(setOf(AccountBrowsePhase.WAIT_FOR_LIST_RETURN), 300L)
+        }
+        assertTrue(secondReturnRecheck === scheduler.nextCallback())
+        assertEquals(1000L, scheduler.nextDelay())
+        assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, runtime.phase)
+        assertEquals("original-position", runtime.session.sourceSnapshot)
+        assertEquals("same-detail", runtime.session.detailFingerprint)
     }
 
     @Test
