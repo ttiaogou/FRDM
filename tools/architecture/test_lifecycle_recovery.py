@@ -593,9 +593,13 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
         )
         regressions = (
             (composition,
-             "checkpointRepository = root.sayHiTraversalCheckpointRepository",
-             "checkpointRepository = null",
-             "greetings checkpoint repository injection"),
+             "pagePort = receivedGreetingsWorkflow,\n                checkpointRepository = root.sayHiTraversalCheckpointRepository",
+             "pagePort = receivedGreetingsWorkflow,\n                checkpointRepository = null",
+             "greetings checkpoint repository injection (runtime)"),
+            (composition,
+             "platform = momoSocialAdapter,\n            checkpointRepository = root.sayHiTraversalCheckpointRepository",
+             "platform = momoSocialAdapter,\n            checkpointRepository = null",
+             "greetings checkpoint repository injection (platform)"),
             (scheduler, "identity.runGeneration == other.runGeneration",
              "identity.runGeneration != other.runGeneration", "run generation identity"),
             (scheduler, "identity.checkpointId == other.checkpointId",

@@ -2133,7 +2133,8 @@ def automatic_recovery_hard_boundary_violations(code_by_path: dict[str, str]) ->
         },
         "app/src/main/java/com/freedom/app/AppCompositionRoot.kt": {
             "message checkpoint repository injection": r"privateMessagesCheckpointRepository\s*=\s*root\.privateMessagesCheckpointRepository",
-            "greetings checkpoint repository injection": r"checkpointRepository\s*=\s*root\.sayHiTraversalCheckpointRepository",
+            "greetings checkpoint repository injection (runtime)": r"\bcreateReceivedGreetingsTaskIntegration\s*\(\s*pagePort\s*=\s*receivedGreetingsWorkflow\s*,\s*checkpointRepository\s*=\s*root\.sayHiTraversalCheckpointRepository\b",
+            "greetings checkpoint repository injection (platform)": r"\bcreateMomoReceivedGreetingsWorkflow\s*\(\s*platform\s*=\s*momoSocialAdapter\s*,\s*checkpointRepository\s*=\s*root\.sayHiTraversalCheckpointRepository\b",
         },
         "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": {
             "message verifier invocation": r"messageListCheckpointVerifier\.observe\s*\(",

@@ -336,7 +336,7 @@ RULES = {
         ["observeInterception = interceptionTransaction::observe",1],
     ],
     "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflowHost.kt": [
-        ["MomoReceivedGreetingsWorkflow(\n",1],
+        ["internal fun createMomoReceivedGreetingsWorkflow(",1],
         ["MomoAiPlatformOperations by platform",1],
     ],
     "app/src/main/java/com/freedom/adapters/social/momo/shared/MomoAiPlatformOperations.kt": [
@@ -403,6 +403,12 @@ def platform_ownership_violations(sources):
             actual = source.count(token)
             if actual != expected:
                 issues.append(f"{path}: {token}: expected {expected}, got {actual}")
+    greeting_host = MOMO + "receivedgreetings/MomoReceivedGreetingsWorkflowHost.kt"
+    if greeting_host in sources:
+        # Count the concrete constructor, not its name as a suffix of the factory.
+        count = len(re.findall(r"\bMomoReceivedGreetingsWorkflow\s*\(", sources[greeting_host]))
+        if count != 1:
+            issues.append(f"{greeting_host}: concrete workflow constructor: expected 1, got {count}")
     return issues
 
 
@@ -463,6 +469,14 @@ class PlatformComponentOwnershipTest(unittest.TestCase):
                 changed = dict(self.sources)
                 changed[path] = changed[path].replace(old, new, 1)
                 self.assertTrue(platform_ownership_violations(changed))
+        greeting_host = MOMO + "receivedgreetings/MomoReceivedGreetingsWorkflowHost.kt"
+        for count, replacement in ((0, "otherFactory("), (2, "MomoReceivedGreetingsWorkflow(MomoReceivedGreetingsWorkflow(")):
+            with self.subTest(concrete_workflow_constructors=count):
+                changed = dict(self.sources)
+                changed[greeting_host] = changed[greeting_host].replace(
+                    "= MomoReceivedGreetingsWorkflow(", "= " + replacement, 1)
+                self.assertTrue(any("concrete workflow constructor" in issue
+                                    for issue in platform_ownership_violations(changed)))
         for path in RULES:
             with self.subTest(missing=path):
                 changed = dict(self.sources)
