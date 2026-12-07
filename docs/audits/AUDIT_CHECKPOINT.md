@@ -6,6 +6,7 @@
 - A-03：撤除 UNKNOWN/NON_CHAT 即归属的旧推断；同根复用既有 BrowsePageEvidence，由 AccountBrowseRuntime 的阶段、真实卡片回执/当前 visit、地点关联及原导航恢复路径提供正向证明。UNCLASSIFIED 保留既有父租约但不确认子页；RunSessionCoordinator 的只读保持、正式接纳及原写权机制不变。
 - B-06：删除命令 ID 非空及私聊搜索前缀的正向空 Activity 授权；现有父租约与实际 pending command/visit、当前窗口及结构证据共同确认，统一安全检查成功后才投影 transactionChildWindowConfirmed。保留附近、相册/发送、评论、个人访问的实际事务与目标校验，以及原全局写权、遮挡、窗口/代次校验。地点返回继续消费原关联窗口证据。R2 的普通读取/身份与恢复门禁未提前修改。
 - 测试：在既有 MomoPageObservationProtectionTest、BrowseGoldenClosureTest、PrivateMessagesGoldenClosureTest 中覆盖未知、误归属、正向实际子页、错误代次、伪命令、过期命令和遮挡；更新旧架构结构断言以检验新 owner 证据，不删测试文件。本环境只有 GitHub 授权接口，无完整本地 Gradle 工作区；远端 CI、实际 Android 连续派发及真机回归待验，不记录为通过，不正式核销。
+- R1 首轮 CI [47744739714](https://github.com/ttiaogou/FRDM/actions/runs/47744739714) FAILURE：架构 311/312，唯一失败为 A05 的 test_private_detail_search_settle_rejection_releases_only_its_request_and_recovers；动作安全及业务闭环组 SUCCESS，后续构建跳过。根因为 R1 将手势结果接线从 lambda 改为 GestureExecutionListener.onResult 后遗漏该用例的旧文本定位。修复仅在既有 test_lifecycle_recovery.py 中显式定位实际 listener/onResult，限定回调范围；原六项恢复断言、去除恢复交接的独立负向退化断言均保留，新增定位唯一性及边界存在断言。按现行源码复核正向和去除恢复调用负向均符合预期（非完整 unittest/Gradle 执行）；生产源码不改，修复提交 CI_PENDING，设备 NOT_RUN，未核销。
 
 
 ## STG-E2 三来源动态执行接线（CI_PENDING / 设备 NOT_RUN）

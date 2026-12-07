@@ -1129,8 +1129,15 @@ class BrowseRecoveryBoundaryTest(unittest.TestCase):
         source = path.read_text(encoding="utf-8")
         body = source.split("private fun trySearchUnreadPrivateDetail(", 1)[-1].split(
             "private fun privateDetailSearchEligible(", 1)[0]
-        callback = body.split("gesturePolicy.execute(request) { result ->", 1)[-1].split(
-            "val submission = runCatching", 1)[0]
+        listener_start = "gesturePolicy.execute(request, object : GestureExecutionListener {"
+        callback_start = "override fun onResult(result: GestureExecutionResult) {"
+        callback_end = "}.getOrDefault(GestureSubmission.REJECTED)"
+        self.assertEqual(1, body.count(listener_start))
+        listener = body.split(listener_start, 1)[1]
+        self.assertEqual(1, listener.count(callback_start))
+        callback = listener.split(callback_start, 1)[1]
+        self.assertIn(callback_end, callback)
+        callback = callback.split(callback_end, 1)[0]
 
         def has_rejection_handoff(text):
             return all(token in text for token in (
