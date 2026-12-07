@@ -7,26 +7,17 @@
 - 首批 [CI 47775785774](https://github.com/ttiaogou/FRDM/actions/runs/47775785774) 的唯一 App 单测失败源于新增视频识别路径与既有缺 Activity 负例冲突；返工恢复原视频指纹两文件，保留既有失败断言并纠正首批新增冲突测试及映射。正式工程验收已通过，停止重复修复该 CI。
 - 余留限制：无匹配 Activity 视频识别和招呼卡片入口写入仍保留原保护，缺真实页面/转场的独立正反证据及设备复测。B-29 当前处置转 LIMITATION，已完成施工范围记为 CI_PASS；不将原事项整体 CLOSED，不移入核销索引，不虚构完成证据。后续仅在独立证据齐备时针对余留范围施工。本次仅回写台账和检查点，不改生产、测试或规范。
 
-## HTA-B-41 — 架构声明准入返工（CI_PENDING）
+## HTA-B-41 — 已实施 producer 迁移及架构准入返工（CI_PASS；LIMITATION）
 
-- 基线 PP-DEV `250e6a3f437689e5eaa546ad8734b839f52736a0`（B-10 已推送）。CI [47770903048](https://github.com/ttiaogou/FRDM/actions/runs/47770903048) 与 [47772864739](https://github.com/ttiaogou/FRDM/actions/runs/47772864739) 的动作/业务组均成功；架构 314 项均仅三处同源失败，均为现有 TargetAppReadinessController 内部唯一私有 DiagnosticReason 枚举未登记；构建作业跳过。
-- 审核该枚举只提供结构化诊断 reason/level，不持有业务、授权、状态或调度；在原 RUNTIME_COMPONENT_CEILINGS 的 TargetAppReadiness.kt 项精确登记一次声明，不扩大其他文件/符号上限，不修改计数算法及原断言。既有责任归属检测新增同文件重复枚举与额外协调器的阻断负例；原生产、规范、指纹、手势及配置不动，无新增删除文件。
-- 仅远端提交，静态范围核验后触发原完整 CI；新 CI_PENDING、真机 NOT_RUN。B-41 剩余 String relay/历史兼容及真机证据不在本返工范围，仍 IN_PROGRESS。B-10 业务组已通过上述 CI，但全量 CI/真机未验，不核销；B-29 不施工。
+- 返工提交 [4b900a29](https://github.com/ttiaogou/FRDM/commit/4b900a29b015f0e85726492d92f4630d09742dfb)。原 CI [47770903048](https://github.com/ttiaogou/FRDM/actions/runs/47770903048) 与 [47772864739](https://github.com/ttiaogou/FRDM/actions/runs/47772864739) 动作/业务组成功，314 项架构检测仅三项同源失败：TargetAppReadinessController 私有 DiagnosticReason 枚举未登记。原 RUNTIME_COMPONENT_CEILINGS 精确登记单一诊断声明，新增同文件重复枚举/额外协调器阻断负例，未扩其他符号上限、未改生产和计数算法或原断言。[CI 47773438686](https://github.com/ttiaogou/FRDM/actions/runs/47773438686) SUCCESS（`4b900a29b015f0e85726492d92f4630d09742dfb`）；后续 [CI 47777104280](https://github.com/ttiaogou/FRDM/actions/runs/47777104280) SUCCESS（`419f6dcf59771e199bf446cb6e598deae7ab1b06`）。四必需作业全部成功；CodeQL/Publish 按条件跳过。
+- 已实施范围：全局触摸及 InputOriginClassifier 账本由原 producer 发 typed RunDiagnosticInput，实际 action/window/generation、导航归因与拒绝事实保持，缺 Activity WARN，未确认 actor/task/cycle 不补造。模型传输保留 requestId/attempt/stage/HTTP status 与原 run 绑定；TargetAppReadinessController 从真实分支声明 reason/state/window/level；AI 草稿周期与动态浏览44处周期事实迁移至显式事件/category/result，实际错误级别和原业务合同保持。AppCompositionRoot 复用同一 RunDiagnosticsPort/RunDiagnosticsManager typed 入口原子校验原 run，保留旧 schema v1、不建立第二存储或导出入口。旧的施工细节及原证据见[返工前完整检查点](https://github.com/ttiaogou/FRDM/blob/419f6dcf59771e199bf446cb6e598deae7ab1b06/docs/audits/AUDIT_CHECKPOINT.md)。
+- 本次架构故障已验收，停止重复 CI 返工。剩余 Momo/OCR/GestureRuntime 周期 String relay、其他 legacy 消费者及相应精确级别/事件/因果合同未完成，历史 schema v1 保留；统一 ZIP 真机证据及事故连续计量 NOT_RUN。整项转 LIMITATION，后续仅治理剩余范围，不冒称全面退役或正式核销。
 
-## HTA-B-10 — 个人动态访问同窗不同 Activity 授权连续性（CI_PENDING）
+## HTA-B-10 — 个人动态访问同窗不同 Activity 授权连续性（CI_PASS；VERIFY_PENDING）
 
-- 基线 PP-DEV `f4b44cf42a6d9c92d18f26d7ebbd38daf5f29fa6`；基线 CI 47770903048 动作/业务组成功，架构组失败，三处同源于 B-41 TargetAppReadiness.DiagnosticReason 未登记的 core/runtime 声明，APK 作业跳过。本批不混入 B-41 修复或 B-29 指纹治理。
-- 根因：私聊/招呼 PersonalVisit.owns、附近 matchesChild 仅接受旧 Activity 的同窗代次变化；PersonalDynamicVisit.confirmIntermediateProfileReturn 要求旧 WindowRef 完全相等。合法同一访问内切换 Activity 时，结构证据存在但事务归属丢失。
-- 现有 PersonalDynamicVisit 持有唯一原访问内导航证据，与已有 pending 动作共同生存；个人动态 tab 使用原 NAVIGATION_ENTRY 归因能力，既有统一入口转发导航事实至原 AI 访问 owner，附近复用 attachNavigation。仅精确 sourceCommand/window/generation、同包同物理窗口、非中间窗口、严格新代次、真实目标 Activity 与新鲜结构、COMPLETED 回执共同确认跨 Activity 归属；动态退出的中间资料页须回到原资料 Activity。旧动作不迁移，原 lease/READY/触摸/最终手势门禁和独立父页返回确认保留；不改手势算法、参数、指纹、默认配置、业务抽样及节律。拒绝冲突、未派发、未知结果和旧命令；未取得关联或实际结构时保持原只读重检。未新增状态所有者或第二导航账本。
-- 复用 MomoIdentityProfileRecoveryTest（两 AI 父事务）及 BrowseGoldenClosureTest（附近正向完整返回、错误转场、UNKNOWN、NOT_DISPATCHED、触摸等负例），更新业务证据映射；模拟导航证据仅为组件回放，并非真机证据。待 CI、真机同窗 Activity 切换和返回证据；本批不正式核销，不进入 B-29。
-
-## HTA-B-41 续批 — 模型、目标应用状态、业务周期 producer（CI_PENDING）
-
-- 原始施工基线 PP-DEV `e1bc4ed7c8a841158751e4ddfe7391d138384e7f`；上一批 CI 47766543066 四个必需作业成功，CodeQL/Publish 跳过。施工期间 BIR-01-R1 文档提交 `eb0cc643de27d9db3b7c5ad5b3165603d15c6a9d` 与本批文件无重叠，按最新树叠加，不覆盖。
-- DeepSeek 与 OpenAI-compatible 共享 HTTP transport 的请求/响应元数据、wire 阶段及捕获失败改由原 producer 发出 RunDiagnosticInput；实际 requestId、attempt、stage、HTTP status 与原运行绑定；观察事实 INFO、捕获失败 WARN，模型生命周期的真实故障不被替代。保留原显示文本、wire schema v1、正文脱敏、模型请求/响应合同。
-- TargetAppReadinessController 从原决策分支声明稳定 reason、状态、窗口/Activity/代次、级别；普通未就绪是观察事实，缺配置 WARN、实际检查异常 ERROR；原 READY 与安全条件不变。AI 草稿周期使用真实请求/代次/任务与捕获 origin；模型异常、失败、重试、合法无发送及上下文数据事实按分支声明。动态浏览 44 个周期日志源点迁移为显式事件、category、result，已有窗口和 actionId 才传递，正常回执不冒充业务完成。均保留原业务动作、文案、调度及安全门禁。
-- AppCompositionRoot 使用同一 RunDiagnosticsPort/RunDiagnosticsManager typed 入口对原 run 原子校验，原 scope 缺失仅显示；不补造关联、不将异步结果挂到后来运行、不新建日志仓库。保留旧 schema、仍有消费者的兼容入口；Momo/OCR 与 GestureRuntime 的周期 String relay 等余量未迁移，仍 IN_PROGRESS，不宣称全面退役。
-- 既有 AI transport、状态观察和架构检查补充 typed 事实/真实异常级别/原 run 限制验证；无新增删除文件，不改规范、指纹、手势算法或默认配置。仅远端 GitHub 施工，CI_PENDING、真机与统一 ZIP NOT_RUN；本批不能正式核销 B-41。
+- 施工提交 [250e6a3](https://github.com/ttiaogou/FRDM/commit/250e6a3f437689e5eaa546ad8734b839f52736a0)。首轮 CI 47770903048 与 47772864739 动作/业务组成功，架构组因 B-41 单一私有枚举未登记产生三项同源失败。返工后 [CI 47773438686](https://github.com/ttiaogou/FRDM/actions/runs/47773438686) SUCCESS（`4b900a29b015f0e85726492d92f4630d09742dfb`）；后续 [CI 47777104280](https://github.com/ttiaogou/FRDM/actions/runs/47777104280) SUCCESS（`419f6dcf59771e199bf446cb6e598deae7ab1b06`）。两次通过的 CI 均为架构、动作安全/业务闭环、Freedom/OCR debug APK 四个必需作业成功；CodeQL/Publish 按条件跳过。
+- 根因与实现：私聊/招呼 PersonalVisit.owns、附近 matchesChild 仅接受旧 Activity 的同窗代次变化；PersonalDynamicVisit.confirmIntermediateProfileReturn 要求旧 WindowRef 完全相等。复用现有导航账本、NAVIGATION_ENTRY 归因、attachNavigation 及原访问 owner，单次 pending 动作证明必须精确 sourceCommand/window/generation、同包同物理窗、非中间窗、严格新代次、真实目标 Activity、新鲜结构与 COMPLETED 回执共同成立；动态退出的中间资料页仍须回到原资料 Activity。拒绝旧动作、冲突、未派发、未知结果和错误命令；未取得关联或结构时仅只读重检。原 lease/READY/触摸/手势与独立父页确认保持；无新增 owner 或导航账本。
+- MomoIdentityProfileRecoveryTest 与 BrowseGoldenClosureTest 正负例及业务证据映射通过自动化门禁；组件回放非真机证明。真机同窗不同 Activity 的合法转场、错误转场及完整返回 NOT_RUN，保留 VERIFY_PENDING，仅待设备证据，不重复本次施工、不整体核销。
 
 ## HTA-B-18 — 独立安全关闭及 B-11 首轮 CI 返工（CI_PENDING）
 
@@ -41,13 +32,6 @@
 - 基线 PP-DEV `c429d26454ea21da15fa17910cb18d648de5ee0c`。用户明确禁止系统 BACK，所有返回/弹窗关闭通过真实控件及统一物理手势。删除 AndroidAccessibilityGateway 两条系统 BACK 平台执行分支及专属 verified/bound BACK 接口、GlobalAccessibilityAction.BACK 与 VERIFIED_AI_BACK 写权；保留其他全局动作及原授权。资料页普通返回继续使用共享组件定位、原事务 owner/租约、重试门禁及终态后目的地确认。现有精确窗口校验迁移为物理返回提交前检查。
 - X02 dialog.h 真实关闭控件尚无现场证据；当前若仍存在独立 dialog.h，返回前使原重检样本失效，报告 PROFILE_DIALOG_CLOSE_TARGET_UNVERIFIED，保留父事务且不预约或消耗次数；不点击背后资料页、不猜测关闭坐标。仍需真实关闭能力与设备验收，非完整业务核销。B-18 安全弹窗处置和 ACTION_DISMISS 退役单列后续，不改普通 READY。
 - 原 A04/A03 结构检查和现有窗口/授权行为断言迁移至真实物理手势契约；新增旧系统 BACK 符号的负向检测，收紧唯一剩余全局动作调用计数。无新增或删除文件，不改规范、手势算法/参数、页面指纹、默认配置。仅远端 GitHub 施工，未执行本地 Gradle；CI_PENDING、真机 NOT_RUN，禁止冒称关闭。
-
-## HTA-B-41 续批 — 输入来源账本 producer 迁移（CI_PENDING）
-
-- 基线 PP-DEV `cebb5bfdbd9470caa7d072a476587f58c5237adb`。B-36 CI [47758093271](https://github.com/ttiaogou/FRDM/actions/runs/47758093271) 四必需 job SUCCESS（架构、动作/业务、Freedom及OCR APK），CodeQL/Publish SKIPPED；读取时 workflow 汇总仍 in_progress，不冒称汇总已完成。
-- 仅迁移已登记 B-41 的 InputOriginClassifier：原 String callback 改 RunDiagnosticInput；登记、settle、导航 ATTACHED/INTERMEDIATE/UNMATCHED/AMBIGUOUS、DESTINATION_OBSERVED、EXPECTED_REGISTERED/REJECTED 和 dispatch REJECTED 原分支直接产生 typed event；AppCompositionRoot 直接接既有 addDiagnosticLog。原日志文案、动作账本、时序、坐标、来源归因、导航票据、安全授权完全不变。实际 actionId、窗口、包、Activity、代次由原事实提供；未确认 actor/task/cycle 不补造。没有第二存储/导出入口。
-- 显式语义：REGISTERED 和 DESTINATION_OBSERVED 缺 Activity 时保留 WARN，其余正常账本登记/结算、归因歧义/未匹配、原已知拒绝 reason 为 INFO；这些是归因/派发事实，不是独立 runtime 故障。原真实 AndroidGestureDispatcher 六个 reject reason 和 AndroidAccessibilityGateway PLATFORM_BACK_REJECTED 均核对为 legacy INFO；不从任意元数据字符串推断 severity。真实业务派发失败/异常的其他 producer 不改，未移除历史 UNMATCHED 例外或 legacy toEvent。类别保留原正常文案的 LIFECYCLE/INPUT/NAVIGATION；缺 Activity WARN 保留原警告触发。签名按 producer eventType/reason 稳定；不保留 timestamp/显示文本的偶然分类。
-- 既有 InputEventObservationTest 两个用例增加 typed action/window/page、INFO/category/triggerLevel 对比、actor 不补造和导航关联断言；原归因行为断言不动。无新增/删除文件。当前仅 GitHub 远端接口，未执行本地 Gradle；CI_PENDING、真实 ZIP/事故连续计量 NOT_RUN。该批仅完成一个剩余 producer；仍有模型/状态及 cycle-bound String producer，缺精确级别、事件/因果绑定合同，不把固定 INFO 包装冒充整体迁移。B-10/B-11/B-18/B-29/B-02/B-21 原证据/授权限制不变，不扩范围。
 
 ## HTA-B-36 — OCR 单 IPC 实际退役（CI_PENDING）
 
