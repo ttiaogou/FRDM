@@ -7,6 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
 import com.freedom.features.aireply.ai.AiModelCallStage
 import com.freedom.features.aireply.ai.AiModelConfiguration
 import com.freedom.features.aireply.ai.AiModelMessage
@@ -128,8 +131,14 @@ class DeepSeekAiModelTransportTest {
         )
         val transport = DeepSeekAiModelTransport(configuration()) { connection }
         val logs = mutableListOf<String>()
-        transport.diagnosticLog = { logs.add(it) }
+        val typed = mutableListOf<RunDiagnosticInput>()
+        transport.diagnosticLog = { typed.add(it); logs.add(it.message) }
         val result = transport.execute(request().copy(attemptIndex = 1)).getOrThrow()
+        assertEquals(listOf("AI_TRANSPORT_REQUEST_METADATA", "AI_TRANSPORT_RESPONSE_METADATA"), typed.map { it.eventType })
+        assertEquals(listOf("REQUEST_ENCODING", "RESPONSE_PARSE"), typed.map { it.currentState })
+        assertEquals("PRESENT", typed.last().result)
+        assertTrue(typed.all { it.level == RunLogLevel.INFO && it.category == RunLogCategory.TASK &&
+            it.requestId == request().requestId && it.traceId == it.requestId && it.reason == "ATTEMPT_1" })
         assertTrue(logs.single { it.contains("DeepSeek REQUEST") }.contains("schemaCopies=1"))
         assertTrue(logs.single { it.contains("DeepSeek RESPONSE") }.contains("contentState=PRESENT"))
         assertTrue(logs.all { it.contains("attemptIndex=1") && !it.contains("你好") })
@@ -165,8 +174,9 @@ class DeepSeekAiModelTransportTest {
         val records = mutableListOf<String>()
         val logs = mutableListOf<String>()
         transport.wireDiagnostic = { records.add(it) }
-        transport.diagnosticLog = { logs.add(it) }
-        transport.wireDiagnosticLog = { logs.add(it) }
+        transport.diagnosticLog = { logs.add(it.message) }
+        val wireEvents = mutableListOf<RunDiagnosticInput>()
+        transport.wireDiagnosticLog = { wireEvents.add(it); logs.add(it.message) }
         val input = request().copy(attemptIndex = 1, conversation = listOf(
             AiModelMessage(AiModelMessage.Role.ASSISTANT, "还没睡"),
             AiModelMessage(AiModelMessage.Role.USER, "出来吃烧烤吗"),
@@ -175,6 +185,10 @@ class DeepSeekAiModelTransportTest {
         transport.execute(input).getOrThrow()
         val decoded = records.map { MiniJson.parse(it) as Map<*, *> }
         assertEquals(listOf("REQUEST_PREPARED", "REQUEST_WRITTEN", "HTTP_RESPONSE"), decoded.map { it["stage"] })
+        assertEquals(listOf("AI_TRANSPORT_WIRE_REQUEST_PREPARED", "AI_TRANSPORT_WIRE_REQUEST_WRITTEN",
+            "AI_TRANSPORT_WIRE_HTTP_RESPONSE"), wireEvents.map { it.eventType })
+        assertTrue(wireEvents.all { it.level == RunLogLevel.INFO && it.requestId == input.requestId && it.traceId == input.requestId })
+        assertEquals("HTTP_200", wireEvents.last().reason)
         val prepared = decoded.first()
         val actual = wireMessages(requestPayload(connection)).drop(1)
         val captured = prepared["messages"] as List<*>
@@ -191,6 +205,10 @@ class DeepSeekAiModelTransportTest {
         // A diagnostic exception cannot prevent the actual request from being sent.
         transport.wireDiagnostic = { error("diagnostic unavailable") }
         assertEquals("ok", transport.execute(input).getOrThrow().text)
+        val captureFailure = wireEvents.single { it.eventType == "AI_TRANSPORT_WIRE_CAPTURE_FAILED" }
+        assertEquals(RunLogLevel.WARN, captureFailure.level)
+        assertEquals(RunLogCategory.DATA_QUALITY, captureFailure.category)
+        assertEquals(input.requestId, captureFailure.requestId)
     }
 
     @Test
@@ -214,7 +232,7 @@ class DeepSeekAiModelTransportTest {
                     200, """{"choices":[{"message":{"content":"{\"action\":\"REPLY\",\"draft\":\"收到\"}"},"finish_reason":"stop"}]}""")
                 val transport = DeepSeekAiModelTransport(configuration()) { connection }
                 val logs = mutableListOf<String>()
-                transport.diagnosticLog = { logs.add(it) }
+                transport.diagnosticLog = { logs.add(it.message) }
                 val input = request(format).copy(conversation = sample, attemptIndex = attempt)
                 transport.execute(input).getOrThrow()
                 val payload = requestPayload(connection)
@@ -260,7 +278,7 @@ class DeepSeekAiModelTransportTest {
                 200, """{"choices":[{"message":{"content":"ok"}}]}""")
             val transport = DeepSeekAiModelTransport(configuration()) { connection }
             val logs = mutableListOf<String>()
-            transport.diagnosticLog = { logs.add(it) }
+            transport.diagnosticLog = { logs.add(it.message) }
             transport.execute(input).getOrThrow()
             val payload = requestPayload(connection)
             val wire = wireMessages(payload)

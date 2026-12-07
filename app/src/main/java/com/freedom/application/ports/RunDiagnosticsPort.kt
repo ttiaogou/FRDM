@@ -22,10 +22,11 @@ interface RunDiagnosticsPort {
     /** Diagnostic-only input; no monitor-history duplication is required. */
     fun recordInput(input: RunDiagnosticInput) {}
     /** Late producer callbacks must remain scoped to their original run. */
-    fun recordInputForRun(runId: String, input: RunDiagnosticInput) {}
+    fun recordInputForRun(runId: String, input: RunDiagnosticInput): Boolean = false
     /** Preserve a producer's original structured-event dedup admission. */
-    fun recordInputForRun(runId: String, input: RunDiagnosticInput, allowDedup: Boolean) =
+    fun recordInputForRun(runId: String, input: RunDiagnosticInput, allowDedup: Boolean) {
         recordInputForRun(runId, input)
+    }
     /** Capture the diagnostic origin at the producer's verified admission, not callback arrival. */
     fun captureBusinessCycleOrigin(taskId: String?, runGeneration: Long?): BusinessCycleOrigin? = null
     /** Same legacy ingress and classification, but anchored to the original source. */

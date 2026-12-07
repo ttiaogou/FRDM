@@ -1,5 +1,13 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-B-41 续批 — 模型、目标应用状态、业务周期 producer（CI_PENDING）
+
+- 原始施工基线 PP-DEV `e1bc4ed7c8a841158751e4ddfe7391d138384e7f`；上一批 CI 47766543066 四个必需作业成功，CodeQL/Publish 跳过。施工期间 BIR-01-R1 文档提交 `eb0cc643de27d9db3b7c5ad5b3165603d15c6a9d` 与本批文件无重叠，按最新树叠加，不覆盖。
+- DeepSeek 与 OpenAI-compatible 共享 HTTP transport 的请求/响应元数据、wire 阶段及捕获失败改由原 producer 发出 RunDiagnosticInput；实际 requestId、attempt、stage、HTTP status 与原运行绑定；观察事实 INFO、捕获失败 WARN，模型生命周期的真实故障不被替代。保留原显示文本、wire schema v1、正文脱敏、模型请求/响应合同。
+- TargetAppReadinessController 从原决策分支声明稳定 reason、状态、窗口/Activity/代次、级别；普通未就绪是观察事实，缺配置 WARN、实际检查异常 ERROR；原 READY 与安全条件不变。AI 草稿周期使用真实请求/代次/任务与捕获 origin；模型异常、失败、重试、合法无发送及上下文数据事实按分支声明。动态浏览 44 个周期日志源点迁移为显式事件、category、result，已有窗口和 actionId 才传递，正常回执不冒充业务完成。均保留原业务动作、文案、调度及安全门禁。
+- AppCompositionRoot 使用同一 RunDiagnosticsPort/RunDiagnosticsManager typed 入口对原 run 原子校验，原 scope 缺失仅显示；不补造关联、不将异步结果挂到后来运行、不新建日志仓库。保留旧 schema、仍有消费者的兼容入口；Momo/OCR 与 GestureRuntime 的周期 String relay 等余量未迁移，仍 IN_PROGRESS，不宣称全面退役。
+- 既有 AI transport、状态观察和架构检查补充 typed 事实/真实异常级别/原 run 限制验证；无新增删除文件，不改规范、指纹、手势算法或默认配置。仅远端 GitHub 施工，CI_PENDING、真机与统一 ZIP NOT_RUN；本批不能正式核销 B-41。
+
 ## HTA-B-18 — 独立安全关闭及 B-11 首轮 CI 返工（CI_PENDING）
 
 - 基线 PP-DEV `a768da7766d341ca32dd8a92d4ff87d79650a2d2`。用户裁决方案 A：仅精确待派发的安全关闭手势允许独立于普通业务 READY 检查，仍持现有写权、运行代次、owner、窗口与触摸/恢复保护。真实弹窗容器及关闭组件身份、边界、完整扫描和其他遮挡必须复验；不放开普通 READY，不新增敏感弹窗关闭规则。未派发退还次数，未知不重放。

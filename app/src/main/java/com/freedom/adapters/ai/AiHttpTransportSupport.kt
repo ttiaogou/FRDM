@@ -38,12 +38,12 @@ internal object AiHttpTransportSupport {
             wire.prepared(bodyBytes)
             trace.stage = AiModelCallStage.REQUEST_WRITE
             connection.outputStream.use { it.write(bodyBytes) }
-            wire.event("REQUEST_WRITTEN")
+            wire.event(AiContextWireDiagnostics.Stage.REQUEST_WRITTEN)
 
             trace.stage = AiModelCallStage.RESPONSE_STATUS
             val status = connection.responseCode
             trace.httpStatus = status
-            wire.event("HTTP_RESPONSE", status)
+            wire.event(AiContextWireDiagnostics.Stage.HTTP_RESPONSE, status)
             if (status !in 200..299) {
                 runCatching {
                     connection.errorStream?.use {
@@ -59,13 +59,13 @@ internal object AiHttpTransportSupport {
             trace.stage = AiModelCallStage.RESPONSE_PARSE
             return parseResponse(responseText, connection)
         } catch (timeout: SocketTimeoutException) {
-            wire.event("TRANSPORT_FAILED", trace.httpStatus)
+            wire.event(AiContextWireDiagnostics.Stage.TRANSPORT_FAILED, trace.httpStatus)
             throw AiModelHttpException("HTTP_TIMEOUT", retryable = true, cause = timeout)
         } catch (failure: AiModelHttpException) {
-            wire.event("TRANSPORT_FAILED", trace.httpStatus)
+            wire.event(AiContextWireDiagnostics.Stage.TRANSPORT_FAILED, trace.httpStatus)
             throw failure
         } catch (failure: Exception) {
-            wire.event("TRANSPORT_FAILED", trace.httpStatus)
+            wire.event(AiContextWireDiagnostics.Stage.TRANSPORT_FAILED, trace.httpStatus)
             throw AiModelHttpException("HTTP_TRANSPORT_FAILED", retryable = true, cause = failure)
         } finally {
             connection.disconnect()

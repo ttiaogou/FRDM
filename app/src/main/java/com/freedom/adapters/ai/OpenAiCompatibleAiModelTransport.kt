@@ -1,5 +1,8 @@
 package com.freedom.adapters.ai
 
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
 import com.freedom.features.aireply.ai.AiModelCallStage
 import com.freedom.features.aireply.ai.AiModelConfiguration
 import com.freedom.features.aireply.ai.AiModelMessage
@@ -95,7 +98,7 @@ internal class AiContextWireDiagnostics(
     private val provider: String,
     private val credential: String,
     private val sink: ((String) -> Unit)?,
-    private val log: (String) -> Unit
+    private val log: (RunDiagnosticInput) -> Unit
 ) {
     private val requestId = request.requestId.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,128}")) } ?: "UNKNOWN"
 
@@ -130,20 +133,34 @@ internal class AiContextWireDiagnostics(
                 "messages" to messages
             )
             emit("REQUEST_PREPARED", fields)
-            log("AI_CONTEXT_EGRESS requestId=$requestId;attemptIndex=${request.attemptIndex};provider=$provider;" +
+            log(input("REQUEST_PREPARED", RunLogLevel.INFO,
+                "AI_CONTEXT_EGRESS requestId=$requestId;attemptIndex=${request.attemptIndex};provider=$provider;" +
                 "logicalMessages=${request.conversation.size};wireMessages=${wire.size};wireConversationMessages=${messages.size};" +
-                "bodyBytes=${bodyBytes.size};stage=REQUEST_PREPARED")
-        }.onFailure { runCatching { log("AI_CONTEXT_EGRESS requestId=$requestId;attemptIndex=${request.attemptIndex};stage=CAPTURE_FAILED") } }
+                "bodyBytes=${bodyBytes.size};stage=REQUEST_PREPARED"))
+        }.onFailure { runCatching { log(input("CAPTURE_FAILED", RunLogLevel.WARN,
+            "AI_CONTEXT_EGRESS requestId=$requestId;attemptIndex=${request.attemptIndex};stage=CAPTURE_FAILED")) } }
     }
 
-    fun event(stage: String, status: Int? = null) {
+    enum class Stage { REQUEST_WRITTEN, HTTP_RESPONSE, TRANSPORT_FAILED }
+
+    fun event(stage: Stage, status: Int? = null) {
         if (sink == null) return
         runCatching {
-            emit(stage, if (status == null) emptyMap() else mapOf("httpStatus" to status))
-            log("AI_CONTEXT_EGRESS requestId=$requestId;attemptIndex=${request.attemptIndex};provider=$provider;" +
-                "stage=$stage;httpStatus=${status ?: "NONE"}")
+            emit(stage.name, if (status == null) emptyMap() else mapOf("httpStatus" to status))
+            // HTTP status and transport completion are stage evidence. The model owner
+            // already publishes the actual failed attempt/terminal with its own severity.
+            log(input(stage.name, RunLogLevel.INFO,
+                "AI_CONTEXT_EGRESS requestId=$requestId;attemptIndex=${request.attemptIndex};provider=$provider;" +
+                "stage=$stage;httpStatus=${status ?: "NONE"}", status))
         }
     }
+
+    private fun input(stage: String, level: RunLogLevel, message: String, status: Int? = null) =
+        RunDiagnosticInput(eventType = "AI_TRANSPORT_WIRE_$stage", level = level,
+            category = if (stage == "CAPTURE_FAILED") RunLogCategory.DATA_QUALITY else RunLogCategory.TASK,
+            component = "AiContextWireDiagnostics", message = message,
+            traceId = requestId, requestId = requestId, currentState = stage, result = stage,
+            reason = status?.let { "HTTP_$it" } ?: "ATTEMPT_${request.attemptIndex}")
 
     private fun emit(stage: String, fields: Map<String, Any?>) {
         val record = linkedMapOf<String, Any?>(
@@ -166,7 +183,7 @@ class OpenAiCompatibleAiModelTransport(
     }
 ) : AiModelTransport {
     internal var wireDiagnostic: ((String) -> Unit)? = null
-    internal var wireDiagnosticLog: (String) -> Unit = {}
+    internal var wireDiagnosticLog: (RunDiagnosticInput) -> Unit = {}
 
     override fun execute(request: AiModelRequest): Result<AiModelResult> = AiModelHttpCallTrace().capture { trace ->
         val config = configuration.normalized()

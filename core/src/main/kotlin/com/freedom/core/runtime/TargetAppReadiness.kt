@@ -1,6 +1,9 @@
 package com.freedom.core.runtime
 
 import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
 
 /**
  * Formal readiness of the target application for autonomous screen interaction.
@@ -20,7 +23,8 @@ data class TargetAppPageReadiness(
     /** A fresh inspection may be retried; this does not authorize a gesture. */
     val retryable: Boolean = false,
     /** Bound action proof for an owned subwindow with no independent Activity. */
-    val transactionChildWindowConfirmed: Boolean = false
+    val transactionChildWindowConfirmed: Boolean = false,
+    val inspectionErrorType: String? = null
 )
 
 data class TargetAppReadinessEvidence(
@@ -35,7 +39,8 @@ data class TargetAppReadinessEvidence(
     val businessPageReady: Boolean = false,
     val businessPageReason: String = "",
     /** Only a fresh command-bound page inspection may set this; ordinary probes default false. */
-    val transactionChildWindowConfirmed: Boolean = false
+    val transactionChildWindowConfirmed: Boolean = false,
+    val inspectionErrorType: String? = null
 )
 
 data class TargetAppReadinessSnapshot(
@@ -65,7 +70,7 @@ data class TargetAppReadinessSnapshot(
  */
 class TargetAppReadinessController(
     private val foregroundQuietPeriodMs: Long = DEFAULT_FOREGROUND_QUIET_PERIOD_MS,
-    private val onTransition: (TargetAppReadinessSnapshot, TargetAppReadinessSnapshot) -> Unit = { _, _ -> }
+    private val onTransition: (RunDiagnosticInput) -> Unit = {}
 ) {
     private val lock = Any()
     private var targetForegroundSinceUptimeMs: Long? = null
@@ -106,34 +111,35 @@ class TargetAppReadinessController(
         } else {
             0L
         }
-        val (status, reason) = when {
+        val (status, reason, diagnosticReason) = when {
             evidence.runMode == null ->
-                TargetAppReadinessStatus.UNKNOWN to "当前没有有效运行模式；禁止自主手势"
+                Triple(TargetAppReadinessStatus.UNKNOWN, "当前没有有效运行模式；禁止自主手势", DiagnosticReason.NO_RUN_MODE)
             !evidence.activeWindowAvailable || evidence.foregroundPackage.isBlank() ->
-                TargetAppReadinessStatus.STARTING to "尚未取得当前活动窗口；等待目标应用完成前台启动"
+                Triple(TargetAppReadinessStatus.STARTING, "尚未取得当前活动窗口；等待目标应用完成前台启动", DiagnosticReason.WINDOW_UNAVAILABLE)
             evidence.targetPackage.isBlank() ->
-                TargetAppReadinessStatus.BLOCKED to "目标应用包名尚未配置；禁止自主手势"
+                Triple(TargetAppReadinessStatus.BLOCKED, "目标应用包名尚未配置；禁止自主手势", DiagnosticReason.TARGET_NOT_CONFIGURED)
             evidence.foregroundPackage != evidence.targetPackage ->
-                TargetAppReadinessStatus.BLOCKED to
-                    "目标应用不在最前台：foreground=${evidence.foregroundPackage}；target=${evidence.targetPackage}"
+                Triple(TargetAppReadinessStatus.BLOCKED,
+                    "目标应用不在最前台：foreground=${evidence.foregroundPackage}；target=${evidence.targetPackage}", DiagnosticReason.FOREGROUND_CHANGED)
             evidence.windowId < 0 ->
-                TargetAppReadinessStatus.STARTING to "当前活动窗口身份尚未确认"
+                Triple(TargetAppReadinessStatus.STARTING, "当前活动窗口身份尚未确认", DiagnosticReason.WINDOW_ID_PENDING)
             !evidence.blockingReason.isNullOrBlank() ->
-                TargetAppReadinessStatus.BLOCKED to evidence.blockingReason
+                Triple(TargetAppReadinessStatus.BLOCKED, evidence.blockingReason, DiagnosticReason.OVERLAY_BLOCKED)
             evidence.activityClass.isBlank() &&
                 !(evidence.businessPageReady && evidence.transactionChildWindowConfirmed) ->
-                TargetAppReadinessStatus.STARTING to "当前 Activity 身份尚未确认"
+                Triple(TargetAppReadinessStatus.STARTING, "当前 Activity 身份尚未确认", DiagnosticReason.ACTIVITY_PENDING)
             !evidence.businessPageReady ->
-                TargetAppReadinessStatus.STARTING to evidence.businessPageReason.ifBlank {
+                Triple(TargetAppReadinessStatus.STARTING, evidence.businessPageReason.ifBlank {
                     "当前页面尚未达到该运行模式的可操作条件"
-                }
+                }, if (evidence.inspectionErrorType != null) DiagnosticReason.PAGE_INSPECTION_FAILED else DiagnosticReason.BUSINESS_PAGE_PENDING)
             foregroundQuietRemainingMs == null || foregroundQuietRemainingMs > 0L ->
-                TargetAppReadinessStatus.STARTING to
-                    "目标应用已进入前台；启动保护静默观察中；剩余=${foregroundQuietRemainingMs ?: foregroundQuietPeriodMs}ms；禁止自主手势"
-            else -> TargetAppReadinessStatus.READY to
+                Triple(TargetAppReadinessStatus.STARTING,
+                    "目标应用已进入前台；启动保护静默观察中；剩余=${foregroundQuietRemainingMs ?: foregroundQuietPeriodMs}ms；禁止自主手势", DiagnosticReason.FOREGROUND_QUIET)
+            else -> Triple(TargetAppReadinessStatus.READY,
                 if (evidence.activityClass.isBlank())
                     "当前事务子窗口及本次动作已确认；无需独立 Activity"
-                else "目标应用前台静默${foregroundQuietPeriodMs}ms已完成，Activity、窗口及业务页面条件均已确认"
+                else "目标应用前台静默${foregroundQuietPeriodMs}ms已完成，Activity、窗口及业务页面条件均已确认",
+                if (evidence.activityClass.isBlank()) DiagnosticReason.CHILD_READY else DiagnosticReason.PAGE_READY)
         }
 
         val next = TargetAppReadinessSnapshot(
@@ -156,7 +162,7 @@ class TargetAppReadinessController(
             previous.activityClass != next.activityClass || previous.windowId != next.windowId ||
             previous.pageGeneration != next.pageGeneration || previous.runMode != next.runMode
         ) {
-            runCatching { onTransition(previous, next) }
+            emitTransition(previous, next, diagnosticReason, evidence.inspectionErrorType)
         }
         return next
     }
@@ -169,7 +175,7 @@ class TargetAppReadinessController(
                 runMode = runMode,
                 observedAtUptimeMs = nowUptimeMs,
                 reason = reason
-            )
+            ), DiagnosticReason.START_REQUESTED
         )
     }
 
@@ -179,7 +185,7 @@ class TargetAppReadinessController(
                 status = TargetAppReadinessStatus.UNKNOWN,
                 observedAtUptimeMs = nowUptimeMs,
                 reason = reason
-            )
+            ), DiagnosticReason.INVALIDATED
         )
     }
 
@@ -187,7 +193,37 @@ class TargetAppReadinessController(
         const val DEFAULT_FOREGROUND_QUIET_PERIOD_MS = 5_000L
     }
 
-    private fun updateWithoutEvidence(next: TargetAppReadinessSnapshot) {
+    // Readiness is an observation, not a failure merely because permission is absent.
+    // Explicitly identify configuration faults without reading arbitrary reason text.
+    private enum class DiagnosticReason(val level: RunLogLevel = RunLogLevel.INFO) {
+        NO_RUN_MODE, WINDOW_UNAVAILABLE, TARGET_NOT_CONFIGURED(RunLogLevel.WARN),
+        FOREGROUND_CHANGED, WINDOW_ID_PENDING, OVERLAY_BLOCKED, ACTIVITY_PENDING,
+        BUSINESS_PAGE_PENDING, PAGE_INSPECTION_FAILED(RunLogLevel.ERROR), FOREGROUND_QUIET, CHILD_READY, PAGE_READY, START_REQUESTED, INVALIDATED
+    }
+
+    private fun emitTransition(previous: TargetAppReadinessSnapshot, current: TargetAppReadinessSnapshot,
+                               diagnosticReason: DiagnosticReason, inspectionErrorType: String? = null) {
+        runCatching {
+            onTransition(RunDiagnosticInput(
+                eventType = "TARGET_APP_READINESS_TRANSITION", level = diagnosticReason.level,
+                category = RunLogCategory.NAVIGATION, component = "TargetAppReadinessController",
+                message = "目标应用就绪状态[TRANSITION]：${previous.status}->${current.status}；" +
+                    "mode=${current.runMode?.name ?: "NONE"}；package=${current.foregroundPackage.ifBlank { "UNKNOWN" }}；" +
+                    "activity=${current.activityClass.ifBlank { "UNKNOWN" }}；windowId=${current.windowId}；" +
+                    "pageGeneration=${current.pageGeneration}；reason=${current.reason}",
+                previousState = previous.status.name, currentState = current.status.name,
+                result = current.status.name, reason = diagnosticReason.name,
+                errorType = inspectionErrorType.takeIf { diagnosticReason == DiagnosticReason.PAGE_INSPECTION_FAILED },
+                packageName = current.foregroundPackage.takeIf(String::isNotBlank),
+                activityClass = current.activityClass.takeIf(String::isNotBlank),
+                windowId = current.windowId.takeIf { it >= 0 },
+                pageGeneration = current.pageGeneration.takeIf { it >= 0 },
+                windowGeneration = current.pageGeneration.takeIf { it >= 0 }
+            ))
+        }
+    }
+
+    private fun updateWithoutEvidence(next: TargetAppReadinessSnapshot, diagnosticReason: DiagnosticReason) {
         val previous = synchronized(lock) {
             val old = snapshot
             snapshot = next
@@ -196,7 +232,7 @@ class TargetAppReadinessController(
         if (previous.status != next.status || previous.reason != next.reason ||
             previous.runMode != next.runMode
         ) {
-            runCatching { onTransition(previous, next) }
+            emitTransition(previous, next, diagnosticReason)
         }
     }
 }

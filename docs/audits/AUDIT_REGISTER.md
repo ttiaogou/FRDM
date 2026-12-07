@@ -15,7 +15,7 @@
 | HTA-B-11 | 资料返回/高 | X02 dialog.h 系统 BACK 与02/04冲突 | VERIFY_PENDING | 用户裁决禁止系统 BACK；平台及专用入口、枚举与旧授权退役；物理返回保持实时窗口/组件复验。dialog.h 缺已确认关闭控件，保留事务只读重检，不消耗派发次数；首轮 CI 47763895494 架构两项失败、动作/业务通过；本续批迁移遗留结构断言，待新 CI、真实关闭控件与设备返回证明，未核销 |
 | HTA-B-18 | 弹窗处置/高 | 普通 READY 可能阻断局部安全关闭；ACTION_DISMISS 规则冲突 | VERIFY_PENDING | 用户批准独立安全处置；绑定精确待派发命令、当前窗口和真实关闭控件，完整安全扫描及统一物理手势/写权，普通 READY 不变；旧节点关闭及专属授权退役；首轮 CI 47765831046 动作/业务组通过、架构两项旧断言失败；已迁移回调与外部弹窗证据检测，CI_PENDING、真机待验 |
 | HTA-B-29 | 页面身份/高 | 视频身份和资料/招呼 Activity 依赖 | LIMITATION | R4 不改受保护指纹；真实转场、视频结构及同窗身份正反证据待补，不凭组件推断页面 |
-| HTA-B-41 | 诊断生产者/高 | 现行文本推断与历史兼容同路径 | IN_PROGRESS | R4 全局触摸监控 producer 直接 typed input，旧 String callback 切换；B-41续批 InputOriginClassifier 账本/导航归因切换 typed input；其余模型/状态/cycle-bound String producer 保留待契约裁决；历史 schema v1 保留，续批 CI_PENDING、ZIP 真机待验 |
+| HTA-B-41 | 诊断生产者/高 | 现行文本推断与历史兼容同路径 | IN_PROGRESS | 全局触摸及输入来源账本已切 typed input；本续批模型传输、目标应用状态、AI草稿周期及动态浏览44处周期事实切 typed input，保留原 run/cycle/请求关联及实际异常级别；剩余 Momo/OCR/手势周期 String relay、其他 legacy 消费者及统一 ZIP 真机证据未核销；历史 schema v1 保留，本批 CI_PENDING |
 | HTA-A-04 | 浏览返回恢复/高 | 未派发仍 300ms 轮询 | VERIFY_PENDING | R3 共用返回入口消费共享有界退避；保留 visit 和实际目的页核验；首轮 CI 47750545221 整体失败（B-34 生产者缺口），本项新增用例未报失败；最终 CI 47752739020 SUCCESS，真机待验 |
 | HTA-B-34 | 浏览输入来源/高 | 动作、触摸描述及分类字符串参与控制 | VERIFY_PENDING | R3 迁移 typed kind、触摸事实及 ledger；未知/重叠安全复核；首轮 CI 47750545221 业务组 7 项失败，根因滚动 producer 未分类，已补齐原 classifier 接线；第二轮 CI 47751370947 因业务测试局部变量重名编译失败，已改名，第三轮 CI 47752739020 SUCCESS，真机待验 |
 | HTA-B-01 | 正常访问与恢复/高 | 普通观察式详情接纳、读取、采集及返回重复 Android 恢复门禁 | VERIFY_PENDING | R2 普通访问消费现有租约与当前访问证据；真正恢复/招呼准入/特殊安全返回继续保留；CI 47746982627 SUCCESS、真机待验 |

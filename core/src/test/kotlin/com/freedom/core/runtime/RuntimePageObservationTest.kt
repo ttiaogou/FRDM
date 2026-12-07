@@ -559,10 +559,8 @@ class TargetAppReadinessTest {
 
     @Test
     fun onlyFreshCompleteEvidenceCanSetReadyAndStopInvalidatesIt() {
-        val transitions = mutableListOf<Pair<TargetAppReadinessStatus, TargetAppReadinessStatus>>()
-        val controller = TargetAppReadinessController { previous, current ->
-            transitions += previous.status to current.status
-        }
+        val transitions = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        val controller = TargetAppReadinessController { transitions += it }
         val duringQuiet = controller.evaluate(readyEvidence(), 300L)
         assertEquals(TargetAppReadinessStatus.STARTING, duringQuiet.status)
         assertTrue(duringQuiet.reason.contains("静默观察中"))
@@ -574,7 +572,48 @@ class TargetAppReadinessTest {
 
         controller.invalidate("run stopped", 5_310L)
         assertEquals(TargetAppReadinessStatus.UNKNOWN, controller.current().status)
-        assertTrue(transitions.contains(TargetAppReadinessStatus.READY to TargetAppReadinessStatus.UNKNOWN))
+        assertTrue(transitions.any { it.previousState == "READY" && it.currentState == "UNKNOWN" })
+        assertTrue(transitions.all { it.eventType == "TARGET_APP_READINESS_TRANSITION" &&
+            it.level == com.freedom.core.logging.RunLogLevel.INFO })
+        val readyEvent = transitions.single { it.currentState == "READY" }
+        assertEquals("PAGE_READY", readyEvent.reason)
+        assertEquals(6, readyEvent.windowId)
+        assertEquals(9L, readyEvent.pageGeneration)
+        assertEquals(TARGET_PACKAGE, readyEvent.packageName)
+        assertEquals("INVALIDATED", transitions.last().reason)
+        assertNull(transitions.last().windowId)
+        assertNull(transitions.last().taskId)
+    }
+
+    @Test
+    fun readinessDiagnosticUsesObservedBranchRatherThanReasonKeywords() {
+        val events = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        val controller = TargetAppReadinessController(foregroundQuietPeriodMs = 0L) { events += it }
+        controller.evaluate(readyEvidence().copy(targetPackage = ""), 100L)
+        assertEquals("TARGET_NOT_CONFIGURED", events.last().reason)
+        assertEquals(com.freedom.core.logging.RunLogLevel.WARN, events.last().level)
+        controller.evaluate(readyEvidence().copy(businessPageReady = false,
+            businessPageReason = "UNKNOWN; 等待新鲜页面确认"), 200L)
+        assertEquals("BUSINESS_PAGE_PENDING", events.last().reason)
+        assertEquals(com.freedom.core.logging.RunLogLevel.INFO, events.last().level)
+        controller.evaluate(readyEvidence().copy(activityClass = "", transactionChildWindowConfirmed = true), 300L)
+        assertEquals("CHILD_READY", events.last().reason)
+        assertNull(events.last().activityClass)
+        assertEquals(com.freedom.core.logging.RunLogLevel.INFO, events.last().level)
+    }
+
+    @Test
+    fun readinessInspectionExceptionRemainsErrorWithoutGrantingReadiness() {
+        val events = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        val controller = TargetAppReadinessController(foregroundQuietPeriodMs = 0L) { events += it }
+        val state = controller.evaluate(readyEvidence().copy(
+            businessPageReady = false, businessPageReason = "unavailable",
+            inspectionErrorType = "IllegalStateException"
+        ), 100L)
+        assertEquals(TargetAppReadinessStatus.STARTING, state.status)
+        assertEquals("PAGE_INSPECTION_FAILED", events.single().reason)
+        assertEquals(com.freedom.core.logging.RunLogLevel.ERROR, events.single().level)
+        assertEquals("IllegalStateException", events.single().errorType)
     }
 
     @Test

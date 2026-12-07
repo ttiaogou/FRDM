@@ -5,6 +5,7 @@ import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.core.logging.RunLogLevel
+import com.freedom.core.logging.RunLogCategory
 import com.freedom.features.aireply.outgoingSendEvidenceKeys
 import com.freedom.features.aireply.sendMessageEvidenceKey
 import com.freedom.features.aireply.domain.message.ChatMessage
@@ -128,7 +129,7 @@ class AiReplyDraftCoordinator(
     private val requestIdFactory: () -> UUID = UUID::randomUUID,
     private val onDiagnosticLog: (RunDiagnosticInput) -> Unit = { onLog(it.message) },
     private val captureCycleOrigin: (String?, Long?) -> BusinessCycleOrigin? = { _, _ -> null },
-    private val onCycleLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) },
+    private val onCycleDiagnostic: (RunDiagnosticInput) -> Unit = { onLog(it.message) },
     private val createGatewayForOrigin: (AiModelConfiguration, BusinessCycleOrigin?) -> AiDecisionGateway =
         { configuration, _ -> createGateway(configuration) }
 ) {
@@ -730,7 +731,9 @@ class AiReplyDraftCoordinator(
             retireVisibleDraftAdmission(dedupeKey, requestId, requestGeneration)
             return reject("BACKGROUND_EXECUTOR_REJECTED")
         }
-        runCatching { onCycleLog(cycleOrigin, "AI 回复账本准入：已提交后台核验；账本认领完成前不会请求模型") }
+        cycleDiagnostic(cycleOrigin, requestId, requestGeneration, taskId, "AI_LEDGER_ADMISSION_SUBMITTED",
+            RunLogLevel.INFO, RunLogCategory.TASK, "SUBMITTED",
+            "AI 回复账本准入：已提交后台核验；账本认领完成前不会请求模型")
         return synchronousAdmissionResult ?: true
     }
 
@@ -914,16 +917,18 @@ class AiReplyDraftCoordinator(
                     retireVisibleDraftAdmission(taskRecord.requestKey, requestId, requestGeneration)
                     return false
                 }
-                runCatching { logContextDiagnostics(batch, visible, context, requestId, contextScope, cycleOrigin) }
+                runCatching { logContextDiagnostics(batch, visible, context, requestId, contextScope, cycleOrigin, requestGeneration, policy.taskId) }
                 val accepted = runCatching {
                     backgroundExecutor.execute {
                         try {
                             generateOnBackground(configuration, context, target, requestGeneration,
                                 requestId, policy, contextScope, cycleOrigin = cycleOrigin)
                         } catch (error: Throwable) {
-                            runCatching { onCycleLog(cycleOrigin,
-                                "AI 回复草稿生成失败：[DRAFT_GENERATION_FAILED]；requestId=$requestId；" +
-                                    "taskId=${policy.taskId}；exceptionType=${error.javaClass.simpleName}") }
+                            cycleDiagnostic(cycleOrigin, requestId, requestGeneration, policy.taskId,
+                                "AI_DRAFT_GENERATION_FAILURE", RunLogLevel.ERROR, RunLogCategory.TASK,
+                                "DRAFT_GENERATION_FAILED", "AI 回复草稿生成失败：[DRAFT_GENERATION_FAILED]；requestId=$requestId；" +
+                                    "taskId=${policy.taskId}；exceptionType=${error.javaClass.simpleName}",
+                                errorType = error.javaClass.simpleName)
                             finish("DRAFT_GENERATION_FAILED", requestGeneration)
                         }
                     }
@@ -938,7 +943,9 @@ class AiReplyDraftCoordinator(
                     }
                     return false
                 } else runCatching {
-                    onCycleLog(cycleOrigin, "AI 回复草稿：已提交后台模型请求；不会自动发送")
+                    cycleDiagnostic(cycleOrigin, requestId, requestGeneration, policy.taskId,
+                        "AI_DRAFT_MODEL_SUBMITTED", RunLogLevel.INFO, RunLogCategory.TASK, "SUBMITTED",
+                        "AI 回复草稿：已提交后台模型请求；不会自动发送")
                 }
                 return accepted
             }
@@ -983,14 +990,34 @@ class AiReplyDraftCoordinator(
         }
     }
 
+    /** Emit source facts, not a second model/ledger lifecycle. Retain the exact original
+     * request and cycle provenance, even when callbacks arrive after a later cycle opens. */
+    private fun cycleDiagnostic(origin: BusinessCycleOrigin?, requestId: String,
+                                requestGeneration: Long?, taskId: String?, type: String,
+                                level: RunLogLevel, category: RunLogCategory, result: String,
+                                message: String, reason: String? = null, errorType: String? = null,
+                                observationId: String? = null) {
+        runCatching { onCycleDiagnostic(RunDiagnosticInput(
+            eventType = type, level = level, category = category, component = "AiReplyDraftCoordinator",
+            message = message, taskId = taskId, traceId = requestId, requestId = requestId,
+            requestGeneration = requestGeneration, result = result, reason = reason,
+            errorType = errorType, observationId = observationId, cycleOrigin = origin
+        )) }
+    }
+
     private fun logContextDiagnostics(
         batch: ChatMessageBatch, visible: ConversationContext?, context: ConversationContext,
-        requestId: String, scope: ModelContextScope, cycleOrigin: BusinessCycleOrigin?
+        requestId: String, scope: ModelContextScope, cycleOrigin: BusinessCycleOrigin?,
+        requestGeneration: Long, taskId: String
     ) {
-        fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         val observation = diagnosticHash(batch.effectiveObservationBatchId)
+        fun log(type: String, result: String, message: String, reason: String? = null) {
+            cycleDiagnostic(cycleOrigin, requestId, requestGeneration, taskId,
+                type, RunLogLevel.INFO, RunLogCategory.DATA_QUALITY, result, message, reason,
+                observationId = observation)
+        }
         val rows = batch.messagesBottomToTop.asReversed()
-        log("AI_CONTEXT_SOURCE requestId=$requestId;observation=$observation;sourceMessages=${rows.size};" +
+        log("AI_CONTEXT_SOURCE", batch.status.name, "AI_CONTEXT_SOURCE requestId=$requestId;observation=$observation;sourceMessages=${rows.size};" +
             "batchStatus=${batch.status};truncated=${batch.truncated};scope=$scope")
         if (visible != null) {
             val evaluated = rows.map { it to AiSafeConversationText.visible(batch, it) }
@@ -1013,18 +1040,18 @@ class AiReplyDraftCoordinator(
                     !included -> "VISIBLE_CONTEXT_LIMIT"
                     else -> "ACCEPTED"
                 }
-                log("AI_CONTEXT_ADMISSION requestId=$requestId;sourceIndex=$index;row=${row ?: -1};" +
+                log("AI_CONTEXT_ADMISSION", if (included) "ACCEPTED" else "EXCLUDED", "AI_CONTEXT_ADMISSION requestId=$requestId;sourceIndex=$index;row=${row ?: -1};" +
                     "direction=${message.direction};type=${message.type};quality=${message.contentQuality};" +
                     "projection=${projection?.status ?: "NONE"};visualRegions=$visualRegions;accepted=$included;reason=$reason;" +
-                    "sourceChars=${message.content?.length ?: 0};contextChars=$contextChars")
+                    "sourceChars=${message.content?.length ?: 0};contextChars=$contextChars", reason)
             }
-            log("AI_CONTEXT_ADMISSION_SUMMARY requestId=$requestId;accepted=${selected.size};" +
+            log("AI_CONTEXT_ADMISSION_SUMMARY", "EVALUATED", "AI_CONTEXT_ADMISSION_SUMMARY requestId=$requestId;accepted=${selected.size};" +
                 "rejected=${rows.size - selected.size}")
         }
         val roles = context.messages.joinToString(",") { it.role.name }
         val counts = if (visible != null) "history=${context.messages.size - visible.messages.size};current=${visible.messages.size}"
             else "history=UNKNOWN;current=UNKNOWN"
-        log("AI_CONTEXT_MERGED requestId=$requestId;$counts;total=${context.messages.size};roles=$roles;scope=$scope")
+        log("AI_CONTEXT_MERGED", "MERGED", "AI_CONTEXT_MERGED requestId=$requestId;$counts;total=${context.messages.size};roles=$roles;scope=$scope")
     }
 
     private fun generateOnBackground(
@@ -1039,7 +1066,11 @@ class AiReplyDraftCoordinator(
         validNoSendRetryAttempt: Boolean = false,
         cycleOrigin: BusinessCycleOrigin? = requestTrace.originFor(requestId, requestGeneration, policy.taskId)
     ) {
-        fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
+        fun log(type: String, level: RunLogLevel, result: String, message: String, reason: String? = null,
+                errorType: String? = null) {
+            cycleDiagnostic(cycleOrigin, requestId, requestGeneration, policy.taskId, type, level,
+                RunLogCategory.TASK, result, message, reason, errorType)
+        }
         if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
             finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_BEFORE_REQUEST")
             return
@@ -1057,7 +1088,7 @@ class AiReplyDraftCoordinator(
             requestId, requestGeneration, "MODEL_ATTEMPT_STARTED", emptyRetryAttempt,
             responseMode = responseMode
         )
-        log(
+        log("AI_MODEL_CALL_OBSERVED", RunLogLevel.INFO, "ATTEMPT_STARTED",
             "AI 模型调用开始：requestId=$requestId；" +
                 "provider=${configuration.provider.name}；" +
                 "modelHash=${diagnosticHash(configuration.modelName)}；" +
@@ -1087,11 +1118,12 @@ class AiReplyDraftCoordinator(
                 reasonCode = "DECIDE_EXCEPTION", responseMode = responseMode,
                 outcomeCategory = "MODEL_CALL_FAILED"
             )
-            log(
+            log("AI_MODEL_CALL_EXCEPTION", RunLogLevel.ERROR, "DECIDE_EXCEPTION",
                 "AI 模型调用异常：requestId=$requestId；" +
                     "stage=DECIDE；" +
                     "exception=${error.javaClass.simpleName}；" +
-                    "elapsedMs=${(nowMillis() - callStartedAt).coerceAtLeast(0L)}"
+                    "elapsedMs=${(nowMillis() - callStartedAt).coerceAtLeast(0L)}",
+                reason = "DECIDE_EXCEPTION", errorType = error.javaClass.simpleName
             )
             throw error
         }
@@ -1134,14 +1166,17 @@ class AiReplyDraftCoordinator(
                 "modelHash=${diagnosticHash(evaluation.model ?: configuration.modelName)}；" +
                 "elapsedMs=${(nowMillis() - callStartedAt).coerceAtLeast(0L)}；draftPresent=false", cycleOrigin = cycleOrigin)
             // A local gate, transport failure or invalid protocol is never a model WAIT.
-            log(
-                "AI 程序执行状态：requestId=$requestId；executionState=${evaluation.status.name}；" +
-                    "reason=${evaluation.status.reasonCode}；draftPresent=false"
+            log("AI_MODEL_EXECUTION_STATE",
+                if (outcomeCategory == AiModelOutputCategory.LOCAL_PRECHECK_BLOCKED) RunLogLevel.INFO
+                else if (outcomeCategory == AiModelOutputCategory.MODEL_CALL_FAILED) RunLogLevel.ERROR else RunLogLevel.WARN,
+                evaluation.status.name, "AI 程序执行状态：requestId=$requestId；executionState=${evaluation.status.name}；" +
+                    "reason=${evaluation.status.reasonCode}；draftPresent=false", reason = evaluation.status.reasonCode
             )
             evaluation.callDiagnostics?.let { diagnostics ->
-                log("AI 模型调用失败：requestId=$requestId；" +
+                log("AI_MODEL_FAILURE_METADATA", RunLogLevel.ERROR, evaluation.status.name, "AI 模型调用失败：requestId=$requestId；" +
                     "provider=${safeLog(configuration.provider.name)}；modelHash=${diagnosticHash(configuration.modelName)}；" +
-                    "elapsedMs=${(nowMillis() - callStartedAt).coerceAtLeast(0L)}；${diagnostics.logFields()}")
+                    "elapsedMs=${(nowMillis() - callStartedAt).coerceAtLeast(0L)}；${diagnostics.logFields()}",
+                    reason = diagnostics.safeCode)
             }
             if (evaluation.status in setOf(
                     AiReplyExecutionStatus.MODEL_CALL_FAILED,
@@ -1168,7 +1203,7 @@ class AiReplyDraftCoordinator(
                             ModelResponseMode.STRICT_JSON.name
                         }
                     }
-                    log("AI 模型空输出有限恢复：requestId=$requestId；" +
+                    log("AI_MODEL_EMPTY_RECOVERY", RunLogLevel.INFO, "RETRY_PLANNED", "AI 模型空输出有限恢复：requestId=$requestId；" +
                         "attempt=${emptyRetryAttempt + 1}/$MAX_EMPTY_MODEL_RETRIES；" +
                         "reason=${diagnostics?.safeCode ?: evaluation.status.reasonCode}；delayMs=$retryDelayMs；responseMode=$nextMode；不写草稿、不执行发送")
                     val scheduled = runCatching {
@@ -1198,7 +1233,7 @@ class AiReplyDraftCoordinator(
                                     emptyRetryAttempt + 1, "CANCELLED_CONTEXT_CHANGED",
                                     "COMPOSER_NOT_VERIFIED", responseMode = nextMode
                                 )
-                                log("AI 模型空输出恢复取消：原会话或空输入框已变化；不重试、不发送")
+                                log("AI_MODEL_EMPTY_RECOVERY_CANCELLED", RunLogLevel.INFO, "CANCELLED_CONTEXT_CHANGED", "AI 模型空输出恢复取消：原会话或空输入框已变化；不重试、不发送")
                                 finish("MODEL_EMPTY_RETRY_CONTEXT_CHANGED", requestGeneration)
                                 return@schedule
                             }
@@ -1254,7 +1289,7 @@ class AiReplyDraftCoordinator(
             // The conservative fallback is strictly the second-submission outcome.
             // A first-attempt local gate or a retry scheduling failure must not send it.
             if (!validNoSendRetryAttempt && emptyRetryAttempt < MAX_EMPTY_MODEL_RETRIES) {
-                log("AI 模型本次未获得可用决策：尚未完成第二次提交；不使用三问号兜底")
+                log("AI_MODEL_NO_USABLE_DECISION", RunLogLevel.WARN, "NO_USABLE_DECISION", "AI 模型本次未获得可用决策：尚未完成第二次提交；不使用三问号兜底")
                 finish(finishCode, requestGeneration)
                 return
             }
@@ -1289,7 +1324,7 @@ class AiReplyDraftCoordinator(
             "draftPresent=$draftPresent；draftLength=$draftLength；messageCount=$messageCount；" +
             "reasonDetailPresent=${!decision.reasonDetail.isNullOrBlank()}；" +
             "reasonDetailLength=${decision.reasonDetail?.length ?: 0}", cycleOrigin = cycleOrigin)
-        log(
+        log("AI_MODEL_CALL_OBSERVED", RunLogLevel.INFO, "ATTEMPT_FINISHED",
             "AI 模型调用完成：requestId=$requestId；" +
                 "elapsedMs=${(nowMillis() - callStartedAt).coerceAtLeast(0L)}；" +
                 "action=${decision.action.name}；" +
@@ -1311,7 +1346,7 @@ class AiReplyDraftCoordinator(
         if (decision.action != AiReplyAction.REPLY || decision.draft.isNullOrBlank()) {
             val noUsableDraft = decision.draft.isNullOrBlank()
             val noSendReason = "MODEL_BUSINESS_${decision.action.name}"
-            log(
+            log("AI_MODEL_VALID_NO_SEND", RunLogLevel.INFO, decision.action.name,
                 "AI 模型有效无发送决策：requestId=$requestId；action=${decision.action.name}；" +
                     "reasonHash=${diagnosticHash(decision.reason)}；" +
                     "reasonDetailPresent=${!decision.reasonDetail.isNullOrBlank()}；" +
@@ -1325,13 +1360,13 @@ class AiReplyDraftCoordinator(
                     configuration, context, target, requestGeneration, requestId, policy,
                     contextScope, emptyRetryAttempt, decision.action, cycleOrigin
                 )) return
-                log("AI 有效决策二次提交未排定：requestId=$requestId；action=${decision.action.name}；不使用三问号兜底")
+                log("AI_MODEL_SECOND_SUBMISSION_UNSCHEDULED", RunLogLevel.WARN, "NOT_SCHEDULED", "AI 有效决策二次提交未排定：requestId=$requestId；action=${decision.action.name}；不使用三问号兜底")
             }
             requestTrace.completeModelLifecycle(
                 requestId, requestGeneration, "SUCCEEDED", "MODEL_DECISION_${decision.action.name}"
             )
             if (validNoSendRetryAttempt && noUsableDraft) {
-                log("AI 第二次提交未返回可用草稿：requestId=$requestId；reasonHash=${diagnosticHash(decision.reason)}；触发既有三问号兜底")
+                log("AI_MODEL_SECOND_SUBMISSION_NO_DRAFT", RunLogLevel.INFO, "NO_USABLE_DRAFT", "AI 第二次提交未返回可用草稿：requestId=$requestId；reasonHash=${diagnosticHash(decision.reason)}；触发既有三问号兜底")
                 startLocalConservativeReply(
                     target = target,
                     requestGeneration = requestGeneration,
@@ -1361,7 +1396,7 @@ class AiReplyDraftCoordinator(
             // 1～3 个字素簇随机分段写入。第一阶段在完整草稿验证后停止，
             // 不得在该阶段提交发送手势。
             val parsedMessages = ReplyMessageSegments.parse(decision.draft)
-            log(
+            log("AI_MODEL_DRAFT_PARSED", RunLogLevel.INFO, "PARSED",
                 "AI 回复解析诊断：requestId=$requestId；" +
                     "lineBreakCount=${parsedMessages.lineBreakCount}；" +
                     "messageCount=${parsedMessages.messages.size}；" +
@@ -1398,7 +1433,11 @@ class AiReplyDraftCoordinator(
         action: AiReplyAction,
         cycleOrigin: BusinessCycleOrigin?
     ): Boolean {
-        fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
+        fun log(type: String, level: RunLogLevel, result: String, message: String, reason: String? = null,
+                errorType: String? = null) {
+            cycleDiagnostic(cycleOrigin, requestId, requestGeneration, policy.taskId, type, level,
+                RunLogCategory.TASK, result, message, reason, errorType)
+        }
         val retryAttempt = currentAttempt + 1
         val responseMode = if (retryAttempt == 1) ModelResponseMode.SIMPLE_JSON.name
             else ModelResponseMode.STRICT_JSON.name
@@ -1412,7 +1451,7 @@ class AiReplyDraftCoordinator(
                 val composerReady = runCatching { inputPort.verifyDraft(target, "") }
                     .getOrNull()?.status == ChatDraftInputStatus.VERIFIED
                 if (!composerReady) {
-                    log("AI 有效无发送决策二次提交取消：原会话或空输入框未通过复核；不发送、不兜底")
+                    log("AI_MODEL_SECOND_SUBMISSION_CANCELLED", RunLogLevel.INFO, "CANCELLED_CONTEXT_CHANGED", "AI 有效无发送决策二次提交取消：原会话或空输入框未通过复核；不发送、不兜底")
                     finish("MODEL_BUSINESS_${action.name}", requestGeneration)
                     return@schedule
                 }
@@ -1433,7 +1472,7 @@ class AiReplyDraftCoordinator(
                     }
                 }.isSuccess
                 if (!accepted) {
-                    log("AI 有效无发送决策二次提交失败：后台执行器拒绝；不使用三问号兜底")
+                    log("AI_MODEL_SECOND_SUBMISSION_REJECTED", RunLogLevel.ERROR, "EXECUTOR_REJECTED", "AI 有效无发送决策二次提交失败：后台执行器拒绝；不使用三问号兜底")
                     finish("MODEL_BUSINESS_${action.name}", requestGeneration)
                 }
             }
@@ -1443,7 +1482,7 @@ class AiReplyDraftCoordinator(
                 requestId, requestGeneration, "MODEL_RETRY_SCHEDULED", retryAttempt,
                 "SCHEDULED", "VALID_NO_SEND_DECISION", delayMs, responseMode
             )
-            log("AI 有效无发送决策二次提交已排定：requestId=$requestId；action=${action.name}；" +
+            log("AI_MODEL_SECOND_SUBMISSION_SCHEDULED", RunLogLevel.INFO, "SCHEDULED", "AI 有效无发送决策二次提交已排定：requestId=$requestId；action=${action.name}；" +
                 "attempt=$retryAttempt；delayMs=$delayMs；responseMode=$responseMode")
         } else {
             requestTrace.recordModelLifecycle(

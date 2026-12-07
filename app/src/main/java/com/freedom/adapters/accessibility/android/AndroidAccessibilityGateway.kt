@@ -550,7 +550,8 @@ internal class AndroidAccessibilityGateway(
                 }.getOrElse {
                         TargetAppPageReadiness(
                             ready = false,
-                            reason = "页面准入检查异常：${it.javaClass.simpleName}"
+                            reason = "页面准入检查异常：${it.javaClass.simpleName}",
+                            inspectionErrorType = it.javaClass.simpleName
                         )
                     }
             } else {
@@ -580,7 +581,8 @@ internal class AndroidAccessibilityGateway(
                     blockingReason = pageReadiness.blockingReason.takeUnless { pageReadiness.retryable },
                     businessPageReady = pageReadiness.ready,
                     businessPageReason = pageReadiness.reason,
-                    transactionChildWindowConfirmed = childWindowConfirmed
+                    transactionChildWindowConfirmed = childWindowConfirmed,
+                    inspectionErrorType = pageReadiness.inspectionErrorType
                 ),
                 SystemClock.uptimeMillis()
             )

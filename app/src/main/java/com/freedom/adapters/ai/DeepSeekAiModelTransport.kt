@@ -1,5 +1,8 @@
 package com.freedom.adapters.ai
 
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
 import com.freedom.features.aireply.ai.AiModelCallStage
 import com.freedom.features.aireply.ai.AiModelConfiguration
 import com.freedom.features.aireply.ai.AiModelMessage
@@ -20,9 +23,9 @@ class DeepSeekAiModelTransport(
     }
 ) : AiModelTransport {
 
-    internal var diagnosticLog: (String) -> Unit = {}
+    internal var diagnosticLog: (RunDiagnosticInput) -> Unit = {}
     internal var wireDiagnostic: ((String) -> Unit)? = null
-    internal var wireDiagnosticLog: (String) -> Unit = {}
+    internal var wireDiagnosticLog: (RunDiagnosticInput) -> Unit = {}
 
     override fun execute(request: AiModelRequest): Result<AiModelResult> = AiModelHttpCallTrace().capture { trace ->
         val config = configuration.normalized()
@@ -72,11 +75,12 @@ class DeepSeekAiModelTransport(
         } else request.conversation
         val messages = ArrayList<Map<String, Any?>>(conversation.size + 1)
         val copies = schema?.let { systemInstruction.windowedSequence(it.length).count { part -> part == it } } ?: 0
-        diagnosticLog("DeepSeek REQUEST requestId=${request.requestId} attemptIndex=${request.attemptIndex} " +
+        diagnosticLog(transportDiagnostic(request, "AI_TRANSPORT_REQUEST_METADATA", RunLogLevel.INFO,
+            "REQUEST_ENCODING", "ENCODED_METADATA", "DeepSeek REQUEST requestId=${request.requestId} attemptIndex=${request.attemptIndex} " +
             "responseFormat=${if (schema == null) "absent" else "json_object"} thinking=disabled " +
             "maxTokens=${request.maxOutputTokens} systemChars=${systemInstruction.length} schemaCopies=$copies " +
             "conversationMessages=${conversation.size} templateVersion=context-select-v1 " +
-            "originalConversationMessages=${request.conversation.size} contextEncoding=${if (flatten) "ROLE_LABELED_SINGLE_USER" else "ROLE_ARRAY"}")
+            "originalConversationMessages=${request.conversation.size} contextEncoding=${if (flatten) "ROLE_LABELED_SINGLE_USER" else "ROLE_ARRAY"}"))
         messages += mapOf("role" to "system", "content" to systemInstruction)
         conversation.forEach { message ->
             messages += mapOf(
@@ -134,12 +138,13 @@ class DeepSeekAiModelTransport(
         }
         val finishReason = firstChoice["finish_reason"] as? String
         val safeProviderId = providerId?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,100}")) }
-        diagnosticLog("DeepSeek RESPONSE requestId=${request.requestId} attemptIndex=${request.attemptIndex} " +
+        diagnosticLog(transportDiagnostic(request, "AI_TRANSPORT_RESPONSE_METADATA", RunLogLevel.INFO,
+            "RESPONSE_PARSE", state("content"), "DeepSeek RESPONSE requestId=${request.requestId} attemptIndex=${request.attemptIndex} " +
             "providerRequestId=${safeProviderId ?: "UNKNOWN"} contentState=${state("content")} " +
             "contentChars=${content?.length} spaces=${content?.count { it == ' ' }} " +
             "lineFeeds=${content?.count { it == '\n' }} reasoningContentState=$reasoningState " +
             "finishReason=${com.freedom.features.aireply.ai.AiModelCallDiagnostics.safeFinishReason(finishReason)} " +
-            "inputTokens=${usage?.inputTokens} outputTokens=${usage?.outputTokens}")
+            "inputTokens=${usage?.inputTokens} outputTokens=${usage?.outputTokens}"))
         if (content.isNullOrBlank()) {
             val state = when {
                 !message.containsKey("content") -> "ABSENT"
@@ -165,6 +170,15 @@ class DeepSeekAiModelTransport(
             finishReason = finishReason
         )
     }
+
+    /** Metadata is an observed transport fact, not the authoritative model outcome. */
+    private fun transportDiagnostic(request: AiModelRequest, type: String, level: RunLogLevel,
+                                    stage: String, result: String, message: String) = RunDiagnosticInput(
+        eventType = type, level = level, category = RunLogCategory.TASK,
+        component = "DeepSeekAiModelTransport", message = message,
+        traceId = request.requestId, requestId = request.requestId,
+        currentState = stage, result = result, reason = "ATTEMPT_${request.attemptIndex}"
+    )
 
     companion object {
         const val PROVIDER_NAME = "deepseek"

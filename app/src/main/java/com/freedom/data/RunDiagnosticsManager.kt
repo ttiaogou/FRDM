@@ -521,9 +521,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     }
 
     @Synchronized
-    override fun recordInputForRun(runId: String, input: RunDiagnosticInput) {
-        if (activeRun?.takeIf { !it.finishRequested }?.runId != runId) return
+    override fun recordInputForRun(runId: String, input: RunDiagnosticInput): Boolean {
+        if (activeRun?.takeIf { !it.finishRequested }?.runId != runId ||
+            input.cycleOrigin?.let { it.runId != runId } == true) return false
         recordInput(input)
+        return true
     }
 
     @Synchronized

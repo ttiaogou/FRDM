@@ -322,6 +322,15 @@ internal class AccessibilityServiceDependencies internal constructor(
         monitorRepository.addDisplayLog(display)
         refreshViews()
     }
+    /** The existing typed ingress, scoped to the original producer run. No origin means display-only. */
+    private fun recordCycleDiagnostic(input: RunDiagnosticInput) {
+        val timestamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault()).format(java.util.Date())
+        val display = "$timestamp  ${input.message}"
+        val originRunId = input.cycleOrigin?.runId
+        if (originRunId != null && !diagnostics.recordInputForRun(originRunId, input)) return
+        monitorRepository.addDisplayLog(display)
+        refreshViews()
+    }
     val appLabelResolver by lazy(LazyThreadSafetyMode.NONE) { AndroidAppLabelResolver(service) }
     val inputOriginClassifier by lazy(LazyThreadSafetyMode.NONE) {
         InputOriginClassifier(onDiagnostic = addDiagnosticLog)
@@ -339,14 +348,7 @@ internal class AccessibilityServiceDependencies internal constructor(
         )
     }
     val targetAppReadinessController by lazy(LazyThreadSafetyMode.NONE) {
-        TargetAppReadinessController { previous, current ->
-            addLog(
-                "目标应用就绪状态[TRANSITION]：${previous.status}->${current.status}；" +
-                    "mode=${current.runMode?.name ?: "NONE"}；package=${current.foregroundPackage.ifBlank { "UNKNOWN" }}；" +
-                    "activity=${current.activityClass.ifBlank { "UNKNOWN" }}；windowId=${current.windowId}；" +
-                    "pageGeneration=${current.pageGeneration}；reason=${current.reason}"
-            )
-        }
+        TargetAppReadinessController(onTransition = addDiagnosticLog)
     }
     val taskScheduler: HandlerTaskScheduler by lazy(LazyThreadSafetyMode.NONE) {
         HandlerTaskScheduler(mainHandler)
@@ -881,14 +883,14 @@ internal class AccessibilityServiceDependencies internal constructor(
                     diagnostics.recordAiContextDiagnostic(runId, line)
                 }
             }
-            val contextLog: (String) -> Unit = { line ->
+            val contextLog: (RunDiagnosticInput) -> Unit = { input ->
                 val timestamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault())
                     .format(java.util.Date())
-                val display = "$timestamp  $line"
-                val recorded = if (origin?.taskId != null) diagnostics.recordLogForCycle(origin, display)
-                    else contextRunId != null && diagnostics.recordLogForRun(contextRunId, display)
+                val display = "$timestamp  ${input.message}"
+                val recorded = contextRunId != null && diagnostics.recordInputForRun(contextRunId,
+                    input.copy(taskId = origin?.taskId, requestGeneration = origin?.runGeneration, cycleOrigin = origin))
                 if (recorded) {
-                    // Already submitted exactly once; display must not re-enter diagnostics.
+                    // Already admitted to the original run; display must not re-enter diagnostics.
                     monitorRepository.addDisplayLog(display)
                     refreshViews()
                 }
@@ -937,7 +939,7 @@ internal class AccessibilityServiceDependencies internal constructor(
             policyRegistry = root.aiReplyPolicyRegistry,
             captureTaskLease = { root.taskCoordinator.currentLease() },
             captureCycleOrigin = diagnostics::captureBusinessCycleOrigin,
-            onCycleLog = ::recordCycleLog,
+            onCycleDiagnostic = ::recordCycleDiagnostic,
             onPreSendModelFailure = { failure ->
                 // This callback is dispatched asynchronously onto the runtime scheduler.
                 // It cannot grant a new task lease or authorize a stale greeting BACK.
@@ -1213,7 +1215,7 @@ internal class AccessibilityServiceDependencies internal constructor(
             isGlobalTouchActive = { touchInteractionMonitor.snapshot().interactionActive },
             onDiagnosticLog = addDiagnosticLog,
             captureCycleOrigin = diagnostics::captureBusinessCycleOrigin,
-            onCycleLog = ::recordCycleLog,
+            onCycleDiagnostic = ::recordCycleDiagnostic,
             findReturnTarget = momoSocialAdapter::findPageReturnTarget,
             submitPageReturn = momoSocialAdapter::submitPageReturn
         )
