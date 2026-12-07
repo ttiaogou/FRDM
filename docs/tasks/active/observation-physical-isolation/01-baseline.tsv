@@ -1,0 +1,770 @@
+path	blob_sha	module	file_type	scope	scope_reason
+.gitattributes	dfe0770424b2a19faf507a501ebfc23be8f54e7b	.	directory	OTHER	tracked non-production object; excluded with explicit classification
+.github/dependabot.yml	fb171b072bbcf7ed399c56cc1fb660a9efc0f6ce	.github	.yml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+.github/workflows/android-build.yml	b6f3a517b5e75973a427a379b74b0bf804ea1d76	.github	.yml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+.github/workflows/codeql.yml	ff974ad12395abc3c057e59eae8f182b0faac64e	.github	.yml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+.github/workflows/export-pp-source-txt.yml	684eee01a281de0e7f9538fc84e6e8071b6c5e4f	.github	.yml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+.gitignore	1a5561e47742b1d272a9bd20ae866b0db994ca83	.	directory	OTHER	tracked non-production object; excluded with explicit classification
+AGENTS.md	712f608820b607abdf9105ea24c6c4a689570a0d	.	.md	DOC	documentation/audit material; excluded from production denominator
+README.md	3241c94efae07acf1014d7ddf73a89d807265e1b	.	.md	DOC	documentation/audit material; excluded from production denominator
+app/build.gradle.kts	14aac002bf4c2771a7df8300533941e27184818a	app	.kts	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/debug-shrink-rules.pro	8dcbf47177675aeb3a6e02f46c4e79f39fa3030d	app	.pro	OTHER	tracked non-production object; excluded with explicit classification
+app/src/main/AndroidManifest.xml	2eb7cf1596b8d11eca7b801398183970617c091e	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/main/java/com/freedom/MainActivity.kt	44c91c5af362acec09e342d46abbfa9c4d2cb323	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt	e0f9b57428ff1b0854b598b577a69f2f618f601e	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/accessibility/gesture/GestureCalibrationController.kt	7db3e331e630cdb5808728c41f972a39bddc0c5a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/accessibility/gesture/GestureCalibrationHost.kt	6efd132c1cd74f6da19da2c49b25b3685b2eb9e1	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AccessibilityEventFormatter.kt	0ad9c52351bbd58995254d58ed8880fb5f067639	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AccessibilityEventPipelinePort.kt	94f54b9d136fe5974a7ee654d9b5af6fd38ddf7b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowseGesturePortAdapter.kt	2464e472d89a0473ef971fedbf8358c131ff310b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowseNavigationExecutor.kt	613b7ccdaa34d084a7bea09e558f29f31a6edaec	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowsePopupExecutor.kt	8a1510b2d4b1dee2aeb3fe31da8959cb34554aeb	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowseRecoveryExecutor.kt	73c1eb208efe6d1aa297a095f91ee58ba22c4d63	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowseScrollExecutor.kt	2cba41fe00df2fa86f66df717ce4d9e83a96bf05	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventForwarder.kt	209c4a75345e16e0c8d92414dc6495778520515a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventNormalizer.kt	7f13aec1b929094a8024ad1834491b38a5183ac2	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventPipeline.kt	6680f3a523859bd454de37bba4aaf517fd0ac19b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt	cfb885f7a180e44579c63ec80e398d722f6992b5	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityServiceRecoveryCoordinator.kt	d1542b4257f0943cd07a8cff41de32ddc7a7d6fc	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilitySubscriptionPolicy.kt	19ac54bfadd686315c2f9f536a8a4ecb8347205a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt	507d59520c42887c654c8898fbcc9f48e36b663f	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidDisplayContextTracker.kt	c639275e26bbe1afe71773c14ee970571ea9fa3a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidForegroundActivityRecoveryCoordinator.kt	0ec21bf06d70cf6b13fa9cdc1fe1d90d8076dd32	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidMonitorLogPresenter.kt	c9b54ceb3aee0d1085db2613123eccf2c58f2611	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidMonitorPreviewScheduler.kt	e3faed395d662ad4bea658fea249aa416a7eaa6d	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidNodeSnapshotReader.kt	fa80785b8657c17721c3b833ec96598985f1c548	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidOverlayPort.kt	7b6d2744aa91b9d4def68558ff5df0a2a63d50a3	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidScreenshotCaptureCoordinator.kt	c6e868ae87078b4a050df965a59f133e195d6661	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidServiceReceiverRegistry.kt	1a3e45517ef1ac4dea856c96df75a9479771aea2	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidUsageActivityEvidenceReader.kt	7a69a6226c9fbe441681baa77adde92b59356cad	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidWindowContextTracker.kt	d6f65247a234c7738b0f1bcef9dca9abc681f7a3	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/FloatingRunLogWindow.kt	72ac12c0b968e61e2803753b5b515e3bb64f7f2a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/FloatingWindowHostService.kt	37523c5b6c55c2d0b72cc10f7404173e9189a0b5	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/InspectorSearchBarView.kt	c37c04a1fb7fd03834761124331eaf23a401062b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt	30fedb5ff30884e296fb5b3294f797de03563c2f	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlayMenuViewFactory.kt	df32349c3107bcf4d5c6edadcb039866d87f0d1a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt	f84acc3f251e23a112e9062966a6c1cd37520cb0	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/NodeHierarchyOverlay.kt	78fc4df598967de92ac5a08a909e793339f92528	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/NodeLayoutSnapshotExporter.kt	e0ffcb4e93591be1559d011ab27d7c0dda549b75	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/ObservationOverlayVisibilityState.kt	67465e7e06cec55ddfc824aa4e5dd8bd371e8e01	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/ObservationVisibilityLeaseRegistry.kt	cbdcf820d9f0d7e087f78a8a34afbcda8caba2cf	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/accessibility/android/ScreenshotCaptureThrottle.kt	dc31c862e2204f3fedd62d051542b0a64a7e189b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/ai/AiHttpTransportSupport.kt	499b08f2867f81fb81d40505227b77c5b24c8adf	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/ai/DeepSeekAiModelTransport.kt	92d0e37726800ea54b0647ced1bdfecafcb1561e	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/ai/OpenAiCompatibleAiModelTransport.kt	ccd37c04aa4c7f8cac027d08bfa1a834147b6072	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/android/AndroidAppLabelResolver.kt	a3bff1917154989972fc159fd5b63a94545a4a18	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/android/MonitorActions.kt	33ba225388dd5db5cfc82fcbec2cb8d056c27ce9	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/android/gestures/AndroidGestureCalibrationHost.kt	6ac976566d337e328c13c1e46a43d14cbcec76f6	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/android/gestures/AndroidGestureCalibrationPresentationAdapter.kt	5c1c3c1a5a964ac47ac84db0867a5955072c5a0a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/android/gestures/GestureTuning.kt	2a7369896c6ae6d1eabc1d275c36c90edf9199c8	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/android/gestures/MomoGesturePolicySettingsProvider.kt	6497f3253c1aa7a289c8645d8c863d76ec28b77b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/runtime/android/AccountBrowseModeRuntimeAdapter.kt	630733e88f431c8d550bb2ee2f23b62448aad063	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/runtime/android/AiReplyModeRuntimeAdapter.kt	755b8544eea0548141a1f0489bab4be4fe78dc96	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/runtime/android/HandlerTaskScheduler.kt	e5eae89ead35b86a523722667e259b82decd9ee9	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/runtime/android/NearbyBrowseModeRuntimeAdapter.kt	fc6420dfe3a6d40fc2579fb1e0726d68965b237e	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/AccountBrowseAndroidModels.kt	68b84b812adfdc3b31109499fd6f3c85e29439f9	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoAlbumArrivalInspector.kt	56c25e9ccf96dbf00aaeda7688e14bc20c3c8807	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoAlbumDirectoryInspector.kt	00474837e837acf082c4015b03ff03b4a7050edf	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoAlbumGesturePermit.kt	6f468229aab71417735e6b47ce79ccb984ec1fea	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoAlbumSelectorInspector.kt	801965aff92c66fe8daba3d2d0b9519d21ef16ff	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoAlternativeFingerprintPolicy.kt	c947c3e0c87e32f8fedf5b76b746791ded1e6785	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoAppDescriptor.kt	4e948704c1e0997e9d16ffc537ba95289effb254	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoAvatarClickTransactionState.kt	45b5272e75cb4fe7063e4b4e7bbdecb231a0858a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatListSessionExtractor.kt	be56c89f477a6f2e03477aeeba808e8fce4b4c36	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatListSessionPolicy.kt	aee0d270d2b3d9074279abc41b2051e126664037	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageDirectionPolicy.kt	3d5f3c26e29cdbb6bf88c50288cf247253747a94	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageOcrProcessor.kt	0bfa7909eb8d9757dfec15bbde2cb6d3a4b1d9cf	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageReadStatusPolicy.kt	7ad3d4f0e51f51c72c15f783d47e74972cd5f8ee	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageReader.kt	398c28c6182e071a5f021d93c46bfee738536591	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageTextEvidencePolicy.kt	cbd6a9949008609ed4d0508a439121d5e0231b81	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatNodeDiagnosticPolicy.kt	b81019ec134e80923f2e0a4d07f4c14cb33e836f	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatNodeTreeDiagnosticInspector.kt	b3e530c02554c8e31ea6eaa8e1f42e8385f21cb4	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatOcrCandidateMapper.kt	78bb23141d2225b223ad158706eaea3aefbf08b0	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatOcrResult.kt	38c3c9976916067c4fae5e0b945becbebcc7efbe	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatPageInspector.kt	68a7e779959327da0d1c137089658727cd27294d	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatPageModels.kt	e887d550e1309dc4d7bf8f4b45a17d8a027cdea3	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatRowCandidatePolicy.kt	9183d40e8e7c17a27129a245b23f34ac4d628ff2	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleDataMapper.kt	44b49beda869400e9510e07b40eae4ea7a359349	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleImageStore.kt	25887154749ba1210e824712e9ed142d4ab3e90f	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleMetadataStore.kt	9ab0abf8af2b41640c81acde306306f3c7218727	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleNodeTreeStore.kt	3a64b136d0fb7bf2316173de0d75719c552f7be5	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleSessionListStore.kt	3a0c996d80d652f029b2cca44bb1ed17a6db1256	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatSessionSampleStore.kt	42febf258e443f9c70d30b825e0a781c7480ee04	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatTextContainerPolicy.kt	61c8662592b71e1e1a96c1fb348b4f20cda2b1bd	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoChatUiTextFilter.kt	a9f944ef5275aef0f160c8562a608ab81f6fbcc3	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoCompletionBackRetryGate.kt	90db7096768954943dc56bed9d8dea9612824c53	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoConversationFilterEvidenceParser.kt	95444970ed46ba62d5183db251a842c16de893e8	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoDraftInputController.kt	43a0ec1c3447c4d29cdb2a716b70c7eb236b7026	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoDraftTransactionController.kt	b29e0507a16bc8fe480ac12b84bc09f4dc27b37a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoDynamicCardSelector.kt	c96ee63603d427347d823d3ac00919bb3e23c1b8	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoDynamicDetailFingerprintPolicy.kt	c4e400607984534ca23b4b26efb8c179595d6068	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoFeedGestureController.kt	1e81684859164a92d6de98a55dc560dd4f190576	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoFreedomAlbumInspector.kt	5e4d1b7066cc32dfb56fd89406e9552ad123fb11	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoGesturePageReadinessInspector.kt	b30d73ca7b7096052e5408003691a10028c5e901	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoIdentityVerificationResult.kt	1cb75c2b95b260d2a12274d9d0a555dc03851d02	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoImageEntryPolicy.kt	3a2d914c3056d005d1316a049b27106a57c2e122	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoImageSendEvidenceInspector.kt	11b306d8184746d73ca40a703dbba2c8f8c0b51b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoImageSendTransactionController.kt	109b90b8ce86cf07361e75881b46390e87ed3b66	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoInterceptionRecoveryPolicy.kt	90bbedf6e20a77756a9eb40518c35744aa27c137	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoInterceptionTransactionController.kt	c24cefda7a45e9a7032a83cf24327016833146dc	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoMessageTabAnchorResolver.kt	5fdacef82d4831da9a2a11833b0bd24e54f36129	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoNavigationController.kt	2b07d65b07cd0eebb8ca2290bc63a37e876d2909	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoNodeReadFallbacks.kt	df39945103fb16e193cefcdac85a5bf84162b382	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoNodeTreeCapturePriorityPolicy.kt	8877ce8c26c8386d49120763ac84fcc9d5e3d1a5	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoOcrCropGeometry.kt	813432bac8be6c7f3f670d6632865c7853a893b9	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoOcrQualityPolicy.kt	71bdd3fd5b9a485d91f96c968be882afa7855e94	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoOcrSampleMetrics.kt	3ffb0a6cddf96e128cc35dd196d2a5ca0bbeeaf8	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoOcrTextProjector.kt	35e2bfd279c8c8ac2ab33e5341f5f2e4eeed1735	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoOcrVisualSymbolGuard.kt	5714468a82e4b8cf746b3d64f8a8bf9087b33476	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoPageIdentityMemory.kt	d4d19a43298c69de3edfc610b0c9a536c1b080fb	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoPageInspector.kt	2e3460dd6e29f038eb1fcac9851db7fb8e7d9ad3	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoPopupCandidatePolicy.kt	492c6da997270a01d7c8961aac29664744a05668	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoPopupInspector.kt	fb41211b635cc10b68461607f6e9cbabcd90fb09	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoPopupSafetyRetryPolicy.kt	a2eeb41b4cb3cf731a79e1a589ea5e1a71e8e35b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoPopupScanDepthPolicy.kt	fc6cb97492673d604c667782805b22372689bf5e	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpController.kt	e937e789d8e87303d2ee15ecab6dae9504cf4a9b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsAdmissionDiagnostic.kt	40173c76f3d6fb7e068907a273ae5309c2d44e94	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryPositionMemory.kt	239198300ed50d3bbe24aa1f5ff2dbe098fdecae	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntrySearchController.kt	d41d70af4fd507dec8f82e4404699c5c10c9467f	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryTapPolicy.kt	946467e8eec070ac6cc226e845f1ff3b1a88f1e7	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiAccessibilityInspector.kt	4961a8faf14cade075da51f1f7c31abb671052e5	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiActiveCardResolver.kt	89eb26e0032f5035a598f516b5cfa18167534571	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiAutonomousBrowseController.kt	662b4d61b70fcbceeb57ac247161826afe0a8d52	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiAvatarTargetPolicy.kt	2571b4c6719caab7fa956a8a32fcd3614cab0b1b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiCardListTapPolicy.kt	a6d722e581ef33666baf683e2de7e369c18d665a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiIdentityFingerprintPolicy.kt	077bef068a0cbcd6fec7edd3f17d72b1a923d7f5	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiListReturnConfirmationPolicy.kt	c4b221e433c7650239206eb7e0235966d0291952	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiListSnapshotCoordinator.kt	1d74b86ba8e9254fe100068b6c134f0ed1d58c16	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiListSnapshotRecoveryPolicy.kt	1615acbce1f66977378d8c7d3be6ee47aae219df	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiNavigationEvidenceInspector.kt	6f917cf6b61ce1b91dbda2237101972398180fbe	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiNavigationFlowController.kt	48e939e76ee0cc523f151fcdf8b16dd876a7636c	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiNicknameClickHitPolicy.kt	e57c3ea4faee6ccd08429855a87f55790b28c146	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiPlatformIdentityParser.kt	0bdcaac1d7520f7e08afc213b138e2fe05d21ae6	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiProfile.kt	bb2f3e4abc2e0338ca046963b5dec436ef2e3697	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiProfileDeferredRetryGate.kt	4e9b1ade564083817c447672f4c5f8d781cdf1e5	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiProfileScrollPolicy.kt	e4c40a64719e23d920eb07d5dccfe4a22688f4ca	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiRowClickHitPolicy.kt	0762cb21435afa887a298b6c0542b8472132eec4	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiRunGenerationGuard.kt	c050ebb558a022d99d1a7f9e922e20e4da58aa2f	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTapReadinessPolicy.kt	8c11df96449ee5913698553b46a496a5ae76bf6a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTraversalCheckpointStore.kt	946ffe3e5afd1e72675f7fbb48aad55c98b3f071	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTraversalState.kt	894328c8b0921dfb977f46edfda77809955fc2fd	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSendControlEligibility.kt	3e0a9a3d4d144c5ad916f7f417bc0fb5ec156d8c	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt	05cb7e54589e1ea298ce88a1f5bfbc3cd32f62d5	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt	65bfac99de211a776575bdbb2c78815a15eb1089	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/MomoWindowPageFingerprint.kt	b812edf273cf0c45af16e80ae1a3e41bdb8085e8	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/adapters/social/momo/OcrBatchAdmissionGate.kt	e61bdeb0d1229a078d8b795870e1167036a7e83c	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/app/AppCompositionRoot.kt	1ad1794c46264eac84dc6d9c5372a63ac3e37262	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/app/FreedomApplication.kt	425e3e60f910fd53210c6497e65dbc7cb0b7b669	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/TaskLaunchParameters.kt	e1cdfc78732cd5ac4ccb4eec57207a0b54c208d9	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/monitor/AccessibilityTreePreviewUseCase.kt	ea7326f8099a31a976ead6904155fe63f37fc3e7	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/monitor/GlobalNodeLayoutVisualizationUseCase.kt	e8f490b288bc630cfa938e31bc3b804fd3850fdf	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/ports/AiModelCloudConsentSettings.kt	9a42f2f9634210353bcd2504c93ff75e785f330c	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/ports/AppLabelResolver.kt	aa70a138126b2dd0f2de521feb709021eb7d618e	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/ports/GestureCalibrationPresentationPort.kt	16ca435bad96fe59a0bebb08e9b02396e7f8b83d	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/ports/GestureSettingsRepository.kt	6ccb54636ca6d055ee130365ee48d1976f628538	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/ports/ImagePoolResourcePort.kt	b3d1767983be971bedc70250f56aa8b35e074cce	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/ports/MonitorControlRepository.kt	d249926e92db1e1eb23b1643199e51bd19710414	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/ports/MonitorDataPorts.kt	93624f30c8026b53eefba63a3591fcf4e959c71a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/ports/OcrReviewRepository.kt	20eb38e0dffde2866ee09891d454bf25cd8c640a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/ports/RunDiagnosticsPort.kt	d793e4cffe6cba92963b74b53011c9b5a1b1aee7	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/ports/SessionSampleArchivePort.kt	79dc2e27b416f6017281b3cb466de60e06a635e3	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/ports/TaskLaunchParametersRepository.kt	463c50a89feced5717bb880d2f262c7d267e97a7	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/runtime/EntryPageObservationRetry.kt	52336c2a385cff5772b9b9b61ea390b0e9a796a4	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/runtime/RunSessionCommandUseCase.kt	9f1e5ef9ca00ac3a53cbe55146fdc63d98bc5099	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/application/runtime/RunSessionCoordinator.kt	be8706ecc434037009f61add42027bb92cf8a20e	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/AccountBrowseCheckpointDataStore.kt	91857ea9a292a3ad35e027f521e0485997fbb4f0	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/ContactMessageLedgerDataStore.kt	29da586a6723ef2ca1d515abcdef8a112415d351	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/ImagePoolMediaStore.kt	20499e63d963c82df780539a4e8987cd323e9ec3	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/MonitorSnapshotRepository.kt	72a6652f849ff7a1ab4d1c59685623f0f9909886	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/MonitorStore.kt	66a52caa6bf4cc8cb4391d871ae7426b887b32f8	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/MonitorStoreRepository.kt	e34920b1d39a55163804bd9beb520b1a5d12682e	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/OcrPluginSettingsStore.kt	d7e63cd01427bdc34adefece1a536a1c55208ffa	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/OcrReviewStore.kt	1749148f37686d88c8a898e32ba7f508c2c73a80	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/PrivateMessagesTraversalCheckpointDataStore.kt	89409d10e60e10061865733c1178682c9b85b5af	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/RecoveryScheduleDataStore.kt	37e7709c0e710099f42d9a33aa49e0283073b78f	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/RunDiagnosticEventJsonCodec.kt	b75aa0a44f74a49edf7d05e772b379323baa1a1b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/RunDiagnosticReportFormatter.kt	9c16ec9e6c76b8ec87a2d3a470887a416f9920c3	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt	ff25c0634d19eb93fa3b4edd662ef0d516aef6c3	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/RunEventRollingStore.kt	952e44d14320e9ea29a2d2737795986d4b990a1e	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/RunIncidentAiExport.kt	45c01e2d72fa2c12b96ade9ea99a85f035848bc4	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/RunIncidentEvidenceStore.kt	bd5ba2900e60cb82bd539a698938322fafe0a83f	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/RunIncidentHistoryStore.kt	538f9b5d563545a77a6d055e7aefc67769ec4d56	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/RunModePreferences.kt	05b5d2de4d01d66cca58688eb8d1e2377139a70d	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/SharedPreferencesAiModelCloudConsent.kt	a49b15470d29582e4aa7abfc0e98b8e1effa98e7	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/SharedPreferencesGestureSettingsRepository.kt	c957b087cdbd953b50f565b8e1a86a79ccbedf1c	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/TaskLaunchParametersStore.kt	6394df949793585cf638077838651c4ffde2aa05	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/ai/AiReplyPersonalizationStore.kt	63c933319dbc48fd903093f60adb2bab1d1b03ed	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/ai/EncryptedAiModelConfigurationRepository.kt	a8755a7098ed50fe6b4b63d45b257000916712fe	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/database/AndroidKeystoreConversationStoreCipher.kt	f68af490e9b6b39743ba6c79b255dafd07259a34	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/database/LocalConversationRepository.kt	f2618d06d816034d0e10d4ddc47a72a2d606144a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/database/LocalReplySegmentTaskRepository.kt	9d53f2dfcef78820d2b16b332eec2d9820974cee	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/database/LocalReplyTaskRepository.kt	4238e1c7ab62ec460328140191d047317d7c3197	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/samples/MomoChatSampleArchiveDataStore.kt	ac1d1f3a64647aa883799b5f0d753c29c8b7118f	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/samples/MomoChatSampleArchivePackager.kt	a8867fa3c20080f45ab754ca25c6bbdf73709152	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/samples/SessionSampleArchiveIntegrity.kt	b3207f94cd7a8da840d229bfd02a00930d2eb13a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/samples/SessionSampleArchiveRecovery.kt	5fac9ad2971314462e1a6443695fd7330756f8e0	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/social/momo/MomoSayHiTraversalCheckpointDataStore.kt	47f8b2ddc868199c26e82c7698474bc941d8ed11	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/data/social/momo/ReceivedGreetingsSendReturnDataStore.kt	3d19c73d564da97591f161e99406fdadf5d29ce3	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt	cae2f5a3f6863da03ab55f9ffe9385414701e10b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ocr/OcrManager.kt	4bb97d7456026908207202ae43ac25384842acce	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ocr/OcrPluginDiagnosticChannel.kt	15973bdd0d15e16847f9438ca38caf8cf9424a44	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ocr/OcrPluginHost.kt	55f57b8eb3db1aad59443c65d1ec19a334748528	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ocr/OcrPluginInstaller.kt	f82d55b7726405e48d1285eb141b41699ec0635f	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ocr/OcrPluginSelection.kt	4e49ed79265deedbdd9228e95acea26d3dde3885	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/stability/BootRecoveryReceiver.kt	bcc924aeaed5722195ea68fe9e89e6e07277e41a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/stability/KeepAliveStartGate.kt	06a41f257538fcdb1997dee794fafb3117e8df1a	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/stability/MonitorKeepAliveService.kt	01cbe1b0af61121a391b49ad53553e4d9cebbe27	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ui/calibration/GestureCalibrationUiController.kt	e7455b15d6b449baf2f30126c92777231ae340a6	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ui/config/AiModelConfigurationScreen.kt	c344c1cbd829b5cc9e7f52a7d431eec1dba254cd	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ui/config/ConfigPanel.kt	fd98273cab4808aa616d7bb8c2640034dd576d97	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt	c1b611d60f0384c44ca38691fbead5699f5abc35	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ui/config/PersonalizationScreen.kt	6834b537c96366a4f3324c030748d71199b64ff0	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ui/config/TargetAppEditor.kt	1d0267fa657791b560fc1ecdb8632c003ba65036	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ui/logs/LogRecordsDialog.kt	468cbf7f53b5cd88fed715847b09392d25fbabae	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ui/logs/LogTextFormatter.kt	55d3073e23bd17b393a69b343d75bb14301016d9	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ui/logs/SessionSampleArchiveManager.kt	7f6b3ab516c5e07cf999b18c4df19d15d6b20595	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/java/com/freedom/ui/theme/FreedomUi.kt	d075657f38c77163ab579f091e3746bad8eb520b	app	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+app/src/main/res/drawable-nodpi/ic_floating_launcher_master.png	d1a5e7020ae2f12c74ec8dd2338716fe16f5d930	app	.png	OTHER	tracked non-production object; excluded with explicit classification
+app/src/main/res/drawable-nodpi/ic_freedom_master.png	ee1da36500f2a58879c272792565244e3d56ff74	app	.png	OTHER	tracked non-production object; excluded with explicit classification
+app/src/main/res/drawable/bg_freedom_dialog.xml	42a3fe9101da7fd933da2f0591b6585580b59f5f	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/main/res/drawable/ic_floating_export.xml	679d7e61924f6535bb83f2c501b36003f8924be0	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/main/res/drawable/ic_floating_launcher.xml	11160535a0391d9f7b9250f3c78dfb4faf67ddae	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/main/res/drawable/ic_floating_visualizer.xml	3aeea1a41f9c92b36fbc9a834b533c24efc36496	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/main/res/drawable/ic_freedom.xml	f5495a331e31eef07129dd70984d256634712c49	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/main/res/drawable/ic_run_history.xml	0e39ffa6670bd99c343e3b46e5ff599684fd6643	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/main/res/drawable/ic_run_start.xml	fd0555e2137b65e3b63a9b8e5139a0f0e73d7902	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/main/res/drawable/ic_run_stop.xml	be70a25879ff9206d20c6c1fa8858140ac9ba62b	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/main/res/values/strings.xml	c109082cce6065aff61efa9b2d4f5b36dc838641	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/main/res/values/styles.xml	d84a39a58d467c948fc593b227cc30efd896e023	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/main/res/xml/accessibility_service_config.xml	0a72c6c9a5b0b477c18915fa897e16ae85ae3aba	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/main/res/xml/ocr_plugin_file_paths.xml	f67622cc6d8a7f39c5d1edfa4c75a74d7e3a5a44	app	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+app/src/test/java/com/freedom/adapters/accessibility/android/AndroidPageObservationProtectionTest.kt	b3b423c278bddecfe710be622b86d4c20b2541ec	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/adapters/accessibility/android/AndroidServiceLifecycleProtectionTest.kt	e384b10736422cfc5597779a51a54b9cca4f922e	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/adapters/ai/AiTransportSecurityProtectionTest.kt	5ec034b5c3a77aa1d1308c9a62ec7af407b5cac0	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/adapters/social/momo/MomoBrowsePageEvidenceProtectionTest.kt	1c2b07a706b4ee45d6fc4d53c4f166dab045219d	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/adapters/social/momo/MomoIdentityProfileRecoveryTest.kt	2f84a41638f265088e952a2214f63592b86f095a	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/adapters/social/momo/MomoPageObservationProtectionTest.kt	9ea0df510c7605b74a397466c58a4b9bda7caead	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpRecoveryTest.kt	99649bdf7896ada5abdb8a3b3d19e16039021d89	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsProtectionTest.kt	573f035131fab09246d55ad0d17df990ced8c6da	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/application/monitor/AppMonitorObservationProtectionTest.kt	b1905de8b2122674547bf7fea3f92d9b07a72901	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/application/runtime/AppEntryAuthorityProtectionTest.kt	c16a16f9641909e2ea74b1bf7edc95273b5cb419	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/application/runtime/RunSessionLifecycleProtectionTest.kt	992354664cf902202e2d80449ed2239bbb0b46f9	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/architecture/TestSourceResolver.kt	924f82e877507371810627d7332f15d8a461679d	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/data/RunDiagnosticsStabilityTest.kt	1f51e31aaebc79e95c3d977f2f879db31b24634e	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/data/database/ReplyLedgerPersistenceTest.kt	f09ec28c1f7a41b7d16b9d8c121bd7c0d1329afa	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/java/com/freedom/ocr/OcrProtectionTest.kt	012415ab3ce414f7a2158562a0f05bc38254dbc4	app	.kt	TEST	test or test fixture;旁证 בלבד
+app/src/test/resources/recovery/device-adb-crashes-031122.txt	685ba64728b45fd9c4f50b5748755fa942709f2d	app	.txt	TEST	test or test fixture;旁证 בלבד
+app/src/test/resources/recovery/device-process-restart-033243.txt	85bc22750dbb89525ef7d40b2dce254292b2b6e5	app	.txt	TEST	test or test fixture;旁证 בלבד
+app/src/test/resources/recovery/device-process-restart-activity-navigation-163324.txt	3340375a78f89ea5d4e23f15aa8db77ca1ce3e54	app	.txt	TEST	test or test fixture;旁证 בלבד
+app/src/test/resources/recovery/device-service-reconnect-031120.txt	4b4c404d02090d1d1f42444a83e0ad54b0fae401	app	.txt	TEST	test or test fixture;旁证 בלבד
+app/src/test/resources/recovery/device-service-reconnect-success-163046.txt	4b0239c4d603a4a19230c2eff9ad47b65c361e5f	app	.txt	TEST	test or test fixture;旁证 בלבד
+build.gradle.kts	cbc94ba2b24df14cee12f71b66d340f41c520390	.	.kts	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+business/build.gradle.kts	792e3b0b5f3730ebc39b6f85dad21b2e4d574702	business	.kts	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseInteractionEventClassifier.kt	f81441c6ebc97ffa1597a007b7b5180faa495a07	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseInteractionEvidenceClassifier.kt	de13e7a0f170803744b7ff76a2df2a1fa53a359e	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseInteractionPolicy.kt	4f67c1281bf0603bf3468caf7a23816d65979381	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseModels.kt	f97aa233c5ea257bf4c91836d529be5c54a02bbd	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRecoveryCheckpointAdapter.kt	58dffb5f36f8a64f58f5fd49d836bbe757db6794	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt	3b3dea599db0c0b59783b331666c3b6bf659dcd6	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseScheduler.kt	3be69bd2b3ab57c5fe9d8a81ca3f02d92377b798	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseSessionState.kt	1a8188840680a156a69d037bc36dcf130d68ee82	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseStateMachine.kt	3a08377d583705281f66e1a8aa6661cdbfb18085	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseTask.kt	b943d25734efaf7b9cee97fdf1f8ab44ed8cad25	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/DetailDwellScrollPolicy.kt	56b607acc2400ab6387eb6a5a150e7f2f6e11b5e	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicFeedRecoveryRouteAdapter.kt	cb22ff1c191a01eb44244825aa6d16583e4d7ea6	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicFeedRecoveryStartupScrollPolicy.kt	1f6974f1f34e7b54a4883374fda8aa06fb6e0ab0	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicPageRecovery.kt	6de976dc510072359af11fd6aed4e7f4abb554ee	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicTabStartupScrollPolicy.kt	0f965a6cd6d6e030504e070fed6900e67b61107c	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/FeedPositionMatcher.kt	e9159842496a7c387fc0544136c8e4c47daeb321	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/FeedRefreshVerificationPolicy.kt	d4fc526beb7143f4578b7cedd5057da45556b1f6	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/FeedReturnStability.kt	1b763f9ed76b6517e3fefe4d931f22bd653db058	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/FeedReturnVerificationPolicy.kt	414612aeb17169736b5b886d590c44d5d8e0d63f	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/ImageBrowsePlanningPolicy.kt	27672d2b7652eaf67666f9fe71f6b0c39b027679	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/ImagePagingProgress.kt	acb8a22938a06eed318b519fff07640bc68e646f	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/ports/AccountBrowseCheckpoint.kt	4c1dea548f40224cb595b0c736d7ca71028d6466	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/ports/AccountBrowseGesturePort.kt	6f471e32d41323b3aae5b8158a67c4cd3a1aa7bb	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/ports/ImageIndexReadResult.kt	25b4a75ce5095f00b4d3446b0a8e94dfb6cfacd1	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/accountbrowse/ports/SocialBrowsePort.kt	f7fd19d427f47441d456eb5ddba97354bcf6fc0b	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt	bc3913746f97fd152b5fbb7d778e74202c7e7093	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/AiReplyPageDiagnostics.kt	3c11422ccf371b687fd7d28dca4c582aa128e8bf	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/AiReplyPageEvidence.kt	b86c7a5f4422bce5a7d1cb2db1db7846c7adc282	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/AiReplyPageObservationSemantics.kt	738b455f9065adce9e2cf3c326a8469b85d7974b	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/AiReplyPageReadCoordinator.kt	70d8a72815aad4494694e8c74fb36acae00d81b1	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/AiReplyPageStability.kt	b58292476b62f024ae857340d47f91d3a39999ae	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/AiReplySessionTraversalCoordinator.kt	b40194531fa0231cf70a176027b6259cb8e4e2ce	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/AiReplyStartupReadinessCoordinator.kt	da645aa5dee82ad2d4c155c07ed26e40b3a4a7dc	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt	477e16ba6f6b69d67d63ed1cd5a498d410917df2	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/AndroidRecoveryExecutionGate.kt	83876113a9d235b3ef5956df8530b93946c74d39	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ChatDetailRecoveryRouteAdapter.kt	b2cf52f97177a0b23321a689d7023dfdd3ddc0c5	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ChatMessageReadCoordinator.kt	d323caccc99ed61e3fd691be93baaf40241905fc	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ChatMessageReadEvidence.kt	484c4722e1f903d99c786f3d4b53cf773da8aaa9	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/CheckpointVerificationWiring.kt	68b95c9e13707cddce7ea0f636c9e4db88290409	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/CrossTaskGreetingsHandoffRetryGate.kt	c3343d93c643ec869faa3a846d9ef05ee9c80061	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/MessageListCheckpointVerification.kt	fb0f8d7449f6e102c5d9ddc48b1d4a0d5f99a456	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/MessageListRecoveryRouteAdapter.kt	394f4fe5c79f5276b830776f876fcc231d757e5e	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/MomoInboxPageRecognizer.kt	e950605d18135082dcc9608540e3da9accc27d61	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt	fa875e4b40a66bfcb507173539b88b0c7b3f108d	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/MomoReceivedGreetingsPageRecognizer.kt	e59b8e20cacc9e47ed603cf3cb589e66ecf6bdd2	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/PageRecoveryVerificationGate.kt	7404738452eefe21aab1bdb34f3ae60be7d035b5	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/PrivateDetailMessageSearchPolicy.kt	f5795ece6266638e803e339928fb8a13599ed889	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/PrivateMessageCandidateEvidence.kt	d02c68e6bd40a3ab88de3e518e126dc9af598d1f	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesRecoveryCheckpointAdapter.kt	05845cc744319788ed1a5f8f03db0f567560d710	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTaskController.kt	df242c8133111979df32315f550068383d5a9538	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTaskExecutor.kt	7ae9a0fa69ff40338ef68fcef5a49a3e0bd3fd72	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt	98e06187dd17b6670dd1ea64ed7e286ea568d5f1	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsChatEvidence.kt	608d3dbb9f061e03d423682ae0aa29fb7b1c8d88	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsCheckpointVerification.kt	e313a29018b7a10d25b21e78fb196c24a538fe19	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsPageArrivalWatcher.kt	1be48a0e165b443db5ad70bd333043f6e35c8e1e	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsRecoveryCheckpointAdapter.kt	a30337d4b062554460bcf88f9bda95c491479a52	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsRecoveryRouteAdapter.kt	0e3ee1073d80adc6019c6e76a86000c5993985c3	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskController.kt	23975608390623262815fe280a33f878945c1a21	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskExecutor.kt	f3b5e6c5d0ee6dd39d27c1534fa68957fd872070	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskFlowController.kt	c91a79298d6bcbdede67bafc05aaea23817e16d6	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/AiDecisionGateway.kt	53cbccb8f3643ab1fe28b4e6f26319bd34431dd4	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelCallDiagnostics.kt	974c8af278f5276a9726b89d09a0ad817de904ad	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelConfiguration.kt	0aea35ca03b6a3f197d639f2ac71077a91897c83	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelPrivacy.kt	8014a81dcd56b50a488169351f1c3c57531a870b	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelProvider.kt	57eaa4d59b0a1196cd56b920aa18c5a9c11d1e1b	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDecisionEngine.kt	b7c24de27f7c0a5510d98260d391ef326a4157cc	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDecisionJsonParser.kt	24481d057024d1411e5598be7c4c90f904e776f5	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt	e039dc746cb2596236b8389b9fe1bcc610862d23	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyPersonalization.kt	4b5c6fe706e23209ca5258be4b39307e8f290c25	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/AiSafeConversationText.kt	3f388344c00e69b3f44b6835e9dbb1ff40649f0c	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/ConversationContextManager.kt	bc1d72b7f0a1f00aca902373179a54ab035a5c89	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/DraftHistoryMerger.kt	eee83c8ba9c23986dbb74749d68cd32329e79dbe	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/DraftSegments.kt	6dc4f18f90c0a4f1591ae45091f005e9989744cb	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/EngineBackedAiDecisionGateway.kt	67c3d1b8d22882193545f10c8fa6b59845e54b02	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/ReplyMessageSegments.kt	e3335ed3a56faf4a1107dd50a66e5d23ae6c00df	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/ReplySegmentTask.kt	58e5566e140a4e3b919bee8acb572062f80e0cf7	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/ReplyTaskRepository.kt	659e2fa9c0bd6c9125ad7ec832a541149d3237d9	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ai/VisibleDraftContext.kt	da01267c92563654a2f5b07b904d1eecfa5edd20	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/application/message/ChatMessageParser.kt	5a25546df39a6ebe45ce8707e7711d4fb1b89aec	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/domain/contact/ContactMessageLedgerRepository.kt	8c6fe8425be052d39c714bd9a9e873931f38d0c8	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/domain/contact/TemporaryContactMessageLedger.kt	2f2a54e6195be1e5b283c821c28dce92e3a11a73	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessage.kt	6c94d57f00c9a9ca47f3904d53e699ccaa88e814	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessageIdentity.kt	09670362f4196d34a45d6ca2a0898d98c3aef737	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessageObservationIndex.kt	377d12300e31f9cd909a51484f0b6ac43da296c9	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/domain/message/OcrContentToken.kt	3e51c9668c513387c2aeacc8176ef86195cc8dcb	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/domain/message/OcrTextProjection.kt	1c388758291c0f5d572b01e042758b49d29c8735	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/domain/message/OcrUncertaintyMarkers.kt	8a0f0b76d0664ad20acd1d972538e5b9218c09f9	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/policy/AiReplyPolicyRegistry.kt	f374873984e5f28f93e496d331aaf5944e22559a	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/policy/AiReplyTaskPolicyDefaults.kt	1cc24195ae2219f812711839200dee3b4784b63a	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/policy/ConversationFilterPolicy.kt	d7c71e8846e7a9600f1ff0d822e91eba4db62767	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/policy/PolicyRegistry.kt	17bce36ed02bf31b84dd22bffe4925f0d1361a82	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/policy/PrivateMessagesPolicy.kt	a9e1216e0552592d3d7dffd800f74f6a294a6c67	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/policy/ReceivedGreetingsPolicy.kt	2a682ea538f238907dfe412115faafbbbd5cf163	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/policy/TaskPolicy.kt	5dfb9ceb6866d701a6ea0a2612786aa7de2270f0	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ports/ChatDraftInputPort.kt	87aa0a7b5c8f0f56dd4d6471a8546748f31e1bf9	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ports/ChatMessagePort.kt	6fa25ba70fad181f186ec81cda0bb97627aae534	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ports/ChatPagePort.kt	ea51ec04d85ba16888b4dc6db82ba1b63f0b4f9d	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ports/ChatPageSnapshot.kt	a9e9f059597e0a6b0ea3125416c2aa8eb2b0a52a	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ports/ChatSessionManagementPolicy.kt	bd4a945fd3c7835704e7731f7f1c862f18ff4b7f	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ports/ChatSessionManagementPort.kt	8424a74b1ec943b7d0ccadf57cbb0e18fd6f3a99	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ports/MomoSayHiTraversalCheckpointRepository.kt	c6653d897158fe6191aec37bffe250e2e730716c	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ports/PrivateChatFollowUpPort.kt	5a747dd62b6ea1b483bf551211571e1b0449ce0a	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ports/PrivateMessagesTraversalCheckpointRepository.kt	b73ddb56597e40df1b48a8b5b64221d9a0a793ac	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/aireply/ports/ReceivedGreetingsSendReturnJournal.kt	86c43de8c9dde406aa65ee93f9352dd852d92221	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactHistoryResolver.kt	d815844e23cf0b1572e88035a0b47591ef4ec1de	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactIdentity.kt	2c48d95e4654dfcb949c1e18e47a551970c36650	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactIdentityManager.kt	7bc64ad3952220596bb27fe3a7a4e3d58baf1060	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/conversation/domain/message/ConversationMessageRecord.kt	5b691b8fcf8cf6e198203f596486322a71e57a47	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/conversation/ports/ConversationRepository.kt	4e08b57c811186e3e8efc108c7322c4cedf521ae	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/gesture/GestureChoreographyRunner.kt	7666459c17a4bd72665989c46a17791b6f30fe51	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/nearbybrowse/NearbyBrowseRuntime.kt	1d35277c8b319603c32cdbf4b1615905c86840e0	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/recovery/RecoveryCheckpoint.kt	92540e9b3a9e41ba2cff5d8b2b2ec03f79f5c9f4	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/recovery/RecoveryCheckpointAdapter.kt	9c7dc1f2c33d6853249471f2f207c57beb2a6ab6	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/recovery/RecoveryCheckpointVerificationCoordinator.kt	f03aaad429c49b7cf266c2a0643045c3923833d0	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/recovery/RecoveryContext.kt	d08f72075a64b001392ff009edeeca1da37b4e74	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/recovery/RecoveryEventDispatcher.kt	a8c83c7dd7ba0cda8ddcac1159977994dd3ea82f	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/recovery/RecoveryScheduleRepository.kt	c6e6f81755ccc8c0498c3534d57a907f5574cb85	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/recovery/RecoveryScheduler.kt	ba3ec7fdc8bfda94d863dda88bb167d188d302a1	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/recovery/RecoveryTransactionState.kt	0323745f1a2edd8ed701c0ba84dadefe86648879	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/main/kotlin/com/freedom/features/recovery/UnifiedRecoveryTransactionManager.kt	3d15f6e54e914d34aa171eda94142064e952c67f	business	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+business/src/test/kotlin/com/freedom/features/accountbrowse/BrowseGoldenClosureTest.kt	9140f2e0075056fed6ca916689dbc416b1683e7a	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/aireply/AiReplyObservationRuntimeProtectionTest.kt	4911c645651ae998615c00e2eff19797226959a2	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/aireply/BusinessMessageSessionProtectionTest.kt	56f73e92da81f9df6fc785ab9a6616004bf42221	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/aireply/BusinessPageObservationProtectionTest.kt	cde5519164a9de19507bf0379320ab2fbd4f0c5f	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/aireply/BusinessRecoveryAdmissionProtectionTest.kt	03103fe50fe4bb38ed24daa96b57e81b80bd8a4d	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/aireply/BusinessTaskAuthorityProtectionTest.kt	ba3b7295b1f2a6f13f3aa7e943dddd1d0ab0ab7e	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/aireply/PrivateMessagesGoldenClosureTest.kt	cef1e174e2701bbf3ef9c41938e1076c0832c2dd	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/aireply/ReceivedGreetingsGoldenClosureTest.kt	79490e37f3df34dbef25c5df0e4c2f9cd43077fb	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/aireply/ai/AiReplyDecisionAndDraftProtectionTest.kt	7fd883771ad3bafdb5a9ff7ecafcb43d42b676d1	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/aireply/ai/BusinessOcrContextProtectionTest.kt	eee97ec1472be2723e9eb35578a4880200b58d96	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/aireply/ai/BusinessReplyLedgerProtectionTest.kt	b45f1d8ee3fbebbf373a47168b4c62618a3ff66f	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/aireply/domain/contact/BusinessContactLedgerProtectionTest.kt	3179011b5b3f87018c5a1d05d2dcde97788e4bae	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/gesture/BusinessGestureChoreographyProtectionTest.kt	49c04dcf69cc5ebeb685547c3b362c1020bfbc4b	business	.kt	TEST	test or test fixture;旁证 בלבד
+business/src/test/kotlin/com/freedom/features/recovery/BusinessRecoveryProtectionTest.kt	60f61822a84aaa1c77547089b78996bb95c8440d	business	.kt	TEST	test or test fixture;旁证 בלבד
+core/build.gradle.kts	e805c59eb20743903f93fbbd28fce1d57c991e3c	core	.kts	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+core/src/main/kotlin/com/freedom/core/accessibility/api/AccessibilityGateway.kt	0e423cd72f8e72890669a17b748ce43ccb759be7	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/api/AccessibilityTreeLimits.kt	9cbc1913b32507a66d583f8d72bfdac16fd01683	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/api/NodeIdentityFingerprint.kt	2bb6941e0772123c8ae93bf8ae15025b2d2da181	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/api/UnifiedAccessibilityEntry.kt	03c14412c2a4363c28d4c7bfce9ec048b2747a37	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/diagnostics/NodeCaptureSource.kt	a49bd6a87ca96056ffd9eba85f14376e4e8ff08a	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/diagnostics/NodeDumpFormatter.kt	3d634b1578eb6d93901f56911cf9d837047605a3	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/diagnostics/NodeInspectorValidationReport.kt	224e187ddf555b7a47fde00aabb26fb361c03a81	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/diagnostics/NodeSelectorDiagnosticsBuffer.kt	3e42fe0996c10fd88dd8d8a9d41597ac8bf03b78	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/event/AccessibilityEventPolicy.kt	a5e726bed65d3e0bdd77846b4e1cb3f55b9ef088	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/events/AccessibilityEventEnvelope.kt	4c14ac1a36209b93f62c875d24241220ac2af8c9	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/events/DefaultAccessibilityEventRoutePolicy.kt	1ec02177c29d8d26997af5cb976cb7a70e2b32ee	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/events/InputOriginClassifier.kt	ac629928cc7416cf08adc5a87f2815f8cc40bf73	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/events/TouchInteractionMonitor.kt	1633d71d158806cf4e6a48deac649c039842c1c3	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureCoordinateRegion.kt	c78229ae09128ff98249658af72ef44d9d82879c	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureDynamicsContracts.kt	d906eb5c635823b0526f2b114e8ced214480dac2	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/gesture/GesturePolicyPort.kt	a4a4d6c0cdef3056bfdb5092813bd8a905259bf7	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureTimeDistributionPolicy.kt	3b5dcd043216e3ab09bba86178239558beeb662d	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/inspector/AccessibilityHierarchyTree.kt	bc40e6a39066094a8fbccb32eee1382d68d6c542	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/inspector/InspectorSearch.kt	1524aefae04796a106b721866add7fc7cdca9a27	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/inspector/NodeCodeSnippetGenerator.kt	ab2f6eb2f18cc546c018c8283ccecbd19cb2e919	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/inspector/NodeInspectorOperations.kt	e230598312daf0716f641e99e285de4e14f87de0	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/inspector/NodeInspectorVisibilitySession.kt	316b1e1fa9ad13e00738efad92dc4bc98a634ec9	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/overlay/FloatingButtonPlacement.kt	3da1e93cef79a7298cb9528d4fabcea44fa6ef5a	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/overlay/FloatingButtonPosition.kt	406d93c78fcbd6f79cb98a23e26df29cb6858c22	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/overlay/NodeBoundsHighlightPlan.kt	1f56b0908852c4203b8c75ada13086c994f4ced7	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/overlay/NodeBoundsHitTester.kt	8cbd0d711ebe51f9c29a2181722333f50b665835	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/overlay/OverlayPort.kt	435d3cc9f0994ce4e478706506be04dbf3cf475d	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/overlay/RadialMenuGeometry.kt	c2f9023f9c8cc9a4085f21037438feeece3eeab8	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/query/AccessibilityCapabilityProfile.kt	18628d3d0181766b81cebf76417bd7e9e60e98a3	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/query/AccessibilityNodeInspectionIndex.kt	b45299fcb10752ac7084288b1dffea1cfce89531	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/query/NodeLocatorCandidateBuilder.kt	2898cf42f04db67d19e04fd97d7c2d6c8dad8b75	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/query/NodeQueryBudget.kt	6ab5b412ae2e0b8340d93819aa20ba91bd06b870	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/query/NodeSelector.kt	1e99f9e3389dcae70315ece5446925e3594ffc58	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/query/NodeSelectorExplainer.kt	e4bef74f09155a465b6a4b098eea59db852a2ff6	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/query/NodeSelectorSnippetFormatter.kt	7e6f9b0fa06d8306c23c18719f2ffc1ba05b7859	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/query/NodeTargetResolver.kt	8e2d125349f4c929444eaef8579a69507c2e25db	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/query/NodeTreeDelta.kt	a0a75711ec17288b1e9e2f16a7ba659f0c09d520	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/query/NodeTreeFilterIndex.kt	d4f25a578bbedf00cc2648665d8532043db749bc	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/accessibility/query/NodeTreeIndex.kt	a1899ccc2f527ee810c242cc13e77400f3d9c11a	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/logging/NodeTreeCaptureBudgetPolicy.kt	c3ad11362f668a0e38459addc78315e1bacf97fe	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/logging/RunDiagnosticAnalyzer.kt	b2762f1ab07aebd8b07105af5440cd50e348fdd1	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/logging/RunDiagnosticHistoryAnalyzer.kt	ac368afb7a44e9cfd5c855cba75761ba1a2ee429	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/logging/RunDiagnosticsModels.kt	559a4c76ec9571478ad89947980dc9a62a38cbad	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/logging/RunIncidentClassificationPolicy.kt	d213d80b5094e354ff124f8f26a4a285d475c44f	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/logging/RunIncidentEvidencePolicy.kt	b93723ed0486d57d49157d51c042a95ae7d154c9	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/logging/RunLogBudgetPolicy.kt	2449feb6c65fc5ecd6f384d97f8bdec6e8608fc9	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/BusinessTaskSwitchEvent.kt	167ce5c6aa4075d1da00d638f1672f0a5227371b	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/EventAssistedDebouncer.kt	9e0acd24af176d123f7646aa70bfdbdda4fcd71d	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/ModeRuntimePort.kt	7158cfd7c96d13c2f22d524cc1110810e09a94a8	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/PageFingerprintRouter.kt	efcfb3b253a0c276b0c6a23610063d25bc891a7b	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/PageObservationCoordinator.kt	e7b88b9c7d3e9910105d74a183b330bd636ee8ef	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/RunMode.kt	8d463fca47fe9b28ac148bd736a2ea7c44bbd53d	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/RunStatePorts.kt	01f9c44574c1dea4daf6ce11e63b5143f2cb2e89	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/TargetAppReadiness.kt	f85efd6a6692d445708bba2509b4897529c4bd43	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/TaskCoordinator.kt	8cc45d3efae4f71bfd6b95b49dca3175dfff97ff	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/TaskExecutionController.kt	a34fe19973f23e365258eaa9b0c56ff833bf5ac4	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/TaskScheduler.kt	730af5dea650cb620025cac9fb280210a347efb0	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/UiOperationOwnershipCoordinator.kt	22a069156345ff3d33fa4abc1e59d9845310d7af	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/main/kotlin/com/freedom/core/runtime/UiWriteAuthorization.kt	658e9e9c43962a59ac8e354039c399987adba675	core	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+core/src/test/kotlin/com/freedom/core/accessibility/api/AccessibilityEntryAuthorityTest.kt	e923e61c63463af943cdad5d54a8637bb8bee64d	core	.kt	TEST	test or test fixture;旁证 בלבד
+core/src/test/kotlin/com/freedom/core/accessibility/diagnostics/NodeDiagnosticProtectionTest.kt	30d6fed2a235ff6195d03100d701ed3b02092ea8	core	.kt	TEST	test or test fixture;旁证 בלבד
+core/src/test/kotlin/com/freedom/core/accessibility/event/AccessibilityEventObservationTest.kt	94ce5687c82e7ec301bc963ce84770ad7b991e34	core	.kt	TEST	test or test fixture;旁证 בלבד
+core/src/test/kotlin/com/freedom/core/accessibility/events/InputEventObservationTest.kt	c58873a8e2d28ae56eadc654b935b2c11b821856	core	.kt	TEST	test or test fixture;旁证 בלבד
+core/src/test/kotlin/com/freedom/core/accessibility/inspector/NodeInspectionProtectionTest.kt	abd841f048204940cf82f902310900b73a1b833c	core	.kt	TEST	test or test fixture;旁证 בלבד
+core/src/test/kotlin/com/freedom/core/accessibility/overlay/OverlayGeometryProtectionTest.kt	9c0aa4a6287bb3b2179bdd1f84caeb77f9a3367d	core	.kt	TEST	test or test fixture;旁证 בלבד
+core/src/test/kotlin/com/freedom/core/accessibility/query/NodeQueryProtectionTest.kt	8f2002950cca7b8ec581f2383c62ec8acd765704	core	.kt	TEST	test or test fixture;旁证 בלבד
+core/src/test/kotlin/com/freedom/core/logging/DiagnosticPolicyProtectionTest.kt	3889c29bda4f7441547717d808705dc212ca4f0a	core	.kt	TEST	test or test fixture;旁证 בלבד
+core/src/test/kotlin/com/freedom/core/runtime/RuntimeAuthorizationProtectionTest.kt	5b072ec1078558527a7c7bdba6a81aad00dfc79d	core	.kt	TEST	test or test fixture;旁证 בלבד
+core/src/test/kotlin/com/freedom/core/runtime/RuntimeLifecycleProtectionTest.kt	d39aaf877980ee0fd9433f541be613aeb9dfcd61	core	.kt	TEST	test or test fixture;旁证 בלבד
+core/src/test/kotlin/com/freedom/core/runtime/RuntimePageObservationTest.kt	86d2a7a04b731a185b2a3d3908e2b02a65329923	core	.kt	TEST	test or test fixture;旁证 בלבד
+design/Freedom-Design/AppIcon/freedom_icon_master.svg	7bf0122cac1e7c0d258efea9fa8c9db822e585d7	design	.svg	OTHER	tracked non-production object; excluded with explicit classification
+design/Freedom-Design/AppIcon/rendering.md	f84912080b547e78a59f036237c69482b9324709	design	.md	DOC	documentation/audit material; excluded from production denominator
+design/Freedom-Design/DesignTokens/colors.json	a1a0bd44e0ca07e8a43d001613b368b9554701c0	design	.json	OTHER	tracked non-production object; excluded with explicit classification
+design/Freedom-Design/FloatingButton/collapsed.svg	f93c456eabf4fec2637b9e921b6a1553ad4e80e5	design	.svg	OTHER	tracked non-production object; excluded with explicit classification
+design/Freedom-Design/FloatingButton/export_data.svg	3047208d9ec0691949203898235471194c16ddd0	design	.svg	OTHER	tracked non-production object; excluded with explicit classification
+design/Freedom-Design/FloatingButton/interaction_spec.md	7321595c941c7dc3d9d681c483476d372dcbfcba	design	.md	DOC	documentation/audit material; excluded from production denominator
+design/Freedom-Design/FloatingButton/node_visualization.svg	654e77529dfe557d34d444cb7d1847b64ab65ec8	design	.svg	OTHER	tracked non-production object; excluded with explicit classification
+docs/ARCHITECTURE-CONTRACTS-3.0.md	dff41e31f7690da9185921943be0835c4fb814b2	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/ARCHITECTURE.md	028bd96dfae3a753eebd4444b9777d617c115e7d	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/GESTURE-ALGORITHM-COVERAGE.md	54a635d38b110e44112867cef656f19504b82984	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/GESTURE-ARCHITECTURE-GUARDRAILS.md	d72bc5231573e1ac79543c6837b2d15809300ec5	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/GESTURE-EXECUTION-QUEUE.md	6618a0cad1b984fd1e283cffb034edd1cf1a3eaa	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/GESTURE-MODULE-BOUNDARIES.md	9ec71568d02fae5a7c2aa90f19dedf58a0b7236c	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/GESTURE-POLICY-MANAGER.md	5ead3625441fb4fbf8e769f4fec89a64695fa675	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/GESTURE-RUNTIME-PIPELINE.md	fe30e40d234f2389934f4021d10efa27cc4d6cd4	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/GESTURE-STRONG-TYPED-VALIDATION.md	632d221cf38dcdfde1f9b44f0c148f01a718221d	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/agent/INTEGRITY.json	e740a23ca9f3f7d9b78928d5cbd9c50a27d0bede	docs	.json	DOC	documentation/audit material; excluded from production denominator
+docs/agent/REVIEW-NOTES.md	7a21ce76c1a8b6ef0078ee5e5537f58a86c071ee	docs	.md	DOC	documentation/audit material; excluded from production denominator
+"""docs/agent/parts/00-\346\236\266\346\236\204\345\206\273\347\273\223\344\270\216\345\274\272\345\210\266\347\272\246\346\235\237.md"""	9a0c07e833febbf444ad79a6e02382bacc265c1d	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/01-\346\234\215\345\212\241\351\205\215\347\275\256\346\235\203\351\231\220\344\270\216\347\224\237\345\221\275\345\221\250\346\234\237.md"""	6f7ced6adff9b5e8d491ead30e9de4278a6b7987	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/02-\347\273\237\344\270\200\345\205\245\345\217\243\346\214\207\347\272\271\344\270\216\350\207\252\345\212\250\346\201\242\345\244\215.md"""	86ec18f8f64d825693a0c357e02fed2e0051a317	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/03-\344\272\213\344\273\266\344\270\216\350\212\202\347\202\271\346\243\200\347\264\242.md"""	5205f5e58462cde78dd40a54e6aab724aa9b168c	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/04-\346\211\213\345\212\277\345\224\257\344\270\200\351\200\232\351\201\223\344\270\216\347\273\223\346\236\234\351\227\255\347\216\257.md"""	e6a1111033200b039f657840622a91c9ca02d273	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/05-\347\202\271\345\207\273\345\256\211\345\205\250\345\214\272\345\237\237.md"""	33d273c9f5eb32c2e2d23d66e80a982c8107824b	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/06-\346\273\221\345\212\250\350\275\250\350\277\271\344\270\216\350\265\267\346\255\242\347\202\271.md"""	0b0cf55997cf44437731eedae093a58cc2755ef7	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/07-\346\227\266\351\227\264\350\212\202\345\276\213.md"""	ad1039bb380e283b0c96df2a2af50497c2aaa562	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/08-\346\211\213\345\212\277\345\217\257\350\247\206\345\214\226.md"""	4d653fa844898241df9fa5563ae5e3fa7a9f1bf2	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/09-\350\276\223\345\205\245\350\212\202\345\245\217\344\270\216\345\217\221\351\200\201\346\243\200\346\237\245.md"""	b1c593658df92aaf5ab25befa02d172cf2e74743	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/10-AI\345\233\236\345\244\215\345\216\273\351\207\215\344\270\216\345\267\245\347\250\213\351\252\214\350\257\201.md"""	bbfbf34926e56f9b37c46ddbe3fabb0862bc70b2	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/11-\345\271\266\345\217\221\344\270\216\350\265\204\346\272\220\347\224\237\345\221\275\345\221\250\346\234\237.md"""	bade6597ef9135274bbdfc910b79d8fd35c8e86a	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/12-\346\225\260\346\215\256\344\270\216\351\200\232\344\277\241\345\256\211\345\205\250.md"""	48869441c68366f82be2be3a4a7b0b172277261f	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/13-\345\274\202\345\270\270\344\270\216\350\277\220\350\241\214\347\250\263\345\256\232\346\200\247.md"""	370dbdecf2a9d255166bca6f199e972dfdb9c3d4	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/14-\347\273\237\344\270\200\350\247\202\346\265\213\344\270\216\346\225\205\351\232\234\350\257\201\346\215\256.md"""	e49bfe76324ea96b323734073d2ef8e3abc38225	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/parts/15-\346\265\213\350\257\225\344\275\223\347\263\273\344\270\216\345\267\245\347\250\213\351\252\214\350\257\201.md"""	f08de5442a53c2e03af5968ad32566afc6709bfd	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/source/Android_\346\227\240\351\232\234\347\242\215\350\220\275\345\234\260\345\274\200\345\217\221\346\211\213\345\206\214.current.md"""	1319aa7247303770a30e7156e39d465f85a63f29	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/source/Android_\346\227\240\351\232\234\347\242\215\350\220\275\345\234\260\345\274\200\345\217\221\346\211\213\345\206\214.original.md"""	26529e47439035d439b9c35f954c005a19cb3bff	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/agent/source/Freedom_\346\214\211\351\234\200\346\211\247\350\241\214\347\264\242\345\274\225.original.md"""	9a10f80aca116490983dca6235fc7737d708c1f8	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+docs/archive/README.md	6ab6d59d8fd698ed3ee904aafcf09257626001cd	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/ARCHITECTURE-CONTRACTS-3.0.original.md	e5e00f285a9a6e65f9eda32bbb717bcf5f8813d7	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/ARCHITECTURE-REMEDIATION-BASELINE.md	9295b58ab89cd8aba6e6cd2eb8a1d175d4ba82bd	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/ARCHITECTURE.original.md	c34500d80a7563674cfce31937a304e1bd2f5081	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/DRAFT_REPLY_FIX.md	b29251dcd00cea3c80f30078fffe8693c3be4f46	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/DRAFT_REPLY_FIX_V2.md	2a59313caf572c47b12aca887050d33be06c6f32	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/FREEDOM-MOMO-RECEIVED-GREETINGS-ENTRY-NAVIGATION-V6.md	a4d763efde3c811923e1263fa59e5f400d170ade	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/GESTURE-COMPLIANCE-REMEDIATION.md	ed985c8fe8850bcca8b5e22e2e54f519f54006e7	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/GESTURE-MODULE-BOUNDARIES.original.md	46e35d17bbe2975d99b05ef35af2b7c39c459127	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/OCR-PLUGIN-MIGRATION.original.md	1d7726ada2675619428275abd21ec96b251e3453	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/STAGE-7-12-ARCHITECTURE-REPAIR-REPORT.md	fdb368042ee87d8a0c42eb7e3d4146e07c641d50	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/fixes/model-call-diagnostics.md	e6c48f0dc2cda11aa4ad102d3313c4b2205be3d4	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/fixes/text-container-ci-contract-fix.md	0d7d0f4b23fbd059042a21ea97d81dbfc1d76158	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/fixes/text-container-only-reply.md	f9d7e526f4c1e09ccea7ecffcbecca6e7cdae42e	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/legacy/repairs/MOMO-RECEIVED-GREETINGS-BACK-RECOVERY-V5.md	de75e2e941acc908e811c094d3a54461ed418ac9	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/p1/FRDM-P1-ACTIVITY-IDENTITY-RECONNECT-AUDIT.md	33ccb1a9cb788a90570f59e5b6b582a389068044	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/p1/FRDM-P1-CODE-HEALTH-BASELINE.md	4872932cc7a3c506ad7dc29ab2efbcea5c9086f9	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/p1/FRDM-P1-LEGACY-BYPASS-CLEANUP-P7.md	4914faeab3f69f44d2368196112e4c8945213b60	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/p1/FRDM-P1-NO-USAGE-ACCESS-ACTIVITY-RECOVERY-AUDIT.md	b87898e685178ae1a5e617826199ce72bbd6d2ae	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/p1/FRDM-P1-UNIFIED-ACCESSIBILITY-ENTRY.md	849ad8149bb998c7985d64c62196241a34dc6e01	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/p1/FRDM-P1-UNIFIED-ARCHITECTURE-P0.md	6c1e5adabbcd42fc5b7b330cebea39d4b5b8095f	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/p1/FRDM-P1-UNIFIED-PAGE-OBSERVATION-P2.md	a3766c5026ff96ed743cbe4e99d68d96f701e81b	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/p1/FRDM-P1-UNIFIED-RECOVERY-ADAPTERS-P5.md	54c86a05740c31b05c9792b13651eca0e8fd59cc	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/p1/FRDM-P1-UNIFIED-TASK-LIFECYCLE-P3.md	7afb5c20a4dcfab64f3aefd5448653620b6d1846	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/p1/FRDM-P1-UNIFIED-UI-AUTHORIZATION-P4.md	03eb0dab1384308c8029f3c38dbe231e523e98e9	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/p1/FRDM-P1-UNIFIED-UNKNOWN-RECOVERY-P6.md	bff526eb881f97b673c0f185852176a16aca816a	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-G01-B-CURRENT-DOCUMENTATION.md	9abb495b505c336f33b40c5b88a59f853a73a354	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-G01-C-HISTORICAL-DOCUMENT-ARCHIVE.md	a6dba9505d7e969a0517fb0f540348d32516dec0	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-M04-A-MEDIA-CLICK-FREEZE.md	6eba2c6eeecc3e7fb2aa5818682c085673975f4b	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-M04-E-TEST-ENTRY-CLEANUP.md	2117ebd231262b432102d251adff33f70a89a257	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R00-FREEZE-BASELINE.md	ac33211e9cca1e3feaef087cd547f991aa02d9be	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R03-DEAD-CODE-CLEANUP.md	d46ff8706efde90092434235d7b9e40f5e410eaf	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R04-B-NODE-READ-MIGRATION.md	9b61a599db8293b5e62ed81409bf8daf808f6695	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R04-C-GREETING-MESSAGE-MIGRATION.md	6aceeb16afe68c1bf37f387da195efa5a78d1aa4	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R04-D-HELPER-CONVERGENCE.md	8f20701b3416054fb8a392781f69f1cf6057c043	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R04-STATELESS-MOMO-MIGRATION.md	6706bde2808820f23003c3ff431b07c660d0ec4e	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R05-A-INBOX-IDENTITY-STATE.md	fdb40eb1bc48df89b1ce5f8c1ddd9fd854f5cbf5	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R05-B-GREETINGS-STATE.md	2cb6b063dfae61928ec8a936a452483d5fa40c0c	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R05-C-AVATAR-TRANSACTION.md	3d33d5a51140e007b97b2188d06963a6330fac37	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R05-I-INTEGRATION-ACCEPTANCE.md	dcfdf31e4a90c7450aa08ea2ac8c22d0d38ccbb2	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R06-A-RUNTIME-RESPONSIBILITY-AUDIT.md	49d0ad1e969b44b4f34a84dceef7c9c35eaa5a43	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R06-G-INTEGRATION-ACCEPTANCE.md	0fa8b9c02f7b2e0a1ee82f4d9c390c622ef6ee16	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R07-A-RUNTIME-STATE-OWNERSHIP-AUDIT.md	3ced4433ba75c00577c985da9154979264f798bc	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R07-B-PAGE-OBSERVATION-STATE.md	d9ceb60b19ed1acbc102c6193f3d98ede17325c5	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R07-C-PRIVATE-VISIT-STATE.md	be3e8a570f83b490c0d1623356604d84d223e0a2	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R07-D-GREETING-VISIT-STATE.md	d21638705cef4bb516ff9fdf3067cf811f4a0865	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R07-E-MESSAGE-READ-LIFECYCLE.md	2e452fed010abb5ee6b61adc9c736207c5877921	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R07-F-SEND-FOLLOW-UP-LIFECYCLE.md	ec2e7fdb09d919bb24edccf437bc873aac5c7ab5	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R07-G-PAIRED-TASK-LIFECYCLE.md	b083a19f4eee4bf825389844d71b8253a5b0d061	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R07-H-RECOVERY-LIFECYCLE.md	41e84e54c7900d64d63aee2391501337d5e54e00	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R07-I-RUNTIME-INTEGRATION-ACCEPTANCE.md	b3dd10968a73118a5d9433e59da8e2aba21cba42	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R08-A-DRAFT-COORDINATOR-OWNERSHIP.md	c6269eac8911aeed55e8edb6b3e027879a2fbb91	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R08-B-ACCOUNT-BROWSE-WORKFLOW-OWNERSHIP.md	5dac03df84c69f41853cff1c027f1bda67631a0c	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R08-C-PRIVATE-TRAVERSAL-OWNERSHIP.md	b8936f88d7ff398b5ab4ee7e054cef63b2881841	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R08-D-MAIN-ACTIVITY-OWNERSHIP.md	efacf05ba73e245b329e1c8b2996be080f5dcebf	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R08-E-DIAGNOSTICS-OWNERSHIP.md	867d3497ff016a21702e272be00672d2f3f27fa1	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R08-F-COMPOSITION-ROOT-OWNERSHIP.md	02bf8483177fecb4e5d34764d8cc32e3ad1ad827	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R08-G-CHAT-PAGE-PORT-BOUNDARY.md	0be8e2976ff2b67fa03860952ea8898e19b6e74f	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R08-H-RESIDUAL-RESPONSIBILITIES.md	7050268604c4d7b308015df325a90173ae7f0ece	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/pp/FRDM-PP-R09-E-FULL-REGRESSION-ACCEPTANCE.md	c856df07e83ab8320ddc03390310d8e1b4a2b108	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/testing/BUSINESS-REGRESSION-TEST-AUDIT-20261130.md	9552d39a6235a7e78ea77f0fa89a687114571bef	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/testing/TEST-BEHAVIOR-AUDIT-20261130.md	8e2716fdb637cc0f1a52017e332027fc740bbbee	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/testing/TEST-CONSOLIDATION-BASELINE-20261130.txt	d1c21b71aa8b684cada8ab0fa76628dc2550a425	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/archive/testing/TEST-CONVERGENCE-BATCH1-20261130.md	3961e2e05f9acd272b4982659cfa23a5a4f5b079	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/testing/TEST-CONVERGENCE-BATCH2-20261130.md	f6b5c38bfc2fa265b2b5be07f2364875a5a27bd8	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/archive/testing/TEST-CONVERGENCE-BATCH3-20261130.md	9407b69caa586a625469a2d45533afadc75b876b	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/ARCHITECTURE-DETECTION-INVENTORY-20261130.md	6f43277fc6f5d0b9be1b5e80b14921a89fae696d	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/ARCHITECTURE-GOVERNANCE-POLICY.md	679982f135a8c1d01adc2b164150cb42bc0f9d89	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/AUDIT_CHECKPOINT.md	7b26c72f1f410c5a3962c0e5c3f2209cf756f1f1	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/AUDIT_CLOSED_INDEX.md	794b10e62d96c498e9b013b08ac3c9d5873f2709	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/AUDIT_REGISTER.md	e0da5941a96d2dbae8a0cc732c6abbedca09f0ba	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/BUSINESS-GOLDEN-CLOSURES-20261130.md	893066ed8e8b60bd5e6b3fbc224163d937dca295	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md	fa99fdbdffe0b52e7b14c748ad8f0f516ab052b1	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/DEVICE-ACCEPTED-BEHAVIOR-20261129.md	ecfe12414c5ba1e6eb2ba34a83ef877b37d001a0	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/DEVICE-GOLDEN-BEHAVIOR-CONTRACT-20261130.md	2e3681abe00c4799e1303a1e4a1c41fae9c886dd	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-AI-OBS-D01-A-ENTRY-AUDIT.md	df91c800a8530e624aae18f513670d4d9c702cfb	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-AI-OBS-THREE-BATCH-ACCEPTANCE.md	df6408f7d0f2e4b81760a0b1f5dd15a734cc88f2	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-G01-A-DOCUMENT-INTEGRITY-AUDIT.md	85ad9652e620abf730f2d04337ec52073d18463f	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-M04-B-CONTACT-LEDGER.md	55d0fcae3042745802a3cfbc284448f56035043b	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-M04-D-PRIVATE-FOLLOW-UP.md	64f32b453bda25d9e177c2b85559f734182b201a	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-R01-CONTRACT-FREEZE.md	3648e561ffccf876f1311d0cef2650f7d1ee7bc1	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-R02-BEHAVIOR-REGRESSION.md	124de3aa41b8bfa9fb5ce9cf715b6974bc94ebc6	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-R09-A-REPOSITORY-ARCHITECTURE-ACCEPTANCE.md	b21a1978e84570db4a8e5fe3e524c827d6664316	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-R09-B-LEGACY-CODE-ACCEPTANCE.md	4736437e2299b61ac99275cd8897afb0afb2d6c0	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-R09-C-ENTRY-STATE-UI-OWNERSHIP-ACCEPTANCE.md	cfb820d22ed507cb73946b1a04606c10c15cc7db	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-R09-D-RECOVERY-CHECKPOINT-ASYNC-ISOLATION.md	49e44f84fbb0d945280fe5e2cd5c581780db163f	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-R09-F-APK-DEVICE-REGRESSION.md	1b64a8830d88c689248f86333758920edb2a6076	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/FRDM-PP-R09-G-FINAL-ENGINEERING-ACCEPTANCE.md	29de0829c6c67f1d8c71aa00ce7a3e0c1329d864	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/PP-DEV-PHASE3-ORIGINAL-14-CONFLICT-REVIEW.md	a53d1c4330c75ca1b0245c1fb29ca7628af4f8a2	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/PP-DEV-PHASE4-CONTRACT-CONFLICTS.md	857b1ed5cab89c9c252c83de3465e42d7af7ea6d	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/PP-DEV-PHASE4-PRODUCTION-DEFECTS.md	ad8c1d3e6a797456c8aee6c71f9b4ded89e604be	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/PP-DEV-PHASE4-RETIREMENT-CANDIDATES.md	703908de02ff869eecd962572f04746cc34d7d00	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/PP-TO-PP-DEV-MERGE-CLOSURE-20261204.md	557829c6b756ebc4af52a859334aee1709bf82fa	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/PRIMARY-CLOSURE-COVERAGE-MATRIX-20261130.md	9e995dc851e3d6d7ddb37a0f7343aff227fa38b4	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/RESPONSIBILITY_MAP.md	e25dfe91bfeeca0f5eabebfaaec293b350784ea1	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/TEST-CLEANUP-REPLACEMENT-EVIDENCE-20261130.md	c0ffd931995c3a2c2aeb87e90cd0b8fe9c4398e4	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/audits/TEST-MILESTONE-MAPPING-20261130.tsv	885d44dba14d9c011204fe169ab80da1ae7bd51c	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/audits/TEST-OWNERSHIP-LEDGER-20261130.tsv	c1182d0afb84df5295ee0202c6967ded67b30351	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/audits/TEST-REBUILD-BASELINE-20261130.md	bc730de687abb585471b1ad646708828f8827970	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/feature-node-inspector-port.md	2281b2e84c85bb32cee42d24f571d1a43354e23c	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/ocr/OCR-PLUGIN-ARCHITECTURE.md	b0733aeb62d6426a5141f8377d142cea4f72dfef	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/ocr/OCR-PLUGIN-DEVICE-ACCEPTANCE.md	ac21d2e9978427a3e01b10899aa8c0b8c1700f4a	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/ocr/release-manifest.example.json	3afb213a48e656a701593afb63c492b42874c707	docs	.json	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-ACCEPTANCE-MATRIX.tsv	4cffb04a248f768b291d1e45b6d19fd4d22d786b	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-BUSINESS-INTEGRATION-MANIFEST.tsv	121e844b1eac3ae1c34e1b3b9205a1646d5d2ea1	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-DEPENDENCY-MAPPING.tsv	284090e6009e6c4f835dea0f6d603356f21e598e	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-LEGACY-RETIREMENT.tsv	f7f92f0a593965ecb68c4781df67a06637821f85	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-MIXED-SYMBOL-DISPOSITION.tsv	16fe39b1a2f80835e127a934dd439844c4e1ed44	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-NONPROD-CROSSWALK.tsv	7ecefda1d010e9dc35f57353356c46604d308fa4	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-NP-091-092-SOURCE-ROW-REPAIR.tsv	9a59f7976f6b0683922afa161c8fdf466f3fec5c	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R1-AUDIT-TASK.md	6707a87f101fa09545ae9b665aa01edf40891aa7	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R1-CLASSIFICATION-OVERRIDES.tsv	211eb9c486352de74811cf087c2b71236bf8d0c5	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R1-SUPPLEMENTARY-AUDIT.md	48bbcccc76a23ba02de92708326cd6aaa47bd661	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-01-BASELINE-DELTA.tsv	f74938c2391d8e6b89ca7a46dd309006771b671d	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-01-EXCLUSIVE-REVERSE-CONSUMERS.tsv	51de68ba284422639dea488399d8f8f2c488d056	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-01-REPORT.md	9c787fa4bd378202bb2c3200f7f842479ede1cf0	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-02-NAVIGATION-POPUP-DESIGN.md	fbec85adad5674b0a109b561daf15d5cbdc0ac07	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-02-SYMBOL-DISPOSITION.tsv	7036942025bf849477464c76d4e7e87fbc32c7c7	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-03-PROFILE-IDENTITY-DESIGN.md	5e4783b7351e2b3e45e38e9e6b0b6b40417d23aa	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-03-SYMBOL-DISPOSITION.tsv	6fb2cad245f13076f32923bf5454c750c4e17742	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-04-READ-OCR-SESSION-DESIGN.md	1806073c706703f791084b3abe9812c95114f56e	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-04-SYMBOL-DISPOSITION.tsv	20464104b6f819cdfd7caa0e5f041a40d33b51a6	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-05-REPLY-SEND-DESIGN.md	5981670e742b9505adf212ec80e8ec7892da3a5d	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-05-SYMBOL-DISPOSITION.tsv	5808fd9e3d87301db07a802515052b41e1167463	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-06-HANDOFF-RECOVERY-DESIGN.md	0237fe24ce44137d1321558f6dd315c48cb5ceaf	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-06-SYMBOL-DISPOSITION.tsv	7a176bb0ae37cfafeefe71ea77454420ef9e6921	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-07-ENGINEERING-REFERENCES.tsv	e086f27db1fd28119ea4e83e3b97c3175473d4e3	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-07-EXCLUSIVE-TARGETS.tsv	a9b6974ab1914c276bbda316f5e41b47d81ffc35	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-07-FIXTURE-REFERENCES.tsv	ebd2f7d3b6f2ceb43ee3763ebd539a4f4d7b1af1	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-07-HOST-SYMBOL-INDEX.tsv	6d8462418f7e8ba4d745b40ba2be05414c403bb9	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-07-PRODUCTION-REFERENCES.tsv	ad70d546bb4cbd52832580bf683f05403d16090a	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-07A-HOST-PORT-INTEGRATION.md	a5ce60433d0bb95de4f0ffceece3643a4dfd682e	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-07B-02-RECOVERY-SAMPLE-INTEGRATION.md	e2f63a6610c686eed3aa4f7dfd1330b8e9fe736a	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-07B-BRANCH-CAPTURE.tsv	c6eb4864da6426fc4f9c796e36bee3e6641f6ec1	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-07B-BRANCH-CUTOVER.md	47ab5affce720a467e718fc3b129765b0d6d9cc1	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-07B-INTEGRATION-REFERENCES.tsv	3daa128816a658b604d41ecc781b62ba09cc9833	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-07B-PORT-CONSUMERS.tsv	b02710fa81d0b79ba4270458565853bb24ae7c20	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-07B-RUNTIME-BRANCH-CLOSURE.md	0d30473180bb04bc565b8153435ef8441b824f71	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-08-IMPLEMENTATION-TASK.md	5d42592a057f35bfc6a7de7bb6c1509856fd7e94	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-CHAT-DISPOSITION.md	6ba709cc0cc28bc3c74a83385e55b36845b2bb35	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-R2-CLASSIFICATION-BASELINE.tsv	7dd2a4c61d81318087e17bd048782ffa04cf69a3	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-RECEIVED-GREETINGS-AUDIT.md	cc80f3911d6e06dc80ebfbe46b5ac94c3c064628	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-RECEIVED-GREETINGS-COVERAGE.tsv	5f95ec47418ae9c90d421796d26d0e05a81a38b9	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-RELATED-NONPROD.tsv	3b76e9a1b432f6dd476f4506774ed5015c9af418	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-SHARED-TRANSACTION-OWNERSHIP.tsv	037af51534141ae46261f47e60035be118f5d43d	docs	.tsv	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/BIR-01-TARGET-ARCHITECTURE.md	aaa601a4c3f4c9edc276a8d7847bb914df0e28a5	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/AUDIT-REGISTER.md	71e09a7789429c149d6e1f589eab06c737e2a5d4	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/CHECKPOINT.md	be4d8f7dd996824ea0ecba19bf957671e7f4f95c	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/EXECUTION-PLAN.md	7a5da2db196943da473d2431c4d67c781fe3bd72	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/SOURCE-COVERAGE.txt	f3136d840b79799c405b47594f442d8b928bb621	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/START-PROMPT.md	3907742b06dd6ebebaca3fb4e6b4fe316bd65938	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/A-checkpoint.txt	daf5923f765a0256b1a0184b9c1f55edc7e13fef	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/A-coverage.txt	ace62e03ce51b27c4850e0346f6d87c2a366fd23	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B1-checkpoint.txt	a8cca5b129185fcbf1403d4d5433266ce35a24be	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B1-coverage.txt	781906151817c3052787f4ab7a848234dc69b0e0	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B2-checkpoint.txt	8104e6550ee74450811c97731a3f1ea738a41ab8	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B2-coverage.txt	9de021172ba867de47eb48f41300956e0e44657b	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B3-checkpoint.txt	ac30c4f7bbacd417c426f71fb4a6831f7983e3e8	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B3-coverage.txt	8627c2d1314e43879192c94e1dfbc99ed8081d37	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B4-checkpoint.txt	c8021d321c177207de0d977e15ae2b0cce570d43	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B4-coverage.txt	a7c2e8529f2f598ff5de8863c5093f6dde543ca6	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B5-checkpoint.txt	651a5e11e1f1f2a6e9df28c35f92f5514f561cb6	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B5-coverage.txt	bf804b9a2e6b78374e5904b1b90623d5340d6309	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B6-checkpoint.txt	40e5d6d2a68200fca5fed9cba1668780e2717aa0	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B6-coverage.txt	38c2d6657555c18d16b129989ba9578b8fff2d5b	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B7-checkpoint.txt	a1f0e74ffb23070481d104c3ae307566fa860b68	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B7-coverage.txt	d9a064cc020b145db6a08b003610077d82360f66	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/B8-checkpoint.txt	0282fcc8bf1d54d2c97f1383248907aa99a44bf0	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/HTA-V1.txt	ee8acd9e2003508ec6a116c5a31b68b5c703ca9c	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/original-start-prompt.txt	4db979615fdfa4c49aab937fd319231a8719b4cd	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/spec-snapshots/00.txt	34f63c0d8842310ee38fc9369877fcebcb7b23e6	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/spec-snapshots/02.txt	86ec18f8f64d825693a0c357e02fed2e0051a317	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/spec-snapshots/04.txt	d95653b9fde60b8d8d90cffa7fa69fabe9073c23	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/tasks/active/HTA/evidence/spec-snapshots/ARCHITECTURE.txt	028bd96dfae3a753eebd4444b9777d617c115e7d	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+"""docs/tasks/active/private-messages-independence/00-\344\270\212\346\254\241\345\256\241\350\256\241\347\273\223\346\236\234.md"""	d66fc8e4777455d2e411b2b295d47fc6b521d326	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/tasks/active/private-messages-independence/R1_\347\247\201\350\201\212\347\254\246\345\217\267\347\272\247\345\275\222\345\261\236\344\270\216\346\213\206\345\210\206\345\217\260\350\264\246.md"""	58b6f3763350898e24db4ca57dc8253dbc957722	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/tasks/active/private-messages-independence/R2_\347\247\201\350\201\212\347\233\256\346\240\207\347\233\256\345\275\225\344\270\216\344\276\235\350\265\226\350\256\276\350\256\241.md"""	91299a364d9d240aade26d69a229e095ad1dab03	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/tasks/active/private-messages-independence/R3_\347\247\201\350\201\212\345\244\226\351\203\250\346\216\245\345\205\245\344\270\216\351\200\200\345\207\272\347\231\275\345\220\215\345\215\225.md"""	2de3ab674fe74cbab5f758bd81adc2216612f4b7	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/tasks/active/private-messages-independence/R4_\347\247\201\350\201\212\346\227\247\345\256\236\347\216\260\351\200\200\345\275\271\345\217\260\350\264\246.md"""	bdb54324b5fbf2d0858760d0147a063326332ff9	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/tasks/active/private-messages-independence/R5_\345\210\240\351\231\244\346\250\241\346\213\237\346\211\247\350\241\214\350\256\260\345\275\225.md"""	1efc78c787f56d7ff8d4aced0e29aa1ed804be6d	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+"""docs/tasks/active/private-messages-independence/R5_\347\247\201\350\201\212\345\210\240\351\231\244\346\250\241\346\213\237\344\270\216\351\252\214\346\224\266\350\247\204\350\214\203.md"""	0d23c570901e10d8a44f688a8483d45382c02c1f	"""docs"	".md"""	OTHER	tracked non-production object; excluded with explicit classification
+docs/third-party/AUTOJS6-PLUGIN-PORTING-NOTICE.md	fcd37530f730b08cfa006e0987f82ed377ef3497	docs	.md	DOC	documentation/audit material; excluded from production denominator
+docs/third-party/MPL-2.0.txt	34401699207aafe1ab79ce83ba0438bee23e83e9	docs	.txt	DOC	documentation/audit material; excluded from production denominator
+docs/third-party/PaddleOCR-Android-Integration.md	bc384e097121b94c2ff18da0ac006f80cf5da3b1	docs	.md	DOC	documentation/audit material; excluded from production denominator
+gesture/gesture-android/build.gradle.kts	13d3db32aa544c4d8c67b6331b402e82fea7a56b	gesture	.kts	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+gesture/gesture-android/src/main/AndroidManifest.xml	b2d3ea123526d400738f87fcb9891f3421426ef9	gesture	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt	5fcbdac6ebced6dffb3cf1fac69f62f3c6a98586	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGesturePathFactory.kt	6e9f71c410c8b6591cf150c2d73f352ad0cff0dd	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureVisualizer.kt	0b97639806e1d5927e142a78329e0bb972166afb	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/GestureTrailOverlay.kt	68622a872be2515fac4fc87d81d1d3a31ea24d6d	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-api/build.gradle.kts	c3e6b0ec0f08ef173955d171339f8cf3c7f35c67	gesture	.kts	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+gesture/gesture-api/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureIntent.kt	56679828deb3a71c06d03dffc1a489e4b372ae07	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-api/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureTypes.kt	bba8a8ba4e9ed8ff38ee727feaf37d33870603d1	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-api/src/main/kotlin/com/freedom/gesture/api/GestureApi.kt	cb7b809b68fc27676ab606f8c034a333f816e4f7	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-core/build.gradle.kts	0d3ab05d7e52edabff5d543883848023a384e692	gesture	.kts	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureDynamicsPolicy.kt	cecd55bd1faf08cd6853178ba6b9ea1a722d3f95	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureGeometryPolicy.kt	87b6a804b7a9406d2417d59e6738543b8df20a39	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/HorizontalSwipeConfig.kt	dc85bd3f305e0994255c82ed052bd3ef2060e129	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/HorizontalSwipePolicy.kt	514747f5be49abe44ed38fc8e7c9aa01a64e46a1	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-core/src/test/kotlin/com/freedom/core/accessibility/gesture/GestureDynamicsPolicyTest.kt	41e3ce9bff2fb14ff093acef54a5c88f8b2f69c6	gesture	.kt	TEST	test or test fixture;旁证 בלבד
+gesture/gesture-core/src/test/kotlin/com/freedom/core/accessibility/gesture/GestureGeometryPolicyTest.kt	b421ee8b344e6692b4cec2d76f227d16d27e1904	gesture	.kt	TEST	test or test fixture;旁证 בלבד
+gesture/gesture-core/src/test/kotlin/com/freedom/core/accessibility/gesture/HorizontalSwipePolicyTest.kt	7082e3cb02cfdb29e8fe44b36f045a046930f14b	gesture	.kt	TEST	test or test fixture;旁证 בלבד
+gesture/gesture-runtime/build.gradle.kts	1d3aceb727682914599f69919c9cfd8656a03647	gesture	.kts	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureCommandCompiler.kt	ba4ef6a5d5706abecf4a632a0f6c0c6aaad7eef6	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureExecutionCoordinator.kt	e2376aea4cc56cca36c2dbe17524798c0aac1e71	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyManager.kt	ddb4c0c5cca20c1dd7c1eb484ffd4dcaa20902cd	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyPipeline.kt	d6121d58d925ce6295c2205174cdf34721cf5cfe	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyValidator.kt	fdd9cfae14fcfc67b88d12918ee94291e3653a92	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureRuntimeFactory.kt	1c8a2f5b3a28b639793e5539e54fc3ecceea26ca	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureValidationTypes.kt	5c08bdfa24c8ca640550e1983b3df6871298618e	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-runtime/src/main/kotlin/com/freedom/core/accessibility/api/GestureExecutionPort.kt	2f5d0a471ddbfe14dbbc8f0fb15f227648975077	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-runtime/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureCommand.kt	9024d04a3c71305c12cd5417b5d098db8aad2d70	gesture	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+gesture/gesture-runtime/src/test/kotlin/com/freedom/application/gesture/GestureRuntimeProtectionTest.kt	39f711b1d9eadbcda648101c54e9a5c46fac6d16	gesture	.kt	TEST	test or test fixture;旁证 בלבד
+gradle.properties	f79872ad38ecc920980ae9d3d6c7a670f5f9eeb1	.	.properties	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+ocr-plugin-api/build.gradle.kts	8b172a34ba8cc2e4bc79d9436499f4db7faf8faa	ocr-plugin-api	.kts	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+ocr-plugin-api/consumer-rules.pro	a52b2b1dc5904764a3b1e57237b78bced8942619	ocr-plugin-api	.pro	OTHER	tracked non-production object; excluded with explicit classification
+ocr-plugin-api/src/main/aidl/org/autojs/plugin/common/api/PluginInfo.aidl	f635cbfbb8cb760e043dc8e1d1398ce13a9d2a16	ocr-plugin-api	.aidl	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin-api/src/main/aidl/org/autojs/plugin/paddle/ocr/api/IOcrPlugin.aidl	7711319523eab2823e0033273fc9d94102afa801	ocr-plugin-api	.aidl	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin-api/src/main/aidl/org/autojs/plugin/paddle/ocr/api/OcrOptions.aidl	2cd6ac1623411414deb4e8c069b4a7a9da64be29	ocr-plugin-api	.aidl	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin-api/src/main/aidl/org/autojs/plugin/paddle/ocr/api/OcrResult.aidl	be6d9fa164eec671994b1ff5d6bad7ac0f298227	ocr-plugin-api	.aidl	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin-api/src/main/java/org/autojs/plugin/common/api/PluginCapabilityKeys.kt	7f6247896bd29224ea11da664c34da0019cdac12	ocr-plugin-api	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin-api/src/main/java/org/autojs/plugin/common/api/PluginInfo.kt	8d2fa872624845cc065b5371126304874abf1d8c	ocr-plugin-api	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin-api/src/main/java/org/autojs/plugin/paddle/ocr/api/OcrPerformanceDiagnostics.kt	2d615070c96edf0ce60191cc0cdfe9a92628ce23	ocr-plugin-api	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin-api/src/main/java/org/autojs/plugin/paddle/ocr/api/OcrPluginContract.kt	5eb594aad2cd67b0e6e654a518bab210effd2cd7	ocr-plugin-api	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin-api/src/main/java/org/autojs/plugin/paddle/ocr/api/OcrPluginDiagnosticWire.kt	0f6c5ff2d864db9d293e5af9f3e256e27951cb60	ocr-plugin-api	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin-api/src/main/java/org/autojs/plugin/paddle/ocr/api/PaddleOcrOptionExtraKeys.kt	d5c20562750771948c4d0d18c61f3502c0d7bde8	ocr-plugin-api	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin-api/src/main/java/org/autojs/plugin/paddle/ocr/api/PaddleOcrPluginCapabilityKeys.kt	fb7533639539b5920f7647137509d48a10851ee7	ocr-plugin-api	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/build.gradle.kts	4e06105bf3a6ee59cecf3985724b82e779021598	ocr-plugin	.kts	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+ocr-plugin/src/main/AndroidManifest.xml	29995d479d56653f75cda86b916faa771dc62666	ocr-plugin	.xml	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+ocr-plugin/src/main/assets/ocr-model-catalog.json	3ac8c8f98385a5aa579b1774e39efe5db4f3a7f2	ocr-plugin	.json	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt	4aa60fabf97fba7a8948e3316a403ffa136842da	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginWakeActivity.kt	74e99f01506ba44fefaf6d4e19bb634ab2e2b4ce	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/freedom/ocr/plugin/model/OcrModelManager.kt	541c9ee932ee2fc04bf9ccd2e429a7d605c32a5b	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt	a5248f33cca12b6424384a41123e711190887266	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt	a3c4a9fd34bef8bac9828c0ce4e9e8c9a84fa465	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrImageFdDecoder.kt	e3ad1efb259898a5348da621667c56bdb8c04daf	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt	bf8be11b66c354d61f064c2b7fba67488dadf515	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/paddle/ocr/PaddleOCR.kt	b291a1f9d6242ed246b5b3ef4bb056c1c585dcaf	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/paddle/ocr/engine/DetectionEngine.kt	c2d5b9d544a30bf0018eb7ba4b7741d356a75b88	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/paddle/ocr/engine/OCREngine.kt	32ae68c1b7439e0dcde3a744f82cfc6e219345c6	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/paddle/ocr/engine/ORTSessionManager.kt	e0f81c47639a4ed761611b3a223d3e16ab4d916a	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/paddle/ocr/engine/OcrInferenceDeadline.kt	6e1e5e1fcbacb2b7a5a6dc60f82edf65b2dcb3bc	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/paddle/ocr/model/ModelConfig.kt	89dbab85b9e9c66c1272fb4a247ec2096cf4fed5	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/main/java/com/paddle/ocr/util/OpenCVUtils.kt	63dd3383e28b3723466285b92683f56e28a79acc	ocr-plugin	.kt	PRODUCTION_SOURCE	tracked production source or generated-source rule input
+ocr-plugin/src/test/java/com/freedom/ocr/plugin/runtime/OcrPluginRuntimeProtectionTest.kt	cacb9350bf5dda8f5c0c022bee76b5f6590f2eb4	ocr-plugin	.kt	TEST	test or test fixture;旁证 בלבד
+settings.gradle.kts	489b3cd72c142ef1114db9a45518e893f03916eb	.	.kts	PRODUCTION_CONFIG	tracked build/runtime/config/resource object affecting production
+tools/architecture/__init__.py	4cee124eb3495b6c9f2227d714d7db9ff10b2c38	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/business_capability_evidence.json	639b3d6900e7e91be5b07f22ffa17647eb0c4d8e	tools	.json	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/m04_media_click_freeze.json	a3b707ec2b36cc70d2f7237c25dc3845aa2b1c46	tools	.json	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/normalize_agent_parts.py	fe91ae4bbd33533ac34d82e2452f6acc648b1a65	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/pp_r00_freeze.json	4510f804078288427e8f8b61f2ec69e8a210bab7	tools	.json	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/pp_r01_contracts.json	033bb92c5bc369ba7d7e315ac11fd3bfc9b513a7	tools	.json	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/run_live_checks.py	5310f0300ff6d92e30f12896bbfaa20aae32b744	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/test_ai_boundaries.py	74d2c3f1d4c2de375922177b54d6db76bd2002b0	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/test_engineering_delivery.py	6e01cd92ceb2db41a80541f76d022d794ec0016a	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/test_entry_authorization.py	d262df93608f3192f14cc749d72ca5bce742581a	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/test_gesture_safety.py	3432ea9be6e215c9bab89f137544813a3bc9a36f	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/test_lifecycle_recovery.py	3c2d27b0a60858fcd50d3d14e9e65e18f72809b0	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/test_module_boundaries.py	86e3d34422f824b59094032afa5f0bc81233b21b	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/test_observability.py	4ddb550a06d852d545466ae7cff2aa061e4bdd20	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/test_page_observation.py	59f855ee0568e4b4fa7919230f7305387259381c	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/test_responsibility_ownership.py	abaad5826fcaf18caa0fabfa21f31cfcac28ca26	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/verify_boundaries.py	1930efcb2b5a5775b3a4e58ab060891a09ad2f9a	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/verify_business_results.py	2d7421c6f9630af8fe42a1ccea78dd7511cab193	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/architecture/verify_gesture_behavior_results.py	c08abc11e79174000b9357c2f09024cd86480653	tools	.py	OTHER	tracked non-production object; excluded with explicit classification
+tools/ci/development-signing.sh	b30b0c3717c0ed9cc67b87c4fcae8b8357db4317	tools	.sh	OTHER	tracked non-production object; excluded with explicit classification
