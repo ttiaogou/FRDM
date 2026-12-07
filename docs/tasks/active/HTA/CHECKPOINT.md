@@ -881,3 +881,10 @@
 - 唯一 onBind：仅 ACTION_OCR 获得 autoJsBinder；旧、未知、空 action 在生命周期 generation 更新前返回 null。原签名权限、wake、onRebind/onUnbind/onDestroy、engine lock/cleanup/watchdog、共享 IOcrPlugin v1 AIDL/Parcelable、现行 host/installer、recognizeBitmap/detect 及诊断保持。旧 JSON 客户端不得连接新版插件；同一签名的新版主程序/插件配套升级。
 - 现有 verify_boundaries.py 去除强制旧文件存在/双 AIDL 相等门禁，转为唯一共享连接、退役符号/旧 AIDL、唯一 action/category、签名权限、拒绝未知 action 检查。既有 A01 test_ocr_plugin_is_not_a_host_gradle_dependency 扩充当前树及恢复旧 AIDL/旧 Binder、跳过 action 判断、恢复旧 action、移除签名权限的负向验证；不删除用例/放宽安全断言。历史 pp_r00_freeze.json 不重写。OCR 架构与设备验收说明同步新合同。
 - 仅 PP-DEV 单次原子提交；未新增文件，不更改 AGENTS/规范分片、手势/指纹、默认配置、现行识别结果及共享协议版本。无本地完整 Gradle 工作区，实际 Android Binder/升级兼容、签名拒绝、真实 OCR、完整自动化与 APK 新 SHA CI 均待验；未正式核销，其他 HTA 留项不变。
+
+## HTA-B-41 续批 — 输入来源账本 producer 迁移（CI_PENDING）
+
+- 基线 PP-DEV `cebb5bfdbd9470caa7d072a476587f58c5237adb`。B-36 CI [47758093271](https://github.com/ttiaogou/FRDM/actions/runs/47758093271) 四必需 job SUCCESS（架构、动作/业务、Freedom及OCR APK），CodeQL/Publish SKIPPED；读取时 workflow 汇总仍 in_progress，不冒称汇总已完成。
+- 仅迁移已登记 B-41 的 InputOriginClassifier：原 String callback 改 RunDiagnosticInput；登记、settle、导航 ATTACHED/INTERMEDIATE/UNMATCHED/AMBIGUOUS、DESTINATION_OBSERVED、EXPECTED_REGISTERED/REJECTED 和 dispatch REJECTED 原分支直接产生 typed event；AppCompositionRoot 直接接既有 addDiagnosticLog。原日志文案、动作账本、时序、坐标、来源归因、导航票据、安全授权完全不变。实际 actionId、窗口、包、Activity、代次由原事实提供；未确认 actor/task/cycle 不补造。没有第二存储/导出入口。
+- 显式语义：REGISTERED 和 DESTINATION_OBSERVED 缺 Activity 时保留 WARN，其余正常账本登记/结算、归因歧义/未匹配、原已知拒绝 reason 为 INFO；这些是归因/派发事实，不是独立 runtime 故障。原真实 AndroidGestureDispatcher 六个 reject reason 和 AndroidAccessibilityGateway PLATFORM_BACK_REJECTED 均核对为 legacy INFO；不从任意元数据字符串推断 severity。真实业务派发失败/异常的其他 producer 不改，未移除历史 UNMATCHED 例外或 legacy toEvent。类别保留原正常文案的 LIFECYCLE/INPUT/NAVIGATION；缺 Activity WARN 保留原警告触发。签名按 producer eventType/reason 稳定；不保留 timestamp/显示文本的偶然分类。
+- 既有 InputEventObservationTest 两个用例增加 typed action/window/page、INFO/category/triggerLevel 对比、actor 不补造和导航关联断言；原归因行为断言不动。无新增/删除文件。当前仅 GitHub 远端接口，未执行本地 Gradle；CI_PENDING、真实 ZIP/事故连续计量 NOT_RUN。该批仅完成一个剩余 producer；仍有模型/状态及 cycle-bound String producer，缺精确级别、事件/因果绑定合同，不把固定 INFO 包装冒充整体迁移。B-10/B-11/B-18/B-29/B-02/B-21 原证据/授权限制不变，不扩范围。

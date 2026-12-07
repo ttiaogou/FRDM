@@ -324,7 +324,7 @@ internal class AccessibilityServiceDependencies internal constructor(
     }
     val appLabelResolver by lazy(LazyThreadSafetyMode.NONE) { AndroidAppLabelResolver(service) }
     val inputOriginClassifier by lazy(LazyThreadSafetyMode.NONE) {
-        InputOriginClassifier(onDiagnostic = addLog)
+        InputOriginClassifier(onDiagnostic = addDiagnosticLog)
     }
     val touchInteractionMonitor by lazy(LazyThreadSafetyMode.NONE) {
         TouchInteractionMonitor(onDiagnostic = addDiagnosticLog)

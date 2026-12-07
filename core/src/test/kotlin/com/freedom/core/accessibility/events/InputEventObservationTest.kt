@@ -104,7 +104,8 @@ class InputOriginClassifierTest {
 
     @Test
     fun clickInsideRegisteredTapTargetIsSelfInjected() {
-        val classifier = InputOriginClassifier()
+        val diagnostics = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        val classifier = InputOriginClassifier(onDiagnostic = { diagnostics.add(it) })
         classifier.registerDispatchGesture(
             actionId = "tap-1",
             packageName = TARGET_PACKAGE,
@@ -131,6 +132,22 @@ class InputOriginClassifierTest {
         assertEquals(InputOriginEvidence.FREEDOM_DISPATCH_GESTURE_LEDGER_MATCH, decision.evidence)
         assertEquals("tap-1", decision.actionId)
         assertFalse(decision.shouldYieldAutomation)
+        assertEquals(listOf("REGISTERED", "COMPLETED"), diagnostics.map { it.reason })
+        assertEquals(listOf("INPUT_DISPATCH_LEDGER", "INPUT_DISPATCH_LEDGER"), diagnostics.map { it.eventType })
+        assertEquals(12, diagnostics.first().windowId)
+        assertEquals(7L, diagnostics.first().pageGeneration)
+        assertEquals(TARGET_PACKAGE, diagnostics.first().packageName)
+        diagnostics.forEach { input ->
+            assertEquals("tap-1", input.actionId)
+            assertNull(input.inputOrigin)
+            val typed = input.toEvent("run", 1L, 1L, 1L)
+            val legacy = com.freedom.core.logging.RunLogBudgetPolicy.toEvent(input.message, "run", 1L, 1L, 1L)
+            assertEquals(legacy.level, typed.level)
+            assertEquals(legacy.category, typed.category)
+            assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(legacy),
+                com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(typed))
+            assertEquals(com.freedom.core.logging.RunLogSeveritySource.PRODUCER_DECLARED, typed.severitySource)
+        }
     }
 
     @Test
@@ -596,7 +613,8 @@ class InputOriginClassifierTest {
 
     @Test
     fun navigationEntryTransitionClaimsOnlyFirstScrollableFeedbackOnExactTargetPage() {
-        val classifier = InputOriginClassifier()
+        val diagnostics = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        val classifier = InputOriginClassifier(onDiagnostic = { diagnostics.add(it) })
         classifier.registerDispatchGesture(
             "open-greetings", TARGET_PACKAGE, ACTIVITY, 7L, 12,
             tap(242f, 883f, GestureFeedbackIntent.NAVIGATION_ENTRY), 10_000L,
@@ -620,6 +638,16 @@ class InputOriginClassifierTest {
         assertEquals(8L, attached.targetPageGeneration)
         assertEquals(21, attached.targetWindowId)
         assertNull(classifier.takeAttachedSelfNavigation())
+        val attribution = diagnostics.last()
+        assertEquals("INPUT_NAVIGATION_ATTRIBUTION", attribution.eventType)
+        assertEquals("ATTACHED", attribution.reason)
+        assertEquals("open-greetings", attribution.actionId)
+        assertEquals(21, attribution.windowId)
+        assertEquals(8L, attribution.pageGeneration)
+        assertEquals(com.freedom.core.logging.RunLogLevel.INFO, attribution.level)
+        assertNull(com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(
+            attribution.toEvent("run", 1L, 1L, 1L)))
+        assertNull(attribution.inputOrigin)
 
         val first = classifier.classify(
             event(AccessibilityEventType.VIEW_SCROLLED, 10_220L, ScreenRect(0, 100, 720, 1_400), 21, scrollable = true),

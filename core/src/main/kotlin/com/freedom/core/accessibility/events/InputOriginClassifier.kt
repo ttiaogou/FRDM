@@ -7,6 +7,9 @@ import com.freedom.core.accessibility.api.GestureSpec
 import com.freedom.core.accessibility.api.GestureStrokeSpec
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
 import kotlin.math.hypot
 
 /**
@@ -88,7 +91,7 @@ class InputOriginClassifier(
     private val clickBoundsTolerancePx: Int = DEFAULT_CLICK_BOUNDS_TOLERANCE_PX,
     private val feedbackEventGraceMs: Long = DEFAULT_FEEDBACK_EVENT_GRACE_MS,
     private val movementFeedbackGraceAfterCompletionMs: Long = DEFAULT_MOVEMENT_FEEDBACK_GRACE_AFTER_COMPLETION_MS,
-    private val onDiagnostic: (String) -> Unit = {}
+    private val onDiagnostic: (RunDiagnosticInput) -> Unit = {}
 ) {
     private enum class DispatchState {
         ACTIVE,
@@ -268,8 +271,13 @@ class InputOriginClassifier(
                 actions.remove(actions.keys.first())
             }
         }
-        emitDiagnostic(
-            "输入来源账本[REGISTERED]：actionId=$actionId；接口=AccessibilityService.dispatchGesture；" +
+        emitDiagnostic(diagnostic(
+            eventType = "INPUT_DISPATCH_LEDGER", reason = "REGISTERED",
+            category = RunLogCategory.LIFECYCLE, actionId = actionId,
+            level = if (activityClass.isBlank()) RunLogLevel.WARN else RunLogLevel.INFO,
+            packageName = packageName, activityClass = activityClass, windowId = windowId,
+            pageGeneration = pageGeneration,
+            message = "输入来源账本[REGISTERED]：actionId=$actionId；接口=AccessibilityService.dispatchGesture；" +
                 "sourceCommandId=${record.sourceCommandId ?: "NONE"}；" +
                 "package=$packageName；activity=${activityClass.ifBlank { "UNKNOWN" }}；" +
                 "pageGeneration=$pageGeneration；windowId=$windowId；" +
@@ -280,7 +288,7 @@ class InputOriginClassifier(
                 "pathBounds=[${record.strokes.minOf { it.minX }},${record.strokes.minOf { it.minY }}]-" +
                 "[${record.strokes.maxOf { it.maxX }},${record.strokes.maxOf { it.maxY }}]；" +
                 "durationMs=$maxEndOffset"
-        )
+        ))
     }
 
     /**
@@ -325,8 +333,10 @@ class InputOriginClassifier(
             record.feedbackExpiresAtUptimeMs to record.expiresAtUptimeMs
         }
         if (settledRecord != null) {
-            emitDiagnostic(
-                "输入来源账本[SETTLED]：actionId=$actionId；" +
+            emitDiagnostic(diagnostic(
+                eventType = "INPUT_DISPATCH_LEDGER", reason = if (completed) "COMPLETED" else "CANCELLED",
+                category = RunLogCategory.INPUT, actionId = actionId,
+                message = "输入来源账本[SETTLED]：actionId=$actionId；" +
                     "platformResult=${if (completed) "COMPLETED" else "CANCELLED"}；" +
                     "ledgerState=${if (completed && state == DispatchState.FEEDBACK_PENDING) {
                         "FEEDBACK_PENDING"
@@ -336,7 +346,7 @@ class InputOriginClassifier(
                     "settledAtUptimeMs=$settledAtUptimeMs；" +
                     "feedbackExpiresAtUptimeMs=${settledRecord.first}；" +
                     "retainedUntilUptimeMs=${settledRecord.second}"
-            )
+            ))
         }
     }
 
@@ -388,9 +398,13 @@ class InputOriginClassifier(
                 (runGeneration != registration.runGeneration ||
                     sourcePageGeneration >= registration.sourceWindow.generation)
             ) pendingExpectedNavigation = null
+            fun navigationDiagnostic(reason: String, message: String, actionId: String? = null) =
+                diagnostic("INPUT_NAVIGATION_ATTRIBUTION", reason, RunLogCategory.NAVIGATION, message,
+                    actionId = actionId, packageName = packageName, activityClass = targetActivityClass,
+                    windowId = targetWindowId, pageGeneration = targetPageGeneration)
             when {
                 expected != null && eligible.isNotEmpty() ->
-                    "导航事务[AMBIGUOUS]：安全BACK与点击均可能触发页面迁移；backActionId=${expected.actionId}"
+                    navigationDiagnostic("AMBIGUOUS", "导航事务[AMBIGUOUS]：安全BACK与点击均可能触发页面迁移；backActionId=${expected.actionId}")
                 eligible.isEmpty() && expected != null -> {
                     lastAttachedSelfNavigation = SelfNavigationTransition(
                         actionId = expected.actionId,
@@ -400,11 +414,12 @@ class InputOriginClassifier(
                         targetWindowId = targetWindowId,
                         transitionAtUptimeMs = transitionAtUptimeMs
                     )
-                    "导航事务[ATTACHED]：selfActionId=${expected.actionId}；" +
+                    navigationDiagnostic("ATTACHED", "导航事务[ATTACHED]：selfActionId=${expected.actionId}；" +
                         "sourcePageGeneration=$sourcePageGeneration；targetActivity=$targetActivityClass；" +
                         "targetPageGeneration=$targetPageGeneration；targetWindowId=$targetWindowId；" +
                         "transitionAtUptimeMs=$transitionAtUptimeMs；source=EXPECTED_SELF_NAVIGATION；" +
-                        "sourceWindowId=${expected.sourceWindow.windowId}；runGeneration=${expected.runGeneration}"
+                        "sourceWindowId=${expected.sourceWindow.windowId}；runGeneration=${expected.runGeneration}",
+                        actionId = expected.actionId)
                 }
                 eligible.size == 1 -> {
                     val record = eligible.single()
@@ -429,17 +444,20 @@ class InputOriginClassifier(
                         sourceWindowId = record.windowId,
                         intermediateWindow = intermediateWindow
                     )
-                    "导航事务[${if (intermediateWindow) "INTERMEDIATE" else "ATTACHED"}]：sourceActionId=${record.id}；sourceCommandId=${record.sourceCommandId ?: "NONE"}；sourceActivity=${record.activityClass}；" +
+                    navigationDiagnostic(if (intermediateWindow) "INTERMEDIATE" else "ATTACHED",
+                        "导航事务[${if (intermediateWindow) "INTERMEDIATE" else "ATTACHED"}]：sourceActionId=${record.id}；sourceCommandId=${record.sourceCommandId ?: "NONE"}；sourceActivity=${record.activityClass}；" +
                         "sourcePageGeneration=$sourcePageGeneration；targetActivity=$targetActivityClass；" +
                         "targetPageGeneration=$targetPageGeneration；targetWindowId=$targetWindowId；" +
-                        "transitionAtUptimeMs=$transitionAtUptimeMs；ticketExpiresAt=${record.navigationTransitionTicket?.expiresAtUptimeMs}"
+                        "transitionAtUptimeMs=$transitionAtUptimeMs；ticketExpiresAt=${record.navigationTransitionTicket?.expiresAtUptimeMs}",
+                        actionId = record.id)
                 }
-                eligible.isEmpty() -> "导航事务[UNMATCHED]：未找到唯一来源点击；package=$packageName；" +
+                eligible.isEmpty() -> navigationDiagnostic("UNMATCHED",
+                    "导航事务[UNMATCHED]：未找到唯一来源点击；package=$packageName；" +
                     "targetActivity=$targetActivityClass；sourcePageGeneration=$sourcePageGeneration；" +
                     "targetPageGeneration=$targetPageGeneration；targetWindowId=$targetWindowId；" +
-                    "transitionAtUptimeMs=$transitionAtUptimeMs"
-                else -> "导航事务[AMBIGUOUS]：多个来源点击均可能触发页面迁移；" +
-                    eligible.joinToString(prefix = "candidates=[", postfix = "]") { actionSummary(it) }
+                    "transitionAtUptimeMs=$transitionAtUptimeMs")
+                else -> navigationDiagnostic("AMBIGUOUS", "导航事务[AMBIGUOUS]：多个来源点击均可能触发页面迁移；" +
+                    eligible.joinToString(prefix = "candidates=[", postfix = "]") { actionSummary(it) })
             }
         }
         emitDiagnostic(diagnostic)
@@ -510,10 +528,14 @@ class InputOriginClassifier(
             actions.values.any { it.id != record.id && it.submittedAtUptimeMs >= record.submittedAtUptimeMs }
         ) return@synchronized null
         ticket.consumed = true
-        emitDiagnostic("导航事务[DESTINATION_OBSERVED]：sourceActionId=${record.id}；" +
+        emitDiagnostic(diagnostic("INPUT_NAVIGATION_ATTRIBUTION", "DESTINATION_OBSERVED", RunLogCategory.NAVIGATION,
+            "导航事务[DESTINATION_OBSERVED]：sourceActionId=${record.id}；" +
             "sourceCommandId=${record.sourceCommandId}；intermediateWindowId=${ticket.targetWindowId}；" +
             "targetWindowId=${window.windowId}；targetPageGeneration=${window.generation}；" +
-            "targetActivity=${window.activityClass.ifBlank { "UNKNOWN" }}；runGeneration=$runGeneration")
+            "targetActivity=${window.activityClass.ifBlank { "UNKNOWN" }}；runGeneration=$runGeneration",
+            actionId = record.id, packageName = window.packageName, activityClass = window.activityClass,
+            windowId = window.windowId, pageGeneration = window.generation,
+            level = if (window.activityClass.isBlank()) RunLogLevel.WARN else RunLogLevel.INFO))
         intermediate.copy(
             targetActivityClass = window.activityClass,
             targetWindowId = window.windowId,
@@ -552,9 +574,12 @@ class InputOriginClassifier(
         pendingExpectedNavigation = ExpectedNavigationRegistration(
             actionId, sourceWindow, runGeneration, targetActivityClass, registeredAtUptimeMs
         )
-        emitDiagnostic("导航事务[EXPECTED_REGISTERED]：actionId=$actionId；" +
+        emitDiagnostic(diagnostic("INPUT_NAVIGATION_ATTRIBUTION", "EXPECTED_REGISTERED", RunLogCategory.NAVIGATION,
+            "导航事务[EXPECTED_REGISTERED]：actionId=$actionId；" +
             "sourceWindowId=${sourceWindow.windowId}；sourcePageGeneration=${sourceWindow.generation}；" +
-            "runGeneration=$runGeneration；targetActivity=$targetActivityClass")
+            "runGeneration=$runGeneration；targetActivity=$targetActivityClass",
+            actionId = actionId, packageName = sourceWindow.packageName, activityClass = sourceWindow.activityClass,
+            windowId = sourceWindow.windowId, pageGeneration = sourceWindow.generation))
         actionId
     }
 
@@ -572,7 +597,8 @@ class InputOriginClassifier(
             }
             matched
         }
-        if (removed) emitDiagnostic("导航事务[EXPECTED_REJECTED]：actionId=$actionId；reason=$reason")
+        if (removed) emitDiagnostic(diagnostic("INPUT_NAVIGATION_ATTRIBUTION", reason, RunLogCategory.INPUT,
+            "导航事务[EXPECTED_REJECTED]：actionId=$actionId；reason=$reason", actionId = actionId))
     }
 
     /** Touch callbacks do not prove an actor; overlapping BACK attribution becomes uncertain. */
@@ -587,7 +613,8 @@ class InputOriginClassifier(
 
     fun rejectDispatchGesture(actionId: String, reason: String) {
         val removed = synchronized(lock) { actions.remove(actionId) != null }
-        if (removed) emitDiagnostic("输入来源账本[REJECTED]：actionId=$actionId；reason=$reason")
+        if (removed) emitDiagnostic(diagnostic("INPUT_DISPATCH_LEDGER", reason, RunLogCategory.INPUT,
+            "输入来源账本[REJECTED]：actionId=$actionId；reason=$reason", actionId = actionId))
     }
 
     /**
@@ -809,8 +836,24 @@ class InputOriginClassifier(
         lastAttachedSelfNavigation = null
     }
 
-    private fun emitDiagnostic(message: String) {
-        runCatching { onDiagnostic(message) }
+    // Ledger facts are diagnostic only. Registration, settlement, attribution misses
+    // and rejected submissions do not by themselves prove a runtime failure or an actor.
+    private fun diagnostic(
+        eventType: String, reason: String, category: RunLogCategory, message: String,
+        actionId: String? = null, packageName: String? = null, activityClass: String? = null,
+        windowId: Int? = null, pageGeneration: Long? = null,
+        level: RunLogLevel = RunLogLevel.INFO
+    ) = RunDiagnosticInput(
+        eventType = eventType, level = level, category = category,
+        component = "InputOriginClassifier", message = message, reason = reason,
+        result = if (level == RunLogLevel.WARN) "WARNING_OR_UNCERTAIN" else null,
+        actionId = actionId, packageName = packageName?.takeIf { it.isNotBlank() },
+        activityClass = activityClass?.takeIf { it.isNotBlank() },
+        windowId = windowId, pageGeneration = pageGeneration
+    )
+
+    private fun emitDiagnostic(input: RunDiagnosticInput) {
+        runCatching { onDiagnostic(input) }
     }
 
     private fun isWithinFeedbackWindow(record: ActionRecord, eventTime: Long): Boolean =

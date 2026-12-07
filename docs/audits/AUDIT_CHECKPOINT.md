@@ -1,5 +1,12 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-B-41 续批 — 输入来源账本 producer 迁移（CI_PENDING）
+
+- 基线 PP-DEV `cebb5bfdbd9470caa7d072a476587f58c5237adb`。B-36 CI [47758093271](https://github.com/ttiaogou/FRDM/actions/runs/47758093271) 四必需 job SUCCESS（架构、动作/业务、Freedom及OCR APK），CodeQL/Publish SKIPPED；读取时 workflow 汇总仍 in_progress，不冒称汇总已完成。
+- 仅迁移已登记 B-41 的 InputOriginClassifier：原 String callback 改 RunDiagnosticInput；登记、settle、导航 ATTACHED/INTERMEDIATE/UNMATCHED/AMBIGUOUS、DESTINATION_OBSERVED、EXPECTED_REGISTERED/REJECTED 和 dispatch REJECTED 原分支直接产生 typed event；AppCompositionRoot 直接接既有 addDiagnosticLog。原日志文案、动作账本、时序、坐标、来源归因、导航票据、安全授权完全不变。实际 actionId、窗口、包、Activity、代次由原事实提供；未确认 actor/task/cycle 不补造。没有第二存储/导出入口。
+- 显式语义：REGISTERED 和 DESTINATION_OBSERVED 缺 Activity 时保留 WARN，其余正常账本登记/结算、归因歧义/未匹配、原已知拒绝 reason 为 INFO；这些是归因/派发事实，不是独立 runtime 故障。原真实 AndroidGestureDispatcher 六个 reject reason 和 AndroidAccessibilityGateway PLATFORM_BACK_REJECTED 均核对为 legacy INFO；不从任意元数据字符串推断 severity。真实业务派发失败/异常的其他 producer 不改，未移除历史 UNMATCHED 例外或 legacy toEvent。类别保留原正常文案的 LIFECYCLE/INPUT/NAVIGATION；缺 Activity WARN 保留原警告触发。签名按 producer eventType/reason 稳定；不保留 timestamp/显示文本的偶然分类。
+- 既有 InputEventObservationTest 两个用例增加 typed action/window/page、INFO/category/triggerLevel 对比、actor 不补造和导航关联断言；原归因行为断言不动。无新增/删除文件。当前仅 GitHub 远端接口，未执行本地 Gradle；CI_PENDING、真实 ZIP/事故连续计量 NOT_RUN。该批仅完成一个剩余 producer；仍有模型/状态及 cycle-bound String producer，缺精确级别、事件/因果绑定合同，不把固定 INFO 包装冒充整体迁移。B-10/B-11/B-18/B-29/B-02/B-21 原证据/授权限制不变，不扩范围。
+
 ## HTA-B-36 — OCR 单 IPC 实际退役（CI_PENDING）
 
 - 基线 PP-DEV `d4032072c229c30b17eac90a3e22b379a5041bc2`；R6 CI [47756052346](https://github.com/ttiaogou/FRDM/actions/runs/47756052346) SUCCESS。用户明确“最终只保留一套 IPC 协议”，本批按单协议目标一次退役旧宿主/插件协议（旧 JSON IPC 停止支持），不要求修改识别算法、默认参数、签名权限或模型数据。
