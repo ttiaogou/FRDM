@@ -19,8 +19,12 @@ jobs:
           gradle-version: '8.9'
       - name: Architecture
         run: python3 tools/architecture/verify.py
-      - name: Android SDK
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - name: Build and test
         run: gradle :gesture:assembleDebug :gesture:testDebugUnitTest --no-daemon
       - name: Require actual tests
