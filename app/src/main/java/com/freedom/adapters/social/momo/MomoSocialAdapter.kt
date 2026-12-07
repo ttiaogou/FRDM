@@ -3632,7 +3632,7 @@ internal class MomoSocialAdapter(
     }
 
     override fun recordAccessibilityEvent(event: AccessibilityEventEnvelope) {
-        taskPlatformHooks()?.onAccessibilityEvent(event)
+        taskPlatformHooks()?.consumeTaskAccessibilityEvidence(event)
         sessionComponents.sampleStore.recordAccessibilityEvent(event)
     }
 

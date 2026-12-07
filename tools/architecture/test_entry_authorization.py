@@ -549,6 +549,27 @@ class EntryAuthorizationVerifierTest(unittest.TestCase):
         violations = guard.unified_accessibility_entry_violations(bypass)
         self.assertTrue(any("declared exactly once" in item for item in violations))
 
+        # The optional greeting hook consumes normalized events after the one service
+        # callback. Its concrete production wiring must not become another callback.
+        momo = "app/src/main/java/com/freedom/adapters/social/momo/"
+        hook_path = momo + "shared/MomoAiPlatformOperations.kt"
+        workflow_path = momo + "receivedgreetings/MomoReceivedGreetingsWorkflow.kt"
+        adapter_path = momo + "MomoSocialAdapter.kt"
+        sources = {path: (ROOT / path).read_text(encoding="utf-8")
+                   for path in (hook_path, workflow_path, adapter_path)}
+        self.assertIn("fun consumeTaskAccessibilityEvidence(event: AccessibilityEventEnvelope)", sources[hook_path])
+        self.assertIn("override fun consumeTaskAccessibilityEvidence(event: AccessibilityEventEnvelope) = handleSayHiRowTapClickEvidence(event)",
+                      sources[workflow_path])
+        self.assertIn("taskPlatformHooks()?.consumeTaskAccessibilityEvidence(event)\n        sessionComponents.sampleStore.recordAccessibilityEvent(event)",
+                      sources[adapter_path])
+        graph = dict(valid)
+        graph.update({path: guard.mask_kotlin_non_code(source) for path, source in sources.items()})
+        self.assertEqual(guard.unified_accessibility_entry_violations(graph), [])
+        graph[workflow_path] = graph[workflow_path].replace(
+            "override fun consumeTaskAccessibilityEvidence(", "override fun onAccessibilityEvent(", 1)
+        self.assertTrue(any("declared exactly once" in issue
+                            for issue in guard.unified_accessibility_entry_violations(graph)))
+
 
 class BrowseReadOnlyAuthorityBoundaryTest(unittest.TestCase):
     """Browse protection preserved from 19ab986."""

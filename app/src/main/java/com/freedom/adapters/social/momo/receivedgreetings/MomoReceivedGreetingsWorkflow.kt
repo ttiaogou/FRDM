@@ -297,7 +297,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
         receivedGreetingsEntryPositionMemory.beginRun()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEventEnvelope) = handleSayHiRowTapClickEvidence(event)
+    override fun consumeTaskAccessibilityEvidence(event: AccessibilityEventEnvelope) = handleSayHiRowTapClickEvidence(event)
 
     override fun currentRowKeyHash(): String? = receivedGreetingsCurrentRowKeyHash()
 

@@ -151,7 +151,8 @@ internal interface MomoAiTaskPlatformHooks {
     fun resetRunState(reason: String)
     fun resetProfileCapture()
     fun beginRunPositionMemory()
-    fun onAccessibilityEvent(event: AccessibilityEventEnvelope)
+    /** Consumes normalized evidence from the existing runtime; never a system callback. */
+    fun consumeTaskAccessibilityEvidence(event: AccessibilityEventEnvelope)
     fun currentRowKeyHash(): String?
     fun currentIdentityStatus(): String?
 }
