@@ -106,4 +106,106 @@ class GestureStandaloneTest {
         assertEquals(10f, result.recommendedFrequencyHz, 0.01f)
         assertFalse(GestureCalibration.evaluateSamples(emptyList()).valid)
     }
+
+    @Test fun tapUsesOnlyTheInwardIntersectionAndRejectsUnsafeStroke() {
+        val preferred = ScreenRect(100, 100, 500, 500)
+        val target = ScreenRect(200, 200, 600, 600)
+        val display = ScreenRect(0, 0, 450, 450)
+        val intersection = ScreenRect(200, 200, 450, 450)
+        val region = GestureGeometryPolicy.tapValidationRegion(intersection)!!
+        val random = Random(19)
+        repeat(32) {
+            val point = GestureGeometryPolicy.sampleTapPoint(preferred, target, display, random)!!
+            assertTrue(region.contains(point))
+            val commands = GestureGeometryPolicy.createTapCommands(point, intersection, random)!!
+            assertTrue(region.contains((commands.first() as GesturePathCommand.MoveTo).point))
+            assertTrue(region.contains((commands.last() as GesturePathCommand.LineTo).point))
+        }
+        assertNull(GestureGeometryPolicy.createTapCommands(GesturePoint(200f, 200f), intersection))
+        assertNull(GestureGeometryPolicy.sampleTapPoint(preferred, ScreenRect(700, 700, 800, 800), display))
+        assertNull(GestureGeometryPolicy.sampleTapPoint(preferred, ScreenRect(220, 220, 221, 221), display))
+    }
+
+    @Test fun verticalSwipeKeepsDirectionAndContinuousPointer() {
+        val bounds = ScreenRect(100, 100, 980, 1820)
+        for (direction in GestureGeometryPolicy.VerticalSwipeDirection.values()) {
+            val plan = GestureGeometryPolicy.createVerticalSwipe(bounds, direction, Random(7), 500L)!!
+            assertTrue(if (direction == GestureGeometryPolicy.VerticalSwipeDirection.UP)
+                plan.end.y < plan.start.y else plan.end.y > plan.start.y)
+            assertTrue(plan.strokes.size > 1)
+            assertFalse(plan.strokes.first().continuationOfPrevious)
+            assertFalse(plan.strokes.last().willContinue)
+            assertEquals(500L, plan.strokes.sumOf { it.durationMs })
+            for ((previous, next) in plan.strokes.zipWithNext()) {
+                assertTrue(previous.willContinue)
+                assertTrue(next.continuationOfPrevious)
+                assertEquals(previous.startDelayMs + previous.durationMs, next.startDelayMs)
+            }
+        }
+        assertNull(GestureGeometryPolicy.createVerticalSwipe(ScreenRect(0, 0, 20, 20),
+            GestureGeometryPolicy.VerticalSwipeDirection.UP))
+    }
+
+    @Test fun boundedWaitsRejectInvalidProfiles() {
+        val random = Random(11)
+        for (kind in GestureTimeDistributionKind.values()) {
+            val profile = GestureTimeDistributionProfile(kind = kind)
+            repeat(16) {
+                val value = GestureTimeDistributionPolicy.sampleMillis(profile, random)
+                assertNotNull(value)
+                assertTrue(value!! in profile.minimumMs..profile.maximumMs)
+            }
+        }
+        assertNull(GestureTimeDistributionPolicy.sampleMillis(
+            GestureTimeDistributionProfile(minimumMs = -1L)))
+        assertEquals(0L, GestureTimeDistributionPolicy.sampleMillis(
+            GestureTimeDistributionProfile(enabled = false)))
+    }
+
+    @Test fun queuedCancellationAndPlatformReceiptKeepExecutionSerial() {
+        val calls = java.util.concurrent.LinkedBlockingQueue<Pair<String, GestureResultListener>>()
+        val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()
+        val port = object : GestureExecutionPort {
+            override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener,
+                commandId: String?, guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit): GestureSubmission {
+                val accepted = guard.dispatchIfAllowed {
+                    onPlatformDispatch()
+                    calls.add(commandId!! to listener)
+                    true
+                }
+                return if (accepted) GestureSubmission.ACCEPTED else GestureSubmission.DEFERRED_NOT_READY
+            }
+        }
+        val engine: GestureApi = GestureEngine(
+            { metrics }, port, Visual(true), GestureDispatchGuard { it() },
+            DefaultGesturePolicySettingsProvider, Random(3))
+        fun nextResult() = results.poll(8, TimeUnit.SECONDS) ?: error("Missing terminal receipt")
+        fun nextCall() = calls.poll(8, TimeUnit.SECONDS) ?: error("Missing platform submission")
+        try {
+            assertTrue(engine.submit(request("first")) { results.add(it) })
+            val first = nextCall()
+            assertEquals("first", first.first)
+            assertFalse(engine.submit(request("first")) { results.add(it) })
+            assertTrue(engine.submit(request("discard")) { results.add(it) })
+            assertTrue(engine.submit(request("second")) { results.add(it) })
+            assertTrue(engine.cancel("discard"))
+            val discarded = nextResult()
+            assertEquals("discard", discarded.id)
+            assertEquals(GestureStatus.NOT_DISPATCHED, discarded.status)
+            assertTrue("Second command dispatched before first receipt", calls.isEmpty())
+            first.second.onResult(GestureCompletion.CANCELLED)
+            val cancelled = nextResult()
+            assertEquals("first", cancelled.id)
+            assertEquals(GestureStatus.CANCELLED, cancelled.status)
+            val second = nextCall()
+            assertEquals("second", second.first)
+            first.second.onResult(GestureCompletion.COMPLETED)
+            second.second.onResult(GestureCompletion.COMPLETED)
+            val completed = nextResult()
+            assertEquals("second", completed.id)
+            assertEquals(GestureStatus.COMPLETED, completed.status)
+            assertTrue("Late callback produced another result", results.isEmpty())
+        } finally { engine.close() }
+    }
+
 }

@@ -11,7 +11,11 @@
         "externalDenialMeansNoPhysicalDispatch",
         "staleCoordinatesAreRejected",
         "horizontalGeometryIsRepeatableAndBounded",
-        "deviceCalibrationProducesBoundedNumericResult"
+        "deviceCalibrationProducesBoundedNumericResult",
+        "tapUsesOnlyTheInwardIntersectionAndRejectsUnsafeStroke",
+        "verticalSwipeKeepsDirectionAndContinuousPointer",
+        "boundedWaitsRejectInvalidProfiles",
+        "queuedCancellationAndPlatformReceiptKeepExecutionSerial"
       ]
     },
     {
@@ -58,6 +62,25 @@
         "test_missing_report_or_case_fails",
         "test_failure_error_skip_duplicate_and_unknown_fail",
         "test_malformed_report_fails"
+      ]
+    },
+    {
+      "path": "tools/architecture/test_module_boundaries.py",
+      "owner": "A01",
+      "cases": [
+        "test_current_physical_boundaries_are_accepted",
+        "test_missing_physical_boundary_is_rejected",
+        "test_external_dependency_and_algorithm_android_import_are_rejected",
+        "test_project_dependency_is_rejected"
+      ]
+    },
+    {
+      "path": "tools/architecture/test_gesture_safety.py",
+      "owner": "A06",
+      "cases": [
+        "test_only_physical_owner_can_dispatch",
+        "test_node_and_global_action_fallbacks_are_rejected",
+        "test_missing_dispatch_owner_or_behavior_file_is_rejected"
       ]
     }
   ]
