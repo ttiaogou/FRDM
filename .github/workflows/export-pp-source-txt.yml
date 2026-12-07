@@ -90,7 +90,7 @@ jobs:
                           'AiReplyTaskIntegration', 'AiReplyTaskOwnership', 'AiReplyTaskYieldReason',
                           'ReceivedGreetingsTaskController', 'ReceivedGreetingsTaskFlowController',
                           'ReceivedGreetingsTaskIntegrationFactory', 'ReceivedGreetingsCheckpointVerification',
-                          'MomoReceivedGreetingsWorkflow', 'MomoReceivedGreetingsWorkflowHost',
+                          'MomoReceivedGreetingsWorkflow', 'MomoReceivedGreetingsWorkflowHost', 'MomoAiPlatformOperations',
                           'MomoReceivedGreetingsWorkflowSettings', 'MomoSampleStorePort',
                           'MomoSocialAdapter', 'MomoSocialAdapterSettings',
                           'AccountBrowseStateMachine', 'MonitorControlRepository',

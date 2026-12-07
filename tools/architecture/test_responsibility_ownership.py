@@ -279,6 +279,7 @@ class DomainOwnershipTest(unittest.TestCase):
             "AiReplyTaskIntegration",
             "AiReplyTaskYieldReason",
             "MomoReceivedGreetingsWorkflowHost",
+            "MomoAiPlatformOperations",
             "MomoReceivedGreetingsWorkflowSettings",
             "MomoSampleStorePort",
             "MomoNavigationEvidenceLabels",
@@ -310,7 +311,14 @@ class DomainOwnershipTest(unittest.TestCase):
 MOMO = "app/src/main/java/com/freedom/adapters/social/momo/"
 RULES = {
     "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt": [
-        ["internal val receivedGreetingsWorkflow: MomoReceivedGreetingsWorkflow by lazy",1],
+        ["private val taskPlatformHooks: () -> MomoAiTaskPlatformHooks? = { null }",1],
+        ["MomoReceivedGreetingsWorkflow",0],
+        [".receivedgreetings.",0],
+        ["taskPlatformHooks()?.observeChatPage(result)",1],
+        ["anchor.taskId != \"AI_REPLY_RECEIVED_GREETINGS\" || taskPlatformHooks()?.identityChildCurrent(anchor) == true",1],
+        ["if (task == null) resetMomoNavigationEvidence() else task.resetRunState(reason)",1],
+        ["taskPlatformHooks()?.inspectCardEvidence(currentActivity, root.windowId, window, commandId)",1],
+        ["val cardCommandConfirmed = card?.commandConfirmed == true",1],
         ["private val draftTransaction = MomoDraftTransactionController(",1],
         ["private val privateFollowUpController = MomoPrivateFollowUpController(",1],
         ["private val imageTransaction = MomoImageSendTransactionController(",1],
@@ -326,6 +334,15 @@ RULES = {
         ["reconcileInterception = interceptionTransaction::reconcileInterception",1],
         ["observeImage = imageTransaction::observe",1],
         ["observeInterception = interceptionTransaction::observe",1],
+    ],
+    "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflowHost.kt": [
+        ["MomoReceivedGreetingsWorkflow(\n",1],
+        ["MomoAiPlatformOperations by platform",1],
+    ],
+    "app/src/main/java/com/freedom/adapters/social/momo/shared/MomoAiPlatformOperations.kt": [
+        ["internal interface MomoAiPlatformOperations",1],
+        ["internal interface MomoAiTaskPlatformHooks",1],
+        [".receivedgreetings.",0],
     ],
     "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt": [
         ["internal val sayHiTraversalState = MomoSayHiTraversalState(",1],
@@ -357,6 +374,10 @@ RULES = {
     ],
     "app/src/main/java/com/freedom/app/AppCompositionRoot.kt": [
         ["MomoSocialAdapter(",1],
+        ["taskPlatformHooks = { receivedGreetingsWorkflow }",1],
+        ["private val receivedGreetingsWorkflow by lazy",1],
+        ["createMomoReceivedGreetingsWorkflow(",1],
+        ["pagePort = receivedGreetingsWorkflow,",1],
         ["inputPort = momoSocialAdapter,",1],
         ["sendPort = momoSocialAdapter,",1],
         ["privateChatFollowUpPort = momoSocialAdapter,",1],
@@ -432,6 +453,10 @@ class PlatformComponentOwnershipTest(unittest.TestCase):
             (shared, "if (!persistPrivateFollowUpStep(child, previous))", "if (false)"),
             (root, "privateChatFollowUpPort = momoSocialAdapter,", "privateChatFollowUpPort = other,"),
             (root, "aiReplyObservationRuntime.isPrivateFollowUpWriteBlocked()", "false"),
+            (root, "taskPlatformHooks = { receivedGreetingsWorkflow }", "taskPlatformHooks = { null }"),
+            (adapter, "taskPlatformHooks()?.observeChatPage(result)", "Unit"),
+            (adapter, 'anchor.taskId != "AI_REPLY_RECEIVED_GREETINGS" || taskPlatformHooks()?.identityChildCurrent(anchor) == true', "true"),
+            (adapter, "val cardCommandConfirmed = card?.commandConfirmed == true", "val cardCommandConfirmed = true"),
         ):
             with self.subTest(path=path, token=old):
                 self.assertIn(old, self.sources[path])
@@ -479,7 +504,20 @@ class PlatformComponentOwnershipTest(unittest.TestCase):
         self.assertIn("internal interface MomoReceivedGreetingsWorkflowHost", host)
         for forbidden_container in ("val sessionComponents:", "val profileTransaction:", "val chatComponents:", "val pageNavigation:"):
             self.assertNotIn(forbidden_container, host)
-        self.assertIn("MomoReceivedGreetingsWorkflowHost {", adapter)
+        self.assertNotIn("MomoReceivedGreetingsWorkflowHost", adapter)
+        self.assertNotIn(".receivedgreetings.", adapter)
+        operations = (ROOT / (MOMO + "shared/MomoAiPlatformOperations.kt")).read_text(encoding="utf-8")
+        self.assertIn("MomoAiPlatformOperations {", adapter)
+        self.assertIn("MomoReceivedGreetingsWorkflowHost : MomoAiPlatformOperations", host)
+        self.assertIn("MomoAiPlatformOperations by platform", host)
+        self.assertNotIn(".receivedgreetings.", operations)
+        for forbidden_container in ("val sessionComponents:", "val profileTransaction:", "val chatComponents:", "val pageNavigation:"):
+            self.assertNotIn(forbidden_container, operations)
+        for forbidden_type in ("MomoSayHiTraversalCheckpointRepository", "ReceivedGreetingsSendReturnRepository", "MomoReceivedGreetingsWorkflow"):
+            self.assertNotIn(forbidden_type, operations)
+        self.assertIn("isReceivedGreetingsListStructureVisible(): Boolean =", adapter)
+        self.assertIn("MomoReceivedGreetingsSurfaceFingerprint.isCurrentList(", adapter)
+        self.assertIn("MomoReceivedGreetingsSurfaceFingerprint.isCurrentList(", workflow)
         self.assertIn("internal object MomoReceivedGreetingsWorkflowSettings", settings)
         self.assertIn("const val SAYHI_DETAIL_BACK_TIMEOUT_MS = 8_000L", settings)
         shared_settings = (ROOT / (MOMO + "shared/MomoSocialAdapterSettings.kt")).read_text(encoding="utf-8")
@@ -513,7 +551,9 @@ class PlatformComponentOwnershipTest(unittest.TestCase):
         self.assertIn("get() = host.navigationEvidenceInspector", workflow)
         self.assertIn("host.recordMomoNavigationEvidence(tree)", workflow)
         self.assertIn("host.resetMomoNavigationEvidence()", workflow)
-        self.assertIn("fun resetMomoNavigationEvidence()", host)
+        operations = (ROOT / (MOMO + "shared/MomoAiPlatformOperations.kt")).read_text(encoding="utf-8")
+        self.assertIn("fun resetMomoNavigationEvidence()", operations)
+        self.assertIn("if (task == null) resetMomoNavigationEvidence() else task.resetRunState(reason)", adapter)
         self.assertIn('setOf("收到的招呼")', labels)
         self.assertIn('setOf("列表", "list")', labels)
         self.assertFalse((ROOT / (MOMO + "receivedgreetings/MomoReceivedGreetingsNavigationEvidencePolicy.kt")).exists())

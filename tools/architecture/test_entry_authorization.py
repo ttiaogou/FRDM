@@ -189,8 +189,25 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
         self.assertIn("gesturePolicy.captureContext(", dispatch)
         self.assertIn("markCardListTapSubmitted(", dispatch)
         self.assertIn("sayHiCardTargetSignature(target)", dispatch)
-        self.assertIn("ownsCardListRequest(", host)
+        evidence = adapter[adapter.index("    override fun inspectCardEvidence("):
+                           adapter.index("    override fun ownsObservedCardWindow(")]
+        for token in (
+            "it.tree.window.windowId == rootWindowId",
+            "it.tree.window.activityClass == currentActivity",
+            "host.accessibilityGateway.isWindowCurrent(it.tree.window)",
+            "card.tree.window == window",
+            'cardLease?.taskId == "AI_REPLY_RECEIVED_GREETINGS"',
+            "host.isAiReplyUiOperationOwned()",
+            "host.isBoundAiReplyUiOperationOwned(cardLease)",
+            "sayHiNavigationFlowController.ownsCardListRequest(",
+            "commandId, sayHiWindowStabilityKey(card.tree), sayHiCardTargetSignature(card.target)",
+            "MomoTaskCardEvidence(card.tree.window, cardCommandConfirmed)",
+        ):
+            self.assertIn(token, evidence)
+        self.assertIn("taskPlatformHooks()?.inspectCardEvidence(currentActivity, root.windowId, window, commandId)", host)
+        self.assertIn("val cardCommandConfirmed = card?.commandConfirmed == true", host)
         self.assertIn("&& !cardCommandConfirmed", host)
+        self.assertIn("!accessibilityGateway.isWindowCurrent(card.window)", host)
         self.assertNotIn("snapshot.activityClass != MomoSayHiPageContract.CARD_ACTIVITY", host)
 
     def test_l10c_quota_receipt_and_handoff_preserve_original_authorities(self):

@@ -2929,11 +2929,9 @@ class AiReplyObservationRuntime(
                     }
                     sessionRunStarted -> {
                         if (receivedGreetingsTaskActive && isSendConfirmationPending()) {
-                            val durableHoldReleased =
+                            val rowDeferred = receivedGreetingsTaskFlow?.deferManualReturn {
                                 receivedGreetingsTaskIntegration?.deferGreetingSendForManualReturn?.invoke() == true
-                            val rowDeferred = durableHoldReleased && runCatching {
-                                receivedGreetingsTaskFlow?.deferReceivedGreetingAfterManualReturn() == true
-                            }.getOrDefault(false)
+                            } == true
                             if (rowDeferred) {
                                 currentSessionKey = null
                                 currentSessionWindowKey = null
@@ -5975,16 +5973,12 @@ class AiReplyObservationRuntime(
                         facts = currentGreetingAdmissionContext(),
                         ownerCurrent = ::greetingDetailReturnOwnerCurrent,
                         sourceCurrent = ::greetingDetailReturnSourceCurrent,
-                        persistSendFact = { id -> receivedGreetingsTaskFlow?.persistConfirmedSend(id) == true },
                         persistFinalSample = { sampleSnapshot, sampleBatch, name, identity ->
                             chatSessionManagementPort.persistChatSample(
                                 sampleSnapshot, sampleBatch, sessionName = name, contactIdentity = identity
                             )
                         },
                         scheduleRecoveryRetry = ::scheduleReceivedGreetingsRecoveryRetry,
-                        requestReturn = { owner, source, result ->
-                            greetingFlow.completeDetailInspection(true, owner, source, result)
-                        },
                         invalidateMessageRead = ::invalidatePendingMessageRead,
                         scheduleFullInspection = { delay -> scheduleFullInspectionAfter(delay) },
                         returnInspectionDelayMs = PRIORITY_RETURN_INSPECTION_DELAY_MS,
@@ -6519,16 +6513,12 @@ class AiReplyObservationRuntime(
                         facts = currentGreetingAdmissionContext(),
                         ownerCurrent = ::greetingDetailReturnOwnerCurrent,
                         sourceCurrent = ::greetingDetailReturnSourceCurrent,
-                        persistSendFact = { id -> receivedGreetingsTaskFlow?.persistConfirmedSend(id) == true },
                         persistFinalSample = { sampleSnapshot, sampleBatch, name, identity ->
                             chatSessionManagementPort.persistChatSample(
                                 sampleSnapshot, sampleBatch, sessionName = name, contactIdentity = identity
                             )
                         },
                         scheduleRecoveryRetry = ::scheduleReceivedGreetingsRecoveryRetry,
-                        requestReturn = { owner, source, result ->
-                            greetingFlow.completeDetailInspection(true, owner, source, result)
-                        },
                         invalidateMessageRead = ::invalidatePendingMessageRead,
                         scheduleFullInspection = { delay -> scheduleFullInspectionAfter(delay) },
                         returnInspectionDelayMs = PRIORITY_RETURN_INSPECTION_DELAY_MS,

@@ -172,3 +172,11 @@ B批最终交付：完成已明确的全部施工和适用门禁；真实调用�
 - B04/B06–14 等实际涉及详情到达、read admission、read batch、OCR、发送核验、draft/no-send/UNKNOWN 及返回分派迁入 G flow；共同调度、租约、配对交接及共同路由仍在 Runtime/原 owner。AiReplyTaskFlow 当前暴露的宿主调用仍较多，未证明 B01–17/X01–09 的全部混合分支退役，不能据直接包引用清零核销所有 CE-01/02/12 或认定 S5 可删。
 - 精确迁移原断言引用，补充捕获证据不得跟随替换访问及中性检查点双快照测试；修正前一批 CI 47903702873 中 MomoPrivateFollowUpRecoveryTest 的三处旧 MomoReceivedGreetingsNavigationEvidencePolicy 引用。该 CI 架构与双 APK 通过，但单测编译失败，不能作全门禁通过依据。
 - 本次仅施工 Runtime/注册合同及直接相关测试/规则；平台 Adapter/Workflow 生产代码不变，1059/728 不机械核销。授权接口提交前进行源码/差异一致性检查，无完整本地 Gradle/SDK 环境，本次构建、测试、APK 待 exact SHA CI；S5 NOT_ADMITTED、真机 NOT_RUN。
+
+
+### 平台 Adapter/Workflow 与混合职责定向收尾（CI 待验）
+
+- 基线 `e12d27c472b90bdc46062cbf2ff1f7acaaa79e1a`（Freedom CI 47909093799 success）。唯一授权分支 PP-DEV。Adapter 不再实现 G Host、不持有 G 专属 repository/Workflow 具体类型，也不构造 G；CompositionRoot 在既有装配处以 G factory 创建同一实例供中性平台 hooks 和 G pagePort 使用。未注册时 hooks 返回 null，不创建 G 实例。
+- 原 Host 共同叶级操作归 shared/MomoAiPlatformOperations；G 专属存储、就绪判定和状态保留 G owner。卡片 READY 精确窗口、租约、命令证据和身份子访问 gate 由 W 提供；原公共最终窗口复核仍在 A。G 列表/资料滚动、入口位置记忆、手势 in-flight、生命周期和样本身份取值通过行为合同消费；A 独立保留真实列表页面识别、未注册拒绝进入私聊读取、公共导航取证重置、共享归档和公共身份操作。不改变历史 schema、共享常量值或时序参数。
+- B03 手动返回的发送 hold 释放与行延期组合判断迁入 G flow；B10 发送确认记录持久化由 G flow 直接调用原 pagePort，撤销 Runtime 反向闭包和原未使用 return 闭包，保留落盘、样本、返回、证据复核次序。公共调度和共享样本存储仍由原 owner 提供。配对交接及剩余所有 B/X 逐项核销证据尚未建立。
+- 更新原有架构断言指向迁移后真实 owner，保留原负例和安全约束；共享合同纳入既有 source-export。需在本批准确 SHA 上完成全部 CI。无完整本地 Android 构建环境，不声称已编译或真机通过；1059/728、D/INT 白名单、历史读取、S5 不在本批核销。S5 NOT_ADMITTED、真机 NOT_RUN。

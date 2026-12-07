@@ -209,9 +209,10 @@ class AsynchronousSampleArchiveBoundaryTest(unittest.TestCase):
         workflow = read("app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt")
         adapter = read("app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt")
         self.assertNotIn("greetingProfile", shared_identity)
-        self.assertIn("internal val greetingProfile = synchronized(host.greetingIdentityCaptureLock())", workflow)
-        self.assertIn("resetReceivedGreetingsProfileCapture()", adapter)
-        self.assertIn("host.greetingIdentityCaptureLock()", workflow)
+        self.assertIn("internal val greetingProfile = synchronized(host.identityCaptureLock())", workflow)
+        self.assertIn("taskPlatformHooks()?.resetProfileCapture()", adapter)
+        self.assertIn("override fun resetProfileCapture() = resetReceivedGreetingsProfileCapture()", workflow)
+        self.assertIn("host.identityCaptureLock()", workflow)
 
     def test_received_greetings_samples_are_registered_by_the_isolated_owner(self):
         store = read("app/src/main/java/com/freedom/adapters/social/momo/MomoChatSessionSampleStore.kt")

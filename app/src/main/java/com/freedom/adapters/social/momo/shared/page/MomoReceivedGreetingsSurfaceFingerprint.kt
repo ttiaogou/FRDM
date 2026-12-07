@@ -3,11 +3,22 @@ package com.freedom.adapters.social.momo.shared.page
 import com.freedom.adapters.social.momo.MomoAlternativeFingerprintPolicy
 import com.freedom.adapters.social.momo.MomoFingerprintPath
 import com.freedom.adapters.social.momo.MomoAppDescriptor
+import com.freedom.adapters.accessibility.android.AndroidActiveWindowRootAccess
+import com.freedom.core.accessibility.api.AccessibilityGateway
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.NodePath
 
 internal object MomoReceivedGreetingsSurfaceFingerprint {
+    /** A physical third-party surface remains recognizable even when its business is not registered. */
+    fun isCurrentList(rootAccess: AndroidActiveWindowRootAccess, gateway: AccessibilityGateway, targetPackage: String): Boolean =
+        rootAccess.withActiveTargetRoot { root, window ->
+            window.packageName == targetPackage && window.windowId >= 0 &&
+                gateway.isWindowCurrent(window) &&
+                hasReceivedGreetingsListFingerprint(root, targetPackage) &&
+                gateway.isWindowCurrent(window)
+        } == true
+
     /**
      * Received-greetings list page fingerprint shared with the live AccessibilityNodeInfo path.
      * The unique, non-empty content/list shell is mandatory; only the section title or greeting-

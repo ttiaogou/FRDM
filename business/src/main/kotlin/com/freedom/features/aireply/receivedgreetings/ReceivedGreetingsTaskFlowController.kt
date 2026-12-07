@@ -351,10 +351,8 @@ internal class ReceivedGreetingsTaskFlowController(
         facts: TaskAdmissionFacts,
         ownerCurrent: (TaskVisitEvidence) -> Boolean,
         sourceCurrent: (TaskVisitEvidence) -> Boolean,
-        persistSendFact: (String) -> Boolean,
         persistFinalSample: (ChatPageSnapshot, ChatMessageBatch, String?, ContactRowIdentity?) -> Int,
         scheduleRecoveryRetry: (String) -> Unit,
-        requestReturn: (() -> Boolean, () -> Boolean, (Boolean) -> Unit) -> Boolean,
         invalidateMessageRead: () -> Unit,
         scheduleFullInspection: (Long) -> Unit,
         returnInspectionDelayMs: Long,
@@ -368,7 +366,7 @@ internal class ReceivedGreetingsTaskFlowController(
             return
         }
         if (!confirmed.sendJournalSaved) {
-            val recorded = runCatching { persistSendFact(confirmed.confirmationId) }.getOrDefault(false)
+            val recorded = runCatching { persistConfirmedSend(confirmed.confirmationId) }.getOrDefault(false)
             if (!recorded) {
                 onLog("GREETING_SEND_RETURN_BLOCKED reason=SEND_FACT_NOT_PERSISTED")
                 scheduleRecoveryRetry("收到招呼回复已确认但发送事实持久化失败；保留本次事务，不返回、不重复发送")
@@ -969,7 +967,7 @@ internal class ReceivedGreetingsTaskFlowController(
         adapter.persistReceivedGreetingsCheckpoint()
         return true
     }
-    override fun persistConfirmedSend(confirmationId: String): Boolean =
+    private fun persistConfirmedSend(confirmationId: String): Boolean =
         pagePort?.persistReceivedGreetingConfirmedSend(confirmationId) == true
     override fun consumeVerifiedReturnReceipts(): List<String> =
         pagePort?.consumeReceivedGreetingsVerifiedReturnReceipts() ?: emptyList()
@@ -1104,8 +1102,8 @@ internal class ReceivedGreetingsTaskFlowController(
     fun deferAfterUnreadableContent(): Boolean =
         lifecycle.isActive && lifecycle.ownsTask() && executor.deferAfterUnreadableContent()
 
-    override fun deferReceivedGreetingAfterManualReturn(): Boolean =
-        executor.deferReceivedGreetingAfterManualReturn()
+    override fun deferManualReturn(deferSend: () -> Boolean): Boolean =
+        deferSend() && runCatching { executor.deferReceivedGreetingAfterManualReturn() }.getOrDefault(false)
 
     override fun requestExhaustedReturn() = lifecycle.requestExhaustedReturn()
 

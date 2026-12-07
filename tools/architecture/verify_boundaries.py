@@ -2237,9 +2237,9 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
         "hasReceivedGreetingsListFingerprint(", "receivedGreetingsSendReturnRepository.loadAll()",
         "ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED", "if (!mayWrite() || !idleSource())",
         "completionBackRetryGate.mayRetry(", "persistSayHiTraversalCheckpoint()",
-        "findGreetingPageReturnTarget(sourceWindow)", "completionBackCommandId = id",
-        "submitGreetingPageReturn(", "current() && mayWrite() && idleSource() && freshListWindow() == sourceWindow",
-        "if (!current()) return@submitGreetingPageReturn", "completionBackCommandId = null",
+        "findPageReturnTarget(MomoNavigationController.ReturnSource.GREETINGS, sourceWindow)", "completionBackCommandId = id",
+        "submitPageReturn(", "current() && mayWrite() && idleSource() && freshListWindow() == sourceWindow",
+        "if (!current()) return@submitPageReturn", "completionBackCommandId = null",
         "NavigationTransactionPolicy.requiresDestinationVerification(", "completionBackStage = CompletionBackStage.LIST_SUBMITTED",
         "completionBackRetryGate.onSubmitted(",
     )
@@ -2365,11 +2365,17 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
     adapter_host = momo + "MomoSocialAdapter.kt"
     if memory_owners != [workflow]:
         issues.append("L09 position memory must have exactly one adapter owner")
-    require_order(adapter_host, "inspectChatPage", "receivedGreetingsWorkflow.receivedGreetingsEntryPositionMemory.observe(result)", "return result")
-    require_order(adapter_host, "beginSessionManagement", "receivedGreetingsWorkflow.resetReceivedGreetingsRunState(",
-                  "sessionComponents.sampleStore.beginRun()", "receivedGreetingsEntryPositionMemory.beginRun()")
-    require_order(adapter_host, "finishSessionManagement", "receivedGreetingsWorkflow.resetReceivedGreetingsRunState(",
+    require_order(adapter_host, "inspectChatPage", "taskPlatformHooks()?.observeChatPage(result)", "return result")
+    require_order(adapter_host, "beginSessionManagement", "resetTaskPlatformRunState(",
+                  "sessionComponents.sampleStore.beginRun()", "taskPlatformHooks()?.beginRunPositionMemory()")
+    require_order(adapter_host, "finishSessionManagement", "resetTaskPlatformRunState(",
                   "sessionComponents.sampleStore.finishRun()")
+    require_order(adapter_host, "resetTaskPlatformRunState", "val task = taskPlatformHooks()",
+                  "if (task == null) resetMomoNavigationEvidence() else task.resetRunState(reason)")
+    require_order(adapter, "observeChatPage", "receivedGreetingsEntryPositionMemory.observe(snapshot)")
+    require_order(adapter, "beginRunPositionMemory", "receivedGreetingsEntryPositionMemory.beginRun()")
+    if "override fun resetRunState(reason: String) = resetReceivedGreetingsRunState(reason)" not in code_by_path.get(adapter, ""):
+        issues.append("L09 task platform reset must reach its original run owner")
     require_order(adapter, "resetReceivedGreetingsRunState", "receivedGreetingsEntryPositionMemory.endRun()")
     for name in ("beginReceivedGreetingsNavigationTask", "confirmReceivedGreetingsCompletionReturn",
                  "resetReceivedGreetingsEntrySearch"):
@@ -2709,7 +2715,7 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "greetingBindingRejectReason(snapshot, confirmed.binding, context)",
           "batch.windowSessionKey != confirmed.binding.windowSessionKey",
           "if (!confirmed.sendJournalSaved)",
-          "persistSendFact(confirmed.confirmationId)", "if (!recorded)",
+          "persistConfirmedSend(confirmed.confirmationId)", "if (!recorded)",
           "return", "confirmed.sendJournalSaved = true", "if (!confirmed.finalSampleSaved)",
           "persistFinalSample(snapshot, batch, currentDisplayName(), currentContactIdentity())",
           "if (sampleIndex <= 0)", "confirmed.finalSampleSaved = true", "submitDetailReturn(",
@@ -2758,10 +2764,8 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "!isSendConfirmationPending()", "!isSendControlRecoveryPending()",
           "isConversationDraftPending()")
     order(runtime, "greetingFlow.completeConfirmedGreetingSend(", None,
-          "persistSendFact = { id -> receivedGreetingsTaskFlow?.persistConfirmedSend(id) == true }",
           "persistFinalSample = {", "chatSessionManagementPort.persistChatSample(",
           "scheduleRecoveryRetry = ::scheduleReceivedGreetingsRecoveryRetry",
-          "completeDetailInspection(true, owner, source, result)",
           "invalidateMessageRead = ::invalidatePendingMessageRead",
           "scheduleFullInspection = { delay -> scheduleFullInspectionAfter(delay) }")
     order(greeting_flow, "fun captureReadEvidence(", None,

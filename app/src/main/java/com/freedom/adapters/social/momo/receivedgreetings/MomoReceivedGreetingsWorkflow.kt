@@ -5,6 +5,10 @@ import com.freedom.adapters.social.momo.receivedgreetings.EntryTargetStabilityRe
 import com.freedom.adapters.social.momo.receivedgreetings.sample.MomoReceivedGreetingsSampleRecorder
 import com.freedom.adapters.social.momo.shared.page.MomoReceivedGreetingsSurfaceFingerprint
 import com.freedom.adapters.social.momo.shared.MomoSocialAdapterSettings
+import com.freedom.adapters.social.momo.shared.MomoAiTaskPlatformHooks
+import com.freedom.adapters.social.momo.shared.MomoTaskCardEvidence
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationController
+import com.freedom.core.runtime.TaskLease
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsAdmissionDiagnostic
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntryPosition
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntryPositionMemory
@@ -194,8 +198,111 @@ import com.freedom.features.aireply.policy.ConversationFilterResult
 import com.freedom.features.aireply.policy.ConversationFilterSettings
 
 
-internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreetingsWorkflowHost) : ReceivedGreetingsPagePort {
-    private val sampleRecorder = MomoReceivedGreetingsSampleRecorder(host.receivedGreetingsSampleStore)
+internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreetingsWorkflowHost) : ReceivedGreetingsPagePort, MomoAiTaskPlatformHooks {
+    private val sampleRecorder = MomoReceivedGreetingsSampleRecorder(host.sampleStore)
+
+    // The task owns all live page/command decisions. The common adapter receives only current evidence.
+    override fun isProfileScrollPending(windowId: Int): Boolean =
+        sayHiReadOnlyStage == SayHiReadOnlyStage.PROFILE_SCROLL_PENDING &&
+            sayHiSelectedGreeting != null && greetingProfile.profileScrollInFlight &&
+            greetingProfile.profileScrollWindowId == windowId
+
+    override fun profileScrollWindowId(): Int = greetingProfile.profileScrollWindowId
+
+    override fun inspectCardEvidence(
+        currentActivity: String,
+        rootWindowId: Int,
+        window: WindowRef?,
+        commandId: String?
+    ): MomoTaskCardEvidence? {
+        if (!sayHiNavigationFlowController.isWaitingForCard() &&
+            !sayHiNavigationFlowController.isWaitingForReceivedList() &&
+            currentActivity != MomoSayHiPageContract.CARD_ACTIVITY
+        ) return null
+        val card = (inspectSayHiCardListTapTarget() as? SayHiCardListTapInspection.Ready)?.takeIf {
+            it.tree.window.windowId == rootWindowId && it.tree.window.activityClass == currentActivity &&
+                host.accessibilityGateway.isWindowCurrent(it.tree.window)
+        } ?: return null
+        val cardLease = if (commandId != null) host.captureOcrTaskLease() else null
+        val cardCommandConfirmed = window != null && card.tree.window == window &&
+            commandId != null && cardLease?.taskId == "AI_REPLY_RECEIVED_GREETINGS" &&
+            host.isAiReplyUiOperationOwned() && host.isBoundAiReplyUiOperationOwned(cardLease) &&
+            sayHiNavigationFlowController.ownsCardListRequest(
+                commandId, sayHiWindowStabilityKey(card.tree), sayHiCardTargetSignature(card.target)
+            )
+        return MomoTaskCardEvidence(card.tree.window, cardCommandConfirmed)
+    }
+
+    override fun ownsObservedCardWindow(window: WindowRef): Boolean =
+        (sayHiNavigationFlowController.isWaitingForCard() ||
+            sayHiNavigationFlowController.isWaitingForReceivedList()) &&
+            (inspectSayHiCardListTapTarget() as? SayHiCardListTapInspection.Ready)
+                ?.let { it.tree.window == window && host.accessibilityGateway.isWindowCurrent(window) } == true
+
+    override fun hasPendingIdentityNavigation(): Boolean = hasPendingReceivedGreetingsIdentityNavigation()
+
+    override fun identityChildCurrent(anchor: InboxIdentityAnchor): Boolean = greetingIdentityChildCurrent(anchor)
+
+    override fun matchesIdentityHeader(anchor: ObservedDetailIdentityAnchor, title: String?): Boolean =
+        ChatSessionManagementPolicy.matchChatHeader(anchor.displayName, title) != null
+
+    override fun personalVisit(lease: TaskLease): MomoProfileCapture.PersonalVisit? =
+        greetingProfile.personalVisit?.takeIf {
+            lease.taskId == "AI_REPLY_RECEIVED_GREETINGS" && sayHiSelectedGreeting != null &&
+                greetingProfile.profileReadCompleted &&
+                sayHiReadOnlyStage in setOf(SayHiReadOnlyStage.WAITING_PROFILE, SayHiReadOnlyStage.PROFILE_BACK_PENDING)
+        }
+
+    override fun finishIdentityRecheck() = finishGreetingDetailIdentityRecheck()
+
+    override fun bypassGenericChatInspection(isListSurface: Boolean): Boolean {
+        if (sayHiNavigationFlowController.shouldUseDedicatedReceivedListInspector(isListSurface)) {
+            if (!sayHiGenericChatInspectionBypassActive) {
+                sayHiGenericChatInspectionBypassActive = true
+                host.onLog(
+                    "收到招呼列表快照隔离：跳过通用 CHAT_PAGE 全树扫描；" +
+                        "节点采集统一交由受手势/快照闸门保护的外层 listview 与内层 card_list 精确检查"
+                )
+            }
+            return true
+        }
+        sayHiGenericChatInspectionBypassActive = false
+        return false
+    }
+
+    override fun observeChatPage(snapshot: ChatPageSnapshot) {
+        val previousEntryPosition = receivedGreetingsEntryPositionMemory.position
+        val previousEntryPositionReason = receivedGreetingsEntryPositionMemory.reason
+        val observedEntryPosition = receivedGreetingsEntryPositionMemory.observe(snapshot)
+        val observedEntryPositionReason = receivedGreetingsEntryPositionMemory.reason
+        if (previousEntryPosition != observedEntryPosition || previousEntryPositionReason != observedEntryPositionReason) {
+            host.onLog("收到的招呼入口位置记忆[OBSERVED]：" +
+                "previous=" + previousEntryPosition.name + ";position=" + observedEntryPosition.name +
+                ";reason=" + observedEntryPositionReason.name +
+                ";searchPosition=" + receivedGreetingsEntryPositionMemory.searchPosition().name)
+        }
+    }
+
+    override fun hasPendingGesture(): Boolean =
+        sayHiGestureInFlight || sayHiNavigationFlowController.receivedGreetingsEntryTapPending ||
+            receivedGreetingsEntrySearchGestureInFlight || sayHiNavigationFlowController.sayHiCardListTapPending
+
+    override fun hasGestureInFlight(): Boolean = sayHiGestureInFlight
+
+    override fun resetRunState(reason: String) = resetReceivedGreetingsRunState(reason)
+
+    override fun resetProfileCapture() = resetReceivedGreetingsProfileCapture()
+
+    override fun beginRunPositionMemory() {
+        receivedGreetingsEntryPositionMemory.beginRun()
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEventEnvelope) = handleSayHiRowTapClickEvidence(event)
+
+    override fun currentRowKeyHash(): String? = receivedGreetingsCurrentRowKeyHash()
+
+    override fun currentIdentityStatus(): String? = receivedGreetingsCurrentIdentityStatus()
+
     internal sealed interface ReceivedGreetingsTapInspection {
         data class Ready(
             val tree: AccessibilityTreeSnapshot,
@@ -253,7 +360,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
     // Momo-specific behavior is composed by bounded Browse/Chat/Message/Session collaborators.
     internal val sayHiAccessibilityInspector = MomoSayHiAccessibilityInspector()
     private val sayHiTraversalCheckpointStore = MomoSayHiTraversalCheckpointStore(host.sayHiTraversalCheckpointRepository)
-    internal val greetingProfile = synchronized(host.greetingIdentityCaptureLock()) {
+    internal val greetingProfile = synchronized(host.identityCaptureLock()) {
         MomoProfileCapture(SAYHI_PROFILE_BACK_TIMEOUT_MS)
     }
     internal val sayHiTraversalState = MomoSayHiTraversalState(
@@ -860,7 +967,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
             val sourceConfirmed = host.rootAccess.withActiveTargetRoot { root, window ->
                 window.packageName == host.targetPackage && window.windowId >= 0 &&
                     host.accessibilityGateway.isWindowCurrent(window) &&
-                    host.inspectGreetingChatRoot(
+                    host.inspectChatRoot(
                         AccessibilityNodeInfo.obtain(root), host.targetPackage, window.activityClass
                     ).pageType == MomoChatPageType.CHAT_LIST &&
                     host.accessibilityGateway.isWindowCurrent(window)
@@ -953,7 +1060,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
             )
         }
         val currentMainPageType = host.rootAccess.withActiveTargetRoot { root, window ->
-            host.inspectGreetingChatRoot(
+            host.inspectChatRoot(
                 root = AccessibilityNodeInfo.obtain(root),
                 targetPackage = host.targetPackage,
                 activityClass = window.activityClass.ifBlank { currentActivity }
@@ -2947,12 +3054,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
         }
 
     internal fun isReceivedGreetingsListStructureVisible(): Boolean =
-        host.rootAccess.withActiveTargetRoot { root, window ->
-            window.packageName == host.targetPackage && window.windowId >= 0 &&
-                host.accessibilityGateway.isWindowCurrent(window) &&
-                MomoReceivedGreetingsSurfaceFingerprint.hasReceivedGreetingsListFingerprint(root, host.targetPackage) &&
-                host.accessibilityGateway.isWindowCurrent(window)
-        } == true
+        MomoReceivedGreetingsSurfaceFingerprint.isCurrentList(host.rootAccess, host.accessibilityGateway, host.targetPackage)
 
     override fun receivedGreetingsRecoveryFingerprint(): String? =
         receivedGreetingsListWindowIdentity()
@@ -3759,7 +3861,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
             host.onLog("收到的招呼任务返回[CHECKPOINT_NOT_SAVED]：未保存遍历进度；不提交返回")
             return ReceivedGreetingsBackResult.REJECTED
         }
-        val target = host.findGreetingPageReturnTarget(sourceWindow)
+        val target = host.findPageReturnTarget(MomoNavigationController.ReturnSource.GREETINGS, sourceWindow)
             ?: return ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
         val id = "greeting-handoff-return-${java.util.UUID.randomUUID()}"
         completionBackCommandId = id
@@ -3768,10 +3870,10 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
         val caller = Thread.currentThread()
         var submitting = true
         var inlineResult: ReceivedGreetingsBackResult? = null
-        host.submitGreetingPageReturn(target, id, ::current, {
+        host.submitPageReturn(target, id, ::current, {
             current() && mayWrite() && idleSource() && freshListWindow() == sourceWindow
         }) { fact ->
-            if (!current()) return@submitGreetingPageReturn
+            if (!current()) return@submitPageReturn
             completionBackCommandId = null
             val result = if (!NavigationTransactionPolicy.requiresDestinationVerification(
                     GlobalActionEvidence(fact, "GREETINGS_HANDOFF_RETURN")
@@ -3806,7 +3908,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
                 !host.accessibilityGateway.isWindowCurrent(window) ||
                 MomoReceivedGreetingsSurfaceFingerprint.hasReceivedGreetingsListFingerprint(root, host.targetPackage)
             ) return@withActiveTargetRoot false
-            val inspection = host.inspectGreetingChatRoot(
+            val inspection = host.inspectChatRoot(
                 root = AccessibilityNodeInfo.obtain(root),
                 targetPackage = host.targetPackage,
                 activityClass = window.activityClass.ifBlank { host.activityClass() }
@@ -4001,7 +4103,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
         }
         if (tree.window.packageName != host.targetPackage || !host.accessibilityGateway.isWindowCurrent(tree.window)) return false
         if (tree.truncated) {
-            val partialRecorded = host.recordGreetingNodeTree(tree, MomoNodeTreeCapturePriorityPolicy.classify(tree.window.activityClass))
+            val partialRecorded = host.recordNodeTree(tree, MomoNodeTreeCapturePriorityPolicy.classify(tree.window.activityClass))
             if (partialRecorded) {
                 host.onLog(
                     "收到招呼列表不完整快照已排入样本串行写入：scope=$snapshotScopeLabel；" +
@@ -4027,7 +4129,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
         }
         // This is the same immutable snapshot used by the page inspector. Persist only its
         // structural metadata; NodeDumpFormatter excludes all text and descriptions.
-        val nodeTreeRecorded = host.recordGreetingNodeTree(tree, MomoNodeTreeCapturePriorityPolicy.classify(tree.window.activityClass))
+        val nodeTreeRecorded = host.recordNodeTree(tree, MomoNodeTreeCapturePriorityPolicy.classify(tree.window.activityClass))
         if (nodeTreeRecorded) {
             host.onLog(
                 "节点树样本已排入本次采集归档写入队列：Activity=${tree.window.activityClass}；" +
@@ -4695,7 +4797,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
     }
 
     internal fun resetReceivedGreetingsProfileCapture() {
-        synchronized(host.greetingIdentityCaptureLock()) {
+        synchronized(host.identityCaptureLock()) {
             greetingProfile.resetProfileCapture()
         }
     }

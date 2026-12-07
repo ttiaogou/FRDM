@@ -48,6 +48,7 @@ import com.freedom.features.aireply.policy.AiReplyPolicyRegistry
 import com.freedom.features.aireply.policy.PolicyRegistry
 import com.freedom.features.aireply.ai.TransportBackedAiModelProvider
 import com.freedom.adapters.social.momo.MomoSocialAdapter
+import com.freedom.adapters.social.momo.receivedgreetings.createMomoReceivedGreetingsWorkflow
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsReturnTargetPolicy
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsCardDeckFacts
 import com.freedom.application.ports.AiModelCloudConsentSettings
@@ -834,11 +835,8 @@ internal class AccessibilityServiceDependencies internal constructor(
             latestDialogWindowObservation = windowContextTracker::currentDialogWindowObservation,
             conversationRepository = root.conversationRepository,
             diagnostics = diagnostics,
-            sayHiTraversalCheckpointRepository = root.sayHiTraversalCheckpointRepository,
-            receivedGreetingsSendReturnRepository = root.receivedGreetingsSendReturnRepository,
             ocrReviewRepository = root.ocrReviewRepository,
             sampleArchivePort = root.sampleArchivePort,
-            inspectReceivedGreetingsReadiness = accessibilityGateway::inspectRecoveryReadiness,
             conversationFilterSettings = {
                 root.taskLaunchParametersRepository.read().conversationFilterSettings()
             },
@@ -871,10 +869,19 @@ internal class AccessibilityServiceDependencies internal constructor(
             onCycleLog = ::recordCycleLog,
             isPersonalVisitTouchActive = { touchInteractionMonitor.snapshot().interactionActive },
             greetingReturnMatcher = MomoReceivedGreetingsReturnTargetPolicy::matches,
-            expectedGreetingContentFacts = MomoReceivedGreetingsCardDeckFacts::classify
+            expectedGreetingContentFacts = MomoReceivedGreetingsCardDeckFacts::classify,
+            taskPlatformHooks = { receivedGreetingsWorkflow }
         )
     }
     val momoSocialAdapter: MomoSocialAdapter by momoSocialAdapterDelegate
+    private val receivedGreetingsWorkflow by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        createMomoReceivedGreetingsWorkflow(
+            platform = momoSocialAdapter,
+            checkpointRepository = root.sayHiTraversalCheckpointRepository,
+            sendReturnRepository = root.receivedGreetingsSendReturnRepository,
+            inspectReadiness = accessibilityGateway::inspectRecoveryReadiness
+        )
+    }
     private val aiReplyDraftCoordinatorDelegate: Lazy<AiReplyDraftCoordinator> = lazy(LazyThreadSafetyMode.NONE) {
         val createModelGateway: (com.freedom.features.aireply.ai.AiModelConfiguration, BusinessCycleOrigin?) ->
             EngineBackedAiDecisionGateway = { configuration, origin ->
@@ -982,7 +989,7 @@ internal class AccessibilityServiceDependencies internal constructor(
             scheduler = taskScheduler,
             chatPagePort = momoSocialAdapter,
             receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(
-                pagePort = momoSocialAdapter.receivedGreetingsWorkflow,
+                pagePort = receivedGreetingsWorkflow,
                 checkpointRepository = root.sayHiTraversalCheckpointRepository,
                 deferGreetingSendForManualReturn = {
                     aiReplyDraftCoordinator.deferUnconfirmedSendForManualReturn()

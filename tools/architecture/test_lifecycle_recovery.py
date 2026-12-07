@@ -249,7 +249,7 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
             (runtime, "repository?.save(executor.checkpoint())", "Unit"),
             (adapter, "persistSayHiTraversalCheckpoint()", "Unit"),
             (adapter, "current() && mayWrite() && idleSource() && freshListWindow() == sourceWindow", "true"),
-            (adapter, "if (!current()) return@submitGreetingPageReturn", "Unit"),
+            (adapter, "if (!current()) return@submitPageReturn", "Unit"),
             (adapter, "completionBackRetryGate.onSubmitted(SystemClock.uptimeMillis())", "Unit"),
             (adapter, "sayHiTraversalState.suspendTraversal(preserveTraversal)", "sayHiTraversalState.clear()"),
             (runtime, "RecoveryScheduler.readOnlyRetryDelayMs(retryAttempt)", "500L"),
@@ -301,7 +301,10 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
         runtime = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
         policy = "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsEntryBoundaryPolicy.kt"
         for path, old, new in (
-            (adapter, "receivedGreetingsWorkflow.receivedGreetingsEntryPositionMemory.observe(result)", "receivedGreetingsWorkflow.receivedGreetingsEntryPositionMemory.position"),
+            (adapter, "taskPlatformHooks()?.observeChatPage(result)", "Unit"),
+            (workflow, "receivedGreetingsEntryPositionMemory.observe(snapshot)", "receivedGreetingsEntryPositionMemory.position"),
+            (adapter, "if (task == null) resetMomoNavigationEvidence() else task.resetRunState(reason)", "Unit"),
+            (workflow, "override fun resetRunState(reason: String) = resetReceivedGreetingsRunState(reason)", "override fun resetRunState(reason: String) = Unit"),
             (workflow, "override fun beginReceivedGreetingsNavigationTask() {",
              "override fun beginReceivedGreetingsNavigationTask() {\n        receivedGreetingsEntryPositionMemory.endRun()"),
             (workflow, "receivedGreetingsEntrySearchController.start(entryPosition)", "receivedGreetingsEntrySearchController.start()"),
@@ -397,8 +400,8 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
             (runtime, "if (hasProtectedSendInspection()) return", "Unit"),
             (runtime, "receivedGreetingsTaskActive && greetingReadEvidence.rejectFresh(fresh) == null &&", "receivedGreetingsTaskActive &&"),
             (runtime, "ownsTask(greetingReadEvidence.taskId)", "true"),
-            (runtime, "receivedGreetingsTaskFlow?.persistConfirmedSend(id) == true", "true"),
-            (runtime, "greetingFlow.completeDetailInspection(true, owner, source, result)", "true"),
+            (greeting_flow, "persistConfirmedSend(confirmed.confirmationId)", "true"),
+            (greeting_flow, "completeDetailInspection(true, owner, source, result)", "true"),
             (greeting_flow, "pagePort?.persistReceivedGreetingConfirmedSend(confirmationId) == true", "true"),
             (greeting_flow, "rejectFresh = { fresh -> greetingBindingRejectReason(fresh, binding, admissionContext(context())) }", "rejectFresh = { _ -> null }"),
             (greeting_flow, "if (ownerCurrent(binding)) onResult(result)", "onResult(result)"),
@@ -1469,7 +1472,7 @@ class HistoricalAdapterA05BoundaryTest(unittest.TestCase):
         self.assertIn("advanceIdentityProfileCapture(", private)
         self.assertIn("capture = pending", private)
         self.assertIn("isScrollCurrent = ::visitCurrent", private)
-        self.assertIn("greetingIdentityChildCurrent(pending.anchor)", private)
+        self.assertIn("identityChildCurrent(pending.anchor)", private)
         shared = transaction.split("fun advanceIdentityProfileCapture(", 1)[1].split("fun isIdentityProfileActionWindow(", 1)[0]
         self.assertLess(shared.index("capture.reserveProfileScroll(request.id, tree.window"), shared.index("executeIdentityProfileScroll("))
         self.assertIn("executeIdentityProfileScroll(taskId, request, capture, isScrollCurrent, onScrollSettled)", shared)

@@ -1,5 +1,11 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## BIR-01 S4 — 平台与混合职责定向收尾（CI_PENDING）
+
+- 基线 `e12d27c472b90bdc46062cbf2ff1f7acaaa79e1a`，前次 CI 47909093799 SUCCESS。本批仅 PP-DEV：公共 MomoSocialAdapter 去除 G Host、具体 Workflow、G repository 与内部状态依赖；G factory 在既有 CompositionRoot 注册，中性 hooks 可空；原卡片 lease/window/command、身份子访问、共享取证/归档保持原 owner。B03/B10 手动返回组合判断与确认发送事实落盘回到 G flow，撤销无效往返闭包。
+- 原架构保护随真实所有权迁移，未放宽规则；详细差异与证据边界见 [BIR-01施工任务书](../tasks/active/BIR-01-S4-REMAINING-IMPLEMENTATION-TASK.md)。本批准确 SHA 的完整 CI 待验；全量退役台账、混合测试、有限接入清单、历史读回及 S5 未核销；真机 NOT_RUN、S5 NOT_ADMITTED。
+
+
 ## HTA-B-29 — 剩余两处 Activity 强制依赖续修（CI_PENDING）
 
 - 本次授权只消除视频页身份确认、收到招呼资料卡“列表”导航及其直接阻断点。基线 `010cb7f42aa35c455c49ff4814b1f91fb2bf4d8a`；前次 [CI 47777104280](https://github.com/ttiaogou/FRDM/actions/runs/47777104280) SUCCESS。前次原断言冲突及回退证据保留在固定提交 419f6dc。此次依据用户明确治理裁决迁移原 Activity 单因子否决测试，不取消其真实页面/错误目标保护。

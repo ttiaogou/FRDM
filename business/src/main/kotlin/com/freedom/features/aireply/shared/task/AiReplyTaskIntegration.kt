@@ -281,7 +281,7 @@ internal interface AiReplyTaskFlow {
 
     val returnReason: AiReplyTaskYieldReason?
 
-    fun deferReceivedGreetingAfterManualReturn(): Boolean
+    fun deferManualReturn(deferSend: () -> Boolean): Boolean
 
     fun onDetailArrival(
         inspection: ChatPageSnapshot, previous: ChatPageSnapshot?,
@@ -357,17 +357,14 @@ internal interface AiReplyTaskFlow {
         facts: TaskAdmissionFacts,
         ownerCurrent: (TaskVisitEvidence) -> Boolean,
         sourceCurrent: (TaskVisitEvidence) -> Boolean,
-        persistSendFact: (String) -> Boolean,
         persistFinalSample: (ChatPageSnapshot, ChatMessageBatch, String?, ContactRowIdentity?) -> Int,
         scheduleRecoveryRetry: (String) -> Unit,
-        requestReturn: (() -> Boolean, () -> Boolean, (Boolean) -> Unit) -> Boolean,
         invalidateMessageRead: () -> Unit,
         scheduleFullInspection: (Long) -> Unit,
         returnInspectionDelayMs: Long,
         onLog: (String) -> Unit
     )
 
-    fun persistConfirmedSend(confirmationId: String): Boolean
 
     fun completeDetailInspection(
         success: Boolean, ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
