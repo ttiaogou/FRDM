@@ -3151,7 +3151,12 @@ class AiReplyObservationRuntime(
                 scheduleFullInspectionAfter(RECEIVED_GREETINGS_NAVIGATION_RECHECK_DELAY_MS)
                 return
             }
-            if (verifiedEntryCardTransition && !ensureAndroidRecoveryReady(inspection, "GREETING_ENTRY_CARD")) return
+            // An already-owned, structurally verified card may prepare its exact command without an Activity.
+            // Bound dispatch independently verifies the live target, lease, window and overlays.
+            // This is not checkpoint recovery, whose existing READY gates remain mandatory.
+            if (verifiedEntryCardTransition && inspection.activityClass.isNotBlank() &&
+                !ensureAndroidRecoveryReady(inspection, "GREETING_ENTRY_CARD")
+            ) return
             if (handleGreetingQuotaBoundary(observation, inspection)) return
             val decision = receivedGreetingsTaskFlow.evaluatePageSnapshot(inspection.pageKind)
             if (handleGreetingQuotaBoundary(observation, inspection)) return

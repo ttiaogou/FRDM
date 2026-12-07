@@ -36,7 +36,8 @@ internal class MomoGesturePageReadinessInspector(
         ownedBrowseCommentSheet: Boolean = false,
         nearbyTargetConfirmed: Boolean = false,
         personalVisitCommandConfirmed: Boolean = false,
-        boundChildOwnerConfirmed: Boolean = false
+        boundChildOwnerConfirmed: Boolean = false,
+        confirmedSayHiCard: Boolean = false
     ): TargetAppPageReadiness {
         val packageName = safeString { root.packageName?.toString().orEmpty() }
         if (packageName != targetPackage) {
@@ -47,9 +48,10 @@ internal class MomoGesturePageReadinessInspector(
         val safetyWindowKey = "$currentActivity:$rootWindowId"
         val safetyInspection = popupInspector.inspectBlockingOverlay(
             root = root,
-            currentActivity = currentActivity
+            currentActivity = currentActivity,
+            confirmedSayHiCard = confirmedSayHiCard
         )
-        if (currentActivity == MomoSayHiPageContract.CARD_ACTIVITY) {
+        if (confirmedSayHiCard || currentActivity == MomoSayHiPageContract.CARD_ACTIVITY) {
             onLog(
                 "页面安全检查[PROFILE_CARD_SCOPE]：visited=${safetyInspection.visitedNodes}；" +
                     "popupCandidates=${safetyInspection.popupCandidateCount}；" +
@@ -203,7 +205,7 @@ internal class MomoGesturePageReadinessInspector(
                 nearbyTargetConfirmed, if (nearbyTargetConfirmed) "附近目标结构已确认" else "附近目标尚未确认",
                 retryable = !nearbyTargetConfirmed
             )
-            RunMode.AI_REPLY -> inspectAiReplyPage(root, currentActivity, boundChildOwnerConfirmed)
+            RunMode.AI_REPLY -> inspectAiReplyPage(root, currentActivity, boundChildOwnerConfirmed, confirmedSayHiCard)
             RunMode.ACCOUNT_BROWSE -> inspectAccountBrowsePage(root, currentActivity, allowLocationReturn, boundChildOwnerConfirmed)
         }
     }
@@ -211,15 +213,15 @@ internal class MomoGesturePageReadinessInspector(
     private fun inspectAiReplyPage(
         root: AccessibilityNodeInfo,
         currentActivity: String,
-        boundChildOwnerConfirmed: Boolean
+        boundChildOwnerConfirmed: Boolean,
+        confirmedSayHiCard: Boolean
     ): TargetAppPageReadiness {
         if (sayHiAccessibilityInspector.hasReceivedGreetingsListFingerprint(root, targetPackage)) {
             return TargetAppPageReadiness(true, "AI Reply：收到招呼列表结构指纹已确认（唯一外层列表与招呼标题/行结构）")
         }
-        if (currentActivity == MomoSayHiPageContract.CARD_ACTIVITY &&
-            hasVisibleViewId(root, setOf(MomoSayHiPageContract.CARD_CONTENT_VIEW_ID, MomoSayHiPageContract.CARD_CLOSE_VIEW_ID))
-        ) {
-            return TargetAppPageReadiness(true, "AI Reply：收到招呼资料卡的 Activity 与专属内容锚点同时确认")
+        if (confirmedSayHiCard) {
+            return TargetAppPageReadiness(true, "AI Reply：收到招呼前景资料卡与精确列表控件结构已确认")
+                .withConfirmedBoundChild(boundChildOwnerConfirmed)
         }
 
         val inspection = chatPageInspector.inspectRoot(

@@ -23,6 +23,22 @@ internal object MomoSayHiActiveCardResolver {
         val reason: String
     )
 
+    fun resolveConfirmedForeground(
+        tree: AccessibilityTreeSnapshot,
+        index: NodeTreeIndex,
+        candidatePaths: List<NodePath>,
+        candidatesExact: Boolean
+    ): Resolution? {
+        if (tree.truncated || !candidatesExact ||
+            tree.window.packageName != MomoAppDescriptor.PACKAGE_NAME || candidatePaths.isEmpty() ||
+            candidatePaths.any {
+                index.nodeAt(it)?.packageName != MomoAppDescriptor.PACKAGE_NAME ||
+                    index.parentOf(it)?.packageName != MomoAppDescriptor.PACKAGE_NAME
+            }
+        ) return null
+        return resolve(tree, index, candidatePaths, candidatesExact = true)
+    }
+
     fun resolve(
         tree: AccessibilityTreeSnapshot,
         index: NodeTreeIndex,

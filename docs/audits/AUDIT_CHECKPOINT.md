@@ -1,11 +1,12 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
-## HTA-B-29 — 已实施范围工程验收完成（CI_PASS；LIMITATION）
+## HTA-B-29 — 剩余两处 Activity 强制依赖续修（CI_PENDING）
 
-- 验收提交 [419f6dc](https://github.com/ttiaogou/FRDM/commit/419f6dcf59771e199bf446cb6e598deae7ab1b06)；[CI 47777104280](https://github.com/ttiaogou/FRDM/actions/runs/47777104280) SUCCESS，实际 head_sha 与验收提交一致。架构、动作安全/业务闭环、Freedom/OCR debug APK 四个必需作业成功；CodeQL、Publish 按条件跳过。真机 NOT_RUN；不将 CI 当作设备验收。
-- 已实施范围：媒体返回消费原 session 的确认 BrowsePageKind，不再由调用者 Activity 布尔值决定；资料页复用新鲜真实结构检查；招呼读取复用完整前景卡片解析及真实列表优先、冲突 UNKNOWN。原父授权、窗口复核、手势、回执及其他安全门禁保持。
-- 首批 [CI 47775785774](https://github.com/ttiaogou/FRDM/actions/runs/47775785774) 的唯一 App 单测失败源于新增视频识别路径与既有缺 Activity 负例冲突；返工恢复原视频指纹两文件，保留既有失败断言并纠正首批新增冲突测试及映射。正式工程验收已通过，停止重复修复该 CI。
-- 余留限制：无匹配 Activity 视频识别和招呼卡片入口写入仍保留原保护，缺真实页面/转场的独立正反证据及设备复测。B-29 当前处置转 LIMITATION，已完成施工范围记为 CI_PASS；不将原事项整体 CLOSED，不移入核销索引，不虚构完成证据。后续仅在独立证据齐备时针对余留范围施工。本次仅回写台账和检查点，不改生产、测试或规范。
+- 本次授权只消除视频页身份确认、收到招呼资料卡“列表”导航及其直接阻断点。基线 `010cb7f42aa35c455c49ff4814b1f91fb2bf4d8a`；前次 [CI 47777104280](https://github.com/ttiaogou/FRDM/actions/runs/47777104280) SUCCESS。前次原断言冲突及回退证据保留在固定提交 419f6dc。此次依据用户明确治理裁决迁移原 Activity 单因子否决测试，不取消其真实页面/错误目标保护。
+- 视频用户提供 AutoJs6 2026-12-06 节点树 109 节点：唯一可见 lua_global_media_view、成对 tab_title_scale_layout_lua/tab_title_lua、唯一 root_btn/img_publish_state，均验证现有位置与层级；不读取视频内容。原已知 Activity 两条组合保持，缺/不同 Activity 要求三结构同时成立且无首页、feed、地点冲突；提名不授权。原页面 owner、物理返回控件、现有 BACK、无停留和实际列表返回确认均不动；不修改普通动态或文字详情指纹。
+- 招呼：复用已有 Round5 slidecard_layout/rv_card_content 前景解析、唯一最大有效卡片及精确 close_container/“列表”控件；独立招呼列表结构与卡片冲突拒绝。卡片导航、恢复证据及现有入口/READY 使用相同实时结构；仅原导航控制器精确命令 ID、窗口/代次、稳定控件目标和原有效任务 lease 一致时才能使用既有空 Activity 子窗许可。正常已持权卡片在空 Activity 时仅允许准备绑定命令，最终派发仍复验；真实 checkpoint 恢复保留原独立 READY 门禁。原真实弹窗、未知 dismissable、独立窗口、手势安全、结果确认、业务流程保持；确认卡片后复用原 deck 识别，不增独立授权规则。
+- 原测试入口内迁移旧 Activity 单因子断言为有/无 Activity 强证据正例及弱结构、错包、错窗口、错命令、错控件、歧义/截断等负例；旧测试保护边界保留，未新增删除文件。此次仅远端接口施工，CI_PENDING、真机 NOT_RUN；无新业务流程，不改手势算法、普通返回、默认配置或 AGENTS/规范，不提前核销。
+
 
 ## HTA-B-41 — 已实施 producer 迁移及架构准入返工（CI_PASS；LIMITATION）
 

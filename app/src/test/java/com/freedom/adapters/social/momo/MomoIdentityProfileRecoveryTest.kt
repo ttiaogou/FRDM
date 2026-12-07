@@ -336,7 +336,7 @@ class MomoIdentityProfileRecoveryTest {
         assertFalse(held("", 1_399L))
         assertFalse(held("", 6_400L))
         assertEquals(MomoSayHiNavigationPhase.WAITING_FOR_PROFILE_CARD, controller.phase)
-        assertFalse(controller.markCardListTapSubmitted())
+        assertFalse(controller.markCardListTapSubmitted("card-command", "window", "target"))
         assertTrue(controller.finishEntryTap("entry", true, 1_800L))
         assertTrue(held("", 6_799L))
         assertFalse(held("", 6_800L))

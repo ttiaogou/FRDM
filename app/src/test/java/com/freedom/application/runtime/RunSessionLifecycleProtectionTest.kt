@@ -1881,7 +1881,12 @@ class PageRecoveryHandoffTest {
         assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(fullScreenMedia = false)))
         assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(
             pairedTopTabs = false, topPublishEntry = false)))
-        assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(videoActivityMatches = false)))
+        val withoutActivity = video.copy(videoActivityMatches = false)
+        assertEquals("FULL_SCREEN_MEDIA_AND_BOTH_TOP_ANCHORS",
+            MomoDynamicDetailFingerprintPolicy.videoMatchedPath(withoutActivity))
+        assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(withoutActivity.copy(pairedTopTabs = false)))
+        assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(withoutActivity.copy(topPublishEntry = false)))
+        assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(withoutActivity.copy(fullScreenMedia = false)))
         assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(conflictingHome = true)))
         assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(snapshotComplete = false)))
         assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(packageMatches = false)))

@@ -1438,7 +1438,7 @@
       "acceptsOnlyClickableCloseContainerWithExactListLabel",
       "rejectsMissingOrAmbiguousListLabel",
       "rejectsNonClickableOrDuplicateCloseContainer",
-      "rejectsCardActionControlWhenActivityOrBoundsDoNotMatch",
+      "requiresCardStructureAndSafeBoundsRegardlessOfActivity",
       "requiresTwoFreshSnapshotsToPreserveSameTargetGeometry"
     ],
     "MomoSayHiIdentityFingerprintPolicyTest": [

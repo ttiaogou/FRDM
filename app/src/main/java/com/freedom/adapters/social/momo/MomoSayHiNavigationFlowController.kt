@@ -34,6 +34,7 @@ internal class MomoSayHiNavigationFlowController(
     private var stableSampleCount: Int = 0
     private var lastStableSampleAtMs: Long = 0L
     private var entryRequestId: String? = null
+    private var cardListRequest: Triple<String, String, String>? = null
 
     @Volatile var receivedGreetingsEntryTapPending: Boolean = false
     /** Scoped to one read-only probe; it enables manual-list stability, never navigation. */
@@ -51,6 +52,7 @@ internal class MomoSayHiNavigationFlowController(
     fun resetEntryNavigationRuntime() {
         receivedGreetingsEntryTapPending = false
         manualReceivedGreetingsArrivalProbeActive = false
+        cardListRequest = null
         sayHiCardListTapPending = false
         receivedGreetingsEntryTapAtMs = 0L
         sayHiCardListTapAtMs = 0L
@@ -71,6 +73,7 @@ internal class MomoSayHiNavigationFlowController(
     fun beginEntrySearch(preserveDispatchedCooldown: Boolean = false) {
         clearStableEvidence()
         entryRequestId = null
+        cardListRequest = null
         receivedGreetingsEntryTapPending = false
         receivedGreetingsEntryTapAtMs = 0L
         if (!preserveDispatchedCooldown) lastReceivedGreetingsEntryTapAtMs = 0L
@@ -164,17 +167,31 @@ internal class MomoSayHiNavigationFlowController(
      * validated tap is about to be dispatched.
      */
     @Synchronized
-    fun markCardListTapSubmitted(): Boolean {
+    fun markCardListTapSubmitted(requestId: String, windowKey: String, targetSignature: String): Boolean {
         if (phase != MomoSayHiNavigationPhase.STABILIZING_PROFILE_CARD ||
-            stableSampleCount < requiredStableSamples
+            stableSampleCount < requiredStableSamples || requestId.isBlank() ||
+            windowKey != stableWindowKey || targetSignature != stableTargetSignature ||
+            cardListRequest != null
         ) return false
+        cardListRequest = Triple(requestId, windowKey, targetSignature)
         clearStableEvidence()
         phase = MomoSayHiNavigationPhase.WAITING_FOR_RECEIVED_LIST
         return true
     }
 
     @Synchronized
+    fun ownsCardListRequest(requestId: String, windowKey: String, targetSignature: String): Boolean =
+        phase == MomoSayHiNavigationPhase.WAITING_FOR_RECEIVED_LIST &&
+            cardListRequest == Triple(requestId, windowKey, targetSignature)
+
+    @Synchronized
+    fun finishCardListRequest(requestId: String) {
+        if (cardListRequest?.first == requestId) cardListRequest = null
+    }
+
+    @Synchronized
     fun markCardListTapFailed() {
+        cardListRequest = null
         if (phase == MomoSayHiNavigationPhase.WAITING_FOR_RECEIVED_LIST) {
             phase = MomoSayHiNavigationPhase.STABILIZING_PROFILE_CARD
         }
@@ -191,7 +208,10 @@ internal class MomoSayHiNavigationFlowController(
         if (phase == MomoSayHiNavigationPhase.RECEIVED_LIST_CONFIRMED) return true
         if (phase != MomoSayHiNavigationPhase.WAITING_FOR_RECEIVED_LIST) return false
         val stable = recordStableSample(windowKey, listSignature, capturedAtMs)
-        if (stable) phase = MomoSayHiNavigationPhase.RECEIVED_LIST_CONFIRMED
+        if (stable) {
+            cardListRequest = null
+            phase = MomoSayHiNavigationPhase.RECEIVED_LIST_CONFIRMED
+        }
         return stable
     }
 
@@ -239,6 +259,7 @@ internal class MomoSayHiNavigationFlowController(
     fun reset() {
         clearStableEvidence()
         entryRequestId = null
+        cardListRequest = null
         phase = MomoSayHiNavigationPhase.IDLE
     }
 
@@ -248,19 +269,18 @@ internal class MomoSayHiNavigationFlowController(
             phase == MomoSayHiNavigationPhase.STABILIZING_PROFILE_CARD
 
     /**
-     * The entry tap is asynchronous: until the card Activity arrives, transient Activity values
-     * must not be treated as a failed main-chat-list identity check. The caller applies the
-     * existing bounded navigation timeout before deciding whether to pause the workflow.
+     * The entry tap is asynchronous: until the real card structure arrives, transient page
+     * observations must not be treated as a failed main-chat-list identity check. The caller
+     * applies the existing bounded navigation timeout before retrying the confirmed source.
      */
     @Synchronized
-    fun shouldAwaitProfileCardActivity(
-        currentActivityClass: String,
-        profileCardActivityClass: String,
+    fun shouldAwaitProfileCardEvidence(
+        cardStructureConfirmed: Boolean,
         entryTapPending: Boolean
     ): Boolean =
         entryTapPending &&
             phase == MomoSayHiNavigationPhase.WAITING_FOR_PROFILE_CARD &&
-            currentActivityClass != profileCardActivityClass
+            !cardStructureConfirmed
 
     /**
      * A live target-app snapshot may temporarily lack its Activity label after dispatch.

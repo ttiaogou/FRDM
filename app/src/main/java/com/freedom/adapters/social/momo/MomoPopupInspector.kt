@@ -305,7 +305,8 @@ internal class MomoPopupInspector(
     fun inspectBlockingOverlay(
         root: AccessibilityNodeInfo,
         currentActivity: String? = null,
-        allowedClose: PopupInspection? = null
+        allowedClose: PopupInspection? = null,
+        confirmedSayHiCard: Boolean = false
     ): SafetyInspectionResult {
         val startedAtNanos = System.nanoTime()
         val deadlineNanos = deadlineAfter(maxScanDurationMs)
@@ -382,7 +383,8 @@ internal class MomoPopupInspector(
                             MomoPopupCandidatePolicy.isInsideExpectedSayHiCardDeck(
                                 activityClass = currentActivity,
                                 inherited = pending.insideExpectedSayHiCardDeck,
-                                viewId = viewId
+                                viewId = viewId,
+                                confirmedSayHiCard = confirmedSayHiCard
                             )
 
                         val textForCues = (text + " " + description).trim().take(240)
@@ -400,7 +402,7 @@ internal class MomoPopupInspector(
                             // Freedom's own floating action button is not a Momo modal. Keep walking
                             // its descendants for completeness, but do not count it as a popup.
                             0
-                        } else if (currentActivity == "com.immomo.momo.message.activity.ChatActivity") {
+                        } else if (!confirmedSayHiCard && currentActivity == "com.immomo.momo.message.activity.ChatActivity") {
                             MomoPopupCandidatePolicy.chatCandidateScore(
                                 insideKnownInlineCard = insideKnownChatInlineCard,
                                 dismissable = dismissable,
@@ -416,6 +418,7 @@ internal class MomoPopupInspector(
                                 activityClass = currentActivity,
                                 insideExpectedSayHiCardDeck = insideExpectedSayHiCardDeck,
                                 viewId = viewId,
+                                confirmedSayHiCard = confirmedSayHiCard,
                                 dismissable = dismissable,
                                 dialogClass = dialogClass,
                                 centeredOverlay = centeredOverlay
@@ -425,6 +428,7 @@ internal class MomoPopupInspector(
                                 activityClass = currentActivity,
                                 insideExpectedSayHiCardDeck = insideExpectedSayHiCardDeck,
                                 viewId = viewId,
+                                confirmedSayHiCard = confirmedSayHiCard,
                                 dismissable = dismissable,
                                 centeredOverlay = centeredOverlay,
                                 dialogClass = dialogClass

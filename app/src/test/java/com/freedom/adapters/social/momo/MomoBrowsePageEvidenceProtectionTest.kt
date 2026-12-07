@@ -692,9 +692,10 @@ class MomoDynamicDetailFingerprintPolicyTest {
         assertEquals("FULL_SCREEN_MEDIA_AND_TOP_PUBLISH_ENTRY",
             MomoDynamicDetailFingerprintPolicy.videoMatchedPath(observed.copy(pairedTopTabs = false)))
         val missingActivity = observed.copy(videoActivityMatches = false)
-        // The three observed anchors are not independently validated outside the
-        // original video Activity. Preserve the pre-existing fail-closed contract.
-        assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(missingActivity))
+        // The supplied full-screen video tree confirms all three structural anchors.
+        // Missing Activity alone is not a failure; missing independent structure still is.
+        assertEquals("FULL_SCREEN_MEDIA_AND_BOTH_TOP_ANCHORS",
+            MomoDynamicDetailFingerprintPolicy.videoMatchedPath(missingActivity))
         for (invalid in listOf(
             missingActivity.copy(fullScreenMedia = false),
             missingActivity.copy(pairedTopTabs = false),

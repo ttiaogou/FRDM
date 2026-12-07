@@ -126,9 +126,10 @@ internal object MomoPopupCandidatePolicy {
     fun isInsideExpectedSayHiCardDeck(
         activityClass: String?,
         inherited: Boolean,
-        viewId: String
+        viewId: String,
+        confirmedSayHiCard: Boolean = false
     ): Boolean =
-        activityClass == MomoSayHiPageContract.CARD_ACTIVITY &&
+        (confirmedSayHiCard || activityClass == MomoSayHiPageContract.CARD_ACTIVITY) &&
             (inherited || viewId == SAY_HI_CARD_STACK_VIEW_ID)
 
     fun candidateScore(
@@ -137,9 +138,10 @@ internal object MomoPopupCandidatePolicy {
         viewId: String,
         dismissable: Boolean,
         dialogClass: Boolean,
-        centeredOverlay: Boolean
+        centeredOverlay: Boolean,
+        confirmedSayHiCard: Boolean = false
     ): Int {
-        val expectedDeckStructure = activityClass == MomoSayHiPageContract.CARD_ACTIVITY &&
+        val expectedDeckStructure = (confirmedSayHiCard || activityClass == MomoSayHiPageContract.CARD_ACTIVITY) &&
             insideExpectedSayHiCardDeck && viewId in EXPECTED_CARD_DECK_VIEW_IDS
 
         // Preserve the existing priority: dismissable evidence scores above Dialog class names.
@@ -165,9 +167,10 @@ internal object MomoPopupCandidatePolicy {
         viewId: String,
         dismissable: Boolean,
         centeredOverlay: Boolean,
-        dialogClass: Boolean
+        dialogClass: Boolean,
+        confirmedSayHiCard: Boolean = false
     ): Boolean {
-        if (activityClass != MomoSayHiPageContract.CARD_ACTIVITY ||
+        if ((!confirmedSayHiCard && activityClass != MomoSayHiPageContract.CARD_ACTIVITY) ||
             !insideExpectedSayHiCardDeck || dialogClass
         ) return false
 

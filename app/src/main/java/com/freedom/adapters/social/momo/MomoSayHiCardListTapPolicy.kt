@@ -3,6 +3,7 @@ package com.freedom.adapters.social.momo
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.query.NodeTreeIndex
 
 /** A validated target for the profile-card header's explicit "列表" navigation control. */
 internal sealed class MomoSayHiCardListTapDecision {
@@ -17,8 +18,9 @@ internal sealed class MomoSayHiCardListTapDecision {
 }
 
 /**
- * Validates the exact clickable close_container shown in the confirmed NewSayHiCardActivity
- * hierarchy. The child label must read exactly "列表"; other card actions are never candidates.
+ * Validates the exact clickable close_container in the confirmed foreground card hierarchy.
+ * The child label must read exactly "列表"; other card actions are never candidates.
+ * Activity is neither page identity nor a write permit.
  */
 internal object MomoSayHiCardListTapPolicy {
     private const val LIST_LABEL = "列表"
@@ -31,9 +33,7 @@ internal object MomoSayHiCardListTapPolicy {
     ): MomoSayHiCardListTapDecision {
         if (tree.truncated) return rejected("ACCESSIBILITY_TREE_TRUNCATED")
         if (tree.window.packageName != MomoAppDescriptor.PACKAGE_NAME) return rejected("PACKAGE_MISMATCH")
-        if (tree.window.activityClass != MomoSayHiPageContract.CARD_ACTIVITY) {
-            return rejected("NOT_SAYHI_CARD_ACTIVITY")
-        }
+        if (tree.windowId < 0 || tree.window.windowId != tree.windowId) return rejected("WINDOW_ID_MISMATCH")
         if (screenWidth <= 0 || screenHeight <= 0) return rejected("INVALID_SCREEN_METRICS")
 
         val controls = tree.nodes.filter {
@@ -67,6 +67,19 @@ internal object MomoSayHiCardListTapPolicy {
         ) {
             return rejected("LIST_LABEL_HAS_NO_SAFE_TAP_REGION")
         }
+
+        val index = NodeTreeIndex(tree)
+        val cardPaths = tree.nodes.filter {
+            it.visible && it.viewId == MomoSayHiPageContract.CARD_CONTENT_VIEW_ID
+        }.map { it.path }
+        val foreground = MomoSayHiActiveCardResolver.resolveConfirmedForeground(
+            tree, index, cardPaths, candidatesExact = true
+        )
+        if (foreground?.selectedPath == null ||
+            control.packageName != MomoAppDescriptor.PACKAGE_NAME ||
+            label.packageName != MomoAppDescriptor.PACKAGE_NAME ||
+            MomoSayHiAccessibilityInspector().hasReceivedGreetingsListFingerprint(tree)
+        ) return rejected("SAYHI_CARD_STRUCTURE_NOT_CONFIRMED")
 
         return MomoSayHiCardListTapDecision.Ready(
             labelPath = label.path.childIndices,

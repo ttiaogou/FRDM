@@ -197,14 +197,9 @@ internal class MomoSayHiAccessibilityInspector(
             )
         val cardNodes = visibleNodes.filter { it.viewId == MomoSayHiPageContract.CARD_CONTENT_VIEW_ID }
         val cardPaths = cardNodes.map { it.path }
-        val foregroundCard = if (!tree.truncated && !visibleQuery.truncated &&
-            tree.window.packageName == MomoAppDescriptor.PACKAGE_NAME && cardNodes.isNotEmpty() &&
-            cardNodes.all {
-                it.packageName == MomoAppDescriptor.PACKAGE_NAME &&
-                    index.parentOf(it.path)?.packageName == MomoAppDescriptor.PACKAGE_NAME
-            }
-        ) MomoSayHiActiveCardResolver.resolve(tree, index, cardPaths, candidatesExact = true)
-        else null
+        val foregroundCard = MomoSayHiActiveCardResolver.resolveConfirmedForeground(
+            tree, index, cardPaths, candidatesExact = !visibleQuery.truncated
+        )
         val kind = if (tree.truncated || tree.window.packageName != MomoAppDescriptor.PACKAGE_NAME)
             MomoSayHiPageKind.UNKNOWN else MomoSayHiPageContract.classify(
                 tree.window.activityClass,

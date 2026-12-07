@@ -119,15 +119,32 @@ class MomoReceivedGreetingsProtectionTest {
             )
         }
 
-        fun rejectsCardActionControlWhenActivityOrBoundsDoNotMatch() {
-            val wrongActivity = cardTree().copy(
-                window = WindowRef("com.immomo.momo", MomoSayHiPageContract.LIST_ACTIVITY, 1L, 7)
-            )
+        fun requiresCardStructureAndSafeBoundsRegardlessOfActivity() {
+            for (activity in listOf("", MomoSayHiPageContract.LIST_ACTIVITY, "OtherActivity",
+                MomoSayHiPageContract.CARD_ACTIVITY)) {
+                val card = cardTree().let { it.copy(window = it.window.copy(activityClass = activity)) }
+                assertTrue(MomoSayHiCardListTapPolicy.evaluate(card, 512, 910) is MomoSayHiCardListTapDecision.Ready)
+                val headerOnly = card.copy(nodes = card.nodes.filter { it.path.childIndices.firstOrNull() == 0 })
+                assertEquals("SAYHI_CARD_STRUCTURE_NOT_CONFIRMED",
+                    (MomoSayHiCardListTapPolicy.evaluate(headerOnly, 512, 910) as MomoSayHiCardListTapDecision.Rejected).reason)
+                val foreign = card.copy(nodes = card.nodes.map {
+                    if (it.viewId == MomoSayHiPageContract.CARD_CONTENT_VIEW_ID) it.copy(packageName = "other") else it
+                })
+                assertTrue(MomoSayHiCardListTapPolicy.evaluate(foreign, 512, 910) is MomoSayHiCardListTapDecision.Rejected)
+                assertTrue(MomoSayHiCardListTapPolicy.evaluate(card.copy(truncated = true), 512, 910) is MomoSayHiCardListTapDecision.Rejected)
+                assertTrue(MomoSayHiCardListTapPolicy.evaluate(card.copy(windowId = 8), 512, 910) is MomoSayHiCardListTapDecision.Rejected)
+            }
             val outside = cardTree(controlBounds = rect(405, 8, 530, 72), labelBounds = rect(418, 22, 490, 58))
-            assertEquals(
-                "NOT_SAYHI_CARD_ACTIVITY",
-                (MomoSayHiCardListTapPolicy.evaluate(wrongActivity, 512, 910) as MomoSayHiCardListTapDecision.Rejected).reason
-            )
+            // A verified card changes only the deck heuristic; explicit dialogs and unknown
+            // dismissable nodes still block even if Activity is missing.
+            assertTrue(MomoPopupCandidatePolicy.isInsideExpectedSayHiCardDeck("", false,
+                MomoPopupCandidatePolicy.SAY_HI_CARD_STACK_VIEW_ID, confirmedSayHiCard = true))
+            assertFalse(MomoPopupCandidatePolicy.isInsideExpectedSayHiCardDeck("", false,
+                MomoPopupCandidatePolicy.SAY_HI_CARD_STACK_VIEW_ID))
+            assertTrue(MomoPopupCandidatePolicy.candidateScore("", true, "unknown", true, false, true,
+                confirmedSayHiCard = true) > 0)
+            assertTrue(MomoPopupCandidatePolicy.candidateScore("", true, "unknown", false, true, true,
+                confirmedSayHiCard = true) > 0)
             assertEquals(
                 "CLOSE_CONTAINER_OUTSIDE_SCREEN",
                 (MomoSayHiCardListTapPolicy.evaluate(outside, 512, 910) as MomoSayHiCardListTapDecision.Rejected).reason
@@ -166,7 +183,13 @@ class MomoReceivedGreetingsProtectionTest {
                     controlBounds, clickable = controlClickable, childCount = 2),
                 node(listOf(0, 0), "android.widget.ImageView", "com.immomo.momo:id/iv_close_top",
                     rect(410, 20, 440, 55)),
-                node(listOf(0, 1), "android.widget.TextView", "", labelBounds, text = labelText)
+                node(listOf(0, 1), "android.widget.TextView", "", labelBounds, text = labelText),
+                // Reuse the observed slidecard_layout / rv_card_content relationship.
+                node(listOf(2), "android.widget.FrameLayout", "com.immomo.momo:id/slidecard_layout",
+                    rect(20, 100, 492, 850), childCount = 1),
+                node(listOf(2, 0), "androidx.recyclerview.widget.RecyclerView",
+                    MomoSayHiPageContract.CARD_CONTENT_VIEW_ID, rect(30, 120, 482, 800), childCount = 1),
+                node(listOf(2, 0, 0), "android.widget.TextView", "", rect(40, 140, 120, 180), text = "fixture")
             )
             if (duplicateLabel) nodes += node(
                 listOf(0, 2), "android.widget.TextView", "", labelBounds, text = "列表"
@@ -198,7 +221,8 @@ class MomoReceivedGreetingsProtectionTest {
             text = text, contentDescription = null, bounds = bounds,
             visible = true, enabled = true, checkable = false, checked = false,
             clickable = clickable, longClickable = false, scrollable = false,
-            editable = false, selected = false, focused = false, childCount = childCount
+            editable = false, selected = false, focused = false, childCount = childCount,
+            packageName = MomoAppDescriptor.PACKAGE_NAME
         )
 
         private fun rect(left: Int, top: Int, right: Int, bottom: Int) =
@@ -2992,8 +3016,8 @@ class MomoSayHiCardListTapPolicyTest {
         MomoReceivedGreetingsProtectionTest.CardListTargetFixture().rejectsNonClickableOrDuplicateCloseContainer()
 
     @Test
-    fun rejectsCardActionControlWhenActivityOrBoundsDoNotMatch() =
-        MomoReceivedGreetingsProtectionTest.CardListTargetFixture().rejectsCardActionControlWhenActivityOrBoundsDoNotMatch()
+    fun requiresCardStructureAndSafeBoundsRegardlessOfActivity() =
+        MomoReceivedGreetingsProtectionTest.CardListTargetFixture().requiresCardStructureAndSafeBoundsRegardlessOfActivity()
 
     @Test
     fun requiresTwoFreshSnapshotsToPreserveSameTargetGeometry() =
@@ -3544,9 +3568,8 @@ class MomoSayHiNavigationFlowControllerTest {
         controller.beginEntryNavigation()
 
         assertTrue(
-            controller.shouldAwaitProfileCardActivity(
-                currentActivityClass = "com.immomo.momo.maintab.MaintabActivity",
-                profileCardActivityClass = MomoSayHiPageContract.CARD_ACTIVITY,
+            controller.shouldAwaitProfileCardEvidence(
+                cardStructureConfirmed = false,
                 entryTapPending = true
             )
         )
@@ -3561,30 +3584,26 @@ class MomoSayHiNavigationFlowControllerTest {
         assertEquals(MomoSayHiNavigationPhase.WAITING_FOR_PROFILE_CARD, controller.phase)
 
         assertTrue(
-            controller.shouldAwaitProfileCardActivity(
-                currentActivityClass = MomoSayHiPageContract.LIST_ACTIVITY,
-                profileCardActivityClass = MomoSayHiPageContract.CARD_ACTIVITY,
+            controller.shouldAwaitProfileCardEvidence(
+                cardStructureConfirmed = false,
                 entryTapPending = true
             )
         )
         assertTrue(
-            controller.shouldAwaitProfileCardActivity(
-                currentActivityClass = "com.immomo.momo.message.sayhi.activity.TransitionActivity",
-                profileCardActivityClass = MomoSayHiPageContract.CARD_ACTIVITY,
+            controller.shouldAwaitProfileCardEvidence(
+                cardStructureConfirmed = false,
                 entryTapPending = true
             )
         )
         assertFalse(
-            controller.shouldAwaitProfileCardActivity(
-                currentActivityClass = MomoSayHiPageContract.CARD_ACTIVITY,
-                profileCardActivityClass = MomoSayHiPageContract.CARD_ACTIVITY,
+            controller.shouldAwaitProfileCardEvidence(
+                cardStructureConfirmed = true,
                 entryTapPending = true
             )
         )
         assertFalse(
-            controller.shouldAwaitProfileCardActivity(
-                currentActivityClass = "com.immomo.momo.maintab.MaintabActivity",
-                profileCardActivityClass = MomoSayHiPageContract.CARD_ACTIVITY,
+            controller.shouldAwaitProfileCardEvidence(
+                cardStructureConfirmed = false,
                 entryTapPending = false
             )
         )
@@ -3597,9 +3616,8 @@ class MomoSayHiNavigationFlowControllerTest {
         assertTrue(controller.observeStableCardTarget("card-window", "close/list", 1_300L))
 
         assertFalse(
-            controller.shouldAwaitProfileCardActivity(
-                currentActivityClass = "com.immomo.momo.maintab.MaintabActivity",
-                profileCardActivityClass = MomoSayHiPageContract.CARD_ACTIVITY,
+            controller.shouldAwaitProfileCardEvidence(
+                cardStructureConfirmed = false,
                 entryTapPending = true
             )
         )
@@ -3629,8 +3647,18 @@ class MomoSayHiNavigationFlowControllerTest {
         assertFalse(controller.observeStableCardTarget("card-window", "close/list@10,20", 1_000L))
         assertFalse(controller.observeStableCardTarget("card-window", "close/list@10,20", 1_120L))
         assertTrue(controller.observeStableCardTarget("card-window", "close/list@10,20", 1_260L))
-        assertTrue(controller.markCardListTapSubmitted())
+        assertFalse(controller.markCardListTapSubmitted("card-command", "wrong-window", "close/list@10,20"))
+        assertFalse(controller.markCardListTapSubmitted("card-command", "card-window", "wrong-target"))
+        assertTrue(controller.markCardListTapSubmitted("card-command", "card-window", "close/list@10,20"))
         assertEquals(MomoSayHiNavigationPhase.WAITING_FOR_RECEIVED_LIST, controller.phase)
+        assertTrue(controller.ownsCardListRequest("card-command", "card-window", "close/list@10,20"))
+        assertFalse(controller.ownsCardListRequest("other-command", "card-window", "close/list@10,20"))
+        assertFalse(controller.ownsCardListRequest("card-command", "other-window", "close/list@10,20"))
+        assertFalse(controller.ownsCardListRequest("card-command", "card-window", "other-target"))
+        controller.finishCardListRequest("other-command")
+        assertTrue(controller.ownsCardListRequest("card-command", "card-window", "close/list@10,20"))
+        controller.finishCardListRequest("card-command")
+        assertFalse(controller.ownsCardListRequest("card-command", "card-window", "close/list@10,20"))
     }
 
 
@@ -3640,7 +3668,7 @@ class MomoSayHiNavigationFlowControllerTest {
         controller.beginEntryNavigation()
         assertFalse(controller.observeStableCardTarget("card-window", "close/list", 1_000L))
         assertTrue(controller.observeStableCardTarget("card-window", "close/list", 1_300L))
-        assertTrue(controller.markCardListTapSubmitted())
+        assertTrue(controller.markCardListTapSubmitted("card-command", "card-window", "close/list"))
 
         controller.markCardListTapFailed()
         assertEquals(MomoSayHiNavigationPhase.STABILIZING_PROFILE_CARD, controller.phase)
@@ -3659,7 +3687,7 @@ class MomoSayHiNavigationFlowControllerTest {
         assertFalse(controller.observeStableCardTarget("card-window", "close/list", 1_100L))
         assertFalse(controller.shouldUseDedicatedReceivedListInspector(false))
         assertTrue(controller.observeStableCardTarget("card-window", "close/list", 1_400L))
-        assertTrue(controller.markCardListTapSubmitted())
+        assertTrue(controller.markCardListTapSubmitted("card-command", "card-window", "close/list"))
         assertTrue(controller.shouldUseDedicatedReceivedListInspector(true))
         assertFalse(controller.shouldUseDedicatedReceivedListInspector(false))
 
@@ -4993,7 +5021,7 @@ class R05GreetingsStateTest {
         assertEquals("", nav.lastReceivedGreetingsNavigationWaitActivityClass)
         assertEquals(MomoSayHiNavigationPhase.STABILIZING_PROFILE_CARD, nav.phase)
         assertTrue(nav.observeStableCardTarget("card-window", "target", 1_250L))
-        assertTrue(nav.markCardListTapSubmitted())
+        assertTrue(nav.markCardListTapSubmitted("card-command", "card-window", "target"))
         assertFalse(nav.observeStableReceivedList("list-window", "list", 2_000L))
         assertTrue(nav.observeStableReceivedList("list-window", "list", 2_250L))
     }
@@ -5051,7 +5079,7 @@ class L09BEntryNavigationRegressionTest {
         assertTrue(nav.isWaitingForCard())
         assertFalse(nav.observeStableCardTarget("card", "list", 2_600L))
         assertTrue(nav.observeStableCardTarget("card", "list", 2_850L))
-        assertTrue(nav.markCardListTapSubmitted())
+        assertTrue(nav.markCardListTapSubmitted("card-command", "card", "list"))
         assertFalse(nav.isEntryNavigationPending())
         assertFalse(nav.observeStableReceivedList("list", "container", 3_000L))
         assertTrue(nav.observeStableReceivedList("list", "container", 3_250L))

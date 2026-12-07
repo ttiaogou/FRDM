@@ -143,6 +143,7 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
             "receivedGreetingsCheckpointVerifier.completeResume()",
             "ENTRY_CARD_RESUMED",
             "ensureAndroidRecoveryReady(inspection, \"GREETING_ENTRY_CARD\")",
+            "verifiedEntryCardTransition && inspection.activityClass.isNotBlank()",
         ):
             self.assertIn(token, runtime)
         card = adapter[adapter.index("override fun receivedGreetingsEntryCardNavigationEvidence("):
@@ -168,7 +169,11 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
         self.assertIn("MomoSayHiCardListTapPolicy.hasStableTargetPosition(", dispatch)
         self.assertIn("SAYHI_CARD_LIST_PRE_TAP_MAX_SNAPSHOT_AGE_MS", dispatch)
         self.assertIn("gesturePolicy.captureContext(", dispatch)
-        self.assertIn("markCardListTapSubmitted()", dispatch)
+        self.assertIn("markCardListTapSubmitted(", dispatch)
+        self.assertIn("sayHiCardTargetSignature(target)", dispatch)
+        self.assertIn("ownsCardListRequest(", adapter)
+        self.assertIn("&& !cardCommandConfirmed", adapter)
+        self.assertNotIn("snapshot.activityClass != MomoSayHiPageContract.CARD_ACTIVITY", adapter)
 
     def test_l10c_quota_receipt_and_handoff_preserve_original_authorities(self):
         runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")

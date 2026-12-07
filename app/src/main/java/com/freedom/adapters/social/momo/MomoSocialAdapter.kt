@@ -522,17 +522,39 @@ internal class MomoSocialAdapter(
         val browseConfirmed = browsePage != null && commandId != null && browsePageOwner(browsePage, commandId)
         val privateSearchConfirmed = mode == RunMode.AI_REPLY && currentActivity.isBlank() &&
             commandId != null && window != null && privateSearchCommandOwner(commandId, window)
+        val card = if (mode == RunMode.AI_REPLY &&
+            (sayHiNavigationFlowController.isWaitingForCard() ||
+                sayHiNavigationFlowController.isWaitingForReceivedList() ||
+                currentActivity == MomoSayHiPageContract.CARD_ACTIVITY)
+        ) (inspectSayHiCardListTapTarget() as? SayHiCardListTapInspection.Ready)?.takeIf {
+            it.tree.window.windowId == root.windowId && it.tree.window.activityClass == currentActivity &&
+                accessibilityGateway.isWindowCurrent(it.tree.window)
+        } else null
+        val cardLease = if (card != null && commandId != null) captureOcrTaskLease() else null
+        val cardCommandConfirmed = card != null && window != null && card.tree.window == window &&
+            commandId != null && cardLease?.taskId == "AI_REPLY_RECEIVED_GREETINGS" &&
+            isAiReplyUiOperationOwned() && isBoundAiReplyUiOperationOwned(cardLease) &&
+            sayHiNavigationFlowController.ownsCardListRequest(
+                commandId, sayHiWindowStabilityKey(card.tree), sayHiCardTargetSignature(card.target)
+            )
+        // A card request that lost its exact owner or fresh target cannot fall through to ordinary readiness.
+        if (mode == RunMode.AI_REPLY && commandId != null &&
+            (commandId.startsWith("momo-sayhi-card-list-") || card != null) && !cardCommandConfirmed
+        ) return TargetAppPageReadiness(false, "Greeting card command or fresh target not confirmed", retryable = true)
         val boundChildOwnerConfirmed = window != null && accessibilityGateway.isWindowCurrent(window) &&
-            (browseConfirmed || privateSearchConfirmed)
+            (browseConfirmed || privateSearchConfirmed || cardCommandConfirmed)
         val readiness = pageInspectionComponents.gestureReadinessInspector.inspect(
             root, currentActivity, mode,
             activeAlbumSelectorPermit.get()?.takeIf { it.matchesCommand(commandId) },
             allowLocationReturn = locationWindow && (commandId == null ||
                 (browsePage?.pageKind == BrowsePageKind.LOCATION_FEED && browseConfirmed)),
-            boundChildOwnerConfirmed = boundChildOwnerConfirmed
+            boundChildOwnerConfirmed = boundChildOwnerConfirmed,
+            confirmedSayHiCard = card != null
         )
         // A fresh structural result and the owner proof must still refer to one window.
-        if (boundChildOwnerConfirmed && (window == null || !accessibilityGateway.isWindowCurrent(window))) {
+        if ((boundChildOwnerConfirmed && (window == null || !accessibilityGateway.isWindowCurrent(window))) ||
+            (card != null && !accessibilityGateway.isWindowCurrent(card.tree.window))
+        ) {
             return TargetAppPageReadiness(false, "Owned child window changed during readiness inspection", retryable = true)
         }
         return readiness
@@ -849,10 +871,10 @@ internal class MomoSocialAdapter(
                         val chatConfirmed = chat.pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
                             chat.hasStableChatDetailFingerprint
                         val cardConfirmed = currentTaskId == "AI_REPLY_RECEIVED_GREETINGS" &&
-                            window.activityClass == MomoSayHiPageContract.CARD_ACTIVITY &&
-                            pageInspectionComponents.gestureReadinessInspector.hasVisibleViewId(
-                                root, setOf(MomoSayHiPageContract.CARD_CONTENT_VIEW_ID, MomoSayHiPageContract.CARD_CLOSE_VIEW_ID)
-                            )
+                            (sayHiNavigationFlowController.isWaitingForCard() ||
+                                sayHiNavigationFlowController.isWaitingForReceivedList()) &&
+                            (inspectSayHiCardListTapTarget() as? SayHiCardListTapInspection.Ready)
+                                ?.let { it.tree.window == window && accessibilityGateway.isWindowCurrent(window) } == true
                         val privateFollowUp = privateFollowUpController.current()?.takeIf {
                             currentTaskId == "AI_REPLY_PRIVATE_MESSAGES"
                         }
@@ -2069,12 +2091,17 @@ internal class MomoSocialAdapter(
             SayHiReadOnlyStage.IDLE -> Unit
         }
         // Do not validate the main chat-list identity or enter the intermediate list host while
-        // the just-submitted entry tap is navigating. Momo may publish one or more intermediate
-        // Activity values before NewSayHiCardActivity arrives. Every transition is bounded by the
-        // existing entry verification timeout and checked against a fresh Activity on each pass.
-        if (sayHiNavigationFlowController.shouldAwaitProfileCardActivity(
-                currentActivityClass = currentActivity,
-                profileCardActivityClass = MomoSayHiPageContract.CARD_ACTIVITY,
+        // the just-submitted entry tap is navigating. Only the actual foreground card and
+        // exact header target can complete this wait, regardless of the reported Activity.
+        val cardInspection = if (sayHiNavigationFlowController.isWaitingForCard() ||
+            sayHiNavigationFlowController.isWaitingForReceivedList() ||
+            currentActivity == MomoSayHiPageContract.CARD_ACTIVITY
+        ) inspectSayHiCardListTapTarget() else null
+        if (cardInspection is SayHiCardListTapInspection.Rejected) {
+            sayHiNavigationFlowController.resetCardStability()
+        }
+        if (sayHiNavigationFlowController.shouldAwaitProfileCardEvidence(
+                cardStructureConfirmed = cardInspection is SayHiCardListTapInspection.Ready,
                 entryTapPending = sayHiNavigationFlowController.receivedGreetingsEntryTapPending
             )
         ) {
@@ -2111,7 +2138,7 @@ internal class MomoSocialAdapter(
             onLog("收到的招呼入口[RETRY_SOURCE_CONFIRMED]：限定时间后仍为已确认普通消息列表；重新稳定及定位入口；elapsed=${elapsedMs}ms")
             return false
         }
-        if (currentActivity == MomoSayHiPageContract.CARD_ACTIVITY) {
+        if (cardInspection is SayHiCardListTapInspection.Ready) {
             if (sayHiNavigationFlowController.receivedGreetingsEntryTapPending) {
                 sayHiNavigationFlowController.receivedGreetingsEntryTapPending = false
                 sayHiNavigationFlowController.lastReceivedGreetingsNavigationWaitActivityClass = ""
@@ -2138,12 +2165,7 @@ internal class MomoSocialAdapter(
             when (val inspection = inspectSayHiCardListTapTarget()) {
                 is SayHiCardListTapInspection.Ready -> {
                     val windowKey = sayHiWindowStabilityKey(inspection.tree)
-                    val signature = listOf(
-                        inspection.target.controlPath,
-                        inspection.target.labelPath,
-                        inspection.target.controlBounds,
-                        inspection.target.tapBounds
-                    ).joinToString("|")
+                    val signature = sayHiCardTargetSignature(inspection.target)
                     val stable = sayHiNavigationFlowController.observeStableCardTarget(
                         windowKey = windowKey,
                         targetSignature = signature,
@@ -2459,17 +2481,24 @@ internal class MomoSocialAdapter(
             return
         }
 
-        if (!sayHiNavigationFlowController.markCardListTapSubmitted()) {
+        val submittedAt = System.currentTimeMillis()
+        val requestId = "momo-sayhi-card-list-${submittedAt}-${System.nanoTime()}"
+        if (!isAiReplyUiOperationOwned() || executionContext.taskLease?.taskId != "AI_REPLY_RECEIVED_GREETINGS" ||
+            !isBoundAiReplyUiOperationOwned(executionContext.taskLease) ||
+            !sayHiNavigationFlowController.markCardListTapSubmitted(
+                requestId, sayHiWindowStabilityKey(tree), sayHiCardTargetSignature(target)
+            )
+        ) {
+            sayHiNavigationFlowController.resetCardStability()
             logSayHiCardListTapSkip("CARD_PAGE_NOT_STABLE_FOR_NAVIGATION")
             return
         }
         resetSayHiListSnapshotState()
-        val submittedAt = System.currentTimeMillis()
         sayHiNonSearchGestureInFlight = true
         sayHiNavigationFlowController.sayHiCardListTapPending = true
         sayHiNavigationFlowController.sayHiCardListTapAtMs = submittedAt
         val request = GestureIntentRequest(
-            id = "momo-sayhi-card-list-${submittedAt}-${System.nanoTime()}",
+            id = requestId,
             intent = GestureIntent.Tap(
                 preferredBounds = target.tapBounds,
                 targetBounds = target.controlBounds,
@@ -2486,6 +2515,7 @@ internal class MomoSocialAdapter(
         }
         val submission = gesturePolicy.execute(request, GestureExecutionListener { result ->
             if (!receipt.claimResult(result)) return@GestureExecutionListener
+            sayHiNavigationFlowController.finishCardListRequest(request.id)
             sayHiNonSearchGestureInFlight = false
             if (result.status == GestureExecutionStatus.COMPLETED) {
                 sayHiNavigationFlowController.sayHiCardListTapPending = true
@@ -2518,6 +2548,9 @@ internal class MomoSocialAdapter(
             )
         }
     }
+
+    private fun sayHiCardTargetSignature(target: MomoSayHiCardListTapDecision.Ready): String =
+        listOf(target.controlPath, target.labelPath, target.controlBounds, target.tapBounds).joinToString("|")
 
     private fun inspectSayHiCardListTapTarget(): SayHiCardListTapInspection {
         val tree = accessibilityGateway.inspectActiveWindow(
@@ -5410,7 +5443,7 @@ internal class MomoSocialAdapter(
 
     override fun receivedGreetingsEntryCardNavigationEvidence(snapshot: ChatPageSnapshot): String? {
         if (snapshot.packageName != targetPackage || snapshot.pageKind != ChatPageKind.NON_CHAT ||
-            snapshot.activityClass != MomoSayHiPageContract.CARD_ACTIVITY || snapshot.windowGeneration <= 0L ||
+            snapshot.windowGeneration <= 0L ||
             completionBackStage != CompletionBackStage.NONE || sayHiReadOnlyStage != SayHiReadOnlyStage.IDLE ||
             sayHiSelectedGreeting != null ||
             (!sayHiNavigationFlowController.isWaitingForCard() &&
@@ -5563,7 +5596,6 @@ internal class MomoSocialAdapter(
 
     override fun receivedGreetingsTraversalStatus(): ReceivedGreetingsTraversalStatus {
         if (sayHiReturnCommandId != null) return ReceivedGreetingsTraversalStatus.NAVIGATING
-        val currentActivity = activityClass()
         if (receivedGreetingsEntrySearchController.isActive() || receivedGreetingsEntrySearchGestureInFlight) {
             return ReceivedGreetingsTraversalStatus.NAVIGATING
         }
@@ -5580,12 +5612,7 @@ internal class MomoSocialAdapter(
         if (sayHiReadOnlyStage != SayHiReadOnlyStage.IDLE) {
             return ReceivedGreetingsTraversalStatus.NAVIGATING
         }
-        if (sayHiNavigationFlowController.shouldAwaitProfileCardActivity(
-                currentActivityClass = currentActivity,
-                profileCardActivityClass = MomoSayHiPageContract.CARD_ACTIVITY,
-                entryTapPending = sayHiNavigationFlowController.receivedGreetingsEntryTapPending
-            ) || sayHiNavigationFlowController.isWaitingForReceivedList()
-        ) {
+        if (sayHiNavigationFlowController.isWaitingForReceivedList()) {
             return ReceivedGreetingsTraversalStatus.NAVIGATING
         }
         return when {
@@ -5598,7 +5625,9 @@ internal class MomoSocialAdapter(
             } else {
                 ReceivedGreetingsTraversalStatus.SCANNING
             }
-            currentActivity == MomoSayHiPageContract.CARD_ACTIVITY -> ReceivedGreetingsTraversalStatus.PROFILE_CARD
+            sayHiNavigationFlowController.isWaitingForCard() ->
+                if (inspectSayHiCardListTapTarget() is SayHiCardListTapInspection.Ready)
+                    ReceivedGreetingsTraversalStatus.PROFILE_CARD else ReceivedGreetingsTraversalStatus.NAVIGATING
             else -> ReceivedGreetingsTraversalStatus.UNKNOWN
         }
     }
@@ -5795,7 +5824,8 @@ internal class MomoSocialAdapter(
             sayHiNavigationFlowController.isWaitingForReceivedList() ||
             sayHiNavigationFlowController.isManuallyStabilizingReceivedList()
         val listPipelineCandidate = listSurfaceVisible || listFlowExpected
-        val cardHostCandidate = activityHint == MomoSayHiPageContract.CARD_ACTIVITY
+        val cardHostCandidate = activityHint == MomoSayHiPageContract.CARD_ACTIVITY ||
+            sayHiNavigationFlowController.isWaitingForCard()
         // A historical confirmed-list phase survives row navigation. It is not proof
         // that a chat root should be scanned as a list or charged a list retry.
         // A genuine return with the existing list fingerprint remains admissible.
