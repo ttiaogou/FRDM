@@ -1830,12 +1830,21 @@ class BrowseGoldenClosureTest {
                 scrollEvent, "pkg", "RecyclerView", emptySet(), 12_000L, emptyList(), null, null
             )
             val diagnostic = AccountBrowseInteractionEvidenceClassifier(classifier)
-            val early = diagnostic.classifyTargetEvent(
-                AccessibilityEventEnvelope(
-                    scrollEvent, "pkg", "RecyclerView", emptySet(), 11_999L, emptyList(), null, null
-                ), 11_999L, true, context, 0L, ""
+            val rawEarly = AccessibilityEventEnvelope(
+                scrollEvent, "pkg", "RecyclerView", emptySet(), 11_999L, emptyList(), null, null
             )
+            val origin = com.freedom.core.accessibility.events.InputOriginClassifier()
+                .classify(rawEarly, "DetailActivity", 0L, "pkg")
+            assertEquals(com.freedom.core.accessibility.events.InputOrigin.APPLICATION_INTERNAL, origin.origin)
+            val classifiedEarly = rawEarly.copy(inputOriginDecision = origin)
+            val early = diagnostic.classifyTargetEvent(classifiedEarly, 11_999L, true, context, 0L, "")
             assertEquals("STARTUP_OR_LAYOUT_EVENT", early.category)
+            assertFalse(classifier.requiresInteractionRecheck(classifiedEarly, 11_999L, context))
+            assertTrue(classifier.requiresInteractionRecheck(rawEarly, 11_999L, context))
+            assertEquals("UNATTRIBUTED_TARGET_SCROLL",
+                diagnostic.classifyTargetEvent(rawEarly, 11_999L, true, context, 0L, "").category)
+            assertTrue(classifier.requiresInteractionRecheck(classifiedEarly, 11_999L,
+                context.copy(lastGlobalTouchEventAt = 11_990L, lastGlobalTouchDuringGesture = true)))
             val late = diagnostic.classifyTargetEvent(event, 12_000L, true, context, 0L, "")
             assertEquals("UNATTRIBUTED_TARGET_SCROLL", late.category)
             assertFalse(late.hasIndependentTouchEvidence)

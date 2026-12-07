@@ -106,6 +106,50 @@ class AndroidAccessibilityEventPipelineTest {
     }
 
     @Test
+    fun browseScrollUsesActualLedgerOrTargetControlFeedbackBeforeFallback() {
+        val classifier = InputOriginClassifier()
+        val fallback = mutableListOf<AccessibilityEventEnvelope>()
+        val pipeline = pipeline(mutableListOf(), currentActivityClass = { ACTIVITY },
+            currentWindowGeneration = { 7L }, inputOriginClassifier = classifier,
+            onManualFallback = { fallback += it })
+        classifier.registerDispatchGesture("detail-swipe", TARGET_PACKAGE, ACTIVITY, 7L, 12,
+            com.freedom.core.accessibility.api.GestureSpec(
+                commands = listOf(
+                    com.freedom.core.accessibility.api.GesturePathCommand.MoveTo(
+                        com.freedom.core.accessibility.api.GesturePoint(360f, 1300f)),
+                    com.freedom.core.accessibility.api.GesturePathCommand.LineTo(
+                        com.freedom.core.accessibility.api.GesturePoint(360f, 500f))
+                ), durationMs = 450L
+            ), 10_000L)
+        val raw = event(AccessibilityEventType.VIEW_SCROLLED, TARGET_PACKAGE, "RecyclerView")
+        val scroll = raw.copy(eventTimeMillis = 10_160L, windowId = 12, pageGeneration = 7L,
+            source = requireNotNull(raw.source).copy(
+                bounds = ScreenRect(0, 156, 720, 1486), scrollable = true))
+        pipeline.processNormalized(scroll, AccessibilityEvent.TYPE_VIEW_SCROLLED, RunMode.ACCOUNT_BROWSE, 10_160L)
+        assertEquals(InputOrigin.SELF_INJECTED, fallback.single().inputOriginDecision?.origin)
+        assertEquals(InputOriginEvidence.FREEDOM_DISPATCH_GESTURE_LEDGER_MATCH,
+            fallback.single().inputOriginDecision?.evidence)
+        assertEquals("detail-swipe", fallback.single().inputOriginDecision?.actionId)
+
+        pipeline.processNormalized(scroll.copy(windowId = 13, eventTimeMillis = 10_700L),
+            AccessibilityEvent.TYPE_VIEW_SCROLLED, RunMode.ACCOUNT_BROWSE, 10_700L)
+        assertEquals(2, fallback.size)
+        assertEquals(InputOrigin.APPLICATION_INTERNAL, fallback.last().inputOriginDecision?.origin)
+        assertEquals(InputOriginEvidence.TARGET_APPLICATION_CONTROL_FEEDBACK,
+            fallback.last().inputOriginDecision?.evidence)
+        assertNull(fallback.last().inputOriginDecision?.actionId)
+
+        // A subsequent scroll with no matching dispatch remains app feedback,
+        // not SELF_INJECTED, even on the old source window.
+        classifier.clear()
+        pipeline.processNormalized(scroll.copy(eventTimeMillis = 11_300L),
+            AccessibilityEvent.TYPE_VIEW_SCROLLED, RunMode.ACCOUNT_BROWSE, 11_300L)
+        assertEquals(3, fallback.size)
+        assertEquals(InputOrigin.APPLICATION_INTERNAL, fallback.last().inputOriginDecision?.origin)
+        assertNull(fallback.last().inputOriginDecision?.actionId)
+    }
+
+    @Test
     fun accountBrowseDispatchesTargetEventBeforeDuplicateLogSuppression() {
         val trace = mutableListOf<String>()
         val pipeline = pipeline(trace)

@@ -1289,14 +1289,24 @@ class AndroidBrowseWorkflowReturnTest {
                                 assertTrue(commentScreen < commentScreens - 1)
                                 commentScreen++
                             }
-                            if (!bottomNoMotion) workflow.handleManualInteractionFallback(AccessibilityEventEnvelope(
-                                AccessibilityEventType.VIEW_SCROLLED, pkg, "RecyclerView", emptySet(),
-                                readingClock, emptyList(), null,
-                                AccessibilitySourceSnapshot(
-                                    "RecyclerView", "", null, null, expectedViewport, false, false, true, false
-                                ),
-                                windowId = imageWindow.windowId, pageGeneration = imageWindow.generation
-                            ))
+                            if (!bottomNoMotion) {
+                                val raw = AccessibilityEventEnvelope(
+                                    AccessibilityEventType.VIEW_SCROLLED, pkg, "RecyclerView", emptySet(),
+                                    readingClock, emptyList(), null,
+                                    AccessibilitySourceSnapshot(
+                                        "RecyclerView", "", null, null, expectedViewport, false, false, true, false
+                                    ),
+                                    windowId = imageWindow.windowId, pageGeneration = imageWindow.generation
+                                )
+                                // The fake GestureApi has no platform dispatch ledger. Run the real
+                                // source classifier as the Android pipeline does, without fabricating
+                                // SELF_INJECTED or treating the queue callback as platform proof.
+                                val origin = com.freedom.core.accessibility.events.InputOriginClassifier()
+                                    .classify(raw, imageWindow.activityClass, imageWindow.generation, pkg)
+                                assertEquals(com.freedom.core.accessibility.events.InputOrigin.APPLICATION_INTERNAL,
+                                    origin.origin)
+                                workflow.handleManualInteractionFallback(raw.copy(inputOriginDecision = origin))
+                            }
                         }
                         is GestureIntent.ImagePagingSwipe -> {
                             assertTrue(openImageCard)

@@ -205,10 +205,12 @@ internal class AndroidAccessibilityEventPipeline(
             if (runMode != null) unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.ActivityTransition(className))
         }
 
-        // AccountBrowse click attribution uses the actual platform dispatch ledger,
-        // not the time when a gesture was queued. Keep AI observation unchanged.
+        // Both click and scroll feedback must reach AccountBrowse with the same
+        // authoritative source classification. An unclassified scroll is not proof
+        // of a platform dispatch or target-app feedback. Keep AI routing unchanged.
         val browseInteractionEvent = if (runMode == RunMode.ACCOUNT_BROWSE &&
-            normalizedEvent.type == AccessibilityEventType.VIEW_CLICKED
+            normalizedEvent.type in setOf(AccessibilityEventType.VIEW_CLICKED,
+                AccessibilityEventType.VIEW_SCROLLED)
         ) {
             normalizedEvent.copy(
                 inputOriginDecision = inputOriginClassifier.classify(
