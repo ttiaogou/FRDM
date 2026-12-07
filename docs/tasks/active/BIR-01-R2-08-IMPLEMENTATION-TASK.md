@@ -119,4 +119,5 @@
 - 招呼 watcher 从共享页面观察协调器中完全移除：共享 coordinator 不保留招呼回调、计时参数、watcher state 或转发方法；Runtime 仍通过现有共享只读观察调度器提供 watcher 的 350ms 稳定重试、8 次上限及原随机 fallback 区间。旧两采样验证、服务/代次失效、receipt 计数与 `sessionTransitionTask` 单槽顺序不变。
 - 私聊与招呼的恢复 pending/checkpoint/source state 由各自 verifier 持有；route sample state 留在唯一共享 `PageRecoveryVerificationGate`；最后 readiness wait 属于共享观察 owner。运行时直接访问 verifier，不再通过旧字段 alias 保留第二个表面所有者。
 - 本地验证：架构 unittest 316 项通过；`verify_boundaries.py --root . --show-advisories` 通过；六模块 Gradle `--rerun` 测试通过（business 1,074 tests）；手势结果 25 项、业务能力证据 13 组/289 份、Android XML 解析、`git diff --check`、`:app:assembleDebug` 及 `:ocr-plugin:assembleDebug` 全部通过。失败的反射夹具已迁移到实际 owner 后复验通过。
-- 真机恢复、观察及配对交接未执行（NOT_RUN）。下一步为 S3 全差异审查、原子提交、推送并等待其精确 SHA 的全部适用 CI 成功，随后进入 S4。
+- 精确 SHA `46e442c61ff613e730d3370e2e07bf04d20c4923` 的 CI run `47825169303` 在 arch-guard 失败：通用恢复硬检测把所有 recovery 目录内业务 verifier 误判为统一状态机。已将守卫精确限定为统一状态机文件名，并新增业务 verifier 不被误分类的保护测试；317 项架构 unittest、硬边界检查及差异检查复验通过。原 run 的另一 Gradle job 尚在运行，待全部终态后提交同阶段修正并重跑 CI。
+- 真机恢复、观察及配对交接未执行（NOT_RUN）。

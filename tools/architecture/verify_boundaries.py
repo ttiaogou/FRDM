@@ -1974,7 +1974,7 @@ def recovery_transaction_boundary_violations(code_by_path: dict[str, str]) -> li
     state_machine_paths = {
         rel for rel in code_by_path
         if rel.endswith("/UnifiedRecoveryTransactionStateMachine.kt")
-        or ("/recovery/" in rel and rel.endswith(".kt"))
+        or rel.endswith("/RecoveryTransactionStateMachine.kt")
     }
     adapter_paths = {
         rel for rel in code_by_path

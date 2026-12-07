@@ -918,6 +918,15 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
         self.assertTrue(any("imports adapter" in item for item in violations))
         self.assertTrue(any("business-specific" in item for item in violations))
 
+    def test_business_recovery_owners_are_not_misclassified_as_the_shared_state_machine(self):
+        code = {
+            "business/src/main/kotlin/com/freedom/features/aireply/privatemessages/recovery/MessageListCheckpointVerification.kt":
+                "class MessageListCheckpointVerification { val page = ChatPageSnapshot() }",
+            "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/recovery/ReceivedGreetingsCheckpointVerification.kt":
+                "class ReceivedGreetingsCheckpointVerification { val page = ChatPageSnapshot() }",
+        }
+        self.assertEqual([], guard.recovery_transaction_boundary_violations(code))
+
     def test_adapter_cannot_instantiate_or_force_resume_recovery_machine(self):
         code = {
             "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt":
