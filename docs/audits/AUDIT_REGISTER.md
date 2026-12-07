@@ -8,6 +8,8 @@
 
 | ID | 分类/等级 | 证据与影响 | 状态 | 后续处置及关闭/复核依据 |
 | --- | --- | --- | --- | --- |
+| HTA-A-03 | 页面路由/高 | 原 UNKNOWN/NON_CHAT 推断可把只读父租约保持误作子页确认 | VERIFY_PENDING | R1 改为真实现有浏览 owner/visit 的正向证据；保留原 UNCLASSIFIED 和独立写权；见 HTA CHECKPOINT；CI、真机待验 |
+| HTA-B-06 | 派发安全/高 | 原非空命令及搜索前缀不能证明实际 pending action | VERIFY_PENDING | R1 消费实际 pending ID、visit、窗口、租约及共同安全检查；原精确子事务和独立安全门禁保留；CI、真机待验 |
 | R09G-G01 | 可达性/中 | showNodeMoreMenu 单引用；R09-B1 清理触发两项悬浮菜单契约失败，已回滚 | RETAINED | 另行授权真实可达性及 UI 契约审计；验证旧测试，不凭单引用删除 |
 | R09G-G02 | 历史占位/低 | GesturePolicyPort.kt 无声明占位及六个 main、两个 test 失效排除路径；非活动实现 | RETAINED | 保留冻结配置/原测试；精确证明后独立授权处理，不宣称节省 APK |
 | R09G-G03 | 相同方法体/低 | 七组 recycle、clear、getOrCreateKey、sha256、reset、bool/int、intersect；不同生命周期、存储、密钥域、APK、lane、类型或 S0 | RETAINED | 保留原分类，若有新证据才复审语义；不强行合并 |

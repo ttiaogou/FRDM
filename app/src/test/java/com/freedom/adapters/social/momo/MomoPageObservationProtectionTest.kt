@@ -605,50 +605,25 @@ class MomoChatPageClassifierTest {
 class AccountBrowseNestedPageOwnershipTest {
     @Test
     fun temporaryActionReadinessDoesNotRevokeCurrentParentForUnclassifiedChild() {
-        assertTrue(retainsAccountBrowseOwnershipForUnclassifiedPage(
-            "ACCOUNT_BROWSE", recognizedTopLevelMatches = 0, chatPageType = MomoChatPageType.UNKNOWN
-        ))
-        assertTrue(retainsAccountBrowseOwnershipForUnclassifiedPage(
-            "ACCOUNT_BROWSE", recognizedTopLevelMatches = 0, chatPageType = MomoChatPageType.NON_CHAT
-        ))
-        assertFalse(retainsAccountBrowseOwnershipForUnclassifiedPage(
-            "ACCOUNT_BROWSE", recognizedTopLevelMatches = 1, chatPageType = MomoChatPageType.UNKNOWN
-        ))
-        assertFalse(retainsAccountBrowseOwnershipForUnclassifiedPage(
-            "ACCOUNT_BROWSE", recognizedTopLevelMatches = 0, chatPageType = MomoChatPageType.CHAT_DETAIL_CANDIDATE
-        ))
-        assertFalse(retainsAccountBrowseOwnershipForUnclassifiedPage(
-            "AI_REPLY_PRIVATE_MESSAGES", recognizedTopLevelMatches = 0, chatPageType = MomoChatPageType.NON_CHAT
-        ))
-        assertFalse(retainsAccountBrowseOwnershipForUnclassifiedPage(
-            "ACCOUNT_BROWSE", recognizedTopLevelMatches = 0, null
-        ))
+        assertFalse(confirmsAccountBrowseChildRoute("ACCOUNT_BROWSE", 0, MomoChatPageType.UNKNOWN, false))
+        assertFalse(confirmsAccountBrowseChildRoute("ACCOUNT_BROWSE", 0, MomoChatPageType.NON_CHAT, false))
+        assertTrue(confirmsAccountBrowseChildRoute("ACCOUNT_BROWSE", 0, MomoChatPageType.NON_CHAT, true))
+        assertFalse(confirmsAccountBrowseChildRoute("ACCOUNT_BROWSE", 1, MomoChatPageType.UNKNOWN, true))
+        assertFalse(confirmsAccountBrowseChildRoute("ACCOUNT_BROWSE", 0, MomoChatPageType.CHAT_DETAIL_CANDIDATE, true))
+        assertFalse(confirmsAccountBrowseChildRoute("AI_REPLY_PRIVATE_MESSAGES", 0, MomoChatPageType.NON_CHAT, true))
+        assertFalse(confirmsAccountBrowseChildRoute("ACCOUNT_BROWSE", 0, null, true))
     }
 }
 
 class PrivateDetailSearchReadinessContractTest {
     @Test
     fun onlyExactPrivateDetailSearchCanUseTheActivityMissingChildPath() {
-        assertTrue(isPrivateDetailSearchCommand("private-detail-search-command-1"))
-        assertFalse(isPrivateDetailSearchCommand("private-detail-send-command-1"))
-        assertFalse(isPrivateDetailSearchCommand("other-private-detail-search-command-1"))
-        assertFalse(isPrivateDetailSearchCommand(null))
-
-        assertTrue(confirmsActivityMissingPrivateDetailSearchChild(
-            activityClass = "", pageType = MomoChatPageType.CHAT_DETAIL_CANDIDATE,
-            searchCommandConfirmed = true
-        ))
-        assertFalse(confirmsActivityMissingPrivateDetailSearchChild(
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageType = MomoChatPageType.CHAT_DETAIL_CANDIDATE, searchCommandConfirmed = true
-        ))
-        assertFalse(confirmsActivityMissingPrivateDetailSearchChild(
-            activityClass = "", pageType = MomoChatPageType.CHAT_LIST,
-            searchCommandConfirmed = true
-        ))
-        assertFalse(confirmsActivityMissingPrivateDetailSearchChild(
-            activityClass = "", pageType = MomoChatPageType.CHAT_DETAIL_CANDIDATE,
-            searchCommandConfirmed = false
-        ))
+        val safe = TargetAppPageReadiness(true, "positive current structure")
+        assertFalse(safe.withConfirmedBoundChild(false).transactionChildWindowConfirmed)
+        assertTrue(safe.withConfirmedBoundChild(true).transactionChildWindowConfirmed)
+        val blocked = TargetAppPageReadiness(false, "independent obstruction")
+        assertFalse(blocked.withConfirmedBoundChild(true).transactionChildWindowConfirmed)
+        assertTrue(safe.copy(transactionChildWindowConfirmed = true)
+            .withConfirmedBoundChild(false).transactionChildWindowConfirmed)
     }
 }

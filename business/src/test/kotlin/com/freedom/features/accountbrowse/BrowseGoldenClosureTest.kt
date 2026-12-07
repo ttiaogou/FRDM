@@ -994,6 +994,18 @@ class BrowseGoldenClosureTest {
         val page = BrowsePageEvidence("pkg", "location", BrowsePageKind.LOCATION_FEED,
             "location-window", 100, "fresh", locationWindow = destination)
         assertFalse(page.pageKind.isDynamicContent)
+        val ownedPage = page.copy(windowId = destination.windowId, observedWindow = destination)
+        assertTrue(runtime.ownsObservedBrowsePage(ownedPage))
+        assertFalse(runtime.ownsObservedBrowsePage(ownedPage.copy(pageKind = BrowsePageKind.UNKNOWN)))
+        assertFalse(runtime.ownsObservedBrowsePage(ownedPage.copy(pageKind = BrowsePageKind.OTHER)))
+        assertFalse(runtime.ownsObservedBrowsePage(ownedPage.copy(confidence = 35)))
+        assertFalse(runtime.ownsObservedBrowsePage(ownedPage.copy(observedWindow = null)))
+        assertFalse(runtime.ownsObservedBrowsePage(ownedPage.copy(
+            observedWindow = destination.copy(generation = 17L))))
+        val detail = ownedPage.copy(pageKind = BrowsePageKind.DETAIL, fingerprint = "detail")
+        assertTrue(runtime.ownsObservedBrowsePage(detail))
+        assertFalse(runtime.ownsObservedBrowsePage(detail.copy(
+            observedWindow = destination.copy(generation = 17L))))
         runtime.observeRecoveryPage(page.copy(pageKind = BrowsePageKind.UNKNOWN, confidence = 0))
         assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1000L))
         assertFalse(runtime.observeDetailFingerprintReadOnly(page.copy(

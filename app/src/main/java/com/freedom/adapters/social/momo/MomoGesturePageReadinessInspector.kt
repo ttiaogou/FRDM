@@ -8,13 +8,6 @@ import com.freedom.adapters.accessibility.android.AndroidDialogWindowObservation
 import com.freedom.core.runtime.RunMode
 import com.freedom.core.runtime.TargetAppPageReadiness
 
-internal fun confirmsActivityMissingPrivateDetailSearchChild(
-    activityClass: String,
-    pageType: MomoChatPageType,
-    searchCommandConfirmed: Boolean
-): Boolean = activityClass.isBlank() && searchCommandConfirmed &&
-    pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE
-
 /**
  * Performs the final, read-only Momo page/safety inspection before an autonomous gesture.
  * It owns no workflow state: the current SayHi profile-scroll permit is supplied as a snapshot.
@@ -41,10 +34,9 @@ internal class MomoGesturePageReadinessInspector(
         observedOwnedChildPage: Boolean = false,
         allowLocationReturn: Boolean = false,
         ownedBrowseCommentSheet: Boolean = false,
-        ownedBrowseDetailCommandConfirmed: Boolean = false,
         nearbyTargetConfirmed: Boolean = false,
         personalVisitCommandConfirmed: Boolean = false,
-        privateDetailSearchCommandConfirmed: Boolean = false
+        boundChildOwnerConfirmed: Boolean = false
     ): TargetAppPageReadiness {
         val packageName = safeString { root.packageName?.toString().orEmpty() }
         if (packageName != targetPackage) {
@@ -211,19 +203,15 @@ internal class MomoGesturePageReadinessInspector(
                 nearbyTargetConfirmed, if (nearbyTargetConfirmed) "附近目标结构已确认" else "附近目标尚未确认",
                 retryable = !nearbyTargetConfirmed
             )
-            RunMode.AI_REPLY -> inspectAiReplyPage(
-                root, currentActivity, privateDetailSearchCommandConfirmed
-            )
-            RunMode.ACCOUNT_BROWSE -> inspectAccountBrowsePage(
-                root, currentActivity, allowLocationReturn, ownedBrowseDetailCommandConfirmed
-            )
+            RunMode.AI_REPLY -> inspectAiReplyPage(root, currentActivity, boundChildOwnerConfirmed)
+            RunMode.ACCOUNT_BROWSE -> inspectAccountBrowsePage(root, currentActivity, allowLocationReturn, boundChildOwnerConfirmed)
         }
     }
 
     private fun inspectAiReplyPage(
         root: AccessibilityNodeInfo,
         currentActivity: String,
-        privateDetailSearchCommandConfirmed: Boolean
+        boundChildOwnerConfirmed: Boolean
     ): TargetAppPageReadiness {
         if (sayHiAccessibilityInspector.hasReceivedGreetingsListFingerprint(root, targetPackage)) {
             return TargetAppPageReadiness(true, "AI Reply：收到招呼列表结构指纹已确认（唯一外层列表与招呼标题/行结构）")
@@ -244,18 +232,16 @@ internal class MomoGesturePageReadinessInspector(
         return TargetAppPageReadiness(
             ready,
             if (ready) inspection.summary() else
-                "AI Reply 页面尚未达到可操作条件：${inspection.summary()}",
-            transactionChildWindowConfirmed = ready && confirmsActivityMissingPrivateDetailSearchChild(
-                currentActivity, inspection.pageType, privateDetailSearchCommandConfirmed
-            )
-        )
+                "AI Reply 页面尚未达到可操作条件：${inspection.summary()}"
+        ).withConfirmedBoundChild(boundChildOwnerConfirmed &&
+            inspection.pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE)
     }
 
     private fun inspectAccountBrowsePage(
         root: AccessibilityNodeInfo,
         currentActivity: String,
         allowLocationReturn: Boolean,
-        ownedDetailCommandConfirmed: Boolean
+        boundChildOwnerConfirmed: Boolean
     ): TargetAppPageReadiness {
         val feed = pageInspector.inspectMomoFeedReadiness(root)
         if (feed.fingerprint != null) return TargetAppPageReadiness(true, feed.reason)
@@ -264,12 +250,11 @@ internal class MomoGesturePageReadinessInspector(
             root = root,
             currentActivity = currentActivity
         )
-        if (detail.identityConfirmed) return TargetAppPageReadiness(
-            true, detail.reason,
-            transactionChildWindowConfirmed = ownedDetailCommandConfirmed
-        )
+        if (detail.identityConfirmed) return TargetAppPageReadiness(true, detail.reason)
+            .withConfirmedBoundChild(boundChildOwnerConfirmed)
         if (allowLocationReturn && pageInspector.hasLocationFeedFingerprint(root)) {
             return TargetAppPageReadiness(true, "地点动态：当前卡片访问的已关联恢复窗口；仅沿原返回流程")
+                .withConfirmedBoundChild(boundChildOwnerConfirmed)
         }
 
         if (pageInspector.hasMomoHomePageNavigationFingerprint(root)) {

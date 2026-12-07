@@ -5062,6 +5062,11 @@ internal object GoldenRuntimeFailureInjections {
                 fixture.latestRequest()?.id?.startsWith("private-detail-search-") == true
             }
             val search = requireNotNull(fixture.latestRequest())
+            val searchWindow = requireNotNull(fixture.port.page.messageListTarget).window
+            assertTrue(fixture.runtime.confirmsPrivateDetailSearchCommand(search.id, searchWindow))
+            assertFalse(fixture.runtime.confirmsPrivateDetailSearchCommand("private-detail-search-forged", searchWindow))
+            assertFalse(fixture.runtime.confirmsPrivateDetailSearchCommand(search.id,
+                searchWindow.copy(generation = searchWindow.generation + 1)))
             assertEquals(2, fixture.dispatchedGestures())
             assertEquals(VerticalSwipeDirection.DOWN, (search.intent as GestureIntent.VerticalSwipe).direction)
             assertNull(fixture.port.observedDetailTarget)
@@ -5079,6 +5084,7 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals(0, fixture.port.ocrAsyncReadRequests)
             assertEquals(0, fixture.port.persistedChatSamples)
             assertFalse(fixture.logs.any { it.contains("OBSERVED_PRIVATE_BUSINESS_ADMITTED") })
+            assertFalse(fixture.runtime.confirmsPrivateDetailSearchCommand(search.id, searchWindow))
             fixture.runtime.reset("test stop")
         }
 

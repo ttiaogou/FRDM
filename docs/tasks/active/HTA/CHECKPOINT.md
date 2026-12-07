@@ -820,3 +820,10 @@
 - P6提交 `566c9c51244864ddac85cfc6dfddbde8522e4173` 的 Freedom CI `47707620117` 完整 SUCCESS：架构/动作安全/资源、全部模块测试、Gesture Core 与业务证据门禁、Freedom/OCR APK 构建及适用签名检查均通过；CodeQL与发布因workflow条件跳过。旧 SHA 的 Group 3 失败已由上列证据映射修正。真机验证 `NOT_RUN`：Momo 页面实际节点/权限/转场及设备手势、撤权后 Android 连续指针释放、系统 OCR 安装/签名/网络、浮窗权限和真实触摸回执。
 - 未核销范围继续有效：B-10/B-11(X02)/B-18/B-29 按既有证据/授权冲突记录；B-41 仍缺 producer-owned event type/level/cycle 合同裁决；B-36、B-48 选择器整文件、B-51 资源整文件删除仍受既有兼容或整文件授权门禁；B-39/B-43/B-44/B-50 按前批 KEEP/REUSE 处置。无真机、外部兼容授权或文档缺口未被本地测试与 CI 核销。
 - 最终回读：本地与远端 `PP-DEV` 均为 `566c9c51244864ddac85cfc6dfddbde8522e4173`，工作区干净；三项变更已从目标分支回读，JSON可解析、检查点UTF-8完整。P6代码/证据最终SHA CI已通过；本段本次结果回写提交后仍需跟踪其CI，不把本地或父提交CI当作新SHA证据。
+
+## HTA-R1 — A-03 / B-06（返工实施，CI_PENDING；未核销）
+
+- 基线：PP-DEV `e0af8ead2c12dad95385b24ce7779112f3364e8a`；原基线 CI 47708013632 成功。已阅读 AGENTS.md、适用规则与治理文件；本次仅修改 R1 直接相关文件，不修改规则、指纹算法、手势算法/参数、默认配置或其他返工批次。
+- A-03：撤除 UNKNOWN/NON_CHAT 即归属的旧推断；同根复用既有 BrowsePageEvidence，由 AccountBrowseRuntime 的阶段、真实卡片回执/当前 visit、地点关联及原导航恢复路径提供正向证明。UNCLASSIFIED 保留既有父租约但不确认子页；RunSessionCoordinator 的只读保持、正式接纳及原写权机制不变。
+- B-06：删除命令 ID 非空及私聊搜索前缀的正向空 Activity 授权；现有父租约与实际 pending command/visit、当前窗口及结构证据共同确认，统一安全检查成功后才投影 transactionChildWindowConfirmed。保留附近、相册/发送、评论、个人访问的实际事务与目标校验，以及原全局写权、遮挡、窗口/代次校验。地点返回继续消费原关联窗口证据。R2 的普通读取/身份与恢复门禁未提前修改。
+- 测试：在既有 MomoPageObservationProtectionTest、BrowseGoldenClosureTest、PrivateMessagesGoldenClosureTest 中覆盖未知、误归属、正向实际子页、错误代次、伪命令、过期命令和遮挡；更新旧架构结构断言以检验新 owner 证据，不删测试文件。本环境只有 GitHub 授权接口，无完整本地 Gradle 工作区；远端 CI、实际 Android 连续派发及真机回归待验，不记录为通过，不正式核销。

@@ -112,20 +112,19 @@ import com.freedom.features.aireply.policy.ConversationFilterPolicy
 import com.freedom.features.aireply.policy.ConversationFilterResult
 import com.freedom.features.aireply.policy.ConversationFilterSettings
 
-/**
- * Parent ownership survives a temporarily unclassified child surface only while the same
- * AccountBrowse task is current and no competing top-level business or private chat is observed.
- * This preserves a read-only route hold; every write still uses independent live readiness.
- */
-internal fun retainsAccountBrowseOwnershipForUnclassifiedPage(
+/** Only positive owner evidence confirms a nested route; UNKNOWN alone grants no write authority. */
+internal fun confirmsAccountBrowseChildRoute(
     currentTaskId: String?,
     recognizedTopLevelMatches: Int,
-    chatPageType: MomoChatPageType?
+    chatPageType: MomoChatPageType?,
+    ownerConfirmed: Boolean
 ): Boolean = currentTaskId == "ACCOUNT_BROWSE" && recognizedTopLevelMatches == 0 &&
-    chatPageType != null && chatPageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE
+    chatPageType != null && chatPageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
+    ownerConfirmed
 
-internal fun isPrivateDetailSearchCommand(commandId: String?): Boolean =
-    commandId?.startsWith("private-detail-search-") == true
+/** Owner proof cannot override a failed physical-page safety inspection. */
+internal fun TargetAppPageReadiness.withConfirmedBoundChild(confirmed: Boolean): TargetAppPageReadiness =
+    copy(transactionChildWindowConfirmed = ready && (transactionChildWindowConfirmed || confirmed))
 
 /**
  * Android-side Momo adapter. It owns app-specific inspectors and controllers and exposes
@@ -160,6 +159,8 @@ internal class MomoSocialAdapter(
     private val isBoundAiReplyUiOperationOwned: (com.freedom.core.runtime.TaskLease?) -> Boolean = { true },
     private val captureOcrTaskLease: () -> com.freedom.core.runtime.TaskLease? = { null },
     private val isBrowseLocationRecoveryWindow: (Int) -> Boolean = { false },
+    private val browsePageOwner: (BrowsePageEvidence, String?) -> Boolean = { _, _ -> false },
+    private val privateSearchCommandOwner: (String, WindowRef) -> Boolean = { _, _ -> false },
     private val nearbyChildOwner: (NearbyObservation) -> Boolean = { false },
     private val nearbyRecoveryWindowOwner: (WindowRef) -> Boolean = { false },
     private val nearbyCommandOwner: (NearbyObservation, String) -> Boolean = { _, _ -> false },
@@ -509,16 +510,31 @@ internal class MomoSocialAdapter(
         // A visible comment sheet is never a generic image action target. A bound
         // action must match the owner's pending scroll or completed visit's detail return.
         inspectBrowseCommentReadiness(root, currentActivity, mode, commandId, observation = false)?.let { return it }
-        return pageInspectionComponents.gestureReadinessInspector.inspect(
+        val window = if (commandId == null) null else accessibilityGateway.currentGestureWindow()?.takeIf {
+            it.packageName == targetPackage && it.activityClass == currentActivity &&
+                it.windowId == root.windowId && accessibilityGateway.isWindowCurrent(it)
+        }
+        val locationWindow = mode == RunMode.ACCOUNT_BROWSE && isBrowseLocationRecoveryWindow(root.windowId)
+        val browsePage = if (mode == RunMode.ACCOUNT_BROWSE && window != null &&
+            (currentActivity.isBlank() || locationWindow)
+        ) inspectBrowsePage(root, window) else null
+        val browseConfirmed = browsePage != null && commandId != null && browsePageOwner(browsePage, commandId)
+        val privateSearchConfirmed = mode == RunMode.AI_REPLY && currentActivity.isBlank() &&
+            commandId != null && window != null && privateSearchCommandOwner(commandId, window)
+        val boundChildOwnerConfirmed = window != null && accessibilityGateway.isWindowCurrent(window) &&
+            (browseConfirmed || privateSearchConfirmed)
+        val readiness = pageInspectionComponents.gestureReadinessInspector.inspect(
             root, currentActivity, mode,
             activeAlbumSelectorPermit.get()?.takeIf { it.matchesCommand(commandId) },
-            ownedBrowseDetailCommandConfirmed = mode == RunMode.ACCOUNT_BROWSE && commandId != null,
-            allowLocationReturn = mode == RunMode.ACCOUNT_BROWSE &&
-                (commandId == null || commandId.startsWith("accountbrowse-location-return-")) &&
-                isBrowseLocationRecoveryWindow(root.windowId),
-            privateDetailSearchCommandConfirmed = mode == RunMode.AI_REPLY &&
-                isPrivateDetailSearchCommand(commandId)
+            allowLocationReturn = locationWindow && (commandId == null ||
+                (browsePage?.pageKind == BrowsePageKind.LOCATION_FEED && browseConfirmed)),
+            boundChildOwnerConfirmed = boundChildOwnerConfirmed
         )
+        // A fresh structural result and the owner proof must still refer to one window.
+        if (boundChildOwnerConfirmed && (window == null || !accessibilityGateway.isWindowCurrent(window))) {
+            return TargetAppPageReadiness(false, "Owned child window changed during readiness inspection", retryable = true)
+        }
+        return readiness
     }
 
     // One short-lived exact-command capability for media or text, not a task owner.
@@ -814,10 +830,12 @@ internal class MomoSocialAdapter(
                 val verified = when (currentTaskId) {
                     "NEARBY_BROWSE" -> nearbyObservationFromEvidence(root, window, evidence)
                         ?.let(nearbyChildOwner) == true
-                    "ACCOUNT_BROWSE" -> retainsAccountBrowseOwnershipForUnclassifiedPage(
+                    "ACCOUNT_BROWSE" -> confirmsAccountBrowseChildRoute(
                         currentTaskId = currentTaskId,
                         recognizedTopLevelMatches = matches,
-                        chatPageType = chat.pageType
+                        chatPageType = chat.pageType,
+                        ownerConfirmed = chat.pageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
+                            browsePageOwner(inspectBrowsePage(root, window), null)
                     )
                     "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> {
                         val profileTransaction = if (currentTaskId == "AI_REPLY_PRIVATE_MESSAGES") {
@@ -934,13 +952,24 @@ internal class MomoSocialAdapter(
         return MomoWindowPageFingerprint.windowIdentity(window, targetPackage, BrowsePageKind.IMAGE_VIEWER.name)
     }
 
-    override fun inspectPage(): BrowsePageEvidence = rootAccess.withActiveTargetRoot { root, window ->
+    override fun inspectPage(): BrowsePageEvidence =
+        rootAccess.withActiveTargetRoot { root, window -> inspectBrowsePage(root, window) } ?: BrowsePageEvidence(
+        packageName = "",
+        activityClass = activityClass(),
+        pageKind = BrowsePageKind.UNKNOWN,
+        fingerprint = "",
+        confidence = 0,
+        reason = "当前没有可用的陌陌前台活动窗口",
+        windowAvailable = false
+    )
+
+    private fun inspectBrowsePage(root: AccessibilityNodeInfo, window: WindowRef): BrowsePageEvidence = run {
         val packageName = safeString { root.packageName?.toString().orEmpty() }
         val activity = window.activityClass
         if (packageName != targetPackage || window.packageName != targetPackage ||
             window.windowId < 0 || !accessibilityGateway.isWindowCurrent(window)
         ) {
-            return@withActiveTargetRoot BrowsePageEvidence(
+            return@run BrowsePageEvidence(
                 packageName = packageName,
                 activityClass = activity,
                 pageKind = BrowsePageKind.UNKNOWN,
@@ -989,7 +1018,7 @@ internal class MomoSocialAdapter(
             structuralSignature = fingerprint
         ).orEmpty()
         if (!accessibilityGateway.isWindowCurrent(window)) {
-            return@withActiveTargetRoot BrowsePageEvidence(
+            return@run BrowsePageEvidence(
                 packageName = packageName, activityClass = activity,
                 pageKind = BrowsePageKind.UNKNOWN, fingerprint = "", confidence = 0,
                 reason = "页面检查完成前活动窗口身份已变化"
@@ -1027,7 +1056,7 @@ internal class MomoSocialAdapter(
                 else -> null
             }
             if (retained != null && retainedKind != null) {
-                return@withActiveTargetRoot BrowsePageEvidence(
+                return@run BrowsePageEvidence(
                     packageName = packageName,
                     activityClass = activity,
                     pageKind = retainedKind,
@@ -1046,7 +1075,7 @@ internal class MomoSocialAdapter(
             }
         }
         if (windowScopedFingerprint.isBlank()) {
-            return@withActiveTargetRoot BrowsePageEvidence(
+            return@run BrowsePageEvidence(
                 packageName = packageName,
                 activityClass = activity,
                 pageKind = BrowsePageKind.UNKNOWN,
@@ -1081,15 +1110,7 @@ internal class MomoSocialAdapter(
                 else -> 0
             }
         )
-    } ?: BrowsePageEvidence(
-        packageName = "",
-        activityClass = activityClass(),
-        pageKind = BrowsePageKind.UNKNOWN,
-        fingerprint = "",
-        confidence = 0,
-        reason = "当前没有可用的陌陌前台活动窗口",
-        windowAvailable = false
-    )
+    }
 
     override fun inspectDynamicTab(): DynamicTabEvidence = rootAccess.withActiveTargetRoot { root, window ->
         val tabInspection = browseComponents.pageInspector.inspectDynamicTabRow(root)

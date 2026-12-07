@@ -843,6 +843,16 @@ internal class AccessibilityServiceDependencies internal constructor(
             },
             captureOcrTaskLease = { root.taskCoordinator.currentLease() },
             isBrowseLocationRecoveryWindow = { windowId -> accountBrowseWorkflow.isLocationRecoveryWindow(windowId) },
+            browsePageOwner = { page, commandId ->
+                val lease = root.taskCoordinator.currentLease()
+                lease?.taskId == "ACCOUNT_BROWSE" && lease.runGeneration == root.runGenerationClock.current() &&
+                    accountBrowseWorkflow.ownsObservedBrowsePage(page, commandId)
+            },
+            privateSearchCommandOwner = { commandId, window ->
+                val lease = root.taskCoordinator.currentLease()
+                lease?.taskId == "AI_REPLY_PRIVATE_MESSAGES" && lease.runGeneration == root.runGenerationClock.current() &&
+                    aiReplyObservationRuntime.confirmsPrivateDetailSearchCommand(commandId, window)
+            },
             nearbyChildOwner = { nearbyBrowseRuntimeAdapter.ownsChild(it) },
             nearbyRecoveryWindowOwner = { nearbyBrowseRuntimeAdapter.ownsRecoveryWindow(it) },
             nearbyCommandOwner = { snapshot, command -> nearbyBrowseRuntimeAdapter.permitsCommand(snapshot, command) },

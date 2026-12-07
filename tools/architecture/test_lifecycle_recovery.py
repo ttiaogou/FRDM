@@ -136,7 +136,7 @@ class RecoveredDetailSearchTest(unittest.TestCase):
                       "privateDetailSearchReady(active)",
                       "matchesMessageReadSearchWindowEvidence", "::isPrivateDetailSearchResultCurrent",
                       "PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(initial)",
-                      "gesturePolicy.execute(request)", "privateDetailSearchAttemptVisit == visit"):
+                      "gesturePolicy.execute(request, object : GestureExecutionListener", "privateDetailSearchAttemptVisit == visit"):
             self.assertIn(token, search)
         search_ready_start = runtime.index("    private fun privateDetailSearchReady(")
         search_ready_end = runtime.index("    /** Search-only admission for the selected unread row", search_ready_start)
@@ -144,10 +144,14 @@ class RecoveredDetailSearchTest(unittest.TestCase):
         self.assertNotIn("AndroidRecoveryExecutionGate.assess", search_ready)
         adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
         gesture_readiness = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoGesturePageReadinessInspector.kt").read_text(encoding="utf-8")
-        self.assertIn("privateDetailSearchCommandConfirmed = mode == RunMode.AI_REPLY &&", adapter)
-        self.assertIn("isPrivateDetailSearchCommand(commandId)", adapter)
-        self.assertIn("searchCommandConfirmed &&", gesture_readiness)
-        self.assertIn("activityClass.isBlank()", gesture_readiness)
+        self.assertIn("privateSearchCommandOwner(commandId, window)", adapter)
+        self.assertNotIn("isPrivateDetailSearchCommand(commandId)", adapter)
+        self.assertNotIn("privateDetailSearchCommandConfirmed", gesture_readiness)
+        self.assertIn("activeSessionGestureRequestId != commandId", runtime)
+        self.assertIn("privateDetailSearchAttemptVisit != messageReadCoordinator.draftVisitToken", runtime)
+        self.assertIn("fresh.messageListTarget?.window == window && privateDetailSearchReady(fresh, commandId)", runtime)
+        self.assertIn("confirmsPrivateDetailSearchCommand(commandId, sourceWindow)", search)
+        self.assertIn(".withConfirmedBoundChild(boundChildOwnerConfirmed &&", gesture_readiness)
         self.assertIn("inspection.pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE", gesture_readiness)
         self.assertIn("!AndroidRecoveryExecutionGate.assess(fresh, targetPackage()", runtime)
         for forbidden in ("onDraftConversationObserved", "prepareDraftHistory(", "onSendTransaction(", "dispatchGesture("):

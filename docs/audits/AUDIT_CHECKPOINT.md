@@ -1,5 +1,13 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-R1 — A-03 / B-06（返工实施，CI_PENDING；未核销）
+
+- 基线：PP-DEV `e0af8ead2c12dad95385b24ce7779112f3364e8a`；原基线 CI 47708013632 成功。已阅读 AGENTS.md、适用规则与治理文件；本次仅修改 R1 直接相关文件，不修改规则、指纹算法、手势算法/参数、默认配置或其他返工批次。
+- A-03：撤除 UNKNOWN/NON_CHAT 即归属的旧推断；同根复用既有 BrowsePageEvidence，由 AccountBrowseRuntime 的阶段、真实卡片回执/当前 visit、地点关联及原导航恢复路径提供正向证明。UNCLASSIFIED 保留既有父租约但不确认子页；RunSessionCoordinator 的只读保持、正式接纳及原写权机制不变。
+- B-06：删除命令 ID 非空及私聊搜索前缀的正向空 Activity 授权；现有父租约与实际 pending command/visit、当前窗口及结构证据共同确认，统一安全检查成功后才投影 transactionChildWindowConfirmed。保留附近、相册/发送、评论、个人访问的实际事务与目标校验，以及原全局写权、遮挡、窗口/代次校验。地点返回继续消费原关联窗口证据。R2 的普通读取/身份与恢复门禁未提前修改。
+- 测试：在既有 MomoPageObservationProtectionTest、BrowseGoldenClosureTest、PrivateMessagesGoldenClosureTest 中覆盖未知、误归属、正向实际子页、错误代次、伪命令、过期命令和遮挡；更新旧架构结构断言以检验新 owner 证据，不删测试文件。本环境只有 GitHub 授权接口，无完整本地 Gradle 工作区；远端 CI、实际 Android 连续派发及真机回归待验，不记录为通过，不正式核销。
+
+
 ## STG-E2 三来源动态执行接线（CI_PENDING / 设备 NOT_RUN）
 - 基线 `a2fab2c5ab1c44b85cc252de8f9d2b6b08c7fd77`，E1 CI 47639128752 SUCCESS。原两 AI 身份访问在共同 ID 读终态后接 PersonalDynamicVisit 与 submitPersonalVisitAction，原 lease/实际窗口/唯一 pending 及原返回确认保留；附近不采 ID。动态子页精确命令复用原统一 READY 能力，普通 AI 动态页不放行；原窗口同一资料页的实际后续退出复用共同实现。原 B01/B02 支撑及 B03 增加正负用例，不改原断言。当前 CI、真机及集中退化待验；已知数量但标签不可操作的有界定位缺实际节点证据，暂保留 Blocked。详见 STG §6.7。
 

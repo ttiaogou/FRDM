@@ -593,11 +593,17 @@ class HistoricalGestureAccessBoundaryTest(unittest.TestCase):
         adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
         inspector = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoGesturePageReadinessInspector.kt").read_text(encoding="utf-8")
         readiness = (ROOT / "core/src/main/kotlin/com/freedom/core/runtime/TargetAppReadiness.kt").read_text(encoding="utf-8")
-        route = adapter.split("activeAlbumSelectorPermit.get()?.takeIf", 1)[1].split("// One short-lived exact-command", 1)[0]
-        self.assertIn("ownedBrowseDetailCommandConfirmed = mode == RunMode.ACCOUNT_BROWSE && commandId != null", route)
-        self.assertIn("ownedBrowseDetailCommandConfirmed: Boolean = false", inspector)
+        route = adapter.split("val browsePage = if", 1)[1].split("// One short-lived exact-command", 1)[0]
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        self.assertIn("browsePageOwner(browsePage, commandId)", route)
+        self.assertIn("accessibilityGateway.isWindowCurrent(window)", route)
+        self.assertIn("activeBrowseGestureRequestId != commandId", workflow)
+        self.assertIn("accountBrowseSession.detailFingerprint == page.fingerprint", workflow)
+        self.assertNotIn("ownedBrowseDetailCommandConfirmed", adapter)
+        self.assertNotIn("ownedBrowseDetailCommandConfirmed", inspector)
+        self.assertIn("ready && (transactionChildWindowConfirmed || confirmed)", adapter)
         detail = inspector.split("if (detail.identityConfirmed) return TargetAppPageReadiness(", 1)[1].split("if (allowLocationReturn", 1)[0]
-        self.assertIn("transactionChildWindowConfirmed = ownedDetailCommandConfirmed", detail)
+        self.assertIn(".withConfirmedBoundChild(boundChildOwnerConfirmed)", detail)
         self.assertNotIn("currentActivity.isNotBlank()", detail)
         self.assertIn("!(evidence.businessPageReady && evidence.transactionChildWindowConfirmed)", readiness)
         self.assertIn("!evidence.blockingReason.isNullOrBlank()", readiness)

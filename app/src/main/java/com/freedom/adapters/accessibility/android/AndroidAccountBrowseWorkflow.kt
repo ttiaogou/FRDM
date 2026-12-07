@@ -193,6 +193,23 @@ internal class AndroidAccountBrowseWorkflow(
         return window.windowId == windowId && accountBrowseRuntime.isLocationRecoveryWindow(window)
     }
 
+    /** Read-only owner projection. An action also has to match the existing pending slot. */
+    internal fun ownsObservedBrowsePage(page: BrowsePageEvidence, commandId: String?): Boolean {
+        val window = page.observedWindow ?: return false
+        if (!isMonitoringRunning() || !accessibilityGateway.isWindowCurrent(window)) return false
+        val returnedFromMedia = socialBrowsePort.isImageBrowserActivity(accountBrowseSession.detailActivityClass) ||
+            socialBrowsePort.isVideoViewerActivity(accountBrowseSession.detailActivityClass)
+        if (!accountBrowseRuntime.ownsObservedBrowsePage(page, returnedFromMedia)) return false
+        if (commandId == null) return true
+        if (activeBrowseGestureRequestId != commandId || accountBrowseRuntime.isRecoveryWriteBlocked() ||
+            isGlobalTouchActive() || !accountBrowseSession.gestureInFlight
+        ) return false
+        return if (page.pageKind == BrowsePageKind.LOCATION_FEED)
+            accountBrowseRuntime.isLocationRecoveryWindow(window)
+        else page.pageKind.isDynamicContent && (accountBrowseSession.detailFingerprint == page.fingerprint ||
+            accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_DYNAMIC_TAB)
+    }
+
     internal fun currentActivityForInteractionLog(): String =
         accountBrowseSession.currentActivityClass.ifBlank { "未知" }
 

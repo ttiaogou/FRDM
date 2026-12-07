@@ -1093,12 +1093,10 @@ class AccountBrowseRuntime(
      */
     fun clearCardEntryEvidence() { session.cardEntryEvidence = null }
 
-    /** Keep the real card receipt only when it can belong to this positively observed child. */
-    fun retainCardEntryForObservedChild(page: BrowsePageEvidence) {
-        val entry = session.cardEntryEvidence ?: return
-        val window = page.observedWindow
-        val valid = window != null && page.pageKind.isDynamicContent && page.confidence >= 80 &&
-            phase == AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD && entry.completed && !isTouchActive() &&
+    /** Shared card-entry evidence for the live visit; does not grant another lease. */
+    private fun matchesObservedCardChild(page: BrowsePageEvidence, entry: BrowseCardEntryEvidence): Boolean {
+        val window = page.observedWindow ?: return false
+        return page.pageKind.isDynamicContent && page.confidence >= 80 &&
             entry.runGeneration == currentRunGeneration() && window.packageName == entry.source.packageName &&
             window.generation >= entry.source.generation &&
             (window.windowId == entry.source.windowId || window.generation > entry.source.generation) &&
@@ -1106,7 +1104,57 @@ class AccountBrowseRuntime(
                 it.targetWindowId == window.windowId && it.targetPageGeneration == window.generation &&
                     it.targetActivityClass == window.activityClass
             } != false
-        if (!valid) clearCardEntryEvidence()
+    }
+
+    /** Keep the real card receipt only when it can belong to this positively observed child. */
+    fun retainCardEntryForObservedChild(page: BrowsePageEvidence) {
+        val entry = session.cardEntryEvidence ?: return
+        if (phase != AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD || !entry.completed ||
+            isTouchActive() || !matchesObservedCardChild(page, entry)
+        ) clearCardEntryEvidence()
+    }
+
+    /** Positive current route evidence from the existing phase/visit, independent of action readiness. */
+    fun ownsObservedBrowsePage(page: BrowsePageEvidence, returnedFromMedia: Boolean = false): Boolean {
+        val window = page.observedWindow ?: return false
+        if (!page.windowAvailable || page.confidence < 80 || page.fingerprint.isBlank() ||
+            page.obstructionEvidence != null || page.packageName != targetPackage() ||
+            window.packageName != page.packageName || page.windowId != window.windowId ||
+            window.windowId < 0 || window.generation < 0L
+        ) return false
+        val navigationPhase = phase in setOf(AccountBrowsePhase.WAIT_FOR_DYNAMIC_TAB,
+            AccountBrowsePhase.VERIFY_NAVIGATION_ACTION, AccountBrowsePhase.REFRESH_DYNAMIC_FEED,
+            AccountBrowsePhase.VERIFY_DYNAMIC_FEED_REFRESH, AccountBrowsePhase.WAIT_FOR_FEED_STABLE)
+        if (page.pageKind == BrowsePageKind.HOME) return navigationPhase
+        if (restoredBusinessCheckpoint != null) return false
+        if (page.pageKind == BrowsePageKind.LOCATION_FEED) return matchesLocationRecoveryWindow(window)
+        if (!page.pageKind.isDynamicContent) return false
+        // Known dynamic content is a valid input to the existing navigation recovery, not
+        // evidence that an arbitrary UNKNOWN page is a child. The return target is still guarded.
+        if (phase == AccountBrowsePhase.WAIT_FOR_DYNAMIC_TAB ||
+            phase == AccountBrowsePhase.VERIFY_NAVIGATION_ACTION
+        ) return true
+        val visit = sessionStateOwner.snapshot()
+        if (visit.sourceFingerprint.isBlank() || visit.sourceSnapshot.isBlank() ||
+            page.fingerprint == visit.sourceFingerprint
+        ) return false
+        return when (phase) {
+            AccountBrowsePhase.WAIT_FOR_CARD_OPEN ->
+                visit.cardEntryEvidence?.let { matchesObservedCardChild(page, it) } == true
+            AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD ->
+                visit.cardEntryEvidence?.let { it.completed && matchesObservedCardChild(page, it) } == true ||
+                    (visit.stableSamples > 0 && visit.lastStableFingerprint == page.fingerprint)
+            AccountBrowsePhase.DETAIL_DWELL -> visit.detailFingerprint == page.fingerprint
+            AccountBrowsePhase.WAIT_FOR_IMAGE_BROWSER_RETURN,
+            AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE ->
+                visit.detailFingerprint.isNotBlank() && (visit.detailFingerprint == page.fingerprint ||
+                    visit.imageBrowserActive)
+            AccountBrowsePhase.WAIT_FOR_LIST_RETURN ->
+                visit.detailFingerprint == page.fingerprint || matchesMediaParentDetail(page, returnedFromMedia) ||
+                    (visit.detailFingerprint.isBlank() &&
+                        visit.cardEntryEvidence?.let { it.completed && matchesObservedCardChild(page, it) } == true)
+            else -> false
+        }
     }
 
     fun recordCardEntryDispatch(source: com.freedom.core.accessibility.api.WindowRef, dispatchedAtUptimeMs: Long) {
@@ -1133,10 +1181,13 @@ class AccountBrowseRuntime(
     }
 
     /** Does not grant a lease; the normal runtime, recovery and global write gates still apply. */
-    fun isLocationRecoveryWindow(window: com.freedom.core.accessibility.api.WindowRef): Boolean {
+    fun isLocationRecoveryWindow(window: com.freedom.core.accessibility.api.WindowRef): Boolean =
+        isSessionEnabled() && !isTouchActive() && matchesLocationRecoveryWindow(window)
+
+    private fun matchesLocationRecoveryWindow(window: WindowRef): Boolean {
         val entry = session.cardEntryEvidence ?: return false
         val destination = entry.destination ?: return false
-        return isSessionEnabled() && !isTouchActive() && restoredBusinessCheckpoint == null &&
+        return restoredBusinessCheckpoint == null &&
             (phase in setOf(AccountBrowsePhase.WAIT_FOR_CARD_OPEN, AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD) ||
                 (phase == AccountBrowsePhase.WAIT_FOR_LIST_RETURN && session.detailFingerprint.isBlank())) &&
             (phase == AccountBrowsePhase.WAIT_FOR_CARD_OPEN || entry.completed) &&
@@ -1231,7 +1282,10 @@ class AccountBrowseRuntime(
      * This is phase reconciliation only; the original load/return gates still own UI writes.
      */
     fun canResumeMediaParentDetail(page: BrowsePageEvidence, returnedFromMedia: Boolean): Boolean =
-        returnedFromMedia && restoredBusinessCheckpoint == null && canExecuteAutomaticStep() &&
+        canExecuteAutomaticStep() && matchesMediaParentDetail(page, returnedFromMedia)
+
+    private fun matchesMediaParentDetail(page: BrowsePageEvidence, returnedFromMedia: Boolean): Boolean =
+        returnedFromMedia && restoredBusinessCheckpoint == null &&
             phase == AccountBrowsePhase.WAIT_FOR_LIST_RETURN &&
             session.sourceFingerprint.isNotBlank() && session.sourceSnapshot.isNotBlank() &&
             session.detailFingerprint.isNotBlank() && page.pageKind == BrowsePageKind.DETAIL &&
