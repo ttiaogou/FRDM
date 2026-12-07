@@ -195,11 +195,22 @@ internal class MomoSayHiAccessibilityInspector(
             hasReceivedGreetingsListFingerprint(tree) ||
                 (receivedGreetingsListSubtreeConfirmed && hasReceivedGreetingsListSubtreeFingerprint(tree))
             )
-        val kind = if (tree.truncated) MomoSayHiPageKind.UNKNOWN else
-            MomoSayHiPageContract.classify(
+        val cardNodes = visibleNodes.filter { it.viewId == MomoSayHiPageContract.CARD_CONTENT_VIEW_ID }
+        val cardPaths = cardNodes.map { it.path }
+        val foregroundCard = if (!tree.truncated && !visibleQuery.truncated &&
+            tree.window.packageName == MomoAppDescriptor.PACKAGE_NAME && cardNodes.isNotEmpty() &&
+            cardNodes.all {
+                it.packageName == MomoAppDescriptor.PACKAGE_NAME &&
+                    index.parentOf(it.path)?.packageName == MomoAppDescriptor.PACKAGE_NAME
+            }
+        ) MomoSayHiActiveCardResolver.resolve(tree, index, cardPaths, candidatesExact = true)
+        else null
+        val kind = if (tree.truncated || tree.window.packageName != MomoAppDescriptor.PACKAGE_NAME)
+            MomoSayHiPageKind.UNKNOWN else MomoSayHiPageContract.classify(
                 tree.window.activityClass,
                 visibleIds,
-                receivedGreetingsListFingerprintConfirmed = receivedListFingerprint
+                receivedGreetingsListFingerprintConfirmed = receivedListFingerprint,
+                foregroundCardStructureConfirmed = foregroundCard?.selectedPath != null
             )
         val targetContainerId = when (kind) {
             MomoSayHiPageKind.RECEIVED_GREETINGS_LIST -> MomoSayHiPageContract.LIST_VIEW_ID
@@ -252,12 +263,13 @@ internal class MomoSayHiAccessibilityInspector(
         val activeCardResolution = if (kind == MomoSayHiPageKind.GREETING_PROFILE_CARD &&
             candidateSetComplete && containerExplanation != null
         ) {
-            MomoSayHiActiveCardResolver.resolve(
-                tree = tree,
-                index = index,
-                candidatePaths = containerExplanation.matches,
-                candidatesExact = true
-            )
+            foregroundCard?.takeIf { cardPaths.toSet() == containerExplanation.matches.toSet() }
+                ?: MomoSayHiActiveCardResolver.resolve(
+                    tree = tree,
+                    index = index,
+                    candidatePaths = containerExplanation.matches,
+                    candidatesExact = true
+                )
         } else null
         val containerPath = when {
             containerQuery != null && containerQuery.matchCount == 1 &&
@@ -312,9 +324,9 @@ internal class MomoSayHiAccessibilityInspector(
             queryBudgetExceeded -> "节点查询达到工作预算；$containerDiagnostic"
             tree.truncated -> "节点树采集不完整；$containerDiagnostic"
             kind == MomoSayHiPageKind.RECEIVED_GREETINGS_LIST ->
-                "收到的招呼列表 Activity 已匹配；$containerDiagnostic"
+                "收到的招呼列表结构已确认；$containerDiagnostic"
             kind == MomoSayHiPageKind.GREETING_PROFILE_CARD ->
-                "资料卡 Activity 已匹配；$containerDiagnostic" +
+                "资料卡页面证据已匹配；$containerDiagnostic" +
                     if (container != null) "；字段仅按显式节点文本解析" else ""
             else -> "当前页面不属于已确认的收到招呼列表或资料卡页面"
         }

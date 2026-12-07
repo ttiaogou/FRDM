@@ -199,9 +199,7 @@ internal class AndroidAccountBrowseWorkflow(
     internal fun ownsObservedBrowsePage(page: BrowsePageEvidence, commandId: String?): Boolean {
         val window = page.observedWindow ?: return false
         if (!isMonitoringRunning() || !accessibilityGateway.isWindowCurrent(window)) return false
-        val returnedFromMedia = socialBrowsePort.isImageBrowserActivity(accountBrowseSession.detailActivityClass) ||
-            socialBrowsePort.isVideoViewerActivity(accountBrowseSession.detailActivityClass)
-        if (!accountBrowseRuntime.ownsObservedBrowsePage(page, returnedFromMedia)) return false
+        if (!accountBrowseRuntime.ownsObservedBrowsePage(page)) return false
         if (commandId == null) return true
         if (activeBrowseGestureRequestId != commandId || accountBrowseRuntime.isRecoveryWriteBlocked() ||
             isGlobalTouchActive() || !accountBrowseSession.gestureInFlight
@@ -875,7 +873,7 @@ internal class AndroidAccountBrowseWorkflow(
     private fun acceptConfirmedDynamicFeed(reason: String, viaFallback: Boolean) {
         accountBrowseSession.imageBrowserActive = false
         accountBrowseSession.imageBrowserReturnActivityClass = ""
-        accountBrowseSession.detailActivityClass = ""
+        accountBrowseSession.detailPageKind = BrowsePageKind.UNKNOWN
         accountBrowseSession.detailFingerprint = ""
         accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
         accountBrowseRuntime.clearDetailReading()
@@ -1807,7 +1805,7 @@ internal class AndroidAccountBrowseWorkflow(
         val attempts = accountBrowseSession.feedRefreshAttempts
         val events = accountBrowseSession.feedRefreshRecyclerContentChangeEvents
         accountBrowseSession.feedRefreshRecoveryActive = false
-        accountBrowseSession.detailActivityClass = ""
+        accountBrowseSession.detailPageKind = BrowsePageKind.UNKNOWN
         accountBrowseSession.detailFingerprint = ""
         accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")
         accountBrowseRuntime.clearDetailReading()
@@ -2578,7 +2576,7 @@ internal class AndroidAccountBrowseWorkflow(
         // No BACK was issued by this reconciliation. A late detail arrival must
         // be admitted as a fresh visit rather than treated as a failed BACK.
         accountBrowseSession.detailFingerprint = ""
-        accountBrowseSession.detailActivityClass = ""
+        accountBrowseSession.detailPageKind = BrowsePageKind.UNKNOWN
         accountBrowseSession.lastStableFingerprint = ""
         accountBrowseSession.stableSamples = 0
         accountBrowseSession.returnedStableSamples = 0
@@ -2630,10 +2628,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseRuntime.recordCardAdmissionDetailConfirmed()
                 accountBrowseRuntime.retainCardEntryForObservedChild(page)
                 accountBrowseSession.detailFingerprint = fingerprint
-                accountBrowseSession.detailActivityClass = if (page.pageKind == BrowsePageKind.IMAGE_VIEWER ||
-                    page.pageKind == BrowsePageKind.VIDEO_VIEWER) {
-                    page.activityClass
-                } else accountBrowseSession.currentActivityClass.ifBlank { socialBrowsePort.detailActivityClass }
+                accountBrowseSession.detailPageKind = page.pageKind
                 if (page.pageKind == BrowsePageKind.DETAIL) accountBrowseRuntime.beginDetailReading(fingerprint)
                 accountBrowsePhase = AccountBrowsePhase.DETAIL_DWELL
                 accountBrowseSession.detailDwellRemainingMs = 0L
@@ -2716,7 +2711,7 @@ internal class AndroidAccountBrowseWorkflow(
     private fun finishLocationReturn() {
         // Keep the actual card navigation ledger until destination proof, not a gesture receipt.
         accountBrowseSession.detailFingerprint = ""
-        accountBrowseSession.detailActivityClass = ""
+        accountBrowseSession.detailPageKind = BrowsePageKind.UNKNOWN
         accountBrowseSession.lastStableFingerprint = ""
         accountBrowseSession.stableSamples = 0
         accountBrowseSession.returnedStableSamples = 0
@@ -3284,7 +3279,7 @@ internal class AndroidAccountBrowseWorkflow(
 
     private fun finishDetailReturn(preBackPage: BrowsePageEvidence, fact: ActionDispatchFact) {
         // Record the actual confirmed BACK source, not an Activity remembered before a page change.
-        accountBrowseSession.detailActivityClass = preBackPage.activityClass
+        accountBrowseSession.detailPageKind = preBackPage.pageKind
         // Gesture completion is not destination proof. Retain the original visit and
         // owned comment sheet until the observed destination actually changes.
         accountBrowseSession.lastStableFingerprint = ""
@@ -3408,7 +3403,7 @@ internal class AndroidAccountBrowseWorkflow(
             // Duplicate Activity events must not turn its ordinary dwell into a wait
             // for an external return. Preserve the existing nested-detail behavior.
             if (accountBrowsePhase == AccountBrowsePhase.DETAIL_DWELL &&
-                !socialBrowsePort.isImageBrowserActivity(accountBrowseSession.detailActivityClass)
+                accountBrowseSession.detailPageKind != BrowsePageKind.IMAGE_VIEWER
             ) {
                 accountBrowseSession.imageBrowserReturnActivityClass = previousActivity
                     .takeIf { it.isNotBlank() && !socialBrowsePort.isImageBrowserActivity(it) }
@@ -3497,7 +3492,7 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.stableSamples = 1
         }
         accountBrowseSession.detailFingerprint = currentDetailPage.fingerprint
-        accountBrowseSession.detailActivityClass = currentDetailPage.activityClass
+        accountBrowseSession.detailPageKind = currentDetailPage.pageKind
         if (accountBrowseSession.stableSamples >= REQUIRED_STABLE_PAGE_SAMPLES) {
             accountBrowseSession.imageBrowserActive = false
             accountBrowseSession.imageBrowserReturnActivityClass = ""
@@ -3748,15 +3743,13 @@ internal class AndroidAccountBrowseWorkflow(
         // Reuse the original detail admission instead of issuing a second blind BACK.
         val lateContentArrival = accountBrowseSession.detailFingerprint.isBlank() &&
             accountBrowseSession.sourceFingerprint.isNotBlank() && page.pageKind.isDynamicContent
-        val returnedFromMedia = socialBrowsePort.isImageBrowserActivity(accountBrowseSession.detailActivityClass) ||
-            socialBrowsePort.isVideoViewerActivity(accountBrowseSession.detailActivityClass)
-        val mediaReturnedToDetail = accountBrowseRuntime.canResumeMediaParentDetail(page, returnedFromMedia)
+        val mediaReturnedToDetail = accountBrowseRuntime.canResumeMediaParentDetail(page)
         if ((lateContentArrival || mediaReturnedToDetail) &&
             page.confidence >= 80 && page.fingerprint.isNotBlank()
         ) {
             if (lateContentArrival) accountBrowseRuntime.clearCardEntryEvidence()
             accountBrowseSession.detailFingerprint = ""
-            accountBrowseSession.detailActivityClass = ""
+            accountBrowseSession.detailPageKind = BrowsePageKind.UNKNOWN
             accountBrowseSession.lastStableFingerprint = ""
             accountBrowseSession.stableSamples = 0
             accountBrowseSession.returnedStableSamples = 0
@@ -3784,7 +3777,7 @@ internal class AndroidAccountBrowseWorkflow(
             FeedReturnVerificationPolicy.Decision.RESTORED -> {
                 accountBrowseRuntime.clearDetailReading()
                 accountBrowseRuntime.clearCardEntryEvidence()
-                accountBrowseSession.detailActivityClass = ""
+                accountBrowseSession.detailPageKind = BrowsePageKind.UNKNOWN
                 accountBrowseSession.detailFingerprint = ""
                 accountBrowseSession.imagePagingProgress = null
                 accountBrowseSession.setProgrammaticAction(AccountBrowseActionKind.NONE, "")

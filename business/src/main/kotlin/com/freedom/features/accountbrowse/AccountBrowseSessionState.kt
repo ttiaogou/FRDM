@@ -2,6 +2,7 @@ package com.freedom.features.accountbrowse
 
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.events.SelfNavigationTransition
+import com.freedom.features.accountbrowse.ports.BrowsePageKind
 
 enum class BrowseAttempt { POPUP, DYNAMIC_TAB, HOME_TAB, REFRESH }
 
@@ -29,7 +30,7 @@ interface AccountBrowseSessionStatePort {
     var sourceFingerprint: String
     var cardEntryEvidence: BrowseCardEntryEvidence?
     var detailFingerprint: String
-    var detailActivityClass: String
+    var detailPageKind: BrowsePageKind
     var lastStableFingerprint: String
     var stableSamples: Int
     var touchActive: Boolean
@@ -108,7 +109,7 @@ data class AccountBrowseSessionSnapshot(
     val sourceFingerprint: String = "",
     val cardEntryEvidence: BrowseCardEntryEvidence? = null,
     val detailFingerprint: String = "",
-    val detailActivityClass: String = "",
+    val detailPageKind: BrowsePageKind = BrowsePageKind.UNKNOWN,
     val lastStableFingerprint: String = "",
     val stableSamples: Int = 0,
     val touchActive: Boolean = false,
@@ -209,9 +210,9 @@ internal class AccountBrowseSessionStateOwner {
         override var detailFingerprint: String
             get() = snapshot().detailFingerprint
             set(value) = update { it.copy(detailFingerprint = value) }
-        override var detailActivityClass: String
-            get() = snapshot().detailActivityClass
-            set(value) = update { it.copy(detailActivityClass = value) }
+        override var detailPageKind: BrowsePageKind
+            get() = snapshot().detailPageKind
+            set(value) = update { it.copy(detailPageKind = value) }
         override var lastStableFingerprint: String
             get() = snapshot().lastStableFingerprint
             set(value) = update { it.copy(lastStableFingerprint = value) }
@@ -447,7 +448,7 @@ internal class AccountBrowseSessionStateOwner {
             lastReturnedSnapshot = "",
             returnMismatchLogged = false,
             detailFingerprint = "",
-            detailActivityClass = "",
+            detailPageKind = BrowsePageKind.UNKNOWN,
             lastStableFingerprint = "",
             stableSamples = 0,
             lastPopupSignature = "",

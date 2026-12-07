@@ -1270,6 +1270,7 @@ class BrowseGoldenClosureTest {
             runtime.transitionTo(AccountBrowsePhase.DETAIL_DWELL)
             runtime.session.sourceFingerprint = "source-feed"
             runtime.session.detailFingerprint = page.fingerprint
+            runtime.session.detailPageKind = page.pageKind
             runtime.initializeImagePaging(page, { error("Non-image page must not read image index") }, 100L, {})
             assertNull(runtime.session.imagePagingProgress)
             val gate = UiWriteAuthorization(tasks, { 1L }, { RunMode.ACCOUNT_BROWSE }) {
@@ -1289,32 +1290,39 @@ class BrowseGoldenClosureTest {
             assertEquals(1, returnRequests)
             assertEquals(lease, tasks.currentLease())
             val parent = page.copy(pageKind = BrowsePageKind.DETAIL, fingerprint = "parent-detail", windowId = 72)
-            assertFalse(runtime.canResumeMediaParentDetail(parent, true))
+            assertFalse(runtime.canResumeMediaParentDetail(parent))
             runtime.session.sourceSnapshot = "original-position"
             runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
-            assertFalse(runtime.canResumeMediaParentDetail(parent, false))
+            // A media-looking Activity is not a confirmed source page.
+            runtime.session.detailPageKind = BrowsePageKind.DETAIL
+            assertFalse(runtime.canResumeMediaParentDetail(parent))
+            runtime.session.detailPageKind = BrowsePageKind.UNKNOWN
+            assertFalse(runtime.canResumeMediaParentDetail(parent))
+            runtime.session.detailPageKind = kind
+            if (kind == BrowsePageKind.DETAIL) assertFalse(runtime.canResumeMediaParentDetail(parent))
             if (kind == BrowsePageKind.VIDEO_VIEWER) {
-                assertTrue(runtime.canResumeMediaParentDetail(parent, true))
+                assertTrue(runtime.canResumeMediaParentDetail(parent))
                 for (invalid in listOf(
                     page, parent.copy(pageKind = BrowsePageKind.DYNAMIC_FEED),
                     parent.copy(pageKind = BrowsePageKind.LOCATION_FEED), unknown,
                     parent.copy(packageName = "other"), parent.copy(confidence = 35),
                     parent.copy(windowAvailable = false), parent.copy(fingerprint = ""),
                     parent.copy(fingerprint = page.fingerprint), parent.copy(fingerprint = "source-feed")
-                )) assertFalse(runtime.canResumeMediaParentDetail(invalid, true))
+                )) assertFalse(runtime.canResumeMediaParentDetail(invalid))
                 touch = true
-                assertFalse(runtime.canResumeMediaParentDetail(parent, true))
+                assertFalse(runtime.canResumeMediaParentDetail(parent))
                 touch = false
                 runtime.session.sourceSnapshot = ""
-                assertFalse(runtime.canResumeMediaParentDetail(parent, true))
+                assertFalse(runtime.canResumeMediaParentDetail(parent))
                 runtime.session.sourceSnapshot = "original-position"
 
                 // Simulate the adapter's phase reconciliation; this is not an Android BACK.
                 runtime.session.detailFingerprint = ""
+                runtime.session.detailPageKind = BrowsePageKind.UNKNOWN
                 runtime.session.lastStableFingerprint = ""
                 runtime.session.stableSamples = 0
                 runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
-                assertFalse(runtime.canResumeMediaParentDetail(parent, true))
+                assertFalse(runtime.canResumeMediaParentDetail(parent))
                 runtime.performStep()
                 assertEquals(1, loadRequests)
                 assertEquals(1, returnRequests) // no second BACK from reconciliation
@@ -1323,6 +1331,7 @@ class BrowseGoldenClosureTest {
 
                 // Only the ordinary detail's normal load/return flow can advance again.
                 runtime.session.detailFingerprint = parent.fingerprint
+                runtime.session.detailPageKind = parent.pageKind
                 runtime.transitionTo(AccountBrowsePhase.DETAIL_DWELL)
                 runtime.performStep()
                 assertEquals(2, returnRequests)

@@ -82,15 +82,19 @@ internal object MomoSayHiPageContract {
     fun classify(
         activityClass: String,
         visibleViewIds: Set<String>,
-        receivedGreetingsListFingerprintConfirmed: Boolean = false
+        receivedGreetingsListFingerprintConfirmed: Boolean = false,
+        foregroundCardStructureConfirmed: Boolean = false
     ): MomoSayHiPageKind = when {
-        // The card layout has not yet been supplied as a complete structural fixture. Retain its
-        // Activity as auxiliary evidence, but still require its exact content/close anchors.
+        // Conflicting positive structures are not a confirmed page.
+        receivedGreetingsListFingerprintConfirmed && foregroundCardStructureConfirmed ->
+            MomoSayHiPageKind.UNKNOWN
+        receivedGreetingsListFingerprintConfirmed -> MomoSayHiPageKind.RECEIVED_GREETINGS_LIST
+        foregroundCardStructureConfirmed -> MomoSayHiPageKind.GREETING_PROFILE_CARD
+        // Preserve the observed-Activity compatibility path. The stronger alternative
+        // is supplied by the existing complete foreground-card resolver.
         activityClass == CARD_ACTIVITY &&
             (CARD_CONTENT_VIEW_ID in visibleViewIds || CARD_CLOSE_VIEW_ID in visibleViewIds) ->
             MomoSayHiPageKind.GREETING_PROFILE_CARD
-        // The list page is now identity-confirmed by its component hierarchy, not its Activity.
-        receivedGreetingsListFingerprintConfirmed -> MomoSayHiPageKind.RECEIVED_GREETINGS_LIST
         else -> MomoSayHiPageKind.UNKNOWN
     }
 }

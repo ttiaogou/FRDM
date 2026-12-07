@@ -1843,8 +1843,9 @@ internal class MomoSocialAdapter(
                                 onLog("收到招呼资料页返回：dialog.h 已消失且收到招呼列表结构指纹已出现；等待稳定快照确认")
                                 return true
                             }
-                            if (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY &&
-                                activePage.activityClass == MomoSayHiPageContract.PROFILE_ACTIVITY
+                            if (accessibilityGateway.isWindowCurrent(activePage) &&
+                                isSayHiProfileSurfacePresent() &&
+                                accessibilityGateway.isWindowCurrent(activePage)
                             ) {
                                 if (!greetingProfile.profileReadCompleted) {
                                     sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
@@ -1871,7 +1872,7 @@ internal class MomoSocialAdapter(
                 }
                 if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs > SAYHI_PROFILE_BACK_TIMEOUT_MS) {
                     if (!greetingProfile.profileBackDialogPending &&
-                        (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY || isSayHiProfileSurfacePresent() ||
+                        (isSayHiProfileSurfacePresent() ||
                             greetingProfile.personalVisit?.let { visit ->
                                 observeNearbyPage()?.let { visit.owns(it, captureOcrTaskLease()) }
                             } == true)
@@ -1926,10 +1927,10 @@ internal class MomoSocialAdapter(
                     onLog("收到招呼详情导航：当前聊天已确认；尚缺独立身份或有效派发证据，保留事务，只读复核")
                     return true
                 }
-                if (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY) {
+                if (isSayHiProfileSurfacePresent()) {
                     return returnFromUnverifiedSayHiDetailNavigation(
                         currentActivity,
-                        "UNEXPECTED_PROFILE_ACTIVITY:$currentActivity"
+                        "UNEXPECTED_PROFILE_STRUCTURE:$currentActivity"
                     )
                 }
                 if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs < SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS) {
@@ -5207,9 +5208,8 @@ internal class MomoSocialAdapter(
             }
             return true
         }
-        if (currentActivity.isBlank()) return false
         val selected = sayHiSelectedGreeting
-        if (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY) {
+        if (isSayHiProfileSurfacePresent()) {
             selected?.let { if (!sayHiTraversalState.isDeferredRow(it.rowKey)) deferSayHiRow(it.rowKey, "DETAIL_NAVIGATION_UNVERIFIED") }
             sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
             val accepted = requestSayHiProfileBack()
@@ -5223,6 +5223,7 @@ internal class MomoSocialAdapter(
             )
             return true
         }
+        if (currentActivity.isBlank()) return false
         // An unknown intermediate Activity is not proof that BACK is safe. Keep the captured row
         // and wait for a structural page fingerprint instead of blindly navigating away.
         onLog(
@@ -8185,7 +8186,7 @@ internal class MomoSocialAdapter(
         when (pending.stage) {
             InboxIdentityCaptureStage.AVATAR_TAP_PENDING -> {
                 if (ageMs <= INBOX_IDENTITY_TAP_TIMEOUT_MS) return true
-                if (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY) {
+                if (isSayHiProfileSurfacePresent()) {
                     pending.stage = InboxIdentityCaptureStage.WAITING_PROFILE
                     pending.lastTransitionAtMs = System.currentTimeMillis()
                     sessionComponents.inboxIdentity.transitionAvatarClickState(
@@ -8196,10 +8197,7 @@ internal class MomoSocialAdapter(
                     )
                     return true
                 }
-                if (currentActivity == MomoAppDescriptor.MAIN_ACTIVITY_CLASS ||
-                    (pending.anchor.taskId == "AI_REPLY_RECEIVED_GREETINGS" &&
-                        inspectCurrentChatDetailFingerprint() != null)
-                ) {
+                if (inspectCurrentChatDetailFingerprint() != null) {
                     sessionComponents.inboxIdentity.releaseAvatarCaptureAfterProfileMiss(
                         pending,
                         MomoAvatarClickFailureReason.AVATAR_GESTURE_COMPLETED_BUT_PROFILE_NOT_OPENED,
@@ -8359,7 +8357,7 @@ internal class MomoSocialAdapter(
                     return false
                 }
                 if (ageMs > SAYHI_PROFILE_PAGE_TIMEOUT_MS &&
-                    (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY ||
+                    (isSayHiProfileSurfacePresent() ||
                         pending.personalVisit?.let { visit ->
                             observeNearbyPage()?.let { visit.owns(it, captureOcrTaskLease()) }
                         } == true) &&

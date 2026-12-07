@@ -1,5 +1,13 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-B-29 首批 — 页面实际结构与媒体返回来源（CI_PENDING）
+
+- 基线 PP-DEV `4b900a29b015f0e85726492d92f4630d09742dfb`，基线 CI [47773438686](https://github.com/ttiaogou/FRDM/actions/runs/47773438686) SUCCESS。并行 BIR 文档提交 `a416f66c6a8283e7d00216c6e9ca01b1ec984d73` 仅涉及独立审计材料，本批基于其最新树叠加，不覆盖。B-41 架构返工与 B-10 不重做。远端 GitHub 接口施工，无本地完整 Gradle/Android SDK。
+- 原 AccountBrowseSessionSnapshot 中 detailActivityClass 替换为实际确认的 detailPageKind，原 owner/状态/清理路径不变；媒体返回消费已确认 IMAGE_VIEWER/VIDEO_VIEWER 而非 Activity 或调用方布尔值，保留原来源、目的地、阶段和独立写权检查。实际资料页分支复用 isSayHiProfileSurfacePresent 的新鲜树及窗口复核；头像超时仅以真实聊天结构判定未进入，未知保持观察。
+- 原视频已知 Activity 的两条结构组合保留；缺/不同 Activity 时额外要求完整全屏媒体、成对顶部标签及顶部发布结构同时成立，排斥普通详情、feed、地点及首页；单 ID 仅提名扫描，不授权。保留既有指纹 owner 与动作目标安全复核。此组合仍需实际不同 Activity 的真机树验证。
+- 招呼读身份复用原完整前景卡片 resolver、目标包及容器唯一性；真实列表优先于陈旧 Activity/弱卡锚点，双强结构冲突返回 UNKNOWN。卡片写入的精确 header 目标、Activity、popup 安全/READY 及事务授权暂保持，真实转场证据缺失，不能以读取身份替代动作授权。原旧卡读取兼容路径保留。B29 仍 IN_PROGRESS，待 CI、真机正负证据及卡片写入独立合同。
+- 原 B03 视频/资料投影、黄金媒体返回及 B02 前景卡片/列表测试补强；原 A04 私聊资料确认架构约束补强。不新增/删除文件，不改 AGENTS、规范、手势参数/算法或默认配置。组件回放与静态审查不等于真实设备验收。
+
 ## HTA-B-41 — 架构声明准入返工（CI_PENDING）
 
 - 基线 PP-DEV `250e6a3f437689e5eaa546ad8734b839f52736a0`（B-10 已推送）。CI [47770903048](https://github.com/ttiaogou/FRDM/actions/runs/47770903048) 与 [47772864739](https://github.com/ttiaogou/FRDM/actions/runs/47772864739) 的动作/业务组均成功；架构 314 项均仅三处同源失败，均为现有 TargetAppReadinessController 内部唯一私有 DiagnosticReason 枚举未登记；构建作业跳过。

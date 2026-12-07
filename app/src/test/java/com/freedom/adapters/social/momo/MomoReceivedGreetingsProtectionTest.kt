@@ -2396,6 +2396,20 @@ class MomoSayHiAccessibilityInspectorTest {
         assertEquals("前景资料卡", result.profile?.displayName?.value)
         assertEquals(30, result.profile?.age?.value)
         assertTrue(result.diagnostic.contains("唯一最大卡片边界"))
+
+        // Observed stacked-card structure confirms read identity, not a tap permit.
+        for (activity in listOf("", MomoSayHiPageContract.LIST_ACTIVITY, "OtherActivity")) {
+            val stale = tree.copy(window = tree.window.copy(activityClass = activity))
+            val actual = MomoSayHiAccessibilityInspector().inspect(stale)
+            assertEquals(MomoSayHiPageKind.GREETING_PROFILE_CARD, actual.kind)
+            assertEquals("前景资料卡", actual.profile?.displayName?.value)
+            val weak = stale.copy(nodes = stale.nodes.filterNot { it.viewId == hostId })
+            assertEquals(MomoSayHiPageKind.UNKNOWN, MomoSayHiAccessibilityInspector().inspect(weak).kind)
+            assertEquals(MomoSayHiPageKind.UNKNOWN,
+                MomoSayHiAccessibilityInspector().inspect(stale.copy(truncated = true)).kind)
+            assertEquals(MomoSayHiPageKind.UNKNOWN, MomoSayHiAccessibilityInspector().inspect(
+                stale.copy(window = stale.window.copy(packageName = "other"))).kind)
+        }
     }
 
     @Test fun refusesStackedCardsWhenLargestBoundsAreTied() {
@@ -2425,6 +2439,8 @@ class MomoSayHiAccessibilityInspectorTest {
         assertFalse(result.containerFound)
         assertNull(result.profile)
         assertTrue(result.diagnostic.contains("无法唯一确认前景资料卡"))
+        val stale = tree.copy(window = tree.window.copy(activityClass = ""))
+        assertEquals(MomoSayHiPageKind.UNKNOWN, MomoSayHiAccessibilityInspector().inspect(stale).kind)
     }
 
 }
@@ -5151,6 +5167,12 @@ class MomoSayHiProfileParserTest {
             MomoSayHiPageKind.UNKNOWN,
             MomoSayHiPageContract.classify("unknown", emptySet())
         )
+        assertEquals(MomoSayHiPageKind.RECEIVED_GREETINGS_LIST,
+            MomoSayHiPageContract.classify(MomoSayHiPageContract.CARD_ACTIVITY,
+                setOf(MomoSayHiPageContract.CARD_CLOSE_VIEW_ID), receivedGreetingsListFingerprintConfirmed = true))
+        assertEquals(MomoSayHiPageKind.UNKNOWN,
+            MomoSayHiPageContract.classify("", emptySet(),
+                receivedGreetingsListFingerprintConfirmed = true, foregroundCardStructureConfirmed = true))
     }
 }
 

@@ -1135,7 +1135,7 @@ class AccountBrowseRuntime(
     }
 
     /** Positive current route evidence from the existing phase/visit, independent of action readiness. */
-    fun ownsObservedBrowsePage(page: BrowsePageEvidence, returnedFromMedia: Boolean = false): Boolean {
+    fun ownsObservedBrowsePage(page: BrowsePageEvidence): Boolean {
         val window = page.observedWindow ?: return false
         if (!page.windowAvailable || page.confidence < 80 || page.fingerprint.isBlank() ||
             page.obstructionEvidence != null || page.packageName != targetPackage() ||
@@ -1170,7 +1170,7 @@ class AccountBrowseRuntime(
                 visit.detailFingerprint.isNotBlank() && (visit.detailFingerprint == page.fingerprint ||
                     visit.imageBrowserActive)
             AccountBrowsePhase.WAIT_FOR_LIST_RETURN ->
-                visit.detailFingerprint == page.fingerprint || matchesMediaParentDetail(page, returnedFromMedia) ||
+                visit.detailFingerprint == page.fingerprint || matchesMediaParentDetail(page) ||
                     (visit.detailFingerprint.isBlank() &&
                         visit.cardEntryEvidence?.let { it.completed && matchesObservedCardChild(page, it) } == true)
             else -> false
@@ -1254,7 +1254,7 @@ class AccountBrowseRuntime(
                         "VERIFIED_DETAIL_BINDING_CHANGED", "OLD_CHILD_RETIRED")
                     sessionStateOwner.update { it.copy(
                         detailFingerprint = page.fingerprint,
-                        detailActivityClass = page.activityClass,
+                        detailPageKind = page.pageKind,
                         detailReading = null,
                         imageReading = null,
                         imagePagingProgress = null,
@@ -1301,11 +1301,12 @@ class AccountBrowseRuntime(
     /** A media BACK may expose its ordinary parent detail, not the source list.
      * This is phase reconciliation only; the original load/return gates still own UI writes.
      */
-    fun canResumeMediaParentDetail(page: BrowsePageEvidence, returnedFromMedia: Boolean): Boolean =
-        canExecuteAutomaticStep() && matchesMediaParentDetail(page, returnedFromMedia)
+    fun canResumeMediaParentDetail(page: BrowsePageEvidence): Boolean =
+        canExecuteAutomaticStep() && matchesMediaParentDetail(page)
 
-    private fun matchesMediaParentDetail(page: BrowsePageEvidence, returnedFromMedia: Boolean): Boolean =
-        returnedFromMedia && restoredBusinessCheckpoint == null &&
+    private fun matchesMediaParentDetail(page: BrowsePageEvidence): Boolean =
+        (session.detailPageKind == BrowsePageKind.IMAGE_VIEWER ||
+            session.detailPageKind == BrowsePageKind.VIDEO_VIEWER) && restoredBusinessCheckpoint == null &&
             phase == AccountBrowsePhase.WAIT_FOR_LIST_RETURN &&
             session.sourceFingerprint.isNotBlank() && session.sourceSnapshot.isNotBlank() &&
             session.detailFingerprint.isNotBlank() && page.pageKind == BrowsePageKind.DETAIL &&

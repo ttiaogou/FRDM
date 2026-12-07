@@ -1048,6 +1048,24 @@ internal class MomoPageInspector(
         )
     }
 
+    /** Candidate nomination only; never a fingerprint or write authorization. */
+    private fun hasVisibleVideoMediaCandidate(root: AccessibilityNodeInfo): Boolean {
+        val viewId = "${config.targetPackage}:id/lua_global_media_view"
+        val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(viewId).orEmpty() }
+            .getOrDefault(emptyList())
+        return try {
+            nodes.size <= 8 && nodes.count { node ->
+                runCatching {
+                    node.viewIdResourceName == viewId && node.isVisibleToUser &&
+                        node.packageName?.toString() == config.targetPackage &&
+                        node.windowId == root.windowId
+                }.getOrDefault(false)
+            } == 1
+        } finally {
+            nodes.forEach { node -> runCatching { node.recycle() } }
+        }
+    }
+
     /** Structure-based dynamic content identity; an Activity alone never confirms a page. */
     fun inspectDetailReturnSlot(root: AccessibilityNodeInfo): ScreenRect? =
         inspectDynamicDetailAnchors(root).first?.returnSlot
@@ -1058,9 +1076,10 @@ internal class MomoPageInspector(
     ): DetailPageIdentityInspection {
         val packageName = runCatching { root.packageName?.toString().orEmpty() }.getOrDefault("")
         val feedPage = isMomoDynamicFeedPage(root)
-        if (packageName == config.targetPackage && !feedPage &&
+        val hintedVideo = if (packageName == config.targetPackage && !feedPage &&
             currentActivity == MomoAppDescriptor.FEED_VIDEO_VIEWER_ACTIVITY_CLASS
-        ) return inspectVideoViewerIdentity(root, currentActivity)
+        ) inspectVideoViewerIdentity(root, currentActivity) else null
+        if (hintedVideo?.identityConfirmed == true) return hintedVideo
         val (anchors, truncated) = inspectDynamicDetailAnchors(root)
         val alternateMatched = anchors?.matchedPath in setOf(
             "BACK_AUTHOR_HEADER_AND_SIBLING_CONTENT_LIST", "CONTENT_LIST_AND_EXTERNAL_COMMENT_SHELL"
@@ -1075,6 +1094,16 @@ internal class MomoPageInspector(
             truncated = truncated
         )
         val confirmed = packageName == config.targetPackage && !feedPage && complete && !truncated
+        // The ordinary detail, feed and location surfaces take precedence over an
+        // uncorroborated Activity hint. A media-ID lookup only nominates a complete scan.
+        if (!confirmed && packageName == config.targetPackage && !feedPage && !truncated &&
+            hintedVideo == null && hasVisibleVideoMediaCandidate(root) &&
+            !hasLocationFeedFingerprint(root)
+        ) {
+            val structuralVideo = inspectVideoViewerIdentity(root, currentActivity)
+            if (structuralVideo.identityConfirmed) return structuralVideo
+        }
+        if (!confirmed && hintedVideo != null) return hintedVideo
         val reason = when {
             packageName != config.targetPackage -> "当前窗口包名不是陌陌：$packageName"
             feedPage -> "当前页面已经识别为动态列表"

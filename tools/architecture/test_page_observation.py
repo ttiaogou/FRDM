@@ -801,6 +801,8 @@ class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
                             "pending.platformUserId = readout.value.takeIf", "pending.profileReadCompleted = true",
                             "submitInboxIdentityProfileBack(pending)\n                return true\n            }"))
         self.assertNotIn("isInboxProfileTree", scan)
+        self.assertIn("if (isSayHiProfileSurfacePresent()) {", scan)
+        self.assertNotIn("if (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY) {", scan)
         self.assertIn("!isIdentityProfileActionWindow(tree)", scroll)
         self.ordered(scan, ("restoredTitle == anchorTitle", "completePendingInboxIdentityBinding("))
         self.assertIn("MomoSayHiProfileScrollPolicy.resolveIdentityViewport(", scroll)

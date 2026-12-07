@@ -281,6 +281,11 @@ class MomoDynamicDetailFingerprintPolicyTest {
             val expected = NearbyPage.Profile(count, tabBounds, false)
             assertEquals(expected, MomoPageInspector.projectNearbyPage(display, nodes))
             assertEquals(expected, MomoPageInspector.projectIdentityProfile(display, tree(nodes)))
+            for (activity in listOf("", "OtherActivity")) {
+                val original = tree(nodes)
+                assertEquals(expected, MomoPageInspector.projectIdentityProfile(display,
+                    original.copy(window = original.window.copy(activityClass = activity))))
+            }
             assertEquals(expected, MomoPageInspector.projectIdentityProfile(display, tree(nodes.filterNot {
                 it.id == "personal_root_image"
             })))
@@ -675,6 +680,29 @@ class MomoDynamicDetailFingerprintPolicyTest {
         for ((caseName, signals) in invalidSnapshots) {
             assertFalse(caseName, MomoDynamicDetailFingerprintPolicy.isConfirmed(signals))
         }
+    }
+
+    @Test fun videoIdentityRequiresCompleteExclusiveStructureAndCorroboratesMissingActivity() {
+        val observed = MomoVideoViewerFingerprintSignals(
+            packageMatches = true, snapshotComplete = true, videoActivityMatches = true,
+            conflictingHome = false, fullScreenMedia = true, pairedTopTabs = true, topPublishEntry = true
+        )
+        assertEquals("FULL_SCREEN_MEDIA_AND_PAIRED_TOP_TABS",
+            MomoDynamicDetailFingerprintPolicy.videoMatchedPath(observed.copy(topPublishEntry = false)))
+        assertEquals("FULL_SCREEN_MEDIA_AND_TOP_PUBLISH_ENTRY",
+            MomoDynamicDetailFingerprintPolicy.videoMatchedPath(observed.copy(pairedTopTabs = false)))
+        val missingActivity = observed.copy(videoActivityMatches = false)
+        assertEquals("FULL_SCREEN_MEDIA_AND_BOTH_TOP_ANCHORS",
+            MomoDynamicDetailFingerprintPolicy.videoMatchedPath(missingActivity))
+        for (invalid in listOf(
+            missingActivity.copy(fullScreenMedia = false),
+            missingActivity.copy(pairedTopTabs = false),
+            missingActivity.copy(topPublishEntry = false),
+            missingActivity.copy(snapshotComplete = false),
+            missingActivity.copy(packageMatches = false),
+            missingActivity.copy(conflictingHome = true),
+            observed.copy(fullScreenMedia = false)
+        )) assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(invalid))
     }
 
     @Test fun postAndCommentPayloadAreNotFingerprintInputs() {
