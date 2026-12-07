@@ -105,15 +105,50 @@ class BrowseGestureCallbackBoundaryTest(unittest.TestCase):
 
         def check(source, receipt_source):
             callbacks = list(re.finditer(r"gesturePolicy\.execute\((tap\.request|gestureRequest|request)\)\s*\{\s*result ->", source))
-            # Five unchanged callbacks and explicit card/detail/image listeners.
-            # The image listener now additionally vetoes stale or obstructed dispatch.
-            if len(callbacks) != 5:
+            # Four unchanged simple callbacks and two explicit tap listeners.
+            # The popup has its own exact command, proof and terminal ownership.
+            if len(callbacks) != 4:
                 return False
             common = [match for match in callbacks if match.group(1) != "request"]
-            if len(common) != 5:
+            if len(common) != 4:
                 return False
-            card_callbacks = list(re.finditer(r"gesturePolicy\.execute\(tap\.request,\s*object\s*:\s*GestureExecutionListener\s*\{", source))
-            if len(card_callbacks) != 1:
+            tap_listeners = list(re.finditer(r"gesturePolicy\.execute\(tap\.request,\s*object\s*:\s*GestureExecutionListener\s*\{", source))
+            if len(tap_listeners) != 2:
+                return False
+            popup_start = source.index("private fun handleMomoPopup(")
+            popup_end = source.index("private fun acceptConfirmedDynamicFeed(", popup_start)
+            popup_callbacks = [match for match in tap_listeners if popup_start < match.start() < popup_end]
+            card_callbacks = [match for match in tap_listeners if not popup_start < match.start() < popup_end]
+            if len(popup_callbacks) != 1 or len(card_callbacks) != 1:
+                return False
+            popup = source[popup_start:popup_end]
+            if not guarded(popup, ("popup.matchesSafePhysicalClose(freshPopup)",
+                                   "val closeGeneration = currentRunGeneration()", "val closeEpoch = browseCallbackEpoch",
+                                   "val closePhase = accountBrowsePhase", "val receipt = beginBrowseGesture(tap.request.id)",
+                                   "pendingPopupClose = tap.request.id to {",
+                                   "isCurrentBrowseCallback(closeGeneration, closeEpoch)",
+                                   "activeBrowseGestureRequestId == tap.request.id", "accountBrowsePhase == closePhase",
+                                   "accountBrowseSession.gestureInFlight", "!accountBrowseSession.touchActive",
+                                   "!isGlobalTouchActive()", "!accountBrowseRuntime.isRecoveryWriteBlocked()",
+                                   "accessibilityGateway.currentGestureWindow() == closeWindow",
+                                   "accessibilityGateway.isWindowCurrent(closeWindow)", "socialBrowsePort.isSafePopupCloseCurrent(popup)",
+                                   "gesturePolicy.execute(tap.request, object : GestureExecutionListener",
+                                   "override fun isDispatchTargetCurrent(commandId: String)",
+                                   "inspectBoundSafetyClose(commandId) == true", "override fun onResult(result: GestureExecutionResult)",
+                                   "if (!receipt.claimResult(result)) return", "pendingPopupClose = null",
+                                   "activeBrowseGestureRequestId = null", "accountBrowseSession.gestureInFlight = false",
+                                   "if (submission != GestureSubmission.ACCEPTED)",
+                                   "if (!receipt.claimSubmission(submission)) return", "pendingPopupClose = null",
+                                   "activeBrowseGestureRequestId = null")):
+                return False
+            if not re.search(r"override fun onResult\(result: GestureExecutionResult\)\s*\{\s*if \(!receipt\.claimResult\(result\)\) return\s+pendingPopupClose = null\s+activeBrowseGestureRequestId = null", popup):
+                return False
+            bound = source.split("internal fun inspectBoundSafetyClose(", 1)[1].split("private fun isCurrentBrowseCallback(", 1)[0]
+            if not guarded(bound, ("pendingPopupClose?.takeIf { it.first == commandId } ?: return null",
+                                   "runCatching(pending.second).getOrDefault(false)")):
+                return False
+            exit = source.split("private fun invalidateBrowseCallbacks(", 1)[1].split("internal fun saveCheckpointBeforePageExit(", 1)[0]
+            if not guarded(exit, ("browseCallbackEpoch++", "activeBrowseGestureRequestId = null", "pendingPopupClose = null")):
                 return False
             card = card_callbacks[0]
             if not re.search(r"val receipt = beginBrowseGesture\(tap\.request\.id\)\s+val admissionInvalidationReported = java\.util\.concurrent\.atomic\.AtomicBoolean\(false\)\s+val submission = runCatching \{\s*$", source[:card.start()]):
@@ -213,6 +248,28 @@ class BrowseGestureCallbackBoundaryTest(unittest.TestCase):
         ):
             self.assertIn(old, workflow)
             self.assertFalse(check(workflow.replace(old, new, 1), receipt), old)
+        # Mutations on the popup and card listeners independently.
+        popup_start = workflow.index("private fun handleMomoPopup(")
+        popup_end = workflow.index("private fun acceptConfirmedDynamicFeed(", popup_start)
+        popup = workflow[popup_start:popup_end]
+        for old, new in (
+            ("isCurrentBrowseCallback(closeGeneration, closeEpoch)", "true"),
+            ("activeBrowseGestureRequestId == tap.request.id", "true"),
+            ("accountBrowsePhase == closePhase", "true"),
+            ("!isGlobalTouchActive()", "true"),
+            ("!accountBrowseRuntime.isRecoveryWriteBlocked()", "true"),
+            ("accessibilityGateway.currentGestureWindow() == closeWindow", "true"),
+            ("socialBrowsePort.isSafePopupCloseCurrent(popup)", "true"),
+            ("inspectBoundSafetyClose(commandId) == true", "true"),
+            ("if (!receipt.claimResult(result)) return", "Unit"),
+            ("if (!receipt.claimSubmission(submission)) return", "return"),
+        ):
+            self.assertIn(old, popup)
+            self.assertFalse(check(workflow[:popup_start] + popup.replace(old, new, 1) + workflow[popup_end:], receipt), old)
+        tail = workflow[popup_end:]
+        old = "if (!receipt.claimResult(result)) return\n"
+        self.assertIn(old, tail)
+        self.assertFalse(check(workflow[:popup_end] + tail.replace(old, "Unit\n", 1), receipt), old)
         for old in ("id == commandId", "settled.compareAndSet(false, true)", "&& isCurrent()"):
             self.assertIn(old, receipt)
             self.assertFalse(check(workflow, receipt.replace(old, "true" if old != "&& isCurrent()" else "", 1)), old)

@@ -451,13 +451,25 @@ class HistoricalGestureModuleBoundaryTest(unittest.TestCase):
         start = "override fun inspectExternalPopup(): PopupEvidence? ="
         self.assertIn(start, adapter)
         popup = adapter.split(start, 1)[1].split("override fun inspectFeed():", 1)[0]
-        for token in ("dismissable = false", "dismissTarget = null", "closeBounds = null", "closeTargetBounds = null"):
+        # No component identity, bounds or exact target-window evidence leaves an external window.
+        for token in ("containerTarget = null", "closeTarget = null", "closeBounds = null", "closeTargetBounds = null"):
             self.assertIn(token, popup)
+        self.assertNotIn("targetWindow =", popup)
+        port = (feature / "ports/SocialBrowsePort.kt").read_text(encoding="utf-8")
+        proof = port.split("fun hasSafePhysicalClose(): Boolean {", 1)[1].split("fun matchesSafePhysicalClose(", 1)[0]
+        for token in ("val window = targetWindow ?: return false", "val container = containerTarget ?: return false",
+                      "val close = closeTarget ?: return false", "val labelBounds = closeBounds ?: return false",
+                      "val targetBounds = closeTargetBounds ?: return false", "container.window == window", "close.window == window"):
+            self.assertIn(token, proof)
         self.assertIn("inspectExternalPopup()", workflow)
         for token in ("captureVisibleFeedSnapshot(listOnly: Boolean)", "sourceFingerprint = sourceFingerprint", "sourceSnapshot = sourceSnapshot"):
             self.assertIn(token, adapter)
         gateway = (base / "adapters/accessibility/android/AndroidAccessibilityGateway.kt").read_text(encoding="utf-8")
         dispatcher = (ROOT / "gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt").read_text(encoding="utf-8")
-        self.assertIn("NodeAction.DISMISS -> AccessibilityNodeInfo.ACTION_DISMISS", gateway)
+        self.assertNotIn("NodeAction.DISMISS", gateway)
+        self.assertNotIn("AccessibilityNodeInfo.ACTION_DISMISS", gateway)
+        self.assertNotIn("performNodeAction(", gateway)
+        self.assertIn("inspectBoundSafetyClose?.invoke(commandId)", gateway)
+        self.assertIn("uiWriteAuthorization.withAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE, submit)", gateway)
         self.assertIn("addAll(spec.additionalStrokes)", dispatcher)
         self.assertIn("override fun <T> withActiveWindowRoot", gateway)
