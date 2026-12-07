@@ -97,8 +97,8 @@
 | S1 | `0b791d7a21de59121196b270abf45be27964ffad` | `47810085243` | CI 全部适用 job 通过；CodeQL/publish 条件跳过；设备返回验证 NOT_RUN |
 | S2 | `e01939895af10364a6287b81ee3e09482f2357a4` | `47819067349` | 完整 CI 成功；私聊/招呼闭环通过，真机 NOT_RUN |
 | S3 | `42ef2c2296831eccfa2cff9522106eedad001d82` | `47825843820` | 精确 SHA 的完整 CI 通过；真机恢复、观察及配对交接 NOT_RUN |
-| S4 | 待提交 | 待精确 SHA CI | 六模块完整测试、架构 unittest 319 项、边界检测、手势25项、业务证据289份/13组、XML、双 APK 均通过；等待原子提交及 CI |
-| S5 | — | — | NOT_RUN |
+| S4 | `fc68faaed96e75cd89a64e9b16485a360168b94e` | [Freedom CI #47843634957](https://github.com/ttiaogou/FRDM/actions/runs/47843634957) | 适用 CI 全部成功：架构、六模块测试/行为证据、Freedom APK、OCR APK；CodeQL 与 publish 按 workflow 条件 SKIPPED |
+| S5 | — | — | BLOCKED：隔离删除后 `:business:compileKotlin` 未通过；共享 Runtime 尚有招呼业务强耦合，不能按现有确切接入白名单合法完成删除及最终验收 |
 
 设计冻结不等于生产实现完成；目前仅施工任务书。启动后按顺序连续执行，不逐阶段等待用户确认。
 
@@ -122,7 +122,7 @@
 - 精确 SHA `46e442c61ff613e730d3370e2e07bf04d20c4923` 的 CI run `47825169303` 曾在 arch-guard 失败：通用恢复硬检测把所有 recovery 目录内业务 verifier 误判为统一状态机。已将守卫精确限定为统一状态机文件名，并新增业务 verifier 不被误分类的保护测试；317 项架构 unittest、硬边界检查及差异检查复验通过。修正提交 `42ef2c2296831eccfa2cff9522106eedad001d82` 对应 CI `47825843820` 全部适用 job 成功。
 - 真机恢复、观察及配对交接未执行（NOT_RUN）。
 
-### S4 实际施工检查点（本地完整门禁通过，精确 SHA CI 待执行）
+### S4/S5 实际施工检查点（S4 CI 通过；S5 删除模拟阻断）
 
 - 30 个冻结专属目标已迁入招呼专属物理目录；原路径实现已随同批接线退出。`BIR-PROD-130` 仅移动其专属测试策略和原八项测试，不增加生产调用。`BIR-01-R2-07-EXCLUSIVE-TARGETS.tsv` 与 `BIR-01-LEGACY-RETIREMENT.tsv` 已登记本批实际状态。
 - 原 `MomoSocialAdapter` 中的招呼生产流程和专属瞬态状态已迁至唯一 `MomoReceivedGreetingsWorkflow`；Adapter 只保留现有平台组合及明确接缝。招呼专属页面合同分为 `ReceivedGreetingsPagePort`，Runtime/Root 与平台入口切换至该合同；私聊及共享页面继续使用原 `ChatPagePort`。profile identity capture 的招呼实例移至 Workflow，与共享身份事务仍使用同一 `inboxIdentityCaptureLock`，run reset 顺序保留。
@@ -131,4 +131,6 @@
 - `MomoSayHiAccessibilityInspector` 中共享页面指纹 fact/policy、快照/子树/实时节点投影迁入 `shared/page/MomoReceivedGreetingsSurfaceFingerprint`，其余招呼专属识别和列表/卡片行读取迁入 `receivedgreetings`。Adapter、通用 readiness、招呼 card policy、Golden fixtures 和测试均改接正确 owner；共享误写拒绝及页面算法保持原样。
 - 当前批涉及的旧包生产引用、调用者、fixture、架构检测与黄金闭环测试均改接新 owner；原安全正负例、request/window/generation 签名、独立 source callback、gesture API 与闭环阈值保留。新增保护覆盖共享 owner 不持有 G source DTO、G profile capture 的唯一 owner、未注册 recorder 的历史 schema 投影及 hash 算法固定值。
 - 本地验证通过：架构 unittest 319 项；`verify_boundaries.py --root . --show-advisories`；六模块 Gradle `--rerun-tasks` 全部测试；手势行为 25 项；业务证据 289 份报告/13 组；Android XML 13 个文件；`:app:assembleDebug` 与 `:ocr-plugin:assembleDebug`；暂存及工作区 `git diff --check`。本地 CI 报告真实执行，Gradle 配置阶段列出的 `SKIPPED` Kotlin plugin configuration checks 不计为测试通过。
-- 真机招呼、profile、发送和返回流程未执行（NOT_RUN）。下一步：S4 整批原子提交并推送；等待该确切 SHA 的 Freedom CI 全部适用 job 终态成功，再建立隔离 worktree 执行 S5 删除模拟。
+- S4 正式提交：`fc68faaed96e75cd89a64e9b16485a360168b94e`；准确 SHA 的 Freedom CI run `47843634957` 全部适用 job 成功。CodeQL 与发布步骤条件跳过；未改 workflow 触发条件。
+- S5 隔离副本以 S4 SHA 删除 `app/.../receivedgreetings/` 与 `business/.../aireply/receivedgreetings/` 目录后，`:business:compileKotlin` 失败。原始删除模拟报告 442 条来自 `AiReplyObservationRuntime.kt` 的未解析招呼引用，以及 `AiReplyPolicyRegistry.kt` 招呼策略注册；移除 registry 注册并尝试退役 36 个明确招呼专属 Runtime 成员后，仍有 381 条 Runtime 编译诊断。剩余触点涉及通用运行时中的招呼任务准入/配对调度/消息处理/恢复/生命周期等与私聊流程交错的分支。隔离补丁完整保存在 `/tmp/bir-s5-simulation.diff.patch`，编译日志在 `/tmp/s5_compile.log` 与 `/tmp/s5_compile2.log`；该 worktree 未提交、未推送，正式 PP-DEV 未删除招呼代码。
+- 结论：S5 实际删除门禁未通过，不能将招呼业务、私聊及浏览独立可退役性标记为已验收。须返回 S4 对 `AiReplyObservationRuntime.kt` 的招呼接入逐符号完成迁移/退役，保留私聊及共享闭环；再重跑 S4 全套门禁和 CI 后重建隔离删除模拟。真机招呼、profile、发送和返回流程未执行（NOT_RUN）。
