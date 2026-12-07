@@ -1,26 +1,148 @@
 #!/usr/bin/env python3
-"""Main's single architecture gate: physical gesture module boundary and unique dispatch."""
+"""Main's single architecture gate and required-test evidence entry."""
+import argparse
+import json
 from pathlib import Path
 import re
+import subprocess
+import xml.etree.ElementTree as ET
 
-root = Path(__file__).resolve().parents[2]
-gesture = root / "gesture"
-sources = sorted(p for name in ("api", "algorithm", "execution", "android")
-                 for p in (gesture / name).rglob("*.kt"))
-assert sources, "No production source"
-allowed = ("com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
-           "com.freedom.application.gesture.", "com.freedom.gesture.api.",
-           "com.freedom.adapters.accessibility.android.")
-for p in sources:
-    source = p.read_text(encoding="utf-8")
-    for imp in re.findall(r"^import (com\.freedom\.[^\n]+)", source, re.M):
-        assert imp.startswith(allowed), f"External dependency: {p}: {imp}"
-    assert not re.search(r"\b(TaskLease|TaskCoordinator|TaskScheduler|RunMode|TargetAppReadinessController|InputOriginClassifier|BusinessCycleOrigin)\b", source), p
-    if p.parent.name == "algorithm":
-        assert not re.search(r"^import android\.", source, re.M), p
-    if p.name != "AndroidGestureDispatcher.kt":
-        assert not re.search(r"\bservice\.dispatchGesture\s*\(", source), p
-    assert not re.search(r"\b(ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL_FORWARD|ACTION_SCROLL_BACKWARD|GLOBAL_ACTION_BACK)\b", source), p
-assert (gesture / "test" / "GestureStandaloneTest.kt").exists(), "Missing B04 tests"
-assert "implementation(project(" not in (gesture / "build.gradle.kts").read_text(), "External project dependency"
-print("Gesture architecture gate passed")
+ROOT = Path(__file__).resolve().parents[2]
+LEDGER = "docs/audits/TEST-OWNERSHIP-LEDGER.json"
+
+
+def test_source(path):
+    p = Path(path)
+    if p.suffix == ".py":
+        return (p.name.startswith("test_") or
+                (p.parent.as_posix() == "tools/architecture" and p.name != "verify.py"))
+    return p.suffix in {".kt", ".java"} and any(
+        part == "test" or part.startswith(("testDebug", "testRelease", "androidTest", "testFixtures"))
+        for part in p.parts[:-1])
+
+
+def inventory_violations(paths, registered):
+    actual = {p for p in paths if test_source(p)}
+    expected = set(registered)
+    return ([f"Unregistered test source: {p}" for p in sorted(actual - expected)] +
+            [f"Missing registered test source: {p}" for p in sorted(expected - actual)])
+
+
+def registered_tests(root):
+    data = json.loads((root / LEDGER).read_text(encoding="utf-8"))
+    entries = data["gradle"] + data["python"]
+    paths = [e["path"] for e in entries]
+    if not entries or len(paths) != len(set(paths)):
+        raise ValueError("Empty or duplicate test registration")
+    for entry in entries:
+        if not entry["cases"] or len(entry["cases"]) != len(set(entry["cases"])):
+            raise ValueError("Empty or duplicate registered cases: " + entry["path"])
+        owner = entry["owner"]
+        if not re.fullmatch(r"B0[1-7]|A0[1-9]|A10|PENDING", owner):
+            raise ValueError("Invalid test ownership: " + entry["path"])
+        if owner == "PENDING" and not entry.get("reason"):
+            raise ValueError("Undocumented pending ownership: " + entry["path"])
+    return data
+
+
+def require_inventory(root, data):
+    paths = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root
+    ).decode("utf-8").split("\0")
+    entries = data["gradle"] + data["python"]
+    expected = [e["path"] for e in entries]
+    issues = inventory_violations(paths, expected)
+    for entry in entries:
+        if not (root / entry["path"]).is_file():
+            issues.append("Missing source on disk: " + entry["path"])
+    for entry in data["python"]:
+        source = (root / entry["path"]).read_text(encoding="utf-8")
+        actual = set(re.findall(r"^    def (test_\w+)\(", source, re.M))
+        if actual != set(entry["cases"]):
+            issues.append("Python test case registration mismatch: " + entry["path"])
+    return issues
+
+
+def report_violations(report_dir, expected):
+    reports = sorted(report_dir.rglob("TEST-*.xml"))
+    if not reports:
+        return [f"Missing Gradle reports: {report_dir}"]
+    issues, seen = [], set()
+    for report in reports:
+        try:
+            xml = ET.parse(report).getroot()
+        except (OSError, ET.ParseError) as error:
+            issues.append(f"Unreadable report {report}: {error}")
+            continue
+        for case in xml.iter("testcase"):
+            key = (case.get("classname"), case.get("name"))
+            label = ".".join(str(x) for x in key)
+            if key in seen:
+                issues.append("Duplicate execution: " + label)
+            seen.add(key)
+            if key not in expected:
+                issues.append("Unregistered executed case: " + label)
+            if any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
+                issues.append("Failed, errored or skipped case: " + label)
+    for key in sorted(expected - seen):
+        issues.append("Required case did not execute: " + ".".join(key))
+    return issues
+
+
+def require_gradle_results(root, data):
+    reports = {}
+    for entry in data["gradle"]:
+        expected = reports.setdefault(entry["report"], set())
+        keys = {(entry["suite"], case) for case in entry["cases"]}
+        if expected & keys:
+            raise ValueError("Duplicate Gradle case registration: " + entry["suite"])
+        expected.update(keys)
+    if not reports:
+        return ["No registered Gradle report requirements"]
+    return [issue for directory, expected in reports.items()
+            for issue in report_violations(root / directory, expected)]
+
+
+def architecture(root):
+    gesture = root / "gesture"
+    sources = sorted(p for name in ("api", "algorithm", "execution", "android")
+                     for p in (gesture / name).rglob("*.kt"))
+    assert sources, "No production source"
+    allowed = ("com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
+               "com.freedom.application.gesture.", "com.freedom.gesture.api.",
+               "com.freedom.adapters.accessibility.android.")
+    for p in sources:
+        source = p.read_text(encoding="utf-8")
+        for imp in re.findall(r"^import (com\.freedom\.[^\n]+)", source, re.M):
+            assert imp.startswith(allowed), f"External dependency: {p}: {imp}"
+        assert not re.search(r"\b(TaskLease|TaskCoordinator|TaskScheduler|RunMode|TargetAppReadinessController|InputOriginClassifier|BusinessCycleOrigin)\b", source), p
+        if p.parent.name == "algorithm":
+            assert not re.search(r"^import android\.", source, re.M), p
+        if p.name != "AndroidGestureDispatcher.kt":
+            assert not re.search(r"\bservice\.dispatchGesture\s*\(", source), p
+        assert not re.search(r"\b(ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL_FORWARD|ACTION_SCROLL_BACKWARD|GLOBAL_ACTION_BACK)\b", source), p
+    assert (gesture / "test" / "GestureStandaloneTest.kt").exists(), "Missing B04 tests"
+    assert "implementation(project(" not in (gesture / "build.gradle.kts").read_text(), "External project dependency"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--gradle-results", action="store_true")
+    args = parser.parse_args()
+    data = registered_tests(ROOT)
+    issues = require_inventory(ROOT, data)
+    if args.gradle_results:
+        issues += require_gradle_results(ROOT, data)
+    else:
+        architecture(ROOT)
+    if issues:
+        for issue in issues:
+            print("BLOCKED:", issue)
+        return 1
+    print("Required Gradle test evidence passed" if args.gradle_results
+          else "Main architecture and test source admission passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

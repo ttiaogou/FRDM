@@ -14,7 +14,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Architecture
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test architecture and evidence checks
+        run: python3 -m unittest discover -s tools/architecture -p 'test_*.py' -v
+      - name: Architecture and test source admission
         run: python3 tools/architecture/verify.py
 
   test:
@@ -35,26 +40,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build and test
-        run: gradle :gesture:assembleDebug :gesture:testDebugUnitTest --no-daemon
-      - name: Require actual tests
-        run: |
-          python3 - <<'PY'
-          import pathlib, xml.etree.ElementTree as ET
-          files=list(pathlib.Path('gesture/build/test-results/testDebugUnitTest').glob('TEST-*.xml'))
-          assert files, 'Missing test reports'
-          cases=[c for f in files for c in ET.parse(f).getroot().iter('testcase')]
-          assert len(cases)>=6, 'Missing test cases'
-          assert all(c.find('failure') is None and c.find('error') is None and c.find('skipped') is None for c in cases)
-          PY
+      - name: Run all current module tests
+        run: gradle --no-daemon --rerun-tasks --continue :gesture:assembleDebug :gesture:testDebugUnitTest :app:testDebugUnitTest
+      - name: Require actual registered test results
+        run: python3 tools/architecture/verify.py --gradle-results
       - name: Upload Gradle test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Gesture-test-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Gradle-test-reports-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             gesture/build/test-results/**
             gesture/build/reports/tests/**
+            app/build/test-results/**
+            app/build/reports/tests/**
           if-no-files-found: warn
           retention-days: 14
 
@@ -136,8 +135,8 @@ jobs:
           languages: java-kotlin
           build-mode: manual
           queries: security-extended,security-and-quality
-      - name: Compile current gesture module for CodeQL
-        run: gradle --no-daemon --no-build-cache :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac
+      - name: Compile current Main modules for CodeQL
+        run: gradle --no-daemon --no-build-cache :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac :app:compileDebugKotlin :app:compileDebugJavaWithJavac
       - name: Analyze Kotlin and Java
         uses: github/codeql-action/analyze@v4
         with:

@@ -1,0 +1,64 @@
+{
+  "gradle": [
+    {
+      "path": "gesture/test/GestureStandaloneTest.kt",
+      "owner": "B04",
+      "report": "gesture/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.application.gesture.GestureStandaloneTest",
+      "cases": [
+        "publicCallCompletesWithSameVisualAndPhysicalCommand",
+        "noVisualizationMeansNoPhysicalDispatch",
+        "externalDenialMeansNoPhysicalDispatch",
+        "staleCoordinatesAreRejected",
+        "horizontalGeometryIsRepeatableAndBounded",
+        "deviceCalibrationProducesBoundedNumericResult"
+      ]
+    },
+    {
+      "path": "app/src/test/java/com/freedom/ui/home/HomeInputValidationTest.kt",
+      "owner": "PENDING",
+      "report": "app/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.ui.home.HomeInputValidationTest",
+      "cases": [
+        "emptyIntegerUsesZeroAndRejectsOverflow",
+        "packageNameFeedbackChecksOnlyTheEnteredFormat"
+      ],
+      "reason": "Existing UI preview contract; fixed B/A categories do not explicitly cover standalone UI behavior. Preserve execution; ownership requires decision."
+    },
+    {
+      "path": "app/src/test/java/com/freedom/ui/inspector/InspectorUiContractTest.kt",
+      "owner": "PENDING",
+      "report": "app/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.ui.inspector.InspectorUiContractTest",
+      "cases": [
+        "inspectorRetainsTheSpecifiedEighteenFiltersInOrder",
+        "nodeMenuRetainsOnlyTheSevenSpecifiedItemsInOrder"
+      ],
+      "reason": "Existing UI preview contract; fixed B/A categories do not explicitly cover standalone UI behavior. Preserve execution; ownership requires decision."
+    },
+    {
+      "path": "app/src/test/java/com/freedom/ui/personalization/PersonalizationCatalogTest.kt",
+      "owner": "PENDING",
+      "report": "app/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.ui.personalization.PersonalizationCatalogTest",
+      "cases": [
+        "catalogContainsSixGroupsAndTwentyNineOrderedChoices",
+        "defaultsMatchTheFrozenDisplayContract"
+      ],
+      "reason": "Existing UI preview contract; fixed B/A categories do not explicitly cover standalone UI behavior. Preserve execution; ownership requires decision."
+    }
+  ],
+  "python": [
+    {
+      "path": "tools/architecture/test_engineering_delivery.py",
+      "owner": "A10",
+      "cases": [
+        "test_inventory_rejects_missing_and_unregistered_sources",
+        "test_required_results_pass",
+        "test_missing_report_or_case_fails",
+        "test_failure_error_skip_duplicate_and_unknown_fail",
+        "test_malformed_report_fails"
+      ]
+    }
+  ]
+}
