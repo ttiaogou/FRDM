@@ -1,12 +1,24 @@
-name: Main gesture verification
+name: Freedom CI
+
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
-  gesture:
+  arch-guard:
+    name: "Group 1 — Architecture boundaries"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Architecture
+        run: python3 tools/architecture/verify.py
+
+  test:
+    name: "Groups 2–3 — Action safety and business closures"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,17 +26,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Architecture
-        run: python3 tools/architecture/verify.py
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
       - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses >/dev/null
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
       - name: Build and test
         run: gradle :gesture:assembleDebug :gesture:testDebugUnitTest --no-daemon
       - name: Require actual tests
@@ -37,3 +47,98 @@ jobs:
           assert len(cases)>=6, 'Missing test cases'
           assert all(c.find('failure') is None and c.find('error') is None and c.find('skipped') is None for c in cases)
           PY
+      - name: Upload Gradle test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Gesture-test-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            gesture/build/test-results/**
+            gesture/build/reports/tests/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Enable only when the actual Main app host and APK build path exist.
+  build-freedom-apk:
+    name: "Group 4 — Build Freedom debug APK"
+    if: ${{ false }}
+    needs: arch-guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build Freedom debug APK
+        run: gradle --no-daemon --build-cache :app:assembleDebug
+
+  # Enable only when the actual Main OCR plugin and its build contract exist.
+  # No OCR dependencies, model downloads or plugin sources are introduced now.
+  build-ocr-plugin-apk:
+    name: "Group 4 — Build OCR plugin debug APK"
+    if: ${{ false }}
+    needs: arch-guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build OCR plugin debug APK
+        run: gradle --no-daemon --build-cache :ocr-plugin:assembleDebug
+
+  codeql:
+    name: "Group 4 — Java and Kotlin CodeQL analysis"
+    needs: arch-guard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+          queries: security-extended,security-and-quality
+      - name: Compile current gesture module for CodeQL
+        run: gradle --no-daemon --no-build-cache :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac
+      - name: Analyze Kotlin and Java
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:java-kotlin"
