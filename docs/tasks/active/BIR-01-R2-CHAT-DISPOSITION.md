@@ -85,3 +85,7 @@ R2-01 完成限定分类任务，当前索引和纠正以 `BIR-01-R2-01-REPORT.m
 ## 7. R2-02 公共导航/弹窗设计记录
 
 本阶段具体设计见 `BIR-01-R2-02-NAVIGATION-POPUP-DESIGN.md` 与 `BIR-01-R2-02-SYMBOL-DISPOSITION.tsv`，源码锚点 `a416f66c6a8283e7d00216c6e9ca01b1ec984d73`。公共返回执行迁入原 MomoNavigationController，专属返回 matcher 与 deck 事实从公共层分离；共用返回采样/gate 各事务实例独立；共用取证 scanner 中性化；公共 popup inspector 统一扫描、物理关闭证据及现有无状态关闭选择，实际关闭仍由原授权父事务持有。本阶段已完成定向符号/接口/状态/旧位置设计；R2-07 全量编译级引用与工程接线闭合未完成，不作为 Codex 单独施工授权。B-10/B-11/B-18/B-29 不核销。
+
+## R2-03 资料页与身份事务设计
+
+已完成限定设计，详见 `BIR-01-R2-03-PROFILE-IDENTITY-DESIGN.md` 与 `BIR-01-R2-03-SYMBOL-DISPOSITION.tsv`。当前源码基线 `fa8b269442c6660baef1897550a787fa4bc60e08`（含 B-29）。纠正详情身份 owner 同时服务招呼 recheck 与私聊、PersonalDynamicVisit 并非附近独有的职责认定。保持 B-10 因果导航、B-29 结构确认及双业务访问实例隔离；未执行生产迁移/全引用闭合/编译/CI/真机。R2-07 精确引用与剩余 wrapper 收敛、R2-08 冻结施工仍未完成。NOT_FOR_IMPLEMENTATION。
