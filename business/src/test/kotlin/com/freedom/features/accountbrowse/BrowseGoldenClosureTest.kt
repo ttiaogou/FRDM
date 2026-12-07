@@ -1833,10 +1833,10 @@ class BrowseGoldenClosureTest {
             val rawEarly = AccessibilityEventEnvelope(
                 scrollEvent, "pkg", "RecyclerView", emptySet(), 11_999L, emptyList(), null, null
             )
-            val origin = com.freedom.core.accessibility.events.InputOriginClassifier()
+            val earlyOriginDecision = com.freedom.core.accessibility.events.InputOriginClassifier()
                 .classify(rawEarly, "DetailActivity", 0L, "pkg")
-            assertEquals(com.freedom.core.accessibility.events.InputOrigin.APPLICATION_INTERNAL, origin.origin)
-            val classifiedEarly = rawEarly.copy(inputOriginDecision = origin)
+            assertEquals(com.freedom.core.accessibility.events.InputOrigin.APPLICATION_INTERNAL, earlyOriginDecision.origin)
+            val classifiedEarly = rawEarly.copy(inputOriginDecision = earlyOriginDecision)
             val early = diagnostic.classifyTargetEvent(classifiedEarly, 11_999L, true, context, 0L, "")
             assertEquals("STARTUP_OR_LAYOUT_EVENT", early.category)
             assertFalse(classifier.requiresInteractionRecheck(classifiedEarly, 11_999L, context))
