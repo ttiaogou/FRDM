@@ -1,10 +1,12 @@
 package com.freedom.ui
 
 import android.content.Context
-import android.widget.Toast
 import android.widget.FrameLayout
+import com.freedom.ui.aimodel.AiModelPage
+import com.freedom.ui.calibration.CalibrationPreview
 import com.freedom.ui.personalization.PersonalizationPage
 import com.freedom.ui.home.HomePage
+import com.freedom.ui.ocr.OcrPreviewScreens
 import com.freedom.ui.settings.MenuDestination
 import com.freedom.ui.settings.SettingsMenu
 
@@ -33,12 +35,11 @@ class UiHost(context: Context) : FrameLayout(context) {
         SettingsMenu(context, floatingPreviewEnabled,
             onFloatingChanged = { floatingPreviewEnabled = it },
             onDestination = { destination ->
-                val message = when (destination) {
-                    MenuDestination.AI_MODEL -> "AI 模型配置界面将在 UI-01D 接入"
-                    MenuDestination.CALIBRATION -> "采样校准界面将在 UI-01D 接入"
-                    MenuDestination.OCR -> "OCR 管理界面将在 UI-01D 接入"
+                when (destination) {
+                    MenuDestination.AI_MODEL -> display(AiModelPage(context) { display(homePage) })
+                    MenuDestination.CALIBRATION -> CalibrationPreview.show(context)
+                    MenuDestination.OCR -> OcrPreviewScreens(context).showManager()
                 }
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
         ).show()
     }
