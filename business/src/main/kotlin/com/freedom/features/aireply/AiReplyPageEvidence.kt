@@ -131,8 +131,11 @@ internal fun windowSessionKey(snapshot: ChatPageSnapshot): String? =
 /** Ordinary history search needs the canonical message area and same session title, but not
  * the composer locator. This is observation evidence only and never satisfies send binding. */
 internal fun searchChatWindowEvidence(snapshot: ChatPageSnapshot): ChatWindowEvidence? {
-    val window = snapshot.messageListTarget?.window?.takeIf { it.windowId >= 0 } ?: return null
-    if (snapshot.packageName.isBlank() || window.packageName != snapshot.packageName) return null
+    val window = snapshot.messageListTarget?.window?.takeIf { it.windowId >= 0 && it.generation >= 0L } ?: return null
+    if (snapshot.packageName.isBlank() || window.packageName != snapshot.packageName ||
+        snapshot.windowIdentityKey() != "${window.packageName}|windowId=${window.windowId}|generation=${window.generation}" ||
+        snapshot.inputFieldTarget?.window?.let { !sameChatWindowGeneration(window, it) } == true
+    ) return null
     val title = snapshot.conversationIdentityKey() ?: return null
     return ChatWindowEvidence(window, title)
 }

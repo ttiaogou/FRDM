@@ -131,8 +131,8 @@ class RecoveredDetailSearchTest(unittest.TestCase):
                       "unreadableVisualReturnIdle()", "hasPendingIdentityReturnReinspectionRequest()",
                       "hasPendingObservedPrivateChatIdentityCapture(target)",
                       "hasObservedPrivateChatIdentityReturn(target)",
-                      "observedTaskLeaseCurrent(binding)", "target.runGeneration == currentRunGeneration()",
-                      "binding.matches(snapshot, windowSessionKey(snapshot))",
+                      "observedPrivateSourceMatches(snapshot, binding)", "binding.chatWindowKey != searchWindowKey",
+                      "target.sourceWindow() == snapshot.messageListTarget?.window",
                       "privateDetailSearchReady(active)",
                       "matchesMessageReadSearchWindowEvidence", "::isPrivateDetailSearchResultCurrent",
                       "PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(initial)",
@@ -142,9 +142,42 @@ class RecoveredDetailSearchTest(unittest.TestCase):
         search_ready_end = runtime.index("    /** Search-only admission for the selected unread row", search_ready_start)
         search_ready = runtime[search_ready_start:search_ready_end]
         self.assertNotIn("AndroidRecoveryExecutionGate.assess", search_ready)
+        self.assertNotIn("collectChatWindowEvidence(snapshot)", search_ready)
+        self.assertNotIn("isVerifiedRecoveredPrivateDetail(snapshot)", search_ready)
+        self.assertIn("snapshot.nodeTreeProbeWalkIncomplete", search_ready)
+        self.assertIn("matchesBoundSelectedPrivateSource(snapshot)", search_ready)
+        self.assertIn("inspection.inputFieldTarget == null && matchesBoundSelectedPrivateSource(inspection)", runtime)
+        selected_source = search_ready.split("private fun matchesBoundSelectedPrivateSource(", 1)[1]
+        for token in ("hasBoundPrivateDetailRecoverySession()", "currentSessionHeaderMatchMode(snapshot) != null",
+                      "currentSessionWindowKey == searchWindowKey", "binding.chatWindowKey == searchWindowKey"):
+            self.assertIn(token, selected_source)
+        local_source = runtime.split("    private fun observedPrivateSourceMatches(", 1)[1].split(
+            "    private fun observedPrivateBindingMatches(", 1)[0]
+        for token in ("observedTaskLeaseCurrent(binding)", "target.runGeneration == currentRunGeneration()",
+                      "ownsTask(PRIVATE_MESSAGES_TASK_ID)", "original.packageName == current.packageName",
+                      "original.windowId == current.windowId", "snapshot.conversationIdentityKey() == target.snapshot.conversationIdentityKey()",
+                      "searchChatWindowEvidence(snapshot)", "!snapshot.nodeTreeProbeWalkIncomplete"):
+            self.assertIn(token, local_source)
+        self.assertNotIn("AndroidRecoveryExecutionGate.assess", observed)
+        self.assertIn("binding.chatWindowKey != windowKey && !returned", observed)
+        self.assertIn("binding.chatSurfaceKey.isEmpty() && surfaceKey.isNotEmpty()", observed)
+        startup = runtime.split("    private fun handlePrivateStartupDetailOwnership(", 1)[1].split(
+            "    private fun prepareUnboundPrivateDetailRecovery(", 1)[0]
+        self.assertIn("if (pendingListRecovery && verified) AndroidRecoveryExecutionGate.assess(", startup)
+        self.assertIn("pendingListRecovery && (!AndroidRecoveryExecutionGate.assess(", startup)
+        self.assertIn("(!pendingListRecovery && !ownsTask(PRIVATE_MESSAGES_TASK_ID))", startup)
+        self.assertIn("completeUnboundPrivateDetailRecovery(observation.observationGeneration)", startup)
+        self.assertNotIn("snapshot.editableInputCount > 0", startup)
         adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
         gesture_readiness = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoGesturePageReadinessInspector.kt").read_text(encoding="utf-8")
         self.assertIn("privateSearchCommandOwner(commandId, window)", adapter)
+        viewport = adapter.split("override fun resolveChatDetailSearchSwipeViewport(", 1)[1].split(
+            "override fun resolveSessionListSwipeViewport(", 1)[0]
+        self.assertIn("snapshot.inputFieldTarget?.window?.let { it != expectedWindow } == true", viewport)
+        self.assertIn("snapshot.nodeTreeProbeWalkIncomplete", viewport)
+        self.assertIn("sameMomoWindowGeneration(window, expectedWindow)", viewport)
+        self.assertIn("extractChatPeerName(inspection.chatTitleText) != expectedPeer", viewport)
+        self.assertNotIn("snapshot.inputFieldTarget?.window != expectedWindow", viewport)
         self.assertNotIn("isPrivateDetailSearchCommand(commandId)", adapter)
         self.assertNotIn("privateDetailSearchCommandConfirmed", gesture_readiness)
         self.assertIn("activeSessionGestureRequestId != commandId", runtime)
@@ -165,6 +198,7 @@ class RecoveredDetailSearchTest(unittest.TestCase):
         ordinary = runtime[runtime.index("    private fun isMessageReadResultCurrent("):
                            runtime.index("    private fun sendConfirmationReadDeferredReason(")]
         self.assertIn("observedPrivateDetailVerified(snapshot) && observedPrivateDetailVerified(active)", ordinary)
+        self.assertIn("(windowSessionKey(snapshot) == null || windowSessionKey(active) == null)", ordinary)
 
 class RecoveryAdmissionTest(unittest.TestCase):
     @classmethod

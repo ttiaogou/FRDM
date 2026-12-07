@@ -1244,10 +1244,14 @@ class AiReplyObservationRuntime(
      * source/header checks. A missing window key still permits the existing preparation
      * state, but cannot manufacture a session binding. */
     private fun establishCurrentSessionBinding(snapshot: ChatPageSnapshot): Boolean {
+        if (isPrivateDetailSearchInFlight()) return false
         currentSessionWindowKey = windowSessionKey(snapshot)
         val selected = currentSessionCandidate
         val chatWindowKey = currentSessionWindowKey
         if (selected == null || chatWindowKey == null) {
+            if (selected != null && snapshot.inputFieldTarget == null &&
+                trySearchUnreadPrivateDetail(null, snapshot)
+            ) return false
             scheduleOpenedSessionVerification()
             return false
         }
@@ -2173,7 +2177,8 @@ class AiReplyObservationRuntime(
             !receivedGreetingsTaskActive &&
             inspection.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
             currentSessionKey != null &&
-            currentSessionWindowKey == windowSessionKey(inspection)
+            (currentSessionWindowKey == windowSessionKey(inspection) ||
+                (inspection.inputFieldTarget == null && matchesBoundSelectedPrivateSource(inspection)))
         // The received-greetings list is deliberately exposed as NON_CHAT, not CHAT_LIST.
         // A live avatar identity profile is an adapter-owned subpage, even when a transient
         // dialog window advances the page generation and the generic navigation receipt
@@ -4145,18 +4150,21 @@ class AiReplyObservationRuntime(
         // Retire old locators even on the first sample; this subpage is not yet a bound visit.
         pageObservationCoordinator.lastPageInspection = snapshot
         unmatchedNavigationObservationPending = false
-        val windowKey = windowSessionKey(snapshot)
-        val surfaceKey = chatSurfaceKey(snapshot)
+        val windowKey = searchChatWindowSessionKey(snapshot)
+        val surfaceKey = chatSurfaceKey(snapshot).orEmpty()
         val verified = observation.status == ObservationStatus.CONFIRMED_PAGE &&
             matchedRouteId == chatDetailRecoveryRoute.routeId &&
             snapshot.packageName == targetPackage() && snapshot.windowIdentityKey() != null &&
-            windowKey != null && surfaceKey != null && snapshot.scannedNodeCount > 0 &&
-            snapshot.messageListCount > 0 && snapshot.editableInputCount > 0 &&
-            !snapshot.nodeTreeProbeWalkIncomplete && !userInteractionActive
-        val readiness = if (verified) runCatching { inspectAndroidRecoveryReadiness(snapshot) }.getOrNull()
-            else null
-        val admission = AndroidRecoveryExecutionGate.assess(snapshot, targetPackage(), readiness)
-        if (!verified || !admission.allowed) {
+            windowKey != null && snapshot.scannedNodeCount > 0 &&
+            snapshot.messageListCount > 0 &&
+            !snapshot.nodeTreeProbeWalkIncomplete && !userInteractionActive &&
+            (!historicalManualDetail || windowSessionKey(snapshot) != null)
+        // Only a pending recovery may earn recovery admission. A live parent's local
+        // identity preparation does not reacquire the task or require Android recovery READY.
+        val admission = if (pendingListRecovery && verified) AndroidRecoveryExecutionGate.assess(
+            snapshot, targetPackage(), runCatching { inspectAndroidRecoveryReadiness(snapshot) }.getOrNull()
+        ) else null
+        if (!verified || (pendingListRecovery && admission?.allowed != true)) {
             pageRecoveryVerificationGate.reset(gate)
             if (pendingListRecovery) recoveryContext.invalidateFingerprint()
             val detailReason = when {
@@ -4165,26 +4173,18 @@ class AiReplyObservationRuntime(
                 snapshot.packageName != targetPackage() -> "PACKAGE_NOT_MATCHED"
                 snapshot.windowIdentityKey() == null -> "WINDOW_IDENTITY_MISSING"
                 windowKey == null -> "WINDOW_SESSION_KEY_MISSING"
-                surfaceKey == null -> "CHAT_SURFACE_KEY_MISSING"
                 snapshot.scannedNodeCount <= 0 -> "NODE_SCAN_EMPTY"
                 snapshot.messageListCount <= 0 -> "MESSAGE_REGION_MISSING"
-                snapshot.editableInputCount <= 0 -> "EDITABLE_INPUT_MISSING"
                 snapshot.nodeTreeProbeWalkIncomplete -> "NODE_TREE_TRUNCATED"
                 userInteractionActive -> "USER_INTERACTION_ACTIVE"
-                else -> "ANDROID_READINESS_${admission.reasonCode}"
+                historicalManualDetail && windowSessionKey(snapshot) == null -> "HISTORICAL_BINDING_UNCONFIRMED"
+                else -> "ANDROID_READINESS_${admission?.reasonCode ?: "UNCONFIRMED"}"
             }
-            onLog("PRIVATE_STARTUP_DETAIL_OWNERSHIP_WAIT reason=${if (!verified) "PAGE_EVIDENCE" else admission.reasonCode};detailReason=$detailReason;" +
+            onLog("PRIVATE_STARTUP_DETAIL_OWNERSHIP_WAIT reason=${if (!verified) "PAGE_EVIDENCE" else admission?.reasonCode ?: "UNCONFIRMED"};detailReason=$detailReason;" +
                 "walkTruncated=${snapshot.nodeTreeProbeWalkTruncated};evidenceTruncated=${snapshot.nodeTreeProbeEvidenceTruncated};" +
                 "walkStopReason=${snapshot.nodeTreeProbeWalkStopReason};visitedNodeCount=${snapshot.nodeTreeProbeVisitedNodeCount}")
             scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
             return true
-        }
-        if (historicalManualDetail) {
-            val historical = privateMessagesTraversalTaskExecutor.currentUnfinishedSession()
-            currentSessionKey = historical?.verifiedKey ?: historical?.sourceKey
-            currentSessionWindowKey = windowKey
-            onLog("OBSERVED_PRIVATE_HISTORICAL_DETAIL_BOUND checkpointRetained=true;" +
-                "identityReverificationRequired=true;titleAndConversationRecheck=true")
         }
         // The existing lease is retained, but this unbound page cannot start message work.
         if (ownsTask(PRIVATE_MESSAGES_TASK_ID) && !observedDetailSupported) {
@@ -4204,7 +4204,8 @@ class AiReplyObservationRuntime(
             scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
             return true
         }
-        val key = "$generation|$windowKey|$surfaceKey|${if (pendingListRecovery) recoveryContext.checkpointId else ""}"
+        val messageRegion = snapshot.messageListTarget?.path?.childIndices?.joinToString(".") ?: return true
+        val key = "$generation|$windowKey|$messageRegion|${if (pendingListRecovery) recoveryContext.checkpointId else ""}"
         val stable = pageRecoveryVerificationGate.observe(gate, key)
         val recoveryStable = !pendingListRecovery || recoveryContext.observeTarget(chatDetailRecoveryRoute.routeId, key)
         if (!stable || !recoveryStable) {
@@ -4212,13 +4213,14 @@ class AiReplyObservationRuntime(
             scheduleFullInspectionAfter(350L)
             return true
         }
-        // Re-evaluate the live Android gate before claiming through the existing coordinator.
-        val beforeClaim = runCatching { inspectAndroidRecoveryReadiness(snapshot) }.getOrNull()
-        if (generation != currentRunGeneration() || !isAiReplyActive() ||
-            !AndroidRecoveryExecutionGate.assess(snapshot, targetPackage(), beforeClaim).allowed ||
-            ((pendingListRecovery || !ownsTask(PRIVATE_MESSAGES_TASK_ID)) &&
+        // Re-evaluate recovery only when resuming a real checkpoint; ordinary admission
+        // consumes the still-current parent lease and must not claim it again.
+        if (generation != currentRunGeneration() || !isAiReplyActive() || userInteractionActive ||
+            (pendingListRecovery && (!AndroidRecoveryExecutionGate.assess(snapshot, targetPackage(),
+                runCatching { inspectAndroidRecoveryReadiness(snapshot) }.getOrNull()).allowed ||
                 !claimTaskOwnership(PRIVATE_MESSAGES_TASK_ID, "已启动私人消息任务的聊天子页面双快照验证完成",
-                    verifiedHandoff = pendingListRecovery))
+                    verifiedHandoff = true))) ||
+            (!pendingListRecovery && !ownsTask(PRIVATE_MESSAGES_TASK_ID))
         ) {
             pageRecoveryVerificationGate.reset(gate)
             if (pendingListRecovery) recoveryContext.invalidateFingerprint()
@@ -4235,11 +4237,18 @@ class AiReplyObservationRuntime(
             return true
         }
         pageRecoveryVerificationGate.reset(gate)
+        if (historicalManualDetail) {
+            val historical = privateMessagesTraversalTaskExecutor.currentUnfinishedSession()
+            currentSessionKey = historical?.verifiedKey ?: historical?.sourceKey
+            currentSessionWindowKey = windowSessionKey(snapshot)
+            onLog("OBSERVED_PRIVATE_HISTORICAL_DETAIL_BOUND checkpointRetained=true;" +
+                "identityReverificationRequired=true;titleAndConversationRecheck=true")
+        }
         onLog("PRIVATE_STARTUP_DETAIL_OWNERSHIP_RESTORED task=$PRIVATE_MESSAGES_TASK_ID;binding=false;listStartupPreserved=true")
         // The list initialization and cursor stay unchanged. No synthetic row/tap ticket.
         if (target != null) {
             val sourceWindowKey = snapshot.windowIdentityKey()
-            if (target.sourceWindow() != null && sourceWindowKey != null && windowKey != null && surfaceKey != null) {
+            if (target.sourceWindow() != null && sourceWindowKey != null && windowKey != null) {
                 invalidatePendingMessageRead()
                 privateMessagesTraversalTaskExecutor.currentSessionBinding = CurrentSessionBinding(
                     sourceWindowKey, null, null, null, windowKey, surfaceKey, observedDetailTarget = target,
@@ -4338,6 +4347,23 @@ class AiReplyObservationRuntime(
         if (taskCoordinator == null) ownsTask(PRIVATE_MESSAGES_TASK_ID)
         else binding.observedTaskLease?.let { taskCoordinator.isCurrent(it) } == true
 
+    /** Local source proof for an observed visit. A profile return can advance the
+     * window generation only through the original independent return receipt. */
+    private fun observedPrivateSourceMatches(
+        snapshot: ChatPageSnapshot, binding: CurrentSessionBinding
+    ): Boolean {
+        val target = binding.observedDetailTarget ?: return false
+        val original = target.sourceWindow() ?: return false
+        val current = searchChatWindowEvidence(snapshot)?.window ?: return false
+        return sessionRunStarted && isAiReplyActive() && !receivedGreetingsTaskActive &&
+            ownsTask(PRIVATE_MESSAGES_TASK_ID) && target.runGeneration == currentRunGeneration() &&
+            observedTaskLeaseCurrent(binding) && isChatDetailForPackage(snapshot, targetPackage()) &&
+            original.packageName == current.packageName && original.windowId == current.windowId &&
+            snapshot.scannedNodeCount > 0 && snapshot.messageListCount > 0 &&
+            !snapshot.nodeTreeProbeWalkIncomplete &&
+            snapshot.conversationIdentityKey() == target.snapshot.conversationIdentityKey()
+    }
+
     private fun observedPrivateBindingMatches(snapshot: ChatPageSnapshot): Boolean {
         val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding ?: return false
         val target = binding.observedDetailTarget ?: return false
@@ -4421,6 +4447,19 @@ class AiReplyObservationRuntime(
             val sameDetail = observation.status == ObservationStatus.CONFIRMED_PAGE &&
                 matchedRouteId == chatDetailRecoveryRoute.routeId && observedPrivateBindingMatches(snapshot)
             if (!sameDetail) {
+                // Missing composer on the same confirmed visit is a local capability wait,
+                // not a departure or a reason to recreate a recovery transaction.
+                if (observation.status == ObservationStatus.CONFIRMED_PAGE &&
+                    matchedRouteId == chatDetailRecoveryRoute.routeId && snapshot.inputFieldTarget == null &&
+                    observedPrivateSourceMatches(snapshot, binding) &&
+                    binding.chatWindowKey == searchChatWindowSessionKey(snapshot)
+                ) {
+                    if (sessionManagerState == SessionManagerState.READING_SESSION &&
+                        !userInteractionActive && trySearchUnreadPrivateDetail(null, snapshot)
+                    ) return true
+                    scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
+                    return true
+                }
                 requestUnifiedPauseAndCheckpoint(PRIVATE_MESSAGES_TASK_ID, "OBSERVED_DETAIL_DEPARTED")
                 scheduleFullInspectionAfter(0L)
                 return true
@@ -4429,10 +4468,7 @@ class AiReplyObservationRuntime(
             if (privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed) {
                 return continueConfirmedPrivateCompletion(snapshot)
             }
-            if (!observedPrivateDetailVerified(snapshot) ||
-                !AndroidRecoveryExecutionGate.assess(snapshot, targetPackage(),
-                    runCatching { inspectAndroidRecoveryReadiness(snapshot) }.getOrNull()).allowed
-            ) {
+            if (!observedPrivateDetailVerified(snapshot)) {
                 scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
                 return true
             }
@@ -4474,30 +4510,42 @@ class AiReplyObservationRuntime(
         }
         val originalWindow = target.sourceWindow()
         val currentWindow = snapshot.messageListTarget?.window
-        val sameSource = originalWindow != null && currentWindow != null &&
-            originalWindow.packageName == currentWindow.packageName &&
-            originalWindow.windowId == currentWindow.windowId &&
-            snapshot.conversationIdentityKey() == target.snapshot.conversationIdentityKey()
-        val readiness = runCatching { inspectAndroidRecoveryReadiness(snapshot) }.getOrNull()
-        val windowKey = windowSessionKey(snapshot)
-        val surfaceKey = chatSurfaceKey(snapshot)
-        if (!sameSource || windowKey == null || surfaceKey == null) {
-            retireObservedPrivateDetail("DETAIL_IDENTITY_CHANGED")
-            scheduleFullInspectionAfter(350L)
-            return true
-        }
-        if (!AndroidRecoveryExecutionGate.assess(snapshot, targetPackage(), readiness).allowed ||
-            userInteractionActive
+        val windowKey = searchChatWindowSessionKey(snapshot)
+        val surfaceKey = chatSurfaceKey(snapshot).orEmpty()
+        // Incomplete local observation in the same original window is not a new target.
+        // Wait without consuming a capture/return receipt or admitting any message work.
+        if (originalWindow != null && originalWindow == currentWindow &&
+            (snapshot.nodeTreeProbeWalkIncomplete || snapshot.conversationIdentityKey() == null)
         ) {
             scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
             return true
         }
-        if (observedPrivateDetailVerified(snapshot)) {
-            continueObservedPrivateMemoryOrRead(snapshot, target)
+        if (!observedPrivateSourceMatches(snapshot, binding) || windowKey == null) {
+            retireObservedPrivateDetail("DETAIL_IDENTITY_CHANGED")
+            scheduleFullInspectionAfter(350L)
+            return true
+        }
+        if (userInteractionActive || !canPerformPrivateMessagesUiAction()) {
+            scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
+            return true
+        }
+        if (binding.observedVerifiedIdentity != null) {
+            if (binding.chatWindowKey != windowKey) {
+                retireObservedPrivateDetail("VERIFIED_DETAIL_WINDOW_CHANGED")
+                scheduleFullInspectionAfter(350L)
+                return true
+            }
+            // The verified ID and actual profile return may arrive before the composer.
+            // Bind the complete surface only when it is freshly available in that same visit.
+            if (binding.chatSurfaceKey.isEmpty() && surfaceKey.isNotEmpty()) {
+                privateMessagesTraversalTaskExecutor.currentSessionBinding = binding.copy(chatSurfaceKey = surfaceKey)
+            }
+            if (observedPrivateDetailVerified(snapshot)) continueObservedPrivateMemoryOrRead(snapshot, target)
+            else scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
             return true
         }
         val returned = chatSessionManagementPort.hasObservedPrivateChatIdentityReturn(target)
-        if (!binding.matches(snapshot, windowKey) && !returned) {
+        if (binding.chatWindowKey != windowKey && !returned) {
             retireObservedPrivateDetail("DETAIL_WINDOW_CHANGED_WITHOUT_RETURN")
             scheduleFullInspectionAfter(350L)
             return true
@@ -4514,12 +4562,14 @@ class AiReplyObservationRuntime(
             privateMessagesTraversalTaskExecutor.currentSessionBinding = binding.copy(chatWindowKey = windowKey, chatSurfaceKey = surfaceKey,
                 observedVerifiedIdentity = identity)
             onLog("OBSERVED_PRIVATE_CHAT_IDENTITY_VERIFIED source=PROFILE_RETURN;listCursorPreserved=true")
-            continueObservedPrivateMemoryOrRead(snapshot, target)
+            if (surfaceKey.isNotEmpty()) continueObservedPrivateMemoryOrRead(snapshot, target)
+            else scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
         } else if (returned && outcome.failureReason == "IDENTITY_CONFLICT") {
             // No synthetic source row or name-only reply. Reuse the rejected-session
             // return path, bound to this observed detail's original visit and lease.
             onLog("OBSERVED_PRIVATE_CHAT_IDENTITY_CONFLICT returnVerified=true;nextAction=SKIP_CURRENT_TARGET;reply=false")
-            scheduleRejectedSessionReturn(snapshot, target)
+            if (surfaceKey.isNotEmpty()) scheduleRejectedSessionReturn(snapshot, target)
+            else scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
         } else if (returned && outcome.awaiting &&
             chatSessionManagementPort.consumeObservedPrivateChatIdentityReturn(target)
         ) {
@@ -5641,6 +5691,15 @@ class AiReplyObservationRuntime(
                 ) scheduleReturnToSessionList(snapshot)
                 return
             }
+            if (!receivedGreetingsTaskActive && snapshot.inputFieldTarget == null &&
+                privateMessagesTraversalTaskExecutor.currentSessionBinding != null &&
+                sessionManagerState == SessionManagerState.READING_SESSION &&
+                !hasSendReadObligation(snapshot) && !isSendControlRecoveryPending()
+            ) {
+                if (!trySearchUnreadPrivateDetail(null, snapshot))
+                    scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
+                return
+            }
             if (privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedDetailTarget != null) {
                 if (privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted == true &&
                     observedPrivateDetailVerified(snapshot) &&
@@ -5698,6 +5757,11 @@ class AiReplyObservationRuntime(
         active: ChatPageSnapshot
     ): Boolean {
         if (batch.status == MessageReadStatus.WINDOW_STALE) return false
+        // Composer-absent preparation now uses the isolated structure-only search.
+        // A delayed ordinary batch must never enter draft/send business on that evidence.
+        if (sessionRunStarted && !receivedGreetingsTaskActive &&
+            (windowSessionKey(snapshot) == null || windowSessionKey(active) == null)
+        ) return false
         // Before binding, a selected unread visit may perform only the already authorized
         // history read/search. Its source row, target window and exact chat header remain
         // bound; a transient missing composer does not make the message-list window stale.
@@ -6658,7 +6722,7 @@ class AiReplyObservationRuntime(
         val traversal = privateMessagesTraversalTaskExecutor
         val entry = traversal.currentUnfinishedSession()
         if (entry?.replyRequestKey != null) return false
-        val binding = traversal.currentSessionBinding ?: return isSelectedUnreadSearchVisit(snapshot)
+        val binding = traversal.currentSessionBinding ?: return isSelectedUnreadSearchVisit(snapshot, allowOpening = true)
         if (binding.observedDetailTarget != null) {
             if (privateListRecoveryReasonAfterObservedDetail == null) return false
             val conversation = snapshot.conversationIdentityKey() ?: return false
@@ -6684,33 +6748,44 @@ class AiReplyObservationRuntime(
         if (!unreadableVisualReturnIdle(currentRequestId) || receivedGreetingsTaskActive ||
             !canPerformPrivateMessagesUiAction() || !privateDetailSearchEligible(snapshot) ||
             snapshot.packageName != targetPackage() || snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
-            isSemanticallyUnconfirmed(snapshot) ||
+            snapshot.scannedNodeCount <= 0 || snapshot.messageListCount <= 0 ||
+            snapshot.nodeTreeProbeWalkIncomplete || isSemanticallyUnconfirmed(snapshot) ||
             chatSessionManagementPort.hasPendingIdentityReturnReinspectionRequest()
         ) return false
+        val searchWindowKey = searchChatWindowSessionKey(snapshot) ?: return false
         val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding
-            ?: return currentSessionHeaderMatchMode(snapshot) != null && isSelectedUnreadSearchVisit(snapshot)
+            ?: return currentSessionHeaderMatchMode(snapshot) != null && isSelectedUnreadSearchVisit(snapshot, allowOpening = true)
         val target = binding.observedDetailTarget
-        if (target != null && !binding.observedBusinessAdmitted) {
-            // The original recovery already earned two samples and the task lease. Its retained
-            // source snapshot and binding.matches prove this conversation title; currentSessionName
-            // may be absent because the list visit was not a selected unread row. This grants only
-            // a list-only structural probe/swipe, not platform identity or business authority.
-            return sessionManagerState == SessionManagerState.WAITING_FOR_SESSION_LIST &&
-                target.runGeneration == currentRunGeneration() && observedTaskLeaseCurrent(binding) &&
-                target.sourceWindow() != null && target.sourceWindow() == snapshot.messageListTarget?.window &&
-                snapshot.conversationIdentityKey() == target.snapshot.conversationIdentityKey() &&
-                binding.matches(snapshot, windowSessionKey(snapshot)) &&
-                !chatSessionManagementPort.hasPendingObservedPrivateChatIdentityCapture(target) &&
-                !chatSessionManagementPort.hasObservedPrivateChatIdentityReturn(target)
+        if (target != null) {
+            if (!observedPrivateSourceMatches(snapshot, binding) || binding.chatWindowKey != searchWindowKey ||
+                chatSessionManagementPort.hasPendingObservedPrivateChatIdentityCapture(target) ||
+                chatSessionManagementPort.hasObservedPrivateChatIdentityReturn(target)
+            ) return false
+            if (!binding.observedBusinessAdmitted) {
+                return sessionManagerState == SessionManagerState.WAITING_FOR_SESSION_LIST &&
+                    target.sourceWindow() == snapshot.messageListTarget?.window
+            }
+            return sessionManagerState == SessionManagerState.READING_SESSION &&
+                hasBoundPrivateDetailRecoverySession() && currentSessionWindowKey == searchWindowKey
         }
-        if (currentSessionHeaderMatchMode(snapshot) == null) return false
         return sessionManagerState == SessionManagerState.READING_SESSION &&
-            currentSessionWindowKey != null && currentSessionWindowKey == searchChatWindowSessionKey(snapshot) &&
-            isVerifiedRecoveredPrivateDetail(snapshot)
+            matchesBoundSelectedPrivateSource(snapshot)
+    }
+
+    /** The same already selected visit can retain its route and prepare a search while
+     * a composer is unavailable; this is not complete identity or business binding. */
+    private fun matchesBoundSelectedPrivateSource(snapshot: ChatPageSnapshot): Boolean {
+        val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding ?: return false
+        val searchWindowKey = searchChatWindowSessionKey(snapshot) ?: return false
+        return binding.observedDetailTarget == null && hasBoundPrivateDetailRecoverySession() &&
+            isChatDetailForPackage(snapshot, targetPackage()) && snapshot.scannedNodeCount > 0 &&
+            snapshot.messageListCount > 0 && !snapshot.nodeTreeProbeWalkIncomplete &&
+            currentSessionHeaderMatchMode(snapshot) != null && isExpectedPrivateSessionDetail(snapshot) &&
+            currentSessionWindowKey == searchWindowKey && binding.chatWindowKey == searchWindowKey
     }
 
     /** Search-only admission for the selected unread row before identity/session binding. */
-    private fun isSelectedUnreadSearchVisit(snapshot: ChatPageSnapshot): Boolean {
+    private fun isSelectedUnreadSearchVisit(snapshot: ChatPageSnapshot, allowOpening: Boolean = false): Boolean {
         val candidate = currentSessionCandidate ?: return false
         val selectedKey = ChatSessionManagementPolicy.stableSessionKey(candidate)
         val expected = privateMessagesTraversalTaskExecutor.expectedPrivateSessionDetailNavigation
@@ -6718,7 +6793,8 @@ class AiReplyObservationRuntime(
         val sourceWindow = candidate.rowTarget.window
         val sourceKey = listOf(sourceWindow.packageName, sourceWindow.windowId, sourceWindow.generation)
             .joinToString("|")
-        return sessionManagerState == SessionManagerState.READING_SESSION &&
+        return (sessionManagerState == SessionManagerState.READING_SESSION ||
+            (allowOpening && sessionManagerState == SessionManagerState.OPENING_SESSION)) &&
             ownsTask(PRIVATE_MESSAGES_TASK_ID) && candidate.unreadStatus == ChatUnreadStatus.UNREAD &&
             currentSessionKey == selectedKey && expected.sessionKey == selectedKey &&
             expected.sourceWindowKey == sourceKey &&
@@ -6740,6 +6816,10 @@ class AiReplyObservationRuntime(
         matchesMessageReadSearchWindowEvidence(snapshot, batch, active)
 
     private fun schedulePrivateDetailSearchRecheck(reason: String) {
+        if (sessionManagerState == SessionManagerState.OPENING_SESSION) {
+            scheduleOpenedSessionVerification()
+            return
+        }
         val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding
         if (binding?.observedDetailTarget != null && !binding.observedBusinessAdmitted) {
             scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
@@ -10231,8 +10311,6 @@ class AiReplyObservationRuntime(
             val current = runCatching { readPageSnapshot(AiReplyPageReadPurpose.RETURN_NAVIGATION_VERIFY) }.getOrNull()
             val observedVisit = privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted == true
             if (observedVisit && (current == null || !observedPrivateDetailVerified(current) ||
-                    !AndroidRecoveryExecutionGate.assess(current, targetPackage(),
-                        runCatching { inspectAndroidRecoveryReadiness(current) }.getOrNull()).allowed ||
                     isSendConfirmationPending() || isSendControlRecoveryPending()
                 )) {
                 requestUnifiedPauseAndCheckpoint(PRIVATE_MESSAGES_TASK_ID, "OBSERVED_DETAIL_RETURN_UNVERIFIED")

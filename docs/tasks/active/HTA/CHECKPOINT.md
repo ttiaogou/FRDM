@@ -828,3 +828,11 @@
 - B-06：删除命令 ID 非空及私聊搜索前缀的正向空 Activity 授权；现有父租约与实际 pending command/visit、当前窗口及结构证据共同确认，统一安全检查成功后才投影 transactionChildWindowConfirmed。保留附近、相册/发送、评论、个人访问的实际事务与目标校验，以及原全局写权、遮挡、窗口/代次校验。地点返回继续消费原关联窗口证据。R2 的普通读取/身份与恢复门禁未提前修改。
 - 测试：在既有 MomoPageObservationProtectionTest、BrowseGoldenClosureTest、PrivateMessagesGoldenClosureTest 中覆盖未知、误归属、正向实际子页、错误代次、伪命令、过期命令和遮挡；更新旧架构结构断言以检验新 owner 证据，不删测试文件。本环境只有 GitHub 授权接口，无完整本地 Gradle 工作区；远端 CI、实际 Android 连续派发及真机回归待验，不记录为通过，不正式核销。
 - R1 首轮 CI [47744739714](https://github.com/ttiaogou/FRDM/actions/runs/47744739714) FAILURE：架构 311/312，唯一失败为 A05 的 test_private_detail_search_settle_rejection_releases_only_its_request_and_recovers；动作安全及业务闭环组 SUCCESS，后续构建跳过。根因为 R1 将手势结果接线从 lambda 改为 GestureExecutionListener.onResult 后遗漏该用例的旧文本定位。修复仅在既有 test_lifecycle_recovery.py 中显式定位实际 listener/onResult，限定回调范围；原六项恢复断言、去除恢复交接的独立负向退化断言均保留，新增定位唯一性及边界存在断言。按现行源码复核正向和去除恢复调用负向均符合预期（非完整 unittest/Gradle 执行）；生产源码不改，修复提交 CI_PENDING，设备 NOT_RUN，未核销。
+
+## HTA-R2 — B-01 / B-02 / B-21（返工实施，CI_PENDING；未核销）
+
+- 基线 PP-DEV `3088d1903274a5e326689d31c3258a221e585c2c`，R1 修复 CI [47745265124](https://github.com/ttiaogou/FRDM/actions/runs/47745265124) SUCCESS；R1 工程门禁通过，真机仍 NOT_RUN。已阅读 AGENTS.md、适用分片、专项方案及治理台账。
+- B-01：核查 R1 HEAD 的11处 AndroidRecoveryExecutionGate.assess。原1666恢复准入、1993招呼主列表首次准入、4158/4218真实列表检查点恢复分支、9822拒绝/冲突返回、10100已确认返回的异常重试、10985/11013不可读延期/历史安全返还保留；普通已持有父租约的观察式详情接纳不再执行恢复准入/重新 claim，普通已确认详情读取、身份准备与正常观察式返回移除恢复门禁（原4433/4489/10234）。原平台最终派发安全、发送证据及真正恢复双样本不变。
+- B-02：已选未读 OPENING_SESSION 未具备 composer 时，接既有隔离结构搜索；已绑定、观察式访问用当前消息区窗口+会话键+真实父租约，不使用完整 composer/surface 绑定。Momo 实际 resolveChatDetailSearchSwipeViewport 退役 composer 必须存在的判断，但存在的 composer 必须仍属同一窗口；保留实时结构、标题、窗口、唯一可滚列表、遮挡及安全范围。普通消息批次回调不接受 composer 缺失的私聊数据；历史、未决发送及 OCR/模型/发送严格门禁原样保留。标题完全缺失或页指纹不成立仍不放行：缺可靠同联系人证据，原 reader/fingerprint 合同未获修改授权；明确留项，不冒充闭环。
+- B-21：观察式详情双样本使用本次真实消息区及会话证据，允许已确认详情暂缺输入框。身份捕获继续复用原 ObservedPrivateChatIdentityTarget/Adapter/真实 profile return；空 surface 只是准备态，真实 ID 和返回可先确认，完整 surface 在同一会话窗口新鲜出现后才接续业务；错误窗口、错会话、旧代次、截断扫描及冷启动仍拒绝，身份冲突仍需安全返回，不降低发送绑定。历史手动详情仍需完整绑定证据，历史键只在双样本/真实准入完成后赋值，不改持久化及遍历规则。
+- 在既有 PrivateMessagesGoldenClosureTest 增加同一黄金搜索场景的无输入框变体、完整父租约普通观察式无输入框采集/返回后等完整绑定才业务接纳变体、错窗/标题等负例；原测试仍执行。迁移现有 A05 定位与安全断言至实际新证据链。无新增/删除文件；不改 AGENTS、指纹算法、手势算法/参数/默认配置。未独立运行完整 Gradle/架构 unittest，远端 CI_PENDING；Android 实际页面指纹、头像采集/返回、空输入框及设备行为 NOT_RUN。未核销；下一批 R3 在工程门禁通过后进行。

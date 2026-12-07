@@ -147,8 +147,11 @@ import org.junit.Assert.assertNotNull
 
 class PrivateMessagesGoldenClosureTest {
     @Test
-    fun m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness() =
+    fun m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness() {
         GoldenRuntimeFailureInjections.m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness(::cardOnlySearchBatch, searchListBounds)
+        GoldenRuntimeFailureInjections.m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness(
+            ::cardOnlySearchBatch, searchListBounds, composerMissing = true)
+    }
 
     private fun routingPage(
         semanticPage: String,
@@ -394,6 +397,7 @@ class PrivateMessagesGoldenClosureTest {
             .m04dObservedPrivateFollowUpsFinishInOrderBeforeTraversalCompletion()
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
+        GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail(composerMissing = true)
         GoldenRuntimeFailureInjections.verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit()
         GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling()
         GoldenRuntimeFailureInjections.verifyUnboundPrivateRecoveryVetoesFinalWrites()
@@ -2490,6 +2494,9 @@ internal object GoldenRuntimeFailureInjections {
             // and conversation title; a temporarily absent composer is irrelevant to this
             // read-only path and does not weaken the strict send/session evidence above.
             assertTrue(matchesMessageReadSearchWindowEvidence(missingComposer, batch, missingComposer))
+            for (bad in listOf(foreignGeneration, foreignWindow, foreignPackage, missingTitle, negativeId)) {
+                assertNull(searchChatWindowEvidence(bad))
+            }
             assertFalse(matchesMessageReadSearchWindowEvidence(
                 missingComposer, batch, missingComposer.copy(chatTitleText = "与Different Contact对话")))
             assertFalse(matchesMessageReadSearchWindowEvidence(
@@ -5044,7 +5051,7 @@ internal object GoldenRuntimeFailureInjections {
             fixture.runtime.reset("test stop")
         }
 
-        fun m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness(cardBatch: (String) -> ChatMessageBatch, listBounds: ScreenRect) {
+        fun m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness(cardBatch: (String) -> ChatMessageBatch, listBounds: ScreenRect, composerMissing: Boolean = false) {
             val fixture = capturedScrollRecoveryFixture(observedDetail = true)
             fixture.listener.onResult(GestureExecutionResult(fixture.request.id, GestureExecutionStatus.CANCELLED))
             runUntilShortestDelay(fixture.scheduler, 40) {
@@ -5056,7 +5063,9 @@ internal object GoldenRuntimeFailureInjections {
                 val key = "${window.packageName}|${window.windowId}|${window.generation}|conversation=${snapshot.conversationIdentityKey()}"
                 cardBatch(key)
             }
-            fixture.port.page = chatDetailSnapshot()
+            fixture.port.page = chatDetailSnapshot().let {
+                if (composerMissing) it.copy(inputFieldTarget = null, editableInputCount = 0, sendActionCount = 0) else it
+            }
             fixture.runtime.schedule(event(AccessibilityEventType.WINDOW_STATE_CHANGED))
             runUntilShortestDelay(fixture.scheduler, 80) {
                 fixture.latestRequest()?.id?.startsWith("private-detail-search-") == true
@@ -5080,6 +5089,11 @@ internal object GoldenRuntimeFailureInjections {
             )
             runUntilShortestDelay(fixture.scheduler, 80) { fixture.port.observedDetailTarget != null }
             assertEquals(original, fixture.savedCheckpoint())
+            if (composerMissing) {
+                val captured = requireNotNull(fixture.port.observedDetailTarget)
+                assertNull(captured.snapshot.inputFieldTarget)
+                assertEquals(searchWindow, captured.sourceWindow())
+            }
             assertEquals(2, fixture.dispatchedGestures())
             assertEquals(0, fixture.port.ocrAsyncReadRequests)
             assertEquals(0, fixture.port.persistedChatSamples)
@@ -5736,10 +5750,11 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         /** G-PRIVATE: reproduce the manual detail admission boundary without raw device data. */
-        fun verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail() {
+        fun verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail(composerMissing: Boolean = false) {
             val scheduler = SharedRuntimeTestScheduler()
             val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
             val logs = ArrayList<String>()
+            var recoveryReadinessReads = 0
             val port = FakeChatPort().apply {
                 sessionRunEnabled = true
                 verifiedMessageWorkAreaNavigationSupported = true
@@ -5756,7 +5771,10 @@ internal object GoldenRuntimeFailureInjections {
                 targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { true },
                 onLog = logs::add,
-                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                inspectAndroidRecoveryReadiness = { page ->
+                    recoveryReadinessReads++
+                    testAndroidRecoveryReadiness(page)
+                },
                 fullInspectionDebounceMs = 300L,
                 regionRefreshDebounceMs = 500L
             )
@@ -5773,14 +5791,15 @@ internal object GoldenRuntimeFailureInjections {
             ).apply { isAccessible = true }
             val route = ChatDetailRecoveryRouteAdapter {}.routeId
             val semantics = AiReplyPageObservationSemantics()
-            val overflow = chatDetailSnapshot(windowGeneration = 4L).copy(
+            val complete = chatDetailSnapshot(windowGeneration = 4L).copy(
                 windowGeneration = 4L,
                 nodeTreeProbeVisitedNodeCount = 188,
                 nodeTreeProbeTruncated = true,
                 nodeTreeProbeWalkTruncated = false,
                 nodeTreeProbeEvidenceTruncated = true
             )
-            val noComposer = overflow.copy(inputFieldTarget = null)
+            val noComposer = complete.copy(inputFieldTarget = null, editableInputCount = 0, sendActionCount = 0)
+            val overflow = if (composerMissing) noComposer else complete
             assertEquals(
                 overflow.messageListTarget?.window,
                 ObservedPrivateChatIdentityTarget(noComposer, 0L, "visit").sourceWindow()
@@ -5810,7 +5829,12 @@ internal object GoldenRuntimeFailureInjections {
             }
             assertNull(ObservedPrivateChatIdentityTarget(incomplete, 0L, "visit").sourceWindow())
             assertNull(ObservedPrivateChatIdentityTarget(legacyIncomplete, 0L, "visit").sourceWindow())
+            val readinessReadsBefore = recoveryReadinessReads
             observe(legacyIncomplete)
+            assertNotAdmitted()
+            observe(overflow.copy(chatTitleText = null))
+            assertNotAdmitted()
+            observe(wrongComposerWindow)
             assertNotAdmitted()
             observe(overflow)
             assertNotAdmitted()
@@ -5824,9 +5848,35 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals(PrivateMessagesTaskController.TASK_ID, coordinator.currentLease()?.taskId)
             assertTrue(logs.any { it.contains("OBSERVED_PRIVATE_CHAT_BOUND") })
             assertTrue(ObservedPrivateChatIdentityTarget(overflow, 0L, "visit").sourceWindow() != null)
+            assertEquals(readinessReadsBefore, recoveryReadinessReads)
             // Admission establishes only the observed target, not permission to reply or count.
             assertEquals(0, port.messageReads)
             assertEquals(0, port.navigateBackCalls)
+            if (composerMissing) {
+                observeRecovery(runtime)
+                val captured = requireNotNull(port.observedDetailTarget)
+                assertNull(captured.snapshot.inputFieldTarget)
+                assertEquals(noComposer.messageListTarget?.window, captured.sourceWindow())
+                val originalLease = coordinator.currentLease()
+                port.observedDetailOutcome = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(
+                    snapshotId = "profile-proof", temporaryUserId = "observed-visit",
+                    contactId = "verified-private-contact", confidence = ContactIdentityConfidence.PLATFORM_ID_VERIFIED
+                ))
+                port.observedDetailReturnPending = true
+                observeRecovery(runtime)
+                assertFalse(port.observedDetailReturnPending)
+                assertTrue(logs.any { it.contains("OBSERVED_PRIVATE_CHAT_IDENTITY_VERIFIED") })
+                assertFalse(logs.any { it.contains("OBSERVED_PRIVATE_BUSINESS_ADMITTED") })
+                assertEquals(0, port.messageReads)
+                assertEquals(0, port.ocrAsyncReadRequests)
+                assertEquals(0, port.persistedChatSamples)
+                assertEquals(originalLease, coordinator.currentLease())
+                port.page = complete
+                observeRecovery(runtime)
+                assertTrue(logs.any { it.contains("OBSERVED_PRIVATE_BUSINESS_ADMITTED") })
+                assertEquals(originalLease, coordinator.currentLease())
+            }
+            runtime.reset("test stop")
         }
 
         private fun requestRecovery(runtime: AiReplyObservationRuntime, taskId: String, reason: String) =

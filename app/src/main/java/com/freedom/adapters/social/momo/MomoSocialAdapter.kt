@@ -8862,7 +8862,8 @@ internal class MomoSocialAdapter(
         ) return null
         val target = snapshot.messageListTarget ?: return null
         val expectedWindow = target.window
-        if (snapshot.inputFieldTarget?.window != expectedWindow ||
+        if (snapshot.inputFieldTarget?.window?.let { it != expectedWindow } == true ||
+            snapshot.nodeTreeProbeWalkIncomplete ||
             target.expectedViewId != MomoChatPageContract.MESSAGE_LIST_VIEW_ID ||
             target.expectedClassName != MomoChatPageContract.MESSAGE_LIST_CLASS_NAME
         ) return null
