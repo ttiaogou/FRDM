@@ -138,3 +138,20 @@ B批最终交付：完成已明确的全部施工和适用门禁；真实调用�
 - `docs/tasks/active/BIR-01-S4-POST-CONSTRUCTION-EVIDENCE.tsv` 的 1022 条 BLOCKED 是准确剩余证据缺口，不阻止把已授权代码批次交Chat复审，但禁止将本次状态写成完整物理退役或S5通过。当前仍有合法正式 G 生产接入，未执行 S5 删除模拟；真机测试 `NOT_RUN`。
 
 本书仅授权既定施工，不授权扩张任务、重复审计或提前删除模拟。开始执行S4-A，完成并验证后连续S4-B，最终一次集中报告实际成果和阻塞。
+
+
+## 10. Chat 施工复审：S5_BLOCKED（原S4定向纠正，不新增审计阶段）
+
+复审源码基线：`b7a3255dcff146b83d70a9d139ba75671d4f551f`。原 S4-A SHA 49fb4c393d4b4f93cd138db75368043dab848718；S4-B 精确 SHA 的 [Freedom CI 47897863374](https://github.com/ttiaogou/FRDM/actions/runs/47897863374) 由授权接口确认 completed/success。与任务书编制提交 80c415ed410bda5137032d56ffee85fed0a2f61a 对比实际两次提交。正式构建/测试通过不代表去掉G后通过。逐项证据表37项为30路径+7回调旧字段证据，1022项为未建立逐条证据；不是1022个已确认代码故障。原S5 FAIL、本轮S5 NOT_RUN，真机NOT_RUN。以下为读取实际源码确认的阻断，非猜测编译日志。
+
+| 纠正项（继承原编号） | 当前反证（b7a3255d） | 必须施工的已裁决边界 |
+|---|---|---|
+| CE-01/02/12、A1–A3、D08 | shared/task/AiReplyTaskIntegration.kt:6–9,15 直接import G；20–49字段/工厂仍携带G port/source/flow/verifier，52–88直接返回G具体实现。AiReplyObservationRuntime.kt:2–7,44–45,85,104–106直接import G；391/700具体可空类型；1957、2868–2931、3129–3169、8951–8982仍消费G专属类型与决定/分支。可空不等于编译时无依赖。 | 兑现原R3-01中性不透明注册与B01–17/X01–09迁移合同：G具体类型及专属decision控制流留G，shared registration仅持中性窄合同/行为回调；R按原共同处理结果分派，不接收G DTO、enum、port、verifier；原安全guard、原返回/时序保留。禁止把G类型移至shared冒充解耦。实际旧位与消费者同批核销。 |
+| CE-03/06、A5、D09/10 | MomoSocialAdapter.kt:283直接实现G目录MomoReceivedGreetingsWorkflowHost；297–298无条件lazy构造W；348/351及499、578、925、1822等直接引用G设置、W状态和G嵌套类型。新窄Host是改善但公共A仍有反向依赖，删除G目录时接口及类型消失。 | 原W窄操作合同保留，G专属Host实现/组合由G侧装配，A不实现G目录接口、不创建G concrete；公共原操作/共享事实由中性接口或原有叶级操作供G调用。专属状态/判断迁回G；正式G仍按原时序、lease、card、profile安全运行；未注册时公共P不触发G实例。 |
+| CE-04/05、A5 | A:348公共profileTransaction超时引用G settings；351公共profile source读W；1594–1612 inspectMomoNavigationEvidenceIfNeeded 的非G页面取证读取/写入W的lastMomoNavigationEvidenceAtMs、调用W recorder并读取G NAVIGATION_EVIDENCE_MAX_NODES。A:3253–3260身份头像请求仍引用G tap常量与G identity-child gate。 | 原已裁决共享平台事实、共同诊断/节流/重置归shared/page或原A/共同导航取证owner，G复用；共有profile/身份/导航参数按原实际值归共同settings（不改值、不复制常量、不迁移专属常量）；G特有avatar gate按真实owner留G并以原捕获lease/anchor事实接入，P路径保持原拒绝保护。不允许S5删除共享取证。 |
+| D11、A5/B2 | MomoChatSessionSampleStore.kt:6/45 import并实现G目录sample/MomoReceivedGreetingsSampleStorePort；该接口:8–11是共同archive操作 registerRunScopedRecorder、withActiveRun、recordNodeTree。A:361也返回G port。 | 将共同archive操作合同置于现有shared/sample边界（中性名称，原三个签名保持），原Store唯一实现；G recorder只消费该合同。G producer注册可断接，历史schema及原store/monitor/runScope不变。不得删除共同store。 |
+| D01–17/INT-01–20、B6 | 施工书§9明示D05、D17实改，其余接入候选未核销；AiReplyPolicyRegistry.kt:2/13仍为可辨认G policy注册，不应把全部公共依赖都包装成注册。 | 真正有限的composition/registry/route/权限注册允许保留为S5候选；对上述反证中的活动执行体和共享逆依赖先在正式S4纠正，不准列为S5删除公共算法。D12/13历史与活动路径原边界继续执行。 |
+
+本次复审只依据实际读取的关键文件、Git差异、CI结果与交付证据；未建立编译器级全仓调用图，没有运行删除模拟，不声称已穷尽其余残留。728混合测试最终断接、历史数据读回及完整S5白名单尚未完成，不能批准S5。原45测试/11规则保留，正式三黄金和13能力保持。
+
+**后续处置：按上表一次整批纠正原S4-A/B未落实的已裁决职责（不是新审计阶段）。** 复用已迁移成功的G事务及七回调，不重做S1–S3、不重做无关代码。执行本书§6全门禁和exact SHA CI；交付§7中实际受影响的逐符号证据及有限接入候选。1022记录不得机械改为PASS，也不要求逐项改代码；按实际职责与证据更新，证据不足如实记录。完成后Chat仅按纠正差异复核实际阻断、继续处理728候选及历史保留；S5仍需单独批准。当前不授权正式功能下线。
