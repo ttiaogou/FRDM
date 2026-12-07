@@ -105,3 +105,7 @@ R2-01 完成限定分类任务，当前索引和纠正以 `BIR-01-R2-01-REPORT.m
 ## R2-07A 混合宿主、接口及接入补充（阶段性）
 
 已完成部分设计，见 `BIR-01-R2-07A-HOST-PORT-INTEGRATION.md`、HOST-SYMBOL-INDEX、EXCLUSIVE-TARGETS、PRODUCTION/ENGINEERING/FIXTURE-REFERENCES；分类基线回填10个对象。R2-07 尚未完全闭合，尤其大混合主干分支/闭包与全仓反向引用；工具调用上限、本地无完整 checkout，未编译/CI/真机。当前仍 NOT_FOR_IMPLEMENTATION，下一步继续 R2-07B，不提前进入 R2-08。
+
+## R2-07B 关键分支切割及接线补充（阶段性）
+
+已记录17条实际源码切线，明确招呼 active/UNKNOWN、读取/OCR、发送确认/无发送终态、配对返回及 Adapter lifecycle 的控制流、原 owner 与旧位置退役要求；补充 Runtime qualified 端口调用和外部接入引用。见 `BIR-01-R2-07B-BRANCH-CUTOVER.md`、`BIR-01-R2-07B-BRANCH-CAPTURE.tsv`、`BIR-01-R2-07B-PORT-CONSUMERS.tsv`、`BIR-01-R2-07B-INTEGRATION-REFERENCES.tsv`。并行私聊包名与 paired state 方案尚待统一。R2-07 仍未全闭合；未运行编译/CI/真机，NOT_FOR_IMPLEMENTATION，不进入 R2-08。
