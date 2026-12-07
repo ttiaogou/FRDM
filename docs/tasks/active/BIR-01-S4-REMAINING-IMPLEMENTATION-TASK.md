@@ -1,0 +1,128 @@
+# BIR-01｜收到的招呼物理独立化剩余正式施工任务书
+
+状态：AUTHORIZED_FOR_S4_A_B / REVIEW_REQUIRED_BEFORE_S5  
+唯一授权仓库：ttiaogou/FRDM；唯一正式分支：PP-DEV。  
+任务书编制基线：fe5706771457634e19075d60aff38867d561442f。原S4生产CI基线 fc68faaed96e75cd89a64e9b16485a360168b94e（Freedom CI 47843634957）；原S5删除实验 FAIL。本任务不是重做S1–S4，也不修改原审计事实。
+
+## 1. 目标、执行权限与唯一流程
+
+目标：在不改变现有招呼、私聊、浏览实际行为的前提下，将收到的招呼专属事务（G）集中于既有三个分层专属目录；公共事务（S）维持唯一原权威；私聊（P）和浏览（B）不得反向依赖G具体实现；配对交接（I）可断接。最终只有删除G专属目录及有限、明确登记的外部调用/注册/测试工程接入点，即可干净退出G；无须修改公共算法或其他业务实现。
+
+本次启动 Codex 只执行 **S4-A → S4-B**，完成阶段提交、全部适用CI、根因修复及证据交付后结束本次施工。阶段间不需要人工确认。随后由Chat进行基于实际施工SHA的复审（原最终验收环节，不增加审计阶段），解决实际残余职责与测试裁决；只有得到明确S5准入及批准白名单，再启动Codex执行S5。禁止本次自动进入删除模拟。
+
+明确分工：
+- Codex：按现有职责裁决实际迁移、切流、旧位退役、机械参数/类型/可见性/调用改接，运行原测试与CI并修根因；实际代码中发现遗漏引用，按已裁决owner改接，不为等待事前完整调用图停工。
+- Chat：施工后根据真实SHA复核未决职责、调用闭包、728候选测试及历史数据；给出最终S5批准清单。Codex不得自行改变职责、发明公共机制、放宽门禁或把无法裁决的职责当作普通编译错误。
+- 真正不可裁决的冲突：保留原安全行为，记录文件/符号/实际调用/冲突合同/最小证据和已执行命令；继续不依赖该问题的授权施工。不得推送不可编译或门禁失败的中间状态。如果阻塞使完整阶段无法交付，提交仅在已形成独立、完整且通过门禁的授权批次时允许，并报告 BLOCKED，不能称阶段完成或进入下一阶段。禁止以一般“需要再审计”作为停工理由。
+
+## 2. 启动与边界（立即执行）
+
+确认本地仓库、origin、PP-DEV、干净工作区，fetch并仅fast-forward，记录实际HEAD。核对编制基线到实际HEAD的差异；若有非文档变更，只重定位本任务受影响锚点，冲突不得覆盖并发工作。读取 AGENTS.md、00必读和本任务触及的规则分片、架构治理四件套及其政策。按原规范维护本任务直接相关记录，不修改AGENTS.md及规则分片。
+
+不得改变九Gradle模块/依赖方向、页面指纹结构、手势算法/参数/时序、无障碍唯一入口、默认配置、业务行为、持久化schema、统一观测/导出入口、安全断言。保留B-10/B-29保护；不新建协调器/管理器/状态机/锁/租约/计数/调度器/OCR flight/手势入口/归档入口，不留长期兼容alias、默认成功或空实现。只允许同批退役本任务已裁决且实际被替代的旧实现和旧路径；不删除其他文件、测试或有效断言，不顺手施工私聊独立化、观测系统独立化、HTA其他事项。新增文件仅限批准的落点/必要窄合同及交付记录，登记路径原因。
+
+## 3. 施工依据与冲突处理（读现有成果，不重复审计）
+
+以下文件均位于本目录。按表直接使用明确映射，不要求重新全仓审计或复制大型台账。
+
+| 文件 | 直接执行用途 |
+|---|---|
+| [R2-08原施工书](BIR-01-R2-08-IMPLEMENTATION-TASK.md) | 原行为合同、目标目录、工程命令、S1–S4历史记录、最终验收 |
+| [S4-R1职责裁决](BIR-01-S4-R1-RESPONSIBILITY-DISPOSITION.md) | 36个Runtime、17个平台混合主干的职责裁决及新增反向依赖 |
+| [S4-R2迁移退役映射](BIR-01-S4-R2-MIGRATION-RETIREMENT-MAP.md) | 53混合主干、17切线、82特殊成员、28宿主引用、20接入类别 |
+| [S4-R3反证与施工映射](BIR-01-S4-R3-COUNTERPROOF-IMPLEMENTATION-TASK.md) | CE-01–12、三目录44文件候选、§5 S4-A、§6 D01–D17 |
+| [R3-01调用闭包](BIR-01-S4-R3-01-CALL-CLOSURE.md) | §1纠偏、§2窄操作、§3捕获合同、§4 B01–17、§5原82项、§6–9 X区段及W叶级接线 |
+| [R3-02测试工程合同](BIR-01-S4-R3-02-TEST-ENGINEERING-DISCONNECT.md) | 正式施工只retarget、45测试/11工程规则、混合断言及S5产品范围边界 |
+| [测试明细](BIR-01-S4-R3-02-TEST-DISPOSITION.tsv) / [工程明细](BIR-01-S4-R3-02-ENGINEERING-DISPOSITION.tsv) | 实际测试/夹具/规则定位；非自动删段清单 |
+| [R3-03修订报告](BIR-01-S4-R3-03-FINAL-RETIREMENT-ADMISSION.md) | 新准入裁决、1059项互斥证据分组、未核销项与历史兼容 |
+| [原退役台账](BIR-01-LEGACY-RETIREMENT.tsv) / [专属目标](BIR-01-R2-07-EXCLUSIVE-TARGETS.tsv) | 原ID、迁移目标与退役条件；30项路径已迁，不重做 |
+| [接入台账](BIR-01-BUSINESS-INTEGRATION-MANIFEST.tsv) / [验收矩阵](BIR-01-ACCEPTANCE-MATRIX.tsv) | INT-01–20与ACC-01–14；施工证据和后续验收 |
+| BIR-01-R2-07-FIXTURE-REFERENCES.tsv / BIR-01-R2-07-ENGINEERING-REFERENCES.tsv | 原引用索引；优先采用R3-02当前锚点 |
+
+冲突优先级：现行强制规范及冻结行为、安全合同 > 本书与修订R3-03的执行授权/顺序 > R3-01对R2/R3旧行号及参数的具体纠偏、R3-02测试精确合同 > R3/R2/R1早期索引 > 原R2-08历史计划。源码实际签名决定机械接线，不能用新事实自行改变已裁决职责。旧文档的 NOT_IMPLEMENTATION_READY 和直接进入S5属于历史流程裁决，已被修订，不代表技术证据PASS。
+
+## 4. S4-A 混合宿主职责迁移（正式分支一次原子施工）
+
+按R3 §5和R3-01 §1–9具体映射施工。以下为必须全部覆盖的工作包，不拆成新审计阶段；可在同一批本地按依赖顺序多次编译。
+
+| 工作包 | 实际施工及旧位退出 | 必须保留 |
+|---|---|---|
+| A1 Runtime组合 | 现有 R/F/V 的G port、repo、7回调从C接入；R3-01的单一中性不透明registration，G factory内部构造原F/V/watcher；解决internal/public可见性；R去强制cast/具体实例依赖及被替换字段 | 单一lease、scheduler、watcher原350L/8与恢复权威；未注册不创建G、旧回调不落P |
+| A2 G完整事务 | 原R:896–953、965–1055、1062–1268、10950–10965等迁F/V；82特殊成员按R3-01 §5逐项改接；0453按CE-12处理 | 原1273/1304 P方法留原owner；原binding/visit/lease/run、atomic once、同步/异步返回、失败处理；先journal→sample→BACK→双样本 |
+| A3 混合控制流 | 53主干、B01–17/X01–09按R2、R3-01逐切线；实际live-in/live-out通过窄参数、原回调和真实编译修正；迁移原G分支、退役旧体；禁止整搬1917–3523、6867–7789 | 共同read/OCR/send/recovery/trace、P分支与11331–11342取消顺序；原fresh source、captured binding、stale callback、send UNKNOWN只读 |
+| A4 配对 | CE-07/08：P terminal return与reconcile留P，I仅配额/交接；8739–8742为G接入；7965先原veto再P记录；共享yield enum归shared/task并退役旧定义 | P历史任务、检查点、quota证据、原枚举值；G absent无pair wake、无假回执 |
+| A5 平台宿主 | R3-01 §8–9：W不再持完整A；28 host成员和叶级对象/别名按原窄操作接入；共同fingerprint归shared/page，navigation diagnostic归原共同owner；A只消费中性事实，G专属repo/workflow由C组合；退役原位专属字段/直接访问 | 同一root/window/GestureApi、profile lock、identity、diagnostics、sample store；B-29原card/lease/request/window、Activity边界，不复制共享事务 |
+| A6 机械改接 | 同批更新所有受影响生产、测试、工程路径/构造；用实际编译结果闭合引用；维护1059原ID实际处置记录 | 原测试、断言、阈值、fixture同步/异步语义不变；不为编译加入无效实现 |
+
+主要路径按R3-01固定blob重新定位；R=AiReplyObservationRuntime.kt，F=ReceivedGreetingsTaskFlowController.kt，I=AiReplyTaskOwnership.kt，A=MomoSocialAdapter.kt，W=MomoReceivedGreetingsWorkflow.kt，C=AppCompositionRoot.kt，V=ReceivedGreetingsCheckpointVerification.kt。
+
+A批完成标准：以上迁移/切流/旧位退役同批完成；实际diff及原owner证明、旧符号引用扫描、全部正式门禁和CI通过。可为本阶段编译而同批完成B的最小必要接线，须登记实际完成项，B不重做。按§6原子提交及CI后连续进入S4-B。
+
+## 5. S4-B 外部接入、旧位退役与正式交付
+
+逐项实施R3 §6 D01–D17 与R2 §6 INT-01–20，按实际A批代码重定位。所有G活动职责归G或明确可断接的组合入口；不能迁到其他公共文件隐藏。正式仍注册并运行G。执行重点：
+
+| 工作包 | 必须完成 |
+|---|---|
+| B1 注册及生命周期 | D01–08：route、mode、allowlist、port/repo、7回调、source provider、policy、recovery/owner注册按原合同切流；G未注册时无任务/定时器/wake/恢复/写权限；旧G不得默认P |
+| B2 平台事实及观测 | D09–11、D14、D16：G matcher、profile provider、recorder/run hook及active producer独立注册；保留真实第三方页共享只读识别、误写拒绝、共同archive/monitor、旧ZIP及历史字段；不清空存储 |
+| B3 最终写权和发送 | D12–13：保留正式G合法权限及原共同安全gate；使活动许可/发送路由可精确断接；旧taskId/scope无注册时不能写；原draft/receipt/journal锁、历史source/hash、UNKNOWN只读保持。R3-03 §3中shared draft列出的活动分支逐点改接或登记其保留理由 |
+| B4 配置/工程入口 | D15/17：保留注释与历史事实，核对实际配置消费者；正式source-export仅retarget已迁文件；无注册后无G活动入口；不改workflow触发或默认配置 |
+| B5 正式测试 | R3-02：全部现有有效测试与断言保留，仅按实际owner/构造/路径改接。测试文件名不是职责归属；两G命名文件共同保护不删。保持3黄金、13能力及原共同负例；728候选不做提前删除判定。按原测试入口补缺失的未注册G、旧回调拒绝/P独立运行、无重复owner等必要保护，优先既有文件 |
+| B6 实际退役证据 | 原1059 ID逐项追加实际状态与证据，20类外部接入及实际G外部引用逐项记录；原30仅核销，历史43不重复搬；现有450保留主干不得机械删；454证据不足不等于改454处。区分已完成、保留、未证明；不以同名/编译通过替代职责核销 |
+
+历史兼容冻结：momo_received_greetings_traversal、momo_greetings_send_return_journal 两个SharedPreferences及历史hash、旧诊断标签、归档schema不修改/清空；正式保留原读写语义。未决发送只能按原只读核验，禁止重放或跨P归属。S5的历史独立读取、归档读回、未决事务退役策略由Chat在施工后按真实实现裁决；现阶段如发现实际冲突原样记录，不新增迁移方案。
+
+B批最终交付：完成已明确的全部施工和适用门禁；真实调用闭包、测试跨文件fixture与历史兼容未证明之处按实际证据报告，不把“待Chat复审”当作实际退役通过。完成§6与§7后结束本次Codex施工，不执行S5。
+
+## 6. 每阶段实际验证与提交（A、B各自完整执行）
+
+在实际可构建环境复用现有JDK/Android SDK/Gradle及仓库原入口；无环境须明确实际缺项，不提交工具链/Wrapper或改CI来绕过。以 .github/workflows/android-build.yml 当前有效配置及原R2-08 §6为准，执行全部适用命令，原参数和报告输入保持：
+
+- 编译：Gradle :business:compileKotlin :app:compileDebugKotlin。
+- 架构：python3 -m unittest discover -s tools/architecture -p 'test_*.py' -v；python3 tools/architecture/verify_boundaries.py --root . --show-advisories；原XML检查。
+- 六模块真实回归：:business:test :core:test :gesture-core:test :gesture-runtime:test :app:testDebugUnitTest :ocr-plugin:testDebugUnitTest，按原CI参数，随后执行 verify_gesture_behavior_results.py、verify_business_results.py；三黄金及13能力必须真实执行，未执行/skip不计PASS。
+- 双APK：:app:assembleDebug :ocr-plugin:assembleDebug；现有签名/产物合同不改。
+- 原行为负例与定向退化：保留旧租约/代次、重复收据、未确认发送、错误目标、未注册G、共享状态唯一及P/B原保护；退化注入仅本地临时进行并还原，记录真实拒绝。
+- 检查git diff --check、完整diff、直接相关文件、无未授权变更；检查工作区干净；阶段整批提交并推送PP-DEV。不得按文件碎片提交、强推或覆盖并发修改。
+- 查询该准确head_sha对应Freedom CI，全部适用job成功才能进入下一阶段。CodeQL/publish按现行workflow条件SKIPPED如实报告；不得为绿色修改触发条件。失败先读日志修根因、复验；如已推送失败提交，仅同阶段整批纠正提交，记录原因。不得盲重跑或改断言换通过。
+
+正式阶段不以CI通过声称真机通过。没有设备则NOT_RUN。CI外部阻塞/环境失败必须给实际日志和状态，不能标绿。
+
+## 7. S4-B完成后提交给Chat的实际证据（唯一交接）
+
+沿用原台账与本书下方执行记录；不为每次运行创建新文档。允许一个集中迁后明细TSV（同目录 BIR-01-S4-POST-CONSTRUCTION-EVIDENCE.tsv，新增原因：一次性交付实际逐项核销及S5候选清单；若用原台账追加列即可完整表达则不重复建表）。
+
+交付至少包括：
+1. A/B各自准确SHA、CI run链接及job终态、完整diff或可复查Git差异、实际命令/退出码、三黄金实际suite/class/case、双APK、未运行项。
+2. 原1059个ID一一可追溯：原path/symbol、当前path/symbol、实际处置 MOVED_RETIRED / KEEP_SHARED / KEEP_HISTORY / INTEGRATION_ONLY / BLOCKED、当前证据锚、剩余消费者及测试依据；不丢行、不将450/454按组机械认定。
+3. 三个G目录实际文件清单（原15/27/2仅为旧基线，新增迁移文件一并登记）；剩余外部接入候选：实际S4-B SHA、path/symbol、准确代码块或配置项、断接动作、保留理由、涉及测试/工程条款。D01–17与INT-01–20交叉映射；直接和间接调用的实际证据，未证明项单列。
+4. 45测试/11工程规则迁后引用与真实suite/class报告；728候选中实际发生变化的路径/方法、夹具消费者、共同断言、未决原因；不得自动批准纯G或整文件删除。历史schema/读取/未决义务保留事实与未证实项。
+5. 确实有职责冲突则给最小可复现调用链及涉及的原裁决编号；不让Chat重新猜全仓。不需要为不受影响的已完成项重复审计。
+
+交接状态仅使用 S4_AB_COMPLETED_PENDING_CHAT_REVIEW 或 S4_AB_BLOCKED_WITH_EVIDENCE。前者不是S5_PASS或最终物理独立验收。Chat须基于真实施工SHA给出S5_ADMITTED或S5_BLOCKED及精确处置。未获准不得执行下一节。
+
+## 8. S5 隔离删除模拟（仅在Chat批准后另行启动Codex）
+
+目标：最终实际证明“删目录 + 删有限接入点”成立，不重做业务。以Chat批准且全部适用CI通过的准确SHA建立干净临时worktree；记录HEAD，不推送临时副本，不在正式PP-DEV删功能。最终目录边界：
+
+- business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/
+- app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/
+- app/src/main/java/com/freedom/data/social/momo/receivedgreetings/
+
+仅按迁后批准白名单撤G活动注册/写许可/回调/任务与在途义务（旧租约/代次失效、旧发送仅只读隔离），再删三目录及批准的有限调用、测试/工程产品范围项。原R3-02七个场景仅候选，728项由复审精确裁决；共同测试及断言、P/B真实黄金及12剩余能力、原失败/缺失/跳过/重复/alias拒绝保持，原正式3黄金和13能力不变。不因外部真实G页仍存在而放宽识别和误写防御。保留批准的历史标签、存量文件、原schema、归档读回；禁止新增replacement/no-op、改公共算法、修改其他业务、补写安全实现或降低断言使副本通过。
+
+先执行 :business:compileKotlin，再执行全部适用架构、六模块真实测试、P/B黄金、双debug APK、Manifest/AIDL/IPC/资源/生成物及source-export相关检查、历史归档读回；执行删除后全仓反向扫描，区分允许的历史/只读事实和禁止的活动引用，确认无G任务、入口、lease、writer、timer、worker、callback、恢复、专属producer。记录真实删除diff、白名单、命令、退出码、完整编译诊断、报告、产物及原退化防护的实际拒绝。真机未执行单列NOT_RUN。
+
+发现新增生产接缝遗漏：不得在隔离副本修改公共逻辑，回原S4-A/B职责位置完成修复、正式CI、定向Chat复审，再按新批准SHA重建临时副本。若隔离仍失败，报告 S5_FAIL/BLOCKED 及具体证据；只有实际全部适用门禁和ACC-12通过才允许 S5_PASS。最终正式分支只提交证据/核销记录，不提交模拟删除内容。原R2-08最终完成定义继续适用。
+
+## 9. 执行记录（Codex按阶段追加，不覆盖历史）
+
+| 阶段 | 实际基线/提交SHA | CI链接/结果 | 交付状态 |
+|---|---|---|---|
+| S4-A | — | — | 待执行 |
+| S4-B | — | — | 待执行 |
+| Chat施工复审 | — | — | 等待S4-B真实证据 |
+| S5 | — | — | NOT_ADMITTED；原历史删除模拟FAIL |
+
+本书仅授权既定施工，不授权扩张任务、重复审计或提前删除模拟。开始执行S4-A，完成并验证后连续S4-B，最终一次集中报告实际成果和阻塞。

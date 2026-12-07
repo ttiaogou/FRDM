@@ -1,5 +1,7 @@
 # BIR-01｜收到的招呼业务独立化正式施工任务书（R2-08）
 
+> **后续施工入口更新（2026-12-07，用户授权）**：S1–S3及原S4历史施工记录保留。当前剩余施工唯一入口为 [BIR-01-S4-REMAINING-IMPLEMENTATION-TASK.md](BIR-01-S4-REMAINING-IMPLEMENTATION-TASK.md)，准入裁决见 [S4-R3-03修订报告](BIR-01-S4-R3-03-FINAL-RETIREMENT-ADMISSION.md)。本书原有“连续S1至S5”及“S4 CI通过直接进入S5”的流程，在剩余任务中由“连续S4-A/S4-B → Chat施工复审 → 获批后S5”替代；原技术约束、验证入口、历史证据及最终完成定义继续有效。不重做S1–S3、不重复审计、不提前删除模拟。
+
 设计冻结基线：PP-DEV `ab8fc2bba4f2e7f8111caaa9893038aade90ab3e`。本书为 R2-01～07 审计裁决的正式执行入口；R2-07 已 DESIGN_CLOSED / STATIC_REFERENCE_REVIEW_COMPLETE，构建及删除实验 NOT_RUN。R2-08 不再拆审计阶段。以下 S1～S5 是 Codex 实际施工批次，不是新增 R2 审计阶段。设计可作为施工输入，不代表实现或验收通过。
 
 ## 1. 唯一目标和授权边界
