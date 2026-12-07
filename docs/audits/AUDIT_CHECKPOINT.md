@@ -1,5 +1,13 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-R5 — B-48 / B-51（实际退役；CI_PENDING）
+
+- 基线 PP-DEV `18c5bccaed8353042a24f7dfbc4aa840aa9d63c4`；R4 CI [47753644120](https://github.com/ttiaogou/FRDM/actions/runs/47753644120) SUCCESS；真机 NOT_RUN。用户此前明确批准 B-48 选择器及专属冗余测试、B-51 六个旧浮窗 XML 的整文件退役。仅此七个生产文件属授权删除范围。
+- 引用证据：继承 P5/P6 已完成反查（本检查点原 B-48—51、B51、P5 退役和冻结清单记录），以 P6 `566c9c51244864ddac85cfc6dfddbde8522e4173` 与本 HEAD 的非文档 Git tree blob 差异逐项核对 21 个变更文件：选择器/旧资源/动态名称无新运行时引用，仅 test_lifecycle_recovery.py 原负向断言。当前六资源、选择器 SHA 与历史冻结清单相同；当前 manifest、styles/strings、菜单工厂、FreedomUi、app Gradle/debug shrink 规则及插件/gesture manifest 均已定向读回：无旧资源引用、别名或动态装载，getIdentifier 仅 Android alertTitle，现行菜单仍使用 visualizer/export。无本地完整仓库，未冒充本轮全仓重新扫描；使用原固定基线反查和完整变更范围增量验证。
+- B-48 RETIRE：删除 `app/src/main/java/com/freedom/adapters/social/momo/MomoOcrTextSelector.kt`（internal selectPrimary，旧双识别器中文优先/Latin fallback）。现行 MomoChatMessageOcrProcessor.recognizeCrop 仅一次多语言 recognize，使用 reconcileWithTokens 后将完整输出写入既有 primary 字段，legacy latin 字段空；旧 reconcile 字符串包装此前已退役，本批不重复改。唯一剩余测试调用为 `OcrProtectionTest.kt` 中 MomoOcrTextSelectorTest 两个专属用例（chineseResultIsNeverPollutedByUnalignedLatinTokens、latinIsUsedOnlyWhenChineseRecognizerReturnsNoText）；删除该无生产调用的孤立测试类及 business_capability_evidence.json 中两处对应注册/方法映射。不删除测试文件，不改剩余断言，保留真实多语言/Token、视觉证据、质量、原识别结果和历史字段。
+- B-51 RETIRE：删除 `app/src/main/res/drawable/ic_floating_capture.xml`、`ic_floating_clear.xml`、`ic_floating_close.xml`、`ic_floating_hierarchy.xml`、`ic_floating_logs.xml`、`ic_floating_more.xml`（同目录）。保留现行 visualizer/export/launcher 与两个实际菜单入口、人工节点检查、统一导出；原 test_observability.py、test_lifecycle_recovery.py 菜单负例保持不变。pp_r00_freeze.json 是历史固定基线证据，不重写历史文件身份。
+- 实际退役七文件（生产 Kotlin 1、XML 6，合计 3451 bytes）；仅修改既有 OCR 测试文件、业务证据 JSON、三份治理记录。未新增文件、未改规范/指纹/手势/默认配置、未修改其他兼容链。B-48/B-51 工程门禁待本提交 CI；设备、真实菜单和 OCR 安装/识别验收 NOT_RUN。R4 其他证据/授权限制及 B-41 残余生产者继续保留原处置；R6 反向核验、集中退化/交付检查待执行，B-36 单列。
+
 ## HTA-R4 — B-10 / B-11 / B-18 / B-29 / B-41（分项处置；CI_PENDING）
 
 - 基线 PP-DEV `2cafc4e85d38aea25c5716d73fd9b9fb3e307aed`；R3 最终 CI [47752739020](https://github.com/ttiaogou/FRDM/actions/runs/47752739020) SUCCESS，设备 NOT_RUN。

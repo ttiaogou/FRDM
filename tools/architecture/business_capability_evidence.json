@@ -251,7 +251,6 @@
       "MomoOcrP4PipelineRegressionTest",
       "MomoOcrSampleMetricsTest",
       "MomoOcrTextProjectorTest",
-      "MomoOcrTextSelectorTest",
       "MomoOcrTokenStructureTest",
       "MomoOcrVisualSymbolGuardTest",
       "AiOcrP4ContextRegressionTest"
@@ -2591,10 +2590,6 @@
       "pureEmojiOrSymbolOnlyCannotBecomeTextProjection",
       "recognizedUnicodeEmojiSeparatesFromSameLineWithoutGuessingCharacterBoxes",
       "unsupportedSymbolGeometryOrSourceCannotBePromoted"
-    ],
-    "MomoOcrTextSelectorTest": [
-      "chineseResultIsNeverPollutedByUnalignedLatinTokens",
-      "latinIsUsedOnlyWhenChineseRecognizerReturnsNoText"
     ],
     "MomoOcrTokenStructureTest": [
       "keycapAndJoinedEmojiAreNotSplitIntoStrayTextPieces",

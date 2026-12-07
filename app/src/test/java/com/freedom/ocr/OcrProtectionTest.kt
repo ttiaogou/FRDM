@@ -2596,24 +2596,6 @@ class MomoOcrTextProjectorTest {
     }
 }
 
-class MomoOcrTextSelectorTest {
-    private fun assertPrimarySelection(expected: String, chinese: String, latin: String) {
-        assertEquals(expected, MomoOcrTextSelector.selectPrimary(chinese, latin))
-    }
-
-    @Test
-    fun chineseResultIsNeverPollutedByUnalignedLatinTokens() {
-        assertPrimarySelection(expected = "在吗", chinese = "在吗", latin = "在吗a")
-        assertPrimarySelection(expected = "怎么了？", chinese = "怎么了？", latin = "ELT")
-    }
-
-    @Test
-    fun latinIsUsedOnlyWhenChineseRecognizerReturnsNoText() {
-        assertPrimarySelection(expected = "hello 123", chinese = "", latin = "hello 123")
-        assertPrimarySelection(expected = "在吗", chinese = "在吗", latin = "")
-    }
-}
-
 class MomoOcrTokenStructureTest {
     private val bounds = OcrVisualRect(0, 0, 120, 28)
 
