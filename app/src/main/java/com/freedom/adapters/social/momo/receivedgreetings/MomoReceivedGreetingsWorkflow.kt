@@ -67,8 +67,6 @@ import com.freedom.adapters.social.momo.shared.profile.MomoPersonalProfileProjec
 import com.freedom.features.shared.popup.PopupEvidence
 import com.freedom.adapters.social.momo.shared.popup.PopupInspection
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsRowNavigationDiagnostics
-import com.freedom.adapters.social.momo.MomoInterceptionRecoveryPolicy
-import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsNavigationEvidencePolicy
 import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationEvidenceInspector
 import com.freedom.adapters.social.momo.shared.profile.MomoPersonalProfileContract
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy
@@ -263,11 +261,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
         maxRememberedRows = MomoReceivedGreetingsWorkflowSettings.MAX_SAYHI_PROCESSED_ROWS,
         maxRetryBackoffStage = MomoReceivedGreetingsWorkflowSettings.MAX_SAYHI_ROW_RETRY_BACKOFF_STAGE,
     )
-    internal val navigationEvidenceInspector = MomoNavigationEvidenceInspector(
-            entryLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.entryLabelTokens,
-            relatedLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.relatedLabelTokens,
-            toggleLabelTokens = MomoInterceptionRecoveryPolicy.navigationToggleLabelTokens
-        )
+    private val navigationEvidenceInspector: MomoNavigationEvidenceInspector get() = host.navigationEvidenceInspector
     internal val sayHiAutonomousBrowseController = MomoSayHiAutonomousBrowseController()
     internal val sayHiNavigationFlowController = MomoSayHiNavigationFlowController()
     internal val sayHiListSnapshotRecoveryPolicy = MomoSayHiListSnapshotRecoveryPolicy()
@@ -300,8 +294,6 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
     @Volatile internal var sayHiGenericChatInspectionBypassActive: Boolean = false
     @Volatile internal var lastSayHiInspectionSignature: String = ""
     @Volatile internal var lastSayHiInspectionAtMs: Long = 0L
-    @Volatile internal var lastSayHiNavigationEvidenceSignature: String = ""
-    @Volatile internal var lastMomoNavigationEvidenceAtMs: Long = 0L
     @Volatile internal var sayHiNonSearchGestureInFlight: Boolean = false
     @Volatile internal var sayHiReturnCommandId: String? = null
     internal val sayHiGestureInFlight: Boolean
@@ -391,31 +383,6 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
     }
 
     // ---- SocialBrowsePort / ChatPagePort: app-specific evidence and short-lived locators ----
-
-    internal fun recordMomoNavigationEvidence(
-        tree: com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
-    ) {
-        val metrics = runCatching { host.accessibilityGateway.displayMetrics() }.getOrNull()
-        val evidence = navigationEvidenceInspector.inspect(
-            tree = tree,
-            screenWidth = metrics?.widthPixels ?: 0,
-            screenHeight = metrics?.heightPixels ?: 0
-        )
-        val signature = evidence.structuralKey()
-        if (signature == lastSayHiNavigationEvidenceSignature) return
-        lastSayHiNavigationEvidenceSignature = signature
-        host.onLog(
-            "陌陌导航结构取证：Activity=${evidence.activityClass};" +
-                "扫描节点=${evidence.visitedNodeCount};截断=${evidence.truncated};" +
-                "收到招呼入口候选=${evidence.entryTargets.size};" +
-                "入口节点=[${navigationEvidenceInspector.describeNavigationCandidates(evidence.entryTargets, MomoReceivedGreetingsWorkflowSettings.MAX_NAVIGATION_EVIDENCE_LOG_ITEMS)}];" +
-                "右上角可点击候选=${evidence.topRightActionTargets.size};" +
-                "右上角节点=[${navigationEvidenceInspector.describeNavigationCandidates(evidence.topRightActionTargets, MomoReceivedGreetingsWorkflowSettings.MAX_NAVIGATION_EVIDENCE_LOG_ITEMS)}];" +
-                "拦截相关文本节点=${evidence.toggleLabelNodeCount};" +
-                "开关候选=${evidence.toggleTargets.size};" +
-                "开关节点=[${navigationEvidenceInspector.describeNavigationCandidates(evidence.toggleTargets, MomoReceivedGreetingsWorkflowSettings.MAX_NAVIGATION_EVIDENCE_LOG_ITEMS)}]"
-        )
-    }
 
     /**
      * Entry point for the explicit received-greetings branch. The runtime periodically invokes
@@ -1608,7 +1575,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
             screenWidth = metrics.widthPixels,
             screenHeight = metrics.heightPixels
         )
-        recordMomoNavigationEvidence(tree)
+        host.recordMomoNavigationEvidence(tree)
         val decision = MomoReceivedGreetingsEntryTapPolicy.evaluate(
             tree = tree,
             evidence = evidence,
@@ -4068,7 +4035,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
                 "节点=${tree.visitedNodeCount}；截断=${tree.truncated}；格式=JSON/TXT/XML；队列受理不代表文件已提交"
             )
         }
-        if (!usedListSubtree) recordMomoNavigationEvidence(tree)
+        if (!usedListSubtree) host.recordMomoNavigationEvidence(tree)
         // Full-window page identity was confirmed before retaining this exact listview target.
         // A targeted subtree omits layout_content by construction, so revalidate its root/list
         // rows with the subtree policy instead of rerunning the full-page ancestor fingerprint.
@@ -4716,8 +4683,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
         sayHiNavigationFlowController.resetEntryNavigationRuntime()
         lastSayHiInspectionSignature = ""
         lastSayHiInspectionAtMs = 0L
-        lastSayHiNavigationEvidenceSignature = ""
-        lastMomoNavigationEvidenceAtMs = 0L
+        host.resetMomoNavigationEvidence()
 
         host.onLog(
             "收到招呼运行时状态清理[$reason]：" +

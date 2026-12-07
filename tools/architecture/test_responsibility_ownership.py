@@ -260,6 +260,9 @@ class DomainOwnershipTest(unittest.TestCase):
                 self.assertIn(callback + " =", composition)
         registration_signature = factory.split("): AiReplyTaskIntegration", 1)[0]
         self.assertNotIn("= {", registration_signature)
+        self.assertNotIn("GreetingReplySource", runtime)
+        self.assertNotIn("GreetingReplySource", integration)
+        self.assertEqual(2, factory.count("GreetingReplySource(rowKeyHash, contactId)"))
 
     def test_source_export_selects_migrated_greetings_owners(self):
         workflow = (ROOT / ".github/workflows/export-pp-source-txt.yml").read_text(encoding="utf-8")
@@ -271,6 +274,7 @@ class DomainOwnershipTest(unittest.TestCase):
             "MomoReceivedGreetingsWorkflowHost",
             "MomoReceivedGreetingsWorkflowSettings",
             "MomoSampleStorePort",
+            "MomoNavigationEvidenceLabels",
         ):
             with self.subTest(source=migrated_source):
                 self.assertIn("'" + migrated_source + "'", workflow)
@@ -485,6 +489,27 @@ class PlatformComponentOwnershipTest(unittest.TestCase):
         self.assertIn(") : MomoSampleStorePort {", sample_store)
         self.assertNotIn("receivedgreetings.sample.MomoReceivedGreetingsSampleStorePort", sample_store)
         self.assertFalse((ROOT / (MOMO + "receivedgreetings/sample/MomoReceivedGreetingsSampleStorePort.kt")).exists())
+
+    def test_navigation_evidence_state_and_scanner_remain_shared(self):
+        adapter = (ROOT / (MOMO + "MomoSocialAdapter.kt")).read_text(encoding="utf-8")
+        workflow = (ROOT / (MOMO + "receivedgreetings/MomoReceivedGreetingsWorkflow.kt")).read_text(encoding="utf-8")
+        host = (ROOT / (MOMO + "receivedgreetings/MomoReceivedGreetingsWorkflowHost.kt")).read_text(encoding="utf-8")
+        labels = (ROOT / (MOMO + "shared/navigation/MomoNavigationEvidenceLabels.kt")).read_text(encoding="utf-8")
+        for token in ("private var lastNavigationEvidenceSignature", "private var lastMomoNavigationEvidenceAtMs",
+                      "override fun recordMomoNavigationEvidence(", "override fun resetMomoNavigationEvidence()",
+                      "override val navigationEvidenceInspector = MomoNavigationEvidenceInspector("):
+            self.assertIn(token, adapter)
+        for token in ("lastNavigationEvidenceSignature", "lastSayHiNavigationEvidenceSignature",
+                      "lastMomoNavigationEvidenceAtMs", "fun recordMomoNavigationEvidence(",
+                      "= MomoNavigationEvidenceInspector("):
+            self.assertNotIn(token, workflow)
+        self.assertIn("get() = host.navigationEvidenceInspector", workflow)
+        self.assertIn("host.recordMomoNavigationEvidence(tree)", workflow)
+        self.assertIn("host.resetMomoNavigationEvidence()", workflow)
+        self.assertIn("fun resetMomoNavigationEvidence()", host)
+        self.assertIn('setOf("收到的招呼")', labels)
+        self.assertIn('setOf("列表", "list")', labels)
+        self.assertFalse((ROOT / (MOMO + "receivedgreetings/MomoReceivedGreetingsNavigationEvidencePolicy.kt")).exists())
 
 AI = "business/src/main/kotlin/com/freedom/features/aireply/"
 RUNTIME = AI + "AiReplyObservationRuntime.kt"

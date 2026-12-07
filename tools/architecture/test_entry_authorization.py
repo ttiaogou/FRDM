@@ -144,10 +144,17 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
             "ensureAndroidRecoveryReady(inspection, \"BEFORE_RESUME_ACK\")",
             "receivedGreetingsCheckpointVerifier?.completeResume()",
             "ENTRY_CARD_RESUMED",
+        ):
+            self.assertIn(token, runtime)
+        for token in (
             "ensureAndroidRecoveryReady(inspection, \"GREETING_ENTRY_CARD\")",
             "verifiedEntryCardTransition && inspection.activityClass.isNotBlank()",
         ):
-            self.assertIn(token, runtime)
+            self.assertIn(token, flow)
+        self.assertIn("greetingFlow.handleActivePage(", runtime)
+        self.assertIn("ensureAndroidRecoveryReady = ::ensureAndroidRecoveryReady", runtime)
+        self.assertIn("greetingFlow.advanceUnknownPage(", runtime)
+        self.assertNotIn("ReceivedGreetingsTaskFlowController.DecisionKind.", runtime)
         card = adapter[adapter.index("override fun receivedGreetingsEntryCardNavigationEvidence("):
                        adapter.index("override fun isReceivedGreetingsNavigationAwaitingPageEvidence(")]
         self.assertIn("greetingFlow?.currentEntryCardEvidence(", runtime)

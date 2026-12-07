@@ -6,7 +6,6 @@ import com.freedom.core.runtime.TaskScheduler
 import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskFlowController
 import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRepository
 import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPagePort
-import com.freedom.features.aireply.receivedgreetings.GreetingReplySource
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.conversation.domain.contact.ContactRowIdentity
@@ -22,13 +21,13 @@ public class AiReplyTaskIntegration internal constructor(
     internal val receivedGreetingsCheckpointRepository: MomoSayHiTraversalCheckpointRepository?,
     internal val deferGreetingSendForManualReturn: () -> Boolean,
     internal val onGreetingDraftConversationObserved:
-        (ChatMessageBatch, ChatPageSnapshot, ContactRowIdentity?, String, GreetingReplySource) -> Boolean,
+        (ChatMessageBatch, ChatPageSnapshot, ContactRowIdentity?, String, String, String) -> Boolean,
     internal val verifyGreetingPreSendModelFailure: (AiReplyPreSendModelFailure, ChatPageSnapshot) -> Boolean,
     internal val onGreetingModelFailureDeferred: (AiReplyPreSendModelFailure) -> Unit,
     internal val greetingNoReplyCompleted: (String, String) -> Boolean,
     internal val onVerifiedGreetingEntryRouteRecheck: () -> Boolean,
     internal val onRecoveredGreetingSendTransaction:
-        (ChatMessageBatch, ChatPageSnapshot, GreetingReplySource) -> ReplySendTransactionOutcome,
+        (ChatMessageBatch, ChatPageSnapshot, String, String) -> ReplySendTransactionOutcome,
     private val receivedGreetingsFlowFactory: (
         AiReplyTaskLeasePort,
         TaskScheduler,

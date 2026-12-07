@@ -83,7 +83,7 @@ import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsR
 
 import com.freedom.adapters.social.momo.MomoInterceptionRecoveryPolicy
 
-import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsNavigationEvidencePolicy
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationEvidenceLabels
 
 import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationEvidenceInspector
 
@@ -292,6 +292,20 @@ internal class MomoSocialAdapter(
 
     // Keep the adapter's established Momo-specific defaults as the single config owner.
     private val config: Config = createDefaultConfig()
+
+    override val navigationEvidenceInspector = MomoNavigationEvidenceInspector(
+        entryLabelTokens = MomoNavigationEvidenceLabels.entryLabelTokens,
+        relatedLabelTokens = MomoNavigationEvidenceLabels.relatedLabelTokens,
+        toggleLabelTokens = MomoInterceptionRecoveryPolicy.navigationToggleLabelTokens
+    )
+    @Volatile private var lastNavigationEvidenceSignature: String = ""
+    @Volatile private var lastMomoNavigationEvidenceAtMs: Long = 0L
+
+    override fun resetMomoNavigationEvidence() {
+        lastNavigationEvidenceSignature = ""
+        lastMomoNavigationEvidenceAtMs = 0L
+    }
+
 
     internal val receivedGreetingsWorkflow: MomoReceivedGreetingsWorkflow by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         MomoReceivedGreetingsWorkflow(this)
@@ -1599,8 +1613,8 @@ internal class MomoSocialAdapter(
             activityHint == MomoSayHiPageContract.CARD_ACTIVITY
         ) return
         val now = System.currentTimeMillis()
-        if (now - receivedGreetingsWorkflow.lastMomoNavigationEvidenceAtMs < NAVIGATION_EVIDENCE_INTERVAL_MS) return
-        receivedGreetingsWorkflow.lastMomoNavigationEvidenceAtMs = now
+        if (now - lastMomoNavigationEvidenceAtMs < NAVIGATION_EVIDENCE_INTERVAL_MS) return
+        lastMomoNavigationEvidenceAtMs = now
         val tree = accessibilityGateway.inspectActiveWindow(
             TreeInspectionRequest(
                 maxNodes = MomoSocialAdapterSettings.NAVIGATION_EVIDENCE_MAX_NODES,
@@ -1608,7 +1622,32 @@ internal class MomoSocialAdapter(
             )
         ) ?: return
         if (tree.window.packageName != targetPackage) return
-        receivedGreetingsWorkflow.recordMomoNavigationEvidence(tree)
+        recordMomoNavigationEvidence(tree)
+    }
+
+    override fun recordMomoNavigationEvidence(
+        tree: com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
+    ) {
+        val metrics = runCatching { accessibilityGateway.displayMetrics() }.getOrNull()
+        val evidence = navigationEvidenceInspector.inspect(
+            tree = tree,
+            screenWidth = metrics?.widthPixels ?: 0,
+            screenHeight = metrics?.heightPixels ?: 0
+        )
+        val signature = evidence.structuralKey()
+        if (signature == lastNavigationEvidenceSignature) return
+        lastNavigationEvidenceSignature = signature
+        onLog(
+            "陌陌导航结构取证：Activity=${evidence.activityClass};" +
+                "扫描节点=${evidence.visitedNodeCount};截断=${evidence.truncated};" +
+                "收到招呼入口候选=${evidence.entryTargets.size};" +
+                "入口节点=[${navigationEvidenceInspector.describeNavigationCandidates(evidence.entryTargets, MomoSocialAdapterSettings.MAX_NAVIGATION_EVIDENCE_LOG_ITEMS)}];" +
+                "右上角可点击候选=${evidence.topRightActionTargets.size};" +
+                "右上角节点=[${navigationEvidenceInspector.describeNavigationCandidates(evidence.topRightActionTargets, MomoSocialAdapterSettings.MAX_NAVIGATION_EVIDENCE_LOG_ITEMS)}];" +
+                "拦截相关文本节点=${evidence.toggleLabelNodeCount};" +
+                "开关候选=${evidence.toggleTargets.size};" +
+                "开关节点=[${navigationEvidenceInspector.describeNavigationCandidates(evidence.toggleTargets, MomoSocialAdapterSettings.MAX_NAVIGATION_EVIDENCE_LOG_ITEMS)}]"
+        )
     }
 
     /** Stores only structural metadata; raw node text remains ephemeral and is never logged. */

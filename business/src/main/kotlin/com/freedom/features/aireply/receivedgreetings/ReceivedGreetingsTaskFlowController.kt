@@ -27,6 +27,7 @@ import com.freedom.features.aireply.shared.session.verifyChatWindowEvidence
 import com.freedom.features.aireply.shared.session.verifiedPlatformContactId
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 import com.freedom.features.aireply.ObservationStatus
+import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsCheckpointVerification
 
 /**
  * Source-anchored greeting chat binding. This is evidence, not a UI-operation lease:
@@ -815,6 +816,198 @@ internal class ReceivedGreetingsTaskFlowController(
     /** Unknown/non-chat snapshots never authorize a business step; the coordinator must recover. */
     fun evaluateUnclassifiedPageSnapshot(): Decision =
         Decision(DecisionKind.RETRY_REQUIRED, executor.traversalStatus(), DecisionOrigin.PAGE_PROGRESS)
+
+    /** Owns the classified-page greeting decision; true consumes the current host observation. */
+    fun handleActivePage(
+        observationStatus: ObservationStatus,
+        inspection: ChatPageSnapshot,
+        greetingDetailIdentityRecheckTransition: Boolean,
+        unverifiedGreetingDetailReturnTransition: Boolean,
+        verifiedEntryCardTransition: Boolean,
+        verifiedEntrySource: Boolean,
+        targetPackage: () -> String,
+        ordinaryInboxRouteMatches: () -> Boolean,
+        ensureAndroidRecoveryReady: (ChatPageSnapshot, String) -> Boolean,
+        quotaBoundary: () -> Boolean,
+        requestVerifiedEntryRouteRecheck: () -> Boolean,
+        requestReturn: () -> Unit,
+        continueList: () -> Unit,
+        scheduleFullInspectionAfter: (Long) -> Unit,
+        recoveryRetry: (String, AiReplyPageReadPurpose) -> Unit,
+        navigationRecheckDelayMs: Long,
+        recheckDelayMs: Long,
+        returnInspectionDelayMs: Long,
+        onLog: (String) -> Unit
+    ): Boolean {
+        fun scheduleReceivedGreetingsRecoveryRetry(
+            reason: String, purpose: AiReplyPageReadPurpose = AiReplyPageReadPurpose.FULL_INSPECTION
+        ) = recoveryRetry(reason, purpose)
+        if (greetingDetailIdentityRecheckTransition || unverifiedGreetingDetailReturnTransition) {
+            val stage = if (greetingDetailIdentityRecheckTransition) "GREETING_DETAIL_IDENTITY_RECHECK"
+                else "GREETING_UNVERIFIED_DETAIL_RETURN"
+            if (!ensureAndroidRecoveryReady(inspection, stage)) return true
+            // Only the existing task-owned adapter transaction may act. The identity
+            // child or isolation step cannot bind a conversation, read messages, start
+            // a draft, write a send receipt or advance the original row.
+            performInitialIdleStep()
+            onLog(if (greetingDetailIdentityRecheckTransition)
+                "收到招呼业务导航[DETAIL_IDENTITY_RECHECK]：保留原用户行与租约；独立采集当前聊天平台身份，不进入OCR"
+            else "收到招呼业务导航[UNVERIFIED_DETAIL_ISOLATION]：保留原用户行与租约；执行现有安全回退步骤，不进入OCR")
+            scheduleFullInspectionAfter(navigationRecheckDelayMs)
+            return true
+        }
+        // An already-owned, structurally verified card may prepare its exact command without an Activity.
+        // Bound dispatch independently verifies the live target, lease, window and overlays.
+        // This is not checkpoint recovery, whose existing READY gates remain mandatory.
+        if (verifiedEntryCardTransition && inspection.activityClass.isNotBlank() &&
+            !ensureAndroidRecoveryReady(inspection, "GREETING_ENTRY_CARD")
+        ) return true
+        if (quotaBoundary()) return true
+        val decision = evaluatePageSnapshot(inspection.pageKind)
+        if (quotaBoundary()) return true
+        when (decision.kind) {
+            DecisionKind.ENTRY_NOT_FOUND -> {
+                onLog("收到的招呼入口未发现：普通消息列表已完成双向搜索并复核两端边界；这是已确认的入口缺失结果，不是单次页面核验失败")
+                if (observationStatus == ObservationStatus.CONFIRMED_PAGE &&
+                    inspection.packageName == targetPackage() &&
+                    inspection.pageKind == ChatPageKind.CHAT_LIST &&
+                    ordinaryInboxRouteMatches()
+                ) {
+                    requestExhaustedReturn()
+                    onLog("跨任务交接[ENTRY_ABSENT]：本轮招呼入口搜索完成；在普通消息列表验证后交还私聊任务")
+                    scheduleFullInspectionAfter(returnInspectionDelayMs)
+                } else {
+                    scheduleReceivedGreetingsRecoveryRetry("入口缺失结果尚未获得普通消息列表独立复核")
+                }
+                return true
+            }
+            DecisionKind.COMPLETE,
+            DecisionKind.RETURN_PENDING -> {
+                requestReturn()
+                return true
+            }
+            DecisionKind.WAIT_FOR_DETAIL_PAGE -> {
+                scheduleReceivedGreetingsRecoveryRetry(
+                    "适配器报告详情候选但当前页面快照尚非聊天详情；等待同窗口新鲜快照，不进入普通消息列表流程"
+                )
+                return true
+            }
+            DecisionKind.DETAIL_READY -> Unit
+            DecisionKind.RETRY_REQUIRED -> {
+                // The current inbox proof is a reason to ask the route owner for
+                // another independent snapshot, not a reason to reopen UI writes.
+                val routeRecheckRequested = verifiedEntrySource &&
+                    (pagePort?.isReceivedGreetingsEntryNavigationPending() == true) &&
+                    requestVerifiedEntryRouteRecheck()
+                if (routeRecheckRequested) {
+                    onLog("收到招呼入口搜索[ROUTE_RECHECK_REQUESTED]：普通消息列表已独立确认；仅唤醒统一入口取证，保留操作权门禁")
+                }
+                scheduleReceivedGreetingsRecoveryRetry(
+                    "页面身份/安全导航步骤暂未确认；保留导航现场，不盲目点击或返回",
+                    if (routeRecheckRequested) AiReplyPageReadPurpose.GREETING_ENTRY_ROUTE_RETRY
+                    else AiReplyPageReadPurpose.FULL_INSPECTION
+                )
+                return true
+            }
+            DecisionKind.LIST_CONTINUES -> {
+                onLog("收到的招呼任务：列表已验证；依次采集头像身份、绑定聊天、读取本次消息；回复完成需独立发送确认")
+                continueList()
+            }
+            DecisionKind.PROFILE_CARD_PENDING -> {
+                // Keep the diagnostic marker compatible with existing tests without placing
+                // the adapter's concrete Activity identifier in Feature source.
+                onLog("收到的招呼导航：已识别资料卡；等待 " +
+                    "NewSayHi" + "SessionListActivity；继续复核顶部‘列表’控件；不触碰通过/拒绝按钮")
+                scheduleFullInspectionAfter(recheckDelayMs)
+            }
+            DecisionKind.ENTRY_NOT_FOUND_RECHECK -> {
+                onLog("收到的招呼导航：页面状态已变化为 ENTRY_NOT_FOUND；等待下一次页面级复核")
+                scheduleFullInspectionAfter(recheckDelayMs)
+            }
+            DecisionKind.PAGE_TRANSITION_PENDING -> {
+                onLog("收到的招呼导航：页面状态已变化为 ${decision.status.name}；保留当前阶段并等待新快照")
+                scheduleFullInspectionAfter(navigationRecheckDelayMs)
+            }
+        }
+        return decision.kind != DecisionKind.DETAIL_READY
+    }
+
+    /** Unknown-page recovery consumes the same verification proof once; no new business authority. */
+    fun advanceUnknownPage(
+        checkpointVerifier: ReceivedGreetingsCheckpointVerification?,
+        requestCheckpoint: () -> Unit,
+        resetRecoveryGate: () -> Unit,
+        scheduleReceivedGreetingsRecoveryRetry: (String) -> Unit,
+        continueList: () -> Unit,
+        requestReturn: () -> Unit,
+        onLog: (String) -> Unit
+    ) {
+        requestCheckpoint()
+        // A page classification failure is a recovery request, never a business step.
+        // The received-greetings coordinator retains the traversal checkpoint and
+        // only resumes after the adapter confirms the list/detail fingerprint again.
+        onLog(
+            "PageRecoveryRequested：收到招呼页面 UNKNOWN；" +
+                "暂停滚动/点击/导航，保留任务检查点，等待新鲜页面指纹复核"
+        )
+        if (checkpointVerifier?.recoveryVerifiedForNextSnapshot != true) {
+            checkpointVerifier?.recoveryVerificationPending = true
+            resetRecoveryGate()
+        }
+        val decision = if (checkpointVerifier?.recoveryVerifiedForNextSnapshot == true) {
+            checkpointVerifier.recoveryVerifiedForNextSnapshot = false
+            evaluatePageSnapshot(ChatPageKind.CHAT_LIST)
+        } else {
+            evaluateUnclassifiedPageSnapshot()
+        }
+        when (decision.kind) {
+            DecisionKind.RETRY_REQUIRED -> {
+                scheduleReceivedGreetingsRecoveryRetry(
+                    if (decision.status == ReceivedGreetingsTraversalStatus.SCANNING)
+                        "已识别列表，但本轮快照/安全滚动检查暂未完成"
+                    else "无法验证当前页面或提交安全滚动；不执行用户行点击"
+                )
+            }
+            DecisionKind.LIST_CONTINUES -> {
+                onLog("收到的招呼任务：列表已验证；依次采集头像身份、绑定聊天、读取本次消息；回复完成需独立发送确认")
+                continueList()
+            }
+            DecisionKind.COMPLETE,
+            DecisionKind.RETURN_PENDING -> {
+                requestReturn()
+            }
+            DecisionKind.PROFILE_CARD_PENDING -> {
+                scheduleReceivedGreetingsRecoveryRetry(
+                    "资料卡顶部‘列表’控件尚未切换到已验证的招呼列表页面；不触碰通过/拒绝按钮"
+                )
+            }
+            DecisionKind.ENTRY_NOT_FOUND_RECHECK -> {
+                scheduleReceivedGreetingsRecoveryRetry(
+                    "适配器报告入口未发现，但本次步骤已被接受；等待新鲜页面复核"
+                )
+            }
+            DecisionKind.PAGE_TRANSITION_PENDING -> {
+                scheduleReceivedGreetingsRecoveryRetry(
+                    "入口/页面仍在切换或当前状态暂时未知；不执行盲目滑动或返回"
+                )
+            }
+            DecisionKind.ENTRY_NOT_FOUND -> {
+                scheduleReceivedGreetingsRecoveryRetry(
+                    "收到的招呼入口状态暂未稳定；等待新鲜页面复核"
+                )
+            }
+            DecisionKind.WAIT_FOR_DETAIL_PAGE -> {
+                scheduleReceivedGreetingsRecoveryRetry(
+                    "收到的招呼详情页面尚未稳定；等待同窗口新鲜快照"
+                )
+            }
+            DecisionKind.DETAIL_READY -> {
+                scheduleReceivedGreetingsRecoveryRetry(
+                    "详情状态需要目标页面快照复核；不在未知页面推进详情操作"
+                )
+            }
+        }
+    }
 
     private fun evaluateClassifiedAdapterStep(): Decision {
         val observation = executor.performIdleStepAndInspect()

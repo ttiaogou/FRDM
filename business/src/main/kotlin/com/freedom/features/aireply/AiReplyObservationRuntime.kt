@@ -82,7 +82,6 @@ import com.freedom.core.accessibility.gesture.GestureExecutionListener
 import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.features.aireply.ai.VisibleDraftContext
-import com.freedom.features.aireply.receivedgreetings.GreetingReplySource
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.MessageReadStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
@@ -2841,94 +2840,30 @@ class AiReplyObservationRuntime(
 
         if (sessionRunStarted && receivedGreetingsTaskActive && !verifiedGreetingsInboxReturn) {
             val greetingFlow = receivedGreetingsTaskFlow ?: return
-            if (greetingDetailIdentityRecheckTransition || unverifiedGreetingDetailReturnTransition) {
-                val stage = if (greetingDetailIdentityRecheckTransition) "GREETING_DETAIL_IDENTITY_RECHECK"
-                    else "GREETING_UNVERIFIED_DETAIL_RETURN"
-                if (!ensureAndroidRecoveryReady(inspection, stage)) return
-                // Only the existing task-owned adapter transaction may act. The identity
-                // child or isolation step cannot bind a conversation, read messages, start
-                // a draft, write a send receipt or advance the original row.
-                greetingFlow.performInitialIdleStep()
-                onLog(if (greetingDetailIdentityRecheckTransition)
-                    "收到招呼业务导航[DETAIL_IDENTITY_RECHECK]：保留原用户行与租约；独立采集当前聊天平台身份，不进入OCR"
-                else "收到招呼业务导航[UNVERIFIED_DETAIL_ISOLATION]：保留原用户行与租约；执行现有安全回退步骤，不进入OCR")
-                scheduleFullInspectionAfter(RECEIVED_GREETINGS_NAVIGATION_RECHECK_DELAY_MS)
-                return
-            }
-            // An already-owned, structurally verified card may prepare its exact command without an Activity.
-            // Bound dispatch independently verifies the live target, lease, window and overlays.
-            // This is not checkpoint recovery, whose existing READY gates remain mandatory.
-            if (verifiedEntryCardTransition && inspection.activityClass.isNotBlank() &&
-                !ensureAndroidRecoveryReady(inspection, "GREETING_ENTRY_CARD")
-            ) return
-            if (handleGreetingQuotaBoundary(observation, inspection)) return
-            val decision = greetingFlow.evaluatePageSnapshot(inspection.pageKind)
-            if (handleGreetingQuotaBoundary(observation, inspection)) return
-            when (decision.kind) {
-                ReceivedGreetingsTaskFlowController.DecisionKind.ENTRY_NOT_FOUND -> {
-                    onLog("收到的招呼入口未发现：普通消息列表已完成双向搜索并复核两端边界；这是已确认的入口缺失结果，不是单次页面核验失败")
-                    if (observation.status == ObservationStatus.CONFIRMED_PAGE &&
-                        inspection.packageName == targetPackage() &&
-                        inspection.pageKind == ChatPageKind.CHAT_LIST &&
-                        matchedRouteId == messageListRecoveryRoute.routeId
-                    ) {
-                        greetingFlow.requestExhaustedReturn()
-                        onLog("跨任务交接[ENTRY_ABSENT]：本轮招呼入口搜索完成；在普通消息列表验证后交还私聊任务")
-                        scheduleFullInspectionAfter(PRIORITY_RETURN_INSPECTION_DELAY_MS)
-                    } else {
-                        scheduleReceivedGreetingsRecoveryRetry("入口缺失结果尚未获得普通消息列表独立复核")
-                    }
-                    return
-                }
-                ReceivedGreetingsTaskFlowController.DecisionKind.COMPLETE,
-                ReceivedGreetingsTaskFlowController.DecisionKind.RETURN_PENDING -> {
-                    requestGreetingsReturn(observation, inspection)
-                    return
-                }
-                ReceivedGreetingsTaskFlowController.DecisionKind.WAIT_FOR_DETAIL_PAGE -> {
-                    scheduleReceivedGreetingsRecoveryRetry(
-                        "适配器报告详情候选但当前页面快照尚非聊天详情；等待同窗口新鲜快照，不进入普通消息列表流程"
-                    )
-                    return
-                }
-                ReceivedGreetingsTaskFlowController.DecisionKind.DETAIL_READY -> Unit
-                ReceivedGreetingsTaskFlowController.DecisionKind.RETRY_REQUIRED -> {
-                    // The current inbox proof is a reason to ask the route owner for
-                    // another independent snapshot, not a reason to reopen UI writes.
-                    val routeRecheckRequested = verifiedEntrySource &&
-                        (receivedGreetingsTaskIntegration?.receivedGreetingsPagePort?.isReceivedGreetingsEntryNavigationPending() == true) &&
+            if (greetingFlow.handleActivePage(
+                    observationStatus = observation.status,
+                    inspection = inspection,
+                    greetingDetailIdentityRecheckTransition = greetingDetailIdentityRecheckTransition,
+                    unverifiedGreetingDetailReturnTransition = unverifiedGreetingDetailReturnTransition,
+                    verifiedEntryCardTransition = verifiedEntryCardTransition,
+                    verifiedEntrySource = verifiedEntrySource,
+                    targetPackage = targetPackage,
+                    ordinaryInboxRouteMatches = { matchedRouteId == messageListRecoveryRoute.routeId },
+                    ensureAndroidRecoveryReady = ::ensureAndroidRecoveryReady,
+                    quotaBoundary = { handleGreetingQuotaBoundary(observation, inspection) },
+                    requestVerifiedEntryRouteRecheck = {
                         receivedGreetingsTaskIntegration?.onVerifiedGreetingEntryRouteRecheck?.invoke() == true
-                    if (routeRecheckRequested) {
-                        onLog("收到招呼入口搜索[ROUTE_RECHECK_REQUESTED]：普通消息列表已独立确认；仅唤醒统一入口取证，保留操作权门禁")
-                    }
-                    scheduleReceivedGreetingsRecoveryRetry(
-                        "页面身份/安全导航步骤暂未确认；保留导航现场，不盲目点击或返回",
-                        if (routeRecheckRequested) AiReplyPageReadPurpose.GREETING_ENTRY_ROUTE_RETRY
-                        else AiReplyPageReadPurpose.FULL_INSPECTION
-                    )
-                    return
-                }
-                ReceivedGreetingsTaskFlowController.DecisionKind.LIST_CONTINUES -> {
-                    onLog("收到的招呼任务：列表已验证；依次采集头像身份、绑定聊天、读取本次消息；回复完成需独立发送确认")
-                    scheduleGreetingListContinuation(observation, inspection)
-                }
-                ReceivedGreetingsTaskFlowController.DecisionKind.PROFILE_CARD_PENDING -> {
-                    // Keep the diagnostic marker compatible with existing tests without placing
-                    // the adapter's concrete Activity identifier in Feature source.
-                    onLog("收到的招呼导航：已识别资料卡；等待 " +
-                        "NewSayHi" + "SessionListActivity；继续复核顶部‘列表’控件；不触碰通过/拒绝按钮")
-                    scheduleFullInspectionAfter(RECEIVED_GREETINGS_RECHECK_DELAY_MS)
-                }
-                ReceivedGreetingsTaskFlowController.DecisionKind.ENTRY_NOT_FOUND_RECHECK -> {
-                    onLog("收到的招呼导航：页面状态已变化为 ENTRY_NOT_FOUND；等待下一次页面级复核")
-                    scheduleFullInspectionAfter(RECEIVED_GREETINGS_RECHECK_DELAY_MS)
-                }
-                ReceivedGreetingsTaskFlowController.DecisionKind.PAGE_TRANSITION_PENDING -> {
-                    onLog("收到的招呼导航：页面状态已变化为 ${decision.status.name}；保留当前阶段并等待新快照")
-                    scheduleFullInspectionAfter(RECEIVED_GREETINGS_NAVIGATION_RECHECK_DELAY_MS)
-                }
-            }
-            if (decision.kind != ReceivedGreetingsTaskFlowController.DecisionKind.DETAIL_READY) return
+                    },
+                    requestReturn = { requestGreetingsReturn(observation, inspection) },
+                    continueList = { scheduleGreetingListContinuation(observation, inspection) },
+                    scheduleFullInspectionAfter = { delay -> scheduleFullInspectionAfter(delay) },
+                    recoveryRetry = ::scheduleReceivedGreetingsRecoveryRetry,
+                    navigationRecheckDelayMs = RECEIVED_GREETINGS_NAVIGATION_RECHECK_DELAY_MS,
+                    recheckDelayMs = RECEIVED_GREETINGS_RECHECK_DELAY_MS,
+                    returnInspectionDelayMs = PRIORITY_RETURN_INSPECTION_DELAY_MS,
+                    onLog = onLog
+                )
+            ) return
         }
         if (sessionRunStarted && startupReadinessCoordinator.initializationPending &&
             chatPagePort.supportsVerifiedMessageWorkAreaNavigation() && !startupReadinessCoordinator.workAreaConfirmed
@@ -3107,71 +3042,17 @@ class AiReplyObservationRuntime(
                 }
                 if (sessionRunStarted && receivedGreetingsTaskActive) {
                     val greetingFlow = receivedGreetingsTaskFlow ?: return
-                    requestUnifiedPauseAndCheckpoint(RECEIVED_GREETINGS_TASK_ID, "RECEIVED_GREETINGS_UNKNOWN")
-                    // A page classification failure is a recovery request, never a business step.
-                    // The received-greetings coordinator retains the traversal checkpoint and
-                    // only resumes after the adapter confirms the list/detail fingerprint again.
-                    onLog(
-                        "PageRecoveryRequested：收到招呼页面 UNKNOWN；" +
-                            "暂停滚动/点击/导航，保留任务检查点，等待新鲜页面指纹复核"
+                    greetingFlow.advanceUnknownPage(
+                        checkpointVerifier = receivedGreetingsCheckpointVerifier,
+                        requestCheckpoint = {
+                            requestUnifiedPauseAndCheckpoint(RECEIVED_GREETINGS_TASK_ID, "RECEIVED_GREETINGS_UNKNOWN")
+                        },
+                        resetRecoveryGate = { pageRecoveryVerificationGate.reset(RECEIVED_GREETINGS_RECOVERY_ROUTE_ID) },
+                        scheduleReceivedGreetingsRecoveryRetry = { reason -> scheduleReceivedGreetingsRecoveryRetry(reason) },
+                        continueList = { scheduleGreetingListContinuation(observation, inspection) },
+                        requestReturn = { requestGreetingsReturn(observation, inspection) },
+                        onLog = onLog
                     )
-                    if (receivedGreetingsCheckpointVerifier?.recoveryVerifiedForNextSnapshot != true) {
-                        receivedGreetingsCheckpointVerifier?.recoveryVerificationPending = true
-                        pageRecoveryVerificationGate.reset(RECEIVED_GREETINGS_RECOVERY_ROUTE_ID)
-                    }
-                    val decision = if (receivedGreetingsCheckpointVerifier?.recoveryVerifiedForNextSnapshot == true) {
-                        receivedGreetingsCheckpointVerifier.recoveryVerifiedForNextSnapshot = false
-                        greetingFlow.evaluatePageSnapshot(ChatPageKind.CHAT_LIST)
-                    } else {
-                        greetingFlow.evaluateUnclassifiedPageSnapshot()
-                    }
-                    when (decision.kind) {
-                        ReceivedGreetingsTaskFlowController.DecisionKind.RETRY_REQUIRED -> {
-                            scheduleReceivedGreetingsRecoveryRetry(
-                                if (decision.status == ReceivedGreetingsTraversalStatus.SCANNING)
-                                    "已识别列表，但本轮快照/安全滚动检查暂未完成"
-                                else "无法验证当前页面或提交安全滚动；不执行用户行点击"
-                            )
-                        }
-                        ReceivedGreetingsTaskFlowController.DecisionKind.LIST_CONTINUES -> {
-                            onLog("收到的招呼任务：列表已验证；依次采集头像身份、绑定聊天、读取本次消息；回复完成需独立发送确认")
-                            scheduleGreetingListContinuation(observation, inspection)
-                        }
-                        ReceivedGreetingsTaskFlowController.DecisionKind.COMPLETE,
-                        ReceivedGreetingsTaskFlowController.DecisionKind.RETURN_PENDING -> {
-                            requestGreetingsReturn(observation, inspection)
-                        }
-                        ReceivedGreetingsTaskFlowController.DecisionKind.PROFILE_CARD_PENDING -> {
-                            scheduleReceivedGreetingsRecoveryRetry(
-                                "资料卡顶部‘列表’控件尚未切换到已验证的招呼列表页面；不触碰通过/拒绝按钮"
-                            )
-                        }
-                        ReceivedGreetingsTaskFlowController.DecisionKind.ENTRY_NOT_FOUND_RECHECK -> {
-                            scheduleReceivedGreetingsRecoveryRetry(
-                                "适配器报告入口未发现，但本次步骤已被接受；等待新鲜页面复核"
-                            )
-                        }
-                        ReceivedGreetingsTaskFlowController.DecisionKind.PAGE_TRANSITION_PENDING -> {
-                            scheduleReceivedGreetingsRecoveryRetry(
-                                "入口/页面仍在切换或当前状态暂时未知；不执行盲目滑动或返回"
-                            )
-                        }
-                        ReceivedGreetingsTaskFlowController.DecisionKind.ENTRY_NOT_FOUND -> {
-                            scheduleReceivedGreetingsRecoveryRetry(
-                                "收到的招呼入口状态暂未稳定；等待新鲜页面复核"
-                            )
-                        }
-                        ReceivedGreetingsTaskFlowController.DecisionKind.WAIT_FOR_DETAIL_PAGE -> {
-                            scheduleReceivedGreetingsRecoveryRetry(
-                                "收到的招呼详情页面尚未稳定；等待同窗口新鲜快照"
-                            )
-                        }
-                        ReceivedGreetingsTaskFlowController.DecisionKind.DETAIL_READY -> {
-                            scheduleReceivedGreetingsRecoveryRetry(
-                                "详情状态需要目标页面快照复核；不在未知页面推进详情操作"
-                            )
-                        }
-                    }
                 }
                 if (sessionRunStarted && currentSessionKey != null &&
                     sessionManagerState == SessionManagerState.OPENING_SESSION
@@ -5713,7 +5594,7 @@ class AiReplyObservationRuntime(
                 return null
             }
             return receivedGreetingsTaskIntegration?.onRecoveredGreetingSendTransaction?.invoke(
-                batch, snapshot, GreetingReplySource(binding.rowKeyHash, binding.contactId)
+                batch, snapshot, binding.rowKeyHash, binding.contactId
             ) ?: ReplySendTransactionOutcome(SendConfirmationResult.NOT_PENDING)
         }
         val observedBinding = privateMessagesTraversalTaskExecutor.currentSessionBinding?.takeIf { it.observedBusinessAdmitted }
@@ -7310,7 +7191,7 @@ class AiReplyObservationRuntime(
                         if (binding == null || receivedGreetingsTaskFlow?.greetingBindingRejectReason(snapshot, binding, currentGreetingAdmissionContext()) != null) false
                         else receivedGreetingsTaskIntegration?.onGreetingDraftConversationObserved?.invoke(
                             batch, snapshot, identity, messageReadCoordinator.draftVisitToken,
-                            GreetingReplySource(binding.rowKeyHash, binding.contactId)
+                            binding.rowKeyHash, binding.contactId
                         ) == true
                     } else if (observedDetail && original != null) {
                         restoreObservedPrivatePendingDraft(batch, snapshot, messageReadCoordinator.draftVisitToken, original)

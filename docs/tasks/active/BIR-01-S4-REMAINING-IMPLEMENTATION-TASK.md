@@ -155,3 +155,13 @@ B批最终交付：完成已明确的全部施工和适用门禁；真实调用�
 本次复审只依据实际读取的关键文件、Git差异、CI结果与交付证据；未建立编译器级全仓调用图，没有运行删除模拟，不声称已穷尽其余残留。728混合测试最终断接、历史数据读回及完整S5白名单尚未完成，不能批准S5。原45测试/11规则保留，正式三黄金和13能力保持。
 
 **后续处置：按上表一次整批纠正原S4-A/B未落实的已裁决职责（不是新审计阶段）。** 复用已迁移成功的G事务及七回调，不重做S1–S3、不重做无关代码。执行本书§6全门禁和exact SHA CI；交付§7中实际受影响的逐符号证据及有限接入候选。1022记录不得机械改为PASS，也不要求逐项改代码；按实际职责与证据更新，证据不足如实记录。完成后Chat仅按纠正差异复核实际阻断、继续处理728候选及历史保留；S5仍需单独批准。当前不授权正式功能下线。
+
+
+### Chat直接纠正施工记录（部分完成，非S4最终验收）
+
+- 已提交第一批 `66cf48d6504bdf35f5a14f3021f1e4d13f4ee909`：公共归档接口迁至 shared/sample/MomoSampleStorePort，公共配置三项原值归共享 settings；原接口路径退役。用户手动启动 [Freedom CI 47900616084](https://github.com/ttiaogou/FRDM/actions/runs/47900616084)，已确认 head_sha 为该提交，查询时 queued。根据用户授权，本次继续施工，待CI后统一修复，不宣称通过。
+- 本批实现 B01/B05：Runtime 原分类页/UNKNOWN 两段 decision 分派移入 ReceivedGreetingsTaskFlowController.handleActivePage/advanceUnknownPage；原两次 quota 检查、卡片READY条件、证明一次性消费、未知页防御、原外层返回和日志顺序保持；Runtime仅调用既有操作闭包。迁移保护断言指向新owner，保留原卡片条件。
+- 原 GreetingReplySource 仅在 G factory 内构造；Runtime/shared integration 的两条回调边不再传G DTO，原绑定 rowKeyHash/contactId、原 lease/window/visit 检查及回调结果不变。其余具体G port/flow/verifier与binding/context等依赖尚未消除，不能宣称整个注册合同已中性化。
+- CE-05：MomoSocialAdapter 重新成为共同导航取证唯一 scanner、节流时间、结构签名、record/reset owner。W通过既有窄Host复用，同一日志、标签、采样上限和reset时点不变。原只读外部页面标签文件迁至 shared/navigation/MomoNavigationEvidenceLabels，旧路径退役；原8项日志上限归共享settings；测试及source-export精确改接。G未注册后的共同生命周期reset仍需随平台接缝解耦验证。
+- 尚未完成：CE-01/02/12 中除已迁分支外的Runtime/注册合同反向依赖，CE-03/06 平台Adapter与Workflow具体类型/构造/专属Host反向依赖，CE-04 共有页面事实及身份子事务接缝的完整闭合，D01–17/INT-01–20迁后精确白名单、728混合测试及1059项逐条实际核销、历史读取证明。禁止将本批代码当作这些任务的完成证据。
+- 本批通过GitHub授权接口构造实际代码和差异；无完整本地构建环境，未执行编译、测试、APK或S5。必须在准确提交上跑原CI并据实际失败修根因；原测试、安全规则、默认参数、历史schema不降低。S5仍NOT_ADMITTED，真机NOT_RUN。

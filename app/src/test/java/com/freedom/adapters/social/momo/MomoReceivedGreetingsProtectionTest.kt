@@ -48,7 +48,7 @@ import com.freedom.adapters.social.momo.shared.popup.MomoPopupCandidatePolicy
 
 import com.freedom.adapters.social.momo.MomoInterceptionRecoveryPolicy
 
-import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsNavigationEvidencePolicy
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationEvidenceLabels
 
 import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationEvidenceInspector
 
@@ -466,8 +466,8 @@ class MomoReceivedGreetingsProtectionTest {
 
     private class EntryTapFixture {
         private val inspector = MomoNavigationEvidenceInspector(
-            entryLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.entryLabelTokens,
-            relatedLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.relatedLabelTokens,
+            entryLabelTokens = MomoNavigationEvidenceLabels.entryLabelTokens,
+            relatedLabelTokens = MomoNavigationEvidenceLabels.relatedLabelTokens,
             toggleLabelTokens = MomoInterceptionRecoveryPolicy.navigationToggleLabelTokens
         )
 
@@ -1589,8 +1589,8 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
 
 class MomoReceivedGreetingsEntryTapPolicyTest {
     private val inspector = MomoNavigationEvidenceInspector(
-            entryLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.entryLabelTokens,
-            relatedLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.relatedLabelTokens,
+            entryLabelTokens = MomoNavigationEvidenceLabels.entryLabelTokens,
+            relatedLabelTokens = MomoNavigationEvidenceLabels.relatedLabelTokens,
             toggleLabelTokens = MomoInterceptionRecoveryPolicy.navigationToggleLabelTokens
         )
 
@@ -3475,8 +3475,8 @@ class MomoSayHiListSnapshotRecoveryPolicyTest {
 
 class MomoNavigationEvidenceInspectorTest {
     private val inspector = MomoNavigationEvidenceInspector(
-            entryLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.entryLabelTokens,
-            relatedLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.relatedLabelTokens,
+            entryLabelTokens = MomoNavigationEvidenceLabels.entryLabelTokens,
+            relatedLabelTokens = MomoNavigationEvidenceLabels.relatedLabelTokens,
             toggleLabelTokens = MomoInterceptionRecoveryPolicy.navigationToggleLabelTokens
         )
 

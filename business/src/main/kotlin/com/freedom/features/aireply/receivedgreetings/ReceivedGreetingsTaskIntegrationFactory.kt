@@ -33,12 +33,16 @@ public fun createReceivedGreetingsTaskIntegration(
     receivedGreetingsPagePort = pagePort,
     receivedGreetingsCheckpointRepository = checkpointRepository,
     deferGreetingSendForManualReturn = deferGreetingSendForManualReturn,
-    onGreetingDraftConversationObserved = onGreetingDraftConversationObserved,
+    onGreetingDraftConversationObserved = { batch, snapshot, identity, visitToken, rowKeyHash, contactId ->
+        onGreetingDraftConversationObserved(batch, snapshot, identity, visitToken, GreetingReplySource(rowKeyHash, contactId))
+    },
     verifyGreetingPreSendModelFailure = verifyGreetingPreSendModelFailure,
     onGreetingModelFailureDeferred = onGreetingModelFailureDeferred,
     greetingNoReplyCompleted = greetingNoReplyCompleted,
     onVerifiedGreetingEntryRouteRecheck = onVerifiedGreetingEntryRouteRecheck,
-    onRecoveredGreetingSendTransaction = onRecoveredGreetingSendTransaction,
+    onRecoveredGreetingSendTransaction = { batch, snapshot, rowKeyHash, contactId ->
+        onRecoveredGreetingSendTransaction(batch, snapshot, GreetingReplySource(rowKeyHash, contactId))
+    },
     receivedGreetingsVerifierFactory = { scheduler, targetPackage, currentRunGeneration,
                                          shouldObserveReadOnly, scheduleFullInspection, onLog,
                                          scheduleRepository, recoveryTransactionManager ->

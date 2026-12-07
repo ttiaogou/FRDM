@@ -71,7 +71,7 @@ jobs:
                         'NodeHierarchyOverlay', 'NodeBoundsHighlightOverlay', 'MomoChatNodeTreeDiagnosticInspector',
                         'MomoChatMessageTextEvidencePolicy', 'MomoChatMessageOcrProcessor',
                         'ChatMessageReadCoordinator', 'ChatMessageReadEvidence',
-                        'MomoSayHiAccessibilityInspector', 'MomoSayHiNavigationEvidenceInspector',
+                        'MomoSayHiAccessibilityInspector', 'MomoSayHiNavigationEvidenceInspector', 'MomoNavigationEvidenceInspector', 'MomoNavigationEvidenceLabels',
                         'ChatPageSnapshot', 'AndroidMonitorPreviewScheduler', 'MonitorSnapshotRepository',
                         'MonitorDataPorts', 'OcrReviewRepository', 'OcrReviewStore',
                         'MomoSayHiListSnapshotCoordinator'}

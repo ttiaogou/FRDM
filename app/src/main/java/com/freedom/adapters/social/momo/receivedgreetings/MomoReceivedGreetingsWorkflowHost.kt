@@ -5,6 +5,7 @@ import com.freedom.adapters.accessibility.android.AndroidActiveWindowRootAccess
 import com.freedom.adapters.accessibility.android.AndroidDialogWindowObservation
 import com.freedom.adapters.social.momo.MomoChatPageInspection
 import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationController
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationEvidenceInspector
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityProfileTransaction
 import com.freedom.adapters.social.momo.shared.profile.InboxIdentityAnchor
 import com.freedom.adapters.social.momo.shared.profile.MomoProfileCapture
@@ -56,6 +57,9 @@ internal interface MomoReceivedGreetingsWorkflowHost {
     val isBoundAiReplyUiOperationOwned: (TaskLease?) -> Boolean
     val captureOcrTaskLease: () -> TaskLease?
     val receivedGreetingsSampleStore: MomoSampleStorePort
+    val navigationEvidenceInspector: MomoNavigationEvidenceInspector
+    fun recordMomoNavigationEvidence(tree: AccessibilityTreeSnapshot)
+    fun resetMomoNavigationEvidence()
 
     fun observeNearbyPage(): NearbyObservation?
     fun currentAiPersonalVisit(taskId: String? = null): MomoProfileCapture.PersonalVisit?
