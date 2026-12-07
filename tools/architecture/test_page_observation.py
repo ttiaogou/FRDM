@@ -14,9 +14,10 @@ from tools.architecture.verify_boundaries import kotlin_sources, mask_kotlin_non
 
 ROOT = Path(__file__).resolve().parents[2]
 
-MEMORY = "app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryPositionMemory.kt"
-SEARCH = "app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntrySearchController.kt"
+MEMORY = "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsEntryPositionMemory.kt"
+SEARCH = "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsEntrySearchController.kt"
 ADAPTER = "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt"
+WORKFLOW = "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt"
 AI = "business/src/main/kotlin/com/freedom/features/aireply/"
 RUNTIME = AI + "AiReplyObservationRuntime.kt"
 OWNER = AI + "shared/read/MomoPageObservationCoordinator.kt"
@@ -28,7 +29,7 @@ MODULES = ("app", "business", "core", "gesture/gesture-api", "gesture/gesture-co
 class EntryPositionEvidenceTest(unittest.TestCase):
     def test_directional_hint_is_not_current_visibility_or_tap_authority(self):
         memory = (ROOT / MEMORY).read_text(encoding="utf-8")
-        adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
+        adapter = (ROOT / WORKFLOW).read_text(encoding="utf-8")
         search = (ROOT / SEARCH).read_text(encoding="utf-8")
         self.assertIn("if (position != MomoReceivedGreetingsEntryPosition.UNKNOWN) position else lastSearchSide", memory)
         self.assertIn("MomoReceivedGreetingsEntryPosition.UNKNOWN -> Unit", memory)
@@ -630,7 +631,7 @@ class BrowseImagePlanBoundaryTest(unittest.TestCase):
 class HistoricalArchitectureA04BoundaryTest(unittest.TestCase):
     # ArchitectureBoundaryTest#momoProfileBackRebuildsRowTargetAndRebindsCurrentWindowGenerationOnlyAfterRevalidation
     def test_momoProfileBackRebuildsRowTargetAndRebindsCurrentWindowGenerationOnlyAfterRevalidation(self):
-        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt")
+        adapter = (ROOT / WORKFLOW)
         source = adapter.read_text(encoding="utf-8")
         profileBackBranch = source.split("if (sayHiReadOnlyStage == SayHiReadOnlyStage.PROFILE_BACK_PENDING) {", 1)[-1].split("if (sayHiReadOnlyStage != SayHiReadOnlyStage.IDLE) return true", 1)[0]
         pageProof = profileBackBranch.find("inspection.kind != MomoSayHiPageKind.RECEIVED_GREETINGS_LIST")
@@ -654,7 +655,7 @@ class HistoricalArchitectureA04BoundaryTest(unittest.TestCase):
         self.assertIn("sayHiStableCandidateWindow == tree.window", relocation)
         self.assertTrue(relocation.rstrip().endswith("return false\n            }"))
         self.assertNotIn("dispatchSayHiReadOnlyRowTap(", mask_kotlin_non_code(relocation))
-        policy = (adapter.parent / "receivedgreetings/MomoReceivedGreetingsIdentityFingerprintPolicy.kt").read_text(encoding="utf-8")
+        policy = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsIdentityFingerprintPolicy.kt").read_text(encoding="utf-8")
         resolve = policy.split("fun resolveProfileReturnRow(", 1)[1].split("fun classifyRecoveredContact(", 1)[0]
         self.assertIn("val exact = rows.filter { rowKey(it) == originalRowKey }", resolve)
         self.assertIn("if (exact.size == 1) return ProfileReturnRowResolution(exact.single(), false,", resolve)
@@ -704,7 +705,7 @@ class NormalizedPlatformEventBoundaryTest(unittest.TestCase):
 class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
     def sources(self):
         base = ROOT / "app/src/main/java/com/freedom/adapters/social/momo"
-        adapter = (base / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        adapter = (base / "MomoSocialAdapter.kt").read_text(encoding="utf-8") + "\n" + (base / "receivedgreetings/MomoReceivedGreetingsWorkflow.kt").read_text(encoding="utf-8")
         transaction = (base / "shared/profile/MomoIdentityProfileTransaction.kt").read_text(encoding="utf-8")
         return (adapter + "\n" + transaction,
                 (base / "shared/profile/MomoProfileDeferredRetryGate.kt").read_text(encoding="utf-8"))
@@ -776,7 +777,7 @@ class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
     # ArchitectureBoundaryTest#momoGreetingProfileReadsIdBeforeRequiringScrollSafetyAndCountsOnlyCompletedSwipe
     def test_momoGreetingProfileReadsIdBeforeRequiringScrollSafetyAndCountsOnlyCompletedSwipe(self):
         adapter, gate = self.sources()
-        scan = self.section(adapter, "private fun inspectPendingSayHiAvatarProfile(", "private fun returnFromSayHiIdentityProfile(")
+        scan = self.section(adapter, "internal fun inspectPendingSayHiAvatarProfile(", "internal fun returnFromSayHiIdentityProfile(")
         scroll = self.section(adapter, "fun advanceIdentityProfileCapture(", "fun isIdentityProfileActionWindow(")
         self.ordered(scan, ("profileTransaction.advanceIdentityProfileCapture(", "capture = greetingProfile",
                             "val readout = when (step)", "readout.status == MomoPlatformIdentityStatus.CONFIRMED",

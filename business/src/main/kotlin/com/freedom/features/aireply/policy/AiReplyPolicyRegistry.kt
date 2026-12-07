@@ -1,4 +1,5 @@
 package com.freedom.features.aireply.policy
+import com.freedom.features.aireply.receivedgreetings.policy.ReceivedGreetingsPolicy
 
 /**
  * Immutable, fail-closed AI Reply policy registry.

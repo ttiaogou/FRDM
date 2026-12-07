@@ -1,4 +1,40 @@
 package com.freedom.adapters.social.momo
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiAccessibilityInspector
+import com.freedom.adapters.social.momo.shared.page.MomoReceivedGreetingsFingerprintFact
+import com.freedom.adapters.social.momo.shared.page.MomoReceivedGreetingsFingerprintPolicy
+import com.freedom.adapters.social.momo.shared.page.MomoReceivedGreetingsSurfaceFingerprint
+import com.freedom.adapters.social.momo.receivedgreetings.EntryTargetStabilityResult
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsAdmissionDiagnostic
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntryPosition
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntryPositionMemory
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntrySearchController
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntryTapDecision
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntryTapPolicy
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsPositionReason
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiAutonomousBrowseController
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiCardListTapDecision
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiCardListTapPolicy
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiListSnapshotCoordinator
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiListSnapshotRecoveryPolicy
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiNavigationFlowController
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiNavigationPhase
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiNicknameClickHitPolicy
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiNicknameClickHitResult
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiRowClickHitPolicy
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiRowClickHitResult
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiRunGenerationGuard
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiSafeTargetValidationRetryPolicy
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiTapReadiness
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiTapReadinessPolicy
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiTraversalCheckpointStore
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiTraversalState
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiDeferredRowCheckpointRecord
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRecord
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRepository
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnJournal
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnPhase
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRecord
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRepository
 
 import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsEntryBoundaryPolicy
 
@@ -40,8 +76,6 @@ import org.junit.Assert.assertTrue
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import org.junit.Assert.*
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
 import com.freedom.core.runtime.RunMode
 import com.freedom.core.runtime.TargetAppReadinessController
 import com.freedom.core.runtime.TargetAppReadinessEvidence
@@ -56,7 +90,6 @@ import com.freedom.features.aireply.policy.ConversationFilterEvidence
 import com.freedom.features.aireply.policy.ConversationFilterReason
 import com.freedom.features.aireply.policy.ConversationFilterResult
 import com.freedom.features.aireply.policy.ConversationFilterSettings
-import com.freedom.features.aireply.ports.MomoSayHiDeferredRowCheckpointRecord
 import com.freedom.core.runtime.PageRuntimeLifecycle
 import com.freedom.core.runtime.PageRuntimeSessionState
 import com.freedom.core.runtime.TaskCoordinator
@@ -1897,7 +1930,7 @@ class MomoSayHiAccessibilityInspectorTest {
             truncated = false
         )
 
-        assertTrue(MomoSayHiAccessibilityInspector().hasReceivedGreetingsListFingerprint(tree))
+        assertTrue(MomoReceivedGreetingsSurfaceFingerprint.hasReceivedGreetingsListFingerprint(tree))
         assertEquals(
             MomoSayHiPageKind.RECEIVED_GREETINGS_LIST,
             MomoSayHiAccessibilityInspector().inspect(tree).kind
@@ -1925,7 +1958,7 @@ class MomoSayHiAccessibilityInspectorTest {
         )
         val inspector = MomoSayHiAccessibilityInspector()
 
-        assertTrue(inspector.hasReceivedGreetingsListSubtreeFingerprint(tree))
+        assertTrue(MomoReceivedGreetingsSurfaceFingerprint.hasReceivedGreetingsListSubtreeFingerprint(tree))
         // A subtree must not self-authorize; the adapter supplies this only after full-page
         // confirmation and exact window/NodeTarget continuity.
         assertEquals(MomoSayHiPageKind.UNKNOWN, inspector.inspect(tree).kind)
@@ -1951,8 +1984,8 @@ class MomoSayHiAccessibilityInspectorTest {
         )
         val inspector = MomoSayHiAccessibilityInspector()
 
-        assertFalse(inspector.hasReceivedGreetingsListSubtreeFingerprint(recommendationOnly))
-        assertFalse(inspector.hasReceivedGreetingsListSubtreeFingerprint(staleChatHint))
+        assertFalse(MomoReceivedGreetingsSurfaceFingerprint.hasReceivedGreetingsListSubtreeFingerprint(recommendationOnly))
+        assertFalse(MomoReceivedGreetingsSurfaceFingerprint.hasReceivedGreetingsListSubtreeFingerprint(staleChatHint))
         assertEquals(
             MomoSayHiPageKind.UNKNOWN,
             inspector.inspect(staleChatHint, receivedGreetingsListSubtreeConfirmed = true).kind
@@ -1978,7 +2011,7 @@ class MomoSayHiAccessibilityInspectorTest {
         )
         val inspector = MomoSayHiAccessibilityInspector()
 
-        assertTrue(inspector.hasReceivedGreetingsListSubtreeFingerprint(tree))
+        assertTrue(MomoReceivedGreetingsSurfaceFingerprint.hasReceivedGreetingsListSubtreeFingerprint(tree))
         assertEquals(MomoSayHiPageKind.UNKNOWN, inspector.inspect(tree).kind)
         val inspection = inspector.inspect(tree, receivedGreetingsListSubtreeConfirmed = true)
         assertEquals(MomoSayHiPageKind.RECEIVED_GREETINGS_LIST, inspection.kind)
@@ -2002,7 +2035,7 @@ class MomoSayHiAccessibilityInspectorTest {
         )
 
         val inspector = MomoSayHiAccessibilityInspector()
-        assertFalse(inspector.hasReceivedGreetingsListFingerprint(tree))
+        assertFalse(MomoReceivedGreetingsSurfaceFingerprint.hasReceivedGreetingsListFingerprint(tree))
         assertEquals(MomoSayHiPageKind.UNKNOWN, inspector.inspect(tree).kind)
     }
 
@@ -2018,7 +2051,7 @@ class MomoSayHiAccessibilityInspectorTest {
             truncated = false
         )
 
-        assertFalse(MomoSayHiAccessibilityInspector().hasReceivedGreetingsListFingerprint(tree))
+        assertFalse(MomoReceivedGreetingsSurfaceFingerprint.hasReceivedGreetingsListFingerprint(tree))
         assertEquals(MomoSayHiPageKind.UNKNOWN, MomoSayHiAccessibilityInspector().inspect(tree).kind)
     }
 
@@ -3111,23 +3144,23 @@ class MomoReturnStabilityConfirmationPolicyTest {
 
     @Test
     fun durableSendAndVerifiedReturnRemainSeparateAcrossInterruptedBack() {
-        val storage = object : com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnRepository {
-            val saved = LinkedHashMap<String, com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnRecord>()
+        val storage = object : com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRepository {
+            val saved = LinkedHashMap<String, com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRecord>()
             override fun loadAll() = saved.values.toList()
             override fun save(
-                record: com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnRecord
+                record: com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRecord
             ): Boolean {
                 saved[record.rowKeyHash] = record
                 return true
             }
         }
-        val journal = com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnJournal(storage)
+        val journal = com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnJournal(storage)
         assertTrue(journal.recordConfirmedSend("row-hash", "contact-hash", "send-hash"))
 
-        val afterProcessRestart = com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnJournal(storage)
+        val afterProcessRestart = com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnJournal(storage)
         val returnCheck = MomoReturnStabilityConfirmationPolicy()
         assertEquals(
-            com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED,
+            com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED,
             afterProcessRestart.findByRow("row-hash")?.phase
         )
         assertFalse(returnCheck.observe("list:window-7:gen-12", 1_000L))
@@ -3137,7 +3170,7 @@ class MomoReturnStabilityConfirmationPolicyTest {
         assertTrue(returnCheck.observe("list:window-8:gen-12", 2_400L))
         assertTrue(afterProcessRestart.confirmVerifiedReturn("row-hash", "contact-hash"))
         assertEquals(
-            com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnPhase.RETURN_VERIFIED,
+            com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnPhase.RETURN_VERIFIED,
             journal.findByRow("row-hash")?.phase
         )
         assertTrue(afterProcessRestart.pendingReturns().isEmpty())

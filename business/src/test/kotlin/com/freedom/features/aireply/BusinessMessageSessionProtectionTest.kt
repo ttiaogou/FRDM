@@ -1,4 +1,7 @@
 package com.freedom.features.aireply
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskController
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskFlowController
+import com.freedom.features.aireply.receivedgreetings.policy.ReceivedGreetingsPolicy
 
 import com.freedom.features.aireply.shared.task.AiReplyTaskLeaseOwner
 import com.freedom.features.aireply.privatemessages.recovery.MessageListCheckpointVerification
@@ -20,7 +23,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.freedom.features.aireply.domain.message.*
 import com.freedom.features.aireply.PrivateMessagesTaskController
-import com.freedom.features.aireply.ReceivedGreetingsTaskController
 import com.freedom.features.aireply.ai.AiReplyModelContracts
 import com.freedom.features.aireply.ai.ModelContextScope
 import com.freedom.features.aireply.ai.VerifiedDraftHistory
@@ -112,19 +114,18 @@ import com.freedom.features.aireply.ports.ChatListUnreadDiagnostics
 import com.freedom.features.aireply.ports.ChatMessagePort
 import com.freedom.features.aireply.ports.ChatPageNodeEvidence
 import com.freedom.features.aireply.ports.ChatPagePort
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPagePort
 import com.freedom.features.aireply.ports.ChatRegionSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPort
 import com.freedom.features.aireply.ports.ContactIdentityCaptureOutcome
 import com.freedom.features.aireply.ports.ContactIdentityCaptureRequestResult
 import com.freedom.features.aireply.ports.MessageWorkAreaNavigationOutcome
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
 import com.freedom.features.aireply.ports.ObservedPrivateChatIdentityTarget
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpoint
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpointRepository
-import com.freedom.features.aireply.ports.ReceivedGreetingsBackResult
-import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
-import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsBackResult
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPageArrivalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsTraversalStatus
 import com.freedom.features.aireply.ports.SessionListNavigationTarget
 import com.freedom.features.recovery.RecoveryScheduleRepository
 import com.freedom.features.recovery.UnifiedRecoveryTransactionManager
@@ -5868,7 +5869,7 @@ class ChatMessageReadCoordinatorTest {
 
     private fun greetingOwner(): ReceivedGreetingsTaskFlowController {
         val page = snapshot("same-chat")
-        val pagePort = object : ChatPagePort {
+        val pagePort = object : ChatPagePort, ReceivedGreetingsPagePort {
             override fun supportsTargetPackage(packageName: String) = false
             override fun inspectChatPage() = page
             override fun refreshKnownChatRegions(previous: ChatPageSnapshot) = ChatRegionSnapshot(false, 0, 0, 0, 0, false)

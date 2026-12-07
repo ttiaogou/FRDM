@@ -30,6 +30,7 @@ def code_only(text: str) -> str:
 
 
 POLICY_ROOT = "business/src/main/kotlin/com/freedom/features/aireply/policy/"
+GREETING_POLICY = "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/policy/ReceivedGreetingsPolicy.kt"
 APP = "app/src/main/java/com/freedom/app/AppCompositionRoot.kt"
 
 def strip_noncode(text: str) -> str:
@@ -129,7 +130,7 @@ class AiDecisionPolicyContractsBoundaryTest(unittest.TestCase):
 
 class AiReplyBusinessPoliciesBoundaryTest(unittest.TestCase):
     def test_separate_policies_declare_distinct_history_scope_but_same_model_contract(self):
-        greetings = (ROOT / (POLICY_ROOT + "ReceivedGreetingsPolicy.kt")).read_text(encoding="utf-8")
+        greetings = (ROOT / GREETING_POLICY).read_text(encoding="utf-8")
         private = (ROOT / (POLICY_ROOT + "PrivateMessagesPolicy.kt")).read_text(encoding="utf-8")
         defaults = (ROOT / (POLICY_ROOT + "AiReplyTaskPolicyDefaults.kt")).read_text(encoding="utf-8")
         self.assertIn("ContextPolicy(ModelContextScope.CURRENT_WINDOW_ONLY)", defaults)
@@ -167,8 +168,9 @@ class AiReplyBusinessPoliciesBoundaryTest(unittest.TestCase):
         self.assertIn("taskId = greetingPolicy.taskId", greeting)
 
     def test_policies_cannot_take_over_page_read_ocr_gestures_or_send(self):
-        for name in ("ReceivedGreetingsPolicy.kt", "PrivateMessagesPolicy.kt", "AiReplyTaskPolicyDefaults.kt"):
-            source = strip_noncode((ROOT / (POLICY_ROOT + name)).read_text(encoding="utf-8"))
+        for path in (GREETING_POLICY, POLICY_ROOT + "PrivateMessagesPolicy.kt", POLICY_ROOT + "AiReplyTaskPolicyDefaults.kt"):
+            source = strip_noncode((ROOT / path).read_text(encoding="utf-8"))
+            name = Path(path).name
             with self.subTest(name=name):
                 self.assertNotRegex(source, r"\bimport\s+(?:android|androidx|com\.freedom\.adapters|com\.freedom\.data)\.")
                 self.assertNotRegex(source, r"\b(?:dispatchGesture|performAction|sendDraft|writeDraft|"
@@ -211,7 +213,7 @@ class AiReplyPolicyRegistryWiringTest(unittest.TestCase):
 class ReplyOriginPolicyBoundaryTest(unittest.TestCase):
     def test_reply_origin_policy_routes_existing_evidence_sources(self):
         private_policy = code("business/src/main/kotlin/com/freedom/features/aireply/policy/PrivateMessagesPolicy.kt")
-        greeting_policy = code("business/src/main/kotlin/com/freedom/features/aireply/policy/ReceivedGreetingsPolicy.kt")
+        greeting_policy = code(GREETING_POLICY)
         task_policy = code("business/src/main/kotlin/com/freedom/features/aireply/policy/TaskPolicy.kt")
         reply_origin = code("business/src/main/kotlin/com/freedom/features/aireply/shared/reply/ReplyOriginPolicy.kt")
         coordinator = code("business/src/main/kotlin/com/freedom/features/aireply/shared/reply/AiReplyDraftCoordinator.kt")
@@ -226,6 +228,13 @@ class ReplyOriginPolicyBoundaryTest(unittest.TestCase):
         self.assertIn("capturePrivatePreSendOutgoingKeys(target.windowSessionKey)", root)
         self.assertNotIn("captureGreetingPreSendOutgoingKeys: (ChatDraftInputTarget)", coordinator)
         self.assertNotIn("capturePrivatePreSendOutgoingKeys: (ChatDraftInputTarget)", coordinator)
+        self.assertNotIn("receivedgreetings.GreetingReplySource", coordinator)
+        self.assertIn("ReplySourceEvidence?", coordinator)
+        evidence = code("business/src/main/kotlin/com/freedom/features/aireply/shared/reply/ReplySourceEvidence.kt")
+        greeting_source = code("business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/GreetingReplySource.kt")
+        self.assertIn("data class ReplySourceEvidence(val sourceHash: String)", evidence)
+        self.assertIn("ReplySourceEvidence.greetingHash(rowKeyHash, platformContactId)", greeting_source)
+        self.assertIn("source?.sourceHash", coordinator)
         history = coordinator.split("private fun historicalOwnerMatches(", 1)[1].split("private fun holdHistoricalRead(", 1)[0]
         self.assertIn("policyRegistry.resolve(id)", history)
         self.assertNotIn("when (taskId)", history)
@@ -327,7 +336,7 @@ class HistoricalAdapterA07BoundaryTest(unittest.TestCase):
 
     # ArchitectureBoundaryTest#greetingFilterDoesNotEnterPrivateMessagesOrSharedDraftRuntime
     def test_greetingFilterDoesNotEnterPrivateMessagesOrSharedDraftRuntime(self):
-        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt").read_text(encoding="utf-8")
         processing = adapter.split("private fun processReceivedGreetingRows(", 1)[-1].split("private fun readSayHiFilterSettings(", 1)[0]
         listFilter = adapter.split("private fun passesSayHiListFilter(", 1)[-1].split("private fun logSayHiFilterDecision(", 1)[0]
         self.assertEqual(2, len(re.findall("ConversationFilterPolicy\\.evaluate\\(", adapter)))

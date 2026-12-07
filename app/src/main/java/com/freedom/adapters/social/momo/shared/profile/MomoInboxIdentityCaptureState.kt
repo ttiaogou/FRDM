@@ -18,8 +18,6 @@ import com.freedom.adapters.social.momo.shared.profile.ProfileScrollOutcome
 import com.freedom.adapters.social.momo.shared.navigation.MomoCompletionBackRetryGate
 import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationController
 import com.freedom.adapters.social.momo.shared.navigation.MomoReturnStabilityConfirmationPolicy
-import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsReturnTargetPolicy
-import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsCardDeckFacts
 import com.freedom.adapters.accessibility.android.AndroidActiveWindowRootAccess
 import com.freedom.adapters.accessibility.android.AndroidDialogWindowObservation
 import com.freedom.core.accessibility.api.AccessibilityGateway
@@ -38,7 +36,6 @@ import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityManager
 import com.freedom.features.conversation.ports.ConversationRepository
 import com.freedom.features.aireply.application.message.ChatMessageParser
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
 import java.util.concurrent.atomic.AtomicLong
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy.sha256IdentityAnchor
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy.normalizeIdentityDisplayName
@@ -69,13 +66,6 @@ internal class MomoInboxIdentityCaptureState(
     val inboxIdentityCaptureLock = Any()
 
     /** Shared visit state, not a second scheduler, lease owner or business state machine. */
-
-    private var greetingProfile: MomoProfileCapture? = null
-
-    /** Preserve the greeting flow's existing return timeout, not the private-chat timeout. */
-    fun greetingProfileCapture(profileBackTimeoutMs: Long): MomoProfileCapture = synchronized(inboxIdentityCaptureLock) {
-        greetingProfile ?: MomoProfileCapture(profileBackTimeoutMs).also { greetingProfile = it }
-    }
 
     /** Both sources use the same resolver; the caller decides when original-return proof permits
      * publishing the result. No raw platform ID or display name is logged here. */
@@ -109,7 +99,6 @@ internal class MomoInboxIdentityCaptureState(
         synchronized(inboxIdentityCaptureLock) {
             pendingInboxIdentityCapture?.resetProfileCapture()
             pendingInboxIdentityCapture = null
-            greetingProfile?.resetProfileCapture()
             identityReturnReinspectionKey = null
             observedDetailIdentityReturnKey = null
             lastConfirmedChatDetailSnapshot = null

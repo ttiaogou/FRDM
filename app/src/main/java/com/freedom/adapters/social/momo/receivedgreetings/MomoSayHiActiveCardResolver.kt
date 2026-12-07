@@ -1,5 +1,6 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.receivedgreetings
 
+import com.freedom.adapters.social.momo.MomoAppDescriptor
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.NodePath
 import com.freedom.core.accessibility.query.NodeTreeIndex

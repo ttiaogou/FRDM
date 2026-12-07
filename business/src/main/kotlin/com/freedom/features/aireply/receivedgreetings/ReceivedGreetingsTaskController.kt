@@ -1,4 +1,4 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.receivedgreetings
 
 import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
 import com.freedom.features.aireply.shared.task.AiReplyTaskLeasePort

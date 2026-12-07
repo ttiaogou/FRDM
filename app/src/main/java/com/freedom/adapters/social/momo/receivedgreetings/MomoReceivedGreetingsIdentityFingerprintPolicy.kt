@@ -1,7 +1,7 @@
 package com.freedom.adapters.social.momo.receivedgreetings
 
 import com.freedom.adapters.social.momo.EvidenceStatus
-import com.freedom.adapters.social.momo.MomoSayHiListRow
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiListRow
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityTapTarget
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityVerificationResult

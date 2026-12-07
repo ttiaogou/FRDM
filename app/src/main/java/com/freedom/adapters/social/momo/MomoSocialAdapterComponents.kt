@@ -24,6 +24,7 @@ import com.freedom.adapters.social.momo.shared.profile.MomoProfileCapture
 import com.freedom.adapters.social.momo.shared.popup.MomoPopupInspector
 
 import com.freedom.adapters.social.momo.shared.popup.MomoPopupSafetyRetryPolicy
+import com.freedom.adapters.social.momo.shared.popup.MomoPopupCandidatePolicy
 
 import com.freedom.adapters.social.momo.shared.profile.isTerminalFailure
 
@@ -40,8 +41,6 @@ import com.freedom.adapters.social.momo.shared.profile.ProfileScrollOutcome
 import com.freedom.adapters.social.momo.shared.navigation.MomoCompletionBackRetryGate
 import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationController
 import com.freedom.adapters.social.momo.shared.navigation.MomoReturnStabilityConfirmationPolicy
-import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsReturnTargetPolicy
-import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsCardDeckFacts
 import com.freedom.adapters.accessibility.android.AndroidActiveWindowRootAccess
 import com.freedom.adapters.accessibility.android.AndroidDialogWindowObservation
 import com.freedom.core.accessibility.api.AccessibilityGateway
@@ -75,7 +74,6 @@ import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityManager
 import com.freedom.features.conversation.ports.ConversationRepository
 import com.freedom.features.aireply.application.message.ChatMessageParser
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
 import java.util.concurrent.atomic.AtomicLong
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy.sha256IdentityAnchor
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy.normalizeIdentityDisplayName
@@ -110,7 +108,9 @@ internal class MomoBrowseAdapterComponents(
     navigationConfig: MomoNavigationController.Config,
     popupMaxScanNodes: Int,
     popupSafetyMaxIncompleteAttempts: Int,
-    feedGestureConfig: MomoFeedGestureController.Config
+    feedGestureConfig: MomoFeedGestureController.Config,
+    greetingReturnMatcher: (MomoNavigationController.ReturnCandidateFacts) -> Boolean,
+    expectedGreetingContentFacts: (String?, Boolean, String) -> MomoPopupCandidatePolicy.ExpectedContentFacts
 ) {
     val pageInspector = MomoPageInspector(context, dp, pageConfig)
     val pageIdentityMemory = MomoPageIdentityMemory(maxRetentionMs = 6_000L)
@@ -133,7 +133,7 @@ internal class MomoBrowseAdapterComponents(
                 else -> null
             }
         },
-        greetingReturnMatcher = MomoReceivedGreetingsReturnTargetPolicy::matches
+        greetingReturnMatcher = greetingReturnMatcher
     )
     val popupInspector = MomoPopupInspector(
         context = context,
@@ -143,7 +143,7 @@ internal class MomoBrowseAdapterComponents(
         accessibilityGateway = accessibilityGateway,
         targetPackage = targetPackage,
         latestDialogWindowObservation = latestDialogWindowObservation,
-        expectedContentFacts = MomoReceivedGreetingsCardDeckFacts::classify
+        expectedContentFacts = expectedGreetingContentFacts
     )
     val popupSafetyRetryPolicy = MomoPopupSafetyRetryPolicy(
         maxIncompleteAttemptsPerWindow = popupSafetyMaxIncompleteAttempts
@@ -170,28 +170,23 @@ internal class MomoChatAdapterComponents(
     val listSessionExtractor = MomoChatListSessionExtractor()
 }
 
-/** Session persistence and identity helpers, composed by the Momo adapter facade. */
+/** Shared identity capture and sample persistence helpers, composed by the platform facade. */
 internal class MomoSessionAdapterComponents(
     context: Context,
     diagnostics: RunDiagnosticsPort,
     conversationRepository: ConversationRepository,
-    sayHiTraversalCheckpointRepository: MomoSayHiTraversalCheckpointRepository,
     sampleArchivePort: SessionSampleArchivePort
 ) {
     val contactIdentityManager = ContactIdentityManager(conversationRepository)
     val inboxIdentity = MomoInboxIdentityCaptureState(contactIdentityManager)
     val chatListSnapshotSequence = AtomicLong(0L)
     val sampleStore = MomoChatSessionSampleStore(context, diagnostics, sampleArchivePort)
-    val sayHiTraversalCheckpointStore = MomoSayHiTraversalCheckpointStore(
-        sayHiTraversalCheckpointRepository
-    )
 }
 
-/** Final page-readiness composition; all mutable SayHi state remains owned by the adapter flow. */
+/** Page-readiness composition; greeting-specific observation is supplied by its workflow owner. */
 internal class MomoPageInspectionComponents(
     browse: MomoBrowseAdapterComponents,
     chat: MomoChatAdapterComponents,
-    sayHiAccessibilityInspector: MomoSayHiAccessibilityInspector,
     rootAccess: AndroidActiveWindowRootAccess,
     targetPackage: String,
     dp: (Int) -> Int,
@@ -210,7 +205,6 @@ internal class MomoPageInspectionComponents(
         latestDialogWindowObservation = latestDialogWindowObservation,
         pageInspector = browse.pageInspector,
         chatPageInspector = chat.pageInspector,
-        sayHiAccessibilityInspector = sayHiAccessibilityInspector,
         isSayHiProfileScrollPending = isSayHiProfileScrollPending,
         sayHiProfileScrollWindowId = sayHiProfileScrollWindowId
     )

@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.receivedgreetings
 
 import com.freedom.features.aireply.policy.ConversationFilterDecision
 import com.freedom.features.aireply.policy.ConversationFilterEvidence

@@ -2,7 +2,7 @@ package com.freedom.adapters.social.momo
 
 import com.freedom.adapters.social.momo.shared.read.MomoOcrSampleMetrics
 
-import com.freedom.adapters.social.momo.shared.profile.MomoPlatformIdentityStatus
+import com.freedom.adapters.social.momo.shared.sample.MomoSampleRunScope
 
 
 import android.content.Context
@@ -91,6 +91,8 @@ internal class MomoChatSessionSampleStore(
     private var screenshotWriteFailureCount = 0
     private var runFinishedAtMillis: Long? = null
     private var runAcceptingRecords = false
+    private var runScopedRecorderReset: (() -> Unit)? = null
+    private var runScopedRecorderSampleCount: (() -> Int)? = null
     private val conversationMessageIndex = ChatMessageObservationIndex()
     private val imageStore by lazy(LazyThreadSafetyMode.NONE) {
         MomoChatSampleImageStore(
@@ -151,6 +153,7 @@ internal class MomoChatSessionSampleStore(
         }
         runDirectory = directory
         sampleRunGeneration++
+        runScopedRecorderReset?.invoke()
         pendingNodeTreeWrites = 0
         nodeTreeQueueRejectedCount = 0
         nodeTreeAsyncRejectedCount = 0
@@ -160,7 +163,6 @@ internal class MomoChatSessionSampleStore(
         imageStore.resetForNewRun()
         nodeTreeStore.resetForNewRun()
         nextChatBatchIndex = 1
-        metadataStore.resetForNewRun()
         sessionListStore.resetForNewRun()
         runtimeLogCount = 0
         runtimeLogSequence = 0L
@@ -540,26 +542,28 @@ internal class MomoChatSessionSampleStore(
         return if (directory.isDirectory) index else 0
     }
 
-    /**
-     * Persists the identity result obtained after a verified row-avatar navigation. The raw
-     * platform ID is deliberately not accepted here: ContactIdentityManager stores only its
-     * one-way identity-key hash, and this archive stores only the resolved local contact handle.
-     */
+    /** A business recorder may register once while retaining this store's monitor as its lock. */
     @Synchronized
-    fun persistSayHiIdentityResult(
-        rowKeyHash: String,
-        displayName: String?,
-        status: MomoPlatformIdentityStatus,
-        candidateCount: Int,
-        source: String,
-        identity: ContactRowIdentity?
-    ): Boolean = metadataStore.persistSayHiIdentityResult(
-        rowKeyHash, displayName, status, candidateCount, source, identity
+    internal fun registerRunScopedRecorder(resetForNewRun: () -> Unit, sampleCount: () -> Int) {
+        check(runScopedRecorderReset == null && runScopedRecorderSampleCount == null) {
+            "采集运行记录器已注册"
+        }
+        runScopedRecorderReset = resetForNewRun
+        runScopedRecorderSampleCount = sampleCount
+    }
+
+    /** Executes a recorder operation under the existing sample-store synchronization boundary. */
+    @Synchronized
+    internal fun <T> withActiveRun(block: (MomoSampleRunScope) -> T): T = block(
+        MomoSampleRunScope(
+            acceptingRecords = runAcceptingRecords,
+            directory = runDirectory,
+            onArchiveWriteFailure = { archiveWriteFailureCount++ }
+        )
     )
 
     @Synchronized
-    fun persistSayHiInspection(inspection: MomoSayHiPageInspection): Boolean =
-        metadataStore.persistSayHiInspection(inspection)
+    private fun receivedGreetingsSampleCount(): Int = runScopedRecorderSampleCount?.invoke() ?: 0
 
     /**
      * Writes a bounded, structural-only AutoJs6-style node dump into the current run archive.
@@ -643,6 +647,7 @@ internal class MomoChatSessionSampleStore(
     fun finishRun(): String? {
         val directory = runDirectory ?: return null
         runAcceptingRecords = false
+        val receivedGreetingsSamples = receivedGreetingsSampleCount()
         flushPendingEventDuplicateSummary(directory)
         val existingZip = File(directory.parentFile, "${directory.name}.zip")
         if (existingZip.isFile && archivePort.isVerifiedArchive(existingZip)) {
@@ -722,7 +727,7 @@ internal class MomoChatSessionSampleStore(
                     .put("nodeTreeCaptureStandardCount", nodeTreeStore.standardCount)
                     .put("nodeTreeCaptureStandardMaxSamples", RunLogBudgetPolicy.MAX_SAMPLE_STANDARD_NODE_TREE_SAMPLES)
                     .put("nodeTreeCaptureStandardQuotaSkippedCount", nodeTreeStore.standardQuotaSkippedCount)
-                    .put("sayHiPageSampleCount", metadataStore.sayHiSampleCount)
+                    .put("sayHiPageSampleCount", receivedGreetingsSamples)
                     .put("nodeTreeCaptureLimitReached", nodeTreeStore.captureLimitReached)
                     .put("nodeTreeWriteFailureCount", nodeTreeStore.writeFailureCount)
                     .put("nodeTreeQueueRejectedCount", nodeTreeQueueRejectedCount)
@@ -738,9 +743,9 @@ internal class MomoChatSessionSampleStore(
                         .put("eventTextIncluded", false)
                         .put("eventContentDescriptionIncluded", false)
                         .put("nodeTreeTextIncluded", false)
-                        .put("sayHiTextFieldsIncluded", metadataStore.sayHiSampleCount > 0)
+                        .put("sayHiTextFieldsIncluded", receivedGreetingsSamples > 0)
                         .put("sayHiTextStoredLocalOnly", true)
-                        .put("sayHiTextFile", if (metadataStore.sayHiSampleCount > 0) "sayhi_pages.jsonl" else JSONObject.NULL)
+                        .put("sayHiTextFile", if (receivedGreetingsSamples > 0) "sayhi_pages.jsonl" else JSONObject.NULL)
                         .put("runtimeLogsUseExistingMonitorLogContent", true))
                     .toString(2),
                 Charsets.UTF_8
@@ -777,7 +782,7 @@ internal class MomoChatSessionSampleStore(
                         .put("nodeTreeCaptureKeyPageCount", nodeTreeStore.keyPageCount)
                         .put("nodeTreeCaptureStandardCount", nodeTreeStore.standardCount)
                         .put("nodeTreeCaptureStandardQuotaSkippedCount", nodeTreeStore.standardQuotaSkippedCount)
-                        .put("sayHiPageSampleCount", metadataStore.sayHiSampleCount)
+                        .put("sayHiPageSampleCount", receivedGreetingsSamples)
                         .put("nodeTreeCaptureLimitReached", nodeTreeStore.captureLimitReached)
                         .put("nodeTreeWriteFailureCount", nodeTreeStore.writeFailureCount)
                         .put("nodeTreeQueueRejectedCount", nodeTreeQueueRejectedCount)
@@ -833,7 +838,7 @@ internal class MomoChatSessionSampleStore(
                     "nodeTreeAsyncRejected=$nodeTreeAsyncRejectedCount；" +
                     "nodeTreeAsyncWriteFailed=$nodeTreeWriteFailedCount；" +
                     "nodeTreeStaleCallback=$nodeTreeStaleCallbackCount；" +
-                    "sayHiSamples=${metadataStore.sayHiSampleCount}；" +
+                    "sayHiSamples=$receivedGreetingsSamples；" +
                     "writeFailures=${archiveWriteFailureCount + nodeTreeStore.writeFailureCount + screenshotWriteFailureCount}；" +
                     "captureWarnings=${captureWarnings.joinToString(",")}",
                 result = if (hasCaptureWarnings) "SEALED_WITH_WARNINGS" else "SEALED"

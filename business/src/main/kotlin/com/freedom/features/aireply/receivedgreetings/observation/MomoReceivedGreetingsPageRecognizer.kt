@@ -1,6 +1,6 @@
 package com.freedom.features.aireply.receivedgreetings.observation
 
-import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPageArrivalStatus
 
 /**
  * Page-specific, read-only recognizer for a manually opened Received Greetings list.

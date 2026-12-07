@@ -242,7 +242,7 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
 
     def test_paired_ai_task_boundary_rejects_completion_gates_and_missing_checkpoint(self):
         runtime = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
-        adapter = "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt"
+        adapter = "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt"
         for path, old, new in (
             (runtime, "val executor = privateMessagesTraversalTaskExecutor\n        if (!canPerformPrivateMessagesUiAction()",
              "val executor = privateMessagesTraversalTaskExecutor\n        if (!executor.atTop || !canPerformPrivateMessagesUiAction()"),
@@ -295,19 +295,20 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
     def test_l09_guard_rejects_position_lifecycle_and_search_gate_bypasses(self):
         momo = "app/src/main/java/com/freedom/adapters/social/momo/"
         adapter = momo + "MomoSocialAdapter.kt"
-        search = momo + "MomoReceivedGreetingsEntrySearchController.kt"
-        memory = momo + "MomoReceivedGreetingsEntryPositionMemory.kt"
+        workflow = momo + "receivedgreetings/MomoReceivedGreetingsWorkflow.kt"
+        search = momo + "receivedgreetings/MomoReceivedGreetingsEntrySearchController.kt"
+        memory = momo + "receivedgreetings/MomoReceivedGreetingsEntryPositionMemory.kt"
         runtime = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
         policy = "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsEntryBoundaryPolicy.kt"
         for path, old, new in (
-            (adapter, "receivedGreetingsEntryPositionMemory.observe(result)", "receivedGreetingsEntryPositionMemory.position"),
-            (adapter, "override fun beginReceivedGreetingsNavigationTask() {",
+            (adapter, "receivedGreetingsWorkflow.receivedGreetingsEntryPositionMemory.observe(result)", "receivedGreetingsWorkflow.receivedGreetingsEntryPositionMemory.position"),
+            (workflow, "override fun beginReceivedGreetingsNavigationTask() {",
              "override fun beginReceivedGreetingsNavigationTask() {\n        receivedGreetingsEntryPositionMemory.endRun()"),
-            (adapter, "receivedGreetingsEntrySearchController.start(entryPosition)", "receivedGreetingsEntrySearchController.start()"),
-            (adapter, "readiness?.isReadyForWindow(expectedWindow, RunMode.AI_REPLY)", "true"),
-            (adapter, "ReceivedGreetingsEntryBoundaryPolicy.greetingSearchBoundaryEvidence(", "unverifiedBoundary("),
-            (adapter, "receivedGreetingsEntrySearchController.mayDispatch(", "uncheckedDispatch("),
-            (adapter, "receivedGreetingsEntrySearchController.tryBeginGesture(", "uncheckedBegin("),
+            (workflow, "receivedGreetingsEntrySearchController.start(entryPosition)", "receivedGreetingsEntrySearchController.start()"),
+            (workflow, "readiness?.isReadyForWindow(expectedWindow, RunMode.AI_REPLY)", "true"),
+            (workflow, "ReceivedGreetingsEntryBoundaryPolicy.greetingSearchBoundaryEvidence(", "unverifiedBoundary("),
+            (workflow, "receivedGreetingsEntrySearchController.mayDispatch(", "uncheckedDispatch("),
+            (workflow, "receivedGreetingsEntrySearchController.tryBeginGesture(", "uncheckedBegin("),
             (search, "retryAttempt > 0 && !retryAdmitted", "false"),
             (search, "holdForObservation(nowMs)", "Unit"),
             (search, "nowMs < retryNotBeforeMs", "false"),
@@ -322,7 +323,7 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
                 self.assertTrue(guard.paired_ai_task_boundary_violations(code))
 
         for path, addition in (
-            (adapter, "\nval duplicate = MomoReceivedGreetingsEntryPositionMemory()\n"),
+            (workflow, "\nval duplicate = MomoReceivedGreetingsEntryPositionMemory()\n"),
             (memory, "\nval forbiddenScheduler: TaskScheduler? = null\n"),
         ):
             with self.subTest(path=path, addition=addition):
@@ -1428,13 +1429,25 @@ class HistoricalArchitectureA05BoundaryTest(unittest.TestCase):
 class HistoricalAdapterA05BoundaryTest(unittest.TestCase):
     def test_profile_scroll_callbacks_preserve_both_transaction_owners_before_settlement(self):
         # A05 structural wiring check, not an Android gesture execution test.
-        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8") + "\n" + (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt").read_text(encoding="utf-8")
         transaction = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/shared/profile/MomoIdentityProfileTransaction.kt").read_text(encoding="utf-8")
         def body(start, end):
             self.assertIn(start, adapter)
-            self.assertIn(end, adapter)
-            return adapter.split(start, 1)[1].split(end, 1)[0]
-        greeting = body("private fun inspectPendingSayHiAvatarProfile(", "private fun returnFromSayHiIdentityProfile(")
+            masked = guard.mask_kotlin_non_code(adapter)
+            start_at = masked.index(start) + len(start)
+            opening = masked.index("{", start_at)
+            depth = 1
+            for index in range(opening + 1, len(masked)):
+                if masked[index] == "{":
+                    depth += 1
+                elif masked[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        if end is not None:
+                            self.assertGreater(adapter.find(end, index), index)
+                        return adapter[opening + 1:index]
+            self.fail("Unclosed function body for " + start)
+        greeting = body("internal fun inspectPendingSayHiAvatarProfile(", "internal fun returnFromSayHiIdentityProfile(")
         self.assertIn("sayHiRunGenerationGuard.capture()", greeting)
         self.assertIn("sayHiRunGenerationGuard.isCurrent(callbackGeneration)", greeting)
         self.assertIn("sayHiSelectedGreeting?.rowKey == selected.rowKey", greeting)
@@ -1463,9 +1476,9 @@ class HistoricalAdapterA05BoundaryTest(unittest.TestCase):
         self.assertLess(terminal.index("if (!isCurrent() || !terminal.compareAndSet(false, true) || !isCurrent()) return"),
                         terminal.index("onOutcome(outcome, reason, dispatchObserved.get(), deferred)"))
         self.assertIn("if (result.commandId != request.id) return", terminal)
-        reset = body("private fun resetReceivedGreetingsRunState(", "override fun beginSessionManagement(")
+        reset = body("internal fun resetReceivedGreetingsRunState(", None)
         self.assertLess(reset.index("sayHiRunGenerationGuard.invalidatePreviousRun()"), reset.index("clearSayHiSelectedGreeting()"))
-        clear = body("private fun clearSayHiSelectedGreeting(", "private fun returnFromUnverifiedSayHiDetailNavigation(")
+        clear = body("internal fun clearSayHiSelectedGreeting(", "internal fun returnFromUnverifiedSayHiDetailNavigation(")
         self.assertIn("greetingProfile.resetProfileCapture()", clear)
         components = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/shared/profile/MomoProfileCapture.kt").read_text(encoding="utf-8")
         profile_reset = components.split("fun resetProfileCapture() {", 1)[1].split("\n    }", 1)[0]

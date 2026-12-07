@@ -1,5 +1,8 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.receivedgreetings
 
+import com.freedom.adapters.social.momo.MomoAppDescriptor
+import com.freedom.adapters.social.momo.MomoSayHiPageContract
+import com.freedom.adapters.social.momo.shared.page.MomoReceivedGreetingsSurfaceFingerprint
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.ScreenRect
@@ -78,7 +81,7 @@ internal object MomoSayHiCardListTapPolicy {
         if (foreground?.selectedPath == null ||
             control.packageName != MomoAppDescriptor.PACKAGE_NAME ||
             label.packageName != MomoAppDescriptor.PACKAGE_NAME ||
-            MomoSayHiAccessibilityInspector().hasReceivedGreetingsListFingerprint(tree)
+            MomoReceivedGreetingsSurfaceFingerprint.hasReceivedGreetingsListFingerprint(tree)
         ) return rejected("SAYHI_CARD_STRUCTURE_NOT_CONFIRMED")
 
         return MomoSayHiCardListTapDecision.Ready(

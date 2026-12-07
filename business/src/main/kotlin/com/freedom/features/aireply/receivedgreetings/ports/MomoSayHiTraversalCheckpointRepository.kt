@@ -1,4 +1,4 @@
-package com.freedom.features.aireply.ports
+package com.freedom.features.aireply.receivedgreetings.ports
 
 /** Privacy-preserving durable state for the received-greetings traversal. */
 data class MomoSayHiDeferredRowCheckpointRecord(

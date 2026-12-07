@@ -18,8 +18,6 @@ import com.freedom.adapters.social.momo.shared.profile.ProfileScrollOutcome
 import com.freedom.adapters.social.momo.shared.navigation.MomoCompletionBackRetryGate
 import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationController
 import com.freedom.adapters.social.momo.shared.navigation.MomoReturnStabilityConfirmationPolicy
-import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsReturnTargetPolicy
-import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsCardDeckFacts
 import com.freedom.adapters.accessibility.android.AndroidActiveWindowRootAccess
 import com.freedom.adapters.accessibility.android.AndroidDialogWindowObservation
 import com.freedom.core.accessibility.api.AccessibilityGateway
@@ -38,7 +36,6 @@ import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityManager
 import com.freedom.features.conversation.ports.ConversationRepository
 import com.freedom.features.aireply.application.message.ChatMessageParser
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
 import java.util.concurrent.atomic.AtomicLong
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy.sha256IdentityAnchor
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy.normalizeIdentityDisplayName

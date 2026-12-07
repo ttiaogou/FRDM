@@ -19,7 +19,6 @@ import com.freedom.features.aireply.ai.AiSafeConversationText
 import com.freedom.features.aireply.ai.ConversationContext
 import com.freedom.features.aireply.ai.DraftHistoryMerger
 import com.freedom.features.aireply.ai.DraftSegments
-import com.freedom.features.aireply.receivedgreetings.GreetingReplySource
 import com.freedom.features.aireply.ai.ModelContextScope
 import com.freedom.features.aireply.ai.ModelDecisionConstraints
 import com.freedom.features.aireply.ai.ModelDecisionRequest
@@ -545,7 +544,7 @@ class AiReplyDraftCoordinator(
                              history: VerifiedDraftHistory? = null,
                              taskId: String = AiDecisionTaskIds.PRIVATE_MESSAGES,
                              recoveredPrivateRequestKey: String? = null,
-                             greetingSource: GreetingReplySource? = null): Boolean {
+                             greetingSource: ReplySourceEvidence? = null): Boolean {
         val policy = policyRegistry.resolve(taskId)?.takeIf { it.taskId == taskId }
             ?: return reject("AI_TASK_POLICY_NOT_REGISTERED")
         val visible = VisibleDraftContext.build(batch, visitToken) ?: run {
@@ -580,7 +579,7 @@ class AiReplyDraftCoordinator(
             ModelContextScope.VERIFIED_HISTORY_WITH_CURRENT_WINDOW
         },
         recoveredPrivateRequestKey: String? = null,
-        greetingSource: GreetingReplySource? = null
+        greetingSource: ReplySourceEvidence? = null
     ): Boolean {
         if (synchronized(lock) { historicalReadScope != null })
             return reject("HISTORY_SEND_READ_REQUIRED")
@@ -782,7 +781,7 @@ class AiReplyDraftCoordinator(
         conversationKey: String,
         latestIncoming: ChatMessage,
         batch: ChatMessageBatch,
-        greetingSource: GreetingReplySource?,
+        greetingSource: ReplySourceEvidence?,
         recoveredPrivateRequestKey: String?,
         requestGeneration: Long
     ): VisibleLedgerAdmission {
@@ -861,7 +860,7 @@ class AiReplyDraftCoordinator(
         contextScope: ModelContextScope,
         cycleOrigin: BusinessCycleOrigin?,
         taskRecord: ReplyTaskRecord,
-        greetingSource: GreetingReplySource?
+        greetingSource: ReplySourceEvidence?
     ): Boolean {
         val current = synchronized(lock) {
             isCurrentGeneration(requestGeneration) && activeMessageKey == taskRecord.requestKey &&
@@ -2421,16 +2420,13 @@ class AiReplyDraftCoordinator(
         return true
     }
 
-    private fun greetingSourceHash(source: GreetingReplySource?): String? =
-        source?.takeIf { it.rowKeyHash.isNotBlank() && it.platformContactId.isNotBlank() }?.let {
-            ReplySourceEvidence.greetingHash(it.rowKeyHash, it.platformContactId)
-        }
+    private fun greetingSourceHash(source: ReplySourceEvidence?): String? = source?.sourceHash
 
     /** The journal owner is not inferred from the current page route. Legacy private rows
      * require the independently verified original visit request link; legacy greeting rows
      * have no source proof and cannot be promoted to a greeting transaction. */
     private fun historicalOwnerMatches(
-        owner: ReplyTaskRecord?, taskId: String?, linkedRequestKey: String?, greetingSource: GreetingReplySource?
+        owner: ReplyTaskRecord?, taskId: String?, linkedRequestKey: String?, greetingSource: ReplySourceEvidence?
     ): Boolean {
         if (owner == null) return false
         val originPolicy = taskId?.let { id ->
@@ -2475,7 +2471,7 @@ class AiReplyDraftCoordinator(
         observationGeneration: Long, record: ReplySegmentTaskRecord?,
         linkedOwner: ReplyTaskRecord? = null, originalRequestKey: String? = null,
         finalReceipt: String? = null, sendAttemptId: String? = null,
-        greetingSource: GreetingReplySource? = null
+        greetingSource: ReplySourceEvidence? = null
     ) {
         runCatching {
             if (!isCurrentGeneration(observationGeneration)) return@runCatching
@@ -2514,7 +2510,7 @@ class AiReplyDraftCoordinator(
         batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
         recoveredPrivateOpenedAtMillis: Long? = null,
         recoveredPrivateRequestKey: String? = null,
-        greetingSource: GreetingReplySource? = null
+        greetingSource: ReplySourceEvidence? = null
     ): SendConfirmationResult {
         val observationGeneration = generation.get()
         val previousScope = synchronized(lock) { historicalReadScope }
@@ -2785,7 +2781,7 @@ class AiReplyDraftCoordinator(
         owner: ReplyTaskRecord,
         linkedRequestKey: String?,
         observationGeneration: Long,
-        greetingSource: GreetingReplySource?
+        greetingSource: ReplySourceEvidence?
     ): Boolean {
         val first = records.first()
         val nextIndex = records.takeWhile(::hasConfirmedSendReceipt).size
@@ -2871,7 +2867,7 @@ class AiReplyDraftCoordinator(
         batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
         records: List<ReplySegmentTaskRecord>, owner: ReplyTaskRecord,
         linkedRequestKey: String?, observationGeneration: Long,
-        greetingSource: GreetingReplySource?
+        greetingSource: ReplySourceEvidence?
     ): Boolean {
         if (linkedRequestKey.isNullOrBlank() || linkedRequestKey != owner.requestKey ||
             owner.status !in setOf(ReplyTaskStatus.SENDING, ReplyTaskStatus.SENT_UNCONFIRMED, ReplyTaskStatus.UNKNOWN)
@@ -2973,7 +2969,7 @@ class AiReplyDraftCoordinator(
     fun confirmSendResult(batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
                           recoveredPrivateOpenedAtMillis: Long? = null,
         recoveredPrivateRequestKey: String? = null,
-        greetingSource: GreetingReplySource? = null): SendConfirmationResult {
+        greetingSource: ReplySourceEvidence? = null): SendConfirmationResult {
         val pending = synchronized(lock) { pendingSendConfirmation }
         if (pending == null) {
             val next = synchronized(lock) { pendingNextMessageSegment }
@@ -3167,7 +3163,7 @@ class AiReplyDraftCoordinator(
         snapshot: ChatPageSnapshot,
         next: PendingNextMessageSegment,
         recoveredPrivateRequestKey: String?,
-        greetingSource: GreetingReplySource?
+        greetingSource: ReplySourceEvidence?
     ): SendConfirmationResult {
         if (!isCurrentGeneration(next.requestGeneration) || !isAiReplyActive() ||
             !hasActiveTaskOwner() || synchronized(lock) { activeRequestId != next.requestId }
@@ -3468,7 +3464,7 @@ class AiReplyDraftCoordinator(
     fun confirmSendTransaction(batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
                                recoveredPrivateOpenedAtMillis: Long? = null,
         recoveredPrivateRequestKey: String? = null,
-        greetingSource: GreetingReplySource? = null): ReplySendTransactionOutcome {
+        greetingSource: ReplySourceEvidence? = null): ReplySendTransactionOutcome {
         val result = try {
             confirmSendResult(batch, snapshot, recoveredPrivateOpenedAtMillis, recoveredPrivateRequestKey, greetingSource)
         } catch (failure: ReplyLedgerStorageException) {

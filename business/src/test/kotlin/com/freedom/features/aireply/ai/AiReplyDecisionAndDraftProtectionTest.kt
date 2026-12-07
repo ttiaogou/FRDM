@@ -1,4 +1,6 @@
 package com.freedom.features.aireply.ai
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskController
+import com.freedom.features.aireply.receivedgreetings.policy.ReceivedGreetingsPolicy
 
 import com.freedom.features.aireply.PrivateMessagesTraversalTaskExecutor
 
@@ -34,7 +36,6 @@ import com.freedom.core.accessibility.api.*
 import com.freedom.core.runtime.*
 import com.freedom.features.aireply.ports.*
 import com.freedom.features.aireply.PrivateMessagesTaskController
-import com.freedom.features.aireply.ReceivedGreetingsTaskController
 import com.freedom.core.runtime.ScheduledTask
 import com.freedom.core.runtime.TaskScheduler
 import com.freedom.features.aireply.ports.ChatMessagePort
@@ -2308,7 +2309,7 @@ class VisibleDraftFlowTest {
         assertTrue(unknown.decisionRequests.isEmpty())
 
         val misregistered = Fixture(policyRegistry = object : PolicyRegistry {
-            override fun resolve(taskId: String) = com.freedom.features.aireply.policy.ReceivedGreetingsPolicy
+            override fun resolve(taskId: String) = com.freedom.features.aireply.receivedgreetings.policy.ReceivedGreetingsPolicy
         })
         assertFalse(misregistered.coordinator.generateVisibleDraft(
             misregistered.batch, misregistered.snapshot, taskId = AiDecisionTaskIds.PRIVATE_MESSAGES

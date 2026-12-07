@@ -15,7 +15,8 @@ from tools.architecture.verify_boundaries import kotlin_sources, mask_kotlin_non
 ROOT = Path(__file__).resolve().parents[2]
 
 ADAPTER = "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt"
-NAV = "app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiNavigationFlowController.kt"
+NAV = "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoSayHiNavigationFlowController.kt"
+WORKFLOW = "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt"
 RUNTIME = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
 COMPONENTS = "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt"
 MANAGER = "business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactIdentityManager.kt"
@@ -134,7 +135,7 @@ class RetiredMediaEntryTest(unittest.TestCase):
 class GreetingsEntryNavigationTest(unittest.TestCase):
     def test_l10b_card_resume_keeps_original_navigation_and_write_gates(self):
         runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
-        adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
+        adapter = (ROOT / WORKFLOW).read_text(encoding="utf-8")
         for token in (
             "recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID",
             "recoveryContext.runGeneration == currentRunGeneration()",
@@ -156,11 +157,12 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
                          r"\boverride\s+fun\s+receivedGreetingsRecoveryFingerprint\s*\(\s*\)\s*:\s*String\s*\?\s*=\s*receivedGreetingsListWindowIdentity\s*\(\s*\)")
 
     def test_greeting_card_target_and_two_sample_stability_have_single_owner(self):
-        adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
-        inspect = adapter[adapter.index("    private fun inspectSayHiCardListTapTarget("):
-                          adapter.index("    private fun logSayHiCardListTapSkip(")]
-        dispatch = adapter[adapter.index("    private fun dispatchSayHiCardListTap("):
-                           adapter.index("    private fun inspectSayHiCardListTapTarget(")]
+        adapter = (ROOT / WORKFLOW).read_text(encoding="utf-8")
+        host = (ROOT / ADAPTER).read_text(encoding="utf-8")
+        inspect = adapter[adapter.index("    internal fun inspectSayHiCardListTapTarget("):
+                          adapter.index("    internal fun logSayHiCardListTapSkip(")]
+        dispatch = adapter[adapter.index("    internal fun dispatchSayHiCardListTap("):
+                           adapter.index("    internal fun inspectSayHiCardListTapTarget(")]
         self.assertIn("MomoSayHiCardListTapPolicy.evaluate(", inspect)
         self.assertIn("accessibilityGateway.isWindowCurrent(tree.window)", inspect)
         self.assertNotIn("tree.truncated", inspect)
@@ -171,9 +173,9 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
         self.assertIn("gesturePolicy.captureContext(", dispatch)
         self.assertIn("markCardListTapSubmitted(", dispatch)
         self.assertIn("sayHiCardTargetSignature(target)", dispatch)
-        self.assertIn("ownsCardListRequest(", adapter)
-        self.assertIn("&& !cardCommandConfirmed", adapter)
-        self.assertNotIn("snapshot.activityClass != MomoSayHiPageContract.CARD_ACTIVITY", adapter)
+        self.assertIn("ownsCardListRequest(", host)
+        self.assertIn("&& !cardCommandConfirmed", host)
+        self.assertNotIn("snapshot.activityClass != MomoSayHiPageContract.CARD_ACTIVITY", host)
 
     def test_l10c_quota_receipt_and_handoff_preserve_original_authorities(self):
         runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
@@ -196,16 +198,16 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
         self.assertIn("countedParticipants.clear()", owner)
 
     def test_live_entry_write_checks_and_terminal_recovery(self):
-        adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
+        adapter = (ROOT / WORKFLOW).read_text(encoding="utf-8")
         nav = (ROOT / NAV).read_text(encoding="utf-8")
         runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
-        entry = adapter[adapter.index("    override fun performReceivedGreetingsIdleStep()"):adapter.index("    private fun dispatchSayHiCardListTap()")]
-        tokens = ("ENTRY_WRITE_AUTHORIZATION_NOT_READY", "observeStableEntryTarget(", "reserveEntryTap(tapRequest.id)", "gesturePolicy.execute(tapRequest", "override fun isDispatchTargetCurrent(", "inspectReceivedGreetingsTapTarget(tree.window, tree.windowId)", "override fun onDispatched(", "override fun onResult(", "finishEntryTap(")
+        entry = adapter[adapter.index("    override fun performReceivedGreetingsIdleStep()"):adapter.index("    internal fun dispatchSayHiCardListTap()")]
+        tokens = ("ENTRY_WRITE_AUTHORIZATION_NOT_READY", "observeStableEntryTarget(", "reserveEntryTap(tapRequest.id)", "host.gesturePolicy.execute(tapRequest", "override fun isDispatchTargetCurrent(", "inspectReceivedGreetingsTapTarget(tree.window, tree.windowId)", "override fun onDispatched(", "override fun onResult(", "finishEntryTap(")
         indices = [entry.index(token) for token in tokens]
         self.assertEqual(indices, sorted(indices))
-        self.assertIn("isBoundAiReplyUiOperationOwned(executionContext.taskLease)", entry)
+        self.assertIn("host.isBoundAiReplyUiOperationOwned(executionContext.taskLease)", entry)
         self.assertIn("if (!isEntryRequestCurrent(requestId)) return false", nav)
-        self.assertIn("chatPagePort.isReceivedGreetingsEntryNavigationPending()", runtime)
+        self.assertIn("receivedGreetingsPagePort?.isReceivedGreetingsEntryNavigationPending()", runtime)
         self.assertIn("!verifiedEntrySource && !recoveryContext.pending", runtime)
 
 class IdentityReuseAuthorityTest(unittest.TestCase):
@@ -600,7 +602,7 @@ class HistoricalArchitectureA03BoundaryTest(unittest.TestCase):
         dispatch = gateway.split("private fun inspectAutonomousDispatchReadiness()", 1)[-1].split("private fun evaluateCurrentReadiness()", 1)[0]
         self.assertTrue(("observeChildPage = true" in recovery))
         self.assertFalse(("observeChildPage = true" in dispatch))
-        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
         proof = adapter.split("private fun inspectPrivateFollowUpOwnedPage(", 1)[-1].split("override fun beginPrivateFollowUp(", 1)[0]
         self.assertTrue(("interceptionSettingsPage(root, child)" in proof))
         self.assertTrue(("MomoAlbumArrivalInspector.isConfirmed" in proof))
@@ -622,7 +624,7 @@ class HistoricalArchitectureA03BoundaryTest(unittest.TestCase):
 
     # ArchitectureBoundaryTest#greetingFilterIsNewAdmissionOnlyAndReusesIdentityObservation
     def test_greetingFilterIsNewAdmissionOnlyAndReusesIdentityObservation(self):
-        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        adapter = (ROOT / WORKFLOW).read_text(encoding="utf-8")
         composition = (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")
         processing = adapter.split("private fun processReceivedGreetingRows(", 1)[-1].split("private fun readSayHiFilterSettings(", 1)[0]
         profileReturn = processing.split("if (sayHiReadOnlyStage != SayHiReadOnlyStage.IDLE) return true", 1)[0]
@@ -651,7 +653,7 @@ class HistoricalArchitectureA03BoundaryTest(unittest.TestCase):
         processing_code = mask_kotlin_non_code(processing)
         self.assertTrue(0 <= processing_code.find("val pendingReturns =") < processing_code.find("val unprocessedCandidates ="))
         transaction = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/shared/profile/MomoIdentityProfileTransaction.kt").read_text(encoding="utf-8")
-        profile = adapter.split("private fun inspectPendingSayHiAvatarProfile(", 1)[-1].split("private fun returnFromSayHiIdentityProfile(", 1)[0]
+        profile = adapter.split("internal fun inspectPendingSayHiAvatarProfile(", 1)[-1].split("internal fun returnFromSayHiIdentityProfile(", 1)[0]
         profile_code = mask_kotlin_non_code(profile)
         shared = transaction.split("fun advanceIdentityProfileCapture(", 1)[-1].split("fun isIdentityProfileActionWindow(", 1)[0]
         shared_code = mask_kotlin_non_code(shared)

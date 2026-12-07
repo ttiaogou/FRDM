@@ -1,4 +1,9 @@
 package com.freedom.app
+import com.freedom.data.social.momo.receivedgreetings.MomoSayHiTraversalCheckpointDataStore
+import com.freedom.data.social.momo.receivedgreetings.ReceivedGreetingsSendReturnDataStore
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRepository
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRepository
+import com.freedom.features.aireply.receivedgreetings.toReplySourceEvidence
 
 import com.freedom.features.aireply.shared.reply.AiReplyDraftCoordinator
 
@@ -43,6 +48,8 @@ import com.freedom.features.aireply.policy.AiReplyPolicyRegistry
 import com.freedom.features.aireply.policy.PolicyRegistry
 import com.freedom.features.aireply.ai.TransportBackedAiModelProvider
 import com.freedom.adapters.social.momo.MomoSocialAdapter
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsReturnTargetPolicy
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsCardDeckFacts
 import com.freedom.application.ports.AiModelCloudConsentSettings
 import com.freedom.application.ports.GestureCalibrationPresentationPort
 import com.freedom.application.ports.GestureSettingsRepository
@@ -90,9 +97,6 @@ import com.freedom.data.database.LocalReplyTaskRepository
 import com.freedom.data.database.LocalReplySegmentTaskRepository
 import com.freedom.features.aireply.ai.ReplyTaskRepository
 import com.freedom.features.aireply.ai.ReplySegmentTaskRepository
-import com.freedom.data.social.momo.MomoSayHiTraversalCheckpointDataStore
-import com.freedom.data.social.momo.ReceivedGreetingsSendReturnDataStore
-import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnRepository
 import com.freedom.data.PrivateMessagesTraversalCheckpointDataStore
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpointRepository
 import com.freedom.features.aireply.domain.contact.ContactMessageLedgerRepository
@@ -102,7 +106,6 @@ import com.freedom.features.aireply.ai.AiModelServiceProvider
 import com.freedom.features.aireply.ai.ConversationContextManager
 import com.freedom.features.aireply.ai.AiModelConfigurationRepository
 import com.freedom.features.aireply.ai.AiReplyPersonalizationRepository
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
 import com.freedom.features.accountbrowse.ports.AccountBrowseCheckpointRepository
 import com.freedom.features.recovery.RecoveryScheduleRepository
 import com.freedom.features.recovery.UnifiedRecoveryTransactionManager
@@ -865,7 +868,9 @@ internal class AccessibilityServiceDependencies internal constructor(
                 accountBrowseWorkflow.imageCommentReadinessScope(commandId, observation)
             },
             onCycleLog = ::recordCycleLog,
-            isPersonalVisitTouchActive = { touchInteractionMonitor.snapshot().interactionActive }
+            isPersonalVisitTouchActive = { touchInteractionMonitor.snapshot().interactionActive },
+            greetingReturnMatcher = MomoReceivedGreetingsReturnTargetPolicy::matches,
+            expectedGreetingContentFacts = MomoReceivedGreetingsCardDeckFacts::classify
         )
     }
     val momoSocialAdapter: MomoSocialAdapter by momoSocialAdapterDelegate
@@ -975,6 +980,7 @@ internal class AccessibilityServiceDependencies internal constructor(
         AiReplyObservationRuntime(
             scheduler = taskScheduler,
             chatPagePort = momoSocialAdapter,
+            receivedGreetingsPagePort = momoSocialAdapter.receivedGreetingsWorkflow,
             chatMessagePort = momoSocialAdapter,
             chatSessionManagementPort = momoSocialAdapter,
             gesturePolicy = gesturePolicy,
@@ -1086,7 +1092,7 @@ internal class AccessibilityServiceDependencies internal constructor(
                     visitToken = visitToken,
                     history = greetingPolicy.contextPolicy().selectHistory(null),
                     taskId = greetingPolicy.taskId,
-                    greetingSource = source
+                    greetingSource = source.toReplySourceEvidence()
                 )
             },
             onSendTransaction = { batch, snapshot ->
@@ -1102,7 +1108,9 @@ internal class AccessibilityServiceDependencies internal constructor(
                 aiReplyDraftCoordinator.confirmSendTransaction(batch, snapshot, openedAt, requestKey)
             },
             onRecoveredGreetingSendTransaction = { batch, snapshot, source ->
-                aiReplyDraftCoordinator.confirmSendTransaction(batch, snapshot, greetingSource = source)
+                aiReplyDraftCoordinator.confirmSendTransaction(
+                    batch, snapshot, greetingSource = source.toReplySourceEvidence()
+                )
             },
             observedPrivateJournalAdmitted = { batch, snapshot, openedAt, requestKey ->
                 aiReplyDraftCoordinator.observedPrivateJournalAdmitted(batch, snapshot, openedAt, requestKey)

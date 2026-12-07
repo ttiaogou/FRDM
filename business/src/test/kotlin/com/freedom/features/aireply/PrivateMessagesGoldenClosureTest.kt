@@ -1,4 +1,8 @@
 package com.freedom.features.aireply
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskController
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskFlowController
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRecord
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRepository
 
 import com.freedom.features.aireply.integration.paired.AiReplyTaskOwnership
 import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
@@ -13,6 +17,7 @@ import com.freedom.core.runtime.PageObservationCoordinator
 import com.freedom.features.aireply.shared.session.*
 
 import com.freedom.features.aireply.receivedgreetings.GreetingReplySource
+import com.freedom.features.aireply.receivedgreetings.toReplySourceEvidence
 
 import com.freedom.features.aireply.domain.message.OcrContentKind
 import com.freedom.features.aireply.domain.message.OcrContentRect
@@ -97,19 +102,18 @@ import com.freedom.features.aireply.ports.ChatListUnreadDiagnostics
 import com.freedom.features.aireply.ports.ChatMessagePort
 import com.freedom.features.aireply.ports.ChatPageNodeEvidence
 import com.freedom.features.aireply.ports.ChatPagePort
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPagePort
 import com.freedom.features.aireply.ports.ChatRegionSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPort
 import com.freedom.features.aireply.ports.ContactIdentityCaptureOutcome
 import com.freedom.features.aireply.ports.ContactIdentityCaptureRequestResult
 import com.freedom.features.aireply.ports.MessageWorkAreaNavigationOutcome
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
 import com.freedom.features.aireply.ports.ObservedPrivateChatIdentityTarget
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpoint
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpointRepository
-import com.freedom.features.aireply.ports.ReceivedGreetingsBackResult
-import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
-import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsBackResult
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPageArrivalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsTraversalStatus
 import com.freedom.features.aireply.ports.SessionListNavigationTarget
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
 import com.freedom.features.conversation.domain.contact.ContactRowIdentity
@@ -159,6 +163,15 @@ import org.junit.Assert.assertNotNull
 /** The single primary business entry for the private-message closure. */
 
 class PrivateMessagesGoldenClosureTest {
+    @Test
+    fun greetingSourceUsesTheFrozenHashBeforeEnteringTheSharedReplyOwner() {
+        assertEquals("926e990ca6319270556edf8a1dba8c35d98f85cd35de626bf8f520975cf2747f",
+            GreetingReplySource("greeting-row-hash", "greeting-platform-contact")
+                .toReplySourceEvidence()?.sourceHash)
+        assertNull(GreetingReplySource("", "contact").toReplySourceEvidence())
+        assertNull(GreetingReplySource("row", " ").toReplySourceEvidence())
+    }
+
     @Test
     fun m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness() {
         GoldenRuntimeFailureInjections.m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness(::cardOnlySearchBatch, searchListBounds)
@@ -3453,9 +3466,10 @@ internal object GoldenRuntimeFailureInjections {
                 ): ReplySendTransactionOutcome =
                     if (greetingSource == null) coordinator.confirmSendTransaction(current, page, openedAt, requestKey)
                     else coordinator.confirmSendTransaction(current, page, greetingSource =
-                        if (requestKey == "wrong-request") greetingSource.copy(rowKeyHash = "other-row") else greetingSource)
+                        (if (requestKey == "wrong-request") greetingSource.copy(rowKeyHash = "other-row") else greetingSource)
+                            .toReplySourceEvidence())
                 assertTrue(scenario, coordinator.generateVisibleDraft(batch, snapshot, taskId = taskId,
-                    greetingSource = greetingSource))
+                    greetingSource = greetingSource?.toReplySourceEvidence()))
                 if (scenario == "SEGMENT_QUEUE_WRITE_FAILURE") {
                     runUntil(scheduler, 30) { !coordinator.isPending }
                     assertEquals(1, modelCalls)
@@ -3670,7 +3684,8 @@ internal object GoldenRuntimeFailureInjections {
                             assertEquals(SendConfirmationResult.UNKNOWN, confirmHistory(fresh, snapshot).status)
                             requests[original.requestKey] = original
                             val wrongContact = coordinator.confirmSendTransaction(fresh, snapshot,
-                                greetingSource = greetingSource.copy(platformContactId = "other-contact"))
+                                greetingSource = greetingSource.copy(platformContactId = "other-contact")
+                                    .toReplySourceEvidence())
                             assertEquals(SendConfirmationResult.UNKNOWN, wrongContact.status)
                             assertEquals(previousWrites, writes)
                             assertEquals(2, sendCalls)
@@ -4182,7 +4197,8 @@ internal object GoldenRuntimeFailureInjections {
                 isSendConfirmationPending = { realHistory?.draft?.isSendConfirmationPending == true },
                 isHistoricalSendReadPending = { page -> realHistory?.draft?.needsHistoricalSendRead(page) == true },
                 onRecoveredGreetingSendTransaction = { batch, page, source ->
-                    realHistory?.draft?.confirmSendTransaction(batch, page, greetingSource = source) ?:
+                    realHistory?.draft?.confirmSendTransaction(batch, page,
+                        greetingSource = source.toReplySourceEvidence()) ?:
                         ReplySendTransactionOutcome(SendConfirmationResult.NOT_PENDING)
                 },
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
@@ -4204,7 +4220,8 @@ internal object GoldenRuntimeFailureInjections {
                 realHistory = history
                 port.detailSearchBatchOverride = { history.batch() }
                 assertEquals(SendConfirmationResult.UNKNOWN, history.draft.confirmSendTransaction(
-                    history.batch(), original, greetingSource = source.copy(rowKeyHash = "wrong-row")).status)
+                    history.batch(), original, greetingSource = source.copy(rowKeyHash = "wrong-row")
+                        .toReplySourceEvidence()).status)
                 history.assertNotSent()
             } else {
                 flow.retainConfirmedGreetingSend(binding, "verified-receipt")
@@ -6661,7 +6678,7 @@ internal object GoldenRuntimeFailureInjections {
             GestureSubmission.ACCEPTED
     }
 
-        private class FakeChatPort : ChatPagePort, ChatMessagePort, ChatSessionManagementPort {
+        private class FakeChatPort : ChatPagePort, ReceivedGreetingsPagePort, ChatMessagePort, ChatSessionManagementPort {
             var page = ChatPageSnapshot(
                 packageName = "com.immomo.momo",
                 activityClass = "MainActivity",
@@ -6980,7 +6997,7 @@ internal object GoldenRuntimeFailureInjections {
                 success: Boolean, ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean,
                 onResult: (Boolean) -> Unit
             ): Boolean {
-                if (!deferGreetingReturnReceipt) return super<ChatPagePort>.completeReceivedGreetingDetailInspection(
+                if (!deferGreetingReturnReceipt) return super<ReceivedGreetingsPagePort>.completeReceivedGreetingDetailInspection(
                     success, ownerCurrent, sourceCurrent, onResult)
                 if (!ownerCurrent() || !sourceCurrent()) return false
                 greetingReturnAdmissions++

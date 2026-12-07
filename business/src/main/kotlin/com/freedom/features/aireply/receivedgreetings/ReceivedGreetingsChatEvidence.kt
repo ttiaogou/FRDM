@@ -1,4 +1,4 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.receivedgreetings
 
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 

@@ -1,6 +1,6 @@
 package com.freedom.adapters.social.momo.receivedgreetings
 
-import com.freedom.adapters.social.momo.MomoSayHiListRow
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiListRow
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityTapTarget
 import com.freedom.core.accessibility.api.NodePath
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot

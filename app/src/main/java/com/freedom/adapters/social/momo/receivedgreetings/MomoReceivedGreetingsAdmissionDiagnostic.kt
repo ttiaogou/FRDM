@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.receivedgreetings
 
 /** Read-only snapshot for diagnosing why the existing received-greetings admission guard rejected. */
 internal data class MomoReceivedGreetingsAdmissionDiagnostic(

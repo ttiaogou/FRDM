@@ -1,4 +1,7 @@
 package com.freedom.features.aireply
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskFlowController
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRecord
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRepository
 
 import com.freedom.features.aireply.integration.paired.AiReplyTaskOwnership
 import com.freedom.features.aireply.integration.paired.AiReplyTaskSliceQuota
@@ -83,19 +86,18 @@ import com.freedom.features.aireply.ports.ChatListUnreadDiagnostics
 import com.freedom.features.aireply.ports.ChatMessagePort
 import com.freedom.features.aireply.ports.ChatPageNodeEvidence
 import com.freedom.features.aireply.ports.ChatPagePort
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPagePort
 import com.freedom.features.aireply.ports.ChatRegionSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPort
 import com.freedom.features.aireply.ports.ContactIdentityCaptureOutcome
 import com.freedom.features.aireply.ports.ContactIdentityCaptureRequestResult
 import com.freedom.features.aireply.ports.MessageWorkAreaNavigationOutcome
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
 import com.freedom.features.aireply.ports.ObservedPrivateChatIdentityTarget
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpoint
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpointRepository
-import com.freedom.features.aireply.ports.ReceivedGreetingsBackResult
-import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
-import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsBackResult
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPageArrivalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsTraversalStatus
 import com.freedom.features.aireply.ports.SessionListNavigationTarget
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
 import com.freedom.features.conversation.domain.contact.ContactRowIdentity
@@ -11574,7 +11576,7 @@ class AiReplyObservationRuntimeTest {
             GestureSubmission.ACCEPTED
     }
 
-    private class FakeChatPort : ChatPagePort, ChatMessagePort, ChatSessionManagementPort {
+    private class FakeChatPort : ChatPagePort, ReceivedGreetingsPagePort, ChatMessagePort, ChatSessionManagementPort {
         var page = ChatPageSnapshot(
             packageName = "com.immomo.momo",
             activityClass = "MainActivity",

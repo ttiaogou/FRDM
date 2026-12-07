@@ -27,8 +27,8 @@ DOMAIN_OWNERS = {
   "UnifiedRecoveryTransactionManager": "business/src/main/kotlin/com/freedom/features/recovery/UnifiedRecoveryTransactionManager.kt",
   "RecoveryContext": "business/src/main/kotlin/com/freedom/features/recovery/RecoveryContext.kt",
   "PrivateMessagesTraversalTaskExecutor": "business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt",
-  "ReceivedGreetingsTaskFlowController": "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskFlowController.kt",
-  "MomoSayHiTraversalState": "app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTraversalState.kt",
+  "ReceivedGreetingsTaskFlowController": "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskFlowController.kt",
+  "MomoSayHiTraversalState": "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoSayHiTraversalState.kt",
   "ChatMessageReadCoordinator": "business/src/main/kotlin/com/freedom/features/aireply/shared/read/ChatMessageReadCoordinator.kt",
   "AiReplyTaskOwnership": "business/src/main/kotlin/com/freedom/features/aireply/integration/paired/AiReplyTaskOwnership.kt",
   "AiReplyTaskLeaseOwner": "business/src/main/kotlin/com/freedom/features/aireply/shared/task/AiReplyTaskLeaseOwner.kt",
@@ -108,7 +108,7 @@ EDGES = {
   "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": [
     "private val taskLeaseOwner = AiReplyTaskLeaseOwner(",
     "private val taskOwnership = AiReplyTaskOwnership()",
-    "private val receivedGreetingsTaskFlow = ReceivedGreetingsTaskFlowController(",
+    "private val receivedGreetingsTaskFlow: ReceivedGreetingsTaskFlowController = ReceivedGreetingsTaskFlowController(",
     "private val privateMessagesTraversalTaskExecutor = PrivateMessagesTraversalTaskExecutor()",
     "inspectPage = { chatPagePort.inspectChatPage() }",
     "sharedManager = recoveryTransactionManager"
@@ -122,11 +122,11 @@ EDGES = {
     "var currentSessionBinding: CurrentSessionBinding? = null",
     "var currentSessionSendConfirmed = false"
   ],
-  "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskFlowController.kt": [
+  "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskFlowController.kt": [
     "var greetingChatBinding: GreetingChatBinding? = null",
     "var confirmedGreetingSend: ConfirmedGreetingSend? = null"
   ],
-  "app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTraversalState.kt": [
+  "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoSayHiTraversalState.kt": [
     "private val processedRowKeys = LinkedHashSet<String>()",
     "private val deferredRowKeys = LinkedHashSet<String>()"
   ],
@@ -249,9 +249,7 @@ class DomainOwnershipTest(unittest.TestCase):
 MOMO = "app/src/main/java/com/freedom/adapters/social/momo/"
 RULES = {
     "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt": [
-        ["private val sayHiTraversalState = MomoSayHiTraversalState(",1],
-        ["private val sayHiNavigationFlowController = MomoSayHiNavigationFlowController(",1],
-        ["private val receivedGreetingsEntrySearchController = MomoReceivedGreetingsEntrySearchController(",1],
+        ["internal val receivedGreetingsWorkflow: MomoReceivedGreetingsWorkflow by lazy",1],
         ["private val draftTransaction = MomoDraftTransactionController(",1],
         ["private val privateFollowUpController = MomoPrivateFollowUpController(",1],
         ["private val imageTransaction = MomoImageSendTransactionController(",1],
@@ -267,6 +265,11 @@ RULES = {
         ["reconcileInterception = interceptionTransaction::reconcileInterception",1],
         ["observeImage = imageTransaction::observe",1],
         ["observeInterception = interceptionTransaction::observe",1],
+    ],
+    "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt": [
+        ["internal val sayHiTraversalState = MomoSayHiTraversalState(",1],
+        ["internal val sayHiNavigationFlowController = MomoSayHiNavigationFlowController()",1],
+        ["internal val receivedGreetingsEntrySearchController = MomoReceivedGreetingsEntrySearchController()",1],
     ],
     "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt": [
         ["val inboxIdentity = MomoInboxIdentityCaptureState(contactIdentityManager)",1],
@@ -322,25 +325,25 @@ def platform_ownership_violations(sources):
 
 
 GREETING_TRANSIENT_STATE = {
-    "sayHiDeferredSafeEvidenceOnlyWait": "@Volatile private var sayHiDeferredSafeEvidenceOnlyWait = false",
-    "sayHiFilterSettingsUnavailableLogged": "private var sayHiFilterSettingsUnavailableLogged = false",
-    "sayHiPendingVerifiedReturnRow": "private var sayHiPendingVerifiedReturnRow: String? = null",
+    "sayHiDeferredSafeEvidenceOnlyWait": "@Volatile internal var sayHiDeferredSafeEvidenceOnlyWait = false",
+    "sayHiFilterSettingsUnavailableLogged": "internal var sayHiFilterSettingsUnavailableLogged = false",
+    "sayHiPendingVerifiedReturnRow": "internal var sayHiPendingVerifiedReturnRow: String? = null",
 }
 
 
 def greeting_transient_state_violations(sources):
-    adapter_path = MOMO + "MomoSocialAdapter.kt"
-    ledger_path = MOMO + "MomoSayHiTraversalState.kt"
-    adapter = sources.get(adapter_path, "")
+    workflow_path = MOMO + "receivedgreetings/MomoReceivedGreetingsWorkflow.kt"
+    ledger_path = MOMO + "receivedgreetings/MomoSayHiTraversalState.kt"
+    adapter = sources.get(workflow_path, "")
     ledger = sources.get(ledger_path, "")
     issues = []
     if not adapter:
-        issues.append("Missing MomoSocialAdapter workflow state owner")
+        issues.append("Missing MomoReceivedGreetingsWorkflow state owner")
     if not ledger:
         issues.append("Missing MomoSayHiTraversalState traversal ledger")
     for name, declaration in GREETING_TRANSIENT_STATE.items():
         if adapter.count(declaration) != 1:
-            issues.append("MomoSocialAdapter must own " + name)
+            issues.append("MomoReceivedGreetingsWorkflow must own " + name)
         if re.search(r"\bsayHiTraversalState\s*\.\s*" + re.escape(name) + r"\b", adapter):
             issues.append("Momo traversal ledger must not own transient " + name)
         if re.search(r"\b(?:var|val)\s+" + re.escape(name) + r"\b", ledger):
@@ -380,10 +383,12 @@ class PlatformComponentOwnershipTest(unittest.TestCase):
                 del changed[path]
                 self.assertTrue(platform_ownership_violations(changed))
 
-    def test_greeting_page_transaction_markers_stay_with_adapter(self):
-        state_path = MOMO + "MomoSayHiTraversalState.kt"
+    def test_greeting_page_transaction_markers_stay_with_workflow(self):
+        state_path = MOMO + "receivedgreetings/MomoSayHiTraversalState.kt"
+        workflow_path = MOMO + "receivedgreetings/MomoReceivedGreetingsWorkflow.kt"
         sources = dict(self.sources)
         sources[state_path] = (ROOT / state_path).read_text(encoding="utf-8")
+        sources[workflow_path] = (ROOT / workflow_path).read_text(encoding="utf-8")
         self.assertEqual([], greeting_transient_state_violations(sources))
 
         changed = dict(sources)
@@ -391,7 +396,7 @@ class PlatformComponentOwnershipTest(unittest.TestCase):
         self.assertTrue(greeting_transient_state_violations(changed))
 
         changed = dict(sources)
-        changed[MOMO + "MomoSocialAdapter.kt"] = changed[MOMO + "MomoSocialAdapter.kt"].replace(
+        changed[workflow_path] = changed[workflow_path].replace(
             GREETING_TRANSIENT_STATE["sayHiPendingVerifiedReturnRow"], ""
         )
         self.assertTrue(greeting_transient_state_violations(changed))
@@ -400,7 +405,7 @@ AI = "business/src/main/kotlin/com/freedom/features/aireply/"
 RUNTIME = AI + "AiReplyObservationRuntime.kt"
 PAGE_OWNER = AI + "shared/read/MomoPageObservationCoordinator.kt"
 PRIVATE_OWNER = AI + "PrivateMessagesTraversalTaskExecutor.kt"
-GREETING_OWNER = AI + "ReceivedGreetingsTaskFlowController.kt"
+GREETING_OWNER = AI + "receivedgreetings/ReceivedGreetingsTaskFlowController.kt"
 READ_OWNER = AI + "shared/read/ChatMessageReadCoordinator.kt"
 PAGE_STATE = {"pageInspectionTask", "fullInspectionCallbackToken", "pendingPageReadPurpose",
               "regionRefreshTask", "lastPageInspection", "lastConfirmedChatListInspection", "lastRegionFingerprint"}
@@ -417,7 +422,7 @@ EVIDENCE_OWNERS = {
         "countEligiblePrivateRows", "countAffectedEligibleRows", "hasOnlyVerifiedEligiblePrivateRows",
         "formatUnreadAudit",
     ),
-    "ReceivedGreetingsChatEvidence.kt": (
+    "receivedgreetings/ReceivedGreetingsChatEvidence.kt": (
         "hasOffscreenGreetingChatLocators",
     ),
     "shared/read/ChatMessageReadEvidence.kt": (
@@ -601,7 +606,7 @@ FIELDS = {
     "currentSessionSendConfirmed",
     "confirmedPrivateCompletionReceipt"
   ],
-  "ReceivedGreetingsTaskFlowController.kt": [
+  "receivedgreetings/ReceivedGreetingsTaskFlowController.kt": [
     "latestGreetingMessageBatch",
     "greetingModelFailureRecovery",
     "greetingModelFailureRecoveryTask",
@@ -838,7 +843,10 @@ class CrossOwnerStateTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.sources = {name: (ROOT / AI / name).read_text(encoding="utf-8")
-                       for name in (STATE_RUNTIME, *FIELDS)}
+                       for name in (STATE_RUNTIME, *FIELDS) if name != "receivedgreetings/ReceivedGreetingsTaskFlowController.kt"}
+        cls.sources["receivedgreetings/ReceivedGreetingsTaskFlowController.kt"] = (
+            ROOT / AI / "receivedgreetings/ReceivedGreetingsTaskFlowController.kt"
+        ).read_text(encoding="utf-8")
         cls.adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
 
     def test_integrated_63_migrated_declarations_have_nine_unique_owners(self):
@@ -857,7 +865,7 @@ class CrossOwnerStateTest(unittest.TestCase):
     def test_model_failure_retry_lifecycle_stays_inside_read_coordinator(self):
         runtime = self.sources[STATE_RUNTIME]
         private_owner = self.sources["PrivateMessagesTraversalTaskExecutor.kt"]
-        greeting_owner = self.sources["ReceivedGreetingsTaskFlowController.kt"]
+        greeting_owner = self.sources["receivedgreetings/ReceivedGreetingsTaskFlowController.kt"]
         self.assertEqual([], model_failure_retry_lifecycle_violations(runtime, private_owner, greeting_owner))
 
         changed = dict(self.sources)
@@ -1359,8 +1367,8 @@ class RetiredDuplicateBoundaryTest(unittest.TestCase):
         self.assertFalse([p for p in sorted(candidates) if (ROOT / p).exists()],
                          "Legacy duplicate implementations must remain absent")
         base = ROOT / "business/src/main/kotlin/com/freedom/features/aireply"
-        lifecycle = (base / "ReceivedGreetingsTaskController.kt").read_text(encoding="utf-8")
-        flow = (base / "ReceivedGreetingsTaskFlowController.kt").read_text(encoding="utf-8")
+        lifecycle = (base / "receivedgreetings/ReceivedGreetingsTaskController.kt").read_text(encoding="utf-8")
+        flow = (base / "receivedgreetings/ReceivedGreetingsTaskFlowController.kt").read_text(encoding="utf-8")
         self.assertNotIn("recoveryRetryCount", lifecycle)
         self.assertNotIn("nextRecoveryRetryPlan", flow)
         self.assertNotIn("ReceivedGreetingsRetrySchedule", flow)

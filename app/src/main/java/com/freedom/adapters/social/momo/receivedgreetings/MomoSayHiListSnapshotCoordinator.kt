@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.receivedgreetings
 
 import android.os.SystemClock
 import com.freedom.core.runtime.ScheduledTask

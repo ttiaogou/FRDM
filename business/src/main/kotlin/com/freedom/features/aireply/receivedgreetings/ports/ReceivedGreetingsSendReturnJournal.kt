@@ -1,4 +1,4 @@
-package com.freedom.features.aireply.ports
+package com.freedom.features.aireply.receivedgreetings.ports
 
 /**
  * A durable, privacy-preserving reply outcome is independent of the expiring list-traversal

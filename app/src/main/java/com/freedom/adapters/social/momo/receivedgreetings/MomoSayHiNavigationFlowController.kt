@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.receivedgreetings
 
 /**
  * Owns the navigation checkpoint between the received-greetings entry, its foreground profile

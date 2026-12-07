@@ -1,4 +1,15 @@
 package com.freedom.adapters.social.momo
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiListRow
+import com.freedom.adapters.social.momo.receivedgreetings.EntryTargetStabilityResult
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiListSnapshotCoordinator
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiListSnapshotRecoveryPolicy
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiNavigationFlowController
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiNavigationPhase
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiRowClickHitPolicy
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiTraversalCheckpointStore
+import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiTraversalState
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRecord
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRepository
 
 import com.freedom.features.aireply.privatemessages.PrivateMessageSessionSelectionPolicy
 
@@ -118,9 +129,6 @@ import com.freedom.core.accessibility.api.ActionTargetEvidence
 import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.api.GlobalActionEvidence
 import com.freedom.core.accessibility.api.NavigationTransactionPolicy
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
-
 private fun verifyMomoStatusNewInvalidOrCrossRowGeometryNeverProducesReadOrUnread() {
     val invalidBounds = MomoChatListSessionPolicy.inspectUnreadEvidence(
         viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
@@ -535,7 +543,7 @@ class MomoIdentityProfileRecoveryTest {
     }
 
     @Test
-    fun bothProductionProfileCaptureLanesShareScrollSettlementAndRejectStaleCallbacks() {
+    fun independentProfileCaptureLanesShareScrollSettlementAndRejectStaleCallbacks() {
         val repository = object : ConversationRepository {
             override fun findContactsByIdentityKeyHash(identityKeyHash: String): List<ContactProfile> = emptyList()
             override fun upsertContact(profile: ContactProfile) = Unit
@@ -547,8 +555,8 @@ class MomoIdentityProfileRecoveryTest {
         val anchor = InboxIdentityRowAnchor(1, listOf(1), "Sample Contact", ScreenRect(0, 0, 100, 100))
         val privateCapture = PendingInboxIdentityCapture(anchor, InboxIdentityCaptureStage.WAITING_PROFILE, 0L, 6000L)
         assertNull(state.registerCapture(anchor.opaqueKey(), privateCapture) {})
-        val greetingCapture = state.greetingProfileCapture(5000L)
-        assertTrue(greetingCapture === state.greetingProfileCapture(5000L))
+        val greetingCapture = MomoProfileCapture(5000L)
+        assertNotSame(privateCapture, greetingCapture)
         val captures = listOf(privateCapture, greetingCapture)
         val missing = MomoPlatformIdentityReadout(null, MomoPlatformIdentityStatus.MISSING, 0, "missing")
         val unique = MomoPlatformIdentityReadout("sample-id", MomoPlatformIdentityStatus.CONFIRMED, 1, "unique")
@@ -609,6 +617,7 @@ class MomoIdentityProfileRecoveryTest {
         assertTrue(privateCapture.profileBackRetryGate.mayRetry("private", 7500L))
 
         state.resetForRun()
+        greetingCapture.resetProfileCapture()
         assertNull(state.pendingInboxIdentityCapture)
         assertEquals(0, greetingCapture.backAttempts)
         assertFalse(greetingCapture.profileScrollAttempted)
@@ -825,7 +834,7 @@ class MomoIdentityProfileRecoveryTest {
             owner.resolveCapturedProfileIdentity("success", "Sample Contact", "sample-id", "row-key", "greeting", {})?.confidence)
         val anchor = InboxIdentityRowAnchor(1, listOf(1), "Sample Contact", ScreenRect(0, 0, 100, 100))
         val privateCapture = PendingInboxIdentityCapture(anchor, InboxIdentityCaptureStage.AVATAR_TAP_PENDING, 0L, 6000L)
-        val greetingCapture = owner.greetingProfileCapture(5000L)
+        val greetingCapture = MomoProfileCapture(5000L)
         for (capture in listOf(privateCapture, greetingCapture)) {
             listOf(MomoAvatarClickTransactionState.AVATAR_PAGE_READING,
                 MomoAvatarClickTransactionState.AVATAR_LOCATING,

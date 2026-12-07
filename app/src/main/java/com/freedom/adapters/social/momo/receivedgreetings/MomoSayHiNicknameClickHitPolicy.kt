@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.receivedgreetings
 
 import com.freedom.core.accessibility.api.ScreenRect
 import java.util.Locale

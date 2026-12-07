@@ -1,10 +1,10 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.receivedgreetings
 
-import com.freedom.features.aireply.ports.ChatPagePort
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPagePort
 import com.freedom.features.aireply.ports.ChatPageKind
-import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
-import com.freedom.features.aireply.ports.ReceivedGreetingsBackResult
-import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPageArrivalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsBackResult
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsTraversalStatus
 import com.freedom.features.conversation.domain.contact.ContactRowIdentity
 
 /**
@@ -14,7 +14,7 @@ import com.freedom.features.conversation.domain.contact.ContactRowIdentity
  * 保持可用。具体重试节律、状态转换和完成后的安全返回调度仍由上层任务协调逻辑负责。
  */
 internal class ReceivedGreetingsTaskExecutor(
-    private val pagePort: ChatPagePort,
+    private val pagePort: ReceivedGreetingsPagePort?,
     private val ownsTask: () -> Boolean
 ) {
     data class WorkflowCapabilities(
@@ -87,37 +87,37 @@ internal class ReceivedGreetingsTaskExecutor(
         return StepObservation(accepted, status, decision)
     }
     fun workflowCapabilities(): WorkflowCapabilities = WorkflowCapabilities(
-        entry = pagePort.supportsReceivedGreetingsEntry(),
-        pageRecognition = pagePort.supportsReceivedGreetingsPageRecognition(),
-        traversal = pagePort.supportsReceivedGreetingsTraversal()
+        entry = pagePort?.supportsReceivedGreetingsEntry() == true,
+        pageRecognition = pagePort?.supportsReceivedGreetingsPageRecognition() == true,
+        traversal = pagePort?.supportsReceivedGreetingsTraversal() == true
     )
 
     fun supportsWorkflow(): Boolean = workflowCapabilities().supported
 
     fun observeManuallyOpenedPage(): ReceivedGreetingsPageArrivalStatus =
-        runCatching { pagePort.observeManuallyOpenedReceivedGreetingsPage() }
-            .getOrDefault(ReceivedGreetingsPageArrivalStatus.UNKNOWN)
+        runCatching { pagePort?.observeManuallyOpenedReceivedGreetingsPage() }
+            .getOrNull() ?: ReceivedGreetingsPageArrivalStatus.NOT_TARGET
 
     fun observePageReadOnly(): Boolean =
-        runCatching { pagePort.observeReceivedGreetingsPage() }.getOrDefault(false)
+        runCatching { pagePort?.observeReceivedGreetingsPage() == true }.getOrDefault(false)
 
     fun isWaitingForSafeTargetEvidence(): Boolean =
-        runCatching { pagePort.isReceivedGreetingsWaitingForSafeTargetEvidence() }.getOrDefault(false)
+        runCatching { pagePort?.isReceivedGreetingsWaitingForSafeTargetEvidence() == true }.getOrDefault(false)
 
     fun traversalStatus(): ReceivedGreetingsTraversalStatus =
-        runCatching { pagePort.receivedGreetingsTraversalStatus() }
-            .getOrDefault(ReceivedGreetingsTraversalStatus.UNKNOWN)
+        runCatching { pagePort?.receivedGreetingsTraversalStatus() }
+            .getOrNull() ?: ReceivedGreetingsTraversalStatus.UNKNOWN
 
     fun currentDisplayName(): String? = runCatching {
-        pagePort.receivedGreetingsCurrentDisplayName()
+        pagePort?.receivedGreetingsCurrentDisplayName()
     }.getOrNull()
 
     fun currentRowKeyHash(): String? = runCatching {
-        pagePort.receivedGreetingsCurrentRowKeyHash()
+        pagePort?.receivedGreetingsCurrentRowKeyHash()
     }.getOrNull()
 
     fun currentContactIdentity(): ContactRowIdentity? = runCatching {
-        pagePort.receivedGreetingsCurrentContactIdentity()
+        pagePort?.receivedGreetingsCurrentContactIdentity()
     }.getOrNull()
 
     /** Resets adapter-owned search state; the caller retains lifecycle and retry decisions. */
@@ -125,7 +125,7 @@ internal class ReceivedGreetingsTaskExecutor(
         if (!workflowCapabilities().supported) return StartResult.NOT_SUPPORTED
         if (!ownsTask()) return StartResult.START_FAILED
         return runCatching {
-            pagePort.beginReceivedGreetingsNavigationTask()
+            pagePort?.beginReceivedGreetingsNavigationTask()
             StartResult.STARTED
         }.getOrDefault(StartResult.START_FAILED)
     }
@@ -133,7 +133,7 @@ internal class ReceivedGreetingsTaskExecutor(
     /** Executes exactly one adapter-bounded navigation/list step. */
     fun performIdleStep(): Boolean {
         if (!ownsTask()) return false
-        return runCatching { pagePort.performReceivedGreetingsIdleStep() }.getOrDefault(false)
+        return runCatching { pagePort?.performReceivedGreetingsIdleStep() == true }.getOrDefault(false)
     }
 
     /** Starts a read-only traversal from the already confirmed current list. */
@@ -141,7 +141,7 @@ internal class ReceivedGreetingsTaskExecutor(
         if (!workflowCapabilities().supported) return StartResult.NOT_SUPPORTED
         if (!ownsTask()) return StartResult.START_FAILED
         return runCatching {
-            if (pagePort.beginReceivedGreetingsTaskFromCurrentList()) {
+            if (pagePort?.beginReceivedGreetingsTaskFromCurrentList() == true) {
                 StartResult.STARTED
             } else {
                 StartResult.START_FAILED
@@ -150,7 +150,7 @@ internal class ReceivedGreetingsTaskExecutor(
     }
 
     fun synchronizeRecoveryConfirmation(): Boolean =
-        runCatching { pagePort.synchronizeReceivedGreetingsRecoveryConfirmation() }
+        runCatching { pagePort?.synchronizeReceivedGreetingsRecoveryConfirmation() == true }
             .getOrDefault(false)
 
     /** Keeps the current greeting unprocessed; only the adapter may safely submit BACK. */
@@ -159,13 +159,13 @@ internal class ReceivedGreetingsTaskExecutor(
     ): Boolean {
         if (!ownsTask() || !ownerCurrent()) return false
         return runCatching {
-            pagePort.deferReceivedGreetingAfterModelFailure({ ownsTask() && ownerCurrent() }, sourceCurrent, onResult)
+            pagePort?.deferReceivedGreetingAfterModelFailure({ ownsTask() && ownerCurrent() }, sourceCurrent, onResult) == true
         }.getOrDefault(false)
     }
 
     fun deferAfterModelFailure(): Boolean {
         if (!ownsTask()) return false
-        return runCatching { pagePort.deferReceivedGreetingAfterModelFailure() }.getOrDefault(false)
+        return runCatching { pagePort?.deferReceivedGreetingAfterModelFailure() == true }.getOrDefault(false)
     }
 
     fun deferAfterUnreadableContent(
@@ -173,26 +173,26 @@ internal class ReceivedGreetingsTaskExecutor(
     ): Boolean {
         if (!ownsTask() || !ownerCurrent()) return false
         return runCatching {
-            pagePort.deferReceivedGreetingAfterUnreadableContent({ ownsTask() && ownerCurrent() }, sourceCurrent, onResult)
+            pagePort?.deferReceivedGreetingAfterUnreadableContent({ ownsTask() && ownerCurrent() }, sourceCurrent, onResult) == true
         }.getOrDefault(false)
     }
 
     fun deferAfterUnreadableContent(): Boolean {
         if (!ownsTask()) return false
-        return runCatching { pagePort.deferReceivedGreetingAfterUnreadableContent() }.getOrDefault(false)
+        return runCatching { pagePort?.deferReceivedGreetingAfterUnreadableContent() == true }.getOrDefault(false)
     }
 
     /** Defers an unconfirmed greeting after manual return while retaining its durable record. */
     fun deferReceivedGreetingAfterManualReturn(): Boolean {
         if (!ownsTask()) return false
-        return runCatching { pagePort.deferReceivedGreetingAfterManualReturn() }.getOrDefault(false)
+        return runCatching { pagePort?.deferReceivedGreetingAfterManualReturn() == true }.getOrDefault(false)
     }
 
     /** Returns from a verified safe greetings source only when this task still owns UI operations. */
     fun returnForPriorityCheck(): ReceivedGreetingsBackResult {
         if (!ownsTask()) return ReceivedGreetingsBackResult.OWNERSHIP_REJECTED
-        return runCatching { pagePort.returnFromReceivedGreetingsForPriorityCheck() }
-            .getOrDefault(ReceivedGreetingsBackResult.REJECTED)
+        return runCatching { pagePort?.returnFromReceivedGreetingsForPriorityCheck() }
+            .getOrNull() ?: ReceivedGreetingsBackResult.REJECTED
     }
 
     fun returnForPriorityCheck(
@@ -201,15 +201,15 @@ internal class ReceivedGreetingsTaskExecutor(
     ): ReceivedGreetingsBackResult {
         if (!ownsTask() || !ownerCurrent()) return ReceivedGreetingsBackResult.OWNERSHIP_REJECTED
         return runCatching {
-            pagePort.returnFromReceivedGreetingsForPriorityCheck(
+            pagePort?.returnFromReceivedGreetingsForPriorityCheck(
                 { ownsTask() && ownerCurrent() }, sourceCurrent
             ) { result -> if (ownsTask() && ownerCurrent()) onTerminal(result) }
-        }.getOrDefault(ReceivedGreetingsBackResult.REJECTED)
+        }.getOrNull() ?: ReceivedGreetingsBackResult.REJECTED
     }
 
     fun confirmCompletionReturn(preserveTraversal: Boolean = false): Boolean {
         if (!ownsTask()) return false
-        return runCatching { pagePort.confirmReceivedGreetingsCompletionReturn(preserveTraversal) }.getOrDefault(false)
+        return runCatching { pagePort?.confirmReceivedGreetingsCompletionReturn(preserveTraversal) == true }.getOrDefault(false)
     }
 
     /** Completing detail inspection can navigate back to the greetings list, so it is lease-gated. */
@@ -218,13 +218,13 @@ internal class ReceivedGreetingsTaskExecutor(
     ): Boolean {
         if (!ownsTask() || !ownerCurrent()) return false
         return runCatching {
-            pagePort.completeReceivedGreetingDetailInspection(success, { ownsTask() && ownerCurrent() }, sourceCurrent, onResult)
+            pagePort?.completeReceivedGreetingDetailInspection(success, { ownsTask() && ownerCurrent() }, sourceCurrent, onResult) == true
         }.getOrDefault(false)
     }
 
     fun completeDetailInspection(success: Boolean): Boolean {
         if (!ownsTask()) return false
-        return runCatching { pagePort.completeReceivedGreetingDetailInspection(success) }
+        return runCatching { pagePort?.completeReceivedGreetingDetailInspection(success) == true }
             .getOrDefault(false)
     }
 
@@ -233,13 +233,13 @@ internal class ReceivedGreetingsTaskExecutor(
     ): Boolean {
         if (!ownsTask() || !ownerCurrent()) return false
         return runCatching {
-            pagePort.completeReceivedGreetingNoSendDetailInspection({ ownsTask() && ownerCurrent() }, sourceCurrent, onResult)
+            pagePort?.completeReceivedGreetingNoSendDetailInspection({ ownsTask() && ownerCurrent() }, sourceCurrent, onResult) == true
         }.getOrDefault(false)
     }
 
     fun completeNoSendDetailInspection(): Boolean {
         if (!ownsTask()) return false
-        return runCatching { pagePort.completeReceivedGreetingNoSendDetailInspection() }
+        return runCatching { pagePort?.completeReceivedGreetingNoSendDetailInspection() == true }
             .getOrDefault(false)
     }
 }

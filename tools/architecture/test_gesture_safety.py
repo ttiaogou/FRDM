@@ -331,11 +331,12 @@ class HistoricalGestureArchitectureBoundaryTest(unittest.TestCase):
     def test_momoSocialAdapterRoutesEveryScreenGestureThroughTheUnifiedExecutor(self):
         adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt")
         source = adapter.read_text(encoding="utf-8")
-        self.assertTrue(("private val gesturePolicy: GestureApi" in source), "Momo adapter must receive the shared Gesture Policy Pipeline")
-        self.assertTrue(("gesturePolicy.execute(tapRequest" in source), "Received-greetings entry tap must use the unified executor")
-        self.assertTrue(("gesturePolicy.execute(request" in source), "Received-greetings list swipe must use the unified executor")
-        self.assertFalse(("accessibilityGateway.dispatchGesture(" in source), "Momo adapter must not bypass serialization and visualization")
-        self.assertFalse(("GestureResultListener" in source), "Momo adapter must not retain a raw platform gesture callback")
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt").read_text(encoding="utf-8")
+        self.assertTrue(("internal val gesturePolicy: GestureApi" in source), "Momo adapter must receive the shared Gesture Policy Pipeline")
+        self.assertTrue(("host.gesturePolicy.execute(tapRequest" in workflow), "Received-greetings entry tap must use the unified executor")
+        self.assertTrue(("host.gesturePolicy.execute(request" in workflow), "Received-greetings list swipe must use the unified executor")
+        self.assertFalse(("accessibilityGateway.dispatchGesture(" in (source + workflow)), "Momo adapter/workflow must not bypass serialization and visualization")
+        self.assertFalse(("GestureResultListener" in (source + workflow)), "Momo adapter/workflow must not retain a raw platform gesture callback")
         compositionRoot = (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")
         self.assertTrue(("MomoSocialAdapter(" in compositionRoot) and ("gesturePolicy = gesturePolicy" in compositionRoot), "Composition root must create Momo adapter and inject the single shared Gesture API")
 

@@ -1,4 +1,6 @@
 package com.freedom.features.recovery
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiDeferredRowCheckpointRecord
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRecord
 
 import com.freedom.core.runtime.ScheduledTask
 import com.freedom.core.runtime.TaskScheduler
@@ -11,8 +13,6 @@ import com.freedom.features.accountbrowse.AccountBrowseRecoveryCheckpointAdapter
 import com.freedom.features.accountbrowse.ports.AccountBrowseCheckpoint
 import com.freedom.features.aireply.privatemessages.recovery.PrivateMessagesRecoveryCheckpointAdapter
 import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsRecoveryCheckpointAdapter
-import com.freedom.features.aireply.ports.MomoSayHiDeferredRowCheckpointRecord
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpoint
 import org.junit.Assert.assertThrows
 import com.freedom.core.runtime.PageFingerprint

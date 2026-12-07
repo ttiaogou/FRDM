@@ -1,12 +1,11 @@
-package com.freedom.data.social.momo
+package com.freedom.data.social.momo.receivedgreetings
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiDeferredRowCheckpointRecord
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRecord
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRepository
 
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import com.freedom.features.aireply.ports.MomoSayHiDeferredRowCheckpointRecord
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
-
 /**
  * Data-layer persistence for the privacy-preserving received-greetings traversal checkpoint.
  * Only SHA-256 row/contact identity keys and retry metadata are persisted; names, greeting text

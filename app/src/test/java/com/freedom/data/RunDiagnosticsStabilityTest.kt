@@ -1,4 +1,5 @@
 package com.freedom.data
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsAdmissionDiagnostic
 
 import com.freedom.features.shared.personalvisit.NearbyPage
 

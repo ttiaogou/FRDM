@@ -1,13 +1,13 @@
 package com.freedom.features.aireply.receivedgreetings.recovery
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskController
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRecord
 
-import com.freedom.features.aireply.ReceivedGreetingsTaskController
 import com.freedom.features.aireply.shared.recovery.CheckpointVerificationWiring
 
 import com.freedom.core.runtime.TaskScheduler
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
-import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsTraversalStatus
 import com.freedom.features.recovery.RecoveryCheckpointAdapterContext
 import com.freedom.features.recovery.RecoveryEventIdentity
 import com.freedom.features.recovery.RecoveryCheckpointRestoreSource

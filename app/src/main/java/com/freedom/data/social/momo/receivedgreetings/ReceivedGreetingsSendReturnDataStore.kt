@@ -1,9 +1,9 @@
-package com.freedom.data.social.momo
+package com.freedom.data.social.momo.receivedgreetings
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnPhase
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRecord
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRepository
 
 import android.content.Context
-import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnPhase
-import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnRecord
-import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnRepository
 import org.json.JSONObject
 
 /**

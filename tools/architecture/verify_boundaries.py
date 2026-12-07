@@ -1219,7 +1219,7 @@ def unified_page_observation_violations(code_by_path: dict[str, str]) -> list[st
         "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": (
             r"\bprivate\s+val\s+sharedPageObservationCoordinator\s*:\s*PageObservationCoordinator\s*,",
             r"\bsharedCoordinator\s*=\s*sharedPageObservationCoordinator\b",
-            r"\bprivate\s+val\s+receivedGreetingsPageArrivalWatcher\s+by\s+lazy\(",
+            r"\bpageArrivalWatcher\s*=\s*com\.freedom\.features\.aireply\.receivedgreetings\.observation\.ReceivedGreetingsPageArrivalWatcher\s*\(",
             r"\bscheduleReadOnlyObservation\s*=\s*sharedPageObservationCoordinator::scheduleReadOnlyObservation\b",
             r"\bisObservationActive\s*=\s*isAiReplyActive\b",
             r"\bpageObservationCoordinator\.scheduleExplicitFullInspection\s*\(",
@@ -2169,9 +2169,10 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
     issues: list[str] = []
     prefix = "business/src/main/kotlin/com/freedom/features/aireply/"
     runtime = prefix + "AiReplyObservationRuntime.kt"
-    flow = prefix + "ReceivedGreetingsTaskFlowController.kt"
-    adapter = "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt"
-    controller = prefix + "ReceivedGreetingsTaskController.kt"
+    flow = prefix + "receivedgreetings/ReceivedGreetingsTaskFlowController.kt"
+    adapter = "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt"
+    adapter_host = "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt"
+    controller = prefix + "receivedgreetings/ReceivedGreetingsTaskController.kt"
 
     def body(path: str, name: str) -> str:
         code = code_by_path.get(path, "")
@@ -2266,7 +2267,7 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
                   "!reconcileInterception(child)", "observeImage(child)", "observeInterception(child)")
     # R05-H removes the redundant forwarding method. Check each actual caller
     # and the direct image-owner binding instead of the former facade.
-    adapter_code = code_by_path.get(adapter, "")
+    adapter_code = code_by_path.get(adapter_host, "")
     for token in (
         "submitPrivateFollowUpStep = privateFollowUpController::submitPrivateFollowUpStep",
         "followUpCurrent = privateFollowUpController::followUpCurrent",
@@ -2339,21 +2340,23 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
 
     # L09: one run-local position owner; task handoffs retire search progress only.
     momo = "app/src/main/java/com/freedom/adapters/social/momo/"
-    memory = momo + "MomoReceivedGreetingsEntryPositionMemory.kt"
-    search = momo + "MomoReceivedGreetingsEntrySearchController.kt"
+    memory = momo + "receivedgreetings/MomoReceivedGreetingsEntryPositionMemory.kt"
+    search = momo + "receivedgreetings/MomoReceivedGreetingsEntrySearchController.kt"
     policy = prefix + "receivedgreetings/ReceivedGreetingsEntryBoundaryPolicy.kt"
-    executor = prefix + "ReceivedGreetingsTaskExecutor.kt"
+    executor = prefix + "receivedgreetings/ReceivedGreetingsTaskExecutor.kt"
     memory_owners = [
         path for path, code in code_by_path.items()
         if "/src/main/" in path and "MomoReceivedGreetingsEntryPositionMemory" in code
         for _ in range(source_match_count(r"\bMomoReceivedGreetingsEntryPositionMemory\s*\(\s*\)", code))
     ]
-    if memory_owners != [adapter]:
+    workflow = adapter
+    adapter_host = momo + "MomoSocialAdapter.kt"
+    if memory_owners != [workflow]:
         issues.append("L09 position memory must have exactly one adapter owner")
-    require_order(adapter, "inspectChatPage", "receivedGreetingsEntryPositionMemory.observe(result)", "return result")
-    require_order(adapter, "beginSessionManagement", "resetReceivedGreetingsRunState(",
+    require_order(adapter_host, "inspectChatPage", "receivedGreetingsWorkflow.receivedGreetingsEntryPositionMemory.observe(result)", "return result")
+    require_order(adapter_host, "beginSessionManagement", "receivedGreetingsWorkflow.resetReceivedGreetingsRunState(",
                   "sessionComponents.sampleStore.beginRun()", "receivedGreetingsEntryPositionMemory.beginRun()")
-    require_order(adapter, "finishSessionManagement", "resetReceivedGreetingsRunState(",
+    require_order(adapter_host, "finishSessionManagement", "receivedGreetingsWorkflow.resetReceivedGreetingsRunState(",
                   "sessionComponents.sampleStore.finishRun()")
     require_order(adapter, "resetReceivedGreetingsRunState", "receivedGreetingsEntryPositionMemory.endRun()")
     for name in ("beginReceivedGreetingsNavigationTask", "confirmReceivedGreetingsCompletionReturn",
@@ -2364,7 +2367,7 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
     # The initial direction is a hint, not action authorization; retain all fresh-window,
     # readiness, physical-boundary, retry, and request-generation gates before dispatch.
     require_order(executor, "performIdleStep", "if (!ownsTask()) return false",
-                  "pagePort.performReceivedGreetingsIdleStep()")
+                  "pagePort?.performReceivedGreetingsIdleStep() == true")
     step = require_order(adapter, "performReceivedGreetingsEntrySearchStep", "inspectChatPage()",
                   "accessibilityGateway.isWindowCurrent(expectedWindow)",
                   "receivedGreetingsEntryPositionMemory.position",

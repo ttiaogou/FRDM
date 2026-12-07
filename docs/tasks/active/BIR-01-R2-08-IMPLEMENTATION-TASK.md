@@ -96,8 +96,8 @@
 |---|---|---|---|
 | S1 | `0b791d7a21de59121196b270abf45be27964ffad` | `47810085243` | CI 全部适用 job 通过；CodeQL/publish 条件跳过；设备返回验证 NOT_RUN |
 | S2 | `e01939895af10364a6287b81ee3e09482f2357a4` | `47819067349` | 完整 CI 成功；私聊/招呼闭环通过，真机 NOT_RUN |
-| S3 | — | — | NOT_RUN |
-| S4 | — | — | NOT_RUN |
+| S3 | `42ef2c2296831eccfa2cff9522106eedad001d82` | `47825843820` | 精确 SHA 的完整 CI 通过；真机恢复、观察及配对交接 NOT_RUN |
+| S4 | 待提交 | 待精确 SHA CI | 六模块完整测试、架构 unittest 319 项、边界检测、手势25项、业务证据289份/13组、XML、双 APK 均通过；等待原子提交及 CI |
 | S5 | — | — | NOT_RUN |
 
 设计冻结不等于生产实现完成；目前仅施工任务书。启动后按顺序连续执行，不逐阶段等待用户确认。
@@ -119,5 +119,16 @@
 - 招呼 watcher 从共享页面观察协调器中完全移除：共享 coordinator 不保留招呼回调、计时参数、watcher state 或转发方法；Runtime 仍通过现有共享只读观察调度器提供 watcher 的 350ms 稳定重试、8 次上限及原随机 fallback 区间。旧两采样验证、服务/代次失效、receipt 计数与 `sessionTransitionTask` 单槽顺序不变。
 - 私聊与招呼的恢复 pending/checkpoint/source state 由各自 verifier 持有；route sample state 留在唯一共享 `PageRecoveryVerificationGate`；最后 readiness wait 属于共享观察 owner。运行时直接访问 verifier，不再通过旧字段 alias 保留第二个表面所有者。
 - 本地验证：架构 unittest 316 项通过；`verify_boundaries.py --root . --show-advisories` 通过；六模块 Gradle `--rerun` 测试通过（business 1,074 tests）；手势结果 25 项、业务能力证据 13 组/289 份、Android XML 解析、`git diff --check`、`:app:assembleDebug` 及 `:ocr-plugin:assembleDebug` 全部通过。失败的反射夹具已迁移到实际 owner 后复验通过。
-- 精确 SHA `46e442c61ff613e730d3370e2e07bf04d20c4923` 的 CI run `47825169303` 在 arch-guard 失败：通用恢复硬检测把所有 recovery 目录内业务 verifier 误判为统一状态机。已将守卫精确限定为统一状态机文件名，并新增业务 verifier 不被误分类的保护测试；317 项架构 unittest、硬边界检查及差异检查复验通过。原 run 的另一 Gradle job 尚在运行，待全部终态后提交同阶段修正并重跑 CI。
+- 精确 SHA `46e442c61ff613e730d3370e2e07bf04d20c4923` 的 CI run `47825169303` 曾在 arch-guard 失败：通用恢复硬检测把所有 recovery 目录内业务 verifier 误判为统一状态机。已将守卫精确限定为统一状态机文件名，并新增业务 verifier 不被误分类的保护测试；317 项架构 unittest、硬边界检查及差异检查复验通过。修正提交 `42ef2c2296831eccfa2cff9522106eedad001d82` 对应 CI `47825843820` 全部适用 job 成功。
 - 真机恢复、观察及配对交接未执行（NOT_RUN）。
+
+### S4 实际施工检查点（本地完整门禁通过，精确 SHA CI 待执行）
+
+- 30 个冻结专属目标已迁入招呼专属物理目录；原路径实现已随同批接线退出。`BIR-PROD-130` 仅移动其专属测试策略和原八项测试，不增加生产调用。`BIR-01-R2-07-EXCLUSIVE-TARGETS.tsv` 与 `BIR-01-LEGACY-RETIREMENT.tsv` 已登记本批实际状态。
+- 原 `MomoSocialAdapter` 中的招呼生产流程和专属瞬态状态已迁至唯一 `MomoReceivedGreetingsWorkflow`；Adapter 只保留现有平台组合及明确接缝。招呼专属页面合同分为 `ReceivedGreetingsPagePort`，Runtime/Root 与平台入口切换至该合同；私聊及共享页面继续使用原 `ChatPagePort`。profile identity capture 的招呼实例移至 Workflow，与共享身份事务仍使用同一 `inboxIdentityCaptureLock`，run reset 顺序保留。
+- 共享草稿协调器现只接收中性 `ReplySourceEvidence` 哈希；招呼输入在 Root 的原绑定确认边界转换，哈希原 UTF-8 输入及历史持久字段不变。共享 profile、metadata、mapper 未保留招呼类导入或具体写入实现。
+- 收到招呼样本记录器和 JSON mapper 已迁入 `app/.../receivedgreetings/sample/`。Recorder 通过唯一 `MomoChatSessionSampleStore` 的同步 `withActiveRun` 读取当前 run scope、计数及失败回调；共享 store 保留同一 monitor、run directory、归档/ZIP 顺序和历史 manifest/privacy 字段。签名、100 样本上限、`fd.sync()`、原文件长度回滚及 keys 未变；未注册 recorder 时投影计数为 0、文本字段 false、文件 null。原 metadata 写入方法、mapper 方法及 SampleStore wrapper 已退役。
+- `MomoSayHiAccessibilityInspector` 中共享页面指纹 fact/policy、快照/子树/实时节点投影迁入 `shared/page/MomoReceivedGreetingsSurfaceFingerprint`，其余招呼专属识别和列表/卡片行读取迁入 `receivedgreetings`。Adapter、通用 readiness、招呼 card policy、Golden fixtures 和测试均改接正确 owner；共享误写拒绝及页面算法保持原样。
+- 当前批涉及的旧包生产引用、调用者、fixture、架构检测与黄金闭环测试均改接新 owner；原安全正负例、request/window/generation 签名、独立 source callback、gesture API 与闭环阈值保留。新增保护覆盖共享 owner 不持有 G source DTO、G profile capture 的唯一 owner、未注册 recorder 的历史 schema 投影及 hash 算法固定值。
+- 本地验证通过：架构 unittest 319 项；`verify_boundaries.py --root . --show-advisories`；六模块 Gradle `--rerun-tasks` 全部测试；手势行为 25 项；业务证据 289 份报告/13 组；Android XML 13 个文件；`:app:assembleDebug` 与 `:ocr-plugin:assembleDebug`；暂存及工作区 `git diff --check`。本地 CI 报告真实执行，Gradle 配置阶段列出的 `SKIPPED` Kotlin plugin configuration checks 不计为测试通过。
+- 真机招呼、profile、发送和返回流程未执行（NOT_RUN）。下一步：S4 整批原子提交并推送；等待该确切 SHA 的 Freedom CI 全部适用 job 终态成功，再建立隔离 worktree 执行 S5 删除模拟。

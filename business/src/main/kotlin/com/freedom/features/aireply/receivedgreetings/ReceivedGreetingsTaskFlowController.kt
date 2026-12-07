@@ -1,15 +1,17 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.receivedgreetings
 
 import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
 
 import com.freedom.features.aireply.shared.task.AiReplyTaskLeasePort
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPagePort
+import com.freedom.features.aireply.receivedgreetings.observation.MomoReceivedGreetingsPageRecognizer
+import com.freedom.features.aireply.receivedgreetings.observation.ReceivedGreetingsPageArrivalWatcher
 
 import com.freedom.core.runtime.TaskLease
 import com.freedom.features.aireply.ports.ChatPageKind
-import com.freedom.features.aireply.ports.ChatPagePort
-import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
-import com.freedom.features.aireply.ports.ReceivedGreetingsBackResult
-import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPageArrivalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsBackResult
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsTraversalStatus
 import com.freedom.features.conversation.domain.contact.ContactRowIdentity
 import com.freedom.core.runtime.ScheduledTask
 import com.freedom.core.runtime.TaskScheduler
@@ -49,7 +51,9 @@ internal data class ConfirmedGreetingSend(
  */
 internal class ReceivedGreetingsTaskFlowController(
     ownership: AiReplyTaskLeasePort,
-    pagePort: ChatPagePort
+    pagePort: ReceivedGreetingsPagePort?,
+    private val pageRecognizer: MomoReceivedGreetingsPageRecognizer? = null,
+    private val pageArrivalWatcher: ReceivedGreetingsPageArrivalWatcher? = null
 ) {
     enum class StartResult { STARTED, NOT_SUPPORTED, OWNERSHIP_REJECTED, START_FAILED }
     enum class DecisionKind {
@@ -163,6 +167,16 @@ internal class ReceivedGreetingsTaskFlowController(
 
     fun observeManuallyOpenedPage(): ReceivedGreetingsPageArrivalStatus =
         executor.observeManuallyOpenedPage()
+
+    fun observeReceivedGreetingsPageForUnifiedValidation(): ReceivedGreetingsPageArrivalStatus =
+        pageRecognizer?.recognize() ?: ReceivedGreetingsPageArrivalStatus.UNKNOWN
+
+    fun onReceivedGreetingsPageSnapshot(status: ReceivedGreetingsPageArrivalStatus): ReceivedGreetingsPageArrivalStatus =
+        pageArrivalWatcher?.onPageSnapshotAvailable(status) ?: status
+
+    fun resetPageArrivalWatch() = pageArrivalWatcher?.reset()
+
+    fun onReceivedGreetingsPageChangeEvent() = pageArrivalWatcher?.onPageChangeEvent()
 
     fun observePageReadOnly(): Boolean = executor.observePageReadOnly()
 

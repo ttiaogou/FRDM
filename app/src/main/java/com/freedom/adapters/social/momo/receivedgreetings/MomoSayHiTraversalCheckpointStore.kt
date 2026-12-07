@@ -1,8 +1,7 @@
-package com.freedom.adapters.social.momo
-
-import com.freedom.features.aireply.ports.MomoSayHiDeferredRowCheckpointRecord
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
+package com.freedom.adapters.social.momo.receivedgreetings
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiDeferredRowCheckpointRecord
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRecord
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRepository
 
 /** Adapter-facing checkpoint API; Android persistence details live in the Data layer. */
 internal class MomoSayHiTraversalCheckpointStore(

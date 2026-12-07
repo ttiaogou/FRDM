@@ -1,6 +1,5 @@
 package com.freedom.features.aireply.receivedgreetings.recovery
-
-import com.freedom.features.aireply.ReceivedGreetingsTaskController
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskController
 
 import com.freedom.core.runtime.PageFingerprint
 import com.freedom.core.runtime.PageRecoveryRouteAdapter

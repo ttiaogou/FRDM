@@ -2,7 +2,7 @@ package com.freedom.features.aireply.receivedgreetings.observation
 
 import com.freedom.core.runtime.ScheduledTask
 
-import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPageArrivalStatus
 
 /**
  * Owns only the Received Greetings page-arrival observation scheduling lifecycle.

@@ -1,4 +1,15 @@
 package com.freedom.features.aireply
+import com.freedom.features.aireply.receivedgreetings.GreetingChatBinding
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskController
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskExecutor
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskFlowController
+import com.freedom.features.aireply.receivedgreetings.hasOffscreenGreetingChatLocators
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiDeferredRowCheckpointRecord
+import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRecord
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnJournal
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnPhase
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRecord
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRepository
 
 import com.freedom.features.aireply.shared.task.AiReplyTaskLeaseOwner
 import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
@@ -19,12 +30,10 @@ import com.freedom.core.runtime.TaskCoordinator
 import com.freedom.core.runtime.UiOperationOwnershipCoordinator
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPagePort
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPagePort
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ChatRegionSnapshot
-import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
-import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnJournal
-import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnPhase
-import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnRecord
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsTraversalStatus
 import com.freedom.features.aireply.ai.VisibleDraftContext
 import com.freedom.features.aireply.domain.message.ChatMessage
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
@@ -34,14 +43,13 @@ import com.freedom.features.aireply.domain.message.DirectionEvidence
 import com.freedom.features.aireply.domain.message.MessageContentQuality
 import com.freedom.features.aireply.domain.message.MessageReadStatus
 import com.freedom.core.accessibility.api.ScreenRect
-import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnRepository
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.freedom.features.aireply.ports.*
-import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
-import com.freedom.features.aireply.ports.ReceivedGreetingsBackResult
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPageArrivalStatus
+import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsBackResult
 import org.junit.Assert.assertNull
 import com.freedom.features.recovery.*
 import com.freedom.core.runtime.ScheduledTask
@@ -51,8 +59,6 @@ import com.freedom.core.accessibility.api.NodeTarget
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.features.aireply.ports.ChatPageNodeEvidence
 import org.junit.Assert.assertNotNull
-import com.freedom.features.aireply.ports.MomoSayHiDeferredRowCheckpointRecord
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
 import com.freedom.features.recovery.RecoveryCheckpointRestoreSource
 import com.freedom.features.recovery.RecoveryCheckpointVerificationResult
 import com.freedom.features.recovery.RecoveryScheduleRepository
@@ -195,7 +201,7 @@ class ReceivedGreetingsGoldenClosureTest {
         assertFalse(flow.ownsTask())
     }
 
-    private class GoldenPagePort : ChatPagePort {
+    private class GoldenPagePort : ChatPagePort, ReceivedGreetingsPagePort {
         var status = ReceivedGreetingsTraversalStatus.UNKNOWN
         var noSendReturns = 0
 
@@ -211,7 +217,7 @@ class ReceivedGreetingsGoldenClosureTest {
             return true
         }
         override fun returnFromReceivedGreetingsForPriorityCheck() =
-            com.freedom.features.aireply.ports.ReceivedGreetingsBackResult.BACK_SUBMITTED
+            com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsBackResult.BACK_SUBMITTED
     }
 
     // Component regression cases for the received-greetings closure.
@@ -1197,7 +1203,7 @@ class ReceivedGreetingsTaskExecutorTest {
         assertEquals(1, port.readOnlyObservations)
     }
 
-    private class FakePagePort : ChatPagePort {
+    private class FakePagePort : ChatPagePort, ReceivedGreetingsPagePort {
         var navigationStarts = 0
         var idleSteps = 0
         var currentListStarts = 0
@@ -1828,7 +1834,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
 }
 
-private class SharedGreetingsFlowPagePort : ChatPagePort {
+private class SharedGreetingsFlowPagePort : ChatPagePort, ReceivedGreetingsPagePort {
     var deferBackReceipt = false
     var pendingBackReceipt: ((ReceivedGreetingsBackResult) -> Unit)? = null
     var navigationStarts = 0
@@ -1856,7 +1862,7 @@ private class SharedGreetingsFlowPagePort : ChatPagePort {
         ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean,
         onTerminal: (ReceivedGreetingsBackResult) -> Unit
     ): ReceivedGreetingsBackResult {
-        if (!deferBackReceipt) return super<ChatPagePort>.returnFromReceivedGreetingsForPriorityCheck(
+        if (!deferBackReceipt) return super<ReceivedGreetingsPagePort>.returnFromReceivedGreetingsForPriorityCheck(
             ownerCurrent, sourceCurrent, onTerminal)
         if (!ownerCurrent() || !sourceCurrent()) return ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
         if (pendingBackReceipt == null) {

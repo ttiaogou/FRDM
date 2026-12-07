@@ -204,9 +204,42 @@ class TypedDiagnosticIngressTest(unittest.TestCase):
 
 
 class AsynchronousSampleArchiveBoundaryTest(unittest.TestCase):
+    def test_greeting_identity_capture_state_is_owned_by_its_business_workflow(self):
+        shared_identity = read("app/src/main/java/com/freedom/adapters/social/momo/shared/profile/MomoInboxIdentityCaptureState.kt")
+        workflow = read("app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt")
+        adapter = read("app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt")
+        self.assertNotIn("greetingProfile", shared_identity)
+        self.assertIn("internal val greetingProfile = synchronized(host.sessionComponents.inboxIdentity.inboxIdentityCaptureLock)", workflow)
+        self.assertIn("resetReceivedGreetingsProfileCapture()", adapter)
+        self.assertIn("synchronized(host.sessionComponents.inboxIdentity.inboxIdentityCaptureLock)", workflow)
+
+    def test_received_greetings_samples_are_registered_by_the_isolated_owner(self):
+        store = read("app/src/main/java/com/freedom/adapters/social/momo/MomoChatSessionSampleStore.kt")
+        shared_metadata = read("app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleMetadataStore.kt")
+        shared_mapper = read("app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleDataMapper.kt")
+        recorder = read("app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/sample/MomoReceivedGreetingsSampleRecorder.kt")
+        workflow = read("app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt")
+        self.assertIn("registerRunScopedRecorder(::resetForNewRun, ::sampleCountForArchive)", recorder)
+        self.assertIn("private val sampleRecorder = MomoReceivedGreetingsSampleRecorder", workflow)
+        self.assertIn("@Synchronized\n    internal fun <T> withActiveRun", store)
+        self.assertIn("@Synchronized\n    fun finishRun()", store)
+        self.assertIn("runScopedRecorderSampleCount?.invoke() ?: 0", store)
+        self.assertIn('"sayHiPageSampleCount", receivedGreetingsSamples', store)
+        self.assertIn('"sayHiTextFieldsIncluded", receivedGreetingsSamples > 0', store)
+        self.assertIn('"sayHiTextFile", if (receivedGreetingsSamples > 0) "sayhi_pages.jsonl" else JSONObject.NULL', store)
+        self.assertNotIn("persistSayHiIdentityResult", store)
+        self.assertNotIn("persistSayHiInspection", store)
+        self.assertNotIn("sayHiSampleCount", shared_metadata)
+        self.assertNotIn("persistSayHi", shared_metadata)
+        self.assertNotIn("sayHiInspectionJson", shared_mapper)
+        self.assertIn('File(directory, "sayhi_pages.jsonl")', recorder)
+        self.assertIn("MAX_SAMPLES = 100", recorder)
+        self.assertIn("output.fd.sync()", recorder)
+        self.assertIn("setLength(originalLength)", recorder)
+
     def test_node_tree_queue_is_bounded_detached_run_scoped_and_sealed_after_admitted_writes(self):
         store = read("app/src/main/java/com/freedom/adapters/social/momo/MomoChatSessionSampleStore.kt")
-        adapter = read("app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt")
+        adapter = read("app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt")
         node_store = read("app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleNodeTreeStore.kt")
         self.assertIn("ArrayBlockingQueue(65)", store)
         self.assertIn("Thread(runnable, \"Freedom-MomoSampleWriter\")", store)

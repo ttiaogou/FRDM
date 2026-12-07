@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.receivedgreetings
 
 /**
  * Bounded controller for the confirmed received-greetings RecyclerView only.

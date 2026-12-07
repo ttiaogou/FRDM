@@ -28,7 +28,6 @@ internal class MomoGesturePageReadinessInspector(
     private val latestDialogWindowObservation: () -> AndroidDialogWindowObservation?,
     private val pageInspector: MomoPageInspector,
     private val chatPageInspector: MomoChatPageInspector,
-    private val sayHiAccessibilityInspector: MomoSayHiAccessibilityInspector,
     private val isSayHiProfileScrollPending: (windowId: Int) -> Boolean,
     private val sayHiProfileScrollWindowId: () -> Int
 ) {
@@ -221,7 +220,7 @@ internal class MomoGesturePageReadinessInspector(
         boundChildOwnerConfirmed: Boolean,
         confirmedSayHiCard: Boolean
     ): TargetAppPageReadiness {
-        if (sayHiAccessibilityInspector.hasReceivedGreetingsListFingerprint(root, targetPackage)) {
+        if (com.freedom.adapters.social.momo.shared.page.MomoReceivedGreetingsSurfaceFingerprint.hasReceivedGreetingsListFingerprint(root, targetPackage)) {
             return TargetAppPageReadiness(true, "AI Reply：收到招呼列表结构指纹已确认（唯一外层列表与招呼标题/行结构）")
         }
         if (confirmedSayHiCard) {
