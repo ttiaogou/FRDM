@@ -1,11 +1,14 @@
 package com.freedom.ui.components
 
+import android.app.Dialog
 import android.content.Context
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.view.WindowManager
+import com.freedom.R
 import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
 
@@ -43,4 +46,21 @@ fun label(
 fun line(context: Context, color: Int = UiColors.divider, heightDp: Int = 1) = View(context).apply {
     setBackgroundColor(context.color(color))
     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, context.dp(heightDp))
+}
+
+fun showUiDialog(context: Context, content: View, widthFraction: Float = 0.9f, dim: Float = 0.28f): Dialog {
+    val dialog = Dialog(context, R.style.FreedomDialogBackground)
+    dialog.setContentView(content)
+    dialog.setOnShowListener {
+        dialog.window?.apply {
+            setBackgroundDrawableResource(R.drawable.bg_freedom_dialog)
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(dim)
+            setLayout((context.resources.displayMetrics.widthPixels * widthFraction).toInt(),
+                WindowManager.LayoutParams.WRAP_CONTENT)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+    }
+    dialog.show()
+    return dialog
 }

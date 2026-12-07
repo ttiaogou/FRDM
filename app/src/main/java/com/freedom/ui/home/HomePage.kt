@@ -1,0 +1,359 @@
+package com.freedom.ui.home
+
+import android.content.res.ColorStateList
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Space
+import android.widget.Toast
+import com.freedom.R
+import com.freedom.ui.components.dp
+import com.freedom.ui.components.horizontal
+import com.freedom.ui.components.label
+import com.freedom.ui.components.line
+import com.freedom.ui.components.showUiDialog
+import com.freedom.ui.components.vertical
+import com.freedom.ui.theme.UiColors
+import com.freedom.ui.theme.color
+import com.freedom.ui.theme.roundedBackground
+
+/** Configuration home and its local, temporary editors. This page performs no business work. */
+class HomePage(
+    private val context: android.content.Context,
+    private val onOpenMenu: (() -> Unit)? = null,
+    private val onOpenPersonalization: (() -> Unit)? = null,
+    private val onOpenExport: (() -> Unit)? = null
+) : LinearLayout(context) {
+    private enum class Field(val title: String, val helper: String, val age: Boolean = false) {
+        MESSAGE("消息拦截", "回复消息满足后执行 / 0 不开启；留空按 0 保存"),
+        IMAGE("图片预回复", "回复消息满足后发送图片 / 0 不开启；留空按 0 保存"),
+        ACTIVE("活跃时间", "输入分钟；输入 0 表示不限；留空按 0 保存"),
+        DISTANCE("最大距离", "输入km；输入 0 表示不限；留空按 0 保存"),
+        MIN_AGE("最低年龄", "输入岁；输入 0 表示不限；留空按 0 保存", true),
+        MAX_AGE("最高年龄", "输入岁；输入 0 表示不限；留空按 0 保存", true)
+    }
+
+    private val values = Field.entries.associateWith { 0 }.toMutableMap()
+    private var targetName = "陌陌"
+    private var customPackage = ""
+    private var previewStopped = false
+
+    init {
+        orientation = VERTICAL
+        setBackgroundColor(context.color(UiColors.background))
+        build()
+    }
+
+    private fun build() {
+        removeAllViews()
+        addView(header(), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(68)))
+
+        val scroll = ScrollView(context).apply {
+            isFillViewport = true
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
+        val body = vertical(context).apply {
+            setPadding(context.dp(20), context.dp(10), context.dp(20), context.dp(8))
+        }
+        scroll.addView(body, FrameLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
+        body.addView(targetSection())
+        body.addView(personalizationRow(), marginParams(context.dp(2), context.dp(18), context.dp(2), 0))
+        body.addView(numericRow(Field.MESSAGE), marginParams(0, context.dp(4), 0, 0))
+        body.addView(line(context), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(1)))
+        body.addView(numericRow(Field.IMAGE))
+        body.addView(line(context), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(1)))
+        body.addView(Space(context), LayoutParams(1, 0, 1f))
+        body.addView(filterCard(), marginParams(0, context.dp(12), 0, 0))
+        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(footer(), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(88)))
+    }
+
+    private fun header(): View = horizontal(context).apply {
+        setPadding(context.dp(26), 0, context.dp(16), 0)
+        val title = horizontal(context).apply {
+            addView(View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
+                LayoutParams(context.dp(3), context.dp(26)))
+            addView(label(context, "配置", 15f, UiColors.forest, true), marginParams(context.dp(7), 0, 0, 0))
+            minimumHeight = context.dp(48)
+            isClickable = onOpenMenu != null
+            onOpenMenu?.let { setOnClickListener { it() } }
+        }
+        addView(title, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        val export = ImageView(context).apply {
+            setImageResource(R.drawable.ic_floating_export)
+            imageTintList = ColorStateList.valueOf(context.color(UiColors.forest))
+            contentDescription = "采集与导出"
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(context.dp(12), context.dp(12), context.dp(12), context.dp(12))
+            isClickable = onOpenExport != null
+            onOpenExport?.let { setOnClickListener { it() } }
+        }
+        addView(export, LayoutParams(context.dp(48), context.dp(48)))
+    }
+
+    private fun targetSection(): View = vertical(context).apply {
+        addView(label(context, "选择目标应用", 11f, UiColors.muted), LayoutParams(-1, context.dp(22)))
+        val row = horizontal(context).apply {
+            addView(label(context, targetName, 26f, UiColors.forest, true), LayoutParams(0, context.dp(54), 1f))
+            addView(label(context, "⌄", 25f, UiColors.secondary, gravity = Gravity.CENTER),
+                LayoutParams(context.dp(38), context.dp(54)))
+            setOnClickListener { chooseTarget() }
+            isClickable = true
+        }
+        addView(row)
+        addView(line(context), LayoutParams(-1, context.dp(1)))
+    }
+
+    private fun personalizationRow(): View = horizontal(context).apply {
+        setPadding(context.dp(2), context.dp(10), context.dp(2), context.dp(10))
+        addView(View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
+            LayoutParams(context.dp(3), context.dp(34)))
+        addView(label(context, "个性化", 16f, UiColors.forest, true),
+            LayoutParams(0, context.dp(34), 1f).apply { marginStart = context.dp(12) })
+        addView(label(context, "›", 27f, UiColors.secondary, gravity = Gravity.CENTER),
+            LayoutParams(context.dp(30), context.dp(34)))
+        isClickable = onOpenPersonalization != null
+        onOpenPersonalization?.let { setOnClickListener { it() } }
+    }
+
+    private fun numericRow(field: Field): View = horizontal(context).apply {
+        minimumHeight = context.dp(54)
+        addView(label(context, field.title, 14f, UiColors.forest, true),
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        val value = label(context, values.getValue(field).toString(), 20f, UiColors.forest, true, Gravity.CENTER)
+        value.contentDescription = "${field.title} ${values.getValue(field)}"
+        value.background = context.roundedBackground(context.color(UiColors.surface), 9f)
+        addView(value, LayoutParams(context.dp(64), context.dp(40)))
+        setOnClickListener { editValue(field) }
+        isClickable = true
+    }
+
+    private fun filterCard(): View = vertical(context).apply {
+        setPadding(context.dp(18), context.dp(17), context.dp(18), context.dp(16))
+        background = context.roundedBackground(context.color(UiColors.darkPanel), 14f)
+        addView(View(context).apply { setBackgroundColor(context.color(UiColors.lime)) },
+            LayoutParams(context.dp(66), context.dp(3)))
+        addView(label(context, "筛选条件", 15f, android.R.color.white, true),
+            marginParams(0, context.dp(12), 0, context.dp(4)))
+        addMetric(Field.ACTIVE, "分钟（0为不限）")
+        addMetric(Field.DISTANCE, "km（0为不限）")
+        addAgeRange()
+    }
+
+    private fun LinearLayout.addMetric(field: Field, note: String) {
+        val row = horizontal(context).apply {
+            setPadding(context.dp(6), context.dp(7), context.dp(6), context.dp(2))
+            addView(label(context, field.title, 13f, UiColors.panelMuted), LayoutParams(0, context.dp(40), 1f))
+            val number = label(context, values.getValue(field).toString(), 34f, UiColors.lime, false, Gravity.END)
+            number.contentDescription = "${field.title} ${values.getValue(field)}"
+            addView(number, LayoutParams(context.dp(54), context.dp(40)))
+            setOnClickListener { editValue(field) }
+            isClickable = true
+        }
+        addView(row, LayoutParams(-1, context.dp(44)))
+        addView(label(context, note, 10f, UiColors.panelMuted, gravity = Gravity.END),
+            marginParams(0, 0, context.dp(5), context.dp(7)))
+        addView(line(context, UiColors.panelDivider), LayoutParams(-1, context.dp(1)))
+    }
+
+    private fun LinearLayout.addAgeRange() {
+        addView(horizontal(context).apply {
+            setPadding(context.dp(6), context.dp(12), context.dp(6), context.dp(2))
+            addView(label(context, "年龄限制", 13f, UiColors.panelMuted), LayoutParams(0, context.dp(34), 1f))
+            addAgeValue(Field.MIN_AGE)
+            addView(label(context, "—", 15f, UiColors.panelMuted, gravity = Gravity.CENTER),
+                LayoutParams(context.dp(30), context.dp(34)))
+            addAgeValue(Field.MAX_AGE)
+            addView(label(context, "岁", 13f, UiColors.panelMuted), marginParams(context.dp(8), 0, 0, 0))
+        }, LayoutParams(-1, context.dp(48)))
+        addView(label(context, "0为不限 · 点击数值编辑", 10f, UiColors.panelMuted),
+            marginParams(context.dp(6), context.dp(5), 0, 0))
+    }
+
+    private fun LinearLayout.addAgeValue(field: Field) {
+        val value = label(context, values.getValue(field).toString(), 15f, android.R.color.white, true, Gravity.CENTER)
+        value.background = context.roundedBackground(context.color(UiColors.ageInput), 8f, context.color(UiColors.ageStroke))
+        value.contentDescription = "${field.title} ${values.getValue(field)} 岁"
+        addView(value, LayoutParams(context.dp(52), context.dp(34)))
+        value.setOnClickListener { editValue(field) }
+    }
+
+    private fun footer(): View = horizontal(context).apply {
+        setPadding(context.dp(22), context.dp(8), context.dp(20), context.dp(8))
+        addView(View(context).apply { setBackgroundColor(context.color(UiColors.divider)) },
+            LayoutParams(0, context.dp(1), 1f))
+        val control = ImageView(context).apply {
+            setImageResource(if (previewStopped) R.drawable.ic_run_stop else R.drawable.ic_run_start)
+            contentDescription = if (previewStopped) "停止图标预览" else "开始图标预览"
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setOnClickListener {
+                previewStopped = !previewStopped
+                build()
+                Toast.makeText(context, "仅切换界面展示，没有启动或停止任务", Toast.LENGTH_SHORT).show()
+            }
+        }
+        addView(control, LayoutParams(context.dp(68), context.dp(68)).apply { marginStart = context.dp(8) })
+    }
+
+    private fun chooseTarget() {
+        val content = vertical(context).apply {
+            setPadding(context.dp(18), context.dp(15), context.dp(18), context.dp(10))
+            addView(label(context, "选择目标应用", 19f, UiColors.forest, true), LayoutParams(-1, context.dp(48)))
+            listOf("陌陌", "自定义应用包名").forEach { item ->
+                val row = label(context, item, 15f, UiColors.forest)
+                row.minimumHeight = context.dp(52)
+                row.setPadding(context.dp(4), 0, 0, 0)
+                addView(row, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
+                row.setOnClickListener {
+                    if (item == "陌陌") {
+                        targetName = "陌陌"
+                        build()
+                        windowDialog?.dismiss()
+                    } else {
+                        windowDialog?.dismiss()
+                        editTargetPackage()
+                    }
+                }
+            }
+        }
+        windowDialog = showUiDialog(context, content, 0.9f)
+    }
+
+    private var windowDialog: android.app.Dialog? = null
+
+    private fun editTargetPackage() {
+        val content = vertical(context).apply { setPadding(context.dp(18), context.dp(16), context.dp(18), context.dp(10)) }
+        content.addView(label(context, "监控目标", 19f, UiColors.forest, true), LayoutParams(-1, context.dp(42)))
+        content.addView(label(context, "输入需要监控的 Android 应用包名", 13f, UiColors.secondary),
+            LayoutParams(-1, context.dp(34)))
+        val input = editField("例如 com.immomo.momo", 16f, false).apply {
+            setText(customPackage)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_DONE
+        }
+        content.addView(input, LayoutParams(-1, context.dp(52)))
+        val error = label(context, "", 12f, UiColors.error)
+        content.addView(error, LayoutParams(-1, context.dp(28)))
+        val actions = actionRow("取消", "保存目标", onLeft = { windowDialog?.dismiss() }, onRight = {
+            val candidate = input.text.toString().trim()
+            if (!isAndroidPackageName(candidate)) {
+                error.text = "请输入有效的 Android 应用包名"
+            } else {
+                customPackage = candidate
+                targetName = candidate
+                windowDialog?.dismiss()
+                build()
+                Toast.makeText(context, "目标仅在本次界面中显示，没有启动应用", Toast.LENGTH_SHORT).show()
+            }
+        })
+        content.addView(actions, LayoutParams(-1, context.dp(48)))
+        windowDialog = showUiDialog(context, content)
+        input.post {
+            input.requestFocus()
+            windowDialog?.window?.setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            )
+        }
+    }
+
+    private fun editValue(field: Field) {
+        val content = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(10)) }
+        content.addView(label(context, field.title, 19f, UiColors.forest, true), LayoutParams(-1, context.dp(44)))
+        val hint = if (field.age) "0–120" else field.title
+        val input = editField(hint, 18f, true).apply {
+            setText(values.getValue(field).toString())
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+            imeOptions = EditorInfo.IME_ACTION_DONE
+        }
+        content.addView(input, LayoutParams(-1, context.dp(52)))
+        content.addView(label(context, field.helper, 12f, UiColors.muted),
+            marginParams(0, context.dp(8), 0, context.dp(6)))
+        if (field == Field.IMAGE) {
+            content.addView(label(context, "发送图片", 13f, UiColors.forest, true), LayoutParams(-1, context.dp(34)))
+            val import = label(context, "导入图片（已导入 0 张）", 13f, UiColors.secondary, true, Gravity.CENTER)
+            import.background = context.roundedBackground(context.color(UiColors.divider), 4f)
+            import.minHeight = context.dp(40)
+            content.addView(import, LayoutParams(-1, context.dp(40)))
+            import.setOnClickListener {
+                Toast.makeText(context, "本阶段仅展示图片池，不会打开文件选择器", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val error = label(context, "", 12f, UiColors.error)
+        content.addView(error, LayoutParams(-1, context.dp(28)))
+        content.addView(actionRow("取消", "保存", onLeft = { windowDialog?.dismiss() }, onRight = {
+            val number = parseIntegerInput(input.text.toString())
+            val message = when {
+                number == null -> "请输入有效数字"
+                number < 0 -> "请输入大于或等于 0 的数字"
+                field.age && number > 120 -> "年龄范围应为 0–120"
+                else -> null
+            }
+            if (message != null) {
+                error.text = message
+            } else {
+                values[field] = number ?: 0
+                windowDialog?.dismiss()
+                build()
+                Toast.makeText(context, "仅更新本页预览，没有保存配置", Toast.LENGTH_SHORT).show()
+            }
+        }), LayoutParams(-1, context.dp(48)))
+        windowDialog = showUiDialog(context, content)
+        input.post {
+            input.requestFocus()
+            windowDialog?.window?.setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            )
+        }
+    }
+
+    private fun editField(hintText: String, size: Float, numeric: Boolean) = EditText(context).apply {
+        hint = hintText
+        textSize = size
+        setTextColor(context.color(UiColors.forest))
+        setHintTextColor(context.color(UiColors.muted))
+        setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
+        background = context.roundedBackground(context.color(UiColors.surface), 10f,
+            context.color(UiColors.divider))
+        setSingleLine(true)
+        if (numeric) inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+    }
+
+    private fun actionRow(
+        left: String,
+        right: String,
+        onLeft: () -> Unit,
+        onRight: () -> Unit,
+        rightColor: Int = UiColors.accentDark
+    ): View = horizontal(context).apply {
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        val cancel = label(context, left, 14f, UiColors.muted, gravity = Gravity.CENTER)
+        cancel.minWidth = context.dp(64)
+        cancel.minHeight = context.dp(44)
+        addView(cancel)
+        cancel.setOnClickListener { onLeft() }
+        val save = label(context, right, 14f, rightColor, true, Gravity.CENTER)
+        save.minWidth = context.dp(74)
+        save.minHeight = context.dp(44)
+        addView(save, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            marginStart = context.dp(8)
+        })
+        save.setOnClickListener { onRight() }
+    }
+
+    private fun marginParams(start: Int, top: Int, end: Int, bottom: Int) =
+        LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            marginStart = start
+            topMargin = top
+            marginEnd = end
+            bottomMargin = bottom
+        }
+}
