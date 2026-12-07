@@ -1,5 +1,8 @@
 package com.freedom.adapters.social.momo
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsWorkflow
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsWorkflowHost
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsWorkflowSettings
+import com.freedom.adapters.social.momo.receivedgreetings.sample.MomoReceivedGreetingsSampleStorePort
 import com.freedom.adapters.social.momo.receivedgreetings.EntryTargetStabilityResult
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsAdmissionDiagnostic
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntryPosition
@@ -31,6 +34,7 @@ import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsEntryBoun
 import com.freedom.features.aireply.privatemessages.PrivateMessageSessionSelectionPolicy
 
 import com.freedom.adapters.social.momo.shared.read.MomoChatMessageOcrProcessor
+import com.freedom.adapters.social.momo.shared.MomoSocialAdapterSettings
 import com.freedom.adapters.social.momo.shared.read.MomoMessageAdapterComponents
 import com.freedom.adapters.social.momo.shared.read.MomoChatMessageReadStatusPolicy
 import com.freedom.adapters.social.momo.shared.read.MomoChatMessageReader
@@ -169,6 +173,7 @@ import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.core.logging.RunLogCategory
 import com.freedom.core.logging.RunLogLevel
+import com.freedom.core.logging.NodeTreeCapturePriority
 import com.freedom.core.runtime.PageFingerprint
 import com.freedom.core.runtime.TargetAppPageReadiness
 import com.freedom.core.runtime.TargetAppReadinessSnapshot
@@ -237,32 +242,32 @@ internal fun TargetAppPageReadiness.withConfirmedBoundChild(confirmed: Boolean):
  * Raw Android nodes stay inside this adapter and are never exposed to the browse workflow.
  */
 internal class MomoSocialAdapter(
-    internal val context: Context,
-    internal val rootAccess: AndroidActiveWindowRootAccess,
-    internal val accessibilityGateway: AccessibilityGateway,
-    internal val scheduleReadOnlyObservation: (Long, () -> Unit) -> com.freedom.core.runtime.ScheduledTask,
-    internal val targetPackage: String,
-    internal val activityClass: () -> String,
+    override val context: Context,
+    override val rootAccess: AndroidActiveWindowRootAccess,
+    override val accessibilityGateway: AccessibilityGateway,
+    override val scheduleReadOnlyObservation: (Long, () -> Unit) -> com.freedom.core.runtime.ScheduledTask,
+    override val targetPackage: String,
+    override val activityClass: () -> String,
     private val dp: (Int) -> Int,
-    internal val onLog: (String) -> Unit,
+    override val onLog: (String) -> Unit,
     gestureSettingsRepository: GestureSettingsRepository,
-    internal val gesturePolicy: GestureApi,
+    override val gesturePolicy: GestureApi,
     private val screenshotCapture: AndroidScreenshotCapture? = null,
-    internal val latestDialogWindowObservation: () -> AndroidDialogWindowObservation? = { null },
+    override val latestDialogWindowObservation: () -> AndroidDialogWindowObservation? = { null },
     private val conversationRepository: ConversationRepository,
-    internal val diagnostics: RunDiagnosticsPort,
-    internal val sayHiTraversalCheckpointRepository: MomoSayHiTraversalCheckpointRepository,
-    internal val receivedGreetingsSendReturnRepository: ReceivedGreetingsSendReturnRepository,
+    override val diagnostics: RunDiagnosticsPort,
+    override val sayHiTraversalCheckpointRepository: MomoSayHiTraversalCheckpointRepository,
+    override val receivedGreetingsSendReturnRepository: ReceivedGreetingsSendReturnRepository,
     private val ocrReviewRepository: OcrReviewRepository,
     private val sampleArchivePort: SessionSampleArchivePort,
     /** Fresh observation from the existing Android READY owner; not a UI write grant. */
-    internal val inspectReceivedGreetingsReadiness: () -> TargetAppReadinessSnapshot,
-    internal val conversationFilterSettings: () -> ConversationFilterSettings,
+    override val inspectReceivedGreetingsReadiness: () -> TargetAppReadinessSnapshot,
+    override val conversationFilterSettings: () -> ConversationFilterSettings,
     /** The AI task lease must still be current when a send gesture is admitted. */
-    internal val isAiReplyUiOperationOwned: () -> Boolean = { true },
+    override val isAiReplyUiOperationOwned: () -> Boolean = { true },
     /** Exact lease captured at model admission; task handoff revokes old async callbacks. */
-    internal val isBoundAiReplyUiOperationOwned: (com.freedom.core.runtime.TaskLease?) -> Boolean = { true },
-    internal val captureOcrTaskLease: () -> com.freedom.core.runtime.TaskLease? = { null },
+    override val isBoundAiReplyUiOperationOwned: (com.freedom.core.runtime.TaskLease?) -> Boolean = { true },
+    override val captureOcrTaskLease: () -> com.freedom.core.runtime.TaskLease? = { null },
     private val isBrowseLocationRecoveryWindow: (Int) -> Boolean = { false },
     private val browsePageOwner: (BrowsePageEvidence, String?) -> Boolean = { _, _ -> false },
     private val privateSearchCommandOwner: (String, WindowRef) -> Boolean = { _, _ -> false },
@@ -275,7 +280,7 @@ internal class MomoSocialAdapter(
     private val greetingReturnMatcher: (MomoNavigationController.ReturnCandidateFacts) -> Boolean,
     private val expectedGreetingContentFacts: (String?, Boolean, String) -> MomoPopupCandidatePolicy.ExpectedContentFacts
 ) : SocialBrowsePort, ChatPagePort, ChatMessagePort, ChatSessionManagementPort, ChatDraftInputPort,
-    ChatDraftSendPort, PrivateChatFollowUpPort {
+    ChatDraftSendPort, PrivateChatFollowUpPort, MomoReceivedGreetingsWorkflowHost {
 
     private data class Config(
         val page: MomoPageInspector.Config,
@@ -340,7 +345,7 @@ internal class MomoSocialAdapter(
         observePersonalRoot = ::observeNearbyRoot,
         submitPersonalVisitAction = ::submitPersonalVisitAction,
         maxBackAttempts = MAX_SAYHI_PROFILE_BACK_ATTEMPTS,
-        personalVisitTerminalTimeoutMs = SAYHI_GESTURE_TERMINAL_TIMEOUT_MS,
+        personalVisitTerminalTimeoutMs = MomoReceivedGreetingsWorkflowSettings.SAYHI_GESTURE_TERMINAL_TIMEOUT_MS,
         captureLease = captureOcrTaskLease,
         ownsBound = isBoundAiReplyUiOperationOwned,
         currentSourceEvidence = {
@@ -353,6 +358,99 @@ internal class MomoSocialAdapter(
         scrollDurationMs = SAYHI_PROFILE_IDENTITY_SCROLL_DURATION_MS,
         maxReadAttempts = SAYHI_PROFILE_ID_MAX_ATTEMPTS
     )
+    override val receivedGreetingsSampleStore: MomoReceivedGreetingsSampleStorePort
+        get() = sessionComponents.sampleStore
+
+    override fun inspectGreetingChatRoot(
+        root: AccessibilityNodeInfo,
+        targetPackage: String,
+        activityClass: String
+    ): MomoChatPageInspection = chatComponents.pageInspector.inspectRoot(
+        root = root,
+        targetPackage = targetPackage,
+        activityClass = activityClass
+    )
+
+    override fun recordGreetingNodeTree(
+        snapshot: AccessibilityTreeSnapshot,
+        priority: NodeTreeCapturePriority
+    ): Boolean = sessionComponents.sampleStore.recordNodeTree(snapshot, priority)
+
+    override fun greetingIdentityCaptureLock(): Any = sessionComponents.inboxIdentity.inboxIdentityCaptureLock
+    override fun pendingInboxIdentityCapture(): PendingInboxIdentityCapture? =
+        sessionComponents.inboxIdentity.pendingInboxIdentityCapture
+
+    override fun resolveCapturedProfileIdentity(
+        snapshotId: String,
+        displayName: String,
+        platformUserId: String?,
+        anchorKey: String,
+        taskId: String,
+        onLog: (String) -> Unit
+    ): ContactRowIdentity? = sessionComponents.inboxIdentity.resolveCapturedProfileIdentity(
+        snapshotId, displayName, platformUserId, anchorKey, taskId, onLog
+    )
+
+    override fun hasObservedIdentityCapture(key: String): Boolean =
+        sessionComponents.inboxIdentity.hasObservedCapture(key)
+    override fun hasObservedIdentityReturn(key: String): Boolean =
+        sessionComponents.inboxIdentity.hasObservedReturn(key)
+    override fun observeContactIdentityCapture(
+        anchor: InboxIdentityAnchor,
+        requestCapture: () -> ContactIdentityCaptureRequestResult,
+        onLog: (String) -> Unit
+    ): ContactIdentityCaptureOutcome = sessionComponents.inboxIdentity.observeContactIdentityCapture(
+        anchor, requestCapture, onLog
+    )
+    override fun consumeObservedIdentityReturn(key: String): Boolean =
+        sessionComponents.inboxIdentity.consumeObservedReturn(key)
+    override fun cancelObservedIdentityCapture(key: String) =
+        sessionComponents.inboxIdentity.cancelObservedCapture(key)
+
+    override fun isProfileSurfacePresent(): Boolean = profileTransaction.isProfileSurfacePresent()
+    override fun retireIdentityProfileScroll(capture: MomoProfileCapture, taskId: String, onRetired: () -> Unit) =
+        profileTransaction.retireIdentityProfileScroll(capture, taskId, onRetired)
+    override fun executeIdentityGesture(
+        request: GestureIntentRequest,
+        isCurrent: () -> Boolean,
+        onOutcome: (ProfileScrollOutcome, String, Boolean, Boolean) -> Unit
+    ) = profileTransaction.executeIdentityGesture(request, isCurrent, onOutcome)
+    override fun recordIdentityAvatarResult(
+        taskId: String, request: GestureIntentRequest, outcome: ProfileScrollOutcome,
+        reason: String, dispatched: Boolean
+    ) = profileTransaction.recordIdentityAvatarResult(taskId, request, outcome, reason, dispatched)
+    override fun recordIdentityProfileReturn(
+        taskId: String, anchorKey: String, window: WindowRef,
+        verification: MomoIdentityVerificationResult, reason: String, next: String
+    ) = profileTransaction.recordIdentityProfileReturn(taskId, anchorKey, window, verification, reason, next)
+    override fun advanceIdentityProfileCapture(
+        capture: MomoProfileCapture, taskId: String, ageMs: Long, scan: TreeInspectionRequest,
+        finishUnavailableScan: Boolean, commandPrefix: String, description: String,
+        isReadCurrent: () -> Boolean, isScrollCurrent: () -> Boolean,
+        onProfileObserved: (AccessibilityTreeSnapshot) -> Unit,
+        onScrollReserved: () -> Unit, onScrollSettled: () -> Unit
+    ): IdentityProfileReadStep = profileTransaction.advanceIdentityProfileCapture(
+        capture, taskId, ageMs, scan, finishUnavailableScan, commandPrefix, description,
+        isReadCurrent, isScrollCurrent, onProfileObserved, onScrollReserved, onScrollSettled
+    )
+    override fun advanceAiPersonalVisit(
+        capture: MomoProfileCapture, ownerCurrent: () -> Boolean, onBackAccepted: () -> Unit
+    ): Boolean = profileTransaction.advanceAiPersonalVisit(capture, ownerCurrent, onBackAccepted)
+    override fun submitVerifiedProfileBackNavigation(
+        capture: MomoProfileCapture,
+        ownerCurrent: () -> Boolean,
+        onResult: (MomoIdentityProfileTransaction.ProfileBackInspection) -> Unit
+    ): Boolean = profileTransaction.submitVerifiedProfileBackNavigation(capture, ownerCurrent, onResult)
+    override fun findGreetingPageReturnTarget(window: WindowRef): MomoNavigationController.ReturnTarget? =
+        pageNavigation.findPageReturnTarget(MomoNavigationController.ReturnSource.GREETINGS, window)
+    override fun submitGreetingPageReturn(
+        target: MomoNavigationController.ReturnTarget,
+        commandId: String,
+        ownerCurrent: () -> Boolean,
+        sourceCurrent: () -> Boolean,
+        onResult: (ActionDispatchFact) -> Unit
+    ): GestureSubmission = pageNavigation.submitPageReturn(target, commandId, ownerCurrent, sourceCurrent, onResult)
+
     private val messageComponents = MomoMessageAdapterComponents(
         context = context,
         rootAccess = rootAccess,
@@ -634,7 +732,7 @@ internal class MomoSocialAdapter(
      * Entry observation reuses the existing inspectors on one live target root. No identity
      * transaction, navigation, business checkpoint, gesture or task lease is touched here.
      */
-    internal fun observeNearbyPage(): NearbyObservation? {
+    override fun observeNearbyPage(): NearbyObservation? {
         val observation = rootAccess.withActiveTargetRoot(::observeNearbyRoot) ?: return null
         val eligibleReturn = when (val page = observation.page) {
             is NearbyPage.Profile -> !page.selected
@@ -1506,7 +1604,7 @@ internal class MomoSocialAdapter(
         receivedGreetingsWorkflow.lastMomoNavigationEvidenceAtMs = now
         val tree = accessibilityGateway.inspectActiveWindow(
             TreeInspectionRequest(
-                maxNodes = NAVIGATION_EVIDENCE_MAX_NODES,
+                maxNodes = MomoReceivedGreetingsWorkflowSettings.NAVIGATION_EVIDENCE_MAX_NODES,
                 textCapture = NodeTextCapture.EPHEMERAL
             )
         ) ?: return
@@ -1655,9 +1753,9 @@ internal class MomoSocialAdapter(
 
     /** The owner keeps its transaction while the real gesture is queued. Only terminal facts
      * cross the port; fresh destination evidence is still required by that owner. */
-    internal fun submitChatActivityReturn(
+    override fun submitChatActivityReturn(
         reason: String,
-        expectedWindow: WindowRef? = null,
+        expectedWindow: WindowRef?,
         commandId: String,
         ownerCurrent: () -> Boolean,
         sourceCurrent: () -> Boolean,
@@ -1710,7 +1808,7 @@ internal class MomoSocialAdapter(
     }
 
     /** Read-only projection of the active identity owner, never another lease or route authority. */
-    internal fun currentAiPersonalVisit(taskId: String? = null): MomoProfileCapture.PersonalVisit? {
+    override fun currentAiPersonalVisit(taskId: String?): MomoProfileCapture.PersonalVisit? {
         val lease = captureOcrTaskLease() ?: return null
         if (taskId != null && lease.taskId != taskId) return null
         val inbox = sessionComponents.inboxIdentity.pendingInboxIdentityCapture?.takeIf {
@@ -1731,7 +1829,7 @@ internal class MomoSocialAdapter(
      * action path as nearby. They retain their original destination observers and
      * identity results. The pending slot is only for the existing visit.
      */
-    internal fun inspectCurrentChatDetailFingerprint(expectedTitle: String? = null): Pair<WindowRef, MomoChatPageInspection>? {
+    override fun inspectCurrentChatDetailFingerprint(expectedTitle: String?): Pair<WindowRef, MomoChatPageInspection>? {
         val observed = rootAccess.withActiveTargetRoot { root, window ->
             if (window.packageName != targetPackage || window.windowId < 0 ||
                 !accessibilityGateway.isWindowCurrent(window)
@@ -1790,7 +1888,7 @@ internal class MomoSocialAdapter(
             expectedWindowId: Int? = null
         ): AccessibilityTreeSnapshot? {
             val tree = accessibilityGateway.inspectActiveWindow(
-                TreeInspectionRequest(maxNodes = NAVIGATION_EVIDENCE_MAX_NODES, textCapture = NodeTextCapture.NONE)
+                TreeInspectionRequest(maxNodes = MomoReceivedGreetingsWorkflowSettings.NAVIGATION_EVIDENCE_MAX_NODES, textCapture = NodeTextCapture.NONE)
             ) ?: return null
             if (tree.truncated || tree.window.packageName != targetPackage ||
                 tree.window.windowId < 0 || tree.windowId != tree.window.windowId ||
@@ -1874,7 +1972,7 @@ internal class MomoSocialAdapter(
             intent = GestureIntent.Tap(
                 preferredBounds = latestAnchor.bubble.bounds,
                 targetBounds = latestAnchor.clickableTab.bounds,
-                durationMs = RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
+                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_TAB
             ),
             description = "Tap verified Momo message tab using its bottom-navigation hierarchy",
@@ -2058,7 +2156,7 @@ internal class MomoSocialAdapter(
             (expectedWindow != null && window != expectedWindow)) return null
         val snapshot = accessibilityGateway.inspectActiveWindow(
             TreeInspectionRequest(
-                maxNodes = NAVIGATION_EVIDENCE_MAX_NODES,
+                maxNodes = MomoReceivedGreetingsWorkflowSettings.NAVIGATION_EVIDENCE_MAX_NODES,
                 textCapture = NodeTextCapture.EPHEMERAL
             )
         ) ?: return null
@@ -3049,7 +3147,7 @@ internal class MomoSocialAdapter(
         return requestContactIdentityCapture(anchor)
     }
 
-    internal fun requestContactIdentityCapture(anchor: InboxIdentityAnchor): ContactIdentityCaptureRequestResult {
+    override fun requestContactIdentityCapture(anchor: InboxIdentityAnchor): ContactIdentityCaptureRequestResult {
         onLog("AI 头像点击事务：进入 AVATAR_CLICK_PREPARING；准备基于当前聊天详情重新定位头像")
         val anchorKey = anchor.opaqueKey()
         sessionComponents.inboxIdentity.checkCaptureAdmission(anchorKey, onLog)?.let { return it }
@@ -3152,7 +3250,7 @@ internal class MomoSocialAdapter(
             intent = GestureIntent.Tap(
                 preferredBounds = target.preferredBounds,
                 targetBounds = target.targetBounds,
-                durationMs = RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
+                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY
             ),
             description = "陌陌聊天详情：点击对方消息左侧头像采集平台身份（只读）",
@@ -3823,16 +3921,16 @@ internal class MomoSocialAdapter(
             } finally {
                 matches.forEach { runCatching { it.recycle() } }
             }
-            if (viewport != observedListBounds || viewport.width < MIN_SAFE_SESSION_SWIPE_WIDTH_PX ||
-                viewport.height < MIN_SAFE_SESSION_SWIPE_HEIGHT_PX
+            if (viewport != observedListBounds || viewport.width < MomoSocialAdapterSettings.MIN_SAFE_SESSION_SWIPE_WIDTH_PX ||
+                viewport.height < MomoSocialAdapterSettings.MIN_SAFE_SESSION_SWIPE_HEIGHT_PX
             ) return@withActiveTargetRoot null
             val overlay = chatComponents.listSessionExtractor.inspectAiFinderFloatingOverlay(root, targetPackage)
             if (!overlay.complete) return@withActiveTargetRoot null
             if (!overlay.foundVisible) viewport else MomoChatListSessionPolicy.largestSafeSubRect(
                 bounds = viewport,
                 excludedBounds = overlay.bounds,
-                minimumWidth = MIN_SAFE_SESSION_SWIPE_WIDTH_PX,
-                minimumHeight = MIN_SAFE_SESSION_SWIPE_HEIGHT_PX
+                minimumWidth = MomoSocialAdapterSettings.MIN_SAFE_SESSION_SWIPE_WIDTH_PX,
+                minimumHeight = MomoSocialAdapterSettings.MIN_SAFE_SESSION_SWIPE_HEIGHT_PX
             )
         }
     }
@@ -3857,8 +3955,8 @@ internal class MomoSocialAdapter(
             val mainListBand = MomoChatListSessionPolicy.largestVerticalBandExcluding(
                 bounds = viewport,
                 excludedBounds = auxiliaryBands,
-                minimumWidth = MIN_SAFE_SESSION_SWIPE_WIDTH_PX,
-                minimumHeight = MIN_SAFE_SESSION_SWIPE_HEIGHT_PX
+                minimumWidth = MomoSocialAdapterSettings.MIN_SAFE_SESSION_SWIPE_WIDTH_PX,
+                minimumHeight = MomoSocialAdapterSettings.MIN_SAFE_SESSION_SWIPE_HEIGHT_PX
             ) ?: return@withActiveTargetRoot null
             if (!overlay.foundVisible) {
                 mainListBand
@@ -3866,8 +3964,8 @@ internal class MomoSocialAdapter(
                 MomoChatListSessionPolicy.largestSafeSubRect(
                     bounds = mainListBand,
                     excludedBounds = overlay.bounds,
-                    minimumWidth = MIN_SAFE_SESSION_SWIPE_WIDTH_PX,
-                    minimumHeight = MIN_SAFE_SESSION_SWIPE_HEIGHT_PX
+                    minimumWidth = MomoSocialAdapterSettings.MIN_SAFE_SESSION_SWIPE_WIDTH_PX,
+                    minimumHeight = MomoSocialAdapterSettings.MIN_SAFE_SESSION_SWIPE_HEIGHT_PX
                 )
             }
         }
@@ -4086,28 +4184,8 @@ internal class MomoSocialAdapter(
 
     internal companion object {
         private const val NAVIGATION_EVIDENCE_INTERVAL_MS = 2_000L
-        internal const val RECEIVED_GREETINGS_ENTRY_VERIFY_TIMEOUT_MS = 4_000L
-        internal const val RECEIVED_GREETINGS_ENTRY_RETRY_COOLDOWN_MS = 12_000L
-        internal const val SAYHI_CARD_LIST_VERIFY_TIMEOUT_MS = 4_000L
-        internal const val SAYHI_CARD_LIST_TAP_COOLDOWN_MS = 12_000L
-        internal const val SAYHI_CARD_LIST_PRE_TAP_MAX_SNAPSHOT_AGE_MS = 750L
-        internal const val SAYHI_ROW_PRE_TAP_MAX_SNAPSHOT_AGE_MS = 750L
-        internal const val SAYHI_GESTURE_TERMINAL_TIMEOUT_MS = 12_000L
-        internal const val SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS = 8_000L
-        internal const val SAYHI_CLICK_EVENT_SETTLE_MS = 700L
         private const val INBOX_IDENTITY_TAP_TIMEOUT_MS = 6_000L
-        internal const val SAYHI_DETAIL_BACK_TIMEOUT_MS = 8_000L
-        internal const val SAYHI_DETAIL_BACK_RECOVERY_TIMEOUT_MS = 8_000L
-        internal const val SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS = 5
-        internal const val MAX_SAYHI_PROCESSED_ROWS = 600
-        internal const val MAX_SAYHI_ROW_RETRY_BACKOFF_STAGE = 4
-        internal const val RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS = 90L
         private const val SEND_TAP_DURATION_MS = 90L
-        internal const val RECEIVED_GREETINGS_ENTRY_SEARCH_SCROLL_DURATION_MS = 520L
-        internal const val RECEIVED_GREETINGS_PRE_TAP_MAX_SNAPSHOT_AGE_MS = 750L
-        internal const val RECEIVED_GREETINGS_ENTRY_DIAGNOSTIC_INTERVAL_MS = 5_000L
-        internal const val NAVIGATION_EVIDENCE_MAX_NODES = 1_200
-        internal const val MAX_NAVIGATION_EVIDENCE_LOG_ITEMS = 8
 
         private const val MOMO_DYNAMIC_TAB_LABEL = "动态"
         private const val MOMO_NEARBY_TAB_LABEL = "附近"
@@ -4137,8 +4215,6 @@ internal class MomoSocialAdapter(
         private const val MIN_LIST_HEIGHT_RATIO = 0.28f
         private const val MIN_SAFE_SESSION_TAP_WIDTH_PX = 80
         private const val MIN_SAFE_SESSION_TAP_HEIGHT_PX = 48
-        internal const val MIN_SAFE_SESSION_SWIPE_WIDTH_PX = 240
-        internal const val MIN_SAFE_SESSION_SWIPE_HEIGHT_PX = 240
 
         private fun createDefaultConfig(): Config = Config(
             page = MomoPageInspector.Config(

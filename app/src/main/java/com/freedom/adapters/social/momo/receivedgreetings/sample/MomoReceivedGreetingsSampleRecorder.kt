@@ -1,6 +1,5 @@
 package com.freedom.adapters.social.momo.receivedgreetings.sample
 
-import com.freedom.adapters.social.momo.MomoChatSessionSampleStore
 import com.freedom.adapters.social.momo.receivedgreetings.MomoSayHiPageInspection
 import com.freedom.adapters.social.momo.shared.profile.MomoPlatformIdentityStatus
 import com.freedom.adapters.social.momo.shared.sample.MomoSampleRunScope
@@ -11,7 +10,7 @@ import java.security.MessageDigest
 
 /** Owns the received-greetings-only local sample counters, signatures, and records. */
 internal class MomoReceivedGreetingsSampleRecorder(
-    private val sampleStore: MomoChatSessionSampleStore
+    private val sampleStore: MomoReceivedGreetingsSampleStorePort
 ) {
     private companion object { const val MAX_SAMPLES = 100 }
 

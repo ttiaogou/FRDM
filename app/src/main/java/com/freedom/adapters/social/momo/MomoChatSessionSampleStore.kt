@@ -3,6 +3,7 @@ package com.freedom.adapters.social.momo
 import com.freedom.adapters.social.momo.shared.read.MomoOcrSampleMetrics
 
 import com.freedom.adapters.social.momo.shared.sample.MomoSampleRunScope
+import com.freedom.adapters.social.momo.receivedgreetings.sample.MomoReceivedGreetingsSampleStorePort
 
 
 import android.content.Context
@@ -41,7 +42,7 @@ internal class MomoChatSessionSampleStore(
     context: Context,
     private val diagnostics: RunDiagnosticsPort,
     private val archivePort: SessionSampleArchivePort
-) {
+) : MomoReceivedGreetingsSampleStorePort {
     private val appContext = context.applicationContext
     private companion object {
         const val MAX_RUNTIME_LOG_ENTRIES = RunLogBudgetPolicy.MAX_SAMPLE_RUNTIME_LOG_ENTRIES
@@ -544,7 +545,7 @@ internal class MomoChatSessionSampleStore(
 
     /** A business recorder may register once while retaining this store's monitor as its lock. */
     @Synchronized
-    internal fun registerRunScopedRecorder(resetForNewRun: () -> Unit, sampleCount: () -> Int) {
+    override fun registerRunScopedRecorder(resetForNewRun: () -> Unit, sampleCount: () -> Int) {
         check(runScopedRecorderReset == null && runScopedRecorderSampleCount == null) {
             "采集运行记录器已注册"
         }
@@ -554,7 +555,7 @@ internal class MomoChatSessionSampleStore(
 
     /** Executes a recorder operation under the existing sample-store synchronization boundary. */
     @Synchronized
-    internal fun <T> withActiveRun(block: (MomoSampleRunScope) -> T): T = block(
+    override fun <T> withActiveRun(block: (MomoSampleRunScope) -> T): T = block(
         MomoSampleRunScope(
             acceptingRecords = runAcceptingRecords,
             directory = runDirectory,
@@ -571,9 +572,9 @@ internal class MomoChatSessionSampleStore(
      * strings are stored by this path.
      */
     @Synchronized
-    fun recordNodeTree(
+    override fun recordNodeTree(
         snapshot: AccessibilityTreeSnapshot,
-        priority: NodeTreeCapturePriority = NodeTreeCapturePriority.STANDARD
+        priority: NodeTreeCapturePriority
     ): Boolean {
         val runDirectoryAtAdmission: File
         val generationAtAdmission: Long

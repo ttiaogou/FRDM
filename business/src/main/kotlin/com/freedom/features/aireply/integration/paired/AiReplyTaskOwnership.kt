@@ -2,16 +2,7 @@ package com.freedom.features.aireply.integration.paired
 
 import com.freedom.core.runtime.ScheduledTask
 import com.freedom.features.recovery.RecoveryContext
-
-/** Shared business yield reason; neither a lease release nor a traversal state. */
-internal enum class AiReplyTaskYieldReason {
-    TRAVERSAL_EXHAUSTED,
-    SAFE_SESSION_BOUNDARY,
-    DEFERRED_WORK;
-
-    val hasNoImmediatelyRunnableWork: Boolean
-        get() = this == TRAVERSAL_EXHAUSTED || this == DEFERRED_WORK
-}
+import com.freedom.features.aireply.shared.task.AiReplyTaskYieldReason
 
 /** Run-local scheduling credit, independent of the durable contact/media ledger.
  * Only a unique confirmed send AND verified return receipt is admitted by the runtime.
@@ -195,6 +186,31 @@ internal class AiReplyTaskOwnership {
         privateToGreetingsHandoff = reason
         clearPairWake()
         return reason
+    }
+
+    /** Applies paired yield facts to the existing wake/continuation ports. */
+    fun schedulePairedContinuation(
+        privateYield: AiReplyTaskYieldReason?,
+        greetingYield: AiReplyTaskYieldReason?,
+        visibleWork: Boolean,
+        enterIdle: (PairWakeMode) -> Unit,
+        requestWake: (PairWakeMode, Boolean) -> Unit,
+        scheduleFullInspection: (Long) -> Unit,
+        onLog: (String) -> Unit
+    ) {
+        val refreshPrivate = privateYield == AiReplyTaskYieldReason.TRAVERSAL_EXHAUSTED
+        val privateNoRunnable = privateYield?.hasNoImmediatelyRunnableWork == true
+        val greetingNoRunnable = greetingYield?.hasNoImmediatelyRunnableWork == true
+        onLog("跨任务循环[CONTINUATION]：private=$privateYield；greetings=$greetingYield；visibleWork=$visibleWork")
+        if (privateNoRunnable && greetingNoRunnable && !visibleWork) {
+            enterIdle(if (refreshPrivate) PairWakeMode.REFRESH_PRIVATE else PairWakeMode.RESUME_PRIVATE)
+        } else if (refreshPrivate) {
+            requestWake(PairWakeMode.REFRESH_PRIVATE, true)
+            scheduleFullInspection(0L)
+        } else {
+            requestWake(PairWakeMode.RESUME_PRIVATE, true)
+            scheduleFullInspection(0L)
+        }
     }
 
     fun resetPairedRun() {

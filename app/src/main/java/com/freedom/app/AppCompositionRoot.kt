@@ -102,6 +102,7 @@ import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpointRepo
 import com.freedom.features.aireply.domain.contact.ContactMessageLedgerRepository
 import com.freedom.data.samples.MomoChatSampleArchiveDataStore
 import com.freedom.features.aireply.AiReplyObservationRuntime
+import com.freedom.features.aireply.receivedgreetings.createReceivedGreetingsTaskIntegration
 import com.freedom.features.aireply.ai.AiModelServiceProvider
 import com.freedom.features.aireply.ai.ConversationContextManager
 import com.freedom.features.aireply.ai.AiModelConfigurationRepository
@@ -980,7 +981,10 @@ internal class AccessibilityServiceDependencies internal constructor(
         AiReplyObservationRuntime(
             scheduler = taskScheduler,
             chatPagePort = momoSocialAdapter,
-            receivedGreetingsPagePort = momoSocialAdapter.receivedGreetingsWorkflow,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(
+                pagePort = momoSocialAdapter.receivedGreetingsWorkflow,
+                checkpointRepository = root.sayHiTraversalCheckpointRepository
+            ),
             chatMessagePort = momoSocialAdapter,
             chatSessionManagementPort = momoSocialAdapter,
             gesturePolicy = gesturePolicy,
@@ -1199,7 +1203,6 @@ internal class AccessibilityServiceDependencies internal constructor(
             },
             contactMessageLedgerRepository = root.contactMessageLedgerRepository,
             privateMessagesCheckpointRepository = root.privateMessagesCheckpointRepository,
-            receivedGreetingsCheckpointRepository = root.sayHiTraversalCheckpointRepository,
             privateMessagesRecoveryScheduleRepository = root.privateMessagesRecoveryScheduleRepository,
             receivedGreetingsRecoveryScheduleRepository = root.receivedGreetingsRecoveryScheduleRepository,
             recoveryTransactionManager = root.recoveryTransactionManager

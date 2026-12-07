@@ -108,7 +108,7 @@ EDGES = {
   "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": [
     "private val taskLeaseOwner = AiReplyTaskLeaseOwner(",
     "private val taskOwnership = AiReplyTaskOwnership()",
-    "private val receivedGreetingsTaskFlow: ReceivedGreetingsTaskFlowController = ReceivedGreetingsTaskFlowController(",
+    "private val receivedGreetingsTaskFlow: ReceivedGreetingsTaskFlowController? =",
     "private val privateMessagesTraversalTaskExecutor = PrivateMessagesTraversalTaskExecutor()",
     "inspectPage = { chatPagePort.inspectChatPage() }",
     "sharedManager = recoveryTransactionManager"
@@ -224,6 +224,20 @@ class DomainOwnershipTest(unittest.TestCase):
     def test_additional_domain_owner_declarations_and_live_integration_edges(self):
         self.assertEqual([], owner_violations(self.sources))
         self.assertEqual([], edge_violations(self.sources))
+
+    def test_greetings_flow_and_verifier_are_created_only_by_optional_registration(self):
+        runtime = self.sources["business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"]
+        factory = self.sources["business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskIntegrationFactory.kt"]
+        integration = self.sources["business/src/main/kotlin/com/freedom/features/aireply/shared/task/AiReplyTaskIntegration.kt"]
+        self.assertIn("private val receivedGreetingsTaskIntegration: AiReplyTaskIntegration? = null", runtime)
+        self.assertIn("receivedGreetingsTaskIntegration?.buildReceivedGreetingsFlow(", runtime)
+        self.assertIn("receivedGreetingsTaskIntegration?.buildReceivedGreetingsCheckpointVerifier(", runtime)
+        self.assertNotIn("ReceivedGreetingsTaskFlowController(", runtime)
+        self.assertNotIn("ReceivedGreetingsCheckpointVerification(", runtime)
+        self.assertIn("maxStabilityRetries = 8", factory)
+        self.assertIn("retryDelayMs = 350L", factory)
+        self.assertIn("internal fun buildReceivedGreetingsFlow(", integration)
+        self.assertIn("internal fun buildReceivedGreetingsCheckpointVerifier(", integration)
 
     def test_missing_or_duplicate_authority_and_disconnected_edge_are_rejected(self):
         for name, path in DOMAIN_OWNERS.items():
@@ -401,6 +415,27 @@ class PlatformComponentOwnershipTest(unittest.TestCase):
         )
         self.assertTrue(greeting_transient_state_violations(changed))
 
+    def test_greeting_workflow_consumes_its_narrow_host_and_settings_owner(self):
+        workflow_path = MOMO + "receivedgreetings/MomoReceivedGreetingsWorkflow.kt"
+        adapter_path = MOMO + "MomoSocialAdapter.kt"
+        host_path = MOMO + "receivedgreetings/MomoReceivedGreetingsWorkflowHost.kt"
+        settings_path = MOMO + "receivedgreetings/MomoReceivedGreetingsWorkflowSettings.kt"
+        workflow = (ROOT / workflow_path).read_text(encoding="utf-8")
+        adapter = (ROOT / adapter_path).read_text(encoding="utf-8")
+        host = (ROOT / host_path).read_text(encoding="utf-8")
+        settings = (ROOT / settings_path).read_text(encoding="utf-8")
+        self.assertIn("internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreetingsWorkflowHost)", workflow)
+        self.assertNotIn("MomoSocialAdapter(", workflow)
+        self.assertNotIn("MomoSocialAdapter.", workflow)
+        for forbidden_host in ("host.sessionComponents", "host.profileTransaction", "host.chatComponents", "host.pageNavigation"):
+            self.assertNotIn(forbidden_host, workflow)
+        self.assertIn("internal interface MomoReceivedGreetingsWorkflowHost", host)
+        for forbidden_container in ("val sessionComponents:", "val profileTransaction:", "val chatComponents:", "val pageNavigation:"):
+            self.assertNotIn(forbidden_container, host)
+        self.assertIn("MomoReceivedGreetingsWorkflowHost {", adapter)
+        self.assertIn("internal object MomoReceivedGreetingsWorkflowSettings", settings)
+        self.assertIn("const val SAYHI_DETAIL_BACK_TIMEOUT_MS = 8_000L", settings)
+
 AI = "business/src/main/kotlin/com/freedom/features/aireply/"
 RUNTIME = AI + "AiReplyObservationRuntime.kt"
 PAGE_OWNER = AI + "shared/read/MomoPageObservationCoordinator.kt"
@@ -465,10 +500,12 @@ WIRING = {
         "matchesMessageReadWindowEvidence(snapshot, batch, active, expectedWindowSessionKey)",
         "privateMessagesTraversalTaskExecutor.ambiguousSessionIdentityKeys,",
         "privateMessagesTraversalTaskExecutor.attemptedSessionKeys",
-        "verifyChatWindowEvidence(", "greetingBoundReadPreparationRejectReason(inspection)",
-        "greetingBindingRejectReason(active)",
         "summarize(inspection)", "logStructureEvidence(inspection)", ".map(::formatNodeEvidence)",
         "MAX_LOGGED_STRUCTURE_EVIDENCE = 256", "MAX_STRUCTURE_LOG_LINE_CHARS = 3_500",
+    ),
+    GREETING_OWNER: (
+        "verifyChatWindowEvidence(", "fun greetingBindingRejectReason(",
+        "fun greetingBoundReadPreparationRejectReason(",
     ),
 }
 
@@ -678,7 +715,7 @@ RUNTIME_ORDER = {
     "sessionTransitionTask?.cancel()",
     "recoveryTransaction.reset()",
     "messageListCheckpointVerifier.reset()",
-    "receivedGreetingsCheckpointVerifier.reset()",
+    "receivedGreetingsCheckpointVerifier?.reset()",
     "if (!preservePendingRecovery || !recoveryContext.pending) recoveryContext.clear()",
     "invalidatePendingMessageRead()",
     "resetPairWake()",
@@ -686,12 +723,12 @@ RUNTIME_ORDER = {
     "sessionManagerState = SessionManagerState.STOPPED",
     "taskLeaseOwner.reset(",
     "privateMessagesTraversalTaskExecutor.reset()",
-    "receivedGreetingsTaskFlow.reset()"
+    "receivedGreetingsTaskFlow?.reset()"
   ],
   "invalidatePendingMessageRead": [
-    "receivedGreetingsTaskFlow.clearModelFailureRetry()",
+    "receivedGreetingsTaskFlow?.clearModelFailureRetry()",
     "messageReadCoordinator.renewVisit()",
-    "receivedGreetingsTaskFlow.clearGreetingVisit()",
+    "receivedGreetingsTaskFlow?.clearGreetingVisit()",
     "privateMessagesTraversalTaskExecutor.clearPrivateReadAndModelRetry()",
     "invalidateMessageReadTransaction()",
     "cancelMessageReadRetry()"
@@ -725,7 +762,7 @@ STATE_WIRING = [
   "pageObservationCoordinator.scheduleExplicitFullInspection(delayMs, purpose, ::runFullInspection)",
   "messageListCheckpointVerifier.hasRetainedObservationPlan()",
   "taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)",
-  "receivedGreetingsTaskFlow.retainConfirmedGreetingSend(",
+  "greetingFlow.retainConfirmedGreetingSend(",
   "privateMessagesTraversalTaskExecutor.beginPrivateFollowUpBinding(",
   "messageReadCoordinator.draftVisitToken",
   "recoveryContext.acknowledgeVerifiedCheckpoint(targetRoute, sharedProof)"
@@ -766,11 +803,13 @@ def model_failure_retry_lifecycle_violations(runtime, private_owner, greeting_ow
         if re.search(r"messageReadCoordinator\." + field + r"\s*=(?!=)", runtime):
             issues.append("runtime writes shared-read retry state " + field)
     for token in ("privateMessagesTraversalTaskExecutor.recordModelFailure(failure)",
-                  "receivedGreetingsTaskFlow.recordModelFailure(failure)",
+                  "receivedGreetingsTaskFlow?.recordModelFailure(failure)",
                   "privateMessagesTraversalTaskExecutor.completeModelFailureRetry(failure",
-                  "receivedGreetingsTaskFlow.completeModelFailureRetry(failure"):
+                  "receivedGreetingsTaskFlow?.scheduleGreetingModelFailureRecovery("):
         if token not in runtime:
             issues.append("runtime is disconnected from business retry owner " + token)
+    if "completeModelFailureRetry(failure)" not in greeting_owner:
+        issues.append("greeting owner lost its retry completion transition")
     return issues
 
 def method_body(source, name):

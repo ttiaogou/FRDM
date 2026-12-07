@@ -332,7 +332,7 @@ class HistoricalGestureArchitectureBoundaryTest(unittest.TestCase):
         adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt")
         source = adapter.read_text(encoding="utf-8")
         workflow = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt").read_text(encoding="utf-8")
-        self.assertTrue(("internal val gesturePolicy: GestureApi" in source), "Momo adapter must receive the shared Gesture Policy Pipeline")
+        self.assertTrue(("override val gesturePolicy: GestureApi" in source), "Momo adapter must receive the shared Gesture Policy Pipeline")
         self.assertTrue(("host.gesturePolicy.execute(tapRequest" in workflow), "Received-greetings entry tap must use the unified executor")
         self.assertTrue(("host.gesturePolicy.execute(request" in workflow), "Received-greetings list swipe must use the unified executor")
         self.assertFalse(("accessibilityGateway.dispatchGesture(" in (source + workflow)), "Momo adapter/workflow must not bypass serialization and visualization")

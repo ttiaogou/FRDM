@@ -136,12 +136,13 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
     def test_l10b_card_resume_keeps_original_navigation_and_write_gates(self):
         runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
         adapter = (ROOT / WORKFLOW).read_text(encoding="utf-8")
+        flow = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskFlowController.kt").read_text(encoding="utf-8")
         for token in (
             "recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID",
             "recoveryContext.runGeneration == currentRunGeneration()",
             "currentEntryCardEvidence() != entryCardEvidence",
             "ensureAndroidRecoveryReady(inspection, \"BEFORE_RESUME_ACK\")",
-            "receivedGreetingsCheckpointVerifier.completeResume()",
+            "receivedGreetingsCheckpointVerifier?.completeResume()",
             "ENTRY_CARD_RESUMED",
             "ensureAndroidRecoveryReady(inspection, \"GREETING_ENTRY_CARD\")",
             "verifiedEntryCardTransition && inspection.activityClass.isNotBlank()",
@@ -149,6 +150,14 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
             self.assertIn(token, runtime)
         card = adapter[adapter.index("override fun receivedGreetingsEntryCardNavigationEvidence("):
                        adapter.index("override fun isReceivedGreetingsNavigationAwaitingPageEvidence(")]
+        self.assertIn("greetingFlow?.currentEntryCardEvidence(", runtime)
+        for token in ("context.observationStatus != ObservationStatus.CONFIRMED_PAGE",
+                      "context.publishedRunGeneration != context.currentRunGeneration",
+                      "ownership.owns(ReceivedGreetingsTaskController.TASK_ID)",
+                      "context.recoveryRouteId == context.greetingsRouteId",
+                      "pagePort?.receivedGreetingsEntryCardNavigationEvidence(snapshot)"):
+            self.assertIn(token, flow)
+        self.assertNotIn("receivedGreetingsEntryCardNavigationEvidence(inspection)", runtime)
         self.assertIn("inspectSayHiCardListTapTarget()", card)
         self.assertIn("card.tree.window.generation != snapshot.windowGeneration", card)
         self.assertIn("sayHiNavigationFlowController.isWaitingForCard()", card)
@@ -303,7 +312,7 @@ class EntryAuthorizationVerifierTest(unittest.TestCase):
         ai = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
         code = dict(self.recovery_code)
         confirmation = (
-            "val synchronized = receivedGreetingsTaskFlow.synchronizeRecoveryConfirmation()"
+            "val synchronized = receivedGreetingsTaskFlow?.synchronizeRecoveryConfirmation()"
         )
         self.assertIn(confirmation, code[ai])
         # A fallback call later in the function must not satisfy the safety gate.

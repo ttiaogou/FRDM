@@ -12,7 +12,7 @@ import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSen
 import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRepository
 
 import com.freedom.features.aireply.shared.task.AiReplyTaskLeaseOwner
-import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
+import com.freedom.features.aireply.shared.task.AiReplyTaskYieldReason
 import com.freedom.features.aireply.integration.paired.AiReplyTaskOwnership
 import com.freedom.features.aireply.integration.paired.CrossTaskGreetingsHandoffRetryGate
 import com.freedom.features.aireply.receivedgreetings.observation.ReceivedGreetingsPageArrivalWatcher

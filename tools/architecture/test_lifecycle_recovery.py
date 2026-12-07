@@ -58,7 +58,7 @@ REQUIRED = {
     "ocrVisit != messageReadCoordinator.draftVisitToken",
     "ocrRun != currentRunGeneration()",
     "!isMessageReadResultCurrent(ocrSnapshot, ocrBatch, fresh)",
-    "greetingBindingRejectReason(fresh, ocrGreetingBinding)",
+    "receivedGreetingsTaskFlow?.greetingBindingRejectReason(fresh, ocrGreetingBinding, currentGreetingAdmissionContext())",
     "taskCoordinator.withCurrentLease(lease, invokeDraft)",
     "messageReadCoordinator.renewVisit()",
     "invalidateMessageReadTransaction()",
@@ -249,7 +249,7 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
             (runtime, "repository?.save(executor.checkpoint())", "Unit"),
             (adapter, "persistSayHiTraversalCheckpoint()", "Unit"),
             (adapter, "current() && mayWrite() && idleSource() && freshListWindow() == sourceWindow", "true"),
-            (adapter, "if (!current()) return@submitPageReturn", "Unit"),
+            (adapter, "if (!current()) return@submitGreetingPageReturn", "Unit"),
             (adapter, "completionBackRetryGate.onSubmitted(SystemClock.uptimeMillis())", "Unit"),
             (adapter, "sayHiTraversalState.suspendTraversal(preserveTraversal)", "sayHiTraversalState.clear()"),
             (runtime, "RecoveryScheduler.readOnlyRetryDelayMs(retryAttempt)", "500L"),
@@ -360,6 +360,7 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
         processor = host + "adapters/social/momo/shared/read/MomoChatMessageOcrProcessor.kt"
         manager = host + "ocr/OcrManager.kt"
         runtime = business + "AiReplyObservationRuntime.kt"
+        greeting_flow = business + "receivedgreetings/ReceivedGreetingsTaskFlowController.kt"
         coordinator = business + "shared/read/ChatMessageReadCoordinator.kt"
         for path, old, new in (
             (ort, "options.setTerminate(true)", "Unit"),
@@ -394,10 +395,14 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
             (coordinator, "else if (onRejectedResult())", "else if (false)"),
             (runtime, "if (batch.status == MessageReadStatus.WINDOW_STALE) return false", "Unit"),
             (runtime, "if (hasProtectedSendInspection()) return", "Unit"),
-            (runtime, "persistReceivedGreetingConfirmedSend(confirmed.confirmationId)", "true"),
-            (runtime, "receivedGreetingsTaskFlow.completeDetailInspection(true, owner, source, result)", "true"),
-            (runtime, "if (ownerCurrent()) onResult(result)", "onResult(result)"),
-            (runtime, "if (!callbackReceived.compareAndSet(false, true)) return", "Unit"),
+            (runtime, "receivedGreetingsTaskIntegration?.receivedGreetingsPagePort?.persistReceivedGreetingConfirmedSend(id) == true", "true"),
+            (runtime, "greetingFlow.completeDetailInspection(true, owner, source, result)", "true"),
+            (greeting_flow, "if (ownerCurrent(binding)) onResult(result)", "onResult(result)"),
+            (greeting_flow, "if (!callbackReceived.compareAndSet(false, true)) return", "Unit"),
+            (greeting_flow, "confirmedGreetingSend != null", "false"),
+            (greeting_flow, "failure.taskLease != binding.taskLease", "false"),
+            (greeting_flow, "!verifyPreSendModelFailure(failure, fresh)", "false"),
+            (greeting_flow, "if (!failure.readyToDefer)", "if (failure.readyToDefer)"),
             (runtime, "countUpdate.status == ContactSendRecordStatus.PERSISTENCE_FAILED", "false"),
             (business + "PrivateMessagesTraversalTaskExecutor.kt",
              "checkpointNextCursorKey = currentSessionKey", "checkpointNextCursorKey = null"),
@@ -551,8 +556,8 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
              "shared greetings verifier"),
             (greetings, "active.completeResume(", "active.forceResume(",
              "greetings resume completion"),
-            (ai, "receivedGreetingsTaskFlow.synchronizeRecoveryConfirmation(",
-             "receivedGreetingsTaskFlow.trustLastSnapshot(",
+            (ai, "receivedGreetingsTaskFlow?.synchronizeRecoveryConfirmation(",
+             "receivedGreetingsTaskFlow?.trustLastSnapshot(",
              "greetings adapter confirmation"),
         )
         for path, old, new, expected in regressions:
@@ -581,8 +586,8 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
         )
         regressions = (
             (composition,
-             "receivedGreetingsCheckpointRepository = root.sayHiTraversalCheckpointRepository",
-             "receivedGreetingsCheckpointRepository = null",
+             "checkpointRepository = root.sayHiTraversalCheckpointRepository",
+             "checkpointRepository = null",
              "greetings checkpoint repository injection"),
             (scheduler, "identity.runGeneration == other.runGeneration",
              "identity.runGeneration != other.runGeneration", "run generation identity"),

@@ -5,7 +5,7 @@ import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCh
 
 import com.freedom.features.aireply.integration.paired.AiReplyTaskOwnership
 import com.freedom.features.aireply.integration.paired.AiReplyTaskSliceQuota
-import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
+import com.freedom.features.aireply.shared.task.AiReplyTaskYieldReason
 
 import com.freedom.features.aireply.shared.read.*
 import com.freedom.features.aireply.shared.reply.*
@@ -87,6 +87,9 @@ import com.freedom.features.aireply.ports.ChatMessagePort
 import com.freedom.features.aireply.ports.ChatPageNodeEvidence
 import com.freedom.features.aireply.ports.ChatPagePort
 import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPagePort
+import com.freedom.features.aireply.receivedgreetings.createReceivedGreetingsTaskIntegration
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskController
+import com.freedom.features.aireply.receivedgreetings.GreetingAdmissionContext
 import com.freedom.features.aireply.ports.ChatRegionSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPort
 import com.freedom.features.aireply.ports.ContactIdentityCaptureOutcome
@@ -219,6 +222,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -288,7 +292,7 @@ class AiReplyObservationRuntimeTest {
                 draftStartupFailure = { configFailure },
                 taskCoordinator = tasks, currentRunGeneration = { 9L },
                 privateMessagesCheckpointRepository = privateRepo,
-                receivedGreetingsCheckpointRepository = greetingRepo,
+                receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, greetingRepo),
             )
             assertEquals(0, privateLoads)
             assertEquals(0, greetingLoads)
@@ -316,6 +320,33 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test
+    fun unregisteredGreetingsCannotStartAndPrivateMessagesRemainAvailable() {
+        val scheduler = SharedRuntimeTestScheduler()
+        val port = FakeChatPort().apply {
+            receivedGreetingsWorkflowEnabled = true
+            sessionRunEnabled = true
+        }
+        val runtime = AiReplyObservationRuntime(
+            scheduler = scheduler,
+            sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+            chatPagePort = port,
+            chatMessagePort = port,
+            chatSessionManagementPort = port,
+            gesturePolicy = NoOpGestureApi,
+            targetPackage = { "com.immomo.momo" },
+            isAiReplyActive = { true },
+            onLog = {},
+            inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+            fullInspectionDebounceMs = 300L,
+            regionRefreshDebounceMs = 500L
+        )
+
+        assertFalse(runtime.preparePageSelectedStartup(ReceivedGreetingsTaskController.TASK_ID))
+        assertFalse(runtime.isReceivedGreetingsRecoveryPending())
+        assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
+    }
+
+    @Test
     fun revokedGreetingsLeaseDoesNotPreventFreshReadAndSchedulesRecoveryWithoutGesture() {
         val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
@@ -331,6 +362,7 @@ class AiReplyObservationRuntimeTest {
             scheduler = scheduler,
             sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
             chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi, targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true }, onLog = logs::add,
             inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
@@ -338,7 +370,10 @@ class AiReplyObservationRuntimeTest {
             taskCoordinator = tasks, currentRunGeneration = { 5L },
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_RECEIVED_GREETINGS"))
-        val flow = activateGreetingTestFlow(runtime)
+        val flow = AiReplyObservationRuntime::class.java.getDeclaredField("receivedGreetingsTaskFlow")
+            .apply { isAccessible = true }.get(runtime) as ReceivedGreetingsTaskFlowController
+        assertTrue(flow.claimOwnership("test fixture: establish received-greetings lease before revocation"))
+        flow.markStarted()
         assertTrue(flow.releaseOwnership("temporary lease loss"))
         val readsBefore = port.fullInspections
         val stepsBefore = port.receivedGreetingsIdleSteps
@@ -405,7 +440,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L,
             taskCoordinator = ownership,
             currentRunGeneration = { 12L },
-            receivedGreetingsCheckpointRepository = repository,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, repository),
             isSendConfirmationPending = { pendingSend },
             onDraftRuntimeReset = { retiredDrafts++; pendingSend = false }
         )
@@ -491,7 +526,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L,
             taskCoordinator = ownership,
             currentRunGeneration = { 12L },
-            receivedGreetingsCheckpointRepository = repository,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, repository),
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_RECEIVED_GREETINGS"))
         assertTrue(runtime.isReceivedGreetingsRecoveryPending())
@@ -567,6 +602,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -621,6 +657,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -665,6 +702,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -818,6 +856,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, greetingCheckpointRepository),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest, callback: GestureExecutionListener
@@ -835,7 +874,6 @@ class AiReplyObservationRuntimeTest {
             taskCoordinator = ownership,
             currentRunGeneration = { 6L },
             privateMessagesCheckpointRepository = repository,
-            receivedGreetingsCheckpointRepository = greetingCheckpointRepository,
             isSendControlRecoveryPending = sendControlRecoveryPending,
             foregroundQuietRemainingMs = foregroundQuietRemainingMs
         )
@@ -2148,6 +2186,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -2274,6 +2313,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -2749,6 +2789,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -2842,6 +2883,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -2984,6 +3026,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -3290,6 +3333,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -3397,6 +3441,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -3469,6 +3514,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -3550,6 +3596,7 @@ class AiReplyObservationRuntimeTest {
                 chatPagePort = port,
                 chatMessagePort = port,
                 chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = NoOpGestureApi,
                 targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { true },
@@ -3626,6 +3673,7 @@ class AiReplyObservationRuntimeTest {
                 chatPagePort = port,
                 chatMessagePort = port,
                 chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = NoOpGestureApi,
                 targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { true },
@@ -3672,6 +3720,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -3721,6 +3770,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -3802,6 +3852,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -3854,6 +3905,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -3907,6 +3959,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                     submittedCommands += command
@@ -3961,6 +4014,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                     submitted += command
@@ -4030,6 +4084,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission =
                     error("Observed detail preflight must not submit traversal/send gestures")
@@ -4113,6 +4168,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission =
                     error("No traversal/send gesture may originate from the observation runtime")
@@ -4389,6 +4445,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission =
                     error("No traversal/send gesture may originate from the observation runtime")
@@ -4747,6 +4804,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission =
                     error("No traversal/send gesture may originate from the observation runtime")
@@ -4912,6 +4970,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                     assertTrue(logs.any { it.contains("AI 启动导航[CONFIRMED]") })
@@ -4992,6 +5051,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                     submittedCommands += command
@@ -5055,6 +5115,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                     submittedCommands += command
@@ -5145,6 +5206,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                     gestures += command.kind
@@ -5493,6 +5555,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -5660,6 +5723,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = executor,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -5728,6 +5792,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = executor,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -5789,6 +5854,7 @@ class AiReplyObservationRuntimeTest {
                 chatPagePort = port,
                 chatMessagePort = port,
                 chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = object : TestGestureApi {
                     override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                         commands += command
@@ -5849,6 +5915,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -5927,6 +5994,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                     if (command.kind == GestureKind.TAP) {
@@ -5999,6 +6067,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -6065,6 +6134,7 @@ class AiReplyObservationRuntimeTest {
                 chatPagePort = port,
                 chatMessagePort = port,
                 chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = gesture,
                 targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { true },
@@ -6118,6 +6188,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -6243,6 +6314,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -6425,6 +6497,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = gesture,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -6596,6 +6669,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = gesture,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -6776,6 +6850,7 @@ class AiReplyObservationRuntimeTest {
                 scheduler = scheduler,
                 sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = object : TestGestureApi {
                     override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                         if (command.id.startsWith("private-detail-search-")) {
@@ -6911,6 +6986,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = gesture,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -7072,6 +7148,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = gesture,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -7536,6 +7613,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -7609,6 +7687,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -7687,6 +7766,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -8052,6 +8132,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -8133,6 +8214,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -8313,10 +8395,7 @@ class AiReplyObservationRuntimeTest {
         // Re-entry from a fresh observer must keep the exact same binding. An adapter
         // status change does not grant a new conversation or invalidate a verified OCR.
         port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.NAVIGATING
-        val ensureBinding = AiReplyObservationRuntime::class.java.getDeclaredMethod(
-            "ensureGreetingChatBinding", ChatPageSnapshot::class.java
-        ).apply { isAccessible = true }
-        assertTrue(ensureBinding.invoke(runtime, port.page) as Boolean)
+        assertTrue(ensureGreetingChatBindingForTest(runtime, port.page, logs))
         assertEquals(1, port.ocrAsyncReadRequests)
         assertEquals(1, logs.count { it.contains("GREETING_CHAT_BINDING_CREATED") })
         assertFalse(logs.any { it.contains("GREETING_CHAT_BINDING_REJECTED") })
@@ -8340,17 +8419,14 @@ class AiReplyObservationRuntimeTest {
             scheduler, port, logs, greetingDraft = { drafts++; true }
         )
         val flow = activateGreetingTestFlow(runtime)
-        val ensureBinding = AiReplyObservationRuntime::class.java.getDeclaredMethod(
-            "ensureGreetingChatBinding", ChatPageSnapshot::class.java
-        ).apply { isAccessible = true }
-        assertTrue(ensureBinding.invoke(runtime, port.page) as Boolean)
+        assertTrue(ensureGreetingChatBindingForTest(runtime, port.page, logs))
         val originalBinding = requireNotNull(flow.greetingChatBinding)
 
         // Keep only same-window structural preparation available during a temporary
         // header gap. The shared read-result gate still requires the full binding before
         // any OCR, model callback, sample persistence or business completion.
         port.page = port.page.copy(chatTitleText = null)
-        assertTrue(ensureBinding.invoke(runtime, port.page) as Boolean)
+        assertTrue(ensureGreetingChatBindingForTest(runtime, port.page, logs))
         assertTrue(flow.greetingChatBinding === originalBinding)
         readGreetingTestMessages(runtime, port.page)
         assertEquals(1, port.messageReads)
@@ -8362,9 +8438,9 @@ class AiReplyObservationRuntimeTest {
         // A conflicting title or a different message-list window generation cannot
         // borrow the existing read-preparation allowance or replace its binding.
         port.page = port.page.copy(chatTitleText = "与Another Person对话")
-        assertFalse(ensureBinding.invoke(runtime, port.page) as Boolean)
+        assertFalse(ensureGreetingChatBindingForTest(runtime, port.page, logs))
         port.page = chatDetailSnapshot(windowGeneration = 8L).copy(chatTitleText = null)
-        assertFalse(ensureBinding.invoke(runtime, port.page) as Boolean)
+        assertFalse(ensureGreetingChatBindingForTest(runtime, port.page, logs))
         assertTrue(flow.greetingChatBinding === originalBinding)
         assertEquals(0, drafts)
         assertEquals(0, port.persistedChatSamples)
@@ -8400,6 +8476,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -8475,6 +8552,7 @@ class AiReplyObservationRuntimeTest {
                 chatPagePort = port,
                 chatMessagePort = port,
                 chatSessionManagementPort = port,
+                receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = NoOpGestureApi,
                 targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { true },
@@ -9109,6 +9187,7 @@ class AiReplyObservationRuntimeTest {
         chatPagePort = port,
         chatMessagePort = port,
         chatSessionManagementPort = port,
+        receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
         gesturePolicy = NoOpGestureApi,
         targetPackage = { "com.immomo.momo" },
         isAiReplyActive = { true },
@@ -9141,6 +9220,26 @@ class AiReplyObservationRuntimeTest {
         assertTrue(flow.claimOwnership("greeting test active"))
         flow.markStarted()
         return flow
+    }
+
+    private fun ensureGreetingChatBindingForTest(
+        runtime: AiReplyObservationRuntime,
+        snapshot: ChatPageSnapshot,
+        logs: MutableList<String>
+    ): Boolean {
+        val flow = AiReplyObservationRuntime::class.java.getDeclaredField("receivedGreetingsTaskFlow")
+            .apply { isAccessible = true }.get(runtime) as ReceivedGreetingsTaskFlowController
+        val context = AiReplyObservationRuntime::class.java.getDeclaredMethod("currentGreetingAdmissionContext")
+            .apply { isAccessible = true }.invoke(runtime) as GreetingAdmissionContext
+        val invalidate = AiReplyObservationRuntime::class.java.getDeclaredMethod(
+            "invalidatePendingMessageRead", Boolean::class.javaPrimitiveType
+        ).apply { isAccessible = true }
+        return flow.ensureGreetingChatBinding(
+            snapshot = snapshot,
+            context = context,
+            invalidatePendingMessageRead = { invalidate.invoke(runtime, false); Unit },
+            onLog = logs::add
+        )
     }
 
     private fun readGreetingTestMessages(runtime: AiReplyObservationRuntime, snapshot: ChatPageSnapshot) {
@@ -9178,6 +9277,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -9408,6 +9508,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -9468,6 +9569,7 @@ class AiReplyObservationRuntimeTest {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = object : TestGestureApi {
                 override fun execute(
                     command: GestureIntentRequest,
@@ -10766,6 +10868,7 @@ class AiReplyObservationRuntimeTest {
         chatPagePort = port,
         chatMessagePort = port,
         chatSessionManagementPort = port,
+        receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
         gesturePolicy = NoOpGestureApi,
         targetPackage = { "com.immomo.momo" },
         isAiReplyActive = { true },
@@ -10894,6 +10997,7 @@ class AiReplyObservationRuntimeTest {
             scheduler = scheduler,
             sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
             chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true },
             onLog = logs::add, inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,

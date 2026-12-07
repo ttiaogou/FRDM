@@ -4,6 +4,7 @@ import com.freedom.adapters.social.momo.*
 import com.freedom.adapters.social.momo.receivedgreetings.EntryTargetStabilityResult
 import com.freedom.adapters.social.momo.receivedgreetings.sample.MomoReceivedGreetingsSampleRecorder
 import com.freedom.adapters.social.momo.shared.page.MomoReceivedGreetingsSurfaceFingerprint
+import com.freedom.adapters.social.momo.shared.MomoSocialAdapterSettings
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsAdmissionDiagnostic
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntryPosition
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntryPositionMemory
@@ -69,7 +70,6 @@ import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsR
 import com.freedom.adapters.social.momo.MomoInterceptionRecoveryPolicy
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsNavigationEvidencePolicy
 import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationEvidenceInspector
-import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationController
 import com.freedom.adapters.social.momo.shared.profile.MomoPersonalProfileContract
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy
 import com.freedom.adapters.social.momo.shared.profile.MomoConversationAvatarTargetPolicy
@@ -196,8 +196,8 @@ import com.freedom.features.aireply.policy.ConversationFilterResult
 import com.freedom.features.aireply.policy.ConversationFilterSettings
 
 
-internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter) : ReceivedGreetingsPagePort {
-    private val sampleRecorder = MomoReceivedGreetingsSampleRecorder(host.sessionComponents.sampleStore)
+internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreetingsWorkflowHost) : ReceivedGreetingsPagePort {
+    private val sampleRecorder = MomoReceivedGreetingsSampleRecorder(host.receivedGreetingsSampleStore)
     internal sealed interface ReceivedGreetingsTapInspection {
         data class Ready(
             val tree: AccessibilityTreeSnapshot,
@@ -255,13 +255,13 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
     // Momo-specific behavior is composed by bounded Browse/Chat/Message/Session collaborators.
     internal val sayHiAccessibilityInspector = MomoSayHiAccessibilityInspector()
     private val sayHiTraversalCheckpointStore = MomoSayHiTraversalCheckpointStore(host.sayHiTraversalCheckpointRepository)
-    internal val greetingProfile = synchronized(host.sessionComponents.inboxIdentity.inboxIdentityCaptureLock) {
+    internal val greetingProfile = synchronized(host.greetingIdentityCaptureLock()) {
         MomoProfileCapture(SAYHI_PROFILE_BACK_TIMEOUT_MS)
     }
     internal val sayHiTraversalState = MomoSayHiTraversalState(
         checkpointStore = sayHiTraversalCheckpointStore,
-        maxRememberedRows = MomoSocialAdapter.MAX_SAYHI_PROCESSED_ROWS,
-        maxRetryBackoffStage = MomoSocialAdapter.MAX_SAYHI_ROW_RETRY_BACKOFF_STAGE,
+        maxRememberedRows = MomoReceivedGreetingsWorkflowSettings.MAX_SAYHI_PROCESSED_ROWS,
+        maxRetryBackoffStage = MomoReceivedGreetingsWorkflowSettings.MAX_SAYHI_ROW_RETRY_BACKOFF_STAGE,
     )
     internal val navigationEvidenceInspector = MomoNavigationEvidenceInspector(
             entryLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.entryLabelTokens,
@@ -313,7 +313,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
     @Volatile internal var completionBackCommandId: String? = null
     @Volatile internal var completionBackLastActionId: String? = null
     internal var completionBackUnexpectedCard: WindowRef? = null
-    internal val completionBackRetryGate = MomoCompletionBackRetryGate(MomoSocialAdapter.SAYHI_DETAIL_BACK_TIMEOUT_MS)
+    internal val completionBackRetryGate = MomoCompletionBackRetryGate(MomoReceivedGreetingsWorkflowSettings.SAYHI_DETAIL_BACK_TIMEOUT_MS)
     internal val receivedGreetingsEntrySearchController = MomoReceivedGreetingsEntrySearchController()
     internal val receivedGreetingsEntryPositionMemory = MomoReceivedGreetingsEntryPositionMemory()
     internal val receivedGreetingsEntrySearchGestureInFlight: Boolean
@@ -327,7 +327,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
     @Volatile internal var sayHiDetailBackRecoveryAttempted: Boolean = false
     @Volatile internal var sayHiDetailBackSourceWindow: WindowRef? = null
     internal val sayHiDetailBackReturnConfirmation = MomoReturnStabilityConfirmationPolicy()
-    internal val sayHiDetailBackRetryGate = MomoCompletionBackRetryGate(MomoSocialAdapter.SAYHI_DETAIL_BACK_TIMEOUT_MS)
+    internal val sayHiDetailBackRetryGate = MomoCompletionBackRetryGate(MomoReceivedGreetingsWorkflowSettings.SAYHI_DETAIL_BACK_TIMEOUT_MS)
     internal val sayHiRestoredReturnConfirmation = MomoReturnStabilityConfirmationPolicy()
     internal val sayHiSendReturnJournal = ReceivedGreetingsSendReturnJournal(host.receivedGreetingsSendReturnRepository)
     /** Page-transaction markers remain with the adapter's navigation/observation orchestration. */
@@ -408,12 +408,12 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             "陌陌导航结构取证：Activity=${evidence.activityClass};" +
                 "扫描节点=${evidence.visitedNodeCount};截断=${evidence.truncated};" +
                 "收到招呼入口候选=${evidence.entryTargets.size};" +
-                "入口节点=[${navigationEvidenceInspector.describeNavigationCandidates(evidence.entryTargets, MomoSocialAdapter.MAX_NAVIGATION_EVIDENCE_LOG_ITEMS)}];" +
+                "入口节点=[${navigationEvidenceInspector.describeNavigationCandidates(evidence.entryTargets, MomoReceivedGreetingsWorkflowSettings.MAX_NAVIGATION_EVIDENCE_LOG_ITEMS)}];" +
                 "右上角可点击候选=${evidence.topRightActionTargets.size};" +
-                "右上角节点=[${navigationEvidenceInspector.describeNavigationCandidates(evidence.topRightActionTargets, MomoSocialAdapter.MAX_NAVIGATION_EVIDENCE_LOG_ITEMS)}];" +
+                "右上角节点=[${navigationEvidenceInspector.describeNavigationCandidates(evidence.topRightActionTargets, MomoReceivedGreetingsWorkflowSettings.MAX_NAVIGATION_EVIDENCE_LOG_ITEMS)}];" +
                 "拦截相关文本节点=${evidence.toggleLabelNodeCount};" +
                 "开关候选=${evidence.toggleTargets.size};" +
-                "开关节点=[${navigationEvidenceInspector.describeNavigationCandidates(evidence.toggleTargets, MomoSocialAdapter.MAX_NAVIGATION_EVIDENCE_LOG_ITEMS)}]"
+                "开关节点=[${navigationEvidenceInspector.describeNavigationCandidates(evidence.toggleTargets, MomoReceivedGreetingsWorkflowSettings.MAX_NAVIGATION_EVIDENCE_LOG_ITEMS)}]"
         )
     }
 
@@ -556,7 +556,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         when (sayHiReadOnlyStage) {
             SayHiReadOnlyStage.AVATAR_TAP_PENDING,
             SayHiReadOnlyStage.ROW_TAP_PENDING -> {
-                if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs > MomoSocialAdapter.SAYHI_GESTURE_TERMINAL_TIMEOUT_MS) {
+                if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs > MomoReceivedGreetingsWorkflowSettings.SAYHI_GESTURE_TERMINAL_TIMEOUT_MS) {
                     if (sayHiGestureInFlight) {
                         host.onLog("收到招呼手势等待超时：协调器仍报告手势在途；继续等待平台终态，不重复派发")
                         return true
@@ -567,7 +567,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                             host.onLog("收到招呼手势回调超时：新鲜结构已确认聊天详情候选；保留事务，继续等待点击来源核验，不启动 OCR")
                             return true
                         }
-                        host.profileTransaction.isProfileSurfacePresent() -> {
+                        host.isProfileSurfacePresent() -> {
                             if (sayHiReadOnlyStage == SayHiReadOnlyStage.AVATAR_TAP_PENDING) {
                                 greetingProfile.settleAvatarOutcome(ProfileScrollOutcome.UNKNOWN, host.onLog)
                             }
@@ -597,7 +597,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             SayHiReadOnlyStage.WAITING_PROFILE -> return inspectPendingSayHiAvatarProfile(currentActivity)
             SayHiReadOnlyStage.PROFILE_SCROLL_PENDING -> {
                 if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs > SAYHI_PROFILE_SCROLL_TIMEOUT_MS) {
-                    host.profileTransaction.retireIdentityProfileScroll(greetingProfile, "AI_REPLY_RECEIVED_GREETINGS") {
+                    host.retireIdentityProfileScroll(greetingProfile, "AI_REPLY_RECEIVED_GREETINGS") {
                         sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
                         sayHiNonSearchGestureInFlight = false
                         sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
@@ -636,7 +636,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                                 return true
                             }
                             if (host.accessibilityGateway.isWindowCurrent(activePage) &&
-                                host.profileTransaction.isProfileSurfacePresent() &&
+                                host.isProfileSurfacePresent() &&
                                 host.accessibilityGateway.isWindowCurrent(activePage)
                             ) {
                                 if (!greetingProfile.profileReadCompleted) {
@@ -664,7 +664,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                 }
                 if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs > SAYHI_PROFILE_BACK_TIMEOUT_MS) {
                     if (!greetingProfile.profileBackDialogPending &&
-                        (host.profileTransaction.isProfileSurfacePresent() ||
+                        (host.isProfileSurfacePresent() ||
                             greetingProfile.personalVisit?.let { visit ->
                                 host.observeNearbyPage()?.let { visit.owns(it, host.captureOcrTaskLease()) }
                             } == true)
@@ -682,7 +682,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                 if (sayHiRowTapFeedbackState == SayHiRowTapFeedbackState.WAITING &&
                     pendingSayHiRowTapSubmittedAtUptimeMs > 0L &&
                     SystemClock.uptimeMillis() - pendingSayHiRowTapSubmittedAtUptimeMs >=
-                    MomoSocialAdapter.SAYHI_CLICK_EVENT_SETTLE_MS
+                    MomoReceivedGreetingsWorkflowSettings.SAYHI_CLICK_EVENT_SETTLE_MS
                 ) {
                     // A missing event at the deadline is inconclusive, not proof that the tap
                     // hit the wrong control. Keep the transaction alive for late event delivery.
@@ -719,13 +719,13 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                     host.onLog("收到招呼详情导航：当前聊天已确认；尚缺独立身份或有效派发证据，保留事务，只读复核")
                     return true
                 }
-                if (host.profileTransaction.isProfileSurfacePresent()) {
+                if (host.isProfileSurfacePresent()) {
                     return returnFromUnverifiedSayHiDetailNavigation(
                         currentActivity,
                         "UNEXPECTED_PROFILE_STRUCTURE:$currentActivity"
                     )
                 }
-                if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs < MomoSocialAdapter.SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS) {
+                if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs < MomoReceivedGreetingsWorkflowSettings.SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS) {
                     return true
                 }
                 if (isReceivedGreetingsListStructureVisible()) {
@@ -799,13 +799,13 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
 
                 val nowWallClockMs = System.currentTimeMillis()
                 val elapsedMs = (nowWallClockMs - sayHiReadOnlyStageStartedAtMs).coerceAtLeast(0L)
-                if (elapsedMs >= MomoSocialAdapter.SAYHI_DETAIL_BACK_TIMEOUT_MS &&
+                if (elapsedMs >= MomoReceivedGreetingsWorkflowSettings.SAYHI_DETAIL_BACK_TIMEOUT_MS &&
                     sayHiDetailBackRecoveryWindowStartedAtUptimeMs == 0L
                 ) {
                     sayHiDetailBackRecoveryWindowStartedAtUptimeMs = nowUptimeMs
                     host.onLog(
                         "收到招呼详情页返回等待超时：已等待 ${elapsedMs}ms，未完成连续列表确认；" +
-                            "进入额外 ${MomoSocialAdapter.SAYHI_DETAIL_BACK_RECOVERY_TIMEOUT_MS}ms 安全恢复窗口，" +
+                            "进入额外 ${MomoReceivedGreetingsWorkflowSettings.SAYHI_DETAIL_BACK_RECOVERY_TIMEOUT_MS}ms 安全恢复窗口，" +
                             "仅当当前仍是 ChatActivity 且窗口/弹层复核通过时允许一次补救 BACK"
                     )
                 }
@@ -846,7 +846,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                 } else {
                     0L
                 }
-                if (recoveryWindowElapsedMs >= MomoSocialAdapter.SAYHI_DETAIL_BACK_RECOVERY_TIMEOUT_MS) {
+                if (recoveryWindowElapsedMs >= MomoReceivedGreetingsWorkflowSettings.SAYHI_DETAIL_BACK_RECOVERY_TIMEOUT_MS) {
                     host.onLog(
                         "收到招呼详情页返回仍未确认：初次等待与额外恢复窗口均已结束；" +
                             "补救 BACK 已尝试=${sayHiDetailBackRecoveryAttempted}；" +
@@ -877,7 +877,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         ) {
             val now = System.currentTimeMillis()
             val elapsedMs = (now - sayHiNavigationFlowController.receivedGreetingsEntryTapAtMs).coerceAtLeast(0L)
-            if (elapsedMs < MomoSocialAdapter.RECEIVED_GREETINGS_ENTRY_VERIFY_TIMEOUT_MS) {
+            if (elapsedMs < MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_VERIFY_TIMEOUT_MS) {
                 if (sayHiNavigationFlowController.lastReceivedGreetingsNavigationWaitActivityClass != currentActivity) {
                     sayHiNavigationFlowController.lastReceivedGreetingsNavigationWaitActivityClass = currentActivity
                     host.onLog(
@@ -893,7 +893,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             val sourceConfirmed = host.rootAccess.withActiveTargetRoot { root, window ->
                 window.packageName == host.targetPackage && window.windowId >= 0 &&
                     host.accessibilityGateway.isWindowCurrent(window) &&
-                    host.chatComponents.pageInspector.inspectRoot(
+                    host.inspectGreetingChatRoot(
                         AccessibilityNodeInfo.obtain(root), host.targetPackage, window.activityClass
                     ).pageType == MomoChatPageType.CHAT_LIST &&
                     host.accessibilityGateway.isWindowCurrent(window)
@@ -916,7 +916,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                 host.onLog("收到的招呼入口点击后已进入资料卡 Activity；等待卡片与顶部‘列表’控件稳定")
             }
             if (sayHiNavigationFlowController.sayHiCardListTapPending) {
-                if (System.currentTimeMillis() - sayHiNavigationFlowController.sayHiCardListTapAtMs < MomoSocialAdapter.SAYHI_CARD_LIST_VERIFY_TIMEOUT_MS) {
+                if (System.currentTimeMillis() - sayHiNavigationFlowController.sayHiCardListTapAtMs < MomoReceivedGreetingsWorkflowSettings.SAYHI_CARD_LIST_VERIFY_TIMEOUT_MS) {
                     return true
                 }
                 sayHiNavigationFlowController.sayHiCardListTapPending = false
@@ -986,7 +986,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             )
         }
         val currentMainPageType = host.rootAccess.withActiveTargetRoot { root, window ->
-            host.chatComponents.pageInspector.inspectRoot(
+            host.inspectGreetingChatRoot(
                 root = AccessibilityNodeInfo.obtain(root),
                 targetPackage = host.targetPackage,
                 activityClass = window.activityClass.ifBlank { currentActivity }
@@ -1015,7 +1015,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             sayHiNavigationFlowController.beginEntrySearch()
         }
         val now = System.currentTimeMillis()
-        if (now - sayHiNavigationFlowController.lastReceivedGreetingsEntryTapAtMs < MomoSocialAdapter.RECEIVED_GREETINGS_ENTRY_RETRY_COOLDOWN_MS) {
+        if (now - sayHiNavigationFlowController.lastReceivedGreetingsEntryTapAtMs < MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_RETRY_COOLDOWN_MS) {
             logReceivedGreetingsEntrySkip("ENTRY_RETRY_COOLDOWN_ACTIVE")
             return true
         }
@@ -1102,7 +1102,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
 
         val tapSubmittedAt = System.currentTimeMillis()
         val snapshotAgeMs = (tapSubmittedAt - tree.capturedAtEpochMs).coerceAtLeast(0L)
-        if (snapshotAgeMs > MomoSocialAdapter.RECEIVED_GREETINGS_PRE_TAP_MAX_SNAPSHOT_AGE_MS) {
+        if (snapshotAgeMs > MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_PRE_TAP_MAX_SNAPSHOT_AGE_MS) {
             logReceivedGreetingsEntrySkip("LATEST_SNAPSHOT_TOO_OLD:${snapshotAgeMs}ms")
             return true
         }
@@ -1133,7 +1133,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                 // Tap the session container's safe area, not the non-clickable TextView label.
                 preferredBounds = tapTarget.clickableAncestorBounds,
                 targetBounds = tapTarget.clickableAncestorBounds,
-                durationMs = MomoSocialAdapter.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
+                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY
             ),
             description = "陌陌收到的招呼入口安全点击",
@@ -1206,7 +1206,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
     internal fun dispatchSayHiCardListTap() {
         if (sayHiGestureInFlight || sayHiNavigationFlowController.sayHiCardListTapPending) return
         val now = System.currentTimeMillis()
-        if (now - sayHiNavigationFlowController.lastSayHiCardListTapAtMs < MomoSocialAdapter.SAYHI_CARD_LIST_TAP_COOLDOWN_MS) return
+        if (now - sayHiNavigationFlowController.lastSayHiCardListTapAtMs < MomoReceivedGreetingsWorkflowSettings.SAYHI_CARD_LIST_TAP_COOLDOWN_MS) return
 
         val first = inspectSayHiCardListTapTarget()
         if (first !is SayHiCardListTapInspection.Ready) {
@@ -1239,7 +1239,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             return
         }
         val snapshotAgeMs = (System.currentTimeMillis() - tree.capturedAtEpochMs).coerceAtLeast(0L)
-        if (snapshotAgeMs > MomoSocialAdapter.SAYHI_CARD_LIST_PRE_TAP_MAX_SNAPSHOT_AGE_MS) {
+        if (snapshotAgeMs > MomoReceivedGreetingsWorkflowSettings.SAYHI_CARD_LIST_PRE_TAP_MAX_SNAPSHOT_AGE_MS) {
             logSayHiCardListTapSkip("SNAPSHOT_TOO_OLD:${snapshotAgeMs}ms")
             return
         }
@@ -1272,7 +1272,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             intent = GestureIntent.Tap(
                 preferredBounds = target.tapBounds,
                 targetBounds = target.controlBounds,
-                durationMs = MomoSocialAdapter.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
+                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY
             ),
             description = "陌陌收到招呼资料卡点击列表入口",
@@ -1325,7 +1325,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
     internal fun inspectSayHiCardListTapTarget(): SayHiCardListTapInspection {
         val tree = host.accessibilityGateway.inspectActiveWindow(
             TreeInspectionRequest(
-                maxNodes = MomoSocialAdapter.NAVIGATION_EVIDENCE_MAX_NODES,
+                maxNodes = MomoReceivedGreetingsWorkflowSettings.NAVIGATION_EVIDENCE_MAX_NODES,
                 textCapture = NodeTextCapture.EPHEMERAL
             )
         ) ?: return SayHiCardListTapInspection.Rejected("ACTIVE_WINDOW_TREE_UNAVAILABLE")
@@ -1480,8 +1480,8 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         }
 
         val viewport = host.resolveSessionListSwipeViewport(fresh)
-        if (viewport == null || viewport.isEmpty || viewport.width < MomoSocialAdapter.MIN_SAFE_SESSION_SWIPE_WIDTH_PX ||
-            viewport.height < MomoSocialAdapter.MIN_SAFE_SESSION_SWIPE_HEIGHT_PX
+        if (viewport == null || viewport.isEmpty || viewport.width < MomoSocialAdapterSettings.MIN_SAFE_SESSION_SWIPE_WIDTH_PX ||
+            viewport.height < MomoSocialAdapterSettings.MIN_SAFE_SESSION_SWIPE_HEIGHT_PX
         ) {
             host.onLog("收到的招呼入口搜索暂缓：当前快照/悬浮控件状态下没有足够大的安全列表滑动区域；等待重取")
             return true
@@ -1511,7 +1511,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             intent = GestureIntent.VerticalSwipe(
                 viewport = viewport,
                 direction = direction,
-                durationMs = MomoSocialAdapter.RECEIVED_GREETINGS_ENTRY_SEARCH_SCROLL_DURATION_MS
+                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_SEARCH_SCROLL_DURATION_MS
             ),
             description = if (direction == VerticalSwipeDirection.UP) {
                 "收到的招呼入口搜索：沿普通消息列表向后续区域安全滚动"
@@ -1576,7 +1576,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
     ): ReceivedGreetingsTapInspection {
         val tree = host.accessibilityGateway.inspectActiveWindow(
             TreeInspectionRequest(
-                maxNodes = MomoSocialAdapter.NAVIGATION_EVIDENCE_MAX_NODES,
+                maxNodes = MomoReceivedGreetingsWorkflowSettings.NAVIGATION_EVIDENCE_MAX_NODES,
                 textCapture = NodeTextCapture.EPHEMERAL
             )
         ) ?: return ReceivedGreetingsTapInspection.Rejected("PRE_TAP_ACTIVE_WINDOW_TREE_UNAVAILABLE")
@@ -1664,7 +1664,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
     internal fun logReceivedGreetingsEntrySkip(reason: String) {
         val now = System.currentTimeMillis()
         if (reason != sayHiNavigationFlowController.lastReceivedGreetingsEntryDiagnostic ||
-            now - sayHiNavigationFlowController.lastReceivedGreetingsEntryDiagnosticAtMs >= MomoSocialAdapter.RECEIVED_GREETINGS_ENTRY_DIAGNOSTIC_INTERVAL_MS
+            now - sayHiNavigationFlowController.lastReceivedGreetingsEntryDiagnosticAtMs >= MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_DIAGNOSTIC_INTERVAL_MS
         ) {
             sayHiNavigationFlowController.lastReceivedGreetingsEntryDiagnostic = reason
             sayHiNavigationFlowController.lastReceivedGreetingsEntryDiagnosticAtMs = now
@@ -1735,14 +1735,14 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                         it.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED
                 }?.contactId?.takeIf(String::isNotBlank)
                 val currentKey = candidate?.let(MomoReceivedGreetingsIdentityFingerprintPolicy::rowKey)
-                if (attempt > MomoSocialAdapter.SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS ||
+                if (attempt > MomoReceivedGreetingsWorkflowSettings.SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS ||
                     (resolution.requiresIdentityRecheck &&
-                        selected.recoveryRecaptures >= MomoSocialAdapter.SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS)
+                        selected.recoveryRecaptures >= MomoReceivedGreetingsWorkflowSettings.SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS)
                 ) {
                     return yieldSayHiProfileReturnForCoverage(selected, resolution.reason, currentKey)
                 }
                 host.onLog("GREETING_PROFILE_RETURN_REIDENTIFICATION reason=${resolution.reason};" +
-                    "anchorHash=${selected.rowKey.take(12)};attempt=$attempt/$MomoSocialAdapter.SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS;processed=false")
+                    "anchorHash=${selected.rowKey.take(12)};attempt=$attempt/$MomoReceivedGreetingsWorkflowSettings.SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS;processed=false")
                 if (candidate != null && currentKey != null && verifiedId != null &&
                     resolution.requiresIdentityRecheck &&
                     !sayHiTraversalState.isProcessedRow(currentKey) &&
@@ -1820,7 +1820,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                 )
                 deferSayHiRow(selected.rowKey, result.name)
                 greetingProfile.transitionAvatarClickState(MomoAvatarClickTransactionState.AVATAR_RETRY_WAITING, "原招呼行已复核；identity=${result.name}", host.onLog)
-                host.profileTransaction.recordIdentityProfileReturn("AI_REPLY_RECEIVED_GREETINGS", selected.rowKey, tree.window, result,
+                host.recordIdentityProfileReturn("AI_REPLY_RECEIVED_GREETINGS", selected.rowKey, tree.window, result,
                     "ORIGINAL_GREETING_ROW_VERIFIED", "DEFER_CURRENT_ROW")
                 host.onLog("收到招呼身份复核：原始行已找到，但资料页 ID 未达到平台身份验证标准；不点击行容器或进入会话")
                 clearSayHiSelectedGreeting()
@@ -1898,7 +1898,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                 sourceStructureFingerprint = MomoReceivedGreetingsIdentityFingerprintPolicy.treeStructureFingerprint(tree)
             )
             sayHiSelectedGreeting = reboundSelection
-            host.profileTransaction.recordIdentityProfileReturn("AI_REPLY_RECEIVED_GREETINGS", selected.rowKey, tree.window,
+            host.recordIdentityProfileReturn("AI_REPLY_RECEIVED_GREETINGS", selected.rowKey, tree.window,
                 MomoIdentityVerificationResult.IDENTITY_VERIFIED, "ORIGINAL_GREETING_ROW_VERIFIED", "REVALIDATE_ROW_TAP")
             host.onLog("收到招呼身份复核：返回列表页面、原始行、平台身份和新建安全目标均已确认；绑定当前窗口代次后执行二次校验")
             val handled = dispatchSayHiReadOnlyRowTap(tree, row, target)
@@ -1910,7 +1910,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             }
             // A clipped exact row can also require scrolling. Bound this local recovery
             // instead of resetting its retry count merely because the old key is visible.
-            if (++sayHiProfileRowRecoveryAttempts > MomoSocialAdapter.SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS) {
+            if (++sayHiProfileRowRecoveryAttempts > MomoReceivedGreetingsWorkflowSettings.SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS) {
                 return yieldSayHiProfileReturnForCoverage(reboundSelection, "EXACT_ROW_NOT_FULLY_VISIBLE", selected.rowKey)
             }
             scheduleSayHiListSnapshotInspection(350L, "PROFILE_RETURN_ROW_NEEDS_SCROLL", retry = false)
@@ -2237,7 +2237,6 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         sayHiSelectedIdentityStatus = MomoPlatformIdentityStatus.MISSING
         greetingProfile.resetProfileCapture()
         // The existing fresh list/tree/row checks above establish these source-specific facts.
-        val identityOwner = host.sessionComponents.inboxIdentity
         greetingProfile.transitionAvatarClickState(MomoAvatarClickTransactionState.AVATAR_PAGE_READING, "收到招呼原列表快照已核验", host.onLog)
         greetingProfile.transitionAvatarClickState(MomoAvatarClickTransactionState.AVATAR_LOCATING, "收到招呼原始行头像目标已重新定位", host.onLog)
         greetingProfile.transitionAvatarClickState(MomoAvatarClickTransactionState.AVATAR_IDENTITY_VERIFYING, "收到招呼行身份及窗口目标已复核", host.onLog)
@@ -2252,19 +2251,19 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             intent = GestureIntent.Tap(
                 preferredBounds = target.preferredBounds,
                 targetBounds = target.targetBounds,
-                durationMs = MomoSocialAdapter.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
+                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY
             ),
             description = "陌陌收到招呼未读行头像身份读取（只读）",
             executionContext = executionContext
         )
         val callbackGeneration = sayHiRunGenerationGuard.capture()
-        host.profileTransaction.executeIdentityGesture(request, isCurrent = {
+        host.executeIdentityGesture(request, isCurrent = {
             sayHiRunGenerationGuard.isCurrent(callbackGeneration) &&
                 sayHiSelectedGreeting === selected &&
                 sayHiReadOnlyStage == SayHiReadOnlyStage.AVATAR_TAP_PENDING
         }) { outcome, reason, dispatched, deferred ->
-            host.profileTransaction.recordIdentityAvatarResult("AI_REPLY_RECEIVED_GREETINGS", request, outcome, reason, dispatched)
+            host.recordIdentityAvatarResult("AI_REPLY_RECEIVED_GREETINGS", request, outcome, reason, dispatched)
             greetingProfile.settleAvatarOutcome(outcome, host.onLog)
             sayHiNonSearchGestureInFlight = false
             when (outcome) {
@@ -2372,7 +2371,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             intent = GestureIntent.Tap(
                 preferredBounds = target.preferredBounds,
                 targetBounds = target.targetBounds,
-                durationMs = MomoSocialAdapter.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
+                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY
             ),
             description = "陌陌收到招呼用户行安全区域进入聊天详情",
@@ -2755,7 +2754,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         target: MomoIdentityTapTarget
     ): MomoSayHiTapReadiness {
         val metrics = host.accessibilityGateway.displayMetrics()
-        val fresh = System.currentTimeMillis() - tree.capturedAtEpochMs <= MomoSocialAdapter.SAYHI_ROW_PRE_TAP_MAX_SNAPSHOT_AGE_MS
+        val fresh = System.currentTimeMillis() - tree.capturedAtEpochMs <= MomoReceivedGreetingsWorkflowSettings.SAYHI_ROW_PRE_TAP_MAX_SNAPSHOT_AGE_MS
         return MomoSayHiTapReadinessPolicy.evaluate(
             snapshotFresh = fresh,
             packageMatches = tree.window.packageName == host.targetPackage,
@@ -2801,7 +2800,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         val callbackGeneration = sayHiRunGenerationGuard.capture()
         fun visitCurrent(): Boolean = sayHiRunGenerationGuard.isCurrent(callbackGeneration) &&
             sayHiSelectedGreeting?.rowKey == selected.rowKey
-        val step = host.profileTransaction.advanceIdentityProfileCapture(
+        val step = host.advanceIdentityProfileCapture(
             capture = greetingProfile,
             taskId = "AI_REPLY_RECEIVED_GREETINGS",
             ageMs = ageMs,
@@ -2848,7 +2847,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             is IdentityProfileReadStep.Finished -> step.readout
         }
         if (readout.status == MomoPlatformIdentityStatus.CONFIRMED && !readout.value.isNullOrBlank()) {
-            val resolved = host.sessionComponents.inboxIdentity.resolveCapturedProfileIdentity(
+            val resolved = host.resolveCapturedProfileIdentity(
                 snapshotId = "sayhi-${System.currentTimeMillis()}-${selected.rowKey.take(12)}",
                 displayName = selected.displayName,
                 platformUserId = readout.value,
@@ -3031,7 +3030,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         val stage = sayHiReadOnlyStage
         val generation = sayHiRunGenerationGuard.capture()
         if (greetingProfile.personalVisit != null && greetingProfile.profileReadCompleted) {
-            return host.profileTransaction.advanceAiPersonalVisit(greetingProfile, {
+            return host.advanceAiPersonalVisit(greetingProfile, {
                 sayHiSelectedGreeting === selected && sayHiReadOnlyStage == stage &&
                     sayHiRunGenerationGuard.isCurrent(generation)
             }) {
@@ -3039,7 +3038,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                 sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
             }
         }
-        return host.profileTransaction.submitVerifiedProfileBackNavigation(
+        return host.submitVerifiedProfileBackNavigation(
             capture = greetingProfile,
             ownerCurrent = {
                 sayHiSelectedGreeting === selected && sayHiReadOnlyStage == stage &&
@@ -3137,16 +3136,16 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         if (!greetingRowVisitCurrent() || !sayHiRowTapCompleted || sayHiGestureInFlight ||
             greetingRowClickSourceEvidence() != ActionTargetEvidence.MISSING ||
             pendingSayHiRowTapSubmittedAtUptimeMs <= 0L ||
-            SystemClock.uptimeMillis() - pendingSayHiRowTapSubmittedAtUptimeMs < MomoSocialAdapter.SAYHI_CLICK_EVENT_SETTLE_MS ||
+            SystemClock.uptimeMillis() - pendingSayHiRowTapSubmittedAtUptimeMs < MomoReceivedGreetingsWorkflowSettings.SAYHI_CLICK_EVENT_SETTLE_MS ||
             greetingOriginalVerifiedContactId() == null || !greetingDetailHeaderMatches(detail) ||
             pendingGreetingDetailIdentityAnchor != null || sayHiDetailIdentityProof != null ||
-            sayHiDetailIdentityRecheckFailure != null || host.sessionComponents.inboxIdentity.pendingInboxIdentityCapture != null
+            sayHiDetailIdentityRecheckFailure != null || host.pendingInboxIdentityCapture() != null
         ) return false
         // A first stable observation at the deadline gets one attempt; failures do not
         // extend the old deadline. A dispatched profile child has its existing timeouts.
         val elapsed = System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs
         return sayHiReadOnlyStageStartedAtMs > 0L && elapsed >= 0L &&
-            (!sayHiDetailIdentityRecheckAttempted || elapsed < MomoSocialAdapter.SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS)
+            (!sayHiDetailIdentityRecheckAttempted || elapsed < MomoReceivedGreetingsWorkflowSettings.SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS)
     }
 
     /** Use the existing chat-avatar/profile/BACK transaction under the greeting lease.
@@ -3170,7 +3169,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         }
         pendingGreetingDetailIdentityAnchor = anchor
         val request = host.requestContactIdentityCapture(anchor)
-        if (!host.sessionComponents.inboxIdentity.hasObservedCapture(anchor.opaqueKey())) {
+        if (!host.hasObservedIdentityCapture(anchor.opaqueKey())) {
             if (pendingGreetingDetailIdentityAnchor === anchor) pendingGreetingDetailIdentityAnchor = null
             recordGreetingDetailIdentityRecheck(detail.first, "RETRYABLE", "PROFILE_CAPTURE_${request.name}")
         } else {
@@ -3182,15 +3181,14 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
     /** Consume the shared capture's exact visit return receipt and identity result. */
     internal fun finishGreetingDetailIdentityRecheck() {
         val anchor = pendingGreetingDetailIdentityAnchor ?: return
-        val owner = host.sessionComponents.inboxIdentity
         val key = anchor.opaqueKey()
-        if (owner.hasObservedCapture(key)) return
-        val returned = owner.hasObservedReturn(key)
-        val outcome = if (returned) owner.observeContactIdentityCapture(
+        if (host.hasObservedIdentityCapture(key)) return
+        val returned = host.hasObservedIdentityReturn(key)
+        val outcome = if (returned) host.observeContactIdentityCapture(
             anchor, { ContactIdentityCaptureRequestResult.RETRY_LATER }, host.onLog
         ) else null
-        val returnConsumed = returned && owner.consumeObservedReturn(key)
-        owner.cancelObservedCapture(key)
+        val returnConsumed = returned && host.consumeObservedIdentityReturn(key)
+        host.cancelObservedIdentityCapture(key)
         if (pendingGreetingDetailIdentityAnchor !== anchor) return
         pendingGreetingDetailIdentityAnchor = null
         if (!greetingRowVisitCurrent()) return
@@ -3230,7 +3228,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
 
     internal fun retireGreetingDetailIdentityRecheck() {
         pendingGreetingDetailIdentityAnchor?.let {
-            host.sessionComponents.inboxIdentity.cancelObservedCapture(it.opaqueKey())
+            host.cancelObservedIdentityCapture(it.opaqueKey())
         }
         pendingGreetingDetailIdentityAnchor = null
         sayHiDetailIdentityProof = null
@@ -3278,7 +3276,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         return NavigationTransactionPolicy.shouldIsolateUnverifiedDestination(
             ActionTargetEvidence.MISSING, destinationConfirmed = true,
             observationDeadlineReached = sayHiReadOnlyStageStartedAtMs > 0L &&
-                elapsed >= MomoSocialAdapter.SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS
+                elapsed >= MomoReceivedGreetingsWorkflowSettings.SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS
         )
     }
 
@@ -3311,7 +3309,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             return true
         }
         val selected = sayHiSelectedGreeting
-        if (host.profileTransaction.isProfileSurfacePresent()) {
+        if (host.isProfileSurfacePresent()) {
             selected?.let { if (!sayHiTraversalState.isDeferredRow(it.rowKey)) deferSayHiRow(it.rowKey, "DETAIL_NAVIGATION_UNVERIFIED") }
             sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
             val accepted = requestSayHiProfileBack()
@@ -3507,7 +3505,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                 it.window.generation == snapshot.windowGeneration && visit.owns(it, host.captureOcrTaskLease())
             } == true) return true
         // Fresh shared profile structure; no ID or nickname required.
-        return host.profileTransaction.isProfileSurfacePresent()
+        return host.isProfileSurfacePresent()
     }
 
     override fun receivedGreetingsEntryCardNavigationEvidence(snapshot: ChatPageSnapshot): String? {
@@ -3541,7 +3539,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                 listActivityClass = MomoSayHiPageContract.LIST_ACTIVITY,
                 freshTargetWindowObserved = snapshot.windowGeneration > 0L && snapshot.scannedNodeCount > 0,
                 nowMs = System.currentTimeMillis(),
-                timeoutMs = MomoSocialAdapter.RECEIVED_GREETINGS_ENTRY_VERIFY_TIMEOUT_MS
+                timeoutMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_VERIFY_TIMEOUT_MS
             )
         ) return true
         if (snapshot.packageName != host.targetPackage ||
@@ -3576,10 +3574,10 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         ) return true
         // Read the adapter's original transaction state and deadline; never extend either.
         val timeoutMs = when (sayHiReadOnlyStage) {
-            SayHiReadOnlyStage.AVATAR_TAP_PENDING -> MomoSocialAdapter.SAYHI_GESTURE_TERMINAL_TIMEOUT_MS
+            SayHiReadOnlyStage.AVATAR_TAP_PENDING -> MomoReceivedGreetingsWorkflowSettings.SAYHI_GESTURE_TERMINAL_TIMEOUT_MS
             SayHiReadOnlyStage.ROW_TAP_PENDING -> {
                 if (sayHiRowTapFeedbackState == SayHiRowTapFeedbackState.REJECTED) return false
-                MomoSocialAdapter.SAYHI_GESTURE_TERMINAL_TIMEOUT_MS
+                MomoReceivedGreetingsWorkflowSettings.SAYHI_GESTURE_TERMINAL_TIMEOUT_MS
             }
             SayHiReadOnlyStage.WAITING_PROFILE -> SAYHI_PROFILE_PAGE_TIMEOUT_MS
             SayHiReadOnlyStage.PROFILE_SCROLL_PENDING -> {
@@ -3592,11 +3590,11 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             }
             SayHiReadOnlyStage.WAITING_DETAIL -> {
                 if (sayHiRowTapFeedbackState == SayHiRowTapFeedbackState.REJECTED) return false
-                MomoSocialAdapter.SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS
+                MomoReceivedGreetingsWorkflowSettings.SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS
             }
             SayHiReadOnlyStage.DETAIL_BACK_PENDING -> {
                 if (sayHiDetailBackSourceWindow == null) return false
-                MomoSocialAdapter.SAYHI_DETAIL_BACK_TIMEOUT_MS
+                MomoReceivedGreetingsWorkflowSettings.SAYHI_DETAIL_BACK_TIMEOUT_MS
             }
             else -> return false
         }
@@ -3773,7 +3771,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
                 sayHiPendingNoSendReturnRow == null &&
                 !sayHiNavigationFlowController.receivedGreetingsEntryTapPending &&
                 !sayHiNavigationFlowController.sayHiCardListTapPending &&
-                host.sessionComponents.inboxIdentity.pendingInboxIdentityCapture == null &&
+                host.pendingInboxIdentityCapture() == null &&
                 runCatching {
                     host.receivedGreetingsSendReturnRepository.loadAll().none {
                         it.phase == ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED
@@ -3794,7 +3792,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
             host.onLog("收到的招呼任务返回[CHECKPOINT_NOT_SAVED]：未保存遍历进度；不提交返回")
             return ReceivedGreetingsBackResult.REJECTED
         }
-        val target = host.pageNavigation.findPageReturnTarget(MomoNavigationController.ReturnSource.GREETINGS, sourceWindow)
+        val target = host.findGreetingPageReturnTarget(sourceWindow)
             ?: return ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
         val id = "greeting-handoff-return-${java.util.UUID.randomUUID()}"
         completionBackCommandId = id
@@ -3803,10 +3801,10 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         val caller = Thread.currentThread()
         var submitting = true
         var inlineResult: ReceivedGreetingsBackResult? = null
-        host.pageNavigation.submitPageReturn(target, id, ::current, {
+        host.submitGreetingPageReturn(target, id, ::current, {
             current() && mayWrite() && idleSource() && freshListWindow() == sourceWindow
         }) { fact ->
-            if (!current()) return@submitPageReturn
+            if (!current()) return@submitGreetingPageReturn
             completionBackCommandId = null
             val result = if (!NavigationTransactionPolicy.requiresDestinationVerification(
                     GlobalActionEvidence(fact, "GREETINGS_HANDOFF_RETURN")
@@ -3834,14 +3832,14 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         // Do not invoke the general chat inspection path here: it can advance a separate
         // identity transaction. Use the same existing root-based page classifier read-only.
         if (sayHiGestureInFlight || receivedGreetingsEntrySearchGestureInFlight ||
-            host.sessionComponents.inboxIdentity.pendingInboxIdentityCapture != null
+            host.pendingInboxIdentityCapture() != null
         ) return false
         val inboxConfirmed = host.rootAccess.withActiveTargetRoot { root, window ->
             if (window.packageName != host.targetPackage || window.windowId < 0 ||
                 !host.accessibilityGateway.isWindowCurrent(window) ||
                 MomoReceivedGreetingsSurfaceFingerprint.hasReceivedGreetingsListFingerprint(root, host.targetPackage)
             ) return@withActiveTargetRoot false
-            val inspection = host.chatComponents.pageInspector.inspectRoot(
+            val inspection = host.inspectGreetingChatRoot(
                 root = AccessibilityNodeInfo.obtain(root),
                 targetPackage = host.targetPackage,
                 activityClass = window.activityClass.ifBlank { host.activityClass() }
@@ -4036,7 +4034,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         }
         if (tree.window.packageName != host.targetPackage || !host.accessibilityGateway.isWindowCurrent(tree.window)) return false
         if (tree.truncated) {
-            val partialRecorded = host.sessionComponents.sampleStore.recordNodeTree(tree, MomoNodeTreeCapturePriorityPolicy.classify(tree.window.activityClass))
+            val partialRecorded = host.recordGreetingNodeTree(tree, MomoNodeTreeCapturePriorityPolicy.classify(tree.window.activityClass))
             if (partialRecorded) {
                 host.onLog(
                     "收到招呼列表不完整快照已排入样本串行写入：scope=$snapshotScopeLabel；" +
@@ -4062,7 +4060,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
         }
         // This is the same immutable snapshot used by the page inspector. Persist only its
         // structural metadata; NodeDumpFormatter excludes all text and descriptions.
-        val nodeTreeRecorded = host.sessionComponents.sampleStore.recordNodeTree(tree, MomoNodeTreeCapturePriorityPolicy.classify(tree.window.activityClass))
+        val nodeTreeRecorded = host.recordGreetingNodeTree(tree, MomoNodeTreeCapturePriorityPolicy.classify(tree.window.activityClass))
         if (nodeTreeRecorded) {
             host.onLog(
                 "节点树样本已排入本次采集归档写入队列：Activity=${tree.window.activityClass}；" +
@@ -4731,7 +4729,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoSocialAdapter
     }
 
     internal fun resetReceivedGreetingsProfileCapture() {
-        synchronized(host.sessionComponents.inboxIdentity.inboxIdentityCaptureLock) {
+        synchronized(host.greetingIdentityCaptureLock()) {
             greetingProfile.resetProfileCapture()
         }
     }

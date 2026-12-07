@@ -1,6 +1,6 @@
 package com.freedom.features.aireply.receivedgreetings
 
-import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
+import com.freedom.features.aireply.shared.task.AiReplyTaskYieldReason
 
 import com.freedom.features.aireply.shared.task.AiReplyTaskLeasePort
 import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPagePort
@@ -17,6 +17,16 @@ import com.freedom.core.runtime.ScheduledTask
 import com.freedom.core.runtime.TaskScheduler
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure
+import com.freedom.features.aireply.shared.read.captureOutgoingSendEvidenceKeys
+import com.freedom.features.aireply.shared.read.AiReplyPageReadPurpose
+import com.freedom.features.recovery.RecoveryScheduler
+import com.freedom.features.aireply.ports.ChatPageSnapshot
+import com.freedom.features.aireply.shared.session.chatHeaderMatchMode
+import com.freedom.features.aireply.shared.session.collectChatWindowEvidence
+import com.freedom.features.aireply.shared.session.verifyChatWindowEvidence
+import com.freedom.features.aireply.shared.session.verifiedPlatformContactId
+import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
+import com.freedom.features.aireply.ObservationStatus
 
 /**
  * Source-anchored greeting chat binding. This is evidence, not a UI-operation lease:
@@ -42,6 +52,44 @@ internal data class ConfirmedGreetingSend(
     var sendJournalSaved: Boolean = false
 )
 
+/** Fresh, read-only host facts for one admission check; this value owns no lifecycle state. */
+internal data class GreetingAdmissionContext(
+    val sessionRunStarted: Boolean,
+    val aiReplyActive: Boolean,
+    val taskActive: Boolean,
+    val taskOwned: Boolean,
+    val recoveryPending: Boolean,
+    val recoverySourceTaskId: String?,
+    val recoveryRunGeneration: Long,
+    val runGeneration: Long,
+    val visitToken: String,
+    val detailReady: Boolean,
+    val rowKeyHash: String?,
+    val contactIdentity: ContactRowIdentity?,
+    val displayName: String?,
+    val targetPackage: String,
+    val taskLease: TaskLease?,
+    val hasTaskCoordinator: Boolean
+)
+
+internal data class GreetingEntryCardEvidenceContext(
+    val observationStatus: ObservationStatus,
+    val activeTaskId: String?,
+    val publishedRunGeneration: Long,
+    val currentRunGeneration: Long,
+    val targetPackage: String,
+    val sessionRunStarted: Boolean,
+    val userInteractionActive: Boolean,
+    val awaitingNormalInboxAfterReturn: Boolean,
+    val sendConfirmationPending: Boolean,
+    val conversationDraftPending: Boolean,
+    val sendControlRecoveryPending: Boolean,
+    val recoveryPending: Boolean,
+    val recoverySourceTaskId: String?,
+    val recoveryRouteId: String?,
+    val greetingsRouteId: String
+)
+
 /**
  * 收到招呼业务流程控制器。
  *
@@ -50,11 +98,273 @@ internal data class ConfirmedGreetingSend(
  * 这些能力仍由页面观察层和 ChatPagePort 适配器提供。
  */
 internal class ReceivedGreetingsTaskFlowController(
-    ownership: AiReplyTaskLeasePort,
-    pagePort: ReceivedGreetingsPagePort?,
+    private val ownership: AiReplyTaskLeasePort,
+    private val pagePort: ReceivedGreetingsPagePort?,
     private val pageRecognizer: MomoReceivedGreetingsPageRecognizer? = null,
     private val pageArrivalWatcher: ReceivedGreetingsPageArrivalWatcher? = null
 ) {
+    internal data class GreetingChatEvidence(
+        val rowKeyHash: String,
+        val contactId: String,
+        val normalizedDisplayName: String,
+        val chatTitleKey: String,
+        val windowSessionKey: String,
+        val taskLease: TaskLease?
+    )
+
+    internal sealed interface GreetingChatAdmission {
+        data class Ready(val evidence: GreetingChatEvidence) : GreetingChatAdmission
+        data class Rejected(val reason: String) : GreetingChatAdmission
+    }
+
+    fun inspectGreetingChatAdmission(
+        snapshot: ChatPageSnapshot,
+        requireDetailReady: Boolean,
+        recoveringOriginalVisit: Boolean,
+        context: GreetingAdmissionContext
+    ): GreetingChatAdmission {
+        if (!context.sessionRunStarted || !context.aiReplyActive) return GreetingChatAdmission.Rejected("RUN_NOT_ACTIVE")
+        val recoveryRead = recoveringOriginalVisit && context.recoveryPending &&
+            context.recoverySourceTaskId == ReceivedGreetingsTaskController.TASK_ID &&
+            context.recoveryRunGeneration == context.runGeneration && greetingChatBinding != null
+        if ((!context.taskActive && !recoveryRead) || !context.taskOwned) {
+            return GreetingChatAdmission.Rejected("TASK_NOT_OWNED")
+        }
+        if (context.recoveryPending && !recoveryRead) return GreetingChatAdmission.Rejected("RECOVERY_PENDING")
+        if (requireDetailReady && !context.detailReady) return GreetingChatAdmission.Rejected("DETAIL_NOT_VERIFIED")
+        val rowHash = context.rowKeyHash?.takeIf(String::isNotBlank)
+            ?: return GreetingChatAdmission.Rejected("SOURCE_ROW_NOT_BOUND")
+        val contactId = verifiedPlatformContactId(context.contactIdentity)
+            ?: return GreetingChatAdmission.Rejected("PLATFORM_ID_NOT_VERIFIED")
+        if (chatHeaderMatchMode(snapshot, context.displayName) == null) {
+            return GreetingChatAdmission.Rejected("CHAT_HEADER_MISMATCH")
+        }
+        val observedWindowEvidence = collectChatWindowEvidence(snapshot)
+        val verifiedWindowEvidence = verifyChatWindowEvidence(
+            snapshot, context.targetPackage, observedWindowEvidence
+        ) ?: return GreetingChatAdmission.Rejected("CHAT_WINDOW_NOT_VERIFIED")
+        if (context.hasTaskCoordinator && (context.taskLease == null ||
+                context.taskLease.taskId != ReceivedGreetingsTaskController.TASK_ID ||
+                context.taskLease.runGeneration != context.runGeneration)
+        ) return GreetingChatAdmission.Rejected("TASK_LEASE_CHANGED")
+        return GreetingChatAdmission.Ready(
+            GreetingChatEvidence(
+                rowKeyHash = rowHash,
+                contactId = contactId,
+                normalizedDisplayName = ChatSessionManagementPolicy.normalizeSessionTitle(context.displayName),
+                chatTitleKey = verifiedWindowEvidence.chatTitleKey,
+                windowSessionKey = verifiedWindowEvidence.windowSessionKey,
+                taskLease = context.taskLease
+            )
+        )
+    }
+
+    fun greetingBindingRejectReason(
+        snapshot: ChatPageSnapshot,
+        expected: GreetingChatBinding?,
+        context: GreetingAdmissionContext
+    ): String? {
+        val binding = expected ?: return "BINDING_MISSING"
+        if (!context.sessionRunStarted || !context.aiReplyActive) return "RUN_NOT_ACTIVE"
+        if (!context.taskActive || !context.taskOwned) return "TASK_NOT_OWNED"
+        if (context.recoveryPending) return "RECOVERY_PENDING"
+        if (binding !== greetingChatBinding || binding.visitToken != context.visitToken) return "READ_GENERATION_CHANGED"
+        if (binding.runGeneration != context.runGeneration) return "RUN_GENERATION_CHANGED"
+        return when (val admission = inspectGreetingChatAdmission(
+            snapshot, requireDetailReady = false, recoveringOriginalVisit = false, context = context
+        )) {
+            is GreetingChatAdmission.Rejected -> when (admission.reason) {
+                "SOURCE_ROW_NOT_BOUND" -> "GREETING_ROW_CHANGED"
+                "PLATFORM_ID_NOT_VERIFIED" -> "CONTACT_ID_CHANGED"
+                "CHAT_WINDOW_NOT_VERIFIED" -> "CHAT_WINDOW_OR_SESSION_CHANGED"
+                else -> admission.reason
+            }
+            is GreetingChatAdmission.Ready -> compareGreetingBindingEvidence(
+                binding, admission.evidence,
+                leaseMatches = !context.hasTaskCoordinator ||
+                    (binding.taskLease != null && binding.taskLease == admission.evidence.taskLease)
+            )
+        }
+    }
+
+    fun greetingBoundReadPreparationRejectReason(
+        snapshot: ChatPageSnapshot,
+        expected: GreetingChatBinding?,
+        context: GreetingAdmissionContext
+    ): String? {
+        val binding = expected ?: return "BINDING_MISSING"
+        if (!context.sessionRunStarted || !context.aiReplyActive) return "RUN_NOT_ACTIVE"
+        if (!context.taskActive || !context.taskOwned) return "TASK_NOT_OWNED"
+        if (context.recoveryPending) return "RECOVERY_PENDING"
+        if (binding !== greetingChatBinding || binding.visitToken != context.visitToken) {
+            return "READ_GENERATION_CHANGED"
+        }
+        if (binding.runGeneration != context.runGeneration) return "RUN_GENERATION_CHANGED"
+        if (context.hasTaskCoordinator) {
+            val lease = context.taskLease
+            if (lease == null || lease.taskId != ReceivedGreetingsTaskController.TASK_ID ||
+                lease.runGeneration != context.runGeneration || binding.taskLease == null || lease != binding.taskLease
+            ) return "TASK_LEASE_CHANGED"
+        }
+        if (snapshot.packageName != context.targetPackage ||
+            snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE
+        ) return "CHAT_DETAIL_NOT_CONFIRMED"
+        val visibleTitle = snapshot.conversationIdentityKey()
+        if (visibleTitle != null && visibleTitle != binding.chatTitleKey) return "CHAT_HEADER_MISMATCH"
+        val messageWindow = snapshot.messageListTarget?.window ?: return "MESSAGE_LIST_WINDOW_UNAVAILABLE"
+        if (messageWindow.packageName != context.targetPackage || messageWindow.windowId < 0 ||
+            messageWindow.generation <= 0L ||
+            (snapshot.windowGeneration > 0L && snapshot.windowGeneration != messageWindow.generation)
+        ) return "CHAT_WINDOW_OR_SESSION_CHANGED"
+        val expectedWindowPrefix = binding.windowSessionKey.substringBefore("|conversation=")
+        val observedWindowPrefix = "${messageWindow.packageName}|${messageWindow.windowId}|${messageWindow.generation}"
+        if (expectedWindowPrefix.isBlank() || observedWindowPrefix != expectedWindowPrefix) {
+            return "CHAT_WINDOW_OR_SESSION_CHANGED"
+        }
+        if (snapshot.nodeTreeProbeWalkIncomplete || hasOffscreenGreetingChatLocators(snapshot)) {
+            return "CHAT_SCAN_NOT_SAFE"
+        }
+        return null
+    }
+
+    fun isVerifiedRecoveredGreetingDetail(
+        snapshot: ChatPageSnapshot,
+        context: GreetingAdmissionContext,
+        userInteractionActive: Boolean
+    ): Boolean {
+        val binding = greetingChatBinding ?: return false
+        if (binding.runGeneration != context.runGeneration || userInteractionActive ||
+            snapshot.nodeTreeProbeWalkIncomplete || hasOffscreenGreetingChatLocators(snapshot)
+        ) return false
+        val evidence = (inspectGreetingChatAdmission(
+            snapshot, requireDetailReady = false, recoveringOriginalVisit = true, context = context
+        ) as? GreetingChatAdmission.Ready)?.evidence ?: return false
+        return compareGreetingBindingEvidence(binding, evidence,
+            leaseMatches = evidence.taskLease == binding.taskLease) == null
+    }
+
+    fun ensureGreetingChatBinding(
+        snapshot: ChatPageSnapshot,
+        context: GreetingAdmissionContext,
+        invalidatePendingMessageRead: () -> Unit,
+        onLog: (String) -> Unit
+    ): Boolean {
+        if (greetingBoundReadPreparationRejectReason(snapshot, greetingChatBinding, context) == null) return true
+        if (greetingBindingRejectReason(snapshot, greetingChatBinding, context) == null) return true
+        if (greetingChatBinding != null) return false
+        if (hasOffscreenGreetingChatLocators(snapshot)) {
+            onLog("GREETING_CHAT_BINDING_DEFERRED reason=CHAT_LOCATORS_OFFSCREEN")
+            return false
+        }
+        val admission = inspectGreetingChatAdmission(
+            snapshot, requireDetailReady = true, recoveringOriginalVisit = false, context = context
+        )
+        if (admission is GreetingChatAdmission.Rejected) {
+            onLog("GREETING_CHAT_BINDING_REJECTED reason=${admission.reason}")
+            return false
+        }
+        val evidence = (admission as GreetingChatAdmission.Ready).evidence
+        if (greetingChatBinding != null) invalidatePendingMessageRead()
+        replaceGreetingVisit {
+            GreetingChatBinding(
+                rowKeyHash = evidence.rowKeyHash,
+                contactId = evidence.contactId,
+                normalizedDisplayName = evidence.normalizedDisplayName,
+                chatTitleKey = evidence.chatTitleKey,
+                windowSessionKey = evidence.windowSessionKey,
+                runGeneration = context.runGeneration,
+                visitToken = context.visitToken,
+                taskLease = evidence.taskLease
+            )
+        }
+        onLog("GREETING_CHAT_BINDING_CREATED rowHash=${evidence.rowKeyHash.take(12)}; idVerified=true; " +
+            "windowBound=true; taskLeaseBound=${evidence.taskLease != null}; historyLookup=false")
+        return true
+    }
+
+    fun currentEntryCardEvidence(
+        snapshot: ChatPageSnapshot,
+        context: GreetingEntryCardEvidenceContext
+    ): String? {
+        if (!context.sessionRunStarted || context.userInteractionActive ||
+            context.awaitingNormalInboxAfterReturn || context.sendConfirmationPending ||
+            context.conversationDraftPending || context.sendControlRecoveryPending ||
+            context.observationStatus != ObservationStatus.CONFIRMED_PAGE ||
+            snapshot.packageName != context.targetPackage || snapshot.pageKind != ChatPageKind.NON_CHAT ||
+            context.publishedRunGeneration != context.currentRunGeneration
+        ) return null
+        val ownedNavigation = !context.recoveryPending && isActive &&
+            context.activeTaskId == ReceivedGreetingsTaskController.TASK_ID &&
+            ownership.owns(ReceivedGreetingsTaskController.TASK_ID)
+        val sameTaskRecovery = context.recoveryPending &&
+            context.recoverySourceTaskId == ReceivedGreetingsTaskController.TASK_ID &&
+            context.recoveryRouteId == context.greetingsRouteId &&
+            context.publishedRunGeneration == context.currentRunGeneration
+        if (!ownedNavigation && !sameTaskRecovery) return null
+        return runCatching {
+            pagePort?.receivedGreetingsEntryCardNavigationEvidence(snapshot)
+        }.getOrNull()?.takeIf(String::isNotBlank)
+    }
+
+    fun completeConfirmedGreetingSend(
+        scheduler: TaskScheduler,
+        batch: ChatMessageBatch,
+        snapshot: ChatPageSnapshot,
+        context: GreetingAdmissionContext,
+        ownerCurrent: (GreetingChatBinding) -> Boolean,
+        sourceCurrent: (GreetingChatBinding) -> Boolean,
+        persistSendFact: (String) -> Boolean,
+        persistFinalSample: (ChatPageSnapshot, ChatMessageBatch, String?, ContactRowIdentity?) -> Int,
+        scheduleRecoveryRetry: (String) -> Unit,
+        requestReturn: (() -> Boolean, () -> Boolean, (Boolean) -> Unit) -> Boolean,
+        invalidateMessageRead: () -> Unit,
+        scheduleFullInspection: (Long) -> Unit,
+        returnInspectionDelayMs: Long,
+        onLog: (String) -> Unit
+    ) {
+        val confirmed = confirmedGreetingSend ?: return
+        val reason = greetingBindingRejectReason(snapshot, confirmed.binding, context)
+        if (reason != null || batch.windowSessionKey != confirmed.binding.windowSessionKey) {
+            onLog("GREETING_SEND_RETURN_BLOCKED reason=${reason ?: "MESSAGE_WINDOW_MISMATCH"}")
+            return
+        }
+        if (!confirmed.sendJournalSaved) {
+            val recorded = runCatching { persistSendFact(confirmed.confirmationId) }.getOrDefault(false)
+            if (!recorded) {
+                onLog("GREETING_SEND_RETURN_BLOCKED reason=SEND_FACT_NOT_PERSISTED")
+                scheduleRecoveryRetry("收到招呼回复已确认但发送事实持久化失败；保留本次事务，不返回、不重复发送")
+                return
+            }
+            confirmed.sendJournalSaved = true
+            onLog("GREETING_SEND_FACT_PERSISTED：已确认发送事实落盘；尚未确认安全返回")
+        }
+        if (!confirmed.finalSampleSaved) {
+            val sampleIndex = runCatching {
+                persistFinalSample(snapshot, batch, currentDisplayName(), currentContactIdentity())
+            }.getOrDefault(0)
+            if (sampleIndex <= 0) {
+                onLog("GREETING_SEND_RETURN_BLOCKED reason=FINAL_CHAT_SAMPLE_NOT_SAVED")
+                scheduleRecoveryRetry("收到招呼发送已确认，最终聊天样本未保存；不标记完成、不重复发送")
+                return
+            }
+            confirmed.finalSampleSaved = true
+        }
+        submitDetailReturn(
+            scheduler, ownerCurrent, sourceCurrent,
+            { owner, source, result -> completeDetailInspection(true, owner, source, result) },
+            { returned ->
+                if (returned) {
+                    onLog("GREETING_RETURN_BACK_ACCEPTED：发送事实及最终聊天已保存；已取得返回执行事实，等待列表双快照确认")
+                    invalidateMessageRead()
+                    scheduleFullInspection(returnInspectionDelayMs)
+                } else {
+                    onLog("GREETING_SEND_RETURN_BLOCKED reason=SAFE_BACK_NOT_CONFIRMED")
+                    scheduleRecoveryRetry("收到招呼发送已确认，但安全返回未通过；保持原聊天，不重复发送")
+                }
+            }
+        )
+    }
+
     enum class StartResult { STARTED, NOT_SUPPORTED, OWNERSHIP_REJECTED, START_FAILED }
     enum class DecisionKind {
         ENTRY_NOT_FOUND,
@@ -85,6 +395,47 @@ internal class ReceivedGreetingsTaskFlowController(
     var latestGreetingMessageBatch: ChatMessageBatch? = null
     private class ModelFailureLane { var failure: AiReplyPreSendModelFailure? = null; var task: ScheduledTask? = null; var generation = 0L }
     private val modelFailureLane = ModelFailureLane()
+    private var pendingDetailReturnBinding: GreetingChatBinding? = null
+
+    /** Keeps the original visit bound while the page adapter performs one authorized return. */
+    fun submitDetailReturn(
+        scheduler: TaskScheduler,
+        ownerCurrent: (GreetingChatBinding) -> Boolean,
+        sourceCurrent: (GreetingChatBinding) -> Boolean,
+        request: (() -> Boolean, () -> Boolean, (Boolean) -> Unit) -> Boolean,
+        onResult: (Boolean) -> Unit
+    ): Boolean {
+        val binding = greetingChatBinding ?: return false
+        if (pendingDetailReturnBinding === binding) return true
+        val callbackReceived = java.util.concurrent.atomic.AtomicBoolean(false)
+        val callingThread = Thread.currentThread()
+        var submitting = true
+        pendingDetailReturnBinding = binding
+        fun deliver(result: Boolean) {
+            if (pendingDetailReturnBinding !== binding) return
+            pendingDetailReturnBinding = null
+            if (ownerCurrent(binding)) onResult(result)
+        }
+        fun settle(result: Boolean) {
+            if (!callbackReceived.compareAndSet(false, true)) return
+            if (Thread.currentThread() === callingThread && submitting) {
+                deliver(result)
+                return
+            }
+            val scheduled = runCatching { scheduler.schedule(0L) { deliver(result) }
+            }
+            if (scheduled.isFailure && pendingDetailReturnBinding === binding) {
+                pendingDetailReturnBinding = null
+                if (ownerCurrent(binding)) onResult(false)
+            }
+        }
+        val started = runCatching {
+            request({ ownerCurrent(binding) }, { sourceCurrent(binding) }, ::settle)
+        }.getOrDefault(false)
+        submitting = false
+        if (!started && callbackReceived.compareAndSet(false, true)) deliver(false)
+        return started
+    }
     val greetingModelFailureRecovery: AiReplyPreSendModelFailure? get() = modelFailureLane.failure
     val greetingModelFailureRecoveryTask: ScheduledTask? get() = modelFailureLane.task
     fun recordModelFailure(failure: AiReplyPreSendModelFailure) { modelFailureLane.failure = failure }
@@ -105,6 +456,74 @@ internal class ReceivedGreetingsTaskFlowController(
         modelFailureLane.generation++; modelFailureLane.task?.cancel(); modelFailureLane.task = null; modelFailureLane.failure = null
         return true
     }
+
+    fun scheduleGreetingModelFailureRecovery(
+        delayMs: Long,
+        scheduler: TaskScheduler,
+        context: () -> GreetingAdmissionContext,
+        readFreshPage: () -> ChatPageSnapshot?,
+        sendConfirmationPending: () -> Boolean,
+        sendControlRecoveryPending: () -> Boolean,
+        conversationDraftPending: () -> Boolean,
+        verifyPreSendModelFailure: (AiReplyPreSendModelFailure, ChatPageSnapshot) -> Boolean,
+        readVisibleMessages: (ChatPageSnapshot) -> Unit,
+        scheduleRecovery: (Long) -> Unit,
+        ownerCurrent: (GreetingChatBinding) -> Boolean,
+        sourceCurrent: (GreetingChatBinding) -> Boolean,
+        onModelFailureDeferred: (AiReplyPreSendModelFailure) -> Unit,
+        invalidateMessageRead: () -> Unit,
+        scheduleFullInspection: (Long) -> Unit,
+        returnInspectionDelayMs: Long,
+        safeRecheckDelayMs: Long,
+        onLog: (String) -> Unit
+    ): Boolean {
+        return scheduleModelFailureRetry(scheduler, delayMs) { failure ->
+            val binding = greetingChatBinding
+            val initialContext = context()
+            if (binding == null || !initialContext.sessionRunStarted || !initialContext.taskActive ||
+                !initialContext.aiReplyActive || !initialContext.taskOwned || initialContext.recoveryPending ||
+                confirmedGreetingSend != null || failure.visitToken != binding.visitToken ||
+                failure.windowSessionKey != binding.windowSessionKey ||
+                failure.conversationKey != binding.chatTitleKey || failure.taskLease != binding.taskLease ||
+                binding.runGeneration != initialContext.runGeneration
+            ) {
+                onLog("GREETING_MODEL_FAILURE_STALE_IGNORED：延迟回调已失去原招呼绑定或授权")
+                return@scheduleModelFailureRetry
+            }
+            val fresh = readFreshPage()
+            val reason = if (fresh == null) "FRESH_CHAT_UNAVAILABLE"
+                else greetingBindingRejectReason(fresh, binding, context())
+            if (fresh == null || reason != null || sendConfirmationPending() ||
+                sendControlRecoveryPending() || conversationDraftPending() ||
+                !verifyPreSendModelFailure(failure, fresh)
+            ) {
+                onLog("GREETING_MODEL_FAILURE_VERIFY_WAIT：reason=${reason ?: "SEND_OR_COMPOSER_NOT_VERIFIED"}；" +
+                    "保留当前用户，等待新的安全页面证据")
+                scheduleRecovery(safeRecheckDelayMs)
+                return@scheduleModelFailureRetry
+            }
+            if (!failure.readyToDefer) {
+                onLog("GREETING_MODEL_FAILURE_RETRY_ADMITTED：已核验原招呼、任务租约与空输入框；重新读取 OCR")
+                completeModelFailureRetry(failure)
+                readVisibleMessages(fresh)
+                return@scheduleModelFailureRetry
+            }
+            submitDetailReturn(
+                scheduler, ownerCurrent, sourceCurrent, ::deferAfterModelFailure
+            ) { deferred ->
+                if (!deferred) {
+                    onLog("GREETING_MODEL_FAILURE_DEFER_WAIT：安全返回未取得执行事实；继续只读复核，不标记完成")
+                    scheduleRecovery(safeRecheckDelayMs)
+                } else {
+                    onLog("GREETING_REPLY_DEFERRED：模型失败且无草稿/发送动作；原招呼延期，等待列表双快照确认")
+                    runCatching { onModelFailureDeferred(failure) }
+                    completeModelFailureRetry(failure)
+                    invalidateMessageRead()
+                    scheduleFullInspection(returnInspectionDelayMs)
+                }
+            }
+        }
+    }
     fun clearModelFailureRetry() {
         modelFailureLane.generation++; modelFailureLane.task?.cancel(); modelFailureLane.task = null; modelFailureLane.failure = null
     }
@@ -118,8 +537,23 @@ internal class ReceivedGreetingsTaskFlowController(
         private set
 
     fun replaceGreetingVisit(createBinding: () -> GreetingChatBinding) {
+        pendingDetailReturnBinding = null
         confirmedGreetingSend = null
         greetingChatBinding = createBinding()
+    }
+
+    fun compareGreetingBindingEvidence(
+        binding: GreetingChatBinding,
+        evidence: GreetingChatEvidence,
+        leaseMatches: Boolean
+    ): String? = when {
+        !leaseMatches -> "TASK_LEASE_CHANGED"
+        evidence.rowKeyHash != binding.rowKeyHash -> "GREETING_ROW_CHANGED"
+        evidence.contactId != binding.contactId -> "CONTACT_ID_CHANGED"
+        evidence.normalizedDisplayName != binding.normalizedDisplayName -> "CHAT_HEADER_MISMATCH"
+        evidence.chatTitleKey != binding.chatTitleKey ||
+            evidence.windowSessionKey != binding.windowSessionKey -> "CHAT_WINDOW_OR_SESSION_CHANGED"
+        else -> null
     }
 
     fun retainConfirmedGreetingSend(binding: GreetingChatBinding, confirmationId: String) {
@@ -139,6 +573,7 @@ internal class ReceivedGreetingsTaskFlowController(
     }
 
     fun clearGreetingVisit() {
+        pendingDetailReturnBinding = null
         greetingChatBinding = null
         confirmedGreetingSend = null
     }
@@ -156,9 +591,43 @@ internal class ReceivedGreetingsTaskFlowController(
 
     fun ownsTask(): Boolean = lifecycle.ownsTask()
 
+    /** Uses only the latest verified greeting batch after the caller supplies current run facts. */
+    fun capturePreSendOutgoingKeys(
+        expectedWindowSessionKey: String,
+        sessionRunStarted: Boolean,
+        recoveryPending: Boolean
+    ): Set<String>? {
+        if (!isActive || !sessionRunStarted || recoveryPending || !ownsTask()) return null
+        return captureOutgoingSendEvidenceKeys(latestGreetingMessageBatch, expectedWindowSessionKey)
+    }
+
+    /** Keeps the greeting retry policy with its business owner while using shared host services. */
+    fun scheduleRecoveryRetry(
+        reason: String,
+        purpose: AiReplyPageReadPurpose,
+        activeRun: Boolean,
+        nextRetryAttempt: () -> Int,
+        dispatchOwnedRetry: (String, Long) -> Unit,
+        scheduleFullInspection: (Long, AiReplyPageReadPurpose) -> Unit,
+        onLog: (String) -> Unit
+    ) {
+        if (!activeRun || !isActive) return
+        val retryCount = nextRetryAttempt()
+        val delayMs = RecoveryScheduler.readOnlyRetryDelayMs(retryCount)
+        dispatchOwnedRetry(ReceivedGreetingsTaskController.TASK_ID, delayMs)
+        onLog(
+            "收到的招呼自动恢复[RETRY]：$reason；第${retryCount}次新鲜快照复核；" +
+                "delay=${delayMs}ms；任务和当前用户进度保持不变；不因重试次数终止恢复"
+        )
+        scheduleFullInspection(delayMs, purpose)
+    }
+
     fun releaseOwnership(reason: String): Boolean = lifecycle.releaseOwnership(reason)
 
-    fun reset() = lifecycle.reset()
+    fun reset() {
+        pendingDetailReturnBinding = null
+        lifecycle.reset()
+    }
 
     fun supportsWorkflow(): Boolean = executor.supportsWorkflow()
 

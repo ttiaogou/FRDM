@@ -223,6 +223,7 @@ TEST_SOURCE_REGISTRY = {
     ),
     "B02": (
         "business/src/test/kotlin/com/freedom/features/aireply/ReceivedGreetingsGoldenClosureTest.kt",
+        "business/src/test/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskFlowControllerTest.kt",
         "app/src/test/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsProtectionTest.kt",
     ),
     "B03": (
@@ -1219,11 +1220,13 @@ def unified_page_observation_violations(code_by_path: dict[str, str]) -> list[st
         "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": (
             r"\bprivate\s+val\s+sharedPageObservationCoordinator\s*:\s*PageObservationCoordinator\s*,",
             r"\bsharedCoordinator\s*=\s*sharedPageObservationCoordinator\b",
-            r"\bpageArrivalWatcher\s*=\s*com\.freedom\.features\.aireply\.receivedgreetings\.observation\.ReceivedGreetingsPageArrivalWatcher\s*\(",
-            r"\bscheduleReadOnlyObservation\s*=\s*sharedPageObservationCoordinator::scheduleReadOnlyObservation\b",
             r"\bisObservationActive\s*=\s*isAiReplyActive\b",
             r"\bpageObservationCoordinator\.scheduleExplicitFullInspection\s*\(",
             r"ReceivedGreetingsPageArrivalStatus\.LIST_CONFIRMED\s*->\s*\{\s*startReceivedGreetingsTaskFromConfirmedPage\s*\(",
+        ),
+        "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskIntegrationFactory.kt": (
+            r"\bpageArrivalWatcher\s*=\s*ReceivedGreetingsPageArrivalWatcher\s*\(",
+            r"\bscheduleReadOnlyObservation\s*=\s*pageObservationCoordinator::scheduleReadOnlyObservation\b",
         ),
         "business/src/main/kotlin/com/freedom/features/aireply/shared/read/MomoPageObservationCoordinator.kt": (
             r"\bsharedCoordinator\s*:\s*PageObservationCoordinator\b",
@@ -2123,14 +2126,14 @@ def automatic_recovery_hard_boundary_violations(code_by_path: dict[str, str]) ->
         },
         "app/src/main/java/com/freedom/app/AppCompositionRoot.kt": {
             "message checkpoint repository injection": r"privateMessagesCheckpointRepository\s*=\s*root\.privateMessagesCheckpointRepository",
-            "greetings checkpoint repository injection": r"receivedGreetingsCheckpointRepository\s*=\s*root\.sayHiTraversalCheckpointRepository",
+            "greetings checkpoint repository injection": r"checkpointRepository\s*=\s*root\.sayHiTraversalCheckpointRepository",
         },
         "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": {
             "message verifier invocation": r"messageListCheckpointVerifier\.observe\s*\(",
             "message verified completion": r"messageListCheckpointVerifier\.completeResume\s*\(",
-            "greetings verifier invocation": r"receivedGreetingsCheckpointVerifier\.observe\s*\(",
-            "greetings verified completion": r"receivedGreetingsCheckpointVerifier\.completeResume\s*\(",
-            "greetings adapter confirmation": r"\bval\s+synchronized\s*=\s*receivedGreetingsTaskFlow\.synchronizeRecoveryConfirmation\s*\(",
+            "greetings verifier invocation": r"receivedGreetingsCheckpointVerifier\?\.observe\s*\(",
+            "greetings verified completion": r"receivedGreetingsCheckpointVerifier\?\.completeResume\s*\(",
+            "greetings adapter confirmation": r"\bval\s+synchronized\s*=\s*receivedGreetingsTaskFlow\?\.synchronizeRecoveryConfirmation\s*\(",
             "task ownership gate": r"claimTaskOwnership\s*\(",
         },
     }
@@ -2149,7 +2152,7 @@ def automatic_recovery_hard_boundary_violations(code_by_path: dict[str, str]) ->
         issues.append(f"AI message and greetings recovery must both acknowledge shared proof: {ai_rel}")
     if ai_code:
         greetings_confirmation = re.search(
-            r"\bval\s+synchronized\s*=\s*receivedGreetingsTaskFlow\.synchronizeRecoveryConfirmation\s*\(",
+            r"\bval\s+synchronized\s*=\s*receivedGreetingsTaskFlow\?\.synchronizeRecoveryConfirmation\s*\(",
             ai_code,
         )
         task_claim = re.search(r"\bclaimTaskOwnership\s*\(\s*targetTaskId\b", ai_code)
@@ -2204,7 +2207,7 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
         runtime, "startReceivedGreetingsTask", "canPerformPrivateMessagesUiAction()",
         "ensureAndroidRecoveryReady(", "repository?.save(executor.checkpoint())",
         "claimAndBeginReceivedGreetingsTask(", "sessionActionGeneration += 1L",
-        "receivedGreetingsTaskFlow.performInitialIdleStep()",
+        "receivedGreetingsTaskFlow?.performInitialIdleStep()",
     )
     for token in ("executor.atTop", "executor.lockedUnreadSetFinalized",
                   "executor.pendingKnownUnreadKeys()", "executor.unresolvedUnknownUnreadKeys",
@@ -2227,9 +2230,9 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
         "hasReceivedGreetingsListFingerprint(", "receivedGreetingsSendReturnRepository.loadAll()",
         "ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED", "if (!mayWrite() || !idleSource())",
         "completionBackRetryGate.mayRetry(", "persistSayHiTraversalCheckpoint()",
-        "findPageReturnTarget(MomoNavigationController.ReturnSource.GREETINGS", "completionBackCommandId = id",
-        "submitPageReturn(", "current() && mayWrite() && idleSource() && freshListWindow() == sourceWindow",
-        "if (!current()) return@submitPageReturn", "completionBackCommandId = null",
+        "findGreetingPageReturnTarget(sourceWindow)", "completionBackCommandId = id",
+        "submitGreetingPageReturn(", "current() && mayWrite() && idleSource() && freshListWindow() == sourceWindow",
+        "if (!current()) return@submitGreetingPageReturn", "completionBackCommandId = null",
         "NavigationTransactionPolicy.requiresDestinationVerification(", "completionBackStage = CompletionBackStage.LIST_SUBMITTED",
         "completionBackRetryGate.onSubmitted(",
     )
@@ -2239,7 +2242,7 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
             issues.append(f"Paired task handoff must not require full greetings traversal: {token}")
     require_order(runtime, "requestGreetingsReturn", "ownsTask(RECEIVED_GREETINGS_TASK_ID)",
                   "isSendConfirmationPending()", "isConversationDraftPending()", "sourceCurrent()",
-                  "receivedGreetingsTaskFlow.returnForPriorityCheck(", "if (ownerCurrent()) handleGreetingsReturnResult(")
+                  "greetingFlow.returnForPriorityCheck(", "if (ownerCurrent()) handleGreetingsReturnResult(")
     confirmed = require_order(adapter, "confirmReceivedGreetingsCompletionReturn",
                               "inboxConfirmed", "sayHiTraversalState.suspendTraversal(",
                               "sayHiRunGenerationGuard.invalidatePreviousRun()")
@@ -2411,7 +2414,7 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
     # Existing paired return must acknowledge the adapter before transferring ownership,
     # and resume the same private traversal rather than starting a new round.
     require_order(runtime, "handleInspectionSnapshot", "verifiedGreetingsInboxReturn ->",
-                  "receivedGreetingsTaskFlow.confirmCompletionReturn()",
+                  "receivedGreetingsTaskFlow?.confirmCompletionReturn()",
                   "claimTaskOwnership(PRIVATE_MESSAGES_TASK_ID",
                   "finishGreetingsToPrivateHandoff()",
                   "privateMessagesTraversalTaskExecutor.resumeAfterReturnedInbox()",
@@ -2689,20 +2692,67 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
     order(runtime, "fun handleMessageReadBatch(", None,
           "if (batch.status == MessageReadStatus.WINDOW_STALE)", "scheduleDeferredSendProofRecheck(",
           "return", "onSendTransaction(batch, snapshot)")
-    order(runtime, "fun completeConfirmedGreetingSend(", "private data class GreetingChatEvidence",
-          "greetingBindingRejectReason(snapshot, confirmed.binding)", "if (!confirmed.sendJournalSaved)",
-          "persistReceivedGreetingConfirmedSend(confirmed.confirmationId)", "if (!recorded)",
+    greeting_flow = business + "receivedgreetings/ReceivedGreetingsTaskFlowController.kt"
+    order(greeting_flow, "fun completeConfirmedGreetingSend(", "fun submitDetailReturn(",
+          "val confirmed = confirmedGreetingSend",
+          "greetingBindingRejectReason(snapshot, confirmed.binding, context)",
+          "batch.windowSessionKey != confirmed.binding.windowSessionKey",
+          "if (!confirmed.sendJournalSaved)",
+          "persistSendFact(confirmed.confirmationId)", "if (!recorded)",
           "return", "confirmed.sendJournalSaved = true", "if (!confirmed.finalSampleSaved)",
-          "confirmed.finalSampleSaved = true", "submitGreetingDetailReturn(",
-          "receivedGreetingsTaskFlow.completeDetailInspection(true, owner, source, result)",
-          "if (returned)", "invalidatePendingMessageRead()", "scheduleFullInspectionAfter(")
-    order(runtime, "fun submitGreetingDetailReturn(", "fun completeConfirmedGreetingSend(",
-          "pendingGreetingDetailReturnBinding === binding", "fun ownerCurrent()",
-          "binding.runGeneration == currentRunGeneration()", "binding.visitToken == messageReadCoordinator.draftVisitToken",
-          "fun sourceCurrent()", "!isSendConfirmationPending()", "!isSendControlRecoveryPending()",
-          "fun deliver(", "pendingGreetingDetailReturnBinding !== binding",
-          "if (ownerCurrent()) onResult(result)", "fun settle(", "callbackReceived.compareAndSet(false, true)",
-          "request(::ownerCurrent, ::sourceCurrent, ::settle)")
+          "persistFinalSample(snapshot, batch, currentDisplayName(), currentContactIdentity())",
+          "if (sampleIndex <= 0)", "confirmed.finalSampleSaved = true", "submitDetailReturn(",
+          "completeDetailInspection(true, owner, source, result)", "if (returned)",
+          "invalidateMessageRead()", "scheduleFullInspection(returnInspectionDelayMs)")
+    order(greeting_flow, "fun submitDetailReturn(", None,
+          "pendingDetailReturnBinding === binding", "fun deliver(",
+          "pendingDetailReturnBinding !== binding", "if (ownerCurrent(binding)) onResult(result)",
+          "fun settle(", "callbackReceived.compareAndSet(false, true)", "Thread.currentThread() === callingThread",
+          "scheduler.schedule(0L)",
+          "request({ ownerCurrent(binding) }, { sourceCurrent(binding) }, ::settle)")
+    order(greeting_flow, "fun greetingBindingRejectReason(", "enum class StartResult",
+          "val binding = expected ?: return",
+          "!context.sessionRunStarted || !context.aiReplyActive", "!context.taskActive || !context.taskOwned",
+          "context.recoveryPending", "binding !== greetingChatBinding",
+          "binding.visitToken != context.visitToken", "binding.runGeneration != context.runGeneration",
+          "inspectGreetingChatAdmission(", "GreetingChatAdmission.Rejected", "GreetingChatAdmission.Ready",
+          "compareGreetingBindingEvidence(")
+    order(greeting_flow, "fun greetingBoundReadPreparationRejectReason(", "fun isVerifiedRecoveredGreetingDetail(",
+          "val binding = expected ?: return", "!context.sessionRunStarted || !context.aiReplyActive",
+          "!context.taskActive || !context.taskOwned", "context.recoveryPending",
+          "binding !== greetingChatBinding", "binding.visitToken != context.visitToken",
+          "binding.runGeneration != context.runGeneration", "context.hasTaskCoordinator",
+          "lease.taskId != ReceivedGreetingsTaskController.TASK_ID", "lease != binding.taskLease",
+          "snapshot.packageName != context.targetPackage", "snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE",
+          "snapshot.messageListTarget?.window", "messageWindow.windowId < 0",
+          "messageWindow.generation <= 0L", "snapshot.windowGeneration > 0L",
+          "expectedWindowPrefix.isBlank() || observedWindowPrefix != expectedWindowPrefix",
+          "snapshot.nodeTreeProbeWalkIncomplete || hasOffscreenGreetingChatLocators(snapshot)")
+    order(greeting_flow, "fun scheduleGreetingModelFailureRecovery(", "fun clearModelFailureRetry()",
+          "return scheduleModelFailureRetry(scheduler, delayMs)", "val binding = greetingChatBinding",
+          "confirmedGreetingSend != null", "failure.visitToken != binding.visitToken",
+          "failure.windowSessionKey != binding.windowSessionKey",
+          "failure.conversationKey != binding.chatTitleKey", "failure.taskLease != binding.taskLease",
+          "binding.runGeneration != initialContext.runGeneration", "val fresh = readFreshPage()",
+          "greetingBindingRejectReason(fresh, binding, context())", "sendConfirmationPending()",
+          "sendControlRecoveryPending()", "conversationDraftPending()",
+          "verifyPreSendModelFailure(failure, fresh)", "if (!failure.readyToDefer)",
+          "completeModelFailureRetry(failure)", "readVisibleMessages(fresh)",
+          "submitDetailReturn(", "::deferAfterModelFailure")
+    order(runtime, "fun greetingDetailReturnOwnerCurrent(", "fun currentGreetingAdmissionContext(",
+          "binding.runGeneration == currentRunGeneration()",
+          "binding.visitToken == messageReadCoordinator.draftVisitToken",
+          "receivedGreetingsTaskFlow?.ownsTask() == true", "isAiReplyActive()",
+          "private fun greetingDetailReturnSourceCurrent(", "!userInteractionActive",
+          "!isSendConfirmationPending()", "!isSendControlRecoveryPending()",
+          "isConversationDraftPending()")
+    order(runtime, "greetingFlow.completeConfirmedGreetingSend(", None,
+          "persistSendFact = { id -> receivedGreetingsTaskIntegration?.receivedGreetingsPagePort?.persistReceivedGreetingConfirmedSend(id) == true }",
+          "persistFinalSample = {", "chatSessionManagementPort.persistChatSample(",
+          "scheduleRecoveryRetry = ::scheduleReceivedGreetingsRecoveryRetry",
+          "completeDetailInspection(true, owner, source, result)",
+          "invalidateMessageRead = ::invalidatePendingMessageRead",
+          "scheduleFullInspection = { delay -> scheduleFullInspectionAfter(delay) }")
     order(runtime, "fun handleSendConfirmationResult(", "fun handleMessageReadBatch(",
           "val sendConfirmationId = transaction.finalSendConfirmationId", "sendConfirmationId.isNullOrBlank()",
           "recordSuccessfulSend(sendConfirmationId)", "countUpdate.status == ContactSendRecordStatus.PERSISTENCE_FAILED",

@@ -209,9 +209,9 @@ class AsynchronousSampleArchiveBoundaryTest(unittest.TestCase):
         workflow = read("app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt")
         adapter = read("app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt")
         self.assertNotIn("greetingProfile", shared_identity)
-        self.assertIn("internal val greetingProfile = synchronized(host.sessionComponents.inboxIdentity.inboxIdentityCaptureLock)", workflow)
+        self.assertIn("internal val greetingProfile = synchronized(host.greetingIdentityCaptureLock())", workflow)
         self.assertIn("resetReceivedGreetingsProfileCapture()", adapter)
-        self.assertIn("synchronized(host.sessionComponents.inboxIdentity.inboxIdentityCaptureLock)", workflow)
+        self.assertIn("host.greetingIdentityCaptureLock()", workflow)
 
     def test_received_greetings_samples_are_registered_by_the_isolated_owner(self):
         store = read("app/src/main/java/com/freedom/adapters/social/momo/MomoChatSessionSampleStore.kt")
@@ -219,9 +219,9 @@ class AsynchronousSampleArchiveBoundaryTest(unittest.TestCase):
         shared_mapper = read("app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleDataMapper.kt")
         recorder = read("app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/sample/MomoReceivedGreetingsSampleRecorder.kt")
         workflow = read("app/src/main/java/com/freedom/adapters/social/momo/receivedgreetings/MomoReceivedGreetingsWorkflow.kt")
-        self.assertIn("registerRunScopedRecorder(::resetForNewRun, ::sampleCountForArchive)", recorder)
+        self.assertIn("sampleStore.registerRunScopedRecorder(::resetForNewRun, ::sampleCountForArchive)", recorder)
         self.assertIn("private val sampleRecorder = MomoReceivedGreetingsSampleRecorder", workflow)
-        self.assertIn("@Synchronized\n    internal fun <T> withActiveRun", store)
+        self.assertIn("@Synchronized\n    override fun <T> withActiveRun", store)
         self.assertIn("@Synchronized\n    fun finishRun()", store)
         self.assertIn("runScopedRecorderSampleCount?.invoke() ?: 0", store)
         self.assertIn('"sayHiPageSampleCount", receivedGreetingsSamples', store)

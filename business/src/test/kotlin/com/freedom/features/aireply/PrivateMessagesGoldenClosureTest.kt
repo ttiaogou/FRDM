@@ -5,7 +5,7 @@ import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCh
 import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRepository
 
 import com.freedom.features.aireply.integration.paired.AiReplyTaskOwnership
-import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
+import com.freedom.features.aireply.shared.task.AiReplyTaskYieldReason
 import com.freedom.features.aireply.integration.paired.AiReplyTaskSliceQuota
 import com.freedom.features.aireply.privatemessages.recovery.ChatDetailRecoveryRouteAdapter
 import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsRecoveryRouteAdapter
@@ -103,6 +103,7 @@ import com.freedom.features.aireply.ports.ChatMessagePort
 import com.freedom.features.aireply.ports.ChatPageNodeEvidence
 import com.freedom.features.aireply.ports.ChatPagePort
 import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPagePort
+import com.freedom.features.aireply.receivedgreetings.createReceivedGreetingsTaskIntegration
 import com.freedom.features.aireply.ports.ChatRegionSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPort
 import com.freedom.features.aireply.ports.ContactIdentityCaptureOutcome
@@ -2857,6 +2858,7 @@ internal object GoldenRuntimeFailureInjections {
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = NoOpGestureApi, taskCoordinator = tasks, recoveryTransactionManager = manager,
                 targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
@@ -3011,6 +3013,7 @@ internal object GoldenRuntimeFailureInjections {
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = object : TestGestureApi {
                     override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                         // A genuine admission through the production row executor, not a
@@ -3187,6 +3190,7 @@ internal object GoldenRuntimeFailureInjections {
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler, sharedPageObservationCoordinator = coordinator,
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = NoOpGestureApi, taskCoordinator = tasks, recoveryTransactionManager = manager,
                 targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
@@ -3232,6 +3236,7 @@ internal object GoldenRuntimeFailureInjections {
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = NoOpGestureApi, taskCoordinator = tasks,
                 targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
@@ -3963,6 +3968,7 @@ internal object GoldenRuntimeFailureInjections {
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = NoOpGestureApi, taskCoordinator = coordinator,
                 recoveryTransactionManager = manager, targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { true }, onLog = logs::add,
@@ -4191,7 +4197,7 @@ internal object GoldenRuntimeFailureInjections {
                 scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
                 gesturePolicy = NoOpGestureApi, taskCoordinator = coordinator,
-                receivedGreetingsCheckpointRepository = repository, recoveryTransactionManager = manager,
+                receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, repository), recoveryTransactionManager = manager,
                 targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
                 isConversationDraftPending = { realHistory?.draft?.isConversationReturnBlocked == true },
                 isSendConfirmationPending = { realHistory?.draft?.isSendConfirmationPending == true },
@@ -4365,6 +4371,7 @@ internal object GoldenRuntimeFailureInjections {
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = object : TestGestureApi {
                     override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                         if (command.kind == GestureKind.TAP) port.page = detail
@@ -4451,6 +4458,7 @@ internal object GoldenRuntimeFailureInjections {
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = NoOpGestureApi, taskCoordinator = tasks, recoveryTransactionManager = manager,
                 targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
@@ -4567,6 +4575,7 @@ internal object GoldenRuntimeFailureInjections {
                 chatPagePort = port,
                 chatMessagePort = port,
                 chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = object : TestGestureApi {
                     override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                         if (command.kind == GestureKind.TAP) port.page = chatDetailSnapshot().let {
@@ -4847,7 +4856,7 @@ internal object GoldenRuntimeFailureInjections {
                 taskCoordinator = ownership,
                 currentRunGeneration = { 6L },
                 privateMessagesCheckpointRepository = repository,
-                receivedGreetingsCheckpointRepository = greetingCheckpointRepository,
+                receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, greetingCheckpointRepository),
                 isSendControlRecoveryPending = sendControlRecoveryPending,
                 foregroundQuietRemainingMs = foregroundQuietRemainingMs
             )
@@ -4949,6 +4958,7 @@ internal object GoldenRuntimeFailureInjections {
                 chatPagePort = port,
                 chatMessagePort = port,
                 chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = object : TestGestureApi {
                     override fun cancelActive(commandId: String, reason: String): Boolean {
                         cancelledRequests += commandId
@@ -5284,6 +5294,7 @@ internal object GoldenRuntimeFailureInjections {
             chatPagePort = port,
             chatMessagePort = port,
             chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
@@ -5800,6 +5811,7 @@ internal object GoldenRuntimeFailureInjections {
                 chatPagePort = port,
                 chatMessagePort = port,
                 chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = NoOpGestureApi,
                 taskCoordinator = coordinator,
                 targetPackage = { "com.immomo.momo" },
@@ -6107,6 +6119,7 @@ internal object GoldenRuntimeFailureInjections {
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = NoOpGestureApi, taskCoordinator = tasks,
                 targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = {},
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
@@ -6138,6 +6151,7 @@ internal object GoldenRuntimeFailureInjections {
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = NoOpGestureApi, taskCoordinator = coordinator,
                 recoveryTransactionManager = manager, targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { true }, onLog = logs::add,
@@ -6244,7 +6258,7 @@ internal object GoldenRuntimeFailureInjections {
                 scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
                 gesturePolicy = NoOpGestureApi, taskCoordinator = coordinator,
-                receivedGreetingsCheckpointRepository = repository, recoveryTransactionManager = manager,
+                receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, repository), recoveryTransactionManager = manager,
                 targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
@@ -6374,6 +6388,7 @@ internal object GoldenRuntimeFailureInjections {
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = object : TestGestureApi {
                     override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                         if (command.kind == GestureKind.TAP) port.page = detail
@@ -6441,6 +6456,7 @@ internal object GoldenRuntimeFailureInjections {
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
                 chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = NoOpGestureApi, taskCoordinator = tasks, recoveryTransactionManager = manager,
                 targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
@@ -6533,6 +6549,7 @@ internal object GoldenRuntimeFailureInjections {
                 chatPagePort = port,
                 chatMessagePort = port,
                 chatSessionManagementPort = port,
+            receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(port, null),
                 gesturePolicy = object : TestGestureApi {
                     override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
                         if (command.kind == GestureKind.TAP) port.page = chatDetailSnapshot()

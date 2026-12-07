@@ -264,7 +264,9 @@ class DraftReadBoundaryTest(unittest.TestCase):
         end = runtime.index("    private fun schedulePrivatePreSendReadRetry(", begin)
         region = runtime[begin:end]
         for token in ("unreadableVisualReturnIdle()", "hasSameWindowSession(snapshot, fresh)",
-                      "AndroidRecoveryExecutionGate.assess", "greetingBindingRejectReason(fresh)",
+                      "AndroidRecoveryExecutionGate.assess",
+                      "val greetingFlow = receivedGreetingsTaskFlow ?: return false",
+                      "greetingFlow.greetingBindingRejectReason(fresh, greetingFlow.greetingChatBinding, currentGreetingAdmissionContext())",
                       "privateReadDeferralPageReady(fresh)", "repository.save(traversal.checkpoint())",
                       "禁止 BACK"):
             self.assertIn(token, region)
