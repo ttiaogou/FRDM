@@ -54,20 +54,9 @@ import java.util.ArrayDeque
 
 private const val MAX_TARGET_WINDOWS_PER_CAPTURE = 8
 
-/** A fresh verified identity page substitutes for Activity, never for live window identity. */
-internal fun matchesVerifiedBackSource(
-    expectedWindow: WindowRef,
-    expectedActivityClass: String,
-    liveWindow: WindowRef,
-    sourceIdentityVerified: Boolean
-): Boolean = expectedWindow.packageName.isNotBlank() &&
-    expectedWindow.windowId >= 0 && expectedWindow.generation >= 0L &&
-    liveWindow.packageName == expectedWindow.packageName &&
-    liveWindow.windowId == expectedWindow.windowId &&
-    liveWindow.generation == expectedWindow.generation &&
-    (sourceIdentityVerified || (expectedActivityClass.isNotBlank() &&
-        expectedWindow.activityClass == expectedActivityClass &&
-        liveWindow.activityClass == expectedActivityClass))
+/** A physical return is bound to one exact, current, positively identified window. */
+internal fun matchesLiveReturnWindow(expected: WindowRef, live: WindowRef): Boolean =
+    expected.packageName.isNotBlank() && expected.windowId >= 0 && expected.generation >= 0L && expected == live
 
 /**
  * Android implementation of the feature-facing accessibility gateway.
@@ -532,123 +521,33 @@ internal class AndroidAccessibilityGateway(
         )
     }
 
-    override fun performVerifiedNavigationBack(
-        expectedWindow: WindowRef,
-        expectedActivityClass: String,
-        targetActivityClass: String?,
-        sourceIdentityVerified: Boolean
-    ): GlobalActionEvidence {
-        val evidence = if (sourceIdentityVerified) "PROFILE_ID" else "ACTIVITY"
-        fun reject(reason: String): GlobalActionEvidence {
-            onReadinessDiagnostic(
-                "经验证导航返回拒绝[$reason]：windowId=${expectedWindow.windowId}；" +
-                    "generation=${expectedWindow.generation}；sourceEvidence=$evidence；fact=NOT_DISPATCHED"
-            )
-            return GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, reason)
-        }
-        if (!uiWriteAuthorization.permits(UiWriteScope.VERIFIED_AI_BACK)) return reject("UI_WRITE_NOT_AUTHORIZED")
-        val expectedPackage = targetPackage().trim()
-        if (expectedPackage.isBlank() || expectedWindow.packageName != expectedPackage ||
-            expectedWindow.windowId < 0 || expectedWindow.generation != windowGeneration
-        ) return reject("SOURCE_WINDOW_MISMATCH")
-        if (runCatching { activeRunMode() }.getOrNull() != RunMode.AI_REPLY) return reject("RUN_MODE_MISMATCH")
-        if (!sourceIdentityVerified && (expectedActivityClass.isBlank() ||
-                expectedWindow.activityClass != expectedActivityClass ||
-                windowActivityClass(expectedWindow.windowId, expectedWindow.generation) != expectedActivityClass)
-        ) return reject("ACTIVITY_EVIDENCE_MISSING_OR_MISMATCH")
-
-        val root = runCatching { service.rootInActiveWindow }.getOrNull() ?: return reject("ACTIVE_ROOT_UNAVAILABLE")
-        return try {
-            val actualPackage = safeString { root.packageName?.toString().orEmpty() }
-            val actualWindowId = safeInt { root.windowId }
-            val actualActivity = windowActivityClass(actualWindowId, windowGeneration)
-            val liveWindow = WindowRef(actualPackage, actualActivity, windowGeneration, actualWindowId)
-            if (!matchesVerifiedBackSource(expectedWindow, expectedActivityClass, liveWindow, sourceIdentityVerified)) {
-                onReadinessDiagnostic(
-                    "经验证导航返回拒绝[STALE_WINDOW]：expectedWindow=${expectedWindow.windowId}@${expectedWindow.generation}；" +
-                        "actualWindow=$actualWindowId@$windowGeneration；activity=$actualActivity；sourceEvidence=$evidence"
-                )
-                GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "STALE_WINDOW")
-            } else {
-                val receipt = uiWriteAuthorization.withAuthorizedWrite(UiWriteScope.VERIFIED_AI_BACK) {
-                    if (windowGeneration != expectedWindow.generation) return@withAuthorizedWrite reject("STALE_WINDOW")
-                    val actionId = inputOriginClassifier.registerExpectedSelfNavigation(
-                        sourceWindow = expectedWindow,
-                        targetActivityClass = targetActivityClass,
-                        runGeneration = currentRunGeneration(),
-                        registeredAtUptimeMs = SystemClock.uptimeMillis(),
-                        sourceIdentityVerified = sourceIdentityVerified
-                    )
-                    val platformResult = runCatching {
-                        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                    }
-                    val platformAccepted = platformResult.getOrDefault(false)
-                    if (!platformAccepted) {
-                        if (actionId != null) inputOriginClassifier.rejectExpectedSelfNavigation(actionId, "PLATFORM_BACK_REJECTED")
-                        GlobalActionEvidence(ActionDispatchFact.UNKNOWN,
-                            if (platformResult.isFailure) "PLATFORM_BACK_EXCEPTION" else "PLATFORM_BACK_REJECTED")
-                    } else GlobalActionEvidence(ActionDispatchFact.PLATFORM_ACCEPTED, "PLATFORM_BACK_ACCEPTED")
-                } ?: return reject("UI_WRITE_REVOKED")
-                onReadinessDiagnostic(
-                    "经验证导航返回派发：windowId=$actualWindowId；generation=$windowGeneration；" +
-                        "platformAccepted=${receipt.accepted}；fact=${receipt.fact}；reason=${receipt.reason}；" +
-                        "路径=VERIFIED_NAVIGATION_BACK；sourceEvidence=$evidence"
-                )
-                receipt
-            }
-        } finally {
-            recycle(root)
-        }
-    }
-
-    override fun performGlobalAction(action: GlobalAccessibilityAction): GlobalActionEvidence =
-        performGlobalActionInternal(action, null, null)
-
-    override fun performGlobalAction(action: GlobalAccessibilityAction, expectedWindow: WindowRef,
-                                     commandId: String): GlobalActionEvidence {
-        if (action != GlobalAccessibilityAction.BACK || commandId.isBlank() ||
-            inspectBoundPageReadiness == null || !isWindowCurrent(expectedWindow))
-            return GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "BOUND_BACK_TARGET_UNCONFIRMED")
-        return performGlobalActionInternal(action, expectedWindow, commandId)
-    }
-
-    private fun performGlobalActionInternal(action: GlobalAccessibilityAction, expectedWindow: WindowRef?,
-                                            commandId: String?): GlobalActionEvidence {
+    override fun performGlobalAction(action: GlobalAccessibilityAction): GlobalActionEvidence {
         fun reject(reason: String) = GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, reason)
-        // Lock-screen requests are a safety response to manual-review holds. Every other global
-        // action changes the target UI and must pass the same current-page readiness gate.
+        // Lock-screen is a manual-review safety response. Other supported global actions
+        // retain the original authorization and page checks. BACK is not a supported action.
         if (action != GlobalAccessibilityAction.LOCK_SCREEN) {
             if (!uiWriteAuthorization.permits(UiWriteScope.GLOBAL_NAVIGATION)) return reject("UI_WRITE_NOT_AUTHORIZED")
-            val readinessFailure = if (commandId == null) inspectAutonomousDispatchReadiness()
-                else inspectAutonomousDispatchReadiness(commandId)
-            if (readinessFailure != null) return reject("PAGE_NOT_READY")
-            if (expectedWindow != null && !isWindowCurrent(expectedWindow)) return reject("BOUND_BACK_WINDOW_CHANGED")
+            if (inspectAutonomousDispatchReadiness() != null) return reject("PAGE_NOT_READY")
         }
         if (action == GlobalAccessibilityAction.LOCK_SCREEN && Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             return reject("PLATFORM_ACTION_UNSUPPORTED")
         }
         val submit = {
-            if (expectedWindow != null && !isWindowCurrent(expectedWindow)) reject("BOUND_BACK_WINDOW_CHANGED")
-            else {
-                val platformResult = runCatching {
-                    service.performGlobalAction(
-                        when (action) {
-                            GlobalAccessibilityAction.BACK -> AccessibilityService.GLOBAL_ACTION_BACK
-                            GlobalAccessibilityAction.HOME -> AccessibilityService.GLOBAL_ACTION_HOME
-                            GlobalAccessibilityAction.RECENTS -> AccessibilityService.GLOBAL_ACTION_RECENTS
-                            GlobalAccessibilityAction.NOTIFICATIONS -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
-                            GlobalAccessibilityAction.QUICK_SETTINGS -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
-                            GlobalAccessibilityAction.LOCK_SCREEN -> AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN
-                        }
-                    )
-                }
-                if (platformResult.getOrDefault(false))
-                    GlobalActionEvidence(ActionDispatchFact.PLATFORM_ACCEPTED, "PLATFORM_ACTION_ACCEPTED")
-                else GlobalActionEvidence(ActionDispatchFact.UNKNOWN,
-                    if (platformResult.isFailure) "PLATFORM_ACTION_EXCEPTION" else "PLATFORM_ACTION_REJECTED")
+            val platformResult = runCatching {
+                service.performGlobalAction(
+                    when (action) {
+                        GlobalAccessibilityAction.HOME -> AccessibilityService.GLOBAL_ACTION_HOME
+                        GlobalAccessibilityAction.RECENTS -> AccessibilityService.GLOBAL_ACTION_RECENTS
+                        GlobalAccessibilityAction.NOTIFICATIONS -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
+                        GlobalAccessibilityAction.QUICK_SETTINGS -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
+                        GlobalAccessibilityAction.LOCK_SCREEN -> AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN
+                    }
+                )
             }
+            if (platformResult.getOrDefault(false)) GlobalActionEvidence(ActionDispatchFact.PLATFORM_ACCEPTED, "PLATFORM_ACTION_ACCEPTED")
+            else GlobalActionEvidence(ActionDispatchFact.UNKNOWN,
+                if (platformResult.isFailure) "PLATFORM_ACTION_EXCEPTION" else "PLATFORM_ACTION_REJECTED")
         }
-        // LOCK_SCREEN is a manual-review safety response, not an autonomous task action.
         return if (action == GlobalAccessibilityAction.LOCK_SCREEN) submit()
         else uiWriteAuthorization.withAuthorizedWrite(UiWriteScope.GLOBAL_NAVIGATION, submit) ?: reject("UI_WRITE_REVOKED")
     }

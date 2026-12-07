@@ -23,10 +23,10 @@ class R09cPageWriteAuthorityTest {
     private data class Route(val mode: RunMode, val task: String, val scopes: Set<UiWriteScope>)
 
     private val privateRoute = Route(RunMode.AI_REPLY, "AI_REPLY_PRIVATE_MESSAGES",
-        setOf(UiWriteScope.AI_COMPOSER, UiWriteScope.VERIFIED_AI_BACK,
+        setOf(UiWriteScope.AI_COMPOSER,
             UiWriteScope.GLOBAL_NAVIGATION, UiWriteScope.AUTONOMOUS_GESTURE))
     private val greetingRoute = Route(RunMode.AI_REPLY, "AI_REPLY_RECEIVED_GREETINGS",
-        setOf(UiWriteScope.VERIFIED_GREETING_COMPOSER, UiWriteScope.VERIFIED_AI_BACK,
+        setOf(UiWriteScope.VERIFIED_GREETING_COMPOSER,
             UiWriteScope.GLOBAL_NAVIGATION, UiWriteScope.AUTONOMOUS_GESTURE))
     private val browseRoute = Route(RunMode.ACCOUNT_BROWSE, "ACCOUNT_BROWSE",
         setOf(UiWriteScope.BROWSE_NODE_ACTION, UiWriteScope.GLOBAL_NAVIGATION,
@@ -155,27 +155,29 @@ class VerifiedNavigationBackSourceTest {
 
     @Test
     fun verifiedIdentitySourceDoesNotRequireActivity() {
-        assertTrue(matchesVerifiedBackSource(source, "", source, true))
-        assertTrue(matchesVerifiedBackSource(source, "", source.copy(activityClass = "ProfileActivity"), true))
-        assertFalse(matchesVerifiedBackSource(source, "", source, false))
+        assertTrue(matchesLiveReturnWindow(source, source))
+        // Activity may be absent in a verified structural source, but if the live
+        // window binding changes the component must be located again.
+        assertFalse(matchesLiveReturnWindow(source, source.copy(activityClass = "ProfileActivity")))
     }
 
     @Test
     fun verifiedIdentitySourceStillRequiresExactLiveWindow() {
-        assertFalse(matchesVerifiedBackSource(source, "", source.copy(packageName = "other"), true))
-        assertFalse(matchesVerifiedBackSource(source, "", source.copy(windowId = 18), true))
-        assertFalse(matchesVerifiedBackSource(source, "", source.copy(generation = 43L), true))
-        assertFalse(matchesVerifiedBackSource(source.copy(windowId = -1), "", source.copy(windowId = -1), true))
-        assertFalse(matchesVerifiedBackSource(source.copy(generation = -1L), "", source.copy(generation = -1L), true))
+        assertFalse(matchesLiveReturnWindow(source, source.copy(packageName = "other")))
+        assertFalse(matchesLiveReturnWindow(source, source.copy(windowId = 18)))
+        assertFalse(matchesLiveReturnWindow(source, source.copy(generation = 43L)))
+        assertFalse(matchesLiveReturnWindow(source.copy(windowId = -1), source.copy(windowId = -1)))
+        assertFalse(matchesLiveReturnWindow(source.copy(generation = -1L), source.copy(generation = -1L)))
+        assertFalse(matchesLiveReturnWindow(source.copy(packageName = ""), source.copy(packageName = "")))
     }
 
     @Test
     fun ordinaryBackRetainsStrictActivityEvidence() {
         val chat = source.copy(activityClass = "ChatActivity")
-        assertTrue(matchesVerifiedBackSource(chat, "ChatActivity", chat, false))
-        assertFalse(matchesVerifiedBackSource(chat, "ChatActivity", source, false))
-        assertFalse(matchesVerifiedBackSource(chat, "ChatActivity", chat.copy(activityClass = "OtherActivity"), false))
-        assertFalse(matchesVerifiedBackSource(chat, "", chat, false))
+        assertTrue(matchesLiveReturnWindow(chat, chat))
+        assertFalse(matchesLiveReturnWindow(chat, source))
+        assertFalse(matchesLiveReturnWindow(chat, chat.copy(activityClass = "OtherActivity")))
+        assertFalse(matchesLiveReturnWindow(chat.copy(activityClass = ""), chat))
     }
 }
 

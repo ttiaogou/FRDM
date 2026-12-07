@@ -12,7 +12,7 @@
 | HTA-B-48 | OCR旧选择器/低 | 已无生产调用的双识别器策略 | VERIFY_PENDING | R5 按专项授权删除 selector 文件和专属2用例及过期证据映射；现行多语言 OCR、Token保护及历史字段不动；R5 CI 47754815612 SUCCESS，真机待验 |
 | HTA-B-51 | 浮窗资源/低 | 六个无使用的旧drawable | VERIFY_PENDING | R5 按专项授权实际退役六资源；基线反查+21变更文件增量核验；当前菜单、历史冻结与负例保留；R5 CI 47754815612 SUCCESS，真机待验 |
 | HTA-B-10 | 个人动态访问/高 | PersonalVisit 同窗新代次 Activity 约束 | RETAINED | R4 共享执行器及异步复核保留；合法不同 Activity 正例和错误转场负例缺真机树/导航证据，不能删 owns 条件；独立补证 |
-| HTA-B-11 | 资料返回/高 | X02 dialog.h 系统 BACK 与02/04冲突 | OPEN | R4 保留显式冲突；无真实安全关闭组件，禁止扩大例外；待真实关闭控件与父页证据或正式授权 |
+| HTA-B-11 | 资料返回/高 | X02 dialog.h 系统 BACK 与02/04冲突 | VERIFY_PENDING | 用户裁决禁止系统 BACK；平台及专用入口、枚举与旧授权退役；物理返回保持实时窗口/组件复验。dialog.h 缺已确认关闭控件，保留事务只读重检，不消耗派发次数；待 CI、真实关闭控件与设备返回证明，未核销 |
 | HTA-B-18 | 弹窗处置/高 | 普通 READY 可能阻断局部安全关闭；ACTION_DISMISS 规则冲突 | OPEN | R4 识别实际 gateway 和 inspector 遮挡自锁路径；缺精确局部关闭授权契约，不能放开 READY、敏感保护或扩展节点动作；待证据裁决 |
 | HTA-B-29 | 页面身份/高 | 视频身份和资料/招呼 Activity 依赖 | LIMITATION | R4 不改受保护指纹；真实转场、视频结构及同窗身份正反证据待补，不凭组件推断页面 |
 | HTA-B-41 | 诊断生产者/高 | 现行文本推断与历史兼容同路径 | IN_PROGRESS | R4 全局触摸监控 producer 直接 typed input，旧 String callback 切换；B-41续批 InputOriginClassifier 账本/导航归因切换 typed input；其余模型/状态/cycle-bound String producer 保留待契约裁决；历史 schema v1 保留，续批 CI_PENDING、ZIP 真机待验 |

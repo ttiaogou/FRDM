@@ -438,6 +438,20 @@ class EntryAuthorizationVerifierTest(unittest.TestCase):
                     f"Approved file must not gain another raw outlet: {path}: {snippet}",
                 )
 
+    def test_ui_platform_write_guard_rejects_retired_system_back_capabilities(self):
+        path = "app/src/main/java/com/freedom/adapters/social/momo/UnsafeBack.kt"
+        for snippet in (
+            "fun bypass() = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)",
+            "fun bypass() = accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)",
+            "fun bypass() = accessibilityGateway.performVerifiedNavigationBack(window, activity, null)",
+            "fun bypass() = uiWriteAuthorization.permits(UiWriteScope.VERIFIED_AI_BACK)",
+        ):
+            with self.subTest(snippet=snippet):
+                changed = dict(self.recovery_code)
+                changed[path] = guard.mask_kotlin_non_code(snippet)
+                self.assertTrue(any("Retired system BACK capability" in item
+                                    for item in guard.android_ui_mutation_bypass_violations(changed)))
+
     def test_ui_platform_write_guard_rejects_expression_and_callable_reference_bypasses(self):
         path = "app/src/main/java/com/freedom/adapters/social/momo/UnsafeWrite.kt"
         for snippet in (

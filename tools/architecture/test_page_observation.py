@@ -806,33 +806,19 @@ class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
                       "!accessibilityGateway.isWindowCurrent(inspection.window)"):
             self.assertIn(token, source)
         back = self.section(adapter, "private fun submitVerifiedProfileBackNavigation(", "private fun selectedContactId(")
-        # Check the actual control-flow branches separately. The sourceKey and target
-        # expressions also mention dialogHPresent, and both branches independently
-        # require the same fresh-source check; first-occurrence ordering across
-        # the entire function would falsely match those earlier expressions.
-        dispatch_marker = "\n        if (inspection.dialogHPresent) {"
-        physical_marker = "\n        } else {\n            submitPageReturn("
-        self.assertEqual(1, back.count(dispatch_marker))
-        self.assertEqual(1, back.count(physical_marker))
-        admission = back.split(dispatch_marker, 1)[0]
-        self.ordered(admission, ("fun mayWrite(): Boolean = ownerCurrent() && isAiReplyUiOperationOwned()",
-                                "isBoundAiReplyUiOperationOwned(lease)", "if (!mayWrite()) return false",
-                                "val inspection = inspectProfileReturnSource()",
-                                "retryGate.maySubmitProfileBack(", "capture.reserveProfileBack(id)",
-                                "fun settle(receipt: GlobalActionEvidence)",
-                                "capture.finishProfileBack(id)", "if (!ownerCurrent()) return",
-                                "if (awaitingDestination != true)", "capture.recordProfileBackSubmission(",
-                                "onResult(inspection)"))
-        dialog = self.section(back, dispatch_marker, physical_marker)
-        self.ordered(dialog, ("settle(if (mayWrite() && inspectProfileReturnSource() == inspection)",
-                              "NavigationTransactionPolicy.submitBack {",
-                              "accessibilityGateway.performVerifiedNavigationBack(",
-                              "NavigationTransactionPolicy.notDispatched("))
-        physical = back.split(physical_marker, 1)[1]
-        self.ordered(physical, ("requireNotNull(target)", "capture.isProfileBackCurrent(id)",
-                                "mayWrite() && inspectProfileReturnSource() == inspection",
-                                "settle(GlobalActionEvidence(fact,"))
-        self.assertEqual(1, back.count("accessibilityGateway.performVerifiedNavigationBack("))
+        # The obstruction must return before reservation or any physical gesture.
+        self.ordered(back, ("fun mayWrite(): Boolean = ownerCurrent() && isAiReplyUiOperationOwned()",
+                            "isBoundAiReplyUiOperationOwned(lease)", "if (!mayWrite()) return false",
+                            "val inspection = inspectProfileReturnSource()", "if (inspection.dialogHPresent) {",
+                            "PROFILE_DIALOG_CLOSE_TARGET_UNVERIFIED", "return false",
+                            "retryGate.maySubmitProfileBack(", "findPageReturnTarget(",
+                            "if (target == null)", "capture.reserveProfileBack(id)",
+                            "fun settle(receipt: GlobalActionEvidence)", "capture.finishProfileBack(id)",
+                            "if (!ownerCurrent()) return", "if (awaitingDestination != true)",
+                            "capture.recordProfileBackSubmission(", "onResult(inspection)",
+                            "submitPageReturn(target, id", "capture.isProfileBackCurrent(id)",
+                            "mayWrite() && inspectProfileReturnSource() == inspection",
+                            "settle(GlobalActionEvidence(fact,"))
         self.assertEqual(1, back.count("submitPageReturn("))
-        self.assertNotIn("submitPageReturn(", dialog)
-        self.assertNotIn("performVerifiedNavigationBack(", physical)
+        self.assertNotIn("performVerifiedNavigationBack(", back)
+        self.assertNotIn("GLOBAL_ACTION_BACK", back)

@@ -4393,7 +4393,7 @@ internal object GoldenRuntimeFailureInjections {
             assertFalse(port.pendingIdentityReturnReinspection)
             assertTrue(port.messageReads > reads)
             assertTrue(logs.any { it.contains("IDENTITY_RETURN_CONFIRMED") })
-            assertTrue(recoveryWriteGate(runtime, tasks, task).permits(UiWriteScope.VERIFIED_AI_BACK))
+            assertTrue(recoveryWriteGate(runtime, tasks, task).permits(UiWriteScope.AUTONOMOUS_GESTURE))
             // A stale pending transaction from a different row cannot protect this visit.
             port.pendingPrivateIdentityCandidate = sessionCandidate(rowIndex = 99, nameText = "Other")
             port.page = unknown
@@ -4455,7 +4455,7 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(port.receivedGreetingsIdleSteps > 0)
             assertEquals(0, port.messageReads)
             assertEquals(0, port.greetingSendJournalWrites)
-            assertTrue(recoveryWriteGate(runtime, tasks, task).permits(UiWriteScope.VERIFIED_AI_BACK))
+            assertTrue(recoveryWriteGate(runtime, tasks, task).permits(UiWriteScope.AUTONOMOUS_GESTURE))
 
             // A returned list without independently verified original detail is not send permission.
             port.receivedGreetingsIdentityProfileProof = false
@@ -6058,7 +6058,7 @@ internal object GoldenRuntimeFailureInjections {
             composer: UiWriteScope) {
             val lease = requireNotNull(tasks.currentLease())
             var writes = 0
-            for (scope in listOf(composer, UiWriteScope.VERIFIED_AI_BACK,
+            for (scope in listOf(composer, UiWriteScope.AUTONOMOUS_GESTURE,
                 UiWriteScope.GLOBAL_NAVIGATION, UiWriteScope.AUTONOMOUS_GESTURE)) {
                 assertFalse(gate.permitsBound(scope, lease))
                 assertNull(gate.withBoundAuthorizedWrite(scope, lease) { writes++ })
@@ -6386,7 +6386,7 @@ internal object GoldenRuntimeFailureInjections {
             assertFalse(port.pendingIdentityReturnReinspection)
             assertTrue(port.messageReads > reads)
             assertTrue(logs.any { it.contains("IDENTITY_RETURN_CONFIRMED") })
-            assertTrue(recoveryWriteGate(runtime, tasks, task).permits(UiWriteScope.VERIFIED_AI_BACK))
+            assertTrue(recoveryWriteGate(runtime, tasks, task).permits(UiWriteScope.AUTONOMOUS_GESTURE))
             // A stale pending transaction from a different row cannot protect this visit.
             port.pendingPrivateIdentityCandidate = sessionCandidate(rowIndex = 99, nameText = "Other")
             port.page = unknown
@@ -6447,7 +6447,7 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(port.receivedGreetingsIdleSteps > 0)
             assertEquals(0, port.messageReads)
             assertEquals(0, port.greetingSendJournalWrites)
-            assertTrue(recoveryWriteGate(runtime, tasks, task).permits(UiWriteScope.VERIFIED_AI_BACK))
+            assertTrue(recoveryWriteGate(runtime, tasks, task).permits(UiWriteScope.AUTONOMOUS_GESTURE))
 
             // A returned list without independently verified original detail is not send permission.
             port.receivedGreetingsIdentityProfileProof = false

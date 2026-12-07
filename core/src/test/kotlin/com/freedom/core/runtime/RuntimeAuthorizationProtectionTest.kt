@@ -403,7 +403,7 @@ class UiWriteAuthorizationTest {
         assertEquals(2, gate.withBoundAuthorizedWrite(UiWriteScope.VERIFIED_GREETING_COMPOSER, greetingLease) { ++writes })
         assertNull(gate.withBoundAuthorizedWrite(UiWriteScope.AI_COMPOSER, privateLease) { ++writes })
         route = route?.copy(lifecycle = PageRuntimeLifecycle.STOPPING)
-        assertFalse(gate.permits(UiWriteScope.VERIFIED_AI_BACK))
+        assertFalse(gate.permits(UiWriteScope.AUTONOMOUS_GESTURE))
         route = null
         assertNull(gate.withAuthorizedWrite(UiWriteScope.GLOBAL_NAVIGATION) { ++writes })
         assertEquals(2, writes)
@@ -446,7 +446,7 @@ class UiWriteAuthorizationTest {
         assertTrue(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
         assertTrue(gate.permits(UiWriteScope.AUTONOMOUS_GESTURE))
         assertFalse(gate.permits(UiWriteScope.AI_COMPOSER))
-        assertFalse(gate.permits(UiWriteScope.VERIFIED_AI_BACK))
+        assertFalse(gate.permits(UiWriteScope.VERIFIED_GREETING_COMPOSER))
         assertNull(gate.withAuthorizedWrite(UiWriteScope.AI_COMPOSER) { "wrong owner" })
 
         tasks.advanceRunGeneration(4L)
@@ -455,7 +455,7 @@ class UiWriteAuthorizationTest {
         assertFalse(tasks.isCurrent(browse))
         tasks.tryAcquire("AI_REPLY_PRIVATE_MESSAGES", generation)
         assertTrue(gate.permits(UiWriteScope.AI_COMPOSER))
-        assertTrue(gate.permits(UiWriteScope.VERIFIED_AI_BACK))
+        assertTrue(gate.permits(UiWriteScope.AUTONOMOUS_GESTURE))
         assertFalse(gate.permits(UiWriteScope.BROWSE_NODE_ACTION))
         assertNull(gate.withAuthorizedWrite(UiWriteScope.BROWSE_NODE_ACTION) { "wrong mode" })
     }
@@ -471,7 +471,7 @@ class UiWriteAuthorizationTest {
         assertTrue(tasks.isCurrent(greetingsLease))
         assertFalse(gate.permits(UiWriteScope.AI_COMPOSER))
         assertNull(gate.withAuthorizedWrite(UiWriteScope.AI_COMPOSER) { "wrong AI task" })
-        assertEquals("nav", gate.withAuthorizedWrite(UiWriteScope.VERIFIED_AI_BACK) { "nav" })
+        assertEquals("nav", gate.withAuthorizedWrite(UiWriteScope.GLOBAL_NAVIGATION) { "nav" })
         assertEquals("gesture", gate.withAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE) { "gesture" })
     }
 

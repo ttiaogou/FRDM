@@ -26,6 +26,7 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.BuildConfig
 import com.freedom.adapters.accessibility.android.AndroidActiveWindowRootAccess
+import com.freedom.adapters.accessibility.android.matchesLiveReturnWindow
 import com.freedom.adapters.accessibility.android.AndroidScreenshotCapture
 import com.freedom.adapters.accessibility.android.AndroidDialogWindowObservation
 import com.freedom.adapters.accessibility.android.AndroidTargetWindowRoot
@@ -4840,9 +4841,8 @@ internal class MomoSocialAdapter(
         return inspection
     }
 
-    /** Shared profile return; only the verified dialog.h exception retains system BACK. */
+    /** Shared profile return; a dialog without a verified physical close target remains read-only. */
     private fun submitVerifiedProfileBackNavigation(
-        targetActivityClass: String = MomoSayHiPageContract.LIST_ACTIVITY,
         capture: MomoInboxIdentityCaptureState.ProfileCapture,
         ownerCurrent: () -> Boolean,
         onResult: (SayHiProfileBackInspection) -> Unit
@@ -4860,9 +4860,16 @@ internal class MomoSocialAdapter(
             retryGate.invalidateSamples()
             return false
         }
-        // A positively disappeared dialog followed by the verified profile is the
-        // next original navigation step, not a replay. Every other repeated BACK,
-        // including a new bounded round, needs the existing settle + two-sample proof.
+        // X02: no verified physical close component has been established for dialog.h.
+        // Never tap through the dialog or send a system BACK. Preserve the parent transaction
+        // and require fresh observation before any later physical return.
+        if (inspection.dialogHPresent) {
+            retryGate.invalidateSamples()
+            onLog("PROFILE_DIALOG_CLOSE_TARGET_UNVERIFIED windowId=${inspection.dialogHWindowId};retryable=true;submitted=false")
+            return false
+        }
+        // A positively disappeared previously observed dialog is a new source step, not a replay.
+        // Repeated physical returns still require the original settle + two-sample proof.
         val forwardFromDialog = previousDialogWindowId >= 0 && !inspection.dialogHPresent &&
             rootAccess.isTargetWindowPresent(previousDialogWindowId) == false
         val sourceKey = MomoWindowPageFingerprint.windowIdentity(
@@ -4882,9 +4889,8 @@ internal class MomoSocialAdapter(
             return false
         }
         val id = "profile-return-${java.util.UUID.randomUUID()}"
-        val target = if (inspection.dialogHPresent) null else
-            findPageReturnTarget(MomoNavigationController.ReturnSource.PROFILE, inspection.window)
-        if (!inspection.dialogHPresent && target == null) {
+        val target = findPageReturnTarget(MomoNavigationController.ReturnSource.PROFILE, inspection.window)
+        if (target == null) {
             retryGate.invalidateSamples()
             return false
         }
@@ -4909,21 +4915,9 @@ internal class MomoSocialAdapter(
             }
             onResult(inspection)
         }
-        if (inspection.dialogHPresent) {
-            // X02: only this positively verified, currently present dialog may use system BACK.
-            settle(if (mayWrite() && inspectProfileReturnSource() == inspection) {
-                NavigationTransactionPolicy.submitBack {
-                    accessibilityGateway.performVerifiedNavigationBack(
-                        inspection.window, inspection.window.activityClass, null,
-                        sourceIdentityVerified = inspection.profileIdVerified
-                    )
-                }
-            } else NavigationTransactionPolicy.notDispatched("PROFILE_DIALOG_SOURCE_CHANGED"))
-        } else {
-            submitPageReturn(requireNotNull(target), id, { capture.isProfileBackCurrent(id) }, {
-                mayWrite() && inspectProfileReturnSource() == inspection
-            }) { fact -> settle(GlobalActionEvidence(fact, "PROFILE_RETURN_GESTURE_${fact.name}")) }
-        }
+        submitPageReturn(target, id, { capture.isProfileBackCurrent(id) }, {
+            mayWrite() && inspectProfileReturnSource() == inspection
+        }) { fact -> settle(GlobalActionEvidence(fact, "PROFILE_RETURN_GESTURE_${fact.name}")) }
         return awaitingDestination != false
     }
 
@@ -6865,7 +6859,9 @@ internal class MomoSocialAdapter(
             if (receipt.claimSubmission(result)) onResult(result.dispatchFact)
             return result
         }
-        if (!ownerCurrent() || !accessibilityGateway.isWindowCurrent(target.window)) return reject()
+        val liveWindow = accessibilityGateway.currentGestureWindow() ?: return reject()
+        if (!ownerCurrent() || !matchesLiveReturnWindow(target.window, liveWindow) ||
+            !accessibilityGateway.isWindowCurrent(target.window)) return reject()
         val metrics = accessibilityGateway.displayMetrics()
         val context = gesturePolicy.captureContext(target.window, metrics.toGestureCoordinateContext()) ?: return reject()
         val request = GestureIntentRequest(commandId, GestureIntent.Tap(target.bounds, target.bounds,
@@ -8372,7 +8368,6 @@ internal class MomoSocialAdapter(
             }
         }
         return submitVerifiedProfileBackNavigation(
-            targetActivityClass = MomoAppDescriptor.CHAT_DETAIL_ACTIVITY_CLASS,
             capture = pending,
             ownerCurrent = {
                 sessionComponents.inboxIdentity.pendingInboxIdentityCapture === pending &&

@@ -305,7 +305,6 @@ data class ActionResult(
 )
 
 enum class GlobalAccessibilityAction {
-    BACK,
     HOME,
     RECENTS,
     NOTIFICATIONS,
@@ -492,11 +491,7 @@ interface AccessibilityActionPort {
     fun performNodeAction(request: NodeActionRequest): ActionResult
     fun performGlobalAction(action: GlobalAccessibilityAction): GlobalActionEvidence
 
-    /** Same global navigation gate, with exact current child-action readiness and window.
-     * Unsupported adapters must not silently fall back to an ordinary BACK. */
-    fun performGlobalAction(action: GlobalAccessibilityAction, expectedWindow: WindowRef,
-                            commandId: String): GlobalActionEvidence =
-        GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "BOUND_NAVIGATION_UNSUPPORTED")
+
 }
 
 /** Combined platform gateway for the Service composition root. Features may depend on narrower ports. */
@@ -521,20 +516,5 @@ interface AccessibilityGateway :
                 current.activityClass == window.activityClass)
     }
 
-    /**
-     * Performs one BACK navigation only for a caller-validated, exact target window. Unlike the
-     * normal global-action path, this does not require the page to be a chat page; the adapter must
-     * first complete its dedicated overlay-safety inspection and pass the fresh WindowRef plus
-     * the expected page Activity. Only a caller-verified identity page in that exact window may
-     * supply sourceIdentityVerified=true, based on fresh unique platform identity evidence,
-     * not an Activity guess or historical ID. Implementations always revalidate package,
-     * window ID, generation, run mode and authorization; otherwise Activity is also required.
-     * The expected destination Activity is provenance only; null claims no page transition.
-     */
-    fun performVerifiedNavigationBack(
-        expectedWindow: WindowRef,
-        expectedActivityClass: String,
-        targetActivityClass: String?,
-        sourceIdentityVerified: Boolean = false
-    ): GlobalActionEvidence = GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "VERIFIED_BACK_UNSUPPORTED")
+
 }

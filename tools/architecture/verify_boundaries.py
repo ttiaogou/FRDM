@@ -1710,7 +1710,7 @@ def android_ui_mutation_bypass_violations(code_by_path: dict[str, str]) -> list[
     # merely because it was added inside an otherwise approved file.
     approved_calls = {
         (gateway, "node", "performAction"): 1,
-        (gateway, "service", "performGlobalAction"): 2,
+        (gateway, "service", "performGlobalAction"): 1,
         # One exact 5-argument call preserves command identity, live guard, and platform receipt.
         (gateway, "gestureDispatcher", "dispatchGesture"): 1,
         (coordinator, "dispatcher", "dispatchGesture"): 1,
@@ -1732,6 +1732,9 @@ def android_ui_mutation_bypass_violations(code_by_path: dict[str, str]) -> list[
     for rel, code in sorted(code_by_path.items()):
         if "/src/main/" not in rel or not rel.endswith(".kt"):
             continue
+        # BACK is retired at both the platform and gateway contracts. No new path may restore it.
+        if re.search(r"\b(?:GLOBAL_ACTION_BACK|performVerifiedNavigationBack|VERIFIED_AI_BACK)\b|\bGlobalAccessibilityAction\s*\.\s*BACK\b", code):
+            issues.append(f"Retired system BACK capability: {rel}")
         # All three original patterns require one of these method literals.
         if not any(name in code for name in ("performAction", "performGlobalAction", "dispatchGesture")):
             continue
@@ -1789,8 +1792,6 @@ def unified_ui_write_authorization_violations(code_by_path: dict[str, str]) -> l
             r"\bprivate\s+val\s+uiWriteAuthorization\s*:\s*UiWriteAuthorization\b",
             r"\buiWriteAuthorization\.permits\s*\(\s*UiWriteScope\.BROWSE_NODE_ACTION\s*\)",
             r"\buiWriteAuthorization\.withAuthorizedWrite\s*\(\s*UiWriteScope\.BROWSE_NODE_ACTION\s*\)",
-            r"\buiWriteAuthorization\.permits\s*\(\s*UiWriteScope\.VERIFIED_AI_BACK\s*\)",
-            r"\buiWriteAuthorization\.withAuthorizedWrite\s*\(\s*UiWriteScope\.VERIFIED_AI_BACK\s*\)",
             r"\buiWriteAuthorization\.permits\s*\(\s*UiWriteScope\.GLOBAL_NAVIGATION\s*\)",
             r"\buiWriteAuthorization\.withAuthorizedWrite\s*\(\s*UiWriteScope\.GLOBAL_NAVIGATION\s*,\s*submit\s*\)",
             r"\buiWriteAuthorization\.withAuthorizedWrite\s*\(\s*UiWriteScope\.AUTONOMOUS_GESTURE\s*,\s*submit\s*\)",

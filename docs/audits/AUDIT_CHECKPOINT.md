@@ -1,5 +1,11 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-B-11 — 系统 BACK 退役（CI_PENDING，X02 能力缺口）
+
+- 基线 PP-DEV `c429d26454ea21da15fa17910cb18d648de5ee0c`。用户明确禁止系统 BACK，所有返回/弹窗关闭通过真实控件及统一物理手势。删除 AndroidAccessibilityGateway 两条系统 BACK 平台执行分支及专属 verified/bound BACK 接口、GlobalAccessibilityAction.BACK 与 VERIFIED_AI_BACK 写权；保留其他全局动作及原授权。资料页普通返回继续使用共享组件定位、原事务 owner/租约、重试门禁及终态后目的地确认。现有精确窗口校验迁移为物理返回提交前检查。
+- X02 dialog.h 真实关闭控件尚无现场证据；当前若仍存在独立 dialog.h，返回前使原重检样本失效，报告 PROFILE_DIALOG_CLOSE_TARGET_UNVERIFIED，保留父事务且不预约或消耗次数；不点击背后资料页、不猜测关闭坐标。仍需真实关闭能力与设备验收，非完整业务核销。B-18 安全弹窗处置和 ACTION_DISMISS 退役单列后续，不改普通 READY。
+- 原 A04/A03 结构检查和现有窗口/授权行为断言迁移至真实物理手势契约；新增旧系统 BACK 符号的负向检测，收紧唯一剩余全局动作调用计数。无新增或删除文件，不改规范、手势算法/参数、页面指纹、默认配置。仅远端 GitHub 施工，未执行本地 Gradle；CI_PENDING、真机 NOT_RUN，禁止冒称关闭。
+
 ## HTA-B-41 续批 — 输入来源账本 producer 迁移（CI_PENDING）
 
 - 基线 PP-DEV `cebb5bfdbd9470caa7d072a476587f58c5237adb`。B-36 CI [47758093271](https://github.com/ttiaogou/FRDM/actions/runs/47758093271) 四必需 job SUCCESS（架构、动作/业务、Freedom及OCR APK），CodeQL/Publish SKIPPED；读取时 workflow 汇总仍 in_progress，不冒称汇总已完成。

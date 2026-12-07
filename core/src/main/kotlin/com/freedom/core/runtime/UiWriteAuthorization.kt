@@ -9,7 +9,6 @@ enum class UiWriteScope {
     BROWSE_NODE_ACTION,
     AI_COMPOSER,
     VERIFIED_GREETING_COMPOSER,
-    VERIFIED_AI_BACK,
     GLOBAL_NAVIGATION,
     AUTONOMOUS_GESTURE
 }
@@ -81,7 +80,6 @@ class UiWriteAuthorization(
             // This is a distinct capability; the Momo adapter must verify live chat/window/target
             // before calling its Android-only composer entry point.
             UiWriteScope.VERIFIED_GREETING_COMPOSER -> greetings
-            UiWriteScope.VERIFIED_AI_BACK -> privateMessages || greetings
             UiWriteScope.GLOBAL_NAVIGATION, UiWriteScope.AUTONOMOUS_GESTURE ->
                 browse || privateMessages || greetings || nearby
         }
