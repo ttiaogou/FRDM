@@ -1,0 +1,154 @@
+package com.freedom.ui.settings
+
+import android.app.Dialog
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import com.freedom.R
+import com.freedom.ui.components.dp
+import com.freedom.ui.components.horizontal
+import com.freedom.ui.components.label
+import com.freedom.ui.components.line
+import com.freedom.ui.components.vertical
+import com.freedom.ui.theme.UiColors
+import com.freedom.ui.theme.color
+
+enum class MenuDestination { AI_MODEL, CALIBRATION, OCR }
+
+class SettingsMenu(
+    context: Context,
+    floatingEnabled: Boolean,
+    private val onFloatingChanged: (Boolean) -> Unit,
+    private val onDestination: (MenuDestination) -> Unit
+) {
+    private val dialog = Dialog(context)
+
+    init {
+        val root = vertical(context)
+        root.background = panelBackground(context)
+        root.elevation = context.dp(12).toFloat()
+        root.clipToOutline = true
+        root.addView(header(context), LinearLayout.LayoutParams(-1, context.dp(72)))
+        root.addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)))
+        val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false }
+        val body = vertical(context).apply {
+            setPadding(context.dp(22), context.dp(14), context.dp(22), context.dp(28))
+        }
+        body.addView(groupTitle(context, "配置"))
+        val toggleRow = horizontal(context).apply {
+            minimumHeight = context.dp(60)
+            addView(label(context, "悬浮按钮", 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
+            val toggle = Switch(context).apply {
+                isChecked = floatingEnabled
+                minWidth = context.dp(52)
+                thumbTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(context.color(UiColors.forest), Color.WHITE)
+                )
+                trackTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(context.color(UiColors.lime), context.color(UiColors.divider))
+                )
+                setOnCheckedChangeListener { _, checked -> onFloatingChanged(checked) }
+            }
+            addView(toggle)
+        }
+        body.addView(toggleRow, LinearLayout.LayoutParams(-1, context.dp(60)))
+        body.addView(line(context))
+        body.addView(actionRow(context, "AI 模型配置", "管理模型 API、密钥与云端处理授权", "管理  ›") {
+            dialog.dismiss(); onDestination(MenuDestination.AI_MODEL)
+        })
+        body.addView(line(context))
+        body.addView(actionRow(context, "自动采样路径偏移频率", "未采样说明使用保守估算", "采样  ›") {
+            dialog.dismiss(); onDestination(MenuDestination.CALIBRATION)
+        })
+        body.addView(line(context))
+        body.addView(actionRow(context, "OCR插件", "管理已安装及可获取的 OCR 插件", "管理  ›") {
+            dialog.dismiss(); onDestination(MenuDestination.OCR)
+        })
+        body.addView(groupTitle(context, "权限", context.dp(24)))
+        body.addView(statusRow(context, "Root授权", "暂未接入"))
+        body.addView(line(context))
+        body.addView(statusRow(context, "无障碍服务", "暂不读取"))
+        body.addView(line(context))
+        body.addView(statusRow(context, "忽略电池优化", "暂不读取"))
+        body.addView(line(context))
+        body.addView(statusRow(context, "通知发布", "暂不读取"))
+        scroll.addView(body, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        dialog.setContentView(root)
+        dialog.setCanceledOnTouchOutside(true)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.setOnShowListener {
+            dialog.window?.apply {
+                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                setDimAmount(0.24f)
+                setGravity(Gravity.START or Gravity.TOP)
+                setLayout((context.resources.displayMetrics.widthPixels * 0.86f).toInt(),
+                    WindowManager.LayoutParams.MATCH_PARENT)
+            }
+            root.post {
+                root.translationX = -root.width.toFloat()
+                root.animate().translationX(0f).setDuration(220L).start()
+            }
+        }
+    }
+
+    fun show() = dialog.show()
+
+    private fun header(context: Context): View = FrameLayout(context).apply {
+        val title = horizontal(context).apply {
+            addView(View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
+                LinearLayout.LayoutParams(context.dp(3), context.dp(30)))
+            addView(label(context, "配置菜单", 21f, UiColors.forest, true),
+                LinearLayout.LayoutParams(-1, -1).apply { marginStart = context.dp(12) })
+        }
+        addView(title, FrameLayout.LayoutParams(-1, -1))
+        val close = label(context, "×", 30f, UiColors.forest, gravity = Gravity.CENTER)
+        addView(close, FrameLayout.LayoutParams(context.dp(42), context.dp(42), Gravity.END or Gravity.CENTER_VERTICAL))
+        close.setOnClickListener { dialog.dismiss() }
+        setPadding(context.dp(22), 0, context.dp(18), 0)
+    }
+
+    private fun groupTitle(context: Context, text: String, top: Int = 0) = horizontal(context).apply {
+        if (top > 0) setPadding(0, top, 0, 0)
+        addView(View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
+            LinearLayout.LayoutParams(context.dp(3), context.dp(21)))
+        addView(label(context, text, 15f, UiColors.accentDark, true),
+            LinearLayout.LayoutParams(-1, context.dp(34)).apply { marginStart = context.dp(10) })
+    }.also { it.minimumHeight = context.dp(34) }
+
+    private fun actionRow(context: Context, title: String, subtitle: String, trailing: String, onClick: () -> Unit) = vertical(context).apply {
+        setPadding(0, context.dp(8), 0, context.dp(8))
+        addView(horizontal(context).apply {
+            addView(label(context, title, 14f, UiColors.forest, true), LinearLayout.LayoutParams(0, -1, 1f))
+            addView(label(context, trailing, 13f, UiColors.accentDark), LinearLayout.LayoutParams(-2, -1))
+        }, LinearLayout.LayoutParams(-1, context.dp(30)))
+        addView(label(context, subtitle, 11f, UiColors.muted), LinearLayout.LayoutParams(-1, context.dp(24)))
+        minimumHeight = context.dp(66)
+        isClickable = true
+        setOnClickListener { onClick() }
+    }
+
+    private fun statusRow(context: Context, title: String, state: String) = horizontal(context).apply {
+        minimumHeight = context.dp(56)
+        addView(label(context, title, 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
+        addView(label(context, state, 12f, UiColors.muted, gravity = Gravity.END), LinearLayout.LayoutParams(-2, -1))
+    }
+
+    private fun panelBackground(context: Context) = GradientDrawable().apply {
+        setColor(context.color(UiColors.background))
+        val radius = context.dp(22).toFloat()
+        setCornerRadii(floatArrayOf(0f, 0f, radius, radius, radius, radius, 0f, 0f))
+        setStroke(context.dp(1), context.color(UiColors.divider))
+    }
+}

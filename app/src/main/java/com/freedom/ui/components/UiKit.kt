@@ -64,3 +64,9 @@ fun showUiDialog(context: Context, content: View, widthFraction: Float = 0.9f, d
     dialog.show()
     return dialog
 }
+
+fun gradientBackground(context: Context, startColor: Int, endColor: Int, radiusDp: Float) =
+    android.graphics.drawable.GradientDrawable(
+        android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+        intArrayOf(context.color(startColor), context.color(endColor))
+    ).apply { cornerRadius = context.dp(radiusDp).toFloat() }
