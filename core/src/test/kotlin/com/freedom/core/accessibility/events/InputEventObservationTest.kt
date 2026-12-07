@@ -1025,8 +1025,8 @@ class InputOriginClassifierTest {
 class TouchInteractionMonitorTest {
     @Test
     fun recordsBalancedStartEndAndDurationWithoutClaimingPhysicalIdentity() {
-        val logs = mutableListOf<String>()
-        val monitor = TouchInteractionMonitor(logs::add)
+        val events = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        val monitor = TouchInteractionMonitor { events.add(it) }
         monitor.record(AccessibilityEventType.TOUCH_INTERACTION_START, 100L, 110L, null, -1)
         monitor.record(AccessibilityEventType.TOUCH_INTERACTION_END, 185L, 190L, null, -1)
         val state = monitor.snapshot()
@@ -1035,14 +1035,36 @@ class TouchInteractionMonitorTest {
         assertEquals(0L, state.orphanEndCount)
         assertFalse(state.interactionActive)
         assertEquals(85L, state.lastDurationMs)
-        assertTrue(logs.any { it.contains("origin=UNKNOWN") && it.contains("actorProvenance=UNAVAILABLE") })
+        assertTrue(events.any { it.message.contains("origin=UNKNOWN") && it.message.contains("actorProvenance=UNAVAILABLE") })
         monitor.appendSummary("test")
-        assertTrue(logs.last().contains("physicalUserConfirmed=0"))
+        assertTrue(events.last().message.contains("physicalUserConfirmed=0"))
+        assertEquals(listOf("START", "END", "test"), events.map { it.reason })
+        assertEquals(listOf("GLOBAL_TOUCH_BOUNDARY", "GLOBAL_TOUCH_BOUNDARY", "GLOBAL_TOUCH_SUMMARY"),
+            events.map { it.eventType })
+        assertEquals(listOf(com.freedom.core.logging.RunLogLevel.WARN, com.freedom.core.logging.RunLogLevel.WARN,
+            com.freedom.core.logging.RunLogLevel.INFO), events.map { it.level })
+        events.take(2).forEach { input ->
+            assertEquals(InputOrigin.UNKNOWN.name, input.inputOrigin)
+            assertEquals(com.freedom.core.logging.RunLogCategory.INPUT, input.category)
+            val typed = input.toEvent("run", 1L, 1L, 1L)
+            val legacy = com.freedom.core.logging.RunLogBudgetPolicy.toEvent(input.message, "run", 1L, 1L, 1L)
+            assertEquals(legacy.level, typed.level)
+            assertEquals(legacy.category, typed.category)
+            assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(legacy),
+                com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(typed))
+            assertEquals(com.freedom.core.logging.RunLogSeveritySource.PRODUCER_DECLARED, typed.severitySource)
+            assertEquals(com.freedom.core.logging.RunIncidentClassificationPolicy.signature(typed),
+                com.freedom.core.logging.RunIncidentClassificationPolicy.signature(
+                    input.copy(message = "renamed display text").toEvent("run", 2L, 2L, 2L)))
+        }
+        assertEquals(null, com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(
+            events.last().toEvent("run", 3L, 3L, 3L)))
     }
 
     @Test
     fun recordsOrphanEndAndDuplicateStartInsteadOfSilentlyRepairingTheTrace() {
-        val monitor = TouchInteractionMonitor()
+        val events = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        val monitor = TouchInteractionMonitor { events.add(it) }
         monitor.record(AccessibilityEventType.TOUCH_INTERACTION_END, 10L, 11L, null, -1)
         monitor.record(AccessibilityEventType.TOUCH_INTERACTION_START, 20L, 21L, null, -1)
         monitor.record(AccessibilityEventType.TOUCH_INTERACTION_START, 30L, 31L, null, -1)
@@ -1050,16 +1072,28 @@ class TouchInteractionMonitorTest {
         assertEquals(1L, state.orphanEndCount)
         assertEquals(1L, state.duplicateStartCount)
         assertTrue(state.interactionActive)
+        assertEquals(listOf("END_UNPAIRED", "START", "START"), events.map { it.reason })
+        assertTrue(events.last().message.contains("duplicateStart=true"))
+        val signatures = events.mapIndexed { index, input ->
+            com.freedom.core.logging.RunIncidentClassificationPolicy.signature(
+                input.toEvent("run", index.toLong(), index.toLong(), index.toLong()))
+        }
+        assertTrue(signatures[0] != signatures[1])
+        assertEquals(signatures[1], signatures[2])
     }
 
     @Test
     fun resetStartsANewSubscriptionEpoch() {
-        val monitor = TouchInteractionMonitor()
+        val events = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        val monitor = TouchInteractionMonitor { events.add(it) }
         monitor.record(AccessibilityEventType.TOUCH_INTERACTION_START, 10L, 11L, null, -1)
         monitor.reset("test")
         val state = monitor.snapshot()
         assertEquals(0L, state.startCount)
         assertEquals(0L, state.endCount)
         assertFalse(state.interactionActive)
+        assertEquals("GLOBAL_TOUCH_RESET", events.last().eventType)
+        assertEquals("test", events.last().reason)
+        assertEquals(com.freedom.core.logging.RunLogLevel.INFO, events.last().level)
     }
 }

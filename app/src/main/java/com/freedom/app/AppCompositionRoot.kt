@@ -327,7 +327,7 @@ internal class AccessibilityServiceDependencies internal constructor(
         InputOriginClassifier(onDiagnostic = addLog)
     }
     val touchInteractionMonitor by lazy(LazyThreadSafetyMode.NONE) {
-        TouchInteractionMonitor(onDiagnostic = addLog)
+        TouchInteractionMonitor(onDiagnostic = addDiagnosticLog)
     }
     val monitorLogPresenter by lazy(LazyThreadSafetyMode.NONE) {
         AndroidMonitorLogPresenter(

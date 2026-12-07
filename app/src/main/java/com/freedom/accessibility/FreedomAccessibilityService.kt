@@ -361,7 +361,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             currentState = "INTERRUPTED",
             reason = "SYSTEM_INTERRUPT"
         )
-        touchInteractionMonitor.appendSummary("AccessibilityService.onInterrupt")
+        touchInteractionMonitor.appendSummary("AccessibilityService.onInterrupt", com.freedom.core.logging.RunLogCategory.LIFECYCLE)
         inputOriginClassifier.clear()
         pendingNavigationSourcePageGeneration = null
         pendingNavigationSourceAtUptimeMs = 0L
@@ -392,7 +392,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             currentState = "DESTROYING",
             reason = "SERVICE_DESTROY_CALLBACK"
         )
-        touchInteractionMonitor.appendSummary("AccessibilityService.onDestroy")
+        touchInteractionMonitor.appendSummary("AccessibilityService.onDestroy", com.freedom.core.logging.RunLogCategory.LIFECYCLE)
         inputOriginClassifier.clear()
         pendingNavigationSourcePageGeneration = null
         pendingNavigationSourceAtUptimeMs = 0L

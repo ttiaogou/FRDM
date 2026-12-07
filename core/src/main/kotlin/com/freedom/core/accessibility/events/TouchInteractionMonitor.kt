@@ -1,12 +1,16 @@
 package com.freedom.core.accessibility.events
 
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
+
 /**
  * Observes system-delivered touch-interaction boundaries without claiming who originated them.
  * Accessibility's global touch boundary events have no trustworthy actor/injection provenance.
  * The monitor therefore reports observability and pairing only; it never emits PHYSICAL_USER.
  */
 class TouchInteractionMonitor(
-    private val onDiagnostic: (String) -> Unit = {}
+    private val onDiagnostic: (RunDiagnosticInput) -> Unit = {}
 ) {
     data class Snapshot(
         val startCount: Long,
@@ -34,11 +38,13 @@ class TouchInteractionMonitor(
         windowId: Int
     ): Snapshot? {
         val line: String
+        val boundary: String
         val result: Snapshot
         synchronized(lock) {
             sequence += 1L
             when (type) {
                 AccessibilityEventType.TOUCH_INTERACTION_START -> {
+                    boundary = "START"
                     startCount += 1L
                     val duplicateStart = activeStartEventTimeMs != null
                     if (duplicateStart) duplicateStartCount += 1L
@@ -53,12 +59,14 @@ class TouchInteractionMonitor(
                     endCount += 1L
                     val startedAt = activeStartEventTimeMs
                     if (startedAt == null) {
+                        boundary = "END_UNPAIRED"
                         orphanEndCount += 1L
                         lastDurationMs = null
                         line = "全局触摸监控[END_UNPAIRED]：seq=$sequence；eventTimeUptimeMs=$eventTimeMs；" +
                             "callbackUptimeMs=$callbackUptimeMs；package=${packageName.orEmpty().ifBlank { "SYSTEM/NULL" }}；" +
                             "windowId=$windowId；origin=UNKNOWN；actorProvenance=UNAVAILABLE"
                     } else {
+                        boundary = "END"
                         lastDurationMs = (eventTimeMs - startedAt).coerceAtLeast(0L)
                         activeStartEventTimeMs = null
                         line = "全局触摸监控[END]：seq=$sequence；eventTimeUptimeMs=$eventTimeMs；" +
@@ -71,22 +79,31 @@ class TouchInteractionMonitor(
             }
             result = snapshotLocked()
         }
-        runCatching { onDiagnostic(line) }
+        // Preserve the former warning/capture admission for UNKNOWN provenance.
+        // The producer owns the boundary fact; the display text is not parsed.
+        emit(RunDiagnosticInput(
+            eventType = "GLOBAL_TOUCH_BOUNDARY", level = RunLogLevel.WARN,
+            category = RunLogCategory.INPUT, component = "TouchInteractionMonitor",
+            message = line, result = "WARNING_OR_UNCERTAIN", reason = boundary,
+            packageName = packageName?.takeIf { it.isNotBlank() }, windowId = windowId,
+            inputOrigin = InputOrigin.UNKNOWN.name,
+            inputOriginEvidence = "GLOBAL_TOUCH_EVENT_WITHOUT_ACTOR_PROVENANCE"
+        ))
         return result
     }
 
     fun snapshot(): Snapshot = synchronized(lock) { snapshotLocked() }
 
-    fun appendSummary(reason: String) {
+    fun appendSummary(reason: String, category: RunLogCategory = RunLogCategory.INPUT) {
         val state = snapshot()
-        runCatching {
-            onDiagnostic(
-                "全局触摸监控[SUMMARY]：reason=$reason；start=${state.startCount}；end=${state.endCount}；" +
-                    "unpairedEnd=${state.orphanEndCount}；duplicateStart=${state.duplicateStartCount}；" +
-                    "interactionActive=${state.interactionActive}；lastDurationMs=${state.lastDurationMs ?: "NONE"}；" +
-                    "physicalUserConfirmed=0；externalInjectedConfirmed=0"
-            )
-        }
+        emit(RunDiagnosticInput(
+            eventType = "GLOBAL_TOUCH_SUMMARY", level = RunLogLevel.INFO,
+            category = category, component = "TouchInteractionMonitor", reason = reason,
+            message = "全局触摸监控[SUMMARY]：reason=$reason；start=${state.startCount}；end=${state.endCount}；" +
+                "unpairedEnd=${state.orphanEndCount}；duplicateStart=${state.duplicateStartCount}；" +
+                "interactionActive=${state.interactionActive}；lastDurationMs=${state.lastDurationMs ?: "NONE"}；" +
+                "physicalUserConfirmed=0；externalInjectedConfirmed=0"
+        ))
     }
 
     fun reset(reason: String) {
@@ -100,12 +117,16 @@ class TouchInteractionMonitor(
             lastDurationMs = null
             sequence = 0L
         }
-        runCatching {
-            onDiagnostic(
-                "全局触摸监控[RESET]：reason=$reason；previousStart=${previous.startCount}；" +
-                    "previousEnd=${previous.endCount}；previousActive=${previous.interactionActive}"
-            )
-        }
+        emit(RunDiagnosticInput(
+            eventType = "GLOBAL_TOUCH_RESET", level = RunLogLevel.INFO,
+            category = RunLogCategory.INPUT, component = "TouchInteractionMonitor", reason = reason,
+            message = "全局触摸监控[RESET]：reason=$reason；previousStart=${previous.startCount}；" +
+                "previousEnd=${previous.endCount}；previousActive=${previous.interactionActive}"
+        ))
+    }
+
+    private fun emit(input: RunDiagnosticInput) {
+        runCatching { onDiagnostic(input) }
     }
 
     private fun snapshotLocked() = Snapshot(

@@ -1,5 +1,15 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-R4 — B-10 / B-11 / B-18 / B-29 / B-41（分项处置；CI_PENDING）
+
+- 基线 PP-DEV `2cafc4e85d38aea25c5716d73fd9b9fb3e307aed`；R3 最终 CI [47752739020](https://github.com/ttiaogou/FRDM/actions/runs/47752739020) SUCCESS，设备 NOT_RUN。
+- B-10 KEEP/RETAINED：当前 PersonalVisit.owns 与 plan/reserve/submitPersonalVisitAction 各异步时点的 lease/window/真实动作核验复用原 PersonalDynamicVisit。不同 Activity 的同窗代次缺合法资料→动态转场与错误同窗负例；不得删除 Activity 约束或重建执行器。证据缺口单列，非已核销。
+- B-11 OPEN/X02：submitVerifiedProfileBackNavigation 的 dialog.h 分支仍使用既有系统 BACK；02/04 明令不得用系统操作替代物理组件；inspectProfileReturnSource 证据仅证明弹窗和资料源窗安全，未证明当前弹窗自身安全关闭组件。原例外是冲突遗留，不是授权；禁止扩展，等待精确节点树/返回结果或正式规则裁决。本批未改该分支。
+- B-18 OPEN：AndroidAccessibilityGateway.performNodeAction 先普通 READY，MomoGesturePageReadinessInspector 识别 blockingOverlay 即拒绝普通手势，故已验证局部关闭仍可能自锁。AccountBrowsePopupExecutor 现有非敏感判断、明确物理目标、NOT_DISPATCHED 后同签名/窗口/边界复验及未知禁止重放均保留；现行04不授权扩大 ACTION_DISMISS、通用 READY 绕过或新独立授权。待确证局部关闭的精确 command/窗口/安全扫描合同；未宣称故障已修。
+- B-29 LIMITATION：MomoDynamicDetailFingerprintPolicy.videoMatchedPath 仍消费 videoActivityMatches；原合法结构、媒体父详情及业务授权保持。缺真正视频/资料/招呼转场结构证据与指纹修改授权；不改变指纹和媒体判定，不以单组件替代页面身份。
+- B-41 第一条现行 producer 实际迁移：TouchInteractionMonitor 的 START/END/END_UNPAIRED、SUMMARY/RESET 从 String callback 改为 RunDiagnosticInput，AppCompositionRoot 直接接 addDiagnosticLog，原 MonitorStoreRepository/recordInput/recordTypedInput 与统一 ZIP 沿用；无第二日志入口。原 UNKNOWN 触摸边界 WARN、INPUT、WARNING_OR_UNCERTAIN 与截图 triggerLevel 保留，摘要/复位 INFO，服务生命周期摘要由调用方显式指定 LIFECYCLE。明确 producer-owned reason、eventType、component 形成稳定签名（历史推断的时间前缀不继续复制）；不推断物理人类输入，不补造任务或 Activity。原显示文案/计数保持；既有 InputEventObservationTest 新增严重级别/触发等效、签名文案独立、配对计数与复位保护。其余 InputOriginClassifier、模型/状态及 cycle-bound legacy String producer 尚未全部迁移；原 toEvent 及历史 schema v1 保留，不能删除仍有生产消费者的兼容入口。真实导出与事故连续计量仍待验。
+- 本批仅实际实施 B-41 上述一个 producer 的切流及五项处置登记；不改手势算法/参数、指纹、规范、默认配置、发送门禁，无新增/删除文件。仅远端 GitHub 接口，无本地完整 Gradle；CI_PENDING、设备 NOT_RUN；不把保留/冲突/部分迁移标记为核销，不提前进入 R5。
+
 ## HTA-R3 — A-04 / B-34（返工实施，CI_PENDING；未核销）
 
 - 基线 PP-DEV `09415318b41b4bf3dc574c9dfddf268b0fb9b89f`；R2 CI [47746982627](https://github.com/ttiaogou/FRDM/actions/runs/47746982627) SUCCESS，R2 真机 NOT_RUN；标题完全缺失的可靠身份留项保持。
