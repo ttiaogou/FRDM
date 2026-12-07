@@ -1,5 +1,7 @@
 package com.freedom.data
 
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageOcrProcessor
+
 import com.freedom.core.logging.RunLogBudgetPolicy
 import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.core.logging.RunDiagnosticEvent

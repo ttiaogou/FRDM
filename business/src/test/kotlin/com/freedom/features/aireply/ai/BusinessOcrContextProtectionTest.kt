@@ -1,5 +1,9 @@
 package com.freedom.features.aireply.ai
 
+import com.freedom.features.aireply.shared.read.*
+import com.freedom.features.aireply.shared.reply.*
+import com.freedom.features.aireply.shared.session.*
+
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.features.aireply.domain.message.*
 import com.freedom.features.conversation.domain.message.StoredConversationMessage

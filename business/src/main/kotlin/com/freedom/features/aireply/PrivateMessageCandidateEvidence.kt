@@ -1,5 +1,7 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.privatemessages.PrivateMessageSessionSelectionPolicy
+
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 import com.freedom.features.aireply.ports.ChatUnreadStatus
@@ -8,17 +10,17 @@ import com.freedom.features.conversation.domain.contact.ContactIdentityConfidenc
 /** Read-only private-list evidence; the traversal executor still owns decisions and state. */
 internal fun countEligiblePrivateRows(snapshot: ChatPageSnapshot, unreadStatus: ChatUnreadStatus): Int =
     snapshot.chatListCandidates.count {
-        it.unreadStatus == unreadStatus && ChatSessionManagementPolicy.isEligible(it)
+        it.unreadStatus == unreadStatus && PrivateMessageSessionSelectionPolicy.isEligible(it)
     }
 
 internal fun countAffectedEligibleRows(snapshot: ChatPageSnapshot, ambiguousKeys: Set<String>): Int =
     snapshot.chatListCandidates.count {
         ChatSessionManagementPolicy.stableSessionKey(it) in ambiguousKeys &&
-            ChatSessionManagementPolicy.isEligible(it)
+            PrivateMessageSessionSelectionPolicy.isEligible(it)
     }
 
 internal fun hasOnlyVerifiedEligiblePrivateRows(snapshot: ChatPageSnapshot): Boolean {
-    val eligibleRows = snapshot.chatListCandidates.filter(ChatSessionManagementPolicy::isEligible)
+    val eligibleRows = snapshot.chatListCandidates.filter(PrivateMessageSessionSelectionPolicy::isEligible)
     return eligibleRows.isNotEmpty() && eligibleRows.all {
         it.contactIdentity?.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED &&
             !it.contactIdentity?.contactId.isNullOrBlank()
@@ -38,10 +40,10 @@ internal fun formatUnreadAudit(
     val unread = candidates.filter { it.unreadStatus == ChatUnreadStatus.UNREAD }
     val unreadPrivate = unread.filter { it.selectionClass == "PRIVATE_CHAT" }
     val unknownPrivate = privateRows.filter { it.unreadStatus == ChatUnreadStatus.UNKNOWN }
-    val eligibleUnknownPrivate = unknownPrivate.count(ChatSessionManagementPolicy::isEligible)
+    val eligibleUnknownPrivate = unknownPrivate.count(PrivateMessageSessionSelectionPolicy::isEligible)
     val unreadSystem = systemRows.count { it.unreadStatus == ChatUnreadStatus.UNREAD }
     val unknownSystem = systemRows.count { it.unreadStatus == ChatUnreadStatus.UNKNOWN }
-    val eligibleUnread = unreadPrivate.filter(ChatSessionManagementPolicy::isEligible)
+    val eligibleUnread = unreadPrivate.filter(PrivateMessageSessionSelectionPolicy::isEligible)
     val blockedUnread = eligibleUnread.count {
         ChatSessionManagementPolicy.stableSessionKey(it) in snapshotAmbiguousKeys ||
             ChatSessionManagementPolicy.stableSessionKey(it) in ambiguousSessionIdentityKeys
@@ -69,7 +71,7 @@ internal fun formatUnreadAudit(
         "；系统入口UNKNOWN=${unknownSystem}（保留原始徽标，不阻断私人聊天准入）" +
         "；系统入口边界READ=${systemRows.count {
             !it.rowClippedAtViewportEdge &&
-                ChatSessionManagementPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.READ &&
+                PrivateMessageSessionSelectionPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.READ &&
                 ChatSessionManagementPolicy.isCompleteBoundaryEvidence(it, snapshot.chatListViewport)
         }}" +
         "；几何准入未读=${eligibleUnread.size}" +

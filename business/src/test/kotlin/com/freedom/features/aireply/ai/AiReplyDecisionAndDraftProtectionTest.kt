@@ -1,5 +1,11 @@
 package com.freedom.features.aireply.ai
 
+import com.freedom.features.aireply.PrivateMessagesTraversalTaskExecutor
+
+import com.freedom.features.aireply.shared.read.*
+import com.freedom.features.aireply.shared.reply.*
+import com.freedom.features.aireply.shared.session.*
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -31,7 +37,6 @@ import com.freedom.features.aireply.PrivateMessagesTaskController
 import com.freedom.features.aireply.ReceivedGreetingsTaskController
 import com.freedom.core.runtime.ScheduledTask
 import com.freedom.core.runtime.TaskScheduler
-import com.freedom.features.aireply.ChatMessageReadCoordinator
 import com.freedom.features.aireply.ports.ChatMessagePort
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.policy.AiReplyPolicyRegistry
@@ -1918,17 +1923,16 @@ class M01CDraftRecoveryTest {
                 if (isRequestCurrent()) onResult(readRecentMessages(page, limit))
             }
         }
-        val coordinator = ChatMessageReadCoordinator(scheduler, port, { true }, { null },
-            { _, _, _ -> false }, { false }, { _, _, _ -> }, {}, {})
+        val privateOwner = PrivateMessagesTraversalTaskExecutor()
         fun observe(value: ChatMessageBatch) =
-            coordinator.observeStableVisualReadFailure(value, VisibleDraftContext.assess(value))
+            privateOwner.observeStableVisualReadFailure(value, VisibleDraftContext.assess(value), "visit")
         val first = deferredBatch()
         val second = first.copy(observationBatchId = "batch-2", capturedAtMillis = 2L)
         assertFalse(observe(first))
         assertFalse(observe(first.copy()))
         assertFalse(observe(first.copy(observationBatchId = "batch-2")))
         assertTrue(observe(second))
-        coordinator.renewVisit()
+        privateOwner.clearPrivateReadAndModelRetry()
         assertFalse(observe(second))
         assertFalse(observe(second.copy(ocrFailedTargetCount = 1)))
         assertFalse(observe(second.copy(observationBatchId = "batch-3", capturedAtMillis = 3L)))
@@ -2249,7 +2253,7 @@ class VisibleDraftFlowTest {
             onModelNoSendTerminal = { noSendTerminals.add(it) },
             policyRegistry = policyRegistry,
             onSendConfirmationObservationRequested = { completionObservationRequests++ },
-            capturePrivatePreSendOutgoingKeys = { capturedPrivateOutgoingKeys })
+            capturePreSendOutgoingKeys = { origin, _ -> if (origin == ReplyOriginPolicy.ORIGINAL_VISIT_LINK) capturedPrivateOutgoingKeys else null })
         fun drain() { while (tasks.isNotEmpty()) tasks.removeAt(0).invoke() }
         fun step() { assertTrue("Expected a scheduled task", tasks.isNotEmpty()); tasks.removeAt(0).invoke() }
     }

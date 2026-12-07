@@ -2340,7 +2340,7 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
     momo = "app/src/main/java/com/freedom/adapters/social/momo/"
     memory = momo + "MomoReceivedGreetingsEntryPositionMemory.kt"
     search = momo + "MomoReceivedGreetingsEntrySearchController.kt"
-    policy = prefix + "ports/ChatSessionManagementPolicy.kt"
+    policy = prefix + "receivedgreetings/ReceivedGreetingsEntryBoundaryPolicy.kt"
     executor = prefix + "ReceivedGreetingsTaskExecutor.kt"
     memory_owners = [
         path for path, code in code_by_path.items()
@@ -2369,7 +2369,7 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
                   "receivedGreetingsEntryPositionMemory.position",
                   "receivedGreetingsEntrySearchController.start(entryPosition)",
                   "readiness?.isReadyForWindow(expectedWindow, RunMode.AI_REPLY)",
-                  "ChatSessionManagementPolicy.greetingSearchBoundaryEvidence(",
+                  "ReceivedGreetingsEntryBoundaryPolicy.greetingSearchBoundaryEvidence(",
                   "receivedGreetingsEntrySearchController.observeAfterGesture(",
                   "resolveSessionListSwipeViewport(fresh)", "gesturePolicy.captureContext(",
                   "receivedGreetingsEntrySearchController.mayDispatch(",
@@ -2438,11 +2438,12 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
     holder = plugin + "com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt"
     hard = plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt"
     manager = host + "ocr/OcrManager.kt"
-    processor = host + "adapters/social/momo/MomoChatMessageOcrProcessor.kt"
-    gate = host + "adapters/social/momo/OcrBatchAdmissionGate.kt"
+    processor = host + "adapters/social/momo/shared/read/MomoChatMessageOcrProcessor.kt"
+    gate = host + "adapters/social/momo/shared/read/OcrBatchAdmissionGate.kt"
+    message_component = host + "adapters/social/momo/shared/read/MomoMessageAdapterComponents.kt"
     adapter = host + "adapters/social/momo/MomoSocialAdapter.kt"
     runtime = business + "AiReplyObservationRuntime.kt"
-    coordinator = business + "ChatMessageReadCoordinator.kt"
+    coordinator = business + "shared/read/ChatMessageReadCoordinator.kt"
     traversal = business + "PrivateMessagesTraversalTaskExecutor.kt"
 
     def section(path: str, start: str, end: str | None = None) -> str:
@@ -2641,7 +2642,7 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
     order(gate, "fun tryAcquire(", "internal class Lease",
           "occupied.compareAndSet(false, true)", "return Lease", "occupied.set(false)")
     order(gate, "override fun close(", None, "released.compareAndSet(false, true)", "releaseAction()")
-    order(adapter, "fun readRecentMessagesWithOcr(", None,
+    order(message_component, "fun readRecentMessagesWithOcr(", None,
           "if (ocrResult.invalidated || !isCurrent())", "deliver(staleBatch())", "return@recognize",
           "if (ocrResult.admissionDeferred)", "ocrAdmissionDeferred = true", "applyOcrResults(")
     order(coordinator, "fun requestOcr(", "fun closeRead(",
@@ -2673,7 +2674,7 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "if (batch.status == MessageReadStatus.WINDOW_STALE) return false")
     order(runtime, "fun scheduleDeferredSendProofRecheck(", "fun requestPendingSendConfirmationOcr(",
           "isSendConfirmationPending()", "recoveryContext.pending", "if (hasProtectedSendInspection()) return",
-          "++messageReadCoordinator.deferredSendProofRetryAttempt", "RecoveryScheduler.readOnlyRetryDelayMs(attempt)",
+          "++pageObservationCoordinator.deferredSendProofRetryAttempt", "RecoveryScheduler.readOnlyRetryDelayMs(attempt)",
           "scheduleFullInspectionAfter(delayMs, AiReplyPageReadPurpose.MESSAGE_READ_RETRY)")
     order(runtime, "fun requestPendingSendConfirmationOcr(", "fun followUpEnabled(",
           "sendConfirmation = true", "visit != messageReadCoordinator.draftVisitToken", "runGeneration != currentRunGeneration()",

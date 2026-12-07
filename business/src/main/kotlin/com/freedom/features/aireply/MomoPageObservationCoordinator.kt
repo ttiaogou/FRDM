@@ -1,5 +1,7 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.shared.read.AiReplyPageReadPurpose
+
 import com.freedom.core.runtime.PageObservationCoordinator
 import com.freedom.core.runtime.PageObservationSubscription
 import com.freedom.core.runtime.ScheduledTask
@@ -27,6 +29,8 @@ internal class MomoPageObservationCoordinator(
     isObservationActive: () -> Boolean = { true },
     private val createTrace: (String, Long) -> (String, String) -> Unit = { _, _ -> { _, _ -> } }
 ) {
+    /** Existing owner for read-only send-proof admission backoff state. */
+    var deferredSendProofRetryAttempt = 0
     private val observationCoordinator = sharedCoordinator
     private var pageInspectionTask: ScheduledTask? = null
     private var fullInspectionCallbackToken = 0L

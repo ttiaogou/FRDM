@@ -56,7 +56,7 @@ RETIRED = re.compile(r"ChatMessageRowKind\s*\.\s*(SYSTEM_NOTICE|SYSTEM_CARD|TIME
 
 class AiDecisionGatewayWiringTest(unittest.TestCase):
     def test_draft_coordinator_depends_on_gateway_not_engine_or_transport(self):
-        source = code("business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt")
+        source = code("business/src/main/kotlin/com/freedom/features/aireply/shared/reply/AiReplyDraftCoordinator.kt")
         self.assertIn("private val createGateway:", source)
         self.assertIn("createGatewayForOrigin(configuration, cycleOrigin).decide(", source)
         self.assertIn("{ configuration, _ -> createGateway(configuration) }", source)
@@ -199,7 +199,7 @@ class AiReplyPolicyRegistryWiringTest(unittest.TestCase):
         self.assertIn("onGreetingDraftConversationObserved = {", root)
 
     def test_draft_requests_are_admitted_by_registry_and_retry_keeps_source_policy(self):
-        coordinator = (ROOT / (BUSINESS + "ai/AiReplyDraftCoordinator.kt")).read_text(encoding="utf-8")
+        coordinator = (ROOT / (BUSINESS + "shared/reply/AiReplyDraftCoordinator.kt")).read_text(encoding="utf-8")
         self.assertGreaterEqual(coordinator.count("policyRegistry.resolve(taskId)?.takeIf { it.taskId == taskId }"), 2)
         self.assertIn("policy.contextPolicy().selectHistory(history)", coordinator)
         self.assertIn("outputContract = policy.modelContract()", coordinator)
@@ -207,6 +207,29 @@ class AiReplyPolicyRegistryWiringTest(unittest.TestCase):
         self.assertIn("policy, contextScope, emptyRetryAttempt + 1", coordinator)
         self.assertNotIn("AiReplyDecisionEngine(", coordinator)
         self.assertNotIn("outputContract = AiReplyModelContracts.currentOutput()", coordinator)
+
+class ReplyOriginPolicyBoundaryTest(unittest.TestCase):
+    def test_reply_origin_policy_routes_existing_evidence_sources(self):
+        private_policy = code("business/src/main/kotlin/com/freedom/features/aireply/policy/PrivateMessagesPolicy.kt")
+        greeting_policy = code("business/src/main/kotlin/com/freedom/features/aireply/policy/ReceivedGreetingsPolicy.kt")
+        task_policy = code("business/src/main/kotlin/com/freedom/features/aireply/policy/TaskPolicy.kt")
+        reply_origin = code("business/src/main/kotlin/com/freedom/features/aireply/shared/reply/ReplyOriginPolicy.kt")
+        coordinator = code("business/src/main/kotlin/com/freedom/features/aireply/shared/reply/AiReplyDraftCoordinator.kt")
+        root = code("app/src/main/java/com/freedom/app/AppCompositionRoot.kt")
+        self.assertIn("ReplyOriginPolicy.ORIGINAL_VISIT_LINK", private_policy)
+        self.assertIn("ReplyOriginPolicy.BOUND_SOURCE_HASH", greeting_policy)
+        self.assertIn("enum class ReplyOriginPolicy", reply_origin)
+        self.assertIn("import com.freedom.features.aireply.shared.reply.ReplyOriginPolicy", task_policy)
+        self.assertIn("policyRegistry.resolve(it)?.takeIf { policy -> policy.taskId == it }?.replyOriginPolicy", coordinator)
+        self.assertIn("capturePreSendOutgoingKeys = { originPolicy, target ->", root)
+        self.assertIn("captureGreetingPreSendOutgoingKeys(target.windowSessionKey)", root)
+        self.assertIn("capturePrivatePreSendOutgoingKeys(target.windowSessionKey)", root)
+        self.assertNotIn("captureGreetingPreSendOutgoingKeys: (ChatDraftInputTarget)", coordinator)
+        self.assertNotIn("capturePrivatePreSendOutgoingKeys: (ChatDraftInputTarget)", coordinator)
+        history = coordinator.split("private fun historicalOwnerMatches(", 1)[1].split("private fun holdHistoricalRead(", 1)[0]
+        self.assertIn("policyRegistry.resolve(id)", history)
+        self.assertNotIn("when (taskId)", history)
+
 
 class DraftReadBoundaryTest(unittest.TestCase):
     def test_draft_consumes_effective_sequence_not_platform_classification(self):
@@ -221,7 +244,7 @@ class DraftReadBoundaryTest(unittest.TestCase):
 
     def test_recovery_proof_is_not_send_or_return_authority(self):
         source = (DRAFT_AI_ROOT / "ai/VisibleDraftContext.kt").read_text(encoding="utf-8")
-        coordinator = (DRAFT_AI_ROOT / "ChatMessageReadCoordinator.kt").read_text(encoding="utf-8")
+        coordinator = (DRAFT_AI_ROOT / "PrivateMessagesTraversalTaskExecutor.kt").read_text(encoding="utf-8")
         runtime = (DRAFT_AI_ROOT / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         self.assertIn("observedBatch === batch", source)
         self.assertIn("val key = VisibleDraftContext.stableVisualDeferralKey(batch, admission)", coordinator)
@@ -311,7 +334,7 @@ class HistoricalAdapterA07BoundaryTest(unittest.TestCase):
         self.assertTrue(("ConversationFilterPolicy.evaluate(settings, evidence)" in processing))
         self.assertTrue(("ConversationFilterPolicy.evaluate(settings, evidence)" in listFilter))
         self.assertTrue(("isFilterSkipped(rowKey, evidence)" in listFilter))
-        runtimePaths = [ "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt", "business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt", "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt" ]
+        runtimePaths = [ "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt", "business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt", "business/src/main/kotlin/com/freedom/features/aireply/shared/reply/AiReplyDraftCoordinator.kt" ]
         for path in runtimePaths:
             source = (ROOT / path).read_text(encoding="utf-8")
             self.assertNotIn("ConversationFilterPolicy", source, "Greeting filter must not enter " + path)

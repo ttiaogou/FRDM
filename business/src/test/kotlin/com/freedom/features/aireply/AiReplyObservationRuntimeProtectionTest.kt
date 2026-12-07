@@ -1,5 +1,9 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.shared.read.*
+import com.freedom.features.aireply.shared.reply.*
+import com.freedom.features.aireply.shared.session.*
+
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.accessibility.api.NodePath
 import com.freedom.core.accessibility.api.NodeTarget
@@ -4136,11 +4140,11 @@ class AiReplyObservationRuntimeTest {
                     settledVisit = requireNotNull(saved).unfinishedSessions.single()
                     pendingSend = false
                     receiptReturned = true
-                    com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
-                        com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED, "verified-send-receipt"
+                    com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
+                        com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED, "verified-send-receipt"
                     )
-                } else com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
-                    com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+                } else com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
+                    com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
                 )
             },
             fullInspectionDebounceMs = 300L,
@@ -4415,11 +4419,11 @@ class AiReplyObservationRuntimeTest {
                     settledVisit = requireNotNull(saved).unfinishedSessions.single()
                     pendingSend = false
                     receiptReturned = true
-                    com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
-                        com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED, "verified-send-receipt"
+                    com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
+                        com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED, "verified-send-receipt"
                     )
-                } else com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
-                    com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+                } else com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
+                    com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
                 )
             },
             fullInspectionDebounceMs = 300L,
@@ -4765,18 +4769,18 @@ class AiReplyObservationRuntimeTest {
                         // Change the real surface after OCR validation, during the
                         // external matcher callback; the old snapshot is not sufficient.
                         if (changeChat) port.page = port.page.copy(chatTitleText = "与Another Contact对话")
-                        com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
-                            com.freedom.features.aireply.ai.SendConfirmationResult.UNKNOWN
+                        com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
+                            com.freedom.features.aireply.shared.reply.SendConfirmationResult.UNKNOWN
                         )
                     } else {
                         pendingSend = false
                         receiptReturned = true
-                        com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
-                            com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED, "verified-send-receipt"
+                        com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
+                            com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED, "verified-send-receipt"
                         )
                     }
-                } else com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
-                    com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+                } else com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
+                    com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
                 )
             },
             fullInspectionDebounceMs = 300L,
@@ -6127,8 +6131,8 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L,
             isSendConfirmationPending = { pendingSend },
             onSendTransaction = { _, _ ->
-                com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
-                    com.freedom.features.aireply.ai.SendConfirmationResult.WAITING
+                com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
+                    com.freedom.features.aireply.shared.reply.SendConfirmationResult.WAITING
                 )
             }
         )
@@ -6258,11 +6262,11 @@ class AiReplyObservationRuntimeTest {
                     confirmationCalls++
                     if (confirmNext) {
                         pendingSend = false
-                        com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
-                    } else com.freedom.features.aireply.ai.SendConfirmationResult.WAITING
-                } else com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
-                com.freedom.features.aireply.ai.ReplySendTransactionOutcome(result,
-                    if (result == com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED)
+                        com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED
+                    } else com.freedom.features.aireply.shared.reply.SendConfirmationResult.WAITING
+                } else com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
+                com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(result,
+                    if (result == com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED)
                         "l10d-original-private-send" else null)
             }
         )
@@ -8227,8 +8231,8 @@ class AiReplyObservationRuntimeTest {
                 scheduler, port, logs, greetingDraft = { drafts++; true },
                 sendConfirmation = {
                     if (sendPending) confirmations++
-                    if (sendPending) com.freedom.features.aireply.ai.SendConfirmationResult.WAITING
-                    else com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+                    if (sendPending) com.freedom.features.aireply.shared.reply.SendConfirmationResult.WAITING
+                    else com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
                 },
                 sendConfirmationPending = { sendPending }
             )
@@ -8261,8 +8265,8 @@ class AiReplyObservationRuntimeTest {
                 scheduler, port, logs, greetingDraft = { drafts++; true },
                 sendConfirmation = {
                     if (sendPending) confirmations++
-                    if (sendPending) com.freedom.features.aireply.ai.SendConfirmationResult.WAITING
-                    else com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+                    if (sendPending) com.freedom.features.aireply.shared.reply.SendConfirmationResult.WAITING
+                    else com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
                 },
                 sendConfirmationPending = { sendPending }
             )
@@ -8555,7 +8559,7 @@ class AiReplyObservationRuntimeTest {
             scheduler = scheduler, port = port, logs = logs, greetingDraft = { false },
             sendConfirmation = {
                 confirmationCalls++
-                com.freedom.features.aireply.ai.SendConfirmationResult.WAITING
+                com.freedom.features.aireply.shared.reply.SendConfirmationResult.WAITING
             },
             sendConfirmationPending = { true }
         )
@@ -8584,7 +8588,7 @@ class AiReplyObservationRuntimeTest {
             sendConfirmation = {
                 confirmationCalls++
                 pending = false
-                com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
+                com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED
             },
             consumeSendId = { "l10c-greeting-confirmed" },
             sendConfirmationPending = { pending }
@@ -8649,7 +8653,7 @@ class AiReplyObservationRuntimeTest {
             scheduler, port, logs, greetingDraft = { false },
             sendConfirmation = {
                 confirmationCalls++
-                com.freedom.features.aireply.ai.SendConfirmationResult.WAITING
+                com.freedom.features.aireply.shared.reply.SendConfirmationResult.WAITING
             },
             sendConfirmationPending = { true }
         )
@@ -8693,7 +8697,7 @@ class AiReplyObservationRuntimeTest {
         val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort()
-        var sendOutcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+        var sendOutcome = com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
         var sendIdReads = 0
         var draftCalls = 0
         val runtime = greetingRuntimeFixture(
@@ -8706,7 +8710,7 @@ class AiReplyObservationRuntimeTest {
         readGreetingTestMessages(runtime, port.page)
         runUntil(scheduler, 50) { draftCalls == 1 && port.persistedChatSamples == 1 }
         assertEquals(0, port.greetingDetailCompletionCalls)
-        sendOutcome = com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
+        sendOutcome = com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED
         val confirmedBatch = requireNotNull(port.lastPersistedBatch)
         handleGreetingTestBatch(runtime, confirmedBatch, port.page)
         assertEquals(1, sendIdReads)
@@ -8731,7 +8735,7 @@ class AiReplyObservationRuntimeTest {
             val scheduler = SharedRuntimeTestScheduler()
             val logs = ArrayList<String>()
             val port = greetingDraftTestPort()
-            var sendOutcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+            var sendOutcome = com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
             var draftCalls = 0
             val runtime = greetingRuntimeFixture(
                 scheduler = scheduler, port = port, logs = logs,
@@ -8745,7 +8749,7 @@ class AiReplyObservationRuntimeTest {
             runUntil(scheduler, 50) { draftCalls == 1 && port.persistedChatSamples == 1 }
 
             // The real send-confirmation path persists the fact and submits the existing BACK.
-            sendOutcome = com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
+            sendOutcome = com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED
             handleGreetingTestBatch(runtime, requireNotNull(port.lastPersistedBatch), source)
             assertEquals(1, port.greetingSendJournalWrites)
             assertEquals(1, port.greetingDetailSuccessfulCompletions)
@@ -8804,11 +8808,11 @@ class AiReplyObservationRuntimeTest {
             val logs = ArrayList<String>()
             val port = greetingDraftTestPort()
             val result = if (scenario == "WAITING") {
-                com.freedom.features.aireply.ai.SendConfirmationResult.WAITING
+                com.freedom.features.aireply.shared.reply.SendConfirmationResult.WAITING
             } else if (scenario == "UNKNOWN") {
-                com.freedom.features.aireply.ai.SendConfirmationResult.UNKNOWN
+                com.freedom.features.aireply.shared.reply.SendConfirmationResult.UNKNOWN
             } else {
-                com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
+                com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED
             }
             var sendReceiptReads = 0
             val runtime = greetingRuntimeFixture(
@@ -8840,7 +8844,7 @@ class AiReplyObservationRuntimeTest {
         val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort().apply { greetingDetailReturnAccepted = false }
-        var sendOutcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+        var sendOutcome = com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
         var sendIdReads = 0
         val runtime = greetingRuntimeFixture(
             scheduler = scheduler, port = port, logs = logs,
@@ -8851,7 +8855,7 @@ class AiReplyObservationRuntimeTest {
         activateGreetingTestFlow(runtime)
         readGreetingTestMessages(runtime, port.page)
         runUntil(scheduler, 50) { port.persistedChatSamples == 1 }
-        sendOutcome = com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
+        sendOutcome = com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED
         val confirmedBatch = requireNotNull(port.lastPersistedBatch)
         handleGreetingTestBatch(runtime, confirmedBatch, port.page)
         assertEquals(1, port.greetingDetailCompletionCalls)
@@ -8871,7 +8875,7 @@ class AiReplyObservationRuntimeTest {
         val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort().apply { greetingSendJournalAccepted = false }
-        var outcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+        var outcome = com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
         var consumed = 0
         val runtime = greetingRuntimeFixture(
             scheduler, port, logs, greetingDraft = { true },
@@ -8881,7 +8885,7 @@ class AiReplyObservationRuntimeTest {
         activateGreetingTestFlow(runtime)
         readGreetingTestMessages(runtime, port.page)
         runUntil(scheduler, 50) { port.persistedChatSamples == 1 }
-        outcome = com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
+        outcome = com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED
         val batch = requireNotNull(port.lastPersistedBatch)
         handleGreetingTestBatch(runtime, batch, port.page)
         assertEquals(0, port.greetingDetailCompletionCalls)
@@ -8899,11 +8903,11 @@ class AiReplyObservationRuntimeTest {
     /** Reads the established binding, not a newly invented task lease or conversation. */
     private fun greetingModelFailureEvent(
         runtime: AiReplyObservationRuntime, attempts: Int = 2
-    ): com.freedom.features.aireply.ai.AiReplyPreSendModelFailure {
+    ): com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure {
         val flow = AiReplyObservationRuntime::class.java.getDeclaredField("receivedGreetingsTaskFlow")
             .apply { isAccessible = true }.get(runtime) as ReceivedGreetingsTaskFlowController
         val binding = flow.greetingChatBinding ?: error("Greeting binding was not established")
-        return com.freedom.features.aireply.ai.AiReplyPreSendModelFailure(
+        return com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure(
             requestId = "greeting-model-test-request-${attempts}",
             requestKey = "greeting-model-test-request-key",
             conversationKey = binding.chatTitleKey,
@@ -8994,7 +8998,7 @@ class AiReplyObservationRuntimeTest {
         val runtime = greetingRuntimeFixture(
             scheduler, port, logs,
             greetingDraft = { true },
-            sendConfirmation = { com.freedom.features.aireply.ai.SendConfirmationResult.UNKNOWN },
+            sendConfirmation = { com.freedom.features.aireply.shared.reply.SendConfirmationResult.UNKNOWN },
             sendConfirmationPending = { pendingUnconfirmedSend },
             preSendModelFailureVerifier = { _, _ -> true }
         )
@@ -9039,7 +9043,7 @@ class AiReplyObservationRuntimeTest {
         val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort()
-        var confirmation = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+        var confirmation = com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
         val runtime = greetingRuntimeFixture(
             scheduler, port, logs, greetingDraft = { true },
             sendConfirmation = { confirmation }, consumeSendId = { "confirmed-once" },
@@ -9052,7 +9056,7 @@ class AiReplyObservationRuntimeTest {
         runtime.onPreSendModelFailure(oldVisit)
         runUntil(scheduler, 80) { logs.any { it.contains("GREETING_MODEL_FAILURE_STALE_IGNORED") } }
         assertEquals(0, port.greetingModelFailureDeferralCalls)
-        confirmation = com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
+        confirmation = com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED
         val batch = requireNotNull(port.lastPersistedBatch)
         handleGreetingTestBatch(runtime, batch, port.page)
         assertEquals(1, port.greetingSendJournalWrites)
@@ -9084,15 +9088,15 @@ class AiReplyObservationRuntimeTest {
         port: FakeChatPort,
         logs: MutableList<String>,
         greetingDraft: (ChatMessageBatch) -> Boolean,
-        sendConfirmation: () -> com.freedom.features.aireply.ai.SendConfirmationResult = {
-            com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+        sendConfirmation: () -> com.freedom.features.aireply.shared.reply.SendConfirmationResult = {
+            com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
         },
         consumeSendId: () -> String? = { null },
         sendConfirmationPending: () -> Boolean = { false },
         preSendModelFailureVerifier: (
-            com.freedom.features.aireply.ai.AiReplyPreSendModelFailure, ChatPageSnapshot
+            com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure, ChatPageSnapshot
         ) -> Boolean = { _, _ -> false },
-        modelFailureDeferred: (com.freedom.features.aireply.ai.AiReplyPreSendModelFailure) -> Unit = {}
+        modelFailureDeferred: (com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure) -> Unit = {}
     ): AiReplyObservationRuntime = AiReplyObservationRuntime(
         scheduler = scheduler,
         sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
@@ -9109,9 +9113,9 @@ class AiReplyObservationRuntimeTest {
         onGreetingDraftConversationObserved = { batch, _, _, _, _ -> greetingDraft(batch) },
         onSendTransaction = { _, _ ->
             val result = sendConfirmation()
-            com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
+            com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
                 status = result,
-                finalSendConfirmationId = if (result == com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED) {
+                finalSendConfirmationId = if (result == com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED) {
                     consumeSendId()
                 } else null
             )
@@ -11097,7 +11101,7 @@ class AiReplyObservationRuntimeTest {
         val readOwner = AiReplyObservationRuntime::class.java.getDeclaredField("messageReadCoordinator\$delegate")
             .apply { isAccessible = true }.get(runtime) as Lazy<*>
         val visit = (readOwner.value as ChatMessageReadCoordinator).draftVisitToken
-        runtime.onPreSendModelFailure(com.freedom.features.aireply.ai.AiReplyPreSendModelFailure(
+        runtime.onPreSendModelFailure(com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure(
             requestId = "private-technical-failure",
             requestKey = "private-failed-request-key",
             conversationKey = conversation,
@@ -11247,12 +11251,12 @@ class AiReplyObservationRuntimeTest {
             // The exact production confirmation handler must retain the stable-ID gate.
             val handler = AiReplyObservationRuntime::class.java.getDeclaredMethod(
                 "handleSendConfirmationResult",
-                com.freedom.features.aireply.ai.ReplySendTransactionOutcome::class.java,
+                com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome::class.java,
                 ChatMessageBatch::class.java,
                 ChatPageSnapshot::class.java
             ).apply { isAccessible = true }
-            val confirmed = com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
-                com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED,
+            val confirmed = com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
+                com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED,
                 confirmationId
             )
             assertTrue(handler.invoke(runtime, confirmed, requireNotNull(port.lastPersistedBatch), port.page) as Boolean)
@@ -11326,12 +11330,12 @@ class AiReplyObservationRuntimeTest {
             assertTrue(logs.any { it.contains("聊天样本已保存") })
             val handler = AiReplyObservationRuntime::class.java.getDeclaredMethod(
                 "handleSendConfirmationResult",
-                com.freedom.features.aireply.ai.ReplySendTransactionOutcome::class.java,
+                com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome::class.java,
                 ChatMessageBatch::class.java,
                 ChatPageSnapshot::class.java
             ).apply { isAccessible = true }
-            val confirmed = com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
-                com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED,
+            val confirmed = com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
+                com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED,
                 "p1-back-recovery-send-id"
             )
             assertTrue(handler.invoke(runtime, confirmed, requireNotNull(port.lastPersistedBatch), port.page) as Boolean)
@@ -11388,14 +11392,14 @@ class AiReplyObservationRuntimeTest {
         assertTrue(logs.any { it.contains("聊天样本已保存") })
         val handler = AiReplyObservationRuntime::class.java.getDeclaredMethod(
             "handleSendConfirmationResult",
-            com.freedom.features.aireply.ai.ReplySendTransactionOutcome::class.java,
+            com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome::class.java,
             ChatMessageBatch::class.java,
             ChatPageSnapshot::class.java
         ).apply { isAccessible = true }
         assertTrue(handler.invoke(
             runtime,
-            com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
-                com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED,
+            com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
+                com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED,
                 "p1-different-chat-send-id"
             ),
             requireNotNull(port.lastPersistedBatch),

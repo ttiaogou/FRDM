@@ -1,5 +1,14 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageDirectionPolicy
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageLayoutNodeEvidence
+import com.freedom.adapters.social.momo.shared.session.MomoChatListSessionPolicy
+import com.freedom.adapters.social.momo.shared.reply.MomoComposerSendState
+import com.freedom.adapters.social.momo.shared.reply.MomoDraftInputController
+import com.freedom.adapters.social.momo.shared.reply.MomoSendControlEligibility
+
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntryViewportEvidence
+
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsAvatarTargetPolicy
 
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsCardDeckFacts
@@ -2443,7 +2452,7 @@ class R04MomoReadOnlyMigrationTest {
             chatListCanScrollBackward = true)
         val key = ChatSessionManagementPolicy.stableSessionKey(row)
         assertTrue(key.isNotBlank())
-        val policy = MomoChatListSessionPolicy
+        val policy = MomoReceivedGreetingsEntryViewportEvidence
         assertEquals("fixture|windowId=21|generation=7|$viewport|3:1:1:true:true|$key@0,100,720,240",
             policy.receivedGreetingsEntrySearchViewportFingerprint(snapshot))
         for (invalid in listOf(snapshot.copy(chatListExtractionTruncated = true),

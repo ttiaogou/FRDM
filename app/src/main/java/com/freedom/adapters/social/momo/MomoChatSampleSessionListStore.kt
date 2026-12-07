@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.features.aireply.privatemessages.PrivateMessageSessionSelectionPolicy
+
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 import org.json.JSONArray
@@ -24,7 +26,7 @@ internal class MomoChatSampleSessionListStore(
         if (!isRunAcceptingRecords()) return 0
         val directory = runDirectory() ?: return 0
         val rows = JSONArray()
-        val snapshotAmbiguousIdentityKeys = ChatSessionManagementPolicy.ambiguousSessionIdentityKeys(
+        val snapshotAmbiguousIdentityKeys = PrivateMessageSessionSelectionPolicy.ambiguousSessionIdentityKeys(
             snapshot.chatListCandidates
         )
         // A key blocked earlier in this run stays blocked even if only one matching row is
@@ -165,14 +167,14 @@ internal class MomoChatSampleSessionListStore(
             .put("ambiguousDisplayNameIdentityKeyCount", snapshotAmbiguousIdentityKeys.size)
             .put("ambiguousDisplayNameIdentityRowCount", snapshot.chatListCandidates.count {
                 ChatSessionManagementPolicy.stableSessionKey(it) in snapshotAmbiguousIdentityKeys &&
-                    ChatSessionManagementPolicy.isEligible(it)
+                    PrivateMessageSessionSelectionPolicy.isEligible(it)
             })
             // Preserve row-level corroborating evidence for later inspection without treating
             // avatar geometry, row position, preview, or timestamp as a stable user identity.
             .put("ambiguousDisplayNameGroups", JSONArray().apply {
                 snapshotAmbiguousIdentityKeys.sorted().forEach { key ->
                     val groupRows = snapshot.chatListCandidates.filter {
-                        ChatSessionManagementPolicy.isEligible(it) &&
+                        PrivateMessageSessionSelectionPolicy.isEligible(it) &&
                             ChatSessionManagementPolicy.stableSessionKey(it) == key
                     }
                     put(JSONObject()

@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.session.MomoChatListRowClassification
+
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.features.aireply.ports.ChatListCandidateSnapshot
 import com.freedom.features.aireply.ports.ChatPageKind

@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.read
 
 /** Objective sample metrics. Recognition yield/confidence are not ground-truth accuracy. */
 internal data class MomoOcrSampleMetrics(

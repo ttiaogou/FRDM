@@ -1,5 +1,10 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageDirectionPolicy
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageLayoutNodeEvidence
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageTextEvidencePolicy
+import com.freedom.adapters.social.momo.shared.read.MomoChatTextEvidence
+
 import com.freedom.core.accessibility.api.ScreenRect
 
 /** 正文的正向准入：只依赖正式文本容器与其所属消息层级，不识别或枚举卡片。 */

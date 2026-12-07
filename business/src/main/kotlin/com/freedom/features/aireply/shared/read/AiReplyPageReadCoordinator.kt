@@ -1,4 +1,7 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.shared.read
+
+import com.freedom.features.aireply.ObservationResult
+import com.freedom.features.aireply.ObservationStatus
 
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 

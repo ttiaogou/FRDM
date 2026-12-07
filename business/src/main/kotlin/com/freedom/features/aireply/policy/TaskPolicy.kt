@@ -1,5 +1,7 @@
 package com.freedom.features.aireply.policy
 
+import com.freedom.features.aireply.shared.reply.ReplyOriginPolicy
+
 import com.freedom.features.aireply.ai.ModelContextScope
 import com.freedom.features.aireply.ai.ModelOutputContract
 import com.freedom.features.aireply.ai.VerifiedDraftHistory
@@ -13,11 +15,13 @@ import com.freedom.features.conversation.domain.contact.ContactRowIdentity
  */
 interface TaskPolicy {
     val taskId: String
+    val replyOriginPolicy: ReplyOriginPolicy
 
     fun contextPolicy(): ContextPolicy
     fun modelContract(): ModelOutputContract
 }
 
+/** Source evidence used by the single shared reply transaction owner. */
 /**
  * Declares which context a business may use. Identity admission mirrors the existing
  * private-message preload check; current-window-only strategies never read history.

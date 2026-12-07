@@ -1,5 +1,8 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.session.MomoChatListSessionExtractor
+import com.freedom.adapters.social.momo.shared.session.MomoChatListSessionPolicy
+
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.adapters.social.momo.momoReadBooleanOrFalse as safeBoolean

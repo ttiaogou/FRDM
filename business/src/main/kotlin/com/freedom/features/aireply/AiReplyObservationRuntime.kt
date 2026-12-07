@@ -1,5 +1,32 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.shared.read.AiReplyPageReadCoordinator
+import com.freedom.features.aireply.shared.read.AiReplyPageReadPurpose
+import com.freedom.features.aireply.shared.read.ChatMessageReadCoordinator
+import com.freedom.features.aireply.shared.read.captureOutgoingSendEvidenceKeys
+import com.freedom.features.aireply.shared.read.countMergedOcrTargets
+import com.freedom.features.aireply.shared.read.createOcrDebugFingerprint
+import com.freedom.features.aireply.shared.read.escapeOcrDebugText
+import com.freedom.features.aireply.shared.read.matchesMessageReadBatchWindowEvidence
+import com.freedom.features.aireply.shared.read.matchesMessageReadSearchWindowEvidence
+import com.freedom.features.aireply.shared.read.matchesMessageReadWindowEvidence
+import com.freedom.features.aireply.shared.read.matchesPrivateMessageReadPageEvidence
+import com.freedom.features.aireply.shared.read.sendConfirmationBatchEvidenceRejectionReason
+import com.freedom.features.aireply.shared.read.sendConfirmationPageEvidenceRejectionReason
+import com.freedom.features.aireply.shared.reply.AiReplyModelNoSendTerminal
+import com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure
+import com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome
+import com.freedom.features.aireply.shared.reply.SendConfirmationResult
+import com.freedom.features.aireply.shared.session.chatHeaderMatchMode
+import com.freedom.features.aireply.shared.session.collectChatWindowEvidence
+import com.freedom.features.aireply.shared.session.hasSameWindowSession
+import com.freedom.features.aireply.shared.session.isChatDetailForPackage
+import com.freedom.features.aireply.shared.session.searchChatWindowEvidence
+import com.freedom.features.aireply.shared.session.searchChatWindowSessionKey
+import com.freedom.features.aireply.shared.session.verifiedPlatformContactId
+import com.freedom.features.aireply.shared.session.verifyChatWindowEvidence
+import com.freedom.features.aireply.shared.session.windowSessionKey
+
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.core.logging.BusinessCycleBoundary
@@ -33,8 +60,7 @@ import com.freedom.core.accessibility.gesture.GestureExecutionListener
 import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.features.aireply.ai.VisibleDraftContext
-import com.freedom.features.aireply.ai.ReplySendTransactionOutcome
-import com.freedom.features.aireply.ai.GreetingReplySource
+import com.freedom.features.aireply.receivedgreetings.GreetingReplySource
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.MessageReadStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
@@ -144,22 +170,22 @@ class AiReplyObservationRuntime(
      * may provide a send receipt; this runtime owns the post-send return transaction.
      */
     private val onSendTransaction: (ChatMessageBatch, ChatPageSnapshot) ->
-        com.freedom.features.aireply.ai.ReplySendTransactionOutcome = { _, _ ->
-            com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
-                com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+        com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome = { _, _ ->
+            com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
+                com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
             )
         },
     /** A model-only failed attempt can defer only with new page, lease and empty composer proof. */
     private val verifyGreetingPreSendModelFailure: (
-        com.freedom.features.aireply.ai.AiReplyPreSendModelFailure, ChatPageSnapshot
+        com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure, ChatPageSnapshot
     ) -> Boolean = { _, _ -> false },
     /** Private pre-send rearm requires the durable FAILED_RETRYABLE fact and a fresh empty composer. */
     private val verifyPrivatePreSendModelFailure: (
-        com.freedom.features.aireply.ai.AiReplyPreSendModelFailure, ChatPageSnapshot
+        com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure, ChatPageSnapshot
     ) -> Boolean = { _, _ -> false },
     /** Releases only the failed greeting request after the adapter accepted an unprocessed return. */
     private val onGreetingModelFailureDeferred: (
-        com.freedom.features.aireply.ai.AiReplyPreSendModelFailure
+        com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure
     ) -> Unit = {},
     private val draftStartupFailure: () -> String? = { null },
     /** Invalidates late model callbacks when this runtime is reset. */
@@ -186,7 +212,7 @@ class AiReplyObservationRuntime(
     /** Verified model WAIT/DO_NOT_REPLY terminal for the current greeting visit. */
     private val greetingNoReplyCompleted: (String, String) -> Boolean = { _, _ -> false },
     private val onRecoveredPrivateSendTransaction: (ChatMessageBatch, ChatPageSnapshot, Long, String?) ->
-        com.freedom.features.aireply.ai.ReplySendTransactionOutcome = { batch, snapshot, _, _ ->
+        com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome = { batch, snapshot, _, _ ->
             onSendTransaction(batch, snapshot)
         },
     /** Production checks the existing durable segment journal before admitting a detail-origin visit. */
@@ -737,7 +763,7 @@ class AiReplyObservationRuntime(
      * scheduler and the original greeting visit/lease before considering any UI action.
      */
     /** A model-only terminal requests fresh observation, not a BACK or synthetic send proof. */
-    fun onModelNoSendTerminal(terminal: com.freedom.features.aireply.ai.AiReplyModelNoSendTerminal) {
+    fun onModelNoSendTerminal(terminal: com.freedom.features.aireply.shared.reply.AiReplyModelNoSendTerminal) {
         runCatching {
             scheduler.schedule(0L) {
                 if (!sessionRunStarted || !isAiReplyActive() || recoveryContext.pending) return@schedule
@@ -773,7 +799,7 @@ class AiReplyObservationRuntime(
         }.onFailure { onLog("MODEL_NO_SEND_TERMINAL_OBSERVATION_DEFERRED：等待现有页面观察") }
     }
 
-    fun onPreSendModelFailure(failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure) {
+    fun onPreSendModelFailure(failure: com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure) {
         runCatching {
             scheduler.schedule(0L) {
                 if (!receivedGreetingsTaskActive) {
@@ -793,7 +819,7 @@ class AiReplyObservationRuntime(
                     onLog("GREETING_MODEL_FAILURE_STALE_IGNORED：原招呼或任务租约已变化；不返回、不重试")
                     return@schedule
                 }
-                messageReadCoordinator.recordGreetingModelFailure(failure)
+                receivedGreetingsTaskFlow.recordModelFailure(failure)
                 onLog("GREETING_MODEL_FAILURE_RECORDED：reason=${failure.reasonCode}；" +
                     "attempts=${failure.attempts}；readyToDefer=${failure.readyToDefer}；未标记回复成功")
                 scheduleGreetingModelFailureRecovery(
@@ -811,7 +837,7 @@ class AiReplyObservationRuntime(
      * have been checked by the original coordinator; never replay model text or a send.
      */
     private fun onPrivatePreSendModelFailure(
-        failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure
+        failure: com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure
     ) {
         if (!sessionRunStarted || !isAiReplyActive() ||
             sessionManagerState != SessionManagerState.READING_SESSION ||
@@ -823,7 +849,7 @@ class AiReplyObservationRuntime(
             onLog("AI 私聊模型恢复[STALE_FAILURE_IGNORED]：原会话、发送状态或操作权已变化")
             return
         }
-        messageReadCoordinator.recordPrivateModelFailure(failure)
+        privateMessagesTraversalTaskExecutor.recordModelFailure(failure)
         // Earlier OCR sample handling may already have queued a BACK; revoke it.
         cancelSessionTransition()
         sessionTransitionTask = null
@@ -833,16 +859,16 @@ class AiReplyObservationRuntime(
     }
 
     private fun schedulePrivateModelFailureRecovery(delayMs: Long) {
-        messageReadCoordinator.schedulePrivateModelFailureRetry(delayMs) { failure ->
+        privateMessagesTraversalTaskExecutor.scheduleModelFailureRetry(scheduler, delayMs) { failure ->
             if (!sessionRunStarted ||
                 !isAiReplyActive() || receivedGreetingsTaskActive ||
                 sessionManagerState != SessionManagerState.READING_SESSION ||
                 privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed || isSendConfirmationPending()
-            ) return@schedulePrivateModelFailureRetry
+            ) return@scheduleModelFailureRetry
             if (!canPerformPrivateMessagesUiAction()) {
                 onLog("AI 私聊模型恢复[LEASE_WAIT]：页面操作权或恢复门禁未满足；不调用模型")
                 schedulePrivateModelFailureRecovery(RecoveryScheduler.readOnlyRetryDelayMs(1))
-                return@schedulePrivateModelFailureRetry
+                return@scheduleModelFailureRetry
             }
             val fresh = runCatching {
                 readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY)
@@ -855,11 +881,11 @@ class AiReplyObservationRuntime(
             ) {
                 onLog("AI 私聊模型恢复[READ_ONLY_WAIT]：原会话、原失败任务或空输入框未验证；不重用旧草稿")
                 schedulePrivateModelFailureRecovery(RecoveryScheduler.readOnlyRetryDelayMs(1))
-                return@schedulePrivateModelFailureRetry
+                return@scheduleModelFailureRetry
             }
-            if (!messageReadCoordinator.completePrivateModelFailureRetry(failure, awaitingDraft = true)) {
+            if (!privateMessagesTraversalTaskExecutor.completeModelFailureRetry(failure, awaitingDraft = true)) {
                 onLog("AI 私聊模型恢复[STALE_FAILURE_IGNORED]：失败事务已替换；不进入旧草稿")
-                return@schedulePrivateModelFailureRetry
+                return@scheduleModelFailureRetry
             }
             onLog("AI 私聊模型恢复[RETRY_ADMITTED]：原会话及空输入框已独立验证；重新读取 OCR 后再生成")
             readVisibleMessages(fresh)
@@ -868,7 +894,7 @@ class AiReplyObservationRuntime(
 
     private fun scheduleGreetingModelFailureRecovery(delayMs: Long) {
         val scheduled = runCatching {
-            messageReadCoordinator.scheduleGreetingModelFailureRetry(delayMs) { failure ->
+            receivedGreetingsTaskFlow.scheduleModelFailureRetry(scheduler, delayMs) { failure ->
                 val binding = receivedGreetingsTaskFlow.greetingChatBinding
                 if (binding == null || !sessionRunStarted || !receivedGreetingsTaskActive ||
                     !isAiReplyActive() || !ownsTask(RECEIVED_GREETINGS_TASK_ID) ||
@@ -880,7 +906,7 @@ class AiReplyObservationRuntime(
                     binding.runGeneration != currentRunGeneration()
                 ) {
                     onLog("GREETING_MODEL_FAILURE_STALE_IGNORED：延迟回调已失去原招呼绑定或授权")
-                    return@scheduleGreetingModelFailureRetry
+                    return@scheduleModelFailureRetry
                 }
                 val fresh = readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY)
                 val reason = if (fresh == null) "FRESH_CHAT_UNAVAILABLE"
@@ -893,16 +919,16 @@ class AiReplyObservationRuntime(
                     onLog("GREETING_MODEL_FAILURE_VERIFY_WAIT：reason=${reason ?: "SEND_OR_COMPOSER_NOT_VERIFIED"}；" +
                         "保留当前用户，等待新的安全页面证据")
                     scheduleGreetingModelFailureRecovery(GREETING_MODEL_FAILURE_SAFE_RECHECK_DELAY_MS)
-                    return@scheduleGreetingModelFailureRetry
+                    return@scheduleModelFailureRetry
                 }
                 if (!failure.readyToDefer) {
                     // The previous request is durably retryable and the original composer
                     // is still empty. Re-enter the existing OCR/model path once; no old
                     // message observation or input locator is reused.
                     onLog("GREETING_MODEL_FAILURE_RETRY_ADMITTED：已核验原招呼、任务租约与空输入框；重新读取 OCR")
-                    messageReadCoordinator.completeGreetingModelFailureRetry(failure)
+                    receivedGreetingsTaskFlow.completeModelFailureRetry(failure)
                     readVisibleMessages(fresh)
-                    return@scheduleGreetingModelFailureRetry
+                    return@scheduleModelFailureRetry
                 }
                 // Never record SEND_CONFIRMED here. The adapter verifies the detail
                 // fingerprint and submits the same safe BACK used by greeting completion.
@@ -913,7 +939,7 @@ class AiReplyObservationRuntime(
                     } else {
                         onLog("GREETING_REPLY_DEFERRED：模型失败且无草稿/发送动作；原招呼延期，等待列表双快照确认")
                         runCatching { onGreetingModelFailureDeferred(failure) }
-                        messageReadCoordinator.completeGreetingModelFailureRetry(failure)
+                        receivedGreetingsTaskFlow.completeModelFailureRetry(failure)
                         invalidatePendingMessageRead()
                         scheduleFullInspectionAfter(PRIORITY_RETURN_INSPECTION_DELAY_MS)
                     }
@@ -1871,7 +1897,7 @@ class AiReplyObservationRuntime(
             recoveryContext.pending || !ownsTask(RECEIVED_GREETINGS_TASK_ID)
         ) return null
         return captureOutgoingSendEvidenceKeys(
-            messageReadCoordinator.latestGreetingMessageBatch, expectedWindowSessionKey
+            receivedGreetingsTaskFlow.latestGreetingMessageBatch, expectedWindowSessionKey
         )
     }
 
@@ -1881,7 +1907,7 @@ class AiReplyObservationRuntime(
             !ownsTask(PRIVATE_MESSAGES_TASK_ID) || sessionManagerState != SessionManagerState.READING_SESSION
         ) return null
         return captureOutgoingSendEvidenceKeys(
-            messageReadCoordinator.latestPrivateMessageBatch, expectedWindowSessionKey
+            privateMessagesTraversalTaskExecutor.latestPrivateMessageBatch, expectedWindowSessionKey
         )
     }
 
@@ -3056,7 +3082,7 @@ class AiReplyObservationRuntime(
             return
         }
         // No submitted send remains: the next transaction starts with a fresh backoff budget.
-        messageReadCoordinator.deferredSendProofRetryAttempt = 0
+        pageObservationCoordinator.deferredSendProofRetryAttempt = 0
         // 模型请求和分段填入期间，不让遍历任务抢走页面。
         if (isConversationDraftPending()) {
             pageObservationCoordinator.lastPageInspection = inspection
@@ -4029,7 +4055,7 @@ class AiReplyObservationRuntime(
         messageListCheckpointRestored = false
         messageListCheckpointForUnified = null
         messageListCheckpointVerifier.messageRecoveryRetryAttempt = 0
-        messageReadCoordinator.deferredSendProofRetryAttempt = 0
+        pageObservationCoordinator.deferredSendProofRetryAttempt = 0
         transientEmptySnapshotRecovery.reset()
         pageRecoveryVerificationGate.reset()
         pageRecoveryVerificationGate.clearGreetingResumeProof()
@@ -4769,7 +4795,7 @@ class AiReplyObservationRuntime(
                 return false
             }
             if (!traversal.deferCurrentUnfinishedSend()) return false
-            messageReadCoordinator.deferredSendProofRetryAttempt = 0
+            pageObservationCoordinator.deferredSendProofRetryAttempt = 0
             privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed = false
             onLog("私聊手动返回[CONTINUE_LIST]：未确认发送已落盘；原会话延期；等待列表双快照和操作权")
         }
@@ -4821,7 +4847,7 @@ class AiReplyObservationRuntime(
         messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PAGE_OBSERVATION
         sessionActionGeneration += 1L
         invalidatePendingMessageRead()
-        messageReadCoordinator.latestPrivateMessageBatch = null
+        privateMessagesTraversalTaskExecutor.latestPrivateMessageBatch = null
         privateMessagesTraversalTaskExecutor.expectedPrivateSessionDetailNavigation = null
         retireObservedPrivateDetail("DETAIL_TO_LIST_RECOVERY")
         privateMessagesTraversalTaskExecutor.currentSessionBinding = null
@@ -5188,7 +5214,12 @@ class AiReplyObservationRuntime(
     /** Diagnostic projection only: all pending handles remain with their current owner. */
     fun pendingObservationDiagnostics(): String =
         "phase=${sessionManagerState.name};explicit=${pageObservationCoordinator.diagnosticState()};" +
-            messageReadCoordinator.diagnosticState() + ";recoveryPending=${recoveryContext.pending};" +
+            messageReadCoordinator.diagnosticState(
+                draftRetryPending = privateMessagesTraversalTaskExecutor.draftRetryTask != null,
+                draftRetryGeneration = privateMessagesTraversalTaskExecutor.draftRetryGeneration,
+                privateModelRetryPending = privateMessagesTraversalTaskExecutor.privateModelFailureRecoveryTask != null,
+                greetingModelRetryPending = receivedGreetingsTaskFlow.greetingModelFailureRecoveryTask != null
+            ) + ";recoveryPending=${recoveryContext.pending};" +
             "sendProof=${isSendConfirmationPending()};sendControl=${isSendControlRecoveryPending()};" +
             "draft=${isConversationDraftPending()};privateFollowUp=${isPrivateFollowUpActive()}"
 
@@ -5242,12 +5273,12 @@ class AiReplyObservationRuntime(
         }
         if (!recoveryContext.pending) {
             if (receivedGreetingsTaskActive && ownsTask(RECEIVED_GREETINGS_TASK_ID)) {
-                val failure = messageReadCoordinator.greetingModelFailureRecovery
-                if (failure != null && messageReadCoordinator.greetingModelFailureRecoveryTask == null)
+                val failure = receivedGreetingsTaskFlow.greetingModelFailureRecovery
+                if (failure != null && receivedGreetingsTaskFlow.greetingModelFailureRecoveryTask == null)
                     scheduleGreetingModelFailureRecovery(failure.retryDelayMs)
             } else if (ownsTask(PRIVATE_MESSAGES_TASK_ID)) {
-                val failure = messageReadCoordinator.privateModelFailureRecovery
-                if (failure != null && messageReadCoordinator.privateModelFailureRecoveryTask == null)
+                val failure = privateMessagesTraversalTaskExecutor.privateModelFailureRecovery
+                if (failure != null && privateMessagesTraversalTaskExecutor.privateModelFailureRecoveryTask == null)
                     schedulePrivateModelFailureRecovery(failure.retryDelayMs)
             }
         }
@@ -5874,7 +5905,7 @@ class AiReplyObservationRuntime(
         // Preserve an already queued proof read; repeated passive events or failures must
         // not replace its timer or burn through the backoff without a fresh observation.
         if (hasProtectedSendInspection()) return
-        val attempt = ++messageReadCoordinator.deferredSendProofRetryAttempt
+        val attempt = ++pageObservationCoordinator.deferredSendProofRetryAttempt
         val delayMs = RecoveryScheduler.readOnlyRetryDelayMs(attempt)
         onLog("AI 发送确认[READ_ONLY_RETRY_SCHEDULED] reason=$reason；attempt=$attempt；delayMs=$delayMs；保留发送检查点，不重发")
         scheduleFullInspectionAfter(delayMs, AiReplyPageReadPurpose.MESSAGE_READ_RETRY)
@@ -5949,8 +5980,8 @@ class AiReplyObservationRuntime(
             if (ocrBatch.status == MessageReadStatus.SUCCESS &&
                 ocrBatch.ocrFailedTargetCount == 0 && !ocrBatch.truncated
             ) {
-                if (receivedGreetingsTaskActive) messageReadCoordinator.latestGreetingMessageBatch = ocrBatch
-                else messageReadCoordinator.latestPrivateMessageBatch = ocrBatch
+                if (receivedGreetingsTaskActive) receivedGreetingsTaskFlow.latestGreetingMessageBatch = ocrBatch
+                else privateMessagesTraversalTaskExecutor.latestPrivateMessageBatch = ocrBatch
             }
             if (confirmedBaselineId == null) {
                 onLog("AI 发送确认[OCR_REVALIDATED]：新鲜聊天页面与任务租约已验证；核对己方消息")
@@ -6401,13 +6432,13 @@ class AiReplyObservationRuntime(
 
     /** Only a fully verified outgoing message may release the send hold or advance its queue. */
     private fun handleSendConfirmationResult(
-        transaction: com.freedom.features.aireply.ai.ReplySendTransactionOutcome,
+        transaction: com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome,
         batch: ChatMessageBatch,
         snapshot: ChatPageSnapshot
     ): Boolean {
         when (transaction.status) {
-            com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED -> {
-                messageReadCoordinator.deferredSendProofRetryAttempt = 0
+            com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED -> {
+                pageObservationCoordinator.deferredSendProofRetryAttempt = 0
                 if (receivedGreetingsTaskActive) {
                     val bound = receivedGreetingsTaskFlow.greetingChatBinding ?: run {
                         onLog("GREETING_SEND_RETURN_BLOCKED reason=BINDING_MISSING")
@@ -6483,7 +6514,7 @@ class AiReplyObservationRuntime(
                 }
                 return continueConfirmedPrivateCompletion(snapshot)
             }
-            com.freedom.features.aireply.ai.SendConfirmationResult.UNKNOWN -> {
+            com.freedom.features.aireply.shared.reply.SendConfirmationResult.UNKNOWN -> {
                 if (receivedGreetingsTaskActive) {
                     // Unknown send outcome cannot complete a greeting or authorize replay.
                     onLog("GREETING_SEND_UNKNOWN：发送结果未明确确认；保持当前聊天，不标记处理、不重发")
@@ -6535,19 +6566,19 @@ class AiReplyObservationRuntime(
                 }
                 return true
             }
-            com.freedom.features.aireply.ai.SendConfirmationResult.WAITING -> {
+            com.freedom.features.aireply.shared.reply.SendConfirmationResult.WAITING -> {
                 if (isHistoricalSendReadPending(null) && !isSendConfirmationPending()) {
                     scheduleDeferredSendProofRecheck("HISTORY_READ_WAITING")
                     return true
                 }
-                messageReadCoordinator.deferredSendProofRetryAttempt = 0
+                pageObservationCoordinator.deferredSendProofRetryAttempt = 0
                 if (isSendConfirmationPending() && isAiReplyActive() && sessionRunStarted && !recoveryContext.pending) {
                     onLog("AI 发送确认[RECHECK_SCHEDULED]：等待下一次新鲜聊天快照和只读消息核验；不重发")
                     scheduleFullInspectionAfter(SEND_CONFIRMATION_RECHECK_DELAY_MS, AiReplyPageReadPurpose.MESSAGE_READ_RETRY)
                 }
                 return true
             }
-            com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING -> return false
+            com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING -> return false
         }
     }
 
@@ -6631,7 +6662,7 @@ class AiReplyObservationRuntime(
         val runGeneration = currentRunGeneration()
         privateDetailSearchAttemptVisit = visit
         activeSessionGestureRequestId = request.id
-        messageReadCoordinator.latestPrivateMessageBatch = null
+        privateMessagesTraversalTaskExecutor.latestPrivateMessageBatch = null
         invalidateMessageReadTransaction()
         onLog("PRIVATE_DETAIL_SEARCH SUBMIT;direction=OLDER_MESSAGES;attempt=1;freshStructure=true")
         fun currentSearchVisit(): Boolean =
@@ -6893,13 +6924,13 @@ class AiReplyObservationRuntime(
                 scheduleOcrReadRecheck("GREETING_CHAT_BATCH_REVALIDATION")
                 return
             }
-            if (batch.ocrAttempted || batch.ocrTargets.isEmpty()) messageReadCoordinator.latestGreetingMessageBatch = batch
+            if (batch.ocrAttempted || batch.ocrTargets.isEmpty()) receivedGreetingsTaskFlow.latestGreetingMessageBatch = batch
         } else if (sessionRunStarted && !receivedGreetingsTaskActive &&
             snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
             currentSessionWindowKey == windowSessionKey(snapshot) &&
             (currentSessionCandidate != null || privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted == true)
         ) {
-            if (batch.ocrAttempted || batch.ocrTargets.isEmpty()) messageReadCoordinator.latestPrivateMessageBatch = batch
+            if (batch.ocrAttempted || batch.ocrTargets.isEmpty()) privateMessagesTraversalTaskExecutor.latestPrivateMessageBatch = batch
         }
         val observedDetail = privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedDetailTarget != null
         if (observedDetail && (privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted != true ||
@@ -6981,13 +7012,13 @@ class AiReplyObservationRuntime(
             currentSessionWindowKey == windowSessionKey(snapshot) &&
             currentSessionHeaderMatchMode(snapshot) != null)
         val draftTargetConfirmed = greetingDetail || privateDetail
-        if (privateDetail && messageReadCoordinator.privateModelFailureRecovery != null) {
+        if (privateDetail && privateMessagesTraversalTaskExecutor.privateModelFailureRecovery != null) {
             // Page events and identity-timeout reads can arrive during model cooldown.
             // Only the verified private recovery transaction may rearm a failed request.
             // An ordinary OCR observation cannot bypass the durable no-send/composer gate.
             onLog("AI 私聊模型恢复[MODEL_FAILURE_READ_HELD]：技术失败等待原会话与空输入框复核；不启动新草稿")
-            val failure = messageReadCoordinator.privateModelFailureRecovery
-            if (failure != null && messageReadCoordinator.privateModelFailureRecoveryTask == null)
+            val failure = privateMessagesTraversalTaskExecutor.privateModelFailureRecovery
+            if (failure != null && privateMessagesTraversalTaskExecutor.privateModelFailureRecoveryTask == null)
                 schedulePrivateModelFailureRecovery(failure.retryDelayMs)
             return
         }
@@ -7399,29 +7430,29 @@ class AiReplyObservationRuntime(
             }
             // The same read owner counts fresh exact-crop evidence. UNKNOWN stays UNKNOWN;
             // this only parks an unfinished visit, without an AI request or send receipt.
-            val stableVisual = messageReadCoordinator.observeStableVisualReadFailure(batch, draftAdmission)
+            val stableVisual = privateMessagesTraversalTaskExecutor.observeStableVisualReadFailure(batch, draftAdmission, messageReadCoordinator.draftVisitToken)
             if (stableVisual && tryDeferUnreadableVisualVisit(snapshot, batch, greetingDetail)) return
             // 使用新快照重新 OCR；不把重试成功等同于内容已验证。
-            if (messageReadCoordinator.draftRetryTask != null) return
-            if (messageReadCoordinator.draftReadRetries < 2) {
-                messageReadCoordinator.draftReadRetries++
+            if (privateMessagesTraversalTaskExecutor.draftRetryTask != null) return
+            if (privateMessagesTraversalTaskExecutor.draftReadRetries < 2) {
+                privateMessagesTraversalTaskExecutor.draftReadRetries++
                 val visit = messageReadCoordinator.draftVisitToken
                 val run = sessionActionGeneration
                 onLog("AI 消息复读：${draftAdmission.reason}；detail=${draftAdmission.detail}；" +
-                    "nextAction=${draftAdmission.recoveryAction}；attempt=${messageReadCoordinator.draftReadRetries}/2；保持当前页面")
-                val retryGeneration = ++messageReadCoordinator.draftRetryGeneration
+                    "nextAction=${draftAdmission.recoveryAction}；attempt=${privateMessagesTraversalTaskExecutor.draftReadRetries}/2；保持当前页面")
+                val retryGeneration = ++privateMessagesTraversalTaskExecutor.draftRetryGeneration
                 val trace = newObservationTrace("DRAFT_READ_RETRY", retryGeneration)
-                messageReadCoordinator.draftRetryTrace = trace
+                privateMessagesTraversalTaskExecutor.draftRetryTrace = trace
                 trace("SCHEDULE_REQUESTED", "MESSAGE_RECHECK_REQUIRED")
                 try {
-                    messageReadCoordinator.draftRetryTask = scheduler.schedule(700L * messageReadCoordinator.draftReadRetries) {
+                    privateMessagesTraversalTaskExecutor.draftRetryTask = scheduler.schedule(700L * privateMessagesTraversalTaskExecutor.draftReadRetries) {
                         trace("CALLBACK_ENTERED", "TIMER_FIRED")
-                        if (retryGeneration != messageReadCoordinator.draftRetryGeneration) {
+                        if (retryGeneration != privateMessagesTraversalTaskExecutor.draftRetryGeneration) {
                             trace("INVALIDATED", "RETRY_GENERATION_CHANGED")
                             return@schedule
                         }
-                        messageReadCoordinator.draftRetryTask = null
-                        messageReadCoordinator.draftRetryTrace = null
+                        privateMessagesTraversalTaskExecutor.draftRetryTask = null
+                        privateMessagesTraversalTaskExecutor.draftRetryTrace = null
                         if (visit != messageReadCoordinator.draftVisitToken || run != sessionActionGeneration ||
                             !isAiReplyActive()
                         ) {
@@ -7465,12 +7496,12 @@ class AiReplyObservationRuntime(
             return
         }
 
-        messageReadCoordinator.clearStableVisualReadFailure()
+        privateMessagesTraversalTaskExecutor.clearStableVisualReadFailure()
         if (draftTargetConfirmed && draftAdmission.accepted) {
             settleMessageReadFault(batch, snapshot)
         }
         if (privateDetail && draftAdmission.accepted) {
-            messageReadCoordinator.draftReadRetries = 0
+            privateMessagesTraversalTaskExecutor.draftReadRetries = 0
         }
         val rowIdentity = when {
             receivedGreetingsTaskActive -> receivedGreetingsTaskFlow.currentContactIdentity()
@@ -7577,11 +7608,11 @@ class AiReplyObservationRuntime(
             false
         } || isConversationDraftPending()
         if (privateDetail && draftAdmission.accepted && draftHoldsPage) {
-            messageReadCoordinator.privateOcrRecoveryAttempt = 0
+            privateMessagesTraversalTaskExecutor.privateOcrRecoveryAttempt = 0
         }
-        if (privateDetail && messageReadCoordinator.privateModelRetryAwaitingDraft && draftAdmission.accepted) {
+        if (privateDetail && privateMessagesTraversalTaskExecutor.privateModelRetryAwaitingDraft && draftAdmission.accepted) {
             if (draftHoldsPage) {
-                messageReadCoordinator.finishPrivateModelRetryDraftAdmission()
+                privateMessagesTraversalTaskExecutor.finishModelRetryDraftAdmission()
                 onLog("AI 私聊模型恢复[DRAFT_RESTARTED]：新鲜 OCR 已重新进入原草稿协调器；等待已有发送确认事务")
             } else {
                 onLog("AI 私聊模型恢复[DRAFT_ADMISSION_WAIT]：草稿尚未重新取得准入；保留原会话，低频只读复核")
@@ -7657,7 +7688,7 @@ class AiReplyObservationRuntime(
             } == true)
         ) {
             onLog("AI 会话返回门禁[DRAFT_NOT_STARTED]：最新对方消息可回复，但草稿任务未取得有效终态；不返回列表")
-            if (privateDetail && !messageReadCoordinator.privateModelRetryAwaitingDraft)
+            if (privateDetail && !privateMessagesTraversalTaskExecutor.privateModelRetryAwaitingDraft)
                 schedulePrivatePreSendReadRetry("UNFINISHED_DRAFT_NOT_ADMITTED")
             return
         }
@@ -10115,7 +10146,7 @@ class AiReplyObservationRuntime(
 
     private fun verifyConfirmedPrivateReturn(reason: String) {
         if (activeSessionGestureRequestId?.startsWith("private-return-") == true) return
-        val deferredRead = messageReadCoordinator.deferredPrivateReadReturnVisit == messageReadCoordinator.draftVisitToken
+        val deferredRead = privateMessagesTraversalTaskExecutor.deferredPrivateReadReturnVisit == messageReadCoordinator.draftVisitToken
         if (!isAiReplyActive() || !sessionRunStarted || receivedGreetingsTaskActive ||
             sessionManagerState != SessionManagerState.RETURNING_TO_SESSION_LIST ||
             (!privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed && !deferredRead) || recoveryContext.pending
@@ -10246,7 +10277,7 @@ class AiReplyObservationRuntime(
             recoverRetryablePrivateList("PRIVATE_RETURN_LEASE_LOST")
             return
         }
-        if (messageReadCoordinator.privateModelFailureRecovery != null || messageReadCoordinator.privateModelRetryAwaitingDraft) {
+        if (privateMessagesTraversalTaskExecutor.privateModelFailureRecovery != null || privateMessagesTraversalTaskExecutor.privateModelRetryAwaitingDraft) {
             cancelSessionTransition()
             sessionTransitionTask = null
             onLog("AI 私聊模型恢复[RETURN_HELD]：发送前模型失败正在复核；不允许提前 BACK")
@@ -10304,7 +10335,7 @@ class AiReplyObservationRuntime(
             }
             // A model request or technical pre-send failure can arrive after scheduling.
             // Neither can authorize BACK on an obsolete OCR observation.
-            if (messageReadCoordinator.privateModelFailureRecovery != null || messageReadCoordinator.privateModelRetryAwaitingDraft) {
+            if (privateMessagesTraversalTaskExecutor.privateModelFailureRecovery != null || privateMessagesTraversalTaskExecutor.privateModelRetryAwaitingDraft) {
                 onLog("AI 私聊模型恢复[RETURN_HELD]：派发前发现模型恢复事务；保留聊天页")
                 return@schedule
             }
@@ -10329,7 +10360,7 @@ class AiReplyObservationRuntime(
                 recoverRetryablePrivateList("PRIVATE_RETURN_DETAIL_UNVERIFIED")
                 return@schedule
             }
-            if (messageReadCoordinator.deferredPrivateReadReturnVisit == messageReadCoordinator.draftVisitToken) {
+            if (privateMessagesTraversalTaskExecutor.deferredPrivateReadReturnVisit == messageReadCoordinator.draftVisitToken) {
                 if (!privateReadDeferralPageReady(current)) {
                     scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
                     return@schedule
@@ -10345,7 +10376,7 @@ class AiReplyObservationRuntime(
                 val accepted = receipt.accepted || receipt.fact == ActionDispatchFact.COMPLETED
                 val awaitingDestination = NavigationTransactionPolicy.requiresDestinationVerification(receipt)
                 onLog("AI 私聊初次返回证据：fact=${receipt.fact}；reason=${receipt.reason}")
-                if (messageReadCoordinator.deferredPrivateReadReturnVisit == messageReadCoordinator.draftVisitToken) {
+                if (privateMessagesTraversalTaskExecutor.deferredPrivateReadReturnVisit == messageReadCoordinator.draftVisitToken) {
                     onLog("AI 私聊延期返回[BACK_SUBMITTED]：accepted=$accepted；等待独立列表验证；不重新 OCR")
                     scheduleConfirmedPrivateReturnVerification(
                         if (accepted) "READ_BACK_SUBMITTED" else "READ_BACK_REJECTED"
@@ -11050,8 +11081,8 @@ class AiReplyObservationRuntime(
             activeSessionGestureRequestId == currentRequestId && !isPrivateFollowUpActive() &&
             !isSendConfirmationPending() && !isSendControlRecoveryPending() &&
             !isConversationDraftPending() && !privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed &&
-            receivedGreetingsTaskFlow.confirmedGreetingSend == null && messageReadCoordinator.privateModelFailureRecovery == null &&
-            !messageReadCoordinator.privateModelRetryAwaitingDraft && messageReadCoordinator.greetingModelFailureRecovery == null
+            receivedGreetingsTaskFlow.confirmedGreetingSend == null && privateMessagesTraversalTaskExecutor.privateModelFailureRecovery == null &&
+            !privateMessagesTraversalTaskExecutor.privateModelRetryAwaitingDraft && receivedGreetingsTaskFlow.greetingModelFailureRecovery == null
 
     private fun privateReadDeferralPageReady(snapshot: ChatPageSnapshot, returning: Boolean = false): Boolean =
         unreadableVisualReturnIdle() && !receivedGreetingsTaskActive &&
@@ -11069,7 +11100,7 @@ class AiReplyObservationRuntime(
                 runCatching { inspectAndroidRecoveryReadiness(snapshot) }.getOrNull()).allowed
 
     private fun continueDeferredPrivateReadReturn(snapshot: ChatPageSnapshot): Boolean {
-        if (messageReadCoordinator.deferredPrivateReadReturnVisit != messageReadCoordinator.draftVisitToken ||
+        if (privateMessagesTraversalTaskExecutor.deferredPrivateReadReturnVisit != messageReadCoordinator.draftVisitToken ||
             sessionManagerState != SessionManagerState.READING_SESSION ||
             privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed || isSendConfirmationPending() || isSendControlRecoveryPending()
         ) return false
@@ -11121,10 +11152,10 @@ class AiReplyObservationRuntime(
             return false
         }
         // Persist first. No send receipt, processed flag or quota is created here.
-        messageReadCoordinator.deferredPrivateReadReturnVisit = messageReadCoordinator.draftVisitToken
-        messageReadCoordinator.recordDraftRetryCancellation("VISUAL_READ_DEFERRED")
-        messageReadCoordinator.draftRetryTask?.cancel()
-        messageReadCoordinator.draftRetryTask = null
+        privateMessagesTraversalTaskExecutor.deferredPrivateReadReturnVisit = messageReadCoordinator.draftVisitToken
+        privateMessagesTraversalTaskExecutor.recordDraftRetryCancellation("VISUAL_READ_DEFERRED")
+        privateMessagesTraversalTaskExecutor.draftRetryTask?.cancel()
+        privateMessagesTraversalTaskExecutor.draftRetryTask = null
         val reason = unreadableOcrReason ?: "STABLE_NON_TEXT"
         onLog("PRIVATE_READ_DEFERRED：reason=$reason；保留原会话；本轮延期；不计成功")
         scheduleReturnToSessionList(fresh)
@@ -11223,7 +11254,7 @@ class AiReplyObservationRuntime(
 
     /** Fresh structural observations already precede OCR in both owned task flows. */
     private fun scheduleUnresolvedMessageTailRecheck(batch: ChatMessageBatch, snapshot: ChatPageSnapshot, greeting: Boolean) {
-        messageReadCoordinator.clearStableVisualReadFailure()
+        privateMessagesTraversalTaskExecutor.clearStableVisualReadFailure()
         logDraftReadDecision(batch, "LATEST_EFFECTIVE_ROW_UNCONFIRMED", "STRUCTURE_RECHECK")
         recordMessageReadFault(batch, snapshot, "LATEST_EFFECTIVE_ROW_UNCONFIRMED", "STRUCTURE_RECHECK")
         if (greeting) scheduleReceivedGreetingsRecoveryRetry("MESSAGE_TAIL_STRUCTURE_RECHECK")
@@ -11242,10 +11273,10 @@ class AiReplyObservationRuntime(
             !hasBoundPrivateDetailRecoverySession() ||
             isSendConfirmationPending() || privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed
         ) return
-        messageReadCoordinator.privateOcrRecoveryAttempt += 1
-        val delayMs = RecoveryScheduler.readOnlyRetryDelayMs(messageReadCoordinator.privateOcrRecoveryAttempt)
+        privateMessagesTraversalTaskExecutor.privateOcrRecoveryAttempt += 1
+        val delayMs = RecoveryScheduler.readOnlyRetryDelayMs(privateMessagesTraversalTaskExecutor.privateOcrRecoveryAttempt)
         onLog("AI 私聊读取恢复[READ_ONLY_RECHECK_SCHEDULED]：reason=$reason；" +
-            "attempt=${messageReadCoordinator.privateOcrRecoveryAttempt}；delayMs=$delayMs；" +
+            "attempt=${privateMessagesTraversalTaskExecutor.privateOcrRecoveryAttempt}；delayMs=$delayMs；" +
             "仅重新观察原会话，不猜测 OCR 内容、不执行发送")
         scheduleFullInspectionAfter(delayMs, AiReplyPageReadPurpose.MESSAGE_READ_RETRY)
     }
@@ -11256,7 +11287,7 @@ class AiReplyObservationRuntime(
             messageReadCoordinator.ocrAdmissionRetryAttempt = 0
             return false
         }
-        messageReadCoordinator.clearStableVisualReadFailure()
+        privateMessagesTraversalTaskExecutor.clearStableVisualReadFailure()
         if (!isAiReplyActive() || recoveryContext.pending || messageReadCoordinator.ocrAdmissionRetryTask != null) return true
         val visit = messageReadCoordinator.draftVisitToken
         val generation = currentRunGeneration()
@@ -11276,7 +11307,7 @@ class AiReplyObservationRuntime(
     }
 
     private fun scheduleOcrReadRecheck(reason: String) {
-        messageReadCoordinator.clearStableVisualReadFailure()
+        privateMessagesTraversalTaskExecutor.clearStableVisualReadFailure()
         if (!isAiReplyActive() || recoveryContext.pending) return
         if (sessionRunStarted && !ownsTask(
                 if (receivedGreetingsTaskActive) RECEIVED_GREETINGS_TASK_ID else PRIVATE_MESSAGES_TASK_ID
@@ -11297,11 +11328,11 @@ class AiReplyObservationRuntime(
 
     private fun invalidatePendingMessageRead(retainGreetingVisit: Boolean = false) {
         retireMessageReadFault()
-        messageReadCoordinator.clearGreetingModelFailureRetry()
+        receivedGreetingsTaskFlow.clearModelFailureRetry()
         messageReadCoordinator.renewVisit()
         pendingGreetingDetailReturnBinding = null
         if (!retainGreetingVisit) receivedGreetingsTaskFlow.clearGreetingVisit()
-        messageReadCoordinator.clearPrivateReadAndModelRetry()
+        privateMessagesTraversalTaskExecutor.clearPrivateReadAndModelRetry()
         invalidateMessageReadTransaction()
         messageReadCoordinator.lastMessageFingerprint = ""
         loggedOcrDebugFingerprints.clear()

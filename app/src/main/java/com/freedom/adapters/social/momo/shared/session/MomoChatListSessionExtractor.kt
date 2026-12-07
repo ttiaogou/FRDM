@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.session
 
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo

@@ -1,4 +1,9 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.read
+
+import com.freedom.adapters.social.momo.MomoChatPageContract
+import com.freedom.adapters.social.momo.MomoChatRowCandidatePolicy
+import com.freedom.adapters.social.momo.MomoChatTextContainerPolicy
+import com.freedom.adapters.social.momo.MomoChatUiTextFilter
 
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.adapters.social.momo.momoReadBooleanOrFalse as safeBoolean

@@ -94,10 +94,20 @@
 
 | 阶段 | HEAD/commit | CI run | 实际状态 |
 |---|---|---|---|
-| S1 | 本地实现与门禁通过；commit SHA 由原子提交生成 | push 后待查询 | LOCAL_PASS_CI_PENDING；设备返回验证 NOT_RUN |
-| S2 | — | — | NOT_RUN |
+| S1 | `0b791d7a21de59121196b270abf45be27964ffad` | `47810085243` | CI 全部适用 job 通过；CodeQL/publish 条件跳过；设备返回验证 NOT_RUN |
+| S2 | 本地实现与完整门禁通过；原子提交待生成 | push 后待查询 | LOCAL_PASS_CI_PENDING；私聊/招呼闭环通过，真机 NOT_RUN |
 | S3 | — | — | NOT_RUN |
 | S4 | — | — | NOT_RUN |
 | S5 | — | — | NOT_RUN |
 
 设计冻结不等于生产实现完成；目前仅施工任务书。启动后按顺序连续执行，不逐阶段等待用户确认。
+
+
+### S2 实际施工检查点（本地完整门禁通过，等待精确 SHA CI）
+
+- 公共读取/OCR/会话证据/草稿/发送权威实现已迁至 `business/.../shared/{read,reply,session}/` 与 `app/.../shared/{read,reply,session}/`；原位置实现和平台读取方法体同步退役，Adapter 仅委托既有唯一 `MomoMessageAdapterComponents`。原 OCR 源树门禁（run、lease、window、textCapture、节点上限、时效）保留。
+- `latestGreetingMessageBatch` 由现有 ReceivedGreetingsTaskFlowController 持有；私聊批次、稳定视觉失败、读草稿重试、OCR 恢复及模型重试由现有 PrivateMessagesTraversalTaskExecutor 持有；send-proof retry 移至既有 MomoPageObservationCoordinator。原 read coordinator 仅留共享 read/OCR flight、通用读重试、访问代次与诊断汇总。
+- 回复来源类型移至招呼专属 `GreetingReplySource`；共享 `ReplyOriginPolicy` 通过现有注册策略区分私聊原访问链接和招呼绑定来源哈希。两业务的无回复完成事实收敛为原 draft owner 锁内按 task/visit/window 键控的集合；ledger/schema/source hash 未改变。
+- 私聊专属会话选择策略和招呼入口边界/视口证据已分别从共享会话宿主移出；共享平台会话提取器保留共同页面事实。测试与架构检查已指向实际新 owner，没有删除断言。
+- 本地验证：`:business:compileKotlin :app:compileDebugKotlin` 通过；六模块 Gradle `--rerun` 全部通过；架构测试 316 项通过；边界检查、25 项手势行为、13 组/289 份业务能力证据、15 个 XML 解析、`git diff --check` 通过。S2 精确 SHA 的 CI 尚待推送确认。
+- 下一步：S2 原子提交并等待精确 SHA CI 终态；通过后立即进入 S3。

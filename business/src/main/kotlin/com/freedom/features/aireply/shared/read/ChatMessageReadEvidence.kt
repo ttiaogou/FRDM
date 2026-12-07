@@ -1,4 +1,7 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.shared.read
+
+import com.freedom.features.aireply.shared.session.hasSameWindowSession
+import com.freedom.features.aireply.shared.session.searchChatWindowSessionKey
 
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.ChatMessageDirection

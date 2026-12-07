@@ -1,5 +1,7 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.privatemessages.PrivateMessageSessionSelectionPolicy
+
 import com.freedom.core.accessibility.api.GestureFeedbackIntent
 import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.api.ScreenRect
@@ -98,7 +100,7 @@ internal class PrivateMessagesTaskExecutor(
             refreshed.windowIdentityKey() != sourceWindowKey
         ) return Attempt.Rejected(selectedKey, RejectionReason.WINDOW_CONTEXT_CHANGED)
 
-        val refreshedAmbiguousKeys = ChatSessionManagementPolicy.ambiguousSessionIdentityKeys(
+        val refreshedAmbiguousKeys = PrivateMessageSessionSelectionPolicy.ambiguousSessionIdentityKeys(
             refreshed.chatListCandidates
         )
         if (selectedKey in blockedIdentityKeys || selectedKey in refreshedAmbiguousKeys ||
@@ -147,7 +149,7 @@ internal class PrivateMessagesTaskExecutor(
         val interruptedTaskRecovery = currentCandidate.unreadStatus == ChatUnreadStatus.READ &&
             isInterruptedReadRecovery(refreshed, currentCandidate)
         if ((currentCandidate.unreadStatus != ChatUnreadStatus.UNREAD && !interruptedTaskRecovery) ||
-            !ChatSessionManagementPolicy.isEligible(currentCandidate) ||
+            !PrivateMessageSessionSelectionPolicy.isEligible(currentCandidate) ||
             currentCandidate.rowClippedAtViewportEdge
         ) {
             return Attempt.Rejected(
@@ -269,12 +271,12 @@ internal class PrivateMessagesTaskExecutor(
                     ChatSessionManagementPolicy.stableSessionKeyForTitle(it.nameText) == titleKey
             } != 1
         ) return false
-        if (selectedKey in ChatSessionManagementPolicy.ambiguousSessionIdentityKeys(fresh.chatListCandidates) ||
+        if (selectedKey in PrivateMessageSessionSelectionPolicy.ambiguousSessionIdentityKeys(fresh.chatListCandidates) ||
             row.rowTarget.window != sourceWindow ||
             row.rowTarget.window.activityClass != fresh.activityClass ||
             (row.unreadStatus != ChatUnreadStatus.UNREAD &&
                 !(row.unreadStatus == ChatUnreadStatus.READ && isInterruptedReadRecovery(fresh, row))) ||
-            !ChatSessionManagementPolicy.isEligible(row) ||
+            !PrivateMessageSessionSelectionPolicy.isEligible(row) ||
             row.rowClippedAtViewportEdge || row.rowBounds != preparedRow ||
             !isCurrentTraversalSelection(fresh, selectedKey)
         ) return false

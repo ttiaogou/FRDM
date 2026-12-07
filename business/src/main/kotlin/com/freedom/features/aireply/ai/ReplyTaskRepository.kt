@@ -18,9 +18,6 @@ enum class ReplyTaskStatus {
     FAILED_FINAL
 }
 
-/** Ephemeral evidence from the existing verified greeting row/contact binding. Never a UI permit. */
-data class GreetingReplySource(val rowKeyHash: String, val platformContactId: String)
-
 data class ReplyTaskRecord(
     val requestKey: String,
     val conversationKey: String,

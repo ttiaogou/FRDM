@@ -7,6 +7,10 @@ import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
 import com.freedom.features.aireply.ports.ReceivedGreetingsBackResult
 import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
 import com.freedom.features.conversation.domain.contact.ContactRowIdentity
+import com.freedom.core.runtime.ScheduledTask
+import com.freedom.core.runtime.TaskScheduler
+import com.freedom.features.aireply.domain.message.ChatMessageBatch
+import com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure
 
 /**
  * Source-anchored greeting chat binding. This is evidence, not a UI-operation lease:
@@ -70,6 +74,33 @@ internal class ReceivedGreetingsTaskFlowController(
 
     private val lifecycle = ReceivedGreetingsTaskController(ownership)
     private val executor = ReceivedGreetingsTaskExecutor(pagePort) { lifecycle.ownsTask() }
+    var latestGreetingMessageBatch: ChatMessageBatch? = null
+    private class ModelFailureLane { var failure: AiReplyPreSendModelFailure? = null; var task: ScheduledTask? = null; var generation = 0L }
+    private val modelFailureLane = ModelFailureLane()
+    val greetingModelFailureRecovery: AiReplyPreSendModelFailure? get() = modelFailureLane.failure
+    val greetingModelFailureRecoveryTask: ScheduledTask? get() = modelFailureLane.task
+    fun recordModelFailure(failure: AiReplyPreSendModelFailure) { modelFailureLane.failure = failure }
+    fun scheduleModelFailureRetry(scheduler: TaskScheduler, delayMs: Long, onRetry: (AiReplyPreSendModelFailure) -> Unit): Boolean {
+        val failure = modelFailureLane.failure ?: return false
+        modelFailureLane.task?.cancel(); modelFailureLane.task = null
+        val generation = ++modelFailureLane.generation
+        modelFailureLane.task = scheduler.schedule(delayMs) {
+            if (generation != modelFailureLane.generation) return@schedule
+            modelFailureLane.task = null
+            if (modelFailureLane.failure !== failure) return@schedule
+            onRetry(failure)
+        }
+        return true
+    }
+    fun completeModelFailureRetry(failure: AiReplyPreSendModelFailure): Boolean {
+        if (modelFailureLane.failure !== failure) return false
+        modelFailureLane.generation++; modelFailureLane.task?.cancel(); modelFailureLane.task = null; modelFailureLane.failure = null
+        return true
+    }
+    fun clearModelFailureRetry() {
+        modelFailureLane.generation++; modelFailureLane.task?.cancel(); modelFailureLane.task = null; modelFailureLane.failure = null
+    }
+
 
     // The Runtime supplies freshly verified evidence; this owner holds only the visit and
     // its send receipt. The existing shared invalidation boundary controls when to clear them.

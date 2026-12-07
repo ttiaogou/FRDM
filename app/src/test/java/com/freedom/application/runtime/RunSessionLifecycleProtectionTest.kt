@@ -1,5 +1,7 @@
 package com.freedom.application.runtime
 
+import com.freedom.adapters.social.momo.shared.session.MomoChatListSessionPolicy
+
 import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationController
 
 import com.freedom.adapters.social.momo.MomoDynamicCardSelector
@@ -9,7 +11,6 @@ import com.freedom.adapters.social.momo.MomoDynamicDetailFingerprintPolicy
 import com.freedom.adapters.social.momo.MomoDynamicDetailFingerprintSignals
 import com.freedom.adapters.social.momo.MomoVideoViewerFingerprintSignals
 
-import com.freedom.adapters.social.momo.MomoChatListSessionPolicy
 import com.freedom.adapters.social.momo.MomoChatPageClassifier
 import com.freedom.adapters.social.momo.MomoChatPageSignals
 import com.freedom.adapters.social.momo.MomoChatPageType

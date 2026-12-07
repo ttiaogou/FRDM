@@ -1,5 +1,9 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.features.aireply.privatemessages.PrivateMessageSessionSelectionPolicy
+
+import com.freedom.adapters.social.momo.shared.session.MomoChatListSessionPolicy
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.freedom.core.accessibility.api.ScreenRect
@@ -88,7 +92,7 @@ internal class MomoChatSampleImageStore(
                 val distance = nearest?.let {
                     MomoChatListSessionPolicy.avatarHashHammingDistance(it.fingerprint, fingerprint)
                 }
-                val visualConflictCandidate = ChatSessionManagementPolicy.isEligible(candidate) &&
+                val visualConflictCandidate = PrivateMessageSessionSelectionPolicy.isEligible(candidate) &&
                     MomoChatListSessionPolicy.isAvatarFingerprintConflictCandidate(
                         distance = distance,
                         similarityThreshold = AVATAR_DHASH_DIAGNOSTIC_THRESHOLD,

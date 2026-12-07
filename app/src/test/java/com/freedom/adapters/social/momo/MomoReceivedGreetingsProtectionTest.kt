@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsEntryBoundaryPolicy
+
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsIdentityFingerprintPolicy
 
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsAvatarTargetPolicy
@@ -1093,7 +1095,7 @@ class MomoReceivedGreetingsEntryPositionMemoryTest {
         assertTrue(search.start(memory.observe(middle)))
         assertEquals(VerticalSwipeDirection.DOWN, search.direction())
         fun observe(page: ChatPageSnapshot, key: String, time: Long) =
-            search.observeAfterGesture(key, ChatSessionManagementPolicy.greetingSearchBoundaryEvidence(
+            search.observeAfterGesture(key, ReceivedGreetingsEntryBoundaryPolicy.greetingSearchBoundaryEvidence(
                 page, toTop = search.direction() == VerticalSwipeDirection.DOWN
             ), time)
         assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,

@@ -1,5 +1,11 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.BuildConfig
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageOcrProcessor
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageReader
+
+import com.freedom.adapters.social.momo.shared.session.MomoChatListSessionExtractor
+
 import com.freedom.adapters.social.momo.shared.profile.MomoInboxIdentityCaptureState
 import com.freedom.adapters.social.momo.shared.profile.PendingInboxIdentityCapture
 import com.freedom.adapters.social.momo.shared.profile.InboxIdentityAnchor
@@ -43,13 +49,27 @@ import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.gesture.api.GestureApi
-
-import android.content.Context
+import android.os.SystemClock
 import com.freedom.adapters.accessibility.android.AndroidScreenshotCapture
-import com.freedom.application.ports.GestureSettingsRepository
+import com.freedom.adapters.accessibility.android.MonitorOverlay
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
+import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.application.ports.OcrReviewRepository
 import com.freedom.application.ports.RunDiagnosticsPort
-import com.freedom.core.logging.BusinessCycleOrigin
+import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
+import com.freedom.features.aireply.domain.message.ChatMessageBatch
+import com.freedom.features.aireply.domain.message.MessageReadStatus
+import com.freedom.features.aireply.ports.ChatPageKind
+import com.freedom.features.aireply.ports.ChatPageSnapshot
+import com.freedom.adapters.social.momo.MomoChatSessionSampleStore
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageReadStatusPolicy
+import com.freedom.adapters.social.momo.shared.read.MomoChatOcrDisposition
+import com.freedom.adapters.social.momo.shared.read.retainOcrReadValidity
+
+import android.content.Context
+import com.freedom.application.ports.GestureSettingsRepository
 import com.freedom.application.ports.SessionSampleArchivePort
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityManager
@@ -59,7 +79,6 @@ import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
 import java.util.concurrent.atomic.AtomicLong
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy.sha256IdentityAnchor
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy.normalizeIdentityDisplayName
-import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.events.SelfNavigationTransition
 import com.freedom.core.runtime.TaskLease
@@ -70,7 +89,6 @@ import com.freedom.features.shared.personalvisit.NearbyPage
 import com.freedom.features.shared.personalvisit.PersonalDynamicVisit
 import kotlin.random.Random
 import com.freedom.features.aireply.ports.ChatListCandidateSnapshot
-import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ContactIdentityCaptureOutcome
 import com.freedom.features.aireply.ports.ContactIdentityCaptureRequestResult
 import com.freedom.features.conversation.domain.contact.ContactIdentityObservation
@@ -150,39 +168,6 @@ internal class MomoChatAdapterComponents(
     )
     val nodeTreeDiagnosticInspector = MomoChatNodeTreeDiagnosticInspector()
     val listSessionExtractor = MomoChatListSessionExtractor()
-}
-
-/** Message parsing and OCR execution components. OCR remains lazy until a batch needs it. */
-internal class MomoMessageAdapterComponents(
-    context: Context,
-    rootAccess: AndroidActiveWindowRootAccess,
-    targetPackage: String,
-    screenshotCapture: AndroidScreenshotCapture?,
-    sampleStore: MomoChatSessionSampleStore,
-    ocrReviewRepository: OcrReviewRepository,
-    onLog: (String) -> Unit,
-    onEvidence: (String, String, String, String?, Long) -> Unit = { _, _, _, _, _ -> },
-    diagnostics: RunDiagnosticsPort? = null,
-    onScopedLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) }
-) {
-    val reader = MomoChatMessageReader(
-        rootAccess = rootAccess,
-        targetPackage = targetPackage,
-        parser = ChatMessageParser()
-    )
-    val ocrProcessorDelegate = lazy(LazyThreadSafetyMode.NONE) {
-        MomoChatMessageOcrProcessor(
-            context,
-            screenshotCapture,
-            sampleStore,
-            ocrReviewRepository,
-            onLog,
-            onEvidence,
-            diagnostics,
-            onScopedLog
-        )
-    }
-    val ocrProcessor by ocrProcessorDelegate
 }
 
 /** Session persistence and identity helpers, composed by the Momo adapter facade. */

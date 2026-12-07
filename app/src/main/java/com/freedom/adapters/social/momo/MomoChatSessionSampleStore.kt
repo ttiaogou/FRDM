@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.adapters.social.momo.shared.read.MomoOcrSampleMetrics
+
 import com.freedom.adapters.social.momo.shared.profile.MomoPlatformIdentityStatus
 
 

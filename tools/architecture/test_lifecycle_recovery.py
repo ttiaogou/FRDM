@@ -13,7 +13,7 @@ from tools.architecture import verify_boundaries as guard  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 
 RUNTIME = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
-READ_OWNER = "business/src/main/kotlin/com/freedom/features/aireply/ChatMessageReadCoordinator.kt"
+READ_OWNER = "business/src/main/kotlin/com/freedom/features/aireply/shared/read/ChatMessageReadCoordinator.kt"
 
 REQUIRED = {
   "business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactHistoryResolver.kt": [
@@ -48,7 +48,7 @@ REQUIRED = {
     "RecoveryCheckpointVerificationResult.ResumeReady(activeCheckpoint.executionPhase)",
     "scheduler.completeRecovery(identity)"
   ],
-  "business/src/main/kotlin/com/freedom/features/aireply/ChatMessageReadCoordinator.kt": [
+  "business/src/main/kotlin/com/freedom/features/aireply/shared/read/ChatMessageReadCoordinator.kt": [
     "expectedGeneration != requestGeneration || !requestInFlight",
     "requestGeneration += 1L",
     "messagePort.invalidateOcrRecognitionReuse()",
@@ -65,7 +65,7 @@ REQUIRED = {
     "(isConversationDraftPending() || isSendConfirmationPending()) &&\n                !isSendControlRecoveryPending()",
     "收到招呼恢复[OLD_CHAT_DRAFT_RETIRED]"
   ],
-  "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt": [
+  "business/src/main/kotlin/com/freedom/features/aireply/shared/reply/AiReplyDraftCoordinator.kt": [
     "!isCurrentGeneration(requestGeneration) || !isAiReplyActive()",
     "taskLease = captureTaskLease()",
     "AI_REPLY_STATE_CHANGED_BEFORE_INPUT",
@@ -223,7 +223,7 @@ class RecoveryAdmissionTest(unittest.TestCase):
             source,
         )
         self.assertIn("schedulePendingSendControlRetry()", self.sources.get(
-            "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt", ""
+            "business/src/main/kotlin/com/freedom/features/aireply/shared/reply/AiReplyDraftCoordinator.kt", ""
         ))
 
 class LifecycleRecoveryVerifierTest(unittest.TestCase):
@@ -298,14 +298,14 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
         search = momo + "MomoReceivedGreetingsEntrySearchController.kt"
         memory = momo + "MomoReceivedGreetingsEntryPositionMemory.kt"
         runtime = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
-        policy = "business/src/main/kotlin/com/freedom/features/aireply/ports/ChatSessionManagementPolicy.kt"
+        policy = "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsEntryBoundaryPolicy.kt"
         for path, old, new in (
             (adapter, "receivedGreetingsEntryPositionMemory.observe(result)", "receivedGreetingsEntryPositionMemory.position"),
             (adapter, "override fun beginReceivedGreetingsNavigationTask() {",
              "override fun beginReceivedGreetingsNavigationTask() {\n        receivedGreetingsEntryPositionMemory.endRun()"),
             (adapter, "receivedGreetingsEntrySearchController.start(entryPosition)", "receivedGreetingsEntrySearchController.start()"),
             (adapter, "readiness?.isReadyForWindow(expectedWindow, RunMode.AI_REPLY)", "true"),
-            (adapter, "ChatSessionManagementPolicy.greetingSearchBoundaryEvidence(", "unverifiedBoundary("),
+            (adapter, "ReceivedGreetingsEntryBoundaryPolicy.greetingSearchBoundaryEvidence(", "unverifiedBoundary("),
             (adapter, "receivedGreetingsEntrySearchController.mayDispatch(", "uncheckedDispatch("),
             (adapter, "receivedGreetingsEntrySearchController.tryBeginGesture(", "uncheckedBegin("),
             (search, "retryAttempt > 0 && !retryAdmitted", "false"),
@@ -356,10 +356,10 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
         ort = plugin + "com/paddle/ocr/engine/ORTSessionManager.kt"
         service = plugin + "com/freedom/ocr/plugin/OcrPluginService.kt"
         holder = plugin + "com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt"
-        processor = host + "adapters/social/momo/MomoChatMessageOcrProcessor.kt"
+        processor = host + "adapters/social/momo/shared/read/MomoChatMessageOcrProcessor.kt"
         manager = host + "ocr/OcrManager.kt"
         runtime = business + "AiReplyObservationRuntime.kt"
-        coordinator = business + "ChatMessageReadCoordinator.kt"
+        coordinator = business + "shared/read/ChatMessageReadCoordinator.kt"
         for path, old, new in (
             (ort, "options.setTerminate(true)", "Unit"),
             (ort, "scheduleElapsedDeadlineWatchdog(", "unsafeScheduler("),

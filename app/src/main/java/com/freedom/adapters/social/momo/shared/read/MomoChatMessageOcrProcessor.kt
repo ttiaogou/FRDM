@@ -1,4 +1,8 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.read
+
+import com.freedom.adapters.social.momo.MomoChatUiTextFilter
+
+import com.freedom.adapters.social.momo.MomoChatSessionSampleStore
 
 import android.content.Context
 import android.graphics.Bitmap

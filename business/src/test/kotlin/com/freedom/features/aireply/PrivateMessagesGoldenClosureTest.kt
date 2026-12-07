@@ -1,5 +1,12 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.shared.read.*
+import com.freedom.features.aireply.shared.reply.*
+import com.freedom.core.runtime.PageObservationCoordinator
+import com.freedom.features.aireply.shared.session.*
+
+import com.freedom.features.aireply.receivedgreetings.GreetingReplySource
+
 import com.freedom.features.aireply.domain.message.OcrContentKind
 import com.freedom.features.aireply.domain.message.OcrContentRect
 import com.freedom.features.aireply.domain.message.OcrContentToken
@@ -66,7 +73,6 @@ import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.GestureKind
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
-import com.freedom.core.runtime.PageObservationCoordinator
 import com.freedom.core.runtime.PageRuntimeLifecycle
 import com.freedom.core.runtime.PageRuntimeSessionState
 import com.freedom.core.runtime.RunMode
@@ -1440,12 +1446,19 @@ class PrivateMessagesGoldenClosureTest {
 
     private class ReadArbitrationFixture {
         fun ordinaryReadRetryCleanupDoesNotErasePendingSendProofBackoff() {
-            val coordinator = coordinator(SharedMessageReadScheduler(), SharedTestMessagePort(), inspect = { snapshot("chat") })
-            coordinator.deferredSendProofRetryAttempt = 3
+            val scheduler = SharedMessageReadScheduler()
+            val coordinator = coordinator(scheduler, SharedTestMessagePort(), inspect = { snapshot("chat") })
+            val pageOwner = MomoPageObservationCoordinator(
+                sharedCoordinator = PageObservationCoordinator(scheduler), fullInspectionDebounceMs = 250L,
+                regionRefreshDebounceMs = 450L, maxEventBurstInspectionWaitMs = 1_200L,
+                runFullInspection = {}, runRegionRefresh = {}, onFallbackCheckRequested = {},
+                fallbackDelayMs = { 60_000L }
+            )
+            pageOwner.deferredSendProofRetryAttempt = 3
             coordinator.renewVisit()
             coordinator.invalidateMessageReadTransaction()
             coordinator.cancelMessageReadRetry()
-            assertEquals(3, coordinator.deferredSendProofRetryAttempt)
+            assertEquals(3, pageOwner.deferredSendProofRetryAttempt)
         }
 
         fun duplicateAdapterCallbacksDeliverOnlyTheFirstBatch() {
@@ -2025,7 +2038,7 @@ class PrivateMessagesGoldenClosureTest {
                 onModelNoSendTerminal = { noSendTerminals.add(it) },
                 policyRegistry = policyRegistry,
                 onSendConfirmationObservationRequested = { completionObservationRequests++ },
-                capturePrivatePreSendOutgoingKeys = { capturedPrivateOutgoingKeys })
+                capturePreSendOutgoingKeys = { origin, _ -> if (origin == ReplyOriginPolicy.ORIGINAL_VISIT_LINK) capturedPrivateOutgoingKeys else null })
             fun drain() { while (tasks.isNotEmpty()) tasks.removeAt(0).invoke() }
             fun step() { assertTrue("Expected a scheduled task", tasks.isNotEmpty()); tasks.removeAt(0).invoke() }
         }
@@ -2741,8 +2754,7 @@ internal object GoldenRuntimeFailureInjections {
                         return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                     }
                 },
-                capturePrivatePreSendOutgoingKeys = { outgoingSendEvidenceKeys(batch()) },
-                captureGreetingPreSendOutgoingKeys = { outgoingSendEvidenceKeys(batch()) },
+                capturePreSendOutgoingKeys = { _, _ -> outgoingSendEvidenceKeys(batch()) },
                 onDiagnosticLog = { diagnostics.add(it) }
             )
 
@@ -3273,7 +3285,7 @@ internal object GoldenRuntimeFailureInjections {
                     completeTailRowBounds = ScreenRect(0, 10, 100, 30))
                 var ready = true
                 var runtimeReady = true
-                var interruptedModel: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure? = null
+                var interruptedModel: com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure? = null
                 var composer = ""
                 var modelCalls = 0
                 var sendCalls = 0
@@ -3424,8 +3436,10 @@ internal object GoldenRuntimeFailureInjections {
                     replySegmentTaskRepository = journal, captureTaskLease = { lease },
                     onPreSendModelFailure = { interruptedModel = it },
                     onDiagnosticLog = { sendDiagnostics.add(it) },
-                    capturePrivatePreSendOutgoingKeys = { privateBaselineCaptures++; preSendKeys },
-                    captureGreetingPreSendOutgoingKeys = { greetingBaselineCaptures++; preSendKeys }
+                    capturePreSendOutgoingKeys = { origin, _ ->
+                        if (origin == ReplyOriginPolicy.ORIGINAL_VISIT_LINK) { privateBaselineCaptures++; preSendKeys }
+                        else { greetingBaselineCaptures++; preSendKeys }
+                    }
                 )
                 fun confirmHistory(
                     current: ChatMessageBatch, page: ChatPageSnapshot,
@@ -5231,15 +5245,15 @@ internal object GoldenRuntimeFailureInjections {
             port: FakeChatPort,
             logs: MutableList<String>,
             greetingDraft: (ChatMessageBatch) -> Boolean,
-            sendConfirmation: () -> com.freedom.features.aireply.ai.SendConfirmationResult = {
-                com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+            sendConfirmation: () -> com.freedom.features.aireply.shared.reply.SendConfirmationResult = {
+                com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
             },
             consumeSendId: () -> String? = { null },
             sendConfirmationPending: () -> Boolean = { false },
             preSendModelFailureVerifier: (
-                com.freedom.features.aireply.ai.AiReplyPreSendModelFailure, ChatPageSnapshot
+                com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure, ChatPageSnapshot
             ) -> Boolean = { _, _ -> false },
-            modelFailureDeferred: (com.freedom.features.aireply.ai.AiReplyPreSendModelFailure) -> Unit = {},
+            modelFailureDeferred: (com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure) -> Unit = {},
             readDiagnostics: MutableList<RunDiagnosticInput>? = null
         ): AiReplyObservationRuntime = AiReplyObservationRuntime(
             scheduler = scheduler,
@@ -5257,9 +5271,9 @@ internal object GoldenRuntimeFailureInjections {
             onGreetingDraftConversationObserved = { batch, _, _, _, _ -> greetingDraft(batch) },
             onSendTransaction = { _, _ ->
                 val result = sendConfirmation()
-                com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
+                com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome(
                     status = result,
-                    finalSendConfirmationId = if (result == com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED) {
+                    finalSendConfirmationId = if (result == com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED) {
                         consumeSendId()
                     } else null
                 )
@@ -5441,14 +5455,11 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         fun verifyUnreadableOcrRequiresThreeFreshExactCrops() {
-            val coordinator = ChatMessageReadCoordinator(
-                scheduler = SharedRuntimeTestScheduler(), messagePort = FakeChatPort(),
-                isReadRequestAllowed = { true }, inspectActivePage = { null },
-                isResultCurrent = { _, _, _ -> true }, shouldDrainPendingSnapshot = { false },
-                onValidatedResult = { _, _, _ -> }, onTimeout = {}, onAdapterFailure = {})
+            val privateOwner = PrivateMessagesTraversalTaskExecutor()
+            var visit = "visual-visit"
             fun observe(batch: ChatMessageBatch): Boolean {
                 assertNull(VisibleDraftContext.build(batch))
-                return coordinator.observeStableVisualReadFailure(batch, VisibleDraftContext.assess(batch))
+                return privateOwner.observeStableVisualReadFailure(batch, VisibleDraftContext.assess(batch), visit)
             }
             val window = "unreadable-window"
             val first = unreadableOcrObservation(window, 1L)
@@ -5465,7 +5476,8 @@ internal object GoldenRuntimeFailureInjections {
             assertFalse(observe(unreadableOcrObservation(window, 6L)))
             assertFalse(observe(unreadableOcrObservation(window, 7L)))
             assertTrue(observe(unreadableOcrObservation(window, 8L)))
-            coordinator.renewVisit()
+            privateOwner.clearPrivateReadAndModelRetry()
+            visit = "next-visual-visit"
             assertFalse(observe(unreadableOcrObservation(window, 9L)))
             for (invalid in listOf(first.copy(ocrFailedTargetCount = 1),
                 first.copy(ocrAdmissionDeferred = true),
@@ -5481,14 +5493,11 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         fun verifyUnknownPayloadCannotProveVisualDeferral() {
-            val coordinator = ChatMessageReadCoordinator(
-                scheduler = SharedRuntimeTestScheduler(), messagePort = FakeChatPort(),
-                isReadRequestAllowed = { true }, inspectActivePage = { null },
-                isResultCurrent = { _, _, _ -> true }, shouldDrainPendingSnapshot = { false },
-                onValidatedResult = { _, _, _ -> }, onTimeout = {}, onAdapterFailure = {})
+            val privateOwner = PrivateMessagesTraversalTaskExecutor()
+            var visit = "visit-0"
             val window = "visual-proof-window"
             fun observe(batch: ChatMessageBatch): Boolean =
-                coordinator.observeStableVisualReadFailure(batch, VisibleDraftContext.assess(batch))
+                privateOwner.observeStableVisualReadFailure(batch, VisibleDraftContext.assess(batch), visit)
 
             for (sequence in 1L..3L) {
                 val unknown = visualPayloadObservation(window, ChatMessageType.UNKNOWN, sequence)
@@ -5510,7 +5519,8 @@ internal object GoldenRuntimeFailureInjections {
 
             for (type in listOf(ChatMessageType.EMOJI, ChatMessageType.IMAGE,
                     ChatMessageType.VOICE, ChatMessageType.VIDEO)) {
-                coordinator.renewVisit()
+                privateOwner.clearPrivateReadAndModelRetry()
+                visit += "-next"
                 val first = visualPayloadObservation(window, type, 10L)
                 val admission = VisibleDraftContext.assess(first)
                 assertEquals(VisibleDraftContext.RecoveryAction.VERIFY_STABLE_VISUAL, admission.recoveryAction)
@@ -5523,7 +5533,8 @@ internal object GoldenRuntimeFailureInjections {
                 assertFalse(observe(unknown)) // independently unresolved evidence breaks stability
                 assertFalse(observe(visualPayloadObservation(window, type, 13L)))
                 assertTrue(observe(visualPayloadObservation(window, type, 14L)))
-                coordinator.renewVisit()
+                privateOwner.clearPrivateReadAndModelRetry()
+                visit += "-next"
                 assertFalse(observe(visualPayloadObservation(window, type, 15L)))
 
                 val withText = visualPayloadObservation(window, type, 20L, olderText = true)
@@ -5987,8 +5998,7 @@ internal object GoldenRuntimeFailureInjections {
                         }
                     },
                     replySegmentTaskRepository = journal, captureTaskLease = { lease },
-                    capturePrivatePreSendOutgoingKeys = { emptySet() },
-                    captureGreetingPreSendOutgoingKeys = { emptySet() }
+                    capturePreSendOutgoingKeys = { _, _ -> emptySet() }
                 )
                 assertTrue(scenario, coordinator.generateVisibleDraft(batch, snapshot, taskId = taskId))
                 runUntil(scheduler, 30) { writes.size == 1 }
@@ -6536,7 +6546,7 @@ internal object GoldenRuntimeFailureInjections {
             val scheduler = SharedRuntimeTestScheduler()
             val logs = ArrayList<String>()
             val port = greetingDraftTestPort().apply { deferGreetingReturnReceipt = true }
-            var outcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+            var outcome = com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
             var consumed = 0
             val runtime = greetingRuntimeFixture(
                 scheduler, port, logs, greetingDraft = { true },
@@ -6546,7 +6556,7 @@ internal object GoldenRuntimeFailureInjections {
             val flow = activateGreetingTestFlow(runtime)
             readGreetingTestMessages(runtime, port.page)
             runUntil(scheduler, 50) { port.persistedChatSamples == 1 }
-            outcome = com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
+            outcome = com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED
             val batch = requireNotNull(port.lastPersistedBatch)
             handleGreetingTestBatch(runtime, batch, port.page)
             val deliver = requireNotNull(port.pendingGreetingReturn)
@@ -6571,7 +6581,7 @@ internal object GoldenRuntimeFailureInjections {
             val scheduler = SharedRuntimeTestScheduler()
             val logs = ArrayList<String>()
             val port = greetingDraftTestPort().apply { greetingSendJournalAccepted = false }
-            var outcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+            var outcome = com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
             var consumed = 0
             val runtime = greetingRuntimeFixture(
                 scheduler, port, logs, greetingDraft = { true },
@@ -6581,7 +6591,7 @@ internal object GoldenRuntimeFailureInjections {
             activateGreetingTestFlow(runtime)
             readGreetingTestMessages(runtime, port.page)
             runUntil(scheduler, 50) { port.persistedChatSamples == 1 }
-            outcome = com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
+            outcome = com.freedom.features.aireply.shared.reply.SendConfirmationResult.CONFIRMED
             val batch = requireNotNull(port.lastPersistedBatch)
             handleGreetingTestBatch(runtime, batch, port.page)
             assertEquals(1, port.greetingSendJournalWrites)

@@ -1,14 +1,24 @@
 package com.freedom.ocr
 
-import com.freedom.adapters.social.momo.MomoChatMessageLayoutNodeEvidence
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageLayoutNodeEvidence
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageOcrProcessor
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageTextEvidencePolicy
+import com.freedom.adapters.social.momo.shared.read.MomoChatOcrCandidateMapper
+import com.freedom.adapters.social.momo.shared.read.MomoChatOcrDisposition
+import com.freedom.adapters.social.momo.shared.read.MomoChatOcrResult
+import com.freedom.adapters.social.momo.shared.read.MomoOcrCropGeometry
+import com.freedom.adapters.social.momo.shared.read.MomoOcrQualityPolicy
+import com.freedom.adapters.social.momo.shared.read.MomoOcrSampleMetrics
+import com.freedom.adapters.social.momo.shared.read.MomoOcrTextProjector
+import com.freedom.adapters.social.momo.shared.read.MomoOcrVisualSymbolGuard
+import com.freedom.adapters.social.momo.shared.read.OcrBatchAdmissionGate
+import com.freedom.adapters.social.momo.shared.read.OcrVisualLine
+import com.freedom.adapters.social.momo.shared.read.OcrVisualRect
+import com.freedom.adapters.social.momo.shared.read.OcrVisualSymbol
+import com.freedom.adapters.social.momo.shared.read.retainOcrReadValidity
+
 import com.freedom.adapters.social.momo.MomoChatRowCandidatePolicy
 import com.freedom.adapters.social.momo.MomoChatTextContainerPolicy
-import com.freedom.adapters.social.momo.MomoChatMessageTextEvidencePolicy
-import com.freedom.adapters.social.momo.MomoChatOcrCandidateMapper
-import com.freedom.adapters.social.momo.MomoOcrVisualSymbolGuard
-import com.freedom.adapters.social.momo.MomoOcrTextProjector
-import com.freedom.adapters.social.momo.OcrVisualRect
-import com.freedom.adapters.social.momo.OcrVisualLine
 import com.freedom.features.aireply.domain.message.ChatMessageType
 import com.freedom.features.aireply.domain.message.ChatMessageRowKind
 import com.freedom.features.aireply.domain.message.ChatMessageRowClassification
@@ -55,8 +65,6 @@ import com.freedom.features.aireply.domain.message.DirectionEvidence
 import com.freedom.features.aireply.domain.message.ChatMessageOcrTarget
 import com.freedom.features.aireply.domain.message.OcrTokenSource
 import com.freedom.features.aireply.domain.message.OcrTokenStatus
-import com.freedom.adapters.social.momo.MomoChatOcrDisposition
-import com.freedom.adapters.social.momo.MomoChatOcrResult
 import org.autojs.plugin.common.api.PluginCapabilityKeys
 import org.autojs.plugin.paddle.ocr.api.PaddleOcrPluginCapabilityKeys
 
@@ -348,7 +356,7 @@ class OcrProtectionTest {
         assertEquals(ChatMessageType.TEXT,
             MomoChatMessageTextEvidencePolicy.classifyOcrBody(reconciled.text, verified))
         assertEquals(MessageContentQuality.AMBIGUOUS,
-            com.freedom.adapters.social.momo.MomoOcrQualityPolicy.classify(reconciled.text))
+            com.freedom.adapters.social.momo.shared.read.MomoOcrQualityPolicy.classify(reconciled.text))
         for (bad in listOf(proof.copy(wholeLineConfidence = 0.79f),
             proof.copy(visualRead = proof.visualRead.copy(confidence = 0.79f)),
             proof.copy(plainRead = proof.plainRead.copy(confidence = 0.79f)),

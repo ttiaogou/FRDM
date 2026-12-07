@@ -1,5 +1,7 @@
 package com.freedom.app
 
+import com.freedom.features.aireply.shared.reply.AiReplyDraftCoordinator
+
 import com.freedom.features.shared.personalvisit.NearbyPage
 
 import com.freedom.core.logging.RunDiagnosticInput
@@ -35,7 +37,6 @@ import com.freedom.adapters.runtime.android.NearbyBrowseModeRuntimeAdapter
 import com.freedom.adapters.runtime.android.AiReplyModeRuntimeAdapter
 import com.freedom.adapters.runtime.android.HandlerTaskScheduler
 import com.freedom.adapters.social.momo.MomoAppDescriptor
-import com.freedom.features.aireply.ai.AiReplyDraftCoordinator
 import com.freedom.features.aireply.ai.AiDecisionTaskIds
 import com.freedom.features.aireply.ai.EngineBackedAiDecisionGateway
 import com.freedom.features.aireply.policy.AiReplyPolicyRegistry
@@ -953,11 +954,13 @@ internal class AccessibilityServiceDependencies internal constructor(
             onSendConfirmationObservationRequested = {
                 aiReplyObservationRuntime.onSendConfirmationObservationRequested()
             },
-            captureGreetingPreSendOutgoingKeys = { target ->
-                aiReplyObservationRuntime.captureGreetingPreSendOutgoingKeys(target.windowSessionKey)
-            },
-            capturePrivatePreSendOutgoingKeys = { target ->
-                aiReplyObservationRuntime.capturePrivatePreSendOutgoingKeys(target.windowSessionKey)
+            capturePreSendOutgoingKeys = { originPolicy, target ->
+                when (originPolicy) {
+                    com.freedom.features.aireply.shared.reply.ReplyOriginPolicy.BOUND_SOURCE_HASH ->
+                        aiReplyObservationRuntime.captureGreetingPreSendOutgoingKeys(target.windowSessionKey)
+                    com.freedom.features.aireply.shared.reply.ReplyOriginPolicy.ORIGINAL_VISIT_LINK ->
+                        aiReplyObservationRuntime.capturePrivatePreSendOutgoingKeys(target.windowSessionKey)
+                }
             }
         )
     }

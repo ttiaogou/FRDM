@@ -1,8 +1,7 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.shared.read
 
 import com.freedom.core.runtime.ScheduledTask
 import com.freedom.core.runtime.TaskScheduler
-import com.freedom.features.aireply.ai.VisibleDraftContext
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.MessageReadStatus
 import com.freedom.features.aireply.ports.ChatMessagePort
@@ -46,17 +45,6 @@ internal class ChatMessageReadCoordinator(
         const val DEFAULT_MESSAGE_LIMIT = 20
     }
 
-    /** One isolated model-failure retry lifecycle; business admission remains in the runtime. */
-    private class ModelFailureRetryLane {
-        var failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure? = null
-        var task: ScheduledTask? = null
-        var generation = 0L
-        var awaitingDraft = false
-    }
-
-    private val greetingModelFailureLane = ModelFailureRetryLane()
-    private val privateModelFailureLane = ModelFailureRetryLane()
-
     // The adapter worker may only read this generation, not scheduler-owned runtime state.
     @Volatile private var requestGeneration = 0L
     private var requestInFlight = false
@@ -69,182 +57,32 @@ internal class ChatMessageReadCoordinator(
     var messageReadRetryTask: ScheduledTask? = null
     var messageReadRetryGeneration = 0L
     var messageReadRetryCount = 0
-    /** Read-only send-proof admission failures use the existing unbounded recovery backoff. */
-    var deferredSendProofRetryAttempt = 0
     var lastMessageFingerprint = ""
-    /** Latest verified greeting-detail message observation used to build a pre-send diff baseline. */
-    var latestGreetingMessageBatch: ChatMessageBatch? = null
-    /** Latest verified private-detail message observation used to build a pre-send diff baseline. */
-    var latestPrivateMessageBatch: ChatMessageBatch? = null
 
-    val greetingModelFailureRecovery: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure?
-        get() = greetingModelFailureLane.failure
-    val greetingModelFailureRecoveryTask: ScheduledTask?
-        get() = greetingModelFailureLane.task
+    var draftVisitToken = java.util.UUID.randomUUID().toString()
+        private set
+    var messageReadRetryTrace: ((String, String) -> Unit)? = null
+    private var activeReadTrace: ((String, String) -> Unit)? = null
 
+    fun diagnosticState(
+        draftRetryPending: Boolean,
+        draftRetryGeneration: Long,
+        privateModelRetryPending: Boolean,
+        greetingModelRetryPending: Boolean
+    ): String =
+        "readInFlight=$requestInFlight;ocrInFlight=$ocrInFlight;readGeneration=$requestGeneration;" +
+            "queuedSnapshot=${pendingSnapshot != null};draftRetry=$draftRetryPending:$draftRetryGeneration;" +
+            "listRetry=${messageReadRetryTask != null}:$messageReadRetryGeneration;" +
+            "ocrRetry=${ocrAdmissionRetryTask != null}:$ocrAdmissionRetryGeneration;" +
+            "privateModelRetry=$privateModelRetryPending;greetingModelRetry=$greetingModelRetryPending"
 
-    private data class StableVisualReadFailure(
-        val visit: String, val key: List<String>, val observationId: String,
-        val capturedAtMillis: Long, val count: Int
-    )
-    private var stableVisualReadFailure: StableVisualReadFailure? = null
-    var deferredPrivateReadReturnVisit: String? = null
+    fun renewVisit() {
+        draftVisitToken = java.util.UUID.randomUUID().toString()
+    }
 
     var ocrAdmissionRetryTask: ScheduledTask? = null
     var ocrAdmissionRetryAttempt = 0
     var ocrAdmissionRetryGeneration = 0L
-
-    var draftVisitToken = java.util.UUID.randomUUID().toString()
-        private set
-    var draftReadRetries = 0
-    var draftRetryTask: ScheduledTask? = null
-    var draftRetryGeneration = 0L
-    var draftRetryTrace: ((String, String) -> Unit)? = null
-    var messageReadRetryTrace: ((String, String) -> Unit)? = null
-    private var activeReadTrace: ((String, String) -> Unit)? = null
-
-    fun diagnosticState(): String =
-        "readInFlight=$requestInFlight;ocrInFlight=$ocrInFlight;readGeneration=$requestGeneration;" +
-            "queuedSnapshot=${pendingSnapshot != null};draftRetry=${draftRetryTask != null}:$draftRetryGeneration;" +
-            "listRetry=${messageReadRetryTask != null}:$messageReadRetryGeneration;" +
-            "ocrRetry=${ocrAdmissionRetryTask != null}:$ocrAdmissionRetryGeneration;" +
-            "privateModelRetry=${privateModelFailureRecoveryTask != null};greetingModelRetry=${greetingModelFailureRecoveryTask != null}"
-
-    fun recordDraftRetryCancellation(reason: String) {
-        if (draftRetryTask != null) draftRetryTrace?.invoke("CANCELLED", reason)
-        draftRetryTrace = null
-    }
-    /** Private retry state never grants UI permission or counts as a send receipt. */
-    var privateOcrRecoveryAttempt = 0
-    val privateModelFailureRecovery: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure?
-        get() = privateModelFailureLane.failure
-    val privateModelFailureRecoveryTask: ScheduledTask?
-        get() = privateModelFailureLane.task
-    val privateModelRetryAwaitingDraft: Boolean
-        get() = privateModelFailureLane.awaitingDraft
-
-    fun recordGreetingModelFailure(
-        failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure
-    ) {
-        greetingModelFailureLane.failure = failure
-    }
-
-    fun scheduleGreetingModelFailureRetry(delayMs: Long, onRetry: (
-        com.freedom.features.aireply.ai.AiReplyPreSendModelFailure
-    ) -> Unit): Boolean = scheduleModelFailureRetry(greetingModelFailureLane, delayMs, onRetry)
-
-    fun completeGreetingModelFailureRetry(
-        failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure
-    ): Boolean = completeModelFailureRetry(greetingModelFailureLane, failure)
-
-    fun recordPrivateModelFailure(
-        failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure
-    ) {
-        privateModelFailureLane.failure = failure
-        privateModelFailureLane.awaitingDraft = false
-    }
-
-    fun schedulePrivateModelFailureRetry(delayMs: Long, onRetry: (
-        com.freedom.features.aireply.ai.AiReplyPreSendModelFailure
-    ) -> Unit): Boolean = scheduleModelFailureRetry(privateModelFailureLane, delayMs, onRetry)
-
-    fun completePrivateModelFailureRetry(
-        failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure,
-        awaitingDraft: Boolean = false
-    ): Boolean = completeModelFailureRetry(privateModelFailureLane, failure, awaitingDraft)
-
-    fun finishPrivateModelRetryDraftAdmission() {
-        privateModelFailureLane.awaitingDraft = false
-    }
-
-    private fun scheduleModelFailureRetry(
-        lane: ModelFailureRetryLane,
-        delayMs: Long,
-        onRetry: (com.freedom.features.aireply.ai.AiReplyPreSendModelFailure) -> Unit
-    ): Boolean {
-        val failure = lane.failure ?: return false
-        lane.task?.cancel()
-        lane.task = null
-        val generation = ++lane.generation
-        lane.task = scheduler.schedule(delayMs) {
-            if (generation != lane.generation) return@schedule
-            lane.task = null
-            if (lane.failure !== failure) return@schedule
-            onRetry(failure)
-        }
-        return true
-    }
-
-    private fun completeModelFailureRetry(
-        lane: ModelFailureRetryLane,
-        failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure,
-        awaitingDraft: Boolean = false
-    ): Boolean {
-        if (lane.failure !== failure) return false
-        lane.generation++
-        lane.task?.cancel()
-        lane.task = null
-        lane.failure = null
-        lane.awaitingDraft = awaitingDraft
-        return true
-    }
-
-
-    fun clearGreetingModelFailureRetry() {
-        val lane = greetingModelFailureLane
-        lane.generation++
-        lane.task?.cancel()
-        lane.task = null
-        lane.failure = null
-        lane.awaitingDraft = false
-    }
-
-    fun renewVisit() {
-        draftVisitToken = java.util.UUID.randomUUID().toString()
-        stableVisualReadFailure = null
-        deferredPrivateReadReturnVisit = null
-    }
-
-    fun clearPrivateReadAndModelRetry() {
-        draftRetryGeneration++
-        privateModelFailureLane.generation++
-        draftReadRetries = 0
-        recordDraftRetryCancellation("VISIT_OR_RUNTIME_RETIRED")
-        draftRetryTask?.cancel()
-        draftRetryTask = null
-        privateOcrRecoveryAttempt = 0
-        privateModelFailureLane.task?.cancel()
-        privateModelFailureLane.task = null
-        privateModelFailureLane.failure = null
-        privateModelFailureLane.awaitingDraft = false
-    }
-
-    fun clearStableVisualReadFailure() {
-        stableVisualReadFailure = null
-    }
-
-    fun observeStableVisualReadFailure(
-        batch: ChatMessageBatch, admission: VisibleDraftContext.Admission
-    ): Boolean {
-        val key = VisibleDraftContext.stableVisualDeferralKey(batch, admission)
-        if (key == null) {
-            stableVisualReadFailure = null
-            return false
-        }
-        val old = stableVisualReadFailure
-        val same = old != null && old.visit == draftVisitToken && old.key == key
-        if (old != null && old.visit == draftVisitToken &&
-            (old.observationId == batch.effectiveObservationBatchId ||
-                batch.capturedAtMillis <= old.capturedAtMillis)) return false
-        // Keep the existing two-observation pure-media contract. Unreadable OCR
-        // requires the initial read and both existing quick rechecks, all fresh.
-        val required = if (admission.recoveryAction ==
-            VisibleDraftContext.RecoveryAction.VERIFY_STABLE_UNREADABLE_OCR) 3 else 2
-        val count = if (same && old != null) (old.count + 1).coerceAtMost(required) else 1
-        stableVisualReadFailure = StableVisualReadFailure(draftVisitToken, key,
-            batch.effectiveObservationBatchId, batch.capturedAtMillis, count)
-        return count >= required
-    }
 
     fun invalidateMessageReadTransaction() {
         ocrAdmissionRetryGeneration++

@@ -1,5 +1,24 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.features.aireply.privatemessages.PrivateMessageSessionSelectionPolicy
+
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageDirectionPolicy
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageDirectionResolution
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageLayoutNodeEvidence
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageReadStatusPolicy
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageTextEvidencePolicy
+import com.freedom.adapters.social.momo.shared.read.MomoChatOcrCandidateMapper
+import com.freedom.adapters.social.momo.shared.read.MomoChatTextEvidence
+import com.freedom.adapters.social.momo.shared.session.MomoChatListRowClassification
+import com.freedom.adapters.social.momo.shared.session.MomoChatListSessionPolicy
+import com.freedom.adapters.social.momo.shared.session.MomoChatListTextSource
+import com.freedom.adapters.social.momo.shared.session.MomoChatListTextValue
+import com.freedom.adapters.social.momo.shared.session.MomoChatUnreadEvidence
+import com.freedom.adapters.social.momo.shared.session.MomoStatusNewDisposition
+import com.freedom.adapters.social.momo.shared.session.classifyMomoFireStatus
+import com.freedom.adapters.social.momo.shared.reply.MomoDraftInputController
+import com.freedom.features.aireply.shared.reply.AiReplyDraftCoordinator
+
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsIdentityFingerprintPolicy
 
 import com.freedom.adapters.social.momo.shared.profile.MomoInboxIdentityCaptureState
@@ -1704,7 +1723,7 @@ class MomoChatListSessionPolicyTest {
         val candidate = boundaryCandidate(selectionClass = "SYSTEM_ENTRY")
 
         assertTrue(ChatSessionManagementPolicy.isCompleteBoundaryEvidence(candidate, viewport))
-        assertFalse(ChatSessionManagementPolicy.isEligible(candidate))
+        assertFalse(PrivateMessageSessionSelectionPolicy.isEligible(candidate))
     }
 
     private fun boundaryCandidate(
@@ -2689,8 +2708,8 @@ class MomoChatListSessionPolicyTest {
         )
         assertEquals(ChatUnreadStatus.UNREAD, row.unreadStatus)
         assertEquals(1, row.unreadCount)
-        assertFalse(ChatSessionManagementPolicy.isEligible(row))
-        assertEquals(ChatUnreadStatus.READ, ChatSessionManagementPolicy.privateBoundaryReadStatus(row))
+        assertFalse(PrivateMessageSessionSelectionPolicy.isEligible(row))
+        assertEquals(ChatUnreadStatus.READ, PrivateMessageSessionSelectionPolicy.privateBoundaryReadStatus(row))
         assertTrue(ChatSessionManagementPolicy.isCompleteBoundaryEvidence(row, ScreenRect(0, 156, 720, 1486)))
         val ordinary = MomoChatListSessionPolicy.classifyRow(
             "动态加热爱好者", "你好", "03:52", timestampBoundsValid = true

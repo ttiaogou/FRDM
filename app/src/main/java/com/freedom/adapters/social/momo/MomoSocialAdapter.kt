@@ -1,5 +1,20 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsEntryBoundaryPolicy
+import com.freedom.features.aireply.privatemessages.PrivateMessageSessionSelectionPolicy
+
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageOcrProcessor
+import com.freedom.adapters.social.momo.shared.read.MomoMessageAdapterComponents
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageReadStatusPolicy
+import com.freedom.adapters.social.momo.shared.read.MomoChatMessageReader
+import com.freedom.adapters.social.momo.shared.read.MomoChatOcrDisposition
+import com.freedom.adapters.social.momo.shared.read.retainOcrReadValidity
+import com.freedom.adapters.social.momo.shared.session.MomoChatListSessionExtraction
+import com.freedom.adapters.social.momo.shared.session.MomoChatListSessionPolicy
+import com.freedom.adapters.social.momo.shared.reply.MomoDraftTransactionController
+
+import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntryViewportEvidence
+
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsIdentityFingerprintPolicy
 
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsAvatarTargetPolicy
@@ -80,7 +95,6 @@ import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy.
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy.normalizeIdentityDisplayName
 import com.freedom.adapters.social.momo.MomoWindowPageFingerprint.sayHiWindowStabilityKey
 import com.freedom.adapters.social.momo.MomoWindowPageFingerprint.sameMomoWindowGeneration
-import com.freedom.adapters.social.momo.MomoChatListSessionPolicy.receivedGreetingsEntrySearchViewportFingerprint
 import com.freedom.features.conversation.domain.contact.ContactIdentityManager
 import com.freedom.features.conversation.domain.contact.ContactIdentityObservation
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
@@ -236,17 +250,6 @@ internal class MomoSocialAdapter(
 ) : SocialBrowsePort, ChatPagePort, ChatMessagePort, ChatSessionManagementPort, ChatDraftInputPort,
     ChatDraftSendPort, PrivateChatFollowUpPort {
 
-    /** One bounded diagnostic candidate from the already inspected page, never UI authority. */
-    private data class ObservedOcrPageTree(
-        val page: java.lang.ref.WeakReference<ChatPageSnapshot>,
-        val runId: String,
-        val lease: com.freedom.core.runtime.TaskLease,
-        val tree: AccessibilityTreeSnapshot
-    )
-    // A structural callback may cause a fresh page read before OCR consumes its original
-    // snapshot. Keep only a tiny, text-free set of exact original observations.
-    private val observedOcrPageTree = java.util.concurrent.atomic.AtomicReference<List<ObservedOcrPageTree>>(emptyList())
-
     private data class Config(
         val page: MomoPageInspector.Config,
         val navigation: MomoNavigationController.Config,
@@ -390,6 +393,8 @@ internal class MomoSocialAdapter(
         onLog = onLog,
         diagnostics = diagnostics,
         onScopedLog = onCycleLog,
+        accessibilityGateway = accessibilityGateway,
+        captureOcrTaskLease = captureOcrTaskLease,
         onEvidence = { observationId, kind, status, sampleName, capturedAt ->
             // The OCR producer already hashed the batch identity. This log is
             // provenance-only: neither sample attachments nor text are copied.
@@ -2719,7 +2724,7 @@ internal class MomoSocialAdapter(
         }
 
         val searchGeneration = receivedGreetingsEntrySearchController.captureSearchGeneration()
-        val viewportFingerprint = receivedGreetingsEntrySearchViewportFingerprint(fresh)
+        val viewportFingerprint = MomoReceivedGreetingsEntryViewportEvidence.receivedGreetingsEntrySearchViewportFingerprint(fresh)
         if (viewportFingerprint.isBlank()) {
             receivedGreetingsEntrySearchController.invalidateObservation()
             onLog("收到的招呼入口搜索[OBSERVATION_HOLD]：列表证据不完整；不派发滑动、不确认边界")
@@ -2735,7 +2740,7 @@ internal class MomoSocialAdapter(
             onLog("收到的招呼入口搜索[OBSERVATION_HOLD]：当前普通消息列表窗口尚未 READY；保留方向，仅重新观察")
             return false
         }
-        val boundaryEvidence = ChatSessionManagementPolicy.greetingSearchBoundaryEvidence(
+        val boundaryEvidence = ReceivedGreetingsEntryBoundaryPolicy.greetingSearchBoundaryEvidence(
             fresh, toTop = receivedGreetingsEntrySearchController.direction() == VerticalSwipeDirection.DOWN
         )
         val nowMs = SystemClock.elapsedRealtime()
@@ -7146,14 +7151,14 @@ internal class MomoSocialAdapter(
     override fun inspectChatPage(): ChatPageSnapshot {
         val evidenceRun = runCatching { diagnostics.activeRunId() }.getOrNull()
         val evidenceLease = runCatching { captureOcrTaskLease() }.getOrNull()
-        if (evidenceRun == null || evidenceLease == null) observedOcrPageTree.set(emptyList())
+        if (evidenceRun == null || evidenceLease == null) messageComponents.invalidateRecognitionReuse()
         if (inspectPendingInboxIdentityCapture()) {
             // Never expose the pre-navigation chat snapshot while the profile transaction is
             // still pending. Otherwise the model can start while the UI is still on the profile
             // page (or while BACK has not yet restored the chat detail page). The pending flow
             // must finish, confirm the chat page, and only then allow the main pipeline to read
             // the current-window fallback or load history.
-            observedOcrPageTree.set(emptyList())
+            messageComponents.invalidateRecognitionReuse()
             return unknownChatPageSnapshot(activityClass())
         }
         // Publish only after the shared child has settled and verified its original return.
@@ -7170,7 +7175,7 @@ internal class MomoSocialAdapter(
                         "节点采集统一交由受手势/快照闸门保护的外层 listview 与内层 card_list 精确检查"
                 )
             }
-            observedOcrPageTree.set(emptyList())
+            messageComponents.invalidateRecognitionReuse()
             return receivedGreetingsListChatPagePlaceholder(targetPackage)
         }
         sayHiGenericChatInspectionBypassActive = false
@@ -7204,7 +7209,7 @@ internal class MomoSocialAdapter(
             }
             Triple(inspection, treeEvidence, window) to chatListExtraction
         } ?: run {
-            observedOcrPageTree.set(emptyList())
+            messageComponents.invalidateRecognitionReuse()
             return unknownChatPageSnapshot(activityClass())
         }
 
@@ -7214,7 +7219,7 @@ internal class MomoSocialAdapter(
             it.stage == InboxIdentityCaptureStage.WAITING_LIST_RETURN
         }
         if (awaitingIdentityListReturn != null && inspection.pageType != MomoChatPageType.CHAT_LIST) {
-            observedOcrPageTree.set(emptyList())
+            messageComponents.invalidateRecognitionReuse()
             return unknownChatPageSnapshot(activityClass())
         }
         treeEvidence.snapshot?.let { snapshot ->
@@ -7443,33 +7448,8 @@ internal class MomoSocialAdapter(
         ) {
             sessionComponents.inboxIdentity.lastConfirmedChatDetailSnapshot = result
         }
-        // Reuse the text-free tree already produced by this very page observation.
-        // Object identity deliberately rejects copied or reconstructed pages. A later
-        // read of the same window cannot erase the exact earlier observation prematurely.
-        runCatching {
-            val sourceTree = treeEvidence.snapshot
-            if (evidenceRun != null && evidenceLease != null &&
-                result.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
-                result.messageListTarget?.window == window &&
-                sourceTree != null && sourceTree.window == window &&
-                sourceTree.textCapture == com.freedom.core.accessibility.api.NodeTextCapture.NONE &&
-                sourceTree.nodes.size in 1..480 && sourceTree.capturedAtEpochMs > 0L &&
-                diagnostics.activeRunId() == evidenceRun &&
-                captureOcrTaskLease() == evidenceLease && accessibilityGateway.isWindowCurrent(window)
-            ) {
-                val candidate = ObservedOcrPageTree(
-                    java.lang.ref.WeakReference(result), evidenceRun, evidenceLease, sourceTree)
-                observedOcrPageTree.updateAndGet { previous ->
-                    (previous.filter {
-                        it.page.get() != null && it.runId == evidenceRun && it.lease == evidenceLease &&
-                            it.tree.window == window &&
-                            sourceTree.capturedAtEpochMs - it.tree.capturedAtEpochMs in 0L..5_000L
-                    } + candidate).takeLast(3)
-                }
-            } else {
-                observedOcrPageTree.set(emptyList())
-            }
-        }
+        // Preserve the exact text-free source tree for the shared bounded OCR reader.
+        messageComponents.observePageTree(result, treeEvidence.snapshot, evidenceRun, evidenceLease)
         return result
     }
 
@@ -8118,9 +8098,9 @@ internal class MomoSocialAdapter(
     override fun persistVerifiedSessionListMetadata(snapshot: ChatPageSnapshot): Boolean {
         // The same sample store and schema are used. Do not skip visual evidence
         // when any selectable row still has a weak or missing platform identity.
-        if (snapshot.chatListCandidates.none(ChatSessionManagementPolicy::isEligible) ||
+        if (snapshot.chatListCandidates.none(PrivateMessageSessionSelectionPolicy::isEligible) ||
             snapshot.chatListCandidates.any {
-                ChatSessionManagementPolicy.isEligible(it) &&
+                PrivateMessageSessionSelectionPolicy.isEligible(it) &&
                     (it.contactIdentity?.confidence != ContactIdentityConfidence.PLATFORM_ID_VERIFIED ||
                         it.contactIdentity?.contactId.isNullOrBlank())
             }
@@ -8548,11 +8528,7 @@ internal class MomoSocialAdapter(
     }
 
     override fun invalidateOcrRecognitionReuse() {
-        observedOcrPageTree.set(emptyList())
-        // Do not initialize the lazy OCR processor just to retire recognition evidence.
-        if (messageComponents.ocrProcessorDelegate.isInitialized()) {
-            messageComponents.ocrProcessor.invalidateRecognitionReuse()
-        }
+        messageComponents.invalidateRecognitionReuse()
     }
 
     override fun readRecentMessages(page: ChatPageSnapshot, limit: Int): ChatMessageBatch =
@@ -8583,7 +8559,7 @@ internal class MomoSocialAdapter(
         limit: Int,
         isRequestCurrent: () -> Boolean,
         onResult: (ChatMessageBatch) -> Unit
-    ) = readRecentMessagesWithOcr(page, limit, false, isRequestCurrent, null, onResult)
+    ) = messageComponents.readRecentMessagesWithOcr(page, limit, false, isRequestCurrent, null, onResult)
 
     override fun readRecentMessagesForSendConfirmationAsync(
         page: ChatPageSnapshot,
@@ -8591,333 +8567,10 @@ internal class MomoSocialAdapter(
         isRequestCurrent: () -> Boolean,
         confirmedBaselineObservationId: String?,
         onResult: (ChatMessageBatch) -> Unit
-    ) = readRecentMessagesWithOcr(page, limit, true, isRequestCurrent, confirmedBaselineObservationId, onResult)
+    ) = messageComponents.readRecentMessagesWithOcr(page, limit, true, isRequestCurrent, confirmedBaselineObservationId, onResult)
 
-    private fun readRecentMessagesWithOcr(
-        page: ChatPageSnapshot,
-        limit: Int,
-        reuseVerifiedIncoming: Boolean,
-        isRequestCurrent: () -> Boolean,
-        confirmedBaselineObservationId: String?,
-        onResult: (ChatMessageBatch) -> Unit
-    ) {
-        val expectedWindow = page.messageListTarget?.window
-        // Consume only an exact original page candidate; never fall back to another
-        // page simply because its window, fingerprint or title is similar.
-        val sourcePageTrees = observedOcrPageTree.getAndSet(emptyList())
-        val sourcePageTree = sourcePageTrees.firstOrNull { it.page.get() === page }
-        // Capture the original authority's identity for evidence only, not for granting writes.
-        val diagnosticRunId = diagnostics.activeRunId()
-        val diagnosticLease = captureOcrTaskLease()
-        val cycleOrigin = runCatching {
-            diagnostics.captureBusinessCycleOrigin(diagnosticLease?.taskId, diagnosticLease?.runGeneration)
-        }.getOrNull()?.takeIf { it.runId == diagnosticRunId }
-        fun recordReadEvidence(input: RunDiagnosticInput) {
-            val runId = diagnosticRunId ?: return
-            runCatching {
-                diagnostics.recordInputForRun(runId, input.copy(
-                    taskId = diagnosticLease?.taskId, requestGeneration = diagnosticLease?.runGeneration,
-                    cycleOrigin = cycleOrigin
-                ), allowDedup = false)
-            }
-        }
-        fun logRead(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
-        recordReadEvidence(RunDiagnosticInput(
-            eventType = "CHAT_MESSAGE_READ_REQUEST",
-            level = RunLogLevel.INFO,
-            category = RunLogCategory.DATA_QUALITY,
-            component = "MomoSocialAdapter",
-            message = "聊天消息读取请求进入适配器",
-            windowId = expectedWindow?.windowId,
-            packageName = page.packageName,
-            activityClass = page.activityClass,
-            pageGeneration = expectedWindow?.generation,
-            currentState = "READ_REQUESTED",
-            result = "REQUEST_RECEIVED",
-            inputOrigin = "CHAT_PAGE_OBSERVATION"
-        ))
-        // Read-only live root identity, not a new page recognizer or a full tree traversal.
-        // Once an observation is lost, the old screenshot may never become current again.
-        val isCurrent = retainOcrReadValidity {
-            isRequestCurrent() && expectedWindow != null && expectedWindow.windowId >= 0 &&
-                rootAccess.withActiveTargetRoot { _, current ->
-                    current.packageName == expectedWindow.packageName &&
-                        current.windowId == expectedWindow.windowId &&
-                        current.generation == expectedWindow.generation
-                } == true && isRequestCurrent()
-        }
-        fun staleBatch() = ChatMessageBatch(
-            status = MessageReadStatus.WINDOW_STALE,
-            windowSessionKey = null,
-            messages = emptyList(),
-            scannedRowCount = 0,
-            candidateRowCount = 0,
-            truncated = false,
-            capturedAtMillis = System.currentTimeMillis(),
-            messageListUnavailableReason = "OCR_READ_INVALIDATED"
-        )
-        // Hide the monitor before the structural node read, not only before the screenshot.
-        // The nested screenshot lease in AndroidAccessibilityGateway keeps the same hidden
-        // state through capture/OCR; reference counting prevents either layer restoring early.
-        MonitorOverlay.acquireObservationVisibility(context) { observationLease ->
-            val resultDelivered = java.util.concurrent.atomic.AtomicBoolean(false)
-            val deliver: (ChatMessageBatch) -> Unit = { batch ->
-                if (resultDelivered.compareAndSet(false, true)) {
-                    try {
-                        onResult(if (isCurrent()) batch else staleBatch())
-                    } catch (_: Exception) {
-                        logRead("AI 模式消息读取结果回调异常；监控悬浮窗已安排恢复")
-                    } finally {
-                        observationLease.close()
-                    }
-                }
-            }
 
-            if (!isCurrent()) {
-                logRead("OCR_BATCH_INVALIDATED stage=BEFORE_STRUCTURE;nextRequest=false")
-                deliver(staleBatch())
-                return@acquireObservationVisibility
-            }
-            val structuralBatch = try {
-                messageComponents.reader.readRecentMessages(page, limit)
-            } catch (_: Exception) {
-                invalidateOcrRecognitionReuse()
-                deliver(
-                    ChatMessageBatch(
-                        status = com.freedom.features.aireply.domain.message.MessageReadStatus.READ_FAILED,
-                        windowSessionKey = null,
-                        messages = emptyList(),
-                        scannedRowCount = 0,
-                        candidateRowCount = 0,
-                        truncated = false,
-                        capturedAtMillis = System.currentTimeMillis(),
-                        messageListUnavailableReason = "消息结构读取异常（异常详情已隐藏）"
-                    )
-                )
-                return@acquireObservationVisibility
-            }
-
-            val formalBodyRows = messageComponents.reader.formalBodyRowCount(structuralBatch)
-            val structuralReason = when {
-                structuralBatch.status == MessageReadStatus.WINDOW_STALE -> "WINDOW_STALE"
-                structuralBatch.status != MessageReadStatus.SUCCESS &&
-                    structuralBatch.status != MessageReadStatus.DIRECTION_UNKNOWN -> structuralBatch.status.name
-                structuralBatch.ocrTargets.isEmpty() -> "NO_FORMAL_OCR_TARGET"
-                else -> "STRUCTURAL_READ_READY"
-            }
-            recordReadEvidence(RunDiagnosticInput(
-                eventType = "CHAT_MESSAGE_STRUCTURE_READ",
-                level = RunLogLevel.INFO,
-                category = RunLogCategory.DATA_QUALITY,
-                component = "MomoChatMessageReader",
-                message = "聊天消息结构读取完成；不含消息正文",
-                windowId = expectedWindow?.windowId,
-                packageName = page.packageName,
-                activityClass = page.activityClass,
-                pageGeneration = expectedWindow?.generation,
-                currentState = structuralBatch.status.name,
-                result = structuralReason,
-                reason = structuralBatch.messageListUnavailableReason,
-                inputOriginEvidence = "r=${structuralBatch.scannedRowCount};c=${structuralBatch.candidateRowCount};b=$formalBodyRows;o=${structuralBatch.ocrTargets.size};t=${structuralBatch.textEvidenceNodeCount};u=${structuralBatch.unexposedMessageTextViewCount}"
-            ))
-            logRead("AI 正文容器读取：扫描行=${structuralBatch.scannedRowCount}；正式正文行=$formalBodyRows；正文OCR=${structuralBatch.ocrTargets.size}；仅采集正式文本容器，不分类卡片")
-            if (structuralBatch.ocrTargets.isEmpty()) {
-                invalidateOcrRecognitionReuse()
-                deliver(structuralBatch)
-                return@acquireObservationVisibility
-            }
-
-            val ocrStartedAt = SystemClock.elapsedRealtime()
-            recordReadEvidence(RunDiagnosticInput(
-                eventType = "CHAT_MESSAGE_OCR_REQUEST",
-                level = RunLogLevel.INFO,
-                category = RunLogCategory.DATA_QUALITY,
-                component = "MomoChatMessageOcrProcessor",
-                message = "OCR 请求已提交；不含消息正文",
-                windowId = expectedWindow?.windowId,
-                packageName = page.packageName,
-                activityClass = page.activityClass,
-                pageGeneration = expectedWindow?.generation,
-                currentState = "OCR_REQUESTED",
-                result = "TARGETS_AVAILABLE",
-                inputOriginEvidence = "targets=${structuralBatch.ocrTargets.size}"
-            ))
-            val observation = if (diagnosticRunId != null && diagnosticLease != null &&
-                expectedWindow != null && diagnostics.activeRunId() == diagnosticRunId &&
-                captureOcrTaskLease() == diagnosticLease
-            ) com.freedom.core.logging.OcrObservationContext(
-                diagnosticRunId, diagnosticLease.taskId, diagnosticLease.runGeneration, expectedWindow,
-                java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(structuralBatch.effectiveObservationBatchId.toByteArray(Charsets.UTF_8))
-                    .joinToString("") { "%02x".format(it) }.take(32),
-                cycleOrigin = cycleOrigin
-            ) else null
-            runCatching {
-                if (observation != null) {
-                    val missing = when {
-                        sourcePageTree == null && sourcePageTrees.isEmpty() -> "SOURCE_NODE_CANDIDATE_ABSENT"
-                        sourcePageTree == null -> "SOURCE_PAGE_OBJECT_MISMATCH"
-                        sourcePageTree.runId != diagnosticRunId || sourcePageTree.lease != diagnosticLease ->
-                            "SOURCE_RUN_OR_LEASE_MISMATCH"
-                        sourcePageTree.tree.window != observation.window ||
-                            sourcePageTree.tree.windowId != observation.window.windowId ->
-                            "SOURCE_WINDOW_MISMATCH"
-                        sourcePageTree.tree.capturedAtEpochMs <= 0L ||
-                            structuralBatch.capturedAtMillis - sourcePageTree.tree.capturedAtEpochMs !in 0L..5_000L ->
-                            "SOURCE_CAPTURE_TIME_OUTSIDE_WINDOW"
-                        !isRequestCurrent() || !accessibilityGateway.isWindowCurrent(observation.window) ||
-                            diagnostics.activeRunId() != diagnosticRunId ||
-                            captureOcrTaskLease() != diagnosticLease -> "SOURCE_CONTEXT_INVALIDATED"
-                        else -> null
-                    }
-                    if (missing == null && sourcePageTree != null) {
-                        diagnostics.recordOcrSourceTree(observation, sourcePageTree.tree)
-                    } else {
-                        diagnostics.recordInputForRun(observation.runId, observation.input(
-                            "OCR_SOURCE_NODE_EVIDENCE", RunLogLevel.INFO, "MomoSocialAdapter",
-                            "Verified OCR source node tree unavailable"
-                        ).copy(result = "MISSING", reason = missing ?: "SOURCE_NODE_CANDIDATE_ABSENT",
-                            evidenceMissingReason = missing ?: "SOURCE_NODE_CANDIDATE_ABSENT",
-                            capturedAtEpochMs = sourcePageTree?.tree?.capturedAtEpochMs,
-                            inputOriginEvidence = "candidateCount=${sourcePageTrees.size};exactObject=${sourcePageTree != null};batchCapturedAt=${structuralBatch.capturedAtMillis}"))
-                    }
-                } else if (diagnosticRunId != null) {
-                    diagnostics.recordInputForRun(diagnosticRunId, com.freedom.core.logging.RunDiagnosticInput(
-                        eventType = "OCR_SOURCE_NODE_EVIDENCE", level = RunLogLevel.INFO,
-                        category = RunLogCategory.COLLECTION, component = "MomoSocialAdapter",
-                        message = "OCR source association unavailable: incomplete context",
-                        taskId = diagnosticLease?.taskId, requestGeneration = diagnosticLease?.runGeneration,
-                        cycleOrigin = cycleOrigin,
-                        result = "MISSING", reason = "SOURCE_OCR_CONTEXT_UNAVAILABLE",
-                        evidenceMissingReason = "SOURCE_OCR_CONTEXT_UNAVAILABLE"
-                    ))
-                }
-            }
-            try {
-                messageComponents.ocrProcessor.recognize(
-                    batch = structuralBatch,
-                    observation = observation,
-                    diagnosticRunId = diagnosticRunId,
-                    cycleLog = ::logRead,
-                    expectedPackage = page.packageName,
-                    expectedActivity = page.activityClass,
-                    reuseVerifiedIncoming = reuseVerifiedIncoming,
-                    confirmedBaselineObservationId = confirmedBaselineObservationId,
-                    isRequestCurrent = isCurrent
-                ) { ocrResult ->
-                    if (ocrResult.invalidated || !isCurrent()) {
-                        recordReadEvidence(RunDiagnosticInput(
-                            eventType = "CHAT_MESSAGE_OCR_RESULT",
-                            level = RunLogLevel.INFO,
-                            category = RunLogCategory.DATA_QUALITY,
-                            component = "MomoChatMessageOcrProcessor",
-                            message = "OCR 回调因页面证据失效被拒绝",
-                            windowId = expectedWindow?.windowId,
-                            packageName = page.packageName,
-                            activityClass = page.activityClass,
-                            pageGeneration = expectedWindow?.generation,
-                            currentState = "INVALIDATED",
-                            result = "STALE_RESULT_REJECTED",
-                            reason = "WINDOW_OR_TASK_LEASE_CHANGED",
-                            inputOriginEvidence = "t=${structuralBatch.ocrTargets.size};r=${ocrResult.textByRowIndex.size};invalid=${ocrResult.invalidated}"
-                        ))
-                        deliver(staleBatch())
-                        return@recognize
-                    }
-                    if (ocrResult.admissionDeferred) {
-                        // The worker gate belongs to actual worker exit, not caller timeout.
-                        // Never merge this as an empty OCR result or charge failure counters.
-                        deliver(structuralBatch.copy(ocrAdmissionDeferred = true))
-                        return@recognize
-                    }
-                    if (ocrResult.disposition == MomoChatOcrDisposition.CANCELLED) {
-                        deliver(structuralBatch.copy(
-                            status = MomoChatMessageReadStatusPolicy.afterOcrException(),
-                            ocrAttempted = true,
-                            ocrAttemptedTargetCount = ocrResult.attemptedTargetCount,
-                            ocrFailedTargetCount = ocrResult.failedTargetCount,
-                            ocrFailureReason = ocrResult.failureReason ?: "OCR 请求已取消",
-                            ocrRetryableFailure = false,
-                            ocrDebugTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null,
-                            ocrDebugChineseTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null,
-                            ocrDebugLatinTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null
-                        ))
-                        return@recognize
-                    }
-                    val resultBatch = try {
-                        val mergedBatch = messageComponents.reader.applyOcrResults(structuralBatch, ocrResult, limit)
-                        // Raw recognized text is carried only to the runtime's post-window-validation
-                        // diagnostic path. It is never added to the normal message summary/toString.
-                        if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) {
-                            mergedBatch.copy(
-                                ocrDebugTextByRowIndex = ocrResult.textByRowIndex.toMap(),
-                                ocrDebugChineseTextByRowIndex = ocrResult.chineseTextByRowIndex.toMap(),
-                                ocrDebugLatinTextByRowIndex = ocrResult.latinTextByRowIndex.toMap()
-                            )
-                        } else {
-                            mergedBatch
-                        }
-                    } catch (_: Exception) {
-                        structuralBatch.copy(
-                            status = MomoChatMessageReadStatusPolicy.afterOcrException(),
-                            ocrAttempted = true,
-                            ocrAttemptedTargetCount = structuralBatch.ocrTargets.size,
-                            ocrFailedTargetCount = structuralBatch.ocrTargets.size,
-                            ocrFailureReason = "本地 OCR 结果合并失败（异常详情已隐藏）",
-                            ocrDebugTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null,
-                            ocrDebugChineseTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null,
-                            ocrDebugLatinTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null
-                        )
-                    }
-                    recordReadEvidence(RunDiagnosticInput(
-                        eventType = "CHAT_MESSAGE_OCR_RESULT",
-                        level = RunLogLevel.INFO,
-                        category = RunLogCategory.DATA_QUALITY,
-                        component = "MomoChatMessageOcrProcessor",
-                        message = "OCR 回调处理完成；不含识别文本",
-                        windowId = expectedWindow?.windowId,
-                        packageName = page.packageName,
-                        activityClass = page.activityClass,
-                        pageGeneration = expectedWindow?.generation,
-                        currentState = resultBatch.status.name,
-                        result = when (ocrResult.disposition) {
-                            MomoChatOcrDisposition.SUCCESS -> "OCR_TEXT_RECOGNIZED"
-                            MomoChatOcrDisposition.EMPTY_RESULT -> "OCR_EMPTY_RESULT"
-                            MomoChatOcrDisposition.PARTIAL_FAILURE -> "OCR_PARTIAL_FAILURE"
-                            MomoChatOcrDisposition.FAILED -> "OCR_EXECUTION_FAILED"
-                            MomoChatOcrDisposition.CANCELLED -> "OCR_CANCELLED"
-                            MomoChatOcrDisposition.INVALIDATED -> "OCR_INVALIDATED"
-                            MomoChatOcrDisposition.RETRYABLE_FAILURE -> "OCR_RECOVERY_REQUIRED"
-                            MomoChatOcrDisposition.BUSY_DEFERRED -> "OCR_ADMISSION_DEFERRED"
-                        },
-                        reason = ocrResult.failureReason,
-                        inputOriginEvidence = "t=${structuralBatch.ocrTargets.size};a=${ocrResult.attemptedTargetCount};r=${ocrResult.textByRowIndex.values.count(String::isNotBlank)};f=${ocrResult.failedTargetCount};ms=${SystemClock.elapsedRealtime() - ocrStartedAt}"
-                    ))
-                    deliver(resultBatch)
-                }
-            } catch (_: Exception) {
-                deliver(
-                    structuralBatch.copy(
-                        status = MomoChatMessageReadStatusPolicy.afterOcrException(),
-                        ocrAttempted = true,
-                        ocrAttemptedTargetCount = structuralBatch.ocrTargets.size,
-                        ocrFailedTargetCount = structuralBatch.ocrTargets.size,
-                        ocrFailureReason = "本地 OCR 初始化或执行失败",
-                        ocrDebugTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null,
-                        ocrDebugChineseTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null,
-                        ocrDebugLatinTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null
-                    )
-                )
-            }
-        }
-    }
-
-    fun close() {
-        observedOcrPageTree.set(emptyList())
-        if (messageComponents.ocrProcessorDelegate.isInitialized()) {
-            runCatching { messageComponents.ocrProcessor.close() }
-        }
-    }
+    fun close() { messageComponents.close() }
 
     private fun Rect.toScreenRect() = ScreenRect(left, top, right, bottom)
 

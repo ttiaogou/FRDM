@@ -29,6 +29,7 @@ import com.freedom.data.samples.MomoChatSampleArchivePackager
 import java.nio.file.Files
 import org.junit.Assert.assertFalse
 import com.freedom.adapters.social.momo.*
+import com.freedom.features.aireply.shared.reply.*
 import com.freedom.data.samples.SessionSampleArchiveRecovery
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream

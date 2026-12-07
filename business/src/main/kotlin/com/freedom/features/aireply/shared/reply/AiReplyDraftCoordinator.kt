@@ -1,4 +1,42 @@
-package com.freedom.features.aireply.ai
+package com.freedom.features.aireply.shared.reply
+
+import com.freedom.features.aireply.ai.AiDecisionGateway
+import com.freedom.features.aireply.ai.AiDecisionTaskIds
+import com.freedom.features.aireply.ai.AiModelCloudConsent
+import com.freedom.features.aireply.ai.AiModelCallDiagnostics
+import com.freedom.features.aireply.ai.AiModelConfiguration
+import com.freedom.features.aireply.ai.AiModelConfigurationRepository
+import com.freedom.features.aireply.ai.AiModelDataRedactor
+import com.freedom.features.aireply.ai.AiModelMessage
+import com.freedom.features.aireply.ai.AiModelOutputCategory
+import com.freedom.features.aireply.ai.AiModelServiceProvider
+import com.freedom.features.aireply.ai.AiReplyAction
+import com.freedom.features.aireply.ai.AiReplyEvaluation
+import com.freedom.features.aireply.ai.AiReplyExecutionStatus
+import com.freedom.features.aireply.ai.AiReplyPersonalizationRepository
+import com.freedom.features.aireply.ai.AiReplyRequestTrace
+import com.freedom.features.aireply.ai.AiSafeConversationText
+import com.freedom.features.aireply.ai.ConversationContext
+import com.freedom.features.aireply.ai.DraftHistoryMerger
+import com.freedom.features.aireply.ai.DraftSegments
+import com.freedom.features.aireply.receivedgreetings.GreetingReplySource
+import com.freedom.features.aireply.ai.ModelContextScope
+import com.freedom.features.aireply.ai.ModelDecisionConstraints
+import com.freedom.features.aireply.ai.ModelDecisionRequest
+import com.freedom.features.aireply.ai.ModelResponseMode
+import com.freedom.features.aireply.ai.ReplyLedgerStorageException
+import com.freedom.features.aireply.ai.ReplyMessageSegments
+import com.freedom.features.aireply.ai.ReplySegmentTaskFactory
+import com.freedom.features.aireply.ai.ReplySegmentTaskRecord
+import com.freedom.features.aireply.ai.ReplySegmentTaskRepository
+import com.freedom.features.aireply.ai.ReplySegmentTaskStatus
+import com.freedom.features.aireply.ai.ReplyTaskRecord
+import com.freedom.features.aireply.ai.ReplyTaskRepository
+import com.freedom.features.aireply.ai.ReplyTaskStatus
+import com.freedom.features.aireply.ai.VerifiedDraftHistory
+import com.freedom.features.aireply.ai.VisibleDraftContext
+import com.freedom.features.aireply.shared.read.outgoingSendEvidenceKeys
+import com.freedom.features.aireply.shared.read.sendMessageEvidenceKey
 
 import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.gesture.GestureExecutionResult
@@ -6,8 +44,6 @@ import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.core.logging.RunLogLevel
 import com.freedom.core.logging.RunLogCategory
-import com.freedom.features.aireply.outgoingSendEvidenceKeys
-import com.freedom.features.aireply.sendMessageEvidenceKey
 import com.freedom.features.aireply.domain.message.ChatMessage
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.ChatMessageDirection
@@ -123,9 +159,8 @@ class AiReplyDraftCoordinator(
     /** Requests the existing read-only page observer after a correlated platform completion. */
     private val onSendConfirmationObservationRequested: () -> Unit = {},
     /** Greeting flow can provide the last verified message observation immediately before send. */
-    private val captureGreetingPreSendOutgoingKeys: (ChatDraftInputTarget) -> Set<String>? = { null },
-    /** Private-message flow uses the same pre-send diff baseline contract. */
-    private val capturePrivatePreSendOutgoingKeys: (ChatDraftInputTarget) -> Set<String>? = { null },
+    /** The registered task policy selects the existing business-owned evidence source. */
+    private val capturePreSendOutgoingKeys: (ReplyOriginPolicy, ChatDraftInputTarget) -> Set<String>? = { _, _ -> null },
     private val requestIdFactory: () -> UUID = UUID::randomUUID,
     private val onDiagnosticLog: (RunDiagnosticInput) -> Unit = { onLog(it.message) },
     private val captureCycleOrigin: (String?, Long?) -> BusinessCycleOrigin? = { _, _ -> null },
@@ -153,14 +188,17 @@ class AiReplyDraftCoordinator(
     private var activeTaskId: String? = null
     /** True only while the deterministic local conservative draft is being delivered. */
     private var activeLocalConservativeFallback = false
-    private var completedPrivateNoReplyVisit: Pair<String, String>? = null
-    private var completedGreetingNoReplyVisit: Pair<String, String>? = null
+    private val completedNoReplyVisits = LinkedHashMap<String, Pair<String, String>>()
 
     fun isPrivateNoReplyCompleted(visitToken: String, windowSessionKey: String): Boolean =
-        synchronized(lock) { completedPrivateNoReplyVisit == (visitToken to windowSessionKey) }
+        isNoReplyCompleted(AiDecisionTaskIds.PRIVATE_MESSAGES, visitToken, windowSessionKey)
 
     fun isGreetingNoReplyCompleted(visitToken: String, windowSessionKey: String): Boolean =
-        synchronized(lock) { completedGreetingNoReplyVisit == (visitToken to windowSessionKey) }
+        isNoReplyCompleted(AiDecisionTaskIds.RECEIVED_GREETINGS, visitToken, windowSessionKey)
+
+    private fun isNoReplyCompleted(taskId: String, visitToken: String, windowSessionKey: String): Boolean =
+        if (visitToken.isBlank() || windowSessionKey.isBlank()) false
+        else synchronized(lock) { completedNoReplyVisits[taskId] == (visitToken to windowSessionKey) }
     private var pendingSendConfirmation: PendingSendConfirmation? = null
     /** A confirmed segment must obtain a fresh chat/composer observation before the next one starts. */
     private var pendingNextMessageSegment: PendingNextMessageSegment? = null
@@ -430,8 +468,7 @@ class AiReplyDraftCoordinator(
             activeExistingOutgoingKeys = emptySet()
             activeTaskId = null
             activeLocalConservativeFallback = false
-            completedPrivateNoReplyVisit = null
-            completedGreetingNoReplyVisit = null
+            completedNoReplyVisits.clear()
             pendingSendConfirmation = null
             pendingNextMessageSegment = null
             readOnlyRecoveredMatch = null
@@ -1756,16 +1793,14 @@ class AiReplyDraftCoordinator(
      * send attempt. Their source callbacks retain their own task/window admission. */
     private fun refreshPreSendOutgoingBaseline(target: ChatDraftInputTarget, segmentIndex: Int): Boolean {
         val taskId = synchronized(lock) { activeTaskId }
-        val keys = when (taskId) {
-            AiDecisionTaskIds.RECEIVED_GREETINGS -> captureGreetingPreSendOutgoingKeys(target)
-            AiDecisionTaskIds.PRIVATE_MESSAGES -> capturePrivatePreSendOutgoingKeys(target)
-            else -> null
-        } ?: return false
+        val originPolicy = taskId?.let { policyRegistry.resolve(it)?.takeIf { policy -> policy.taskId == it }?.replyOriginPolicy }
+            ?: return false
+        val keys = capturePreSendOutgoingKeys(originPolicy, target) ?: return false
         synchronized(lock) {
             activeExistingOutgoingKeys = if (segmentIndex == 0) keys.toSet()
                 else activeExistingOutgoingKeys + keys
         }
-        val label = if (taskId == AiDecisionTaskIds.RECEIVED_GREETINGS) "收到招呼" else "私聊"
+        val label = if (originPolicy == ReplyOriginPolicy.BOUND_SOURCE_HASH) "收到招呼" else "私聊"
         onLog("${label}发送前快照[BASELINE_CAPTURED]：己方消息=${keys.size}；发送前重新建立差分基线")
         return true
     }
@@ -2388,7 +2423,7 @@ class AiReplyDraftCoordinator(
 
     private fun greetingSourceHash(source: GreetingReplySource?): String? =
         source?.takeIf { it.rowKeyHash.isNotBlank() && it.platformContactId.isNotBlank() }?.let {
-            fingerprint("greeting:${it.rowKeyHash.length}:${it.rowKeyHash}:${it.platformContactId.length}:${it.platformContactId}")
+            ReplySourceEvidence.greetingHash(it.rowKeyHash, it.platformContactId)
         }
 
     /** The journal owner is not inferred from the current page route. Legacy private rows
@@ -2398,17 +2433,19 @@ class AiReplyDraftCoordinator(
         owner: ReplyTaskRecord?, taskId: String?, linkedRequestKey: String?, greetingSource: GreetingReplySource?
     ): Boolean {
         if (owner == null) return false
-        return when (taskId) {
-            AiDecisionTaskIds.PRIVATE_MESSAGES ->
+        val originPolicy = taskId?.let { id ->
+            policyRegistry.resolve(id)?.takeIf { it.taskId == id }?.replyOriginPolicy
+        } ?: return false
+        return when (originPolicy) {
+            ReplyOriginPolicy.ORIGINAL_VISIT_LINK ->
                 owner.greetingSourceHash.isBlank() &&
                     (owner.originTaskId == taskId ||
                         (owner.originTaskId.isBlank() && linkedRequestKey == owner.requestKey)) &&
                     (linkedRequestKey == null || linkedRequestKey == owner.requestKey)
-            AiDecisionTaskIds.RECEIVED_GREETINGS ->
+            ReplyOriginPolicy.BOUND_SOURCE_HASH ->
                 owner.originTaskId == taskId && owner.greetingSourceHash.isNotBlank() &&
                     owner.greetingSourceHash == greetingSourceHash(greetingSource) &&
                     (linkedRequestKey == null || linkedRequestKey == owner.requestKey)
-            else -> false
         }
     }
 
@@ -3501,12 +3538,8 @@ class AiReplyDraftCoordinator(
             if (preSend && reasonCode in setOf("MODEL_BUSINESS_WAIT", "MODEL_BUSINESS_DO_NOT_REPLY") &&
                 visitToken != null && originalTarget != null && id != null
             ) {
-                val visitKey = visitToken to originalTarget.windowSessionKey
-                when (activeTaskId) {
-                    AiDecisionTaskIds.PRIVATE_MESSAGES -> completedPrivateNoReplyVisit = visitKey
-                    AiDecisionTaskIds.RECEIVED_GREETINGS -> completedGreetingNoReplyVisit = visitKey
-                }
                 if (activeTaskId in setOf(AiDecisionTaskIds.PRIVATE_MESSAGES, AiDecisionTaskIds.RECEIVED_GREETINGS)) {
+                    completedNoReplyVisits[activeTaskId!!] = visitToken to originalTarget.windowSessionKey
                     noSendTerminal = AiReplyModelNoSendTerminal(
                         taskId = activeTaskId!!, requestId = id, visitToken = visitToken,
                         windowSessionKey = originalTarget.windowSessionKey,

@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.read
 
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean

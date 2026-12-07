@@ -1,4 +1,6 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.reply
+
+import com.freedom.adapters.social.momo.MomoChatPageContract
 
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityAnchorPolicy
 

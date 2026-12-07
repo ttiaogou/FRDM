@@ -1,4 +1,7 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.read
+
+import com.freedom.adapters.social.momo.MomoChatRowCandidatePolicy
+import com.freedom.adapters.social.momo.MomoChatUiTextFilter
 
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.features.aireply.domain.message.ChatMessageType

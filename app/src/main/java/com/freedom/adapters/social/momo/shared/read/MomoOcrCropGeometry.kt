@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.read
 
 import android.graphics.Bitmap
 import com.freedom.core.accessibility.api.ScreenRect

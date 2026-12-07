@@ -1,5 +1,12 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.shared.read.*
+import com.freedom.features.aireply.shared.reply.*
+import com.freedom.features.aireply.shared.session.*
+
+import com.freedom.features.aireply.privatemessages.PrivateMessageSessionSelectionPolicy
+import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsEntryBoundaryPolicy
+
 import com.freedom.core.accessibility.api.ScreenRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -903,8 +910,8 @@ class ChatSessionManagementPolicyTest {
     fun selectsBottommostEligibleUnattemptedCandidate() {
         val bottom = candidate(1, "B")
         val top = candidate(0, "A")
-        assertEquals(bottom, ChatSessionManagementPolicy.selectNext(listOf(top, bottom), emptySet()))
-        assertEquals(top, ChatSessionManagementPolicy.selectNext(
+        assertEquals(bottom, PrivateMessageSessionSelectionPolicy.selectNext(listOf(top, bottom), emptySet()))
+        assertEquals(top, PrivateMessageSessionSelectionPolicy.selectNext(
             listOf(bottom, top), setOf(ChatSessionManagementPolicy.stableSessionKey(bottom))
         ))
     }
@@ -919,7 +926,7 @@ class ChatSessionManagementPolicyTest {
         )
         assertEquals(
             childIndexZeroAtBottom,
-            ChatSessionManagementPolicy.selectNext(listOf(childIndexNineAtTop, childIndexZeroAtBottom), emptySet())
+            PrivateMessageSessionSelectionPolicy.selectNext(listOf(childIndexNineAtTop, childIndexZeroAtBottom), emptySet())
         )
     }
 
@@ -935,15 +942,15 @@ class ChatSessionManagementPolicyTest {
 
         assertEquals(
             bottomUnread,
-            ChatSessionManagementPolicy.selectNext(candidates, emptySet())
+            PrivateMessageSessionSelectionPolicy.selectNext(candidates, emptySet())
         )
         assertEquals(
             topUnread,
-            ChatSessionManagementPolicy.selectNext(
+            PrivateMessageSessionSelectionPolicy.selectNext(
                 candidates, setOf(ChatSessionManagementPolicy.stableSessionKey(bottomUnread))
             )
         )
-        assertNull(ChatSessionManagementPolicy.selectNext(listOf(read, bottomUnknown), emptySet()))
+        assertNull(PrivateMessageSessionSelectionPolicy.selectNext(listOf(read, bottomUnknown), emptySet()))
     }
 
     @Test
@@ -953,9 +960,9 @@ class ChatSessionManagementPolicyTest {
 
         assertEquals(
             confirmedUnreadTop,
-            ChatSessionManagementPolicy.selectNext(listOf(unknownBottom, confirmedUnreadTop), emptySet())
+            PrivateMessageSessionSelectionPolicy.selectNext(listOf(unknownBottom, confirmedUnreadTop), emptySet())
         )
-        assertNull(ChatSessionManagementPolicy.selectNext(listOf(unknownBottom), emptySet()))
+        assertNull(PrivateMessageSessionSelectionPolicy.selectNext(listOf(unknownBottom), emptySet()))
     }
 
     @Test
@@ -995,16 +1002,16 @@ class ChatSessionManagementPolicyTest {
                 unreadStatus = ChatUnreadStatus.UNREAD
             )
         }
-        assertFalse(ChatSessionManagementPolicy.isEligible(clippedPreview))
-        assertNull(ChatSessionManagementPolicy.selectNext(listOf(clippedPreview), emptySet()))
+        assertFalse(PrivateMessageSessionSelectionPolicy.isEligible(clippedPreview))
+        assertNull(PrivateMessageSessionSelectionPolicy.selectNext(listOf(clippedPreview), emptySet()))
     }
 
     @Test
     fun rejectsPartialOrInvalidRows() {
-        assertFalse(ChatSessionManagementPolicy.isEligible(candidate(0, "partial", fullyInside = false)))
-        assertFalse(ChatSessionManagementPolicy.isEligible(candidate(0, "bad", rowValid = false)))
-        assertFalse(ChatSessionManagementPolicy.isEligible(candidate(0, "bad-name", nameBoundsValid = false)))
-        assertNull(ChatSessionManagementPolicy.selectNext(
+        assertFalse(PrivateMessageSessionSelectionPolicy.isEligible(candidate(0, "partial", fullyInside = false)))
+        assertFalse(PrivateMessageSessionSelectionPolicy.isEligible(candidate(0, "bad", rowValid = false)))
+        assertFalse(PrivateMessageSessionSelectionPolicy.isEligible(candidate(0, "bad-name", nameBoundsValid = false)))
+        assertNull(PrivateMessageSessionSelectionPolicy.selectNext(
             listOf(candidate(0, "partial", fullyInside = false)), emptySet()
         ))
     }
@@ -1013,9 +1020,9 @@ class ChatSessionManagementPolicyTest {
     fun systemAndUnclassifiedRowsAreNotEligibleForNavigation() {
         val system = candidate(0, "订阅内容", selectionClass = "SYSTEM_ENTRY")
         val unknown = candidate(1, "收到的招呼", selectionClass = "UNCLASSIFIED")
-        assertFalse(ChatSessionManagementPolicy.isEligible(system))
-        assertFalse(ChatSessionManagementPolicy.isEligible(unknown))
-        assertNull(ChatSessionManagementPolicy.selectNext(listOf(system, unknown), emptySet()))
+        assertFalse(PrivateMessageSessionSelectionPolicy.isEligible(system))
+        assertFalse(PrivateMessageSessionSelectionPolicy.isEligible(unknown))
+        assertNull(PrivateMessageSessionSelectionPolicy.selectNext(listOf(system, unknown), emptySet()))
     }
 
     @Test
@@ -1031,9 +1038,9 @@ class ChatSessionManagementPolicyTest {
         )
 
         listOf(systemUnread, systemUnknown, otherSystem).forEach {
-            assertFalse(ChatSessionManagementPolicy.isEligible(it))
+            assertFalse(PrivateMessageSessionSelectionPolicy.isEligible(it))
         }
-        assertNull(ChatSessionManagementPolicy.selectNext(
+        assertNull(PrivateMessageSessionSelectionPolicy.selectNext(
             listOf(systemUnread, systemUnknown, otherSystem), emptySet()
         ))
     }
@@ -1162,18 +1169,18 @@ class ChatSessionManagementPolicyTest {
         val secondAlice = candidate(1, "alice")
         val bob = candidate(2, "Bob")
 
-        val ambiguousKeys = ChatSessionManagementPolicy.ambiguousSessionIdentityKeys(
+        val ambiguousKeys = PrivateMessageSessionSelectionPolicy.ambiguousSessionIdentityKeys(
             listOf(firstAlice, secondAlice, bob)
         )
         assertEquals(setOf(ChatSessionManagementPolicy.stableSessionKey(firstAlice)), ambiguousKeys)
         assertEquals(
             bob,
-            ChatSessionManagementPolicy.selectNext(
+            PrivateMessageSessionSelectionPolicy.selectNext(
                 listOf(firstAlice, secondAlice, bob), emptySet()
             )
         )
         assertNull(
-            ChatSessionManagementPolicy.selectNext(
+            PrivateMessageSessionSelectionPolicy.selectNext(
                 listOf(firstAlice, secondAlice), emptySet()
             )
         )
@@ -1186,11 +1193,11 @@ class ChatSessionManagementPolicyTest {
         val third = candidate(2, "乐乐")
         val candidates = listOf(first, second, third)
 
-        val blockedKeys = ChatSessionManagementPolicy.ambiguousSessionIdentityKeys(candidates)
+        val blockedKeys = PrivateMessageSessionSelectionPolicy.ambiguousSessionIdentityKeys(candidates)
 
         assertEquals(setOf(ChatSessionManagementPolicy.stableSessionKey(first)), blockedKeys)
         assertNull(
-            ChatSessionManagementPolicy.selectNext(
+            PrivateMessageSessionSelectionPolicy.selectNext(
                 candidates, attemptedKeys = emptySet(), blockedIdentityKeys = blockedKeys
             )
         )
@@ -1201,7 +1208,7 @@ class ChatSessionManagementPolicyTest {
         val firstAlice = candidate(0, "Alice")
         val laterAlice = candidate(4, "ＡＬＩＣＥ")
         assertNull(
-            ChatSessionManagementPolicy.selectNext(
+            PrivateMessageSessionSelectionPolicy.selectNext(
                 listOf(laterAlice),
                 attemptedKeys = emptySet(),
                 blockedIdentityKeys = setOf(ChatSessionManagementPolicy.stableSessionKey(firstAlice))
@@ -1217,7 +1224,7 @@ class ChatSessionManagementPolicyTest {
             ChatSessionManagementPolicy.stableSessionKey(first),
             ChatSessionManagementPolicy.stableSessionKey(updated)
         )
-        assertNull(ChatSessionManagementPolicy.selectNext(
+        assertNull(PrivateMessageSessionSelectionPolicy.selectNext(
             listOf(updated), setOf(ChatSessionManagementPolicy.stableSessionKey(first))
         )) // The candidate is already in the attempted set.
     }
@@ -4951,7 +4958,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
         val read = candidate(0, "Read private", ChatUnreadStatus.READ)
         val systemUnread = candidate(1, "System", ChatUnreadStatus.UNREAD, selectionClass = "SYSTEM_ENTRY")
         val systemUnknown = candidate(1, "System", ChatUnreadStatus.UNKNOWN, selectionClass = "SYSTEM_ENTRY")
-        val policy = com.freedom.features.aireply.ports.ChatSessionManagementPolicy
+        val policy = PrivateMessageSessionSelectionPolicy
         assertEquals(ChatUnreadStatus.READ, policy.privateBoundaryReadStatus(systemUnread))
         assertEquals(ChatUnreadStatus.READ, policy.privateBoundaryReadStatus(systemUnknown))
         assertFalse(policy.isEligible(systemUnread))
@@ -5195,23 +5202,23 @@ class PrivateMessagesTraversalTaskExecutorTest {
             chatListCanScrollForward = true,
             chatListCanScrollBackward = true
         )
-        assertEquals(false, com.freedom.features.aireply.ports.ChatSessionManagementPolicy
+        assertEquals(false, ReceivedGreetingsEntryBoundaryPolicy
             .greetingSearchBoundaryEvidence(middle, toTop = false))
         val bottom = middle.copy(
             chatListVisibleCollectionRows = listOf(17, 18, 19),
             chatListCanScrollForward = false
         )
-        assertEquals(true, com.freedom.features.aireply.ports.ChatSessionManagementPolicy
+        assertEquals(true, ReceivedGreetingsEntryBoundaryPolicy
             .greetingSearchBoundaryEvidence(bottom, toTop = false))
-        assertEquals(false, com.freedom.features.aireply.ports.ChatSessionManagementPolicy
+        assertEquals(false, ReceivedGreetingsEntryBoundaryPolicy
             .greetingSearchBoundaryEvidence(bottom, toTop = true))
         val top = middle.copy(
             chatListVisibleCollectionRows = listOf(0, 1, 2),
             chatListCanScrollBackward = false
         )
-        assertEquals(true, com.freedom.features.aireply.ports.ChatSessionManagementPolicy
+        assertEquals(true, ReceivedGreetingsEntryBoundaryPolicy
             .greetingSearchBoundaryEvidence(top, toTop = true))
-        assertEquals(false, com.freedom.features.aireply.ports.ChatSessionManagementPolicy
+        assertEquals(false, ReceivedGreetingsEntryBoundaryPolicy
             .greetingSearchBoundaryEvidence(top, toTop = false))
     }
 
@@ -5225,7 +5232,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
             chatListCanScrollForward = false,
             chatListCanScrollBackward = true
         )
-        val policy = com.freedom.features.aireply.ports.ChatSessionManagementPolicy
+        val policy = ReceivedGreetingsEntryBoundaryPolicy
         assertEquals(false, policy.greetingSearchBoundaryEvidence(
             bottom.copy(chatListCanScrollForward = true), toTop = false))
         assertEquals(null, policy.greetingSearchBoundaryEvidence(
@@ -5854,6 +5861,17 @@ class PrivateMessagesUnreadBoundaryCoverageTest {
 
 class ChatMessageReadCoordinatorTest {
 
+    private fun greetingOwner(): ReceivedGreetingsTaskFlowController {
+        val page = snapshot("same-chat")
+        val pagePort = object : ChatPagePort {
+            override fun supportsTargetPackage(packageName: String) = false
+            override fun inspectChatPage() = page
+            override fun refreshKnownChatRegions(previous: ChatPageSnapshot) = ChatRegionSnapshot(false, 0, 0, 0, 0, false)
+        }
+        val ownership = AiReplyTaskOwnership(TaskCoordinator(UiOperationOwnershipCoordinator()), { 1L }, {})
+        return ReceivedGreetingsTaskFlowController(ownership, pagePort)
+    }
+
 
     @Test
     fun newVisitAndReadInvalidationRejectPreviousWorkerEvenInSameWindow() {
@@ -5861,8 +5879,9 @@ class ChatMessageReadCoordinatorTest {
         val page = snapshot("same-chat")
         val port = SharedTestMessagePort()
         val coordinator = coordinator(scheduler, port, inspect = { page })
+        val privateOwner = PrivateMessagesTraversalTaskExecutor()
         val originalVisit = coordinator.draftVisitToken
-        coordinator.deferredPrivateReadReturnVisit = originalVisit
+        privateOwner.deferredPrivateReadReturnVisit = originalVisit
         var oldDeliveries = 0
         assertTrue(coordinator.requestOcr(page, 10, onTimeout = {}, onFailure = {}) { _, _ ->
             oldDeliveries++
@@ -5876,8 +5895,9 @@ class ChatMessageReadCoordinatorTest {
 
         coordinator.renewVisit()
         coordinator.invalidateMessageReadTransaction()
+        privateOwner.clearPrivateReadAndModelRetry()
         assertTrue(coordinator.draftVisitToken != originalVisit)
-        assertEquals(null, coordinator.deferredPrivateReadReturnVisit)
+        assertEquals(null, privateOwner.deferredPrivateReadReturnVisit)
         assertTrue(admissionCancelled)
         assertEquals(admissionGeneration + 1L, coordinator.ocrAdmissionRetryGeneration)
         assertEquals(0, coordinator.ocrAdmissionRetryAttempt)
@@ -5904,7 +5924,9 @@ class ChatMessageReadCoordinatorTest {
             }
         }
         val coordinator = coordinator(scheduler, SharedTestMessagePort(), inspect = { page })
-        val failure = com.freedom.features.aireply.ai.AiReplyPreSendModelFailure(
+        val privateOwner = PrivateMessagesTraversalTaskExecutor()
+        val greetingOwner = greetingOwner()
+        val failure = com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure(
             requestId = "failed-request",
             requestKey = "failed-key",
             conversationKey = "conversation",
@@ -5916,29 +5938,29 @@ class ChatMessageReadCoordinatorTest {
             retryDelayMs = 30_000L,
             readyToDefer = false
         )
-        coordinator.recordGreetingModelFailure(failure)
-        assertTrue(coordinator.scheduleGreetingModelFailureRetry(30_000L) {})
-        coordinator.recordPrivateModelFailure(failure)
-        assertTrue(coordinator.schedulePrivateModelFailureRetry(30_000L) {})
-        coordinator.draftRetryTask = ScheduledTask { cancelled += "draft" }
-        coordinator.draftReadRetries = 2
-        coordinator.privateOcrRecoveryAttempt = 3
+        greetingOwner.recordModelFailure(failure)
+        assertTrue(greetingOwner.scheduleModelFailureRetry(scheduler, 30_000L) {})
+        privateOwner.recordModelFailure(failure)
+        assertTrue(privateOwner.scheduleModelFailureRetry(scheduler, 30_000L) {})
+        privateOwner.draftRetryTask = ScheduledTask { cancelled += "draft" }
+        privateOwner.draftReadRetries = 2
+        privateOwner.privateOcrRecoveryAttempt = 3
         coordinator.messageReadRetryTask = ScheduledTask { cancelled += "list" }
         coordinator.messageReadRetryCount = 2
 
-        coordinator.clearGreetingModelFailureRetry()
+        greetingOwner.clearModelFailureRetry()
         assertEquals(listOf("greeting"), cancelled)
-        assertEquals(null, coordinator.greetingModelFailureRecovery)
-        assertEquals(null, coordinator.greetingModelFailureRecoveryTask)
-        assertTrue(coordinator.privateModelFailureRecovery === failure)
-        coordinator.clearPrivateReadAndModelRetry()
+        assertEquals(null, greetingOwner.greetingModelFailureRecovery)
+        assertEquals(null, greetingOwner.greetingModelFailureRecoveryTask)
+        assertTrue(privateOwner.privateModelFailureRecovery === failure)
+        privateOwner.clearPrivateReadAndModelRetry()
         assertEquals(listOf("greeting", "draft", "private"), cancelled)
-        assertEquals(null, coordinator.privateModelFailureRecovery)
-        assertEquals(null, coordinator.privateModelFailureRecoveryTask)
-        assertEquals(null, coordinator.draftRetryTask)
-        assertEquals(0, coordinator.draftReadRetries)
-        assertEquals(0, coordinator.privateOcrRecoveryAttempt)
-        assertFalse(coordinator.privateModelRetryAwaitingDraft)
+        assertEquals(null, privateOwner.privateModelFailureRecovery)
+        assertEquals(null, privateOwner.privateModelFailureRecoveryTask)
+        assertEquals(null, privateOwner.draftRetryTask)
+        assertEquals(0, privateOwner.draftReadRetries)
+        assertEquals(0, privateOwner.privateOcrRecoveryAttempt)
+        assertFalse(privateOwner.privateModelRetryAwaitingDraft)
         assertEquals(2, coordinator.messageReadRetryCount)
         coordinator.cancelMessageReadRetry()
         assertEquals(listOf("greeting", "draft", "private", "list"), cancelled)
@@ -5951,7 +5973,9 @@ class ChatMessageReadCoordinatorTest {
         val scheduler = SharedMessageReadScheduler()
         val page = snapshot("same-chat")
         val coordinator = coordinator(scheduler, SharedTestMessagePort(), inspect = { page })
-        fun failure(id: String) = com.freedom.features.aireply.ai.AiReplyPreSendModelFailure(
+        val privateOwner = PrivateMessagesTraversalTaskExecutor()
+        val greetingOwner = greetingOwner()
+        fun failure(id: String) = com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure(
             requestId = id,
             requestKey = "$id-key",
             conversationKey = "conversation",
@@ -5970,29 +5994,29 @@ class ChatMessageReadCoordinatorTest {
         var currentPrivateCallbacks = 0
         var greetingCallbacks = 0
 
-        coordinator.recordPrivateModelFailure(oldPrivate)
-        coordinator.schedulePrivateModelFailureRetry(30_000L) { oldPrivateCallbacks++ }
-        coordinator.recordPrivateModelFailure(currentPrivate)
-        coordinator.schedulePrivateModelFailureRetry(20_000L) {
+        privateOwner.recordModelFailure(oldPrivate)
+        privateOwner.scheduleModelFailureRetry(scheduler, 30_000L) { oldPrivateCallbacks++ }
+        privateOwner.recordModelFailure(currentPrivate)
+        privateOwner.scheduleModelFailureRetry(scheduler, 20_000L) {
             currentPrivateCallbacks++
-            assertTrue(coordinator.completePrivateModelFailureRetry(it, awaitingDraft = true))
+            assertTrue(privateOwner.completeModelFailureRetry(it, awaitingDraft = true))
         }
-        coordinator.recordGreetingModelFailure(greeting)
-        coordinator.scheduleGreetingModelFailureRetry(40_000L) { greetingCallbacks++ }
+        greetingOwner.recordModelFailure(greeting)
+        greetingOwner.scheduleModelFailureRetry(scheduler, 40_000L) { greetingCallbacks++ }
 
         scheduler.runCancelled(30_000L)
         assertEquals(0, oldPrivateCallbacks)
-        assertSame(currentPrivate, coordinator.privateModelFailureRecovery)
-        assertSame(greeting, coordinator.greetingModelFailureRecovery)
-        assertTrue(coordinator.privateModelFailureRecoveryTask != null)
-        assertTrue(coordinator.greetingModelFailureRecoveryTask != null)
+        assertSame(currentPrivate, privateOwner.privateModelFailureRecovery)
+        assertSame(greeting, greetingOwner.greetingModelFailureRecovery)
+        assertTrue(privateOwner.privateModelFailureRecoveryTask != null)
+        assertTrue(greetingOwner.greetingModelFailureRecoveryTask != null)
 
         scheduler.runNext(20_000L)
         assertEquals(1, currentPrivateCallbacks)
         assertEquals(0, greetingCallbacks)
-        assertNull(coordinator.privateModelFailureRecovery)
-        assertTrue(coordinator.privateModelRetryAwaitingDraft)
-        assertSame(greeting, coordinator.greetingModelFailureRecovery)
+        assertNull(privateOwner.privateModelFailureRecovery)
+        assertTrue(privateOwner.privateModelRetryAwaitingDraft)
+        assertSame(greeting, greetingOwner.greetingModelFailureRecovery)
         scheduler.runNext(40_000L)
         assertEquals(1, greetingCallbacks)
     }
@@ -6009,7 +6033,8 @@ class ChatMessageReadCoordinatorTest {
             }
         }
         val coordinator = coordinator(scheduler, SharedTestMessagePort(), inspect = { page })
-        val failure = com.freedom.features.aireply.ai.AiReplyPreSendModelFailure(
+        val privateOwner = PrivateMessagesTraversalTaskExecutor()
+        val failure = com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure(
             requestId = "retryable-failure",
             requestKey = "retryable-failure-key",
             conversationKey = "conversation",
@@ -6021,20 +6046,20 @@ class ChatMessageReadCoordinatorTest {
             retryDelayMs = 30_000L,
             readyToDefer = false
         )
-        coordinator.recordPrivateModelFailure(failure)
-        assertTrue(coordinator.schedulePrivateModelFailureRetry(30_000L) {})
+        privateOwner.recordModelFailure(failure)
+        assertTrue(privateOwner.scheduleModelFailureRetry(scheduler, 30_000L) {})
 
         failScheduling = true
         assertFailsWith<IllegalStateException> {
-            coordinator.schedulePrivateModelFailureRetry(1_000L) {}
+            privateOwner.scheduleModelFailureRetry(scheduler, 1_000L) {}
         }
         assertTrue(oldTaskCancelled)
-        assertNull(coordinator.privateModelFailureRecoveryTask)
-        assertSame(failure, coordinator.privateModelFailureRecovery)
+        assertNull(privateOwner.privateModelFailureRecoveryTask)
+        assertSame(failure, privateOwner.privateModelFailureRecovery)
 
         failScheduling = false
-        assertTrue(coordinator.schedulePrivateModelFailureRetry(2_000L) {})
-        assertTrue(coordinator.privateModelFailureRecoveryTask != null)
+        assertTrue(privateOwner.scheduleModelFailureRetry(scheduler, 2_000L) {})
+        assertTrue(privateOwner.privateModelFailureRecoveryTask != null)
     }
 
     @Test

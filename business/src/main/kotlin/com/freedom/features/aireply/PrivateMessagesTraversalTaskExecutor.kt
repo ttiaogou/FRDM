@@ -1,5 +1,7 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.privatemessages.PrivateMessageSessionSelectionPolicy
+
 import com.freedom.features.aireply.domain.contact.ContactFollowUpCheckpoint
 import com.freedom.features.aireply.ports.ChatDraftInputTarget
 import com.freedom.features.aireply.ports.ChatListCandidateSnapshot
@@ -13,6 +15,10 @@ import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy.COLLECTION_POSITION_PREFIX
 import com.freedom.features.aireply.ports.ChatUnreadStatus
+import com.freedom.features.aireply.ai.VisibleDraftContext
+import com.freedom.features.aireply.domain.message.ChatMessageBatch
+import com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure
+import com.freedom.core.runtime.TaskScheduler
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
 import com.freedom.features.aireply.ports.UnfinishedPrivateSession
 import com.freedom.features.aireply.ports.UnfinishedPrivateSessionDisposition
@@ -221,6 +227,77 @@ internal data class CurrentSessionBinding(
 }
 
 internal class PrivateMessagesTraversalTaskExecutor {
+    /** Private visit and retry state; it never grants UI authority or counts as a send receipt. */
+    var latestPrivateMessageBatch: ChatMessageBatch? = null
+    var deferredPrivateReadReturnVisit: String? = null
+    var privateOcrRecoveryAttempt = 0
+    var draftReadRetries = 0
+    var draftRetryTask: ScheduledTask? = null
+    var draftRetryGeneration = 0L
+    var draftRetryTrace: ((String, String) -> Unit)? = null
+    private data class StableVisualReadFailure(val visit: String, val key: List<String>, val observationId: String, val capturedAtMillis: Long, val count: Int)
+    private var stableVisualReadFailure: StableVisualReadFailure? = null
+    private class ModelFailureRetryLane {
+        var failure: AiReplyPreSendModelFailure? = null
+        var task: ScheduledTask? = null
+        var generation = 0L
+        var awaitingDraft = false
+    }
+    private val modelFailureLane = ModelFailureRetryLane()
+    val privateModelFailureRecovery: AiReplyPreSendModelFailure? get() = modelFailureLane.failure
+    val privateModelFailureRecoveryTask: ScheduledTask? get() = modelFailureLane.task
+    val privateModelRetryAwaitingDraft: Boolean get() = modelFailureLane.awaitingDraft
+
+    fun recordModelFailure(failure: AiReplyPreSendModelFailure) {
+        modelFailureLane.failure = failure
+        modelFailureLane.awaitingDraft = false
+    }
+    fun scheduleModelFailureRetry(scheduler: TaskScheduler, delayMs: Long, onRetry: (AiReplyPreSendModelFailure) -> Unit): Boolean {
+        val failure = modelFailureLane.failure ?: return false
+        modelFailureLane.task?.cancel(); modelFailureLane.task = null
+        val generation = ++modelFailureLane.generation
+        modelFailureLane.task = scheduler.schedule(delayMs) {
+            if (generation != modelFailureLane.generation) return@schedule
+            modelFailureLane.task = null
+            if (modelFailureLane.failure !== failure) return@schedule
+            onRetry(failure)
+        }
+        return true
+    }
+    fun completeModelFailureRetry(failure: AiReplyPreSendModelFailure, awaitingDraft: Boolean = false): Boolean {
+        if (modelFailureLane.failure !== failure) return false
+        modelFailureLane.generation++; modelFailureLane.task?.cancel(); modelFailureLane.task = null
+        modelFailureLane.failure = null; modelFailureLane.awaitingDraft = awaitingDraft
+        return true
+    }
+    fun finishModelRetryDraftAdmission() { modelFailureLane.awaitingDraft = false }
+    fun clearModelFailureRetry() {
+        modelFailureLane.generation++; modelFailureLane.task?.cancel(); modelFailureLane.task = null
+        modelFailureLane.failure = null; modelFailureLane.awaitingDraft = false
+    }
+    fun recordDraftRetryCancellation(reason: String) {
+        if (draftRetryTask != null) draftRetryTrace?.invoke("CANCELLED", reason)
+        draftRetryTrace = null
+    }
+    fun observeStableVisualReadFailure(batch: ChatMessageBatch, admission: VisibleDraftContext.Admission, visitToken: String): Boolean {
+        val key = VisibleDraftContext.stableVisualDeferralKey(batch, admission)
+        if (key == null) { stableVisualReadFailure = null; return false }
+        val old = stableVisualReadFailure
+        val same = old != null && old.visit == visitToken && old.key == key
+        if (old != null && old.visit == visitToken && (old.observationId == batch.effectiveObservationBatchId || batch.capturedAtMillis <= old.capturedAtMillis)) return false
+        val required = if (admission.recoveryAction == VisibleDraftContext.RecoveryAction.VERIFY_STABLE_UNREADABLE_OCR) 3 else 2
+        val count = if (same && old != null) (old.count + 1).coerceAtMost(required) else 1
+        stableVisualReadFailure = StableVisualReadFailure(visitToken, key, batch.effectiveObservationBatchId, batch.capturedAtMillis, count)
+        return count >= required
+    }
+    fun clearStableVisualReadFailure() { stableVisualReadFailure = null }
+    fun clearPrivateReadAndModelRetry() {
+        draftRetryGeneration++; modelFailureLane.generation++; draftReadRetries = 0
+        recordDraftRetryCancellation("VISIT_OR_RUNTIME_RETIRED"); draftRetryTask?.cancel(); draftRetryTask = null
+        privateOcrRecoveryAttempt = 0; modelFailureLane.task?.cancel(); modelFailureLane.task = null
+        modelFailureLane.failure = null; modelFailureLane.awaitingDraft = false
+        deferredPrivateReadReturnVisit = null; latestPrivateMessageBatch = null; stableVisualReadFailure = null
+    }
     var checkpointRunGeneration: Long = 0L
         private set
     var checkpointLastSuccessfulTaskId: String? = null
@@ -412,7 +489,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
      */
     fun reanchorRestoredCheckpoint(snapshot: ChatPageSnapshot): RestoreReanchorResult {
         val candidates = snapshot.chatListCandidates.filter { candidate ->
-            candidate.selectionClass == "PRIVATE_CHAT" && ChatSessionManagementPolicy.isEligible(candidate)
+            candidate.selectionClass == "PRIVATE_CHAT" && PrivateMessageSessionSelectionPolicy.isEligible(candidate)
         }
         val keyMatches = resumeSessionKey?.let { key ->
             candidates.filter { ChatSessionManagementPolicy.stableSessionKey(it) == key }
@@ -568,9 +645,9 @@ internal class PrivateMessagesTraversalTaskExecutor {
             row.rowTarget.window.packageName != snapshot.packageName ||
             row.rowTarget.window.activityClass != snapshot.activityClass ||
             row.rowTarget.window.generation != snapshot.windowGeneration ||
-            row.unreadStatus != ChatUnreadStatus.UNREAD || !ChatSessionManagementPolicy.isEligible(row) ||
+            row.unreadStatus != ChatUnreadStatus.UNREAD || !PrivateMessageSessionSelectionPolicy.isEligible(row) ||
             newKey.isBlank() || newKey == pending.oldKey ||
-            snapshot.chatListCandidates.count { ChatSessionManagementPolicy.isEligible(it) && ChatSessionManagementPolicy.stableSessionKey(it) == newKey } != 1 ||
+            snapshot.chatListCandidates.count { PrivateMessageSessionSelectionPolicy.isEligible(it) && ChatSessionManagementPolicy.stableSessionKey(it) == newKey } != 1 ||
             pending.oldKey !in lockedUnreadSessionKeys || newKey in lockedUnreadSessionKeys ||
             pending.oldKey in attemptedSessionKeys || newKey in attemptedSessionKeys ||
             pending.oldKey in ambiguousSessionIdentityKeys || newKey in ambiguousSessionIdentityKeys
@@ -1143,12 +1220,12 @@ internal class PrivateMessagesTraversalTaskExecutor {
             .groupBy { ChatSessionManagementPolicy.stableSessionKeyForTitle(it.nameText) }
             .filter { (key, rows) ->
                 key.isNotBlank() && rows.map { it.rowIndex }.distinct().size > 1 &&
-                    rows.any { !ChatSessionManagementPolicy.isEligible(it) }
+                    rows.any { !PrivateMessageSessionSelectionPolicy.isEligible(it) }
             }
             .values.flatMap { rows ->
                 rows.map(ChatSessionManagementPolicy::stableSessionKey).filter(String::isNotBlank)
             }.toSet()
-        return ChatSessionManagementPolicy.ambiguousSessionIdentityKeys(candidates) +
+        return PrivateMessageSessionSelectionPolicy.ambiguousSessionIdentityKeys(candidates) +
             incompleteTitleCollisions
     }
 
@@ -1168,7 +1245,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         }
         val incomplete = rows.filter {
             it.unreadStatus != ChatUnreadStatus.READ &&
-                (!ChatSessionManagementPolicy.isEligible(it) || it.rowClippedAtViewportEdge ||
+                (!PrivateMessageSessionSelectionPolicy.isEligible(it) || it.rowClippedAtViewportEdge ||
                     // Admission and retirement both require complete boundary evidence.
                     // An eligible row with invisible/out-of-viewport child evidence
                     // must enter the same recovery ledger rather than disappear from selection.
@@ -1201,7 +1278,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
                     val window = row.rowTarget.window
                     val rowWindow = "${window.packageName}|windowId=${window.windowId}|generation=${window.generation}"
                     row in rows && window.generation > 0L && rowWindow == currentWindow &&
-                        ChatSessionManagementPolicy.isEligible(row) && !row.rowClippedAtViewportEdge &&
+                        PrivateMessageSessionSelectionPolicy.isEligible(row) && !row.rowClippedAtViewportEdge &&
                         ChatSessionManagementPolicy.isCompleteBoundaryEvidence(row, snapshot.chatListViewport) &&
                         row.unreadStatus != ChatUnreadStatus.UNKNOWN
                 }
@@ -1282,7 +1359,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         val rowWindowIdentity = "${window.packageName}|windowId=${window.windowId}|generation=${window.generation}"
         return key.isNotBlank() && key !in conflicts && window.generation > 0L &&
             rowWindowIdentity == snapshot.windowIdentityKey() &&
-            ChatSessionManagementPolicy.isEligible(row) && !row.rowClippedAtViewportEdge &&
+            PrivateMessageSessionSelectionPolicy.isEligible(row) && !row.rowClippedAtViewportEdge &&
             ChatSessionManagementPolicy.isCompleteBoundaryEvidence(row, snapshot.chatListViewport) &&
             snapshot.chatListCandidates.count {
                 ChatSessionManagementPolicy.stableSessionKey(it) == key
@@ -1490,12 +1567,12 @@ internal class PrivateMessagesTraversalTaskExecutor {
         // A cancelled/no-op target is only a preference among currently safe rows.
         // If missing or no longer admitted, ordinary bottom-to-top selection continues.
         val retry = preferredRetryKey?.let { key ->
-            ChatSessionManagementPolicy.selectNext(
+            PrivateMessageSessionSelectionPolicy.selectNext(
                 selectable.filter { ChatSessionManagementPolicy.stableSessionKey(it) == key },
                 attempts, ambiguousSessionIdentityKeys, recoveryKeys
             )
         }
-        return retry ?: ChatSessionManagementPolicy.selectNext(selectable, attempts, ambiguousSessionIdentityKeys, recoveryKeys)
+        return retry ?: PrivateMessageSessionSelectionPolicy.selectNext(selectable, attempts, ambiguousSessionIdentityKeys, recoveryKeys)
     }
 
     /** Reuse the existing admission/identity checks on the latest return viewport.
@@ -1586,8 +1663,8 @@ internal class PrivateMessagesTraversalTaskExecutor {
      * are READ for this task only; clipped holders never supply positive boundary proof. */
     private fun completeUnreadBoundaryRows(snapshot: ChatPageSnapshot): List<ChatListCandidateSnapshot> =
         snapshot.chatListCandidates.filter {
-            ChatSessionManagementPolicy.privateBoundaryReadStatus(it) != null &&
-                (it.selectionClass == "SYSTEM_ENTRY" || ChatSessionManagementPolicy.isEligible(it)) &&
+            PrivateMessageSessionSelectionPolicy.privateBoundaryReadStatus(it) != null &&
+                (it.selectionClass == "SYSTEM_ENTRY" || PrivateMessageSessionSelectionPolicy.isEligible(it)) &&
                 !isClippedAtViewportEdge(snapshot, it) && !it.rowClippedAtViewportEdge &&
                 ChatSessionManagementPolicy.isCompleteBoundaryEvidence(it, snapshot.chatListViewport)
         }
@@ -1605,7 +1682,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
                 ?.let { key ->
                     "$key@${row.rowBounds.left},${row.rowBounds.top}," +
                         "${row.rowBounds.right},${row.rowBounds.bottom}:" +
-                        "${row.selectionClass}:${ChatSessionManagementPolicy.privateBoundaryReadStatus(row)?.name}"
+                        "${row.selectionClass}:${PrivateMessageSessionSelectionPolicy.privateBoundaryReadStatus(row)?.name}"
                 }
         }
         return if (rows.isNotEmpty() && keys.size == rows.size) "$window|${keys.joinToString("|")}" else ""
@@ -1614,14 +1691,14 @@ internal class PrivateMessagesTraversalTaskExecutor {
     /** A parked badge alone must not wake a new round before its normal polling cadence. */
     fun hasUnparkedUnread(snapshot: ChatPageSnapshot): Boolean =
         snapshot.chatListCandidates.any {
-            it.unreadStatus == ChatUnreadStatus.UNREAD && ChatSessionManagementPolicy.isEligible(it) &&
+            it.unreadStatus == ChatUnreadStatus.UNREAD && PrivateMessageSessionSelectionPolicy.isEligible(it) &&
                 !isNonContributingClippedEdge(snapshot, it) &&
                 !isDeferredForCurrentRound(ChatSessionManagementPolicy.stableSessionKey(it))
         }
 
     fun unreadEvidence(snapshot: ChatPageSnapshot): PrivateMessagesUnreadEvidence {
         val eligible = snapshot.chatListCandidates.filter {
-            ChatSessionManagementPolicy.isEligible(it) && !isNonContributingClippedEdge(snapshot, it)
+            PrivateMessageSessionSelectionPolicy.isEligible(it) && !isNonContributingClippedEdge(snapshot, it)
         }
         return PrivateMessagesUnreadEvidence(
             hasUnread = eligible.any { it.unreadStatus == ChatUnreadStatus.UNREAD },
@@ -1850,8 +1927,8 @@ internal class PrivateMessagesTraversalTaskExecutor {
         reconcileAdmittedUnread(snapshot)
         val viewportUnread = snapshot.chatListCandidates.filter {
             it.rowVisibleToUser && it.intersectsViewport &&
-                ChatSessionManagementPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.UNREAD &&
-                ChatSessionManagementPolicy.isEligible(it)
+                PrivateMessageSessionSelectionPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.UNREAD &&
+                PrivateMessageSessionSelectionPolicy.isEligible(it)
         }
         if (unknownBlocked && !canContinueWithUnknownUnread(snapshot)) {
             resetUnreadBoundaryObservation()
@@ -1865,7 +1942,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         // complete private READ evidence or independent physical-bottom evidence.
         val hasReadAnchor = completeRows.any {
             it.selectionClass == "PRIVATE_CHAT" &&
-                ChatSessionManagementPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.READ
+                PrivateMessageSessionSelectionPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.READ
         } || (completeRows.isNotEmpty() && collectionBoundaryEvidence(snapshot, toTop = false) == true)
         // Clipped holders may lose the timestamp/name and be UNCLASSIFIED. A visible
         // unread marker on such a row is not evidence of a clean read viewport.
@@ -1885,9 +1962,9 @@ internal class PrivateMessagesTraversalTaskExecutor {
         val cleanReadViewport = hasReadAnchor && !lowerSearchRequired && !snapshot.chatListExtractionTruncated &&
             snapshot.chatListInvalidRowBoundsCount == 0 && !unresolvedUnclassifiedBadge &&
             completeRows.all {
-                ChatSessionManagementPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.READ
+                PrivateMessageSessionSelectionPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.READ
             } && privateRows.all {
-                (ChatSessionManagementPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.READ &&
+                (PrivateMessageSessionSelectionPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.READ &&
                     it in completeRows) || isNonContributingClippedEdge(snapshot, it)
             }
         // Continuity repair cannot expose candidates until a new scan origin is proven.
@@ -1994,7 +2071,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
     /** Shared existing UNKNOWN blocker policy, also used by the round wakeup gate. */
     fun observeUnreadBlockers(snapshot: ChatPageSnapshot): Boolean {
         val currentUnknown = snapshot.chatListCandidates.filter {
-            ChatSessionManagementPolicy.isEligible(it) && it.unreadStatus == ChatUnreadStatus.UNKNOWN &&
+            PrivateMessageSessionSelectionPolicy.isEligible(it) && it.unreadStatus == ChatUnreadStatus.UNKNOWN &&
                 !isNonContributingClippedEdge(snapshot, it)
         }
         // Keep identifiable badge rows with unusable unread evidence in the same
@@ -2006,7 +2083,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
             currentUnknown.all { it.statusNewNodePresent && it.hasReadableName &&
                 ChatSessionManagementPolicy.stableSessionKey(it) !in ambiguousSessionIdentityKeys } &&
             (currentUnknown.all(::isPendingIncompleteRow) || snapshot.chatListCandidates.any { it.unreadStatus == ChatUnreadStatus.UNREAD &&
-                ChatSessionManagementPolicy.isEligible(it) &&
+                PrivateMessageSessionSelectionPolicy.isEligible(it) &&
                 ChatSessionManagementPolicy.isCompleteBoundaryEvidence(it, snapshot.chatListViewport) &&
                 ChatSessionManagementPolicy.stableSessionKey(it) !in ambiguousSessionIdentityKeys })
         ) {

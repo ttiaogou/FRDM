@@ -29,11 +29,11 @@ DOMAIN_OWNERS = {
   "PrivateMessagesTraversalTaskExecutor": "business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt",
   "ReceivedGreetingsTaskFlowController": "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskFlowController.kt",
   "MomoSayHiTraversalState": "app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTraversalState.kt",
-  "ChatMessageReadCoordinator": "business/src/main/kotlin/com/freedom/features/aireply/ChatMessageReadCoordinator.kt",
+  "ChatMessageReadCoordinator": "business/src/main/kotlin/com/freedom/features/aireply/shared/read/ChatMessageReadCoordinator.kt",
   "AiReplyTaskOwnership": "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt",
   "AccountBrowseSessionStateOwner": "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseSessionState.kt",
   "AccountBrowseRuntime": "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt",
-  "AiReplyDraftCoordinator": "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt",
+  "AiReplyDraftCoordinator": "business/src/main/kotlin/com/freedom/features/aireply/shared/reply/AiReplyDraftCoordinator.kt",
   "LocalConversationRepository": "app/src/main/java/com/freedom/data/database/LocalConversationRepository.kt",
   "LocalReplyTaskRepository": "app/src/main/java/com/freedom/data/database/LocalReplyTaskRepository.kt",
   "RunDiagnosticsManager": "app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt",
@@ -128,7 +128,7 @@ EDGES = {
     "private val processedRowKeys = LinkedHashSet<String>()",
     "private val deferredRowKeys = LinkedHashSet<String>()"
   ],
-  "business/src/main/kotlin/com/freedom/features/aireply/ChatMessageReadCoordinator.kt": [
+  "business/src/main/kotlin/com/freedom/features/aireply/shared/read/ChatMessageReadCoordinator.kt": [
     "private var requestGeneration = 0L",
     "var draftVisitToken = java.util.UUID.randomUUID().toString()"
   ],
@@ -144,7 +144,7 @@ EDGES = {
     "sharedManager?.dispatch(",
     "manager.onUnboundEvent(RecoveryTransactionEvent.VerificationSample(stable = false))"
   ],
-  "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt": [
+  "business/src/main/kotlin/com/freedom/features/aireply/shared/reply/AiReplyDraftCoordinator.kt": [
     "private val pending = AtomicBoolean(false)",
     "private val generation = AtomicLong(0L)",
     "createGatewayForOrigin(configuration, cycleOrigin).decide(",
@@ -396,14 +396,17 @@ RUNTIME = AI + "AiReplyObservationRuntime.kt"
 PAGE_OWNER = AI + "MomoPageObservationCoordinator.kt"
 PRIVATE_OWNER = AI + "PrivateMessagesTraversalTaskExecutor.kt"
 GREETING_OWNER = AI + "ReceivedGreetingsTaskFlowController.kt"
-READ_OWNER = AI + "ChatMessageReadCoordinator.kt"
+READ_OWNER = AI + "shared/read/ChatMessageReadCoordinator.kt"
 PAGE_STATE = {"pageInspectionTask", "fullInspectionCallbackToken", "pendingPageReadPurpose",
               "regionRefreshTask", "lastPageInspection", "lastConfirmedChatListInspection", "lastRegionFingerprint"}
 EVIDENCE_OWNERS = {
     "AiReplyPageEvidence.kt": (
         "recoveryStructuralKey", "isMessageViewportPositionedAgainstTab",
-        "hasRelevantMessageStructureDelta", "pageIdentityChanged", "hasSameWindowSession",
-        "windowSessionKey", "selfNavigationMatchesInspection", "chatSurfaceKey",
+        "hasRelevantMessageStructureDelta", "pageIdentityChanged",
+        "selfNavigationMatchesInspection", "chatSurfaceKey",
+    ),
+    "shared/session/ChatWindowEvidence.kt": (
+        "hasSameWindowSession", "windowSessionKey",
     ),
     "PrivateMessageCandidateEvidence.kt": (
         "countEligiblePrivateRows", "countAffectedEligibleRows", "hasOnlyVerifiedEligiblePrivateRows",
@@ -412,7 +415,7 @@ EVIDENCE_OWNERS = {
     "ReceivedGreetingsChatEvidence.kt": (
         "hasOffscreenGreetingChatLocators",
     ),
-    "ChatMessageReadEvidence.kt": (
+    "shared/read/ChatMessageReadEvidence.kt": (
         "matchesMessageReadWindowEvidence", "matchesPrivateMessageReadPageEvidence",
         "sendConfirmationPageEvidenceRejectionReason", "sendConfirmationBatchEvidenceRejectionReason",
         "countMergedOcrTargets", "createOcrDebugFingerprint", "escapeOcrDebugText",
@@ -531,7 +534,7 @@ class ReadOnlyEvidenceOwnershipTest(unittest.TestCase):
         for path, fragment in (
             (RUNTIME, "\nprivate fun summarize() = \"duplicate\"\n"),
             (AI + "AiReplyPageEvidence.kt", "\nprivate var lastPageInspection = null\n"),
-            (AI + "ChatMessageReadEvidence.kt", "\nprivate fun bypass() = dispatchGesture()\n"),
+            (AI + "shared/read/ChatMessageReadEvidence.kt", "\nprivate fun bypass() = dispatchGesture()\n"),
             (AI + "AiReplyPageDiagnostics.kt", "\nprivate fun write() = onLog(\"raw\")\n"),
         ):
             with self.subTest(path=path, fragment=fragment):
@@ -554,6 +557,7 @@ STATE_RUNTIME = "AiReplyObservationRuntime.kt"
 ADAPTER = "app/src/main/java/com/freedom/adapters/runtime/android/AiReplyModeRuntimeAdapter.kt"
 FIELDS = {
   "MomoPageObservationCoordinator.kt": [
+    "deferredSendProofRetryAttempt",
     "pageInspectionTask",
     "fullInspectionCallbackToken",
     "pendingPageReadPurpose",
@@ -563,6 +567,15 @@ FIELDS = {
     "lastRegionFingerprint"
   ],
   "PrivateMessagesTraversalTaskExecutor.kt": [
+    "latestPrivateMessageBatch",
+    "draftReadRetries",
+    "draftRetryTask",
+    "stableVisualReadFailure",
+    "deferredPrivateReadReturnVisit",
+    "privateOcrRecoveryAttempt",
+    "privateModelFailureRecovery",
+    "privateModelFailureRecoveryTask",
+    "privateModelRetryAwaitingDraft",
     "currentSessionBinding",
     "expectedPrivateSessionDetailNavigation",
     "incompleteUnreadRelocationWait",
@@ -583,30 +596,20 @@ FIELDS = {
     "confirmedPrivateCompletionReceipt"
   ],
   "ReceivedGreetingsTaskFlowController.kt": [
+    "latestGreetingMessageBatch",
+    "greetingModelFailureRecovery",
+    "greetingModelFailureRecoveryTask",
     "greetingChatBinding",
     "confirmedGreetingSend"
   ],
-  "ChatMessageReadCoordinator.kt": [
+  "shared/read/ChatMessageReadCoordinator.kt": [
     "messageReadRetryTask",
     "messageReadRetryCount",
     "lastMessageFingerprint",
-    "latestGreetingMessageBatch",
-    "latestPrivateMessageBatch",
-    "greetingModelFailureRecovery",
-    "greetingModelFailureRecoveryTask",
     "draftVisitToken",
-    "draftReadRetries",
-    "draftRetryTask",
-    "stableVisualReadFailure",
-    "deferredPrivateReadReturnVisit",
     "ocrAdmissionRetryTask",
     "ocrAdmissionRetryAttempt",
-    "ocrAdmissionRetryGeneration",
-    "privateOcrRecoveryAttempt",
-    "privateModelFailureRecovery",
-    "privateModelFailureRecoveryTask",
-    "privateModelRetryAwaitingDraft",
-    "deferredSendProofRetryAttempt"
+    "ocrAdmissionRetryGeneration"
   ],
   "AiReplyTaskOwnership.kt": [
     "privateToGreetingsHandoff",
@@ -654,10 +657,10 @@ RUNTIME_ORDER = {
     "receivedGreetingsTaskFlow.reset()"
   ],
   "invalidatePendingMessageRead": [
-    "messageReadCoordinator.clearGreetingModelFailureRetry()",
+    "receivedGreetingsTaskFlow.clearModelFailureRetry()",
     "messageReadCoordinator.renewVisit()",
     "receivedGreetingsTaskFlow.clearGreetingVisit()",
-    "messageReadCoordinator.clearPrivateReadAndModelRetry()",
+    "privateMessagesTraversalTaskExecutor.clearPrivateReadAndModelRetry()",
     "invalidateMessageReadTransaction()",
     "cancelMessageReadRetry()"
   ]
@@ -713,33 +716,29 @@ def ownership_violations(sources):
                 issues.append(f"{field}: expected one declaration in {owner}, found {locations}")
     return issues
 
-def model_failure_retry_lifecycle_violations(runtime, owner):
+def model_failure_retry_lifecycle_violations(runtime, private_owner, greeting_owner):
     issues = []
-    for method in (
-        "recordGreetingModelFailure", "scheduleGreetingModelFailureRetry",
-        "completeGreetingModelFailureRetry", "recordPrivateModelFailure",
-        "schedulePrivateModelFailureRetry", "completePrivateModelFailureRetry",
-    ):
-        declaration = r"\bfun\s+" + re.escape(method) + r"\s*\("
-        if guard.source_match_count(declaration, owner) != 1:
-            issues.append("missing read-owner transition " + method)
-        if guard.source_match_count(declaration, runtime):
-            issues.append("runtime owns read retry transition " + method)
-    for field in (
-        "greetingModelFailureRecovery", "greetingModelFailureRecoveryTask",
-        "privateModelFailureRecovery", "privateModelFailureRecoveryTask",
-        "privateModelRetryAwaitingDraft",
-    ):
+    expected = (
+        (private_owner, "private", ("recordModelFailure", "scheduleModelFailureRetry", "completeModelFailureRetry")),
+        (greeting_owner, "greeting", ("recordModelFailure", "scheduleModelFailureRetry", "completeModelFailureRetry", "clearModelFailureRetry")),
+    )
+    for owner, lane, methods in expected:
+        for method in methods:
+            if guard.source_match_count(r"\bfun\s+" + re.escape(method) + r"\s*\(", owner) != 1:
+                issues.append(f"missing {lane} business-owner retry transition {method}")
+        for token in ("val generation = ++modelFailureLane.generation", "if (generation != modelFailureLane.generation) return@schedule",
+                      "if (modelFailureLane.failure !== failure) return@schedule", "modelFailureLane.task?.cancel()"):
+            if token not in owner:
+                issues.append(f"{lane} owner missing retry lifetime guard " + token)
+    for field in ("modelFailure", "modelFailureTask", "modelRetryAwaitingDraft"):
         if re.search(r"messageReadCoordinator\." + field + r"\s*=(?!=)", runtime):
-            issues.append("runtime writes read retry state " + field)
-    for token in (
-        "private val greetingModelFailureLane = ModelFailureRetryLane()",
-        "private val privateModelFailureLane = ModelFailureRetryLane()",
-        "lane.task?.cancel()", "val generation = ++lane.generation",
-        "if (lane.failure !== failure) return@schedule",
-    ):
-        if token not in owner:
-            issues.append("read owner missing retry lifetime guard " + token)
+            issues.append("runtime writes shared-read retry state " + field)
+    for token in ("privateMessagesTraversalTaskExecutor.recordModelFailure(failure)",
+                  "receivedGreetingsTaskFlow.recordModelFailure(failure)",
+                  "privateMessagesTraversalTaskExecutor.completeModelFailureRetry(failure",
+                  "receivedGreetingsTaskFlow.completeModelFailureRetry(failure"):
+        if token not in runtime:
+            issues.append("runtime is disconnected from business retry owner " + token)
     return issues
 
 def method_body(source, name):
@@ -830,12 +829,13 @@ class CrossOwnerStateTest(unittest.TestCase):
 
     def test_model_failure_retry_lifecycle_stays_inside_read_coordinator(self):
         runtime = self.sources[STATE_RUNTIME]
-        owner = self.sources["ChatMessageReadCoordinator.kt"]
-        self.assertEqual([], model_failure_retry_lifecycle_violations(runtime, owner))
+        private_owner = self.sources["PrivateMessagesTraversalTaskExecutor.kt"]
+        greeting_owner = self.sources["ReceivedGreetingsTaskFlowController.kt"]
+        self.assertEqual([], model_failure_retry_lifecycle_violations(runtime, private_owner, greeting_owner))
 
         changed = dict(self.sources)
-        changed[STATE_RUNTIME] = runtime + "\nmessageReadCoordinator.privateModelFailureRecovery = null\n"
-        self.assertTrue(model_failure_retry_lifecycle_violations(changed[STATE_RUNTIME], owner))
+        changed[STATE_RUNTIME] = runtime + "\nmessageReadCoordinator.modelFailure = null\n"
+        self.assertTrue(model_failure_retry_lifecycle_violations(changed[STATE_RUNTIME], private_owner, greeting_owner))
 
     def test_cross_owner_duplicate_missing_and_lifetime_mutations_rejected(self):
         for owner, fields in FIELDS.items():

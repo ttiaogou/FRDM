@@ -1,4 +1,4 @@
-package com.freedom.adapters.social.momo
+package com.freedom.adapters.social.momo.shared.reply
 
 /** Exact Momo text-send evidence, separate from legacy label-based send controls. */
 internal enum class MomoComposerSendState {
