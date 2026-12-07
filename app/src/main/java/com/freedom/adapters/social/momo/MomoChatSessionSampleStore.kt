@@ -3,7 +3,7 @@ package com.freedom.adapters.social.momo
 import com.freedom.adapters.social.momo.shared.read.MomoOcrSampleMetrics
 
 import com.freedom.adapters.social.momo.shared.sample.MomoSampleRunScope
-import com.freedom.adapters.social.momo.receivedgreetings.sample.MomoReceivedGreetingsSampleStorePort
+import com.freedom.adapters.social.momo.shared.sample.MomoSampleStorePort
 
 
 import android.content.Context
@@ -42,7 +42,7 @@ internal class MomoChatSessionSampleStore(
     context: Context,
     private val diagnostics: RunDiagnosticsPort,
     private val archivePort: SessionSampleArchivePort
-) : MomoReceivedGreetingsSampleStorePort {
+) : MomoSampleStorePort {
     private val appContext = context.applicationContext
     private companion object {
         const val MAX_RUNTIME_LOG_ENTRIES = RunLogBudgetPolicy.MAX_SAMPLE_RUNTIME_LOG_ENTRIES

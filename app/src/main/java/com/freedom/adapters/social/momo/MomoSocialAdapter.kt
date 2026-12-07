@@ -1,8 +1,7 @@
 package com.freedom.adapters.social.momo
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsWorkflow
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsWorkflowHost
-import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsWorkflowSettings
-import com.freedom.adapters.social.momo.receivedgreetings.sample.MomoReceivedGreetingsSampleStorePort
+import com.freedom.adapters.social.momo.shared.sample.MomoSampleStorePort
 import com.freedom.adapters.social.momo.receivedgreetings.EntryTargetStabilityResult
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsAdmissionDiagnostic
 import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsEntryPosition
@@ -345,7 +344,7 @@ internal class MomoSocialAdapter(
         observePersonalRoot = ::observeNearbyRoot,
         submitPersonalVisitAction = ::submitPersonalVisitAction,
         maxBackAttempts = MAX_SAYHI_PROFILE_BACK_ATTEMPTS,
-        personalVisitTerminalTimeoutMs = MomoReceivedGreetingsWorkflowSettings.SAYHI_GESTURE_TERMINAL_TIMEOUT_MS,
+        personalVisitTerminalTimeoutMs = MomoSocialAdapterSettings.GESTURE_TERMINAL_TIMEOUT_MS,
         captureLease = captureOcrTaskLease,
         ownsBound = isBoundAiReplyUiOperationOwned,
         currentSourceEvidence = {
@@ -358,7 +357,7 @@ internal class MomoSocialAdapter(
         scrollDurationMs = SAYHI_PROFILE_IDENTITY_SCROLL_DURATION_MS,
         maxReadAttempts = SAYHI_PROFILE_ID_MAX_ATTEMPTS
     )
-    override val receivedGreetingsSampleStore: MomoReceivedGreetingsSampleStorePort
+    override val receivedGreetingsSampleStore: MomoSampleStorePort
         get() = sessionComponents.sampleStore
 
     override fun inspectGreetingChatRoot(
@@ -1604,7 +1603,7 @@ internal class MomoSocialAdapter(
         receivedGreetingsWorkflow.lastMomoNavigationEvidenceAtMs = now
         val tree = accessibilityGateway.inspectActiveWindow(
             TreeInspectionRequest(
-                maxNodes = MomoReceivedGreetingsWorkflowSettings.NAVIGATION_EVIDENCE_MAX_NODES,
+                maxNodes = MomoSocialAdapterSettings.NAVIGATION_EVIDENCE_MAX_NODES,
                 textCapture = NodeTextCapture.EPHEMERAL
             )
         ) ?: return
@@ -1888,7 +1887,7 @@ internal class MomoSocialAdapter(
             expectedWindowId: Int? = null
         ): AccessibilityTreeSnapshot? {
             val tree = accessibilityGateway.inspectActiveWindow(
-                TreeInspectionRequest(maxNodes = MomoReceivedGreetingsWorkflowSettings.NAVIGATION_EVIDENCE_MAX_NODES, textCapture = NodeTextCapture.NONE)
+                TreeInspectionRequest(maxNodes = MomoSocialAdapterSettings.NAVIGATION_EVIDENCE_MAX_NODES, textCapture = NodeTextCapture.NONE)
             ) ?: return null
             if (tree.truncated || tree.window.packageName != targetPackage ||
                 tree.window.windowId < 0 || tree.windowId != tree.window.windowId ||
@@ -1972,7 +1971,7 @@ internal class MomoSocialAdapter(
             intent = GestureIntent.Tap(
                 preferredBounds = latestAnchor.bubble.bounds,
                 targetBounds = latestAnchor.clickableTab.bounds,
-                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
+                durationMs = MomoSocialAdapterSettings.NAVIGATION_TAP_DURATION_MS,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_TAB
             ),
             description = "Tap verified Momo message tab using its bottom-navigation hierarchy",
@@ -2156,7 +2155,7 @@ internal class MomoSocialAdapter(
             (expectedWindow != null && window != expectedWindow)) return null
         val snapshot = accessibilityGateway.inspectActiveWindow(
             TreeInspectionRequest(
-                maxNodes = MomoReceivedGreetingsWorkflowSettings.NAVIGATION_EVIDENCE_MAX_NODES,
+                maxNodes = MomoSocialAdapterSettings.NAVIGATION_EVIDENCE_MAX_NODES,
                 textCapture = NodeTextCapture.EPHEMERAL
             )
         ) ?: return null
@@ -3250,7 +3249,7 @@ internal class MomoSocialAdapter(
             intent = GestureIntent.Tap(
                 preferredBounds = target.preferredBounds,
                 targetBounds = target.targetBounds,
-                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
+                durationMs = MomoSocialAdapterSettings.NAVIGATION_TAP_DURATION_MS,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY
             ),
             description = "陌陌聊天详情：点击对方消息左侧头像采集平台身份（只读）",

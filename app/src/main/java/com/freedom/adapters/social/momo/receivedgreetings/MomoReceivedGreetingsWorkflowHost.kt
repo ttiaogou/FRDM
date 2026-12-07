@@ -11,7 +11,7 @@ import com.freedom.adapters.social.momo.shared.profile.MomoProfileCapture
 import com.freedom.adapters.social.momo.shared.profile.PendingInboxIdentityCapture
 import com.freedom.adapters.social.momo.shared.profile.MomoIdentityVerificationResult
 import com.freedom.adapters.social.momo.shared.profile.ProfileScrollOutcome
-import com.freedom.adapters.social.momo.receivedgreetings.sample.MomoReceivedGreetingsSampleStorePort
+import com.freedom.adapters.social.momo.shared.sample.MomoSampleStorePort
 import com.freedom.application.ports.RunDiagnosticsPort
 import com.freedom.core.accessibility.api.AccessibilityGateway
 import com.freedom.core.accessibility.api.GlobalActionEvidence
@@ -55,7 +55,7 @@ internal interface MomoReceivedGreetingsWorkflowHost {
     val isAiReplyUiOperationOwned: () -> Boolean
     val isBoundAiReplyUiOperationOwned: (TaskLease?) -> Boolean
     val captureOcrTaskLease: () -> TaskLease?
-    val receivedGreetingsSampleStore: MomoReceivedGreetingsSampleStorePort
+    val receivedGreetingsSampleStore: MomoSampleStorePort
 
     fun observeNearbyPage(): NearbyObservation?
     fun currentAiPersonalVisit(taskId: String? = null): MomoProfileCapture.PersonalVisit?

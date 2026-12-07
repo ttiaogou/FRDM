@@ -556,7 +556,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
         when (sayHiReadOnlyStage) {
             SayHiReadOnlyStage.AVATAR_TAP_PENDING,
             SayHiReadOnlyStage.ROW_TAP_PENDING -> {
-                if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs > MomoReceivedGreetingsWorkflowSettings.SAYHI_GESTURE_TERMINAL_TIMEOUT_MS) {
+                if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs > MomoSocialAdapterSettings.GESTURE_TERMINAL_TIMEOUT_MS) {
                     if (sayHiGestureInFlight) {
                         host.onLog("收到招呼手势等待超时：协调器仍报告手势在途；继续等待平台终态，不重复派发")
                         return true
@@ -1133,7 +1133,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
                 // Tap the session container's safe area, not the non-clickable TextView label.
                 preferredBounds = tapTarget.clickableAncestorBounds,
                 targetBounds = tapTarget.clickableAncestorBounds,
-                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
+                durationMs = MomoSocialAdapterSettings.NAVIGATION_TAP_DURATION_MS,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY
             ),
             description = "陌陌收到的招呼入口安全点击",
@@ -1272,7 +1272,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
             intent = GestureIntent.Tap(
                 preferredBounds = target.tapBounds,
                 targetBounds = target.controlBounds,
-                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
+                durationMs = MomoSocialAdapterSettings.NAVIGATION_TAP_DURATION_MS,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY
             ),
             description = "陌陌收到招呼资料卡点击列表入口",
@@ -1325,7 +1325,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
     internal fun inspectSayHiCardListTapTarget(): SayHiCardListTapInspection {
         val tree = host.accessibilityGateway.inspectActiveWindow(
             TreeInspectionRequest(
-                maxNodes = MomoReceivedGreetingsWorkflowSettings.NAVIGATION_EVIDENCE_MAX_NODES,
+                maxNodes = MomoSocialAdapterSettings.NAVIGATION_EVIDENCE_MAX_NODES,
                 textCapture = NodeTextCapture.EPHEMERAL
             )
         ) ?: return SayHiCardListTapInspection.Rejected("ACTIVE_WINDOW_TREE_UNAVAILABLE")
@@ -1576,7 +1576,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
     ): ReceivedGreetingsTapInspection {
         val tree = host.accessibilityGateway.inspectActiveWindow(
             TreeInspectionRequest(
-                maxNodes = MomoReceivedGreetingsWorkflowSettings.NAVIGATION_EVIDENCE_MAX_NODES,
+                maxNodes = MomoSocialAdapterSettings.NAVIGATION_EVIDENCE_MAX_NODES,
                 textCapture = NodeTextCapture.EPHEMERAL
             )
         ) ?: return ReceivedGreetingsTapInspection.Rejected("PRE_TAP_ACTIVE_WINDOW_TREE_UNAVAILABLE")
@@ -2251,7 +2251,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
             intent = GestureIntent.Tap(
                 preferredBounds = target.preferredBounds,
                 targetBounds = target.targetBounds,
-                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
+                durationMs = MomoSocialAdapterSettings.NAVIGATION_TAP_DURATION_MS,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY
             ),
             description = "陌陌收到招呼未读行头像身份读取（只读）",
@@ -2371,7 +2371,7 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
             intent = GestureIntent.Tap(
                 preferredBounds = target.preferredBounds,
                 targetBounds = target.targetBounds,
-                durationMs = MomoReceivedGreetingsWorkflowSettings.RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS,
+                durationMs = MomoSocialAdapterSettings.NAVIGATION_TAP_DURATION_MS,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY
             ),
             description = "陌陌收到招呼用户行安全区域进入聊天详情",
@@ -3574,10 +3574,10 @@ internal class MomoReceivedGreetingsWorkflow(private val host: MomoReceivedGreet
         ) return true
         // Read the adapter's original transaction state and deadline; never extend either.
         val timeoutMs = when (sayHiReadOnlyStage) {
-            SayHiReadOnlyStage.AVATAR_TAP_PENDING -> MomoReceivedGreetingsWorkflowSettings.SAYHI_GESTURE_TERMINAL_TIMEOUT_MS
+            SayHiReadOnlyStage.AVATAR_TAP_PENDING -> MomoSocialAdapterSettings.GESTURE_TERMINAL_TIMEOUT_MS
             SayHiReadOnlyStage.ROW_TAP_PENDING -> {
                 if (sayHiRowTapFeedbackState == SayHiRowTapFeedbackState.REJECTED) return false
-                MomoReceivedGreetingsWorkflowSettings.SAYHI_GESTURE_TERMINAL_TIMEOUT_MS
+                MomoSocialAdapterSettings.GESTURE_TERMINAL_TIMEOUT_MS
             }
             SayHiReadOnlyStage.WAITING_PROFILE -> SAYHI_PROFILE_PAGE_TIMEOUT_MS
             SayHiReadOnlyStage.PROFILE_SCROLL_PENDING -> {

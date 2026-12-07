@@ -270,7 +270,7 @@ class DomainOwnershipTest(unittest.TestCase):
             "AiReplyTaskYieldReason",
             "MomoReceivedGreetingsWorkflowHost",
             "MomoReceivedGreetingsWorkflowSettings",
-            "MomoReceivedGreetingsSampleStorePort",
+            "MomoSampleStorePort",
         ):
             with self.subTest(source=migrated_source):
                 self.assertIn("'" + migrated_source + "'", workflow)
@@ -471,6 +471,20 @@ class PlatformComponentOwnershipTest(unittest.TestCase):
         self.assertIn("MomoReceivedGreetingsWorkflowHost {", adapter)
         self.assertIn("internal object MomoReceivedGreetingsWorkflowSettings", settings)
         self.assertIn("const val SAYHI_DETAIL_BACK_TIMEOUT_MS = 8_000L", settings)
+        shared_settings = (ROOT / (MOMO + "shared/MomoSocialAdapterSettings.kt")).read_text(encoding="utf-8")
+        shared_sample_port = (ROOT / (MOMO + "shared/sample/MomoSampleStorePort.kt")).read_text(encoding="utf-8")
+        sample_store = (ROOT / (MOMO + "MomoChatSessionSampleStore.kt")).read_text(encoding="utf-8")
+        for declaration in (
+            "const val GESTURE_TERMINAL_TIMEOUT_MS = 12_000L",
+            "const val NAVIGATION_TAP_DURATION_MS = 90L",
+            "const val NAVIGATION_EVIDENCE_MAX_NODES = 1_200",
+        ):
+            self.assertIn(declaration, shared_settings)
+        self.assertNotIn("MomoReceivedGreetingsWorkflowSettings.", adapter)
+        self.assertIn("internal interface MomoSampleStorePort", shared_sample_port)
+        self.assertIn(") : MomoSampleStorePort {", sample_store)
+        self.assertNotIn("receivedgreetings.sample.MomoReceivedGreetingsSampleStorePort", sample_store)
+        self.assertFalse((ROOT / (MOMO + "receivedgreetings/sample/MomoReceivedGreetingsSampleStorePort.kt")).exists())
 
 AI = "business/src/main/kotlin/com/freedom/features/aireply/"
 RUNTIME = AI + "AiReplyObservationRuntime.kt"

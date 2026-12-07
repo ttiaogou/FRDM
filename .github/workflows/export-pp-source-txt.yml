@@ -91,7 +91,7 @@ jobs:
                           'ReceivedGreetingsTaskController', 'ReceivedGreetingsTaskFlowController',
                           'ReceivedGreetingsTaskIntegrationFactory', 'ReceivedGreetingsCheckpointVerification',
                           'MomoReceivedGreetingsWorkflow', 'MomoReceivedGreetingsWorkflowHost',
-                          'MomoReceivedGreetingsWorkflowSettings', 'MomoReceivedGreetingsSampleStorePort',
+                          'MomoReceivedGreetingsWorkflowSettings', 'MomoSampleStorePort',
                           'MomoSocialAdapter', 'MomoSocialAdapterSettings',
                           'AccountBrowseStateMachine', 'MonitorControlRepository',
                           'AccessibilityEventPipelinePort', 'MonitorActions',
