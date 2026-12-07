@@ -11,6 +11,10 @@ import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSen
 import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRecord
 import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsSendReturnRepository
 
+import com.freedom.features.aireply.shared.task.AiReplyTaskFlow
+import com.freedom.features.aireply.shared.task.AiReplyTaskCheckpointVerification
+import com.freedom.features.aireply.shared.task.TaskAdmissionFacts
+import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsCheckpointEvidence
 import com.freedom.features.aireply.shared.task.AiReplyTaskLeaseOwner
 import com.freedom.features.aireply.shared.task.AiReplyTaskYieldReason
 import com.freedom.features.aireply.integration.paired.AiReplyTaskOwnership
@@ -689,6 +693,29 @@ class ReceivedGreetingsCheckpointVerificationTest {
         observationGeneration = generation
     )
 
+
+    @Test
+    fun registeredCheckpointContractRetainsOriginalRecordAndTwoFreshObservations() {
+        val (verifier, _) = fixture()
+        val contract: AiReplyTaskCheckpointVerification = verifier
+        contract.taskCheckpoint = ReceivedGreetingsCheckpointEvidence(checkpoint)
+        assertEquals(checkpoint.savedAtEpochMs, contract.taskCheckpoint?.savedAtEpochMs)
+        fun observe(generation: Long) = contract.observe(
+            checkpoint = requireNotNull(contract.taskCheckpoint),
+            checkpointId = "AI_REPLY_RECEIVED_GREETINGS:SERVICE_RECONNECT_CHECKPOINT",
+            recoveryReason = "SERVICE_RECONNECT_CHECKPOINT",
+            restoreSource = RecoveryCheckpointRestoreSource.SERVICE_RECONNECT,
+            snapshot = page(),
+            pageFingerprint = "verified-window-fingerprint",
+            routeVerified = true,
+            executionPhase = ReceivedGreetingsTraversalStatus.SCANNING.name,
+            observationGeneration = generation
+        )
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), observe(1L))
+        assertEquals(RecoveryCheckpointVerificationResult.ResumeReady("SCANNING"), observe(2L))
+        assertEquals(setOf("row-hash"), checkpoint.processedRowKeys)
+        assertTrue((contract.taskCheckpoint as ReceivedGreetingsCheckpointEvidence).record === checkpoint)
+    }
 
     @Test
     fun missingSnapshotBreaksGreetingsProofAndRequiresTwoNewFingerprints() {
@@ -1500,6 +1527,35 @@ class ReceivedGreetingsRetryScheduleTest {
 
 
 class ReceivedGreetingsTaskFlowControllerTest {
+    @Test
+    fun capturedReadEvidenceDoesNotFollowAReplacedGreetingVisit() {
+        val flow = createFlow(SharedGreetingsFlowPagePort())
+        val contract: AiReplyTaskFlow = flow
+        fun facts() = TaskAdmissionFacts(
+            sessionRunStarted = true, aiReplyActive = true, taskActive = true, taskOwned = true,
+            recoveryPending = false, recoverySourceTaskId = null, recoveryRunGeneration = 1L,
+            runGeneration = 1L, visitToken = "visit-a", targetPackage = { "com.immomo.momo" },
+            currentTaskLease = { null }, hasTaskCoordinator = false
+        )
+        assertNull(contract.captureReadEvidence(::facts))
+        val first = GreetingChatBinding("row-a", "id-a", "Alice", "chat-a", "window-a", 1L, "visit-a", null)
+        flow.replaceGreetingVisit { first }
+        assertTrue(contract.currentVisitEvidence === first)
+        val evidence = requireNotNull(contract.captureReadEvidence(::facts))
+        assertEquals("window-a", evidence.windowSessionKey)
+        assertEquals("visit-a", evidence.visitToken)
+        assertEquals(1L, evidence.runGeneration)
+        flow.replaceGreetingVisit { first.copy(rowKeyHash = "row-b", contactId = "id-b", visitToken = "visit-b") }
+        val snapshot = ChatPageSnapshot(
+            packageName = "com.immomo.momo", activityClass = "ChatActivity",
+            pageKind = ChatPageKind.CHAT_DETAIL_CANDIDATE, scannedNodeCount = 0,
+            editableInputCount = 0, messageListCount = 0, sendActionCount = 0,
+            messageRelatedViewIdCount = 0, hasChatTab = false, messageListTarget = null, inputFieldTarget = null
+        )
+        assertEquals("READ_GENERATION_CHANGED", evidence.rejectFresh(snapshot))
+        assertEquals("visit-b", contract.currentVisitEvidence?.visitToken)
+    }
+
     @Test
     fun replacingVisitRetiresOnlyPriorReceiptBeforeCreatingNewBinding() {
         val flow = createFlow(SharedGreetingsFlowPagePort())

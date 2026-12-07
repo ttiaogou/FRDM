@@ -3,6 +3,8 @@ import com.freedom.features.aireply.receivedgreetings.ReceivedGreetingsTaskContr
 import com.freedom.features.aireply.receivedgreetings.ports.MomoSayHiTraversalCheckpointRecord
 
 import com.freedom.features.aireply.shared.recovery.CheckpointVerificationWiring
+import com.freedom.features.aireply.shared.task.AiReplyTaskCheckpointVerification
+import com.freedom.features.aireply.shared.task.TaskRecoveryCheckpointEvidence
 
 import com.freedom.core.runtime.TaskScheduler
 import com.freedom.features.aireply.ports.ChatPageKind
@@ -25,6 +27,13 @@ import com.freedom.features.recovery.UnifiedRecoveryTransactionManager
  * 本类不会恢复旧节点、操作 UI、恢复延期队列或转交任务租约。
  * 当前招呼业务阶段必须来自已有任务状态，不能由检查点记录中的行号/延期队列推断。
  */
+/** Opaque reference to the original record, not a second checkpoint. */
+internal class ReceivedGreetingsCheckpointEvidence(
+    internal val record: MomoSayHiTraversalCheckpointRecord
+) : TaskRecoveryCheckpointEvidence {
+    override val savedAtEpochMs: Long get() = record.savedAtEpochMs
+}
+
 internal class ReceivedGreetingsCheckpointVerification(
     private val scheduler: TaskScheduler,
     private val targetPackage: () -> String,
@@ -33,18 +42,28 @@ internal class ReceivedGreetingsCheckpointVerification(
     private val onLog: (String) -> Unit = {},
     private val scheduleRepository: RecoveryScheduleRepository? = null,
     private val recoveryTransactionManager: UnifiedRecoveryTransactionManager? = null
-) {
-    var receivedGreetingsCheckpointForUnified: MomoSayHiTraversalCheckpointRecord? = null
-    var receivedGreetingsCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PROCESS_RESTART
-    var recoveryVerificationPending = false
-    var recoveryVerifiedForNextSnapshot = false
+) : AiReplyTaskCheckpointVerification {
+    private var receivedGreetingsCheckpointForUnified: MomoSayHiTraversalCheckpointRecord? = null
+    private var receivedGreetingsCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PROCESS_RESTART
+    override var recoveryVerificationPending = false
+    override var recoveryVerifiedForNextSnapshot = false
 
-    fun retainGreetingResumeProof() {
+    override var taskCheckpoint: TaskRecoveryCheckpointEvidence?
+        get() = receivedGreetingsCheckpointForUnified?.let(::ReceivedGreetingsCheckpointEvidence)
+        set(value) {
+            receivedGreetingsCheckpointForUnified = value?.let { (it as ReceivedGreetingsCheckpointEvidence).record }
+        }
+
+    override var taskCheckpointRestoreSource: RecoveryCheckpointRestoreSource
+        get() = receivedGreetingsCheckpointRestoreSource
+        set(value) { receivedGreetingsCheckpointRestoreSource = value }
+
+    override fun retainGreetingResumeProof() {
         recoveryVerificationPending = false
         recoveryVerifiedForNextSnapshot = true
     }
 
-    fun clearGreetingResumeProof() {
+    override fun clearGreetingResumeProof() {
         recoveryVerificationPending = false
         recoveryVerifiedForNextSnapshot = false
     }
@@ -64,7 +83,32 @@ internal class ReceivedGreetingsCheckpointVerification(
     private var lastObservationGeneration = -1L
 
     // Route-specific read-only retry debt; the shared plan still owns its own timer.
-    var receivedGreetingsRecoveryRetryAttempt = 0
+    private var receivedGreetingsRecoveryRetryAttempt = 0
+    override var taskRecoveryRetryAttempt: Int
+        get() = receivedGreetingsRecoveryRetryAttempt
+        set(value) { receivedGreetingsRecoveryRetryAttempt = value }
+
+    override fun observe(
+        checkpoint: TaskRecoveryCheckpointEvidence,
+        checkpointId: String,
+        recoveryReason: String,
+        restoreSource: RecoveryCheckpointRestoreSource,
+        snapshot: ChatPageSnapshot,
+        pageFingerprint: String,
+        routeVerified: Boolean,
+        executionPhase: String,
+        observationGeneration: Long
+    ): RecoveryCheckpointVerificationResult = observe(
+        checkpoint = (checkpoint as ReceivedGreetingsCheckpointEvidence).record,
+        checkpointId = checkpointId,
+        recoveryReason = recoveryReason,
+        restoreSource = restoreSource,
+        snapshot = snapshot,
+        pageFingerprint = pageFingerprint,
+        routeVerified = routeVerified,
+        executionStatus = ReceivedGreetingsTraversalStatus.valueOf(executionPhase),
+        observationGeneration = observationGeneration
+    )
 
     fun observe(
         checkpoint: MomoSayHiTraversalCheckpointRecord,
@@ -137,7 +181,7 @@ internal class ReceivedGreetingsCheckpointVerification(
     }
 
     /** 错误页面、未知状态与路由缺失须使上次采样失效；不能删除业务检查点。 */
-    fun reject(observationGeneration: Long): RecoveryCheckpointVerificationResult {
+    override fun reject(observationGeneration: Long): RecoveryCheckpointVerificationResult {
         if (observationGeneration <= lastObservationGeneration) {
             return RecoveryCheckpointVerificationResult.StaleEvidence
         }
@@ -151,14 +195,14 @@ internal class ReceivedGreetingsCheckpointVerification(
     }
 
     /** 适配器二次确认或租约尚未通过时，不可复用已得到的两次采样凭证。 */
-    fun deferResume() {
+    override fun deferResume() {
         restartVerificationLane()
         verifier = null
         binding = null
     }
 
     /** 仅供任务协调者在完成页面/租约确认后调用。 */
-    fun completeResume(): Boolean {
+    override fun completeResume(): Boolean {
         val active = verifier ?: return false
         if (active.state() != RecoveryTransactionState.RESUMING || !active.completeResume()) return false
         verifier = null
@@ -190,10 +234,10 @@ internal class ReceivedGreetingsCheckpointVerification(
         const val VERIFICATION_LANE = "AI_REPLY_RECEIVED_GREETINGS_CHECKPOINT"
     }
 
-    fun hasActiveVerification(): Boolean = verifier != null
+    override fun hasActiveVerification(): Boolean = verifier != null
 
     /** 服务中断时取消旧定时器；下次必须使用新鲜快照重新验证。 */
-    fun reset() {
+    override fun reset() {
         restartVerificationLane()
         schedule?.suspendForServiceDisconnect()
         schedule = null

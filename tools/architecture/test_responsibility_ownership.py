@@ -108,7 +108,7 @@ EDGES = {
   "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": [
     "private val taskLeaseOwner = AiReplyTaskLeaseOwner(",
     "private val taskOwnership = AiReplyTaskOwnership()",
-    "private val receivedGreetingsTaskFlow: ReceivedGreetingsTaskFlowController? =",
+    "private val receivedGreetingsTaskFlow: AiReplyTaskFlow? =",
     "private val privateMessagesTraversalTaskExecutor = PrivateMessagesTraversalTaskExecutor()",
     "inspectPage = { chatPagePort.inspectChatPage() }",
     "sharedManager = recoveryTransactionManager"
@@ -234,6 +234,13 @@ class DomainOwnershipTest(unittest.TestCase):
         self.assertIn("receivedGreetingsTaskIntegration?.buildReceivedGreetingsCheckpointVerifier(", runtime)
         self.assertNotIn("ReceivedGreetingsTaskFlowController(", runtime)
         self.assertNotIn("ReceivedGreetingsCheckpointVerification(", runtime)
+        for common in (runtime, integration):
+            self.assertNotIn("com.freedom.features.aireply.receivedgreetings.", common)
+        self.assertIn("): AiReplyTaskFlow = receivedGreetingsFlowFactory(", integration)
+        self.assertIn("): AiReplyTaskCheckpointVerification = receivedGreetingsVerifierFactory(", integration)
+        flow = self.sources["business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskFlowController.kt"]
+        self.assertIn(") : AiReplyTaskFlow {", flow)
+        self.assertIn("retainConfirmedGreetingSend(", flow)
         self.assertIn("maxStabilityRetries = 8", factory)
         self.assertIn("retryDelayMs = 350L", factory)
         self.assertIn("internal fun buildReceivedGreetingsFlow(", integration)
@@ -837,7 +844,7 @@ STATE_WIRING = [
   "pageObservationCoordinator.scheduleExplicitFullInspection(delayMs, purpose, ::runFullInspection)",
   "messageListCheckpointVerifier.hasRetainedObservationPlan()",
   "taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)",
-  "greetingFlow.retainConfirmedGreetingSend(",
+  "greetingFlow.retainConfirmedSend(",
   "privateMessagesTraversalTaskExecutor.beginPrivateFollowUpBinding(",
   "messageReadCoordinator.draftVisitToken",
   "recoveryContext.acknowledgeVerifiedCheckpoint(targetRoute, sharedProof)"

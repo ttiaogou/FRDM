@@ -165,3 +165,10 @@ B批最终交付：完成已明确的全部施工和适用门禁；真实调用�
 - CE-05：MomoSocialAdapter 重新成为共同导航取证唯一 scanner、节流时间、结构签名、record/reset owner。W通过既有窄Host复用，同一日志、标签、采样上限和reset时点不变。原只读外部页面标签文件迁至 shared/navigation/MomoNavigationEvidenceLabels，旧路径退役；原8项日志上限归共享settings；测试及source-export精确改接。G未注册后的共同生命周期reset仍需随平台接缝解耦验证。
 - 尚未完成：CE-01/02/12 中除已迁分支外的Runtime/注册合同反向依赖，CE-03/06 平台Adapter与Workflow具体类型/构造/专属Host反向依赖，CE-04 共有页面事实及身份子事务接缝的完整闭合，D01–17/INT-01–20迁后精确白名单、728混合测试及1059项逐条实际核销、历史读取证明。禁止将本批代码当作这些任务的完成证据。
 - 本批通过GitHub授权接口构造实际代码和差异；无完整本地构建环境，未执行编译、测试、APK或S5。必须在准确提交上跑原CI并据实际失败修根因；原测试、安全规则、默认参数、历史schema不降低。S5仍NOT_ADMITTED，真机NOT_RUN。
+
+### Runtime/注册合同定向纠正（本次实际差异）
+
+- 基线 `22502a45cb7042a122a29bb9aad2a8795b91af0e`。Runtime 与 shared/task/AiReplyTaskIntegration.kt 不再 import 或引用 G 专属包；注册返回 AiReplyTaskFlow / AiReplyTaskCheckpointVerification，中性启动/到达/访问证据和共同恢复阶段结果。原 G port、binding、arrival/back/status enum、checkpoint record/repository、恢复路由创建与实际验证器保留 G owner，未移动具体类型到 shared。共同访问证据不复制状态，异步 OCR 回调持原 binding 的复核闭包与基线发布闭包；原身份、visit/run、lease、发送确认及安全返回约束保留。
+- B04/B06–14 等实际涉及详情到达、read admission、read batch、OCR、发送核验、draft/no-send/UNKNOWN 及返回分派迁入 G flow；共同调度、租约、配对交接及共同路由仍在 Runtime/原 owner。AiReplyTaskFlow 当前暴露的宿主调用仍较多，未证明 B01–17/X01–09 的全部混合分支退役，不能据直接包引用清零核销所有 CE-01/02/12 或认定 S5 可删。
+- 精确迁移原断言引用，补充捕获证据不得跟随替换访问及中性检查点双快照测试；修正前一批 CI 47903702873 中 MomoPrivateFollowUpRecoveryTest 的三处旧 MomoReceivedGreetingsNavigationEvidencePolicy 引用。该 CI 架构与双 APK 通过，但单测编译失败，不能作全门禁通过依据。
+- 本次仅施工 Runtime/注册合同及直接相关测试/规则；平台 Adapter/Workflow 生产代码不变，1059/728 不机械核销。授权接口提交前进行源码/差异一致性检查，无完整本地 Gradle/SDK 环境，本次构建、测试、APK 待 exact SHA CI；S5 NOT_ADMITTED、真机 NOT_RUN。

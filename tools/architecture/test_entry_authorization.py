@@ -223,7 +223,9 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
         self.assertEqual(indices, sorted(indices))
         self.assertIn("host.isBoundAiReplyUiOperationOwned(executionContext.taskLease)", entry)
         self.assertIn("if (!isEntryRequestCurrent(requestId)) return false", nav)
-        self.assertIn("receivedGreetingsPagePort?.isReceivedGreetingsEntryNavigationPending()", runtime)
+        self.assertIn("receivedGreetingsTaskFlow?.isEntryNavigationPending()", runtime)
+        flow = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskFlowController.kt").read_text(encoding="utf-8")
+        self.assertIn("pagePort?.isReceivedGreetingsEntryNavigationPending() == true", flow)
         self.assertIn("!verifiedEntrySource && !recoveryContext.pending", runtime)
 
 class IdentityReuseAuthorityTest(unittest.TestCase):

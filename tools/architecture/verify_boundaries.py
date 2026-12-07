@@ -2243,7 +2243,9 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
             issues.append(f"Paired task handoff must not require full greetings traversal: {token}")
     require_order(runtime, "requestGreetingsReturn", "ownsTask(RECEIVED_GREETINGS_TASK_ID)",
                   "isSendConfirmationPending()", "isConversationDraftPending()", "sourceCurrent()",
-                  "greetingFlow.returnForPriorityCheck(", "if (ownerCurrent()) handleGreetingsReturnResult(")
+                  "greetingFlow.requestPriorityReturn(")
+    require_order(flow, "requestPriorityReturn", "returnForPriorityCheck(ownerCurrent, sourceCurrent)",
+                  "if (ownerCurrent()) consume(terminal)", "consume(result)")
     confirmed = require_order(adapter, "confirmReceivedGreetingsCompletionReturn",
                               "inboxConfirmed", "sayHiTraversalState.suspendTraversal(",
                               "sayHiRunGenerationGuard.invalidatePreviousRun()")
@@ -2735,7 +2737,7 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "failure.windowSessionKey != binding.windowSessionKey",
           "failure.conversationKey != binding.chatTitleKey", "failure.taskLease != binding.taskLease",
           "binding.runGeneration != initialContext.runGeneration", "val fresh = readFreshPage()",
-          "greetingBindingRejectReason(fresh, binding, context())", "sendConfirmationPending()",
+          "greetingBindingRejectReason(fresh, binding, admissionContext(context()))", "sendConfirmationPending()",
           "sendControlRecoveryPending()", "conversationDraftPending()",
           "verifyPreSendModelFailure(failure, fresh)", "if (!failure.readyToDefer)",
           "completeModelFailureRetry(failure)", "readVisibleMessages(fresh)",
@@ -2748,12 +2750,17 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "!isSendConfirmationPending()", "!isSendControlRecoveryPending()",
           "isConversationDraftPending()")
     order(runtime, "greetingFlow.completeConfirmedGreetingSend(", None,
-          "persistSendFact = { id -> receivedGreetingsTaskIntegration?.receivedGreetingsPagePort?.persistReceivedGreetingConfirmedSend(id) == true }",
+          "persistSendFact = { id -> receivedGreetingsTaskFlow?.persistConfirmedSend(id) == true }",
           "persistFinalSample = {", "chatSessionManagementPort.persistChatSample(",
           "scheduleRecoveryRetry = ::scheduleReceivedGreetingsRecoveryRetry",
           "completeDetailInspection(true, owner, source, result)",
           "invalidateMessageRead = ::invalidatePendingMessageRead",
           "scheduleFullInspection = { delay -> scheduleFullInspectionAfter(delay) }")
+    order(greeting_flow, "fun captureReadEvidence(", None,
+          "val binding = greetingChatBinding ?: return null",
+          "rejectFresh = { fresh -> greetingBindingRejectReason(fresh, binding, admissionContext(context())) }")
+    order(greeting_flow, "fun persistConfirmedSend(", None,
+          "pagePort?.persistReceivedGreetingConfirmedSend(confirmationId) == true")
     order(runtime, "fun handleSendConfirmationResult(", "fun handleMessageReadBatch(",
           "val sendConfirmationId = transaction.finalSendConfirmationId", "sendConfirmationId.isNullOrBlank()",
           "recordSuccessfulSend(sendConfirmationId)", "countUpdate.status == ContactSendRecordStatus.PERSISTENCE_FAILED",

@@ -7,6 +7,8 @@ import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPag
 import com.freedom.features.aireply.receivedgreetings.ports.ReceivedGreetingsPagePort
 import com.freedom.features.aireply.shared.task.AiReplyTaskIntegration
 import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsCheckpointVerification
+import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsCheckpointEvidence
+import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsRecoveryRouteAdapter
 import com.freedom.features.recovery.RecoveryScheduleRepository
 import com.freedom.features.recovery.UnifiedRecoveryTransactionManager
 import com.freedom.features.aireply.receivedgreetings.GreetingReplySource
@@ -30,8 +32,8 @@ public fun createReceivedGreetingsTaskIntegration(
     onRecoveredGreetingSendTransaction:
         (ChatMessageBatch, ChatPageSnapshot, GreetingReplySource) -> ReplySendTransactionOutcome
 ): AiReplyTaskIntegration = AiReplyTaskIntegration(
-    receivedGreetingsPagePort = pagePort,
-    receivedGreetingsCheckpointRepository = checkpointRepository,
+    loadTaskRecoveryCheckpoint = { checkpointRepository?.load()?.let(::ReceivedGreetingsCheckpointEvidence) },
+    recoveryRoute = ReceivedGreetingsRecoveryRouteAdapter { pagePort?.persistReceivedGreetingsCheckpoint() },
     deferGreetingSendForManualReturn = deferGreetingSendForManualReturn,
     onGreetingDraftConversationObserved = { batch, snapshot, identity, visitToken, rowKeyHash, contactId ->
         onGreetingDraftConversationObserved(batch, snapshot, identity, visitToken, GreetingReplySource(rowKeyHash, contactId))
@@ -52,7 +54,7 @@ public fun createReceivedGreetingsTaskIntegration(
             targetPackage = targetPackage,
             currentRunGeneration = currentRunGeneration,
             onReadOnlyObservation = {
-                if (shouldObserveReadOnly() && verifier.receivedGreetingsCheckpointForUnified != null) {
+                if (shouldObserveReadOnly() && verifier.taskCheckpoint != null) {
                     scheduleFullInspection(0L)
                 }
             },

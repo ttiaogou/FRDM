@@ -21,7 +21,7 @@ import com.freedom.adapters.social.momo.shared.popup.MomoPopupScanDepthPolicy
 
 import com.freedom.adapters.social.momo.shared.popup.MomoPopupCandidatePolicy
 
-import com.freedom.adapters.social.momo.receivedgreetings.MomoReceivedGreetingsNavigationEvidencePolicy
+import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationEvidenceLabels
 
 import com.freedom.adapters.social.momo.shared.navigation.MomoNavigationTargetEvidence
 
@@ -2374,8 +2374,8 @@ class R04HelperConvergenceTest {
 
     @Test fun diagnosticFormattingKeepsExactFieldsOrderAndLimit() {
         val inspector = MomoNavigationEvidenceInspector(
-            entryLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.entryLabelTokens,
-            relatedLabelTokens = MomoReceivedGreetingsNavigationEvidencePolicy.relatedLabelTokens,
+            entryLabelTokens = MomoNavigationEvidenceLabels.entryLabelTokens,
+            relatedLabelTokens = MomoNavigationEvidenceLabels.relatedLabelTokens,
             toggleLabelTokens = MomoInterceptionRecoveryPolicy.navigationToggleLabelTokens
         )
         val evidence = MomoNavigationTargetEvidence(
