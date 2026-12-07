@@ -911,6 +911,17 @@ class ResponsibilityOwnershipVerifierTest(unittest.TestCase):
                 self.assertTrue(any("unreviewed core/runtime declarations" in item
                                     for item in guard.runtime_architecture_reduction_violations(changed)))
 
+    def test_pp_reduction_guard_rejects_additional_readiness_declarations_after_diagnostic_review(self):
+        owner = "core/src/main/kotlin/com/freedom/core/runtime/TargetAppReadiness.kt"
+        self.assertEqual(guard.runtime_architecture_reduction_violations(self.recovery_code), [])
+        for declaration in ("private enum class DiagnosticReason { EXTRA }",
+                            "private class AlternateReadinessCoordinator"):
+            with self.subTest(declaration=declaration):
+                changed = dict(self.recovery_code)
+                changed[owner] += "\n" + declaration + "\n"
+                self.assertTrue(any("unreviewed core/runtime declarations" in item and owner in item
+                                    for item in guard.runtime_architecture_reduction_violations(changed)))
+
     def test_pp_reduction_guard_rejects_new_observation_channel_in_existing_or_external_owner(self):
         root = "app/src/main/java/com/freedom/app/AppCompositionRoot.kt"
         for owner in (root, "business/src/main/kotlin/com/freedom/features/bad/Extra.kt"):

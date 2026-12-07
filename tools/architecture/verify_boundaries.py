@@ -1092,7 +1092,8 @@ RUNTIME_COMPONENT_CEILINGS = {
     _CORE_RUNTIME + "RunStatePorts.kt": "RunStateRepository RuntimeLogSink",
     _CORE_RUNTIME + "TargetAppReadiness.kt": (
         "TargetAppReadinessStatus TargetAppPageReadiness TargetAppReadinessEvidence "
-        "TargetAppReadinessSnapshot TargetAppReadinessController"
+        # B-41: one reviewed private diagnostic enum inside the existing controller.
+        "TargetAppReadinessSnapshot TargetAppReadinessController DiagnosticReason"
     ),
     _CORE_RUNTIME + "TaskCoordinator.kt": "TaskLease TaskCoordinator",
     _CORE_RUNTIME + "TaskExecutionController.kt": "TaskExecutionController",

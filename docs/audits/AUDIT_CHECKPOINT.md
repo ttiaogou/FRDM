@@ -1,5 +1,11 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-B-41 — 架构声明准入返工（CI_PENDING）
+
+- 基线 PP-DEV `250e6a3f437689e5eaa546ad8734b839f52736a0`（B-10 已推送）。CI [47770903048](https://github.com/ttiaogou/FRDM/actions/runs/47770903048) 与 [47772864739](https://github.com/ttiaogou/FRDM/actions/runs/47772864739) 的动作/业务组均成功；架构 314 项均仅三处同源失败，均为现有 TargetAppReadinessController 内部唯一私有 DiagnosticReason 枚举未登记；构建作业跳过。
+- 审核该枚举只提供结构化诊断 reason/level，不持有业务、授权、状态或调度；在原 RUNTIME_COMPONENT_CEILINGS 的 TargetAppReadiness.kt 项精确登记一次声明，不扩大其他文件/符号上限，不修改计数算法及原断言。既有责任归属检测新增同文件重复枚举与额外协调器的阻断负例；原生产、规范、指纹、手势及配置不动，无新增删除文件。
+- 仅远端提交，静态范围核验后触发原完整 CI；新 CI_PENDING、真机 NOT_RUN。B-41 剩余 String relay/历史兼容及真机证据不在本返工范围，仍 IN_PROGRESS。B-10 业务组已通过上述 CI，但全量 CI/真机未验，不核销；B-29 不施工。
+
 ## HTA-B-10 — 个人动态访问同窗不同 Activity 授权连续性（CI_PENDING）
 
 - 基线 PP-DEV `f4b44cf42a6d9c92d18f26d7ebbd38daf5f29fa6`；基线 CI 47770903048 动作/业务组成功，架构组失败，三处同源于 B-41 TargetAppReadiness.DiagnosticReason 未登记的 core/runtime 声明，APK 作业跳过。本批不混入 B-41 修复或 B-29 指纹治理。
