@@ -97,3 +97,7 @@ R2-01 完成限定分类任务，当前索引和纠正以 `BIR-01-R2-01-REPORT.m
 ## R2-05 公共 AI 回复、草稿及发送事务设计
 
 已完成限定设计，见 `BIR-01-R2-05-REPLY-SEND-DESIGN.md`、`BIR-01-R2-05-SYMBOL-DISPOSITION.tsv`。源码锚点 `26fd46888171f6c2fae96bff3d91d75365469cb3`。保留单一 draft/send owner、原账本字段和严格历史来源；纠正 R2-04 私聊真实 TraversalTaskExecutor owner，确定两业务独立 model lane 与现有 page observation 独立 send-proof backoff。R2-06 交接生命周期、R2-07 全引用与工程合同、R2-08 冻结待完成。未修改生产代码、未执行构建/CI/真机；NOT_FOR_IMPLEMENTATION。
+
+## R2-06 任务交接、恢复及业务状态归属设计
+
+已完成限定设计，见 `BIR-01-R2-06-HANDOFF-RECOVERY-DESIGN.md` 与 `BIR-01-R2-06-SYMBOL-DISPOSITION.tsv`，源码锚点 `9ac52534d6d9d42b1913828ea4aae0918ff04783`。配对调度归 integration/paired，原租约权威不变；两业务恢复 adapter/verification 独立归位，保留共享恢复核心及 primary/verification lane、原 checkpoint/未知发送、真实返回和用户 stop/reconnect；观察 watcher 独立、startup gate 中性化、局部 gate 业务状态归原对应 owner。265/271/278 纠正为 PRIVATE_ONLY，R2-07 回填最终分类表和全部精确引用/工程合同。未修改生产、未执行构建/CI/真机；R2-07/08 尚未完成，NOT_FOR_IMPLEMENTATION。
