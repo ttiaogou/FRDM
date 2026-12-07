@@ -101,3 +101,7 @@ R2-01 完成限定分类任务，当前索引和纠正以 `BIR-01-R2-01-REPORT.m
 ## R2-06 任务交接、恢复及业务状态归属设计
 
 已完成限定设计，见 `BIR-01-R2-06-HANDOFF-RECOVERY-DESIGN.md` 与 `BIR-01-R2-06-SYMBOL-DISPOSITION.tsv`，源码锚点 `9ac52534d6d9d42b1913828ea4aae0918ff04783`。配对调度归 integration/paired，原租约权威不变；两业务恢复 adapter/verification 独立归位，保留共享恢复核心及 primary/verification lane、原 checkpoint/未知发送、真实返回和用户 stop/reconnect；观察 watcher 独立、startup gate 中性化、局部 gate 业务状态归原对应 owner。265/271/278 纠正为 PRIVATE_ONLY，R2-07 回填最终分类表和全部精确引用/工程合同。未修改生产、未执行构建/CI/真机；R2-07/08 尚未完成，NOT_FOR_IMPLEMENTATION。
+
+## R2-07A 混合宿主、接口及接入补充（阶段性）
+
+已完成部分设计，见 `BIR-01-R2-07A-HOST-PORT-INTEGRATION.md`、HOST-SYMBOL-INDEX、EXCLUSIVE-TARGETS、PRODUCTION/ENGINEERING/FIXTURE-REFERENCES；分类基线回填10个对象。R2-07 尚未完全闭合，尤其大混合主干分支/闭包与全仓反向引用；工具调用上限、本地无完整 checkout，未编译/CI/真机。当前仍 NOT_FOR_IMPLEMENTATION，下一步继续 R2-07B，不提前进入 R2-08。
