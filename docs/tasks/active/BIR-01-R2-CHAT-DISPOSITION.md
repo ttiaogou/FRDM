@@ -109,3 +109,69 @@ R2-01 完成限定分类任务，当前索引和纠正以 `BIR-01-R2-01-REPORT.m
 ## R2-07B 关键分支切割及接线补充（阶段性）
 
 已记录17条实际源码切线，明确招呼 active/UNKNOWN、读取/OCR、发送确认/无发送终态、配对返回及 Adapter lifecycle 的控制流、原 owner 与旧位置退役要求；补充 Runtime qualified 端口调用和外部接入引用。见 `BIR-01-R2-07B-BRANCH-CUTOVER.md`、`BIR-01-R2-07B-BRANCH-CAPTURE.tsv`、`BIR-01-R2-07B-PORT-CONSUMERS.tsv`、`BIR-01-R2-07B-INTEGRATION-REFERENCES.tsv`。并行私聊包名与 paired state 方案尚待统一。R2-07 仍未全闭合；未运行编译/CI/真机，NOT_FOR_IMPLEMENTATION，不进入 R2-08。
+
+## R2-07 最终源码收尾裁决（取代此前 07A/07B 的阶段状态）
+
+状态：**SOURCE_STATIC_COVERAGE_COMPLETE / DESIGN_INTEGRATION_PENDING_R2-08–11 / NOT_FOR_IMPLEMENTATION**。本次静态生产源码范围已完成；不再增加 R2-07 子阶段。既有各阶段设计及本节接线继续有效，本节与新增 R2_07 台账列优先于旧行号或冲突的中间描述。并非编译、生产迁移或物理删除验收。
+
+### 1. 真实覆盖、基线及直接引用
+
+- 固定 PP-DEV 7405e6b2daa15723b8c0ccb447ca6d96ef4ab696 逐文件实际读取 454 份生产文本；216、217 两 PNG 只核树和 blob。Git recursive tree 未截断，456/456 tracked src/main 路径与原对象 ID 一一对应，434 Kotlin，22 非 Kotlin。全部文本读取成功；不沿用历史 351 个无命中结论。
+- 扫描期间 HEAD 前进至 6757a837ead2206bc01fb5a8352713fe2851183b（B-29 后续治理及并行私聊文档），对 compare 的 11 个变更生产路径重新读取、复算命中、精确名称与当前 blob；其余已核文件内容不变。未修改或回退这些并行提交。
+- 正则 greeting|sayhi|EntryTargetStabilityResult（大小写不敏感）：101 文件、4118 命中行、353 文本文件无该范围命中。查原两根包 wildcard import（momo.*、aireply.*）无命中。数值为词面行而非调用边。
+- 30 专属候选文件逐一实际读取顶层声明，合入伴随类型/函数、ChatPagePort 三状态与 39 个去重专属方法名称（原重载声明保持），形成 92 个命名扫描范围。对全部 101 命中路径作精确 token 扫描，38 个路径有精确命中；并行变更后重新生成全部 38 路径的实际行号。声明、注释、同名 wrapper 可能在其中；不宣称 JVM 语义引用图。CLASSIFICATION-BASELINE.tsv 追加当前源码 SHA、词面命中行数、精确符号:行号和覆盖状态，456 条均有记录。旧列保留其历史来源；当前实际 blob 以 R2_07_verified_blob_sha 为准。
+- 更新 PORT-CONSUMERS.tsv 为 Runtime、Executor 实际 receiver.method 调用，原 capability 行遗漏的 supportsReceivedGreetingsPageRecognition :91 已并入。Adapter 的实现/内部调用、Flow 的同名 wrapper、watcher/status 消费者分别见精确索引。ChatPagePort:94–290 所有专属方法及 10–49 三类型整体移动，51–91 共享合同不动；默认拒绝、重载回调、owner/sourceCurrent 原样，禁止旧接口长期 forwarding。
+- 无招呼前缀的 EntryTargetStabilityResult 仅 NavigationFlowController 与 Adapter，随专属控制器迁移。130 NicknameClickHitPolicy/Result 的精确命中仅自身，HOLD_NO_LIVE_PRODUCTION_REFERENCE，R2-09 查测试消费者、R2-10 退役裁决；不据此删除。
+- 下列旧台账 blob 与当前基线不同，全部实际刷新到新列，旧审计锚点不得当当前行号使用：
+- BIR-PROD-019: 3ba44d96e58942f78666040ba7307f5526c8de82 → 507d59520c42887c654c8898fbcc9f48e36b663f
+- BIR-PROD-089: 65f8216fa2cca680865b7758c0b206370fcd7430 → c4e400607984534ca23b4b26efb8c179595d6068
+- BIR-PROD-092: d1f856d6170adbcdfccdecc09520018ec1be711e → b30d73ca7b7096052e5408003691a10028c5e901
+- BIR-PROD-109: 456f9b551533623280c929d62f2bb9f857135fa1 → 2e3460dd6e29f038eb1fcac9851db7fb8e7d9ad3
+- BIR-PROD-110: e6d3a21497e35857aec976fbc74e6234121dce6b → 492c6da997270a01d7c8961aac29664744a05668
+- BIR-PROD-111: a58bf4c8b5b1bc5bd38a14bad4e2e45070474c61 → fb41211b635cc10b68461607f6e9cbabcd90fb09
+- BIR-PROD-119: c3560c93fc19bb5acec659a040a216ef491d3503 → 4961a8faf14cade075da51f1f7c31abb671052e5
+- BIR-PROD-120: 530256f13b8f444928a49d997cf3e80a959016b8 → 89eb26e0032f5035a598f516b5cfa18167534571
+- BIR-PROD-123: 428eca8f5fa6c1b849858f3dd67d0a51a2184140 → a6d722e581ef33666baf683e2de7e369c18d665a
+- BIR-PROD-129: d96024e0e4f0968f08b219ba6b69add202f35070 → 48e939e76ee0cc523f151fcdf8b16dd876a7636c
+- BIR-PROD-132: cae7e92c8ecc5a2ca0a065e3adbcc423859581db → bb2f3e4abc2e0338ca046963b5dec436ef2e3697
+- BIR-PROD-141: 3cb840f7d8b137b94a57957c34f875a5b263f585 → 05cb7e54589e1ea298ce88a1f5bfbc3cd32f62d5
+- BIR-PROD-235: 1d2574a436ae81e6112dcd3b442cc911d9f57e2e → 3b3dea599db0c0b59783b331666c3b6bf659dcd6
+- BIR-PROD-237: 8f7b634e18d1dfc01ab1dd0bb273d13ee87f8e97 → 1a8188840680a156a69d037bc36dcf130d68ee82
+- BIR-PROD-255: e53c6f4bb40fa7a78a7b6a7b8f09ec2809d40666 → bc3913746f97fd152b5fbb7d778e74202c7e7093
+
+### 2. B-29 并行变更的强制覆盖裁决
+
+本次实际核验 6757a837ead2206bc01fb5a8352713fe2851183b 的生产变更和 patch。以下覆盖 R2-07A/07B 对旧 Activity 入口、旧 card method 和旧位置的描述。正式迁移只搬现行实现，不恢复前一版门禁。
+
+- MomoSayHiActiveCardResolver:26 resolveConfirmedForeground(tree,index,candidatePaths,candidatesExact) 统一前景卡片结构确认；完整树、候选非空/精确、包及 parent 包匹配后才原 resolve。Inspector:200 与 CardListTapPolicy:75 同一实现；禁止重建。CardListTapPolicy 原 Activity 强制拒绝已换为 windowId 匹配、真实前景卡片和精确列表控件，且真实招呼列表冲突拒绝。分离后 CardListTapPolicy 的 list fingerprint 调共享只读投影，不为了该判断 new 一整份专属 inspector。
+- NavigationFlowController:37 cardListRequest: Triple<String,String,String>? 归同一专属 flow；:170 markCardListTapSubmitted(requestId,windowKey,targetSignature): Boolean、:183 ownsCardListRequest(...): Boolean、:188 finishCardListRequest(requestId) 与失败/重置/双样本 list confirmation 的清理保持。由原 phase、稳定采样、非空命令、原窗口 key/target signature、无 pending 请求决定；不得退回无参 markCardListTapSubmitted 或 Activity 判定。shouldAwaitProfileCardEvidence(cardStructureConfirmed:Boolean,entryTapPending:Boolean) 保留等待 timeout。
+- Adapter:522–556 原最终 READY 接缝：workflow 提供真实 card candidate 及原 exact command owner 判定；card.tree.window 与当前 window/root、commandId、captured lease.taskId、isAiReplyUiOperationOwned/isBoundAiReplyUiOperationOwned、ownsCardListRequest 三元一致才 cardCommandConfirmed；已提出 card command 或 card candidate 但不确认须立即拒绝，不能 fall through。原 browse/privateSearch 条件及窗口末尾重验保留。:2488–2489 原 reserve 与 :2515 receipt 后 finish 使用同一个 request.id，:2552 signature 仍 controlPath/labelPath/controlBounds/tapBounds 原顺序；不复制签名或 request owner。
+- MomoGesturePageReadinessInspector:40/52/208/217/222 confirmedSayHiCard 默认 false 仅来自实际结构证据，并经原 bound child 关联；PopupInspector:309/387/405/421/431 及 CandidatePolicy:130/142/171 消费同一 confirmed fact，保留旧 Activity 仅其原安全启发式范围、显式 dialog/未知 dismissable 阻断与原评分。shared popup/READY 不得自行构造卡片写授权。
+- Adapter:871–876 unified entry 的 card child proof 为当前 G 原 flow waiting phase + fresh ready target + same/current window，非 Activity 名称；:2091 起、:5444、:5597 起按实际结构等待/恢复/状态。不改 B-10/B-11/B-18 门。
+- Runtime:3157 正常已持权且 verifiedEntryCardTransition 时，只有 Activity 非空才调用原 ensureAndroidRecoveryReady；空 Activity 仅准备精确命令，最终派发仍原窗口/目标/命令/lease/遮挡校验；真实 checkpoint recovery 继续原 READY。07B-1 原“所有 entry card 先 READY”描述由此纠正，不扩大为所有 child 或 recovery 的豁免。B-29 视频结构路径保持独立，不迁入 G。本次不核销 B-29 CI/真机。
+
+### 3. 生产宿主剩余接线裁决（与现有切线合并，不重建 owner）
+
+A=app/src/main/java/com/freedom/adapters/social/momo/；B=business/src/main/kotlin/com/freedom/features/aireply/。以下部分引用 7405e6b 旧锚点以对应 07B 材料；最终源定位用本轮 current blob/精确名称而非旧绝对行号。
+
+- 平台组合：现有 MomoSocialAdapter 先创建 browse/chat/session/message shared 组件，再创建同一 MomoReceivedGreetingsWorkflow，独立 checkpoint store 从 MomoSessionAdapterComponents 挪入 workflow，由原 repo 注入；共享唯一 sampleStore/contactIdentityManager/inboxIdentity/sequence 不搬。Adapter 内部以 ReceivedGreetingsPagePort 暴露 receivedGreetingsPagePort，AppCompositionRoot 原单个 adapter 构造后明确注入 Runtime，原 adapter 不再实现专属 port。workflow 持有原专属状态/快照 coordinator，原 init restore 只执行一次；注入只读窄能力或实际 shared owner，不传整个 Runtime/Adapter，不创建第二 gateway、gesture、OCR、sample 或 scheduler。原 :315–338 readiness callback 等共享依赖在实际调用前必须已初始化。
+- list fingerprint：原 Adapter:4509 isReceivedGreetingsListConfirmed 只是 isReceivedGreetingsListStructureVisible 的结构别名，原 :4526–4533 raw root/当前窗口双校验；与 :647、:8365/8373 私聊 identity return 的保护归 shared/page/MomoReceivedGreetingsSurfaceFingerprint。第三方页面未来仍存在，不能因退役删除原识别、NON_CHAT 和写拒绝事实。原 listWindowIdentity 字段不变。:1586–1628 公共导航 scanner/拦截诊断沿 R2-02；不把通用观察和历史诊断删作业务。
+- identity：原 Adapter:7949–7954/8887–8889 四个招呼 pending gesture 条件抽到 workflow.isNavigationGestureBusy():Boolean，保留失败与原日志单独 sayHiGestureInFlight 值。:5125 greetingIdentityChildCurrent 在 :7965/8053/8151/8233/8396/8407 的同一共享 child 接入：非 G 原 true；G 必须 pendingGreetingDetailIdentityAnchor === anchor && greetingRowVisitCurrent()，由原父访问提供 ownerCurrent，不能用 equals 或回调时重选目标。Components:177–198 ObservedDetailIdentityAnchor namespace GREETING_DETAIL vs OBSERVED_DETAIL 保留原 hash 字节和顺序；父访问提供原 namespace/原 header predicate（G matchChatHeader，P extractChatPeerName==normalizeIdentityDisplayName），shared 执行不改。:7576 finishGreetingDetailIdentityRecheck 原子事务验证返回后、公共 snapshot 前调用。
+- 读取/生命周期：旧 Adapter:7578–7593 dedicated-list guard 归 workflow，返回原 placeholder 或 null；公共 inspectChatPage 非空时清 observedOcrPageTree 并 return，否则正常 scanner。:7847–7855 原 positionMemory.observe(result) + 变更日志归 workflow.onChatPageObserved(result)，调用位置早于共享 detail snapshot 更新。:8634–8688 lifecycle 保留统一入口，仅在原位置调用 workflow.resetRunState、positionMemory.beginRun、rowTapClickEvidence；同步/异步、异常处理和先 row 后 sample 的顺序不变。原共享诊断 reset 和 archive begin/finish 留原 owner。
+- 样本：原 Adapter:8980–9001 shared persistChatSample 每次传原 rowKeyHash、identityStatus（后者即使未选行仍返回 selectedStatus.name），workflow.sampleAttribution(): Pair<String?,String?> 提供原两值，不擅加 active 条件。SampleStore:379–387/486–487 greetingRowKeyHash/greetingIdentityStatus 历史 JSON 字段不改；未来退役仅断 provider，旧 schema 保留。recorder 注册于唯一 sessionComponents.sampleStore 建成后、首次 beginRun 前；同一 synchronized monitor 执行 run scope（当前 File、原 onArchiveWriteFailure、runAcceptingRecords 门）、reset :159、summary :721/737–739/776/832。沿用 07B-02 的 100 上限、签名、fd.sync、回滚、本地隐私；不另建 archive/lock/thread。
+- Watcher：B/MomoPageObservationCoordinator:55–62 既有 ReceivedGreetingsPageArrivalWatcher 与 :167–177 forwarding/reset 从共享观察迁到既有 G observation；Runtime/I 注入原 observationCoordinator::scheduleReadOnlyObservation、fallback/snapshot callback、retryDelay/maxRetries/fallbackDelay；不另注册 channel，公共 full/region/explicit timer/pending purpose 保持；同顺序 cancel watcher。PageRecoveryVerificationGate 专属 proof 按 R2-06，shared keyed gates 保持。
+- Runtime 剩余片段：2058–2198 原 private startup/pairWake 优先、completion return hold、inboxReturnCandidate→verify handoff→失败保存 inspection 后 return、非候选 reset、suspended private checkpoint 优先保留 I；公共 pendingNavigationSourceResult 只证明导航归属，不证明 recovery。currentEntryCardEvidence 首门 run、非 user/return/send/draft/control、CONFIRMED_PAGE、目标包、NON_CHAT、publishedRunGeneration=current 后才 07B-02 原 owner/route。旧 3014–3138 active shared recovery 只排下一观察，否则原 start(UnifiedRecoveryVerified)；原 hasSendReadObligation 优先 draft/遍历；draft pending 的 G control recovery 原 read+retry，I pairWake 等待；G 无 lease PAUSED 只读，P 原 claim；离开 detail invalidate 的 activeGreetingDetail 否决保留。旧 7050–7263 private identity、history/observed route 留 P；7400–7449 shared draft retry 保持 700L*计数、两次、retryGeneration/visit/sessionActionGeneration/AI/fresh same-window 与 trace/cancel；7500–7530 private durable request-key link 留 P。以上补 07B-02 所列实际间接片段，不搬 shared read/draft timer。
+- 对本轮目标接口的已知生产 direct consumer 全量精确索引见台账；共享 generic/member 迁移保持 R2-02–06、07A、07B 原实际源证据，不把历史 diagnostic/task-id 字符串机械当活跃依赖。无直接命中不证明无间接依赖。当前不能声称 JVM 语义签名或仓外消费者闭合。
+
+### 4. 重排后唯一施工设计阶段
+
+| 阶段 | 当前目标 |
+|---|---|
+| R2-07 | 456 文件生产覆盖及 92 名称静态引用索引完成；已知剩余宿主接线归档。不再拆子阶段。 |
+| R2-08 | 私聊与招呼设计统一裁决：目录、公共能力与配对状态权威、双方接口冲突。 |
+| R2-09 | 测试与工程检测精确迁移：实际 fixture、构造、规则、断言和负向退化。 |
+| R2-10 | 完整旧实现退役与接入清单，隔离删除模拟的验证设计；130 HOLD 裁决。 |
+| R2-11 | 汇总唯一施工材料及短提示词；最终 READY 门禁、不得交 Codex 自主审计或架构推理。 |
+
+实际限制：容器 git ls-remote DNS 失败，未取得本地 checkout；已用授权 API 完成全仓生产文本扫描及 delta。没有编译器/IDE 语义引用图、生成代码/仓外消费者证明；未执行 Kotlin/Gradle、CI、真机或删除实验。若最终签名/语义证据不足，R2-11 不得宣布 READY。仅更新设计主台账、覆盖表、端口消费表，未改生产/测试/规范/数据。本节并非 B-29 的核销或施工授权。
+
