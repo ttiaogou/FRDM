@@ -657,6 +657,72 @@ class MomoIdentityProfileRecoveryTest {
     }
 
     @Test
+    fun personalVisitActivityTransitionRequiresExactNavigationAndFreshDestinationForBothAiParents() {
+        for (taskId in listOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")) {
+            val ownership = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val lease = requireNotNull(ownership.tryAcquire(taskId, 1L))
+            val capture = MomoInboxIdentityCaptureState.ProfileCapture(5000L)
+            val source = WindowRef("com.immomo.momo", "Profile", 3L, 91)
+            val destination = source.copy(activityClass = "Dynamic", generation = 4L)
+            val bounds = ScreenRect(0, 200, 700, 1200)
+            val profile = com.freedom.features.nearbybrowse.NearbyObservation(source,
+                com.freedom.features.nearbybrowse.NearbyPage.Profile(6, bounds, false))
+            val dynamic = com.freedom.features.nearbybrowse.NearbyObservation(destination,
+                com.freedom.features.nearbybrowse.NearbyPage.Dynamic(bounds, true))
+            assertTrue(capture.beginPersonalVisit(source, lease, { 100L }, kotlin.random.Random(7)))
+            capture.profileReadCompleted = true
+            val visit = requireNotNull(capture.personalVisit)
+            val tab = (visit.plan(profile, lease) { "personal-visit-tab-$taskId" }
+                as com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Dispatch).action
+            assertTrue(visit.reserve(tab, 100L))
+            val entry = com.freedom.core.accessibility.events.SelfNavigationTransition(
+                "physical-tab", source.generation, destination.activityClass, destination.generation,
+                destination.windowId, 101L, sourceCommandId = tab.id, sourceWindowId = source.windowId)
+            assertFalse(visit.attachNavigation(entry.copy(sourceCommandId = "other"), lease))
+            assertFalse(visit.attachNavigation(entry, null))
+            assertTrue(visit.attachNavigation(entry, lease))
+            assertFalse(visit.owns(dynamic, lease)) // attached but not completed
+            assertFalse(visit.permits(dynamic, tab.id, lease)) // old command never migrates
+            assertTrue(visit.settle(tab, ActionDispatchFact.COMPLETED))
+            assertFalse(visit.owns(dynamic.copy(window = destination.copy(windowId = 92)), lease))
+            assertFalse(visit.owns(dynamic.copy(window = destination.copy(generation = 5L)), lease))
+            assertFalse(visit.owns(dynamic.copy(window = destination.copy(activityClass = "Unrelated")), lease))
+            assertFalse(visit.owns(dynamic.copy(window = destination.copy(packageName = "other")), lease))
+            assertFalse(visit.owns(dynamic.copy(page = profile.page), lease))
+            assertTrue(visit.owns(dynamic, lease))
+            val back = (visit.plan(dynamic, lease) { "personal-visit-back-$taskId" }
+                as com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Dispatch).action
+            assertEquals(destination, back.window)
+            assertEquals(com.freedom.features.nearbybrowse.NearbyActionKind.BACK, back.kind)
+            assertFalse(visit.reserve(tab, 102L))
+            assertTrue(visit.reserve(back, 102L))
+            assertTrue(visit.permits(dynamic, back.id, lease))
+            assertFalse(visit.permits(profile, back.id, lease))
+            assertTrue(visit.settle(back, ActionDispatchFact.COMPLETED))
+            val restored = profile.copy(window = source.copy(generation = 5L))
+            assertFalse(visit.owns(restored, lease))
+            val returned = com.freedom.core.accessibility.events.SelfNavigationTransition(
+                "physical-back", destination.generation, source.activityClass, restored.window.generation,
+                source.windowId, 103L, sourceCommandId = back.id, sourceWindowId = destination.windowId)
+            // Arrival evidence may be delivered after the terminal callback.
+            assertTrue(visit.attachNavigation(returned, lease))
+            assertFalse(visit.owns(restored, null))
+            assertFalse(visit.owns(restored.copy(page = dynamic.page), lease))
+            assertTrue(visit.owns(restored, lease))
+            assertEquals(com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Advanced,
+                visit.plan(restored, lease) { error("no replay on confirmed intermediate return") })
+            val exit = (visit.plan(restored, lease) { "personal-visit-exit-$taskId" }
+                as com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Dispatch).action
+            assertTrue(exit.profileExitAfterDynamic)
+            assertEquals(restored.window, exit.window)
+            assertTrue(visit.reserve(exit, 104L))
+            val replacement = requireNotNull(ownership.transfer(lease, "OTHER_TASK"))
+            assertFalse(visit.permits(restored, exit.id, replacement))
+            assertFalse(visit.attachNavigation(returned, replacement))
+        }
+    }
+
+    @Test
     fun profileReturnReservationNeverConsumesAttemptOrAcceptsOldVisitCallback() {
         val privateCapture = MomoInboxIdentityCaptureState.ProfileCapture(6000L)
         val greetingCapture = MomoInboxIdentityCaptureState.ProfileCapture(5000L)

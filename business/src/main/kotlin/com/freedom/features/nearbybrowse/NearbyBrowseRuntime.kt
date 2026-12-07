@@ -133,6 +133,71 @@ class PersonalDynamicVisit(
     private var initialProfileWindow: WindowRef? = null
     private var completedReturn = false
     private var exitProfileOnly = false
+
+    // One bounded, command-specific navigation proof belonging to this visit.
+    // It neither grants a lease nor changes the immutable source of an in-flight action.
+    private data class OwnedNavigation(
+        val action: NearbyAction,
+        val transition: SelfNavigationTransition? = null,
+        val completed: Boolean = false
+    )
+    private var ownedNavigation: OwnedNavigation? = null
+
+    /** Called only when the existing parent reserves its exact action. */
+    fun reserveOwnedNavigation(action: NearbyAction) {
+        ownedNavigation = action.takeIf {
+            it.run == generation && it.window.windowId >= 0 && it.window.activityClass.isNotBlank() &&
+                (it.kind == NearbyActionKind.DYNAMIC_TAB ||
+                    it.kind == NearbyActionKind.BACK && it.recoverySource == null &&
+                    (it.dynamicExitReason != null || it.dynamicBottom))
+        }?.let { OwnedNavigation(it) }
+    }
+
+    /** The existing dispatch ledger supplies the causal transition, not Activity alone. */
+    fun attachOwnedNavigation(evidence: SelfNavigationTransition): Boolean {
+        val pending = ownedNavigation ?: return false
+        val source = pending.action.window
+        if (evidence.sourceCommandId != pending.action.id) return false
+        if (pending.action.run != generation || evidence.actionId.isBlank() ||
+            evidence.sourceWindowId != source.windowId || evidence.sourcePageGeneration != source.generation ||
+            evidence.targetWindowId != source.windowId || evidence.targetPageGeneration <= source.generation ||
+            evidence.targetActivityClass.isBlank() || evidence.targetActivityClass == source.activityClass ||
+            evidence.intermediateWindow || evidence.observedDestination ||
+            (pending.transition != null && pending.transition != evidence)
+        ) {
+            // A conflicting report for this very command cannot become a later permission.
+            ownedNavigation = null
+            return false
+        }
+        ownedNavigation = pending.copy(transition = evidence)
+        return true
+    }
+
+    fun invalidateOwnedNavigation() { ownedNavigation = null }
+
+    /** Read-only continuity proof. Require an exact completed navigation action AND the
+     * existing fresh positive destination structure. No generic same-window promotion. */
+    fun confirmsOwnedActivityTransition(source: WindowRef, snapshot: NearbyObservation): Boolean {
+        val proof = ownedNavigation ?: return false
+        val transition = proof.transition ?: return false
+        val live = snapshot.window
+        if (!proof.completed || proof.action.run != generation || proof.action.window != source ||
+            live.packageName != source.packageName || live.windowId != source.windowId ||
+            live.generation != transition.targetPageGeneration ||
+            live.activityClass != transition.targetActivityClass
+        ) return false
+        return when (proof.action.kind) {
+            NearbyActionKind.DYNAMIC_TAB -> stage == Stage.DYNAMIC && snapshot.page is NearbyPage.Dynamic
+            NearbyActionKind.BACK -> {
+                val profile = snapshot.page as? NearbyPage.Profile ?: return false
+                val original = initialProfileWindow ?: return false
+                stage == Stage.WAIT_RETURN && completedReturn && returnedFrom == proof.action &&
+                    !profile.selected && live.packageName == original.packageName &&
+                    live.windowId == original.windowId && live.activityClass == original.activityClass
+            }
+            else -> false
+        }
+    }
     var returnedFrom: NearbyAction? = null
         private set
     var dynamicTarget: Int? = null
@@ -166,8 +231,10 @@ class PersonalDynamicVisit(
         if (stage != Stage.WAIT_RETURN || !completedReturn || profile.selected ||
             source.kind != NearbyActionKind.BACK ||
             (source.dynamicExitReason == null && !source.dynamicBottom) ||
-            snapshot.window != initialProfileWindow || snapshot.window != source.window
+            !(snapshot.window == initialProfileWindow && snapshot.window == source.window ||
+                confirmsOwnedActivityTransition(source.window, snapshot))
         ) return false
+        invalidateOwnedNavigation()
         exitProfileOnly = true
         stage = Stage.PROFILE
         return true
@@ -297,6 +364,9 @@ class PersonalDynamicVisit(
         if (action.run != generation || fact == ActionDispatchFact.ADMITTED ||
             action.kind !in setOf(NearbyActionKind.DYNAMIC_TAB, NearbyActionKind.DYNAMIC_SCROLL, NearbyActionKind.BACK)
         ) return false
+        ownedNavigation?.takeIf { it.action == action }?.let { proof ->
+            ownedNavigation = if (fact == ActionDispatchFact.COMPLETED) proof.copy(completed = true) else null
+        }
         if (fact == ActionDispatchFact.NOT_DISPATCHED) {
             if (action.kind == NearbyActionKind.DYNAMIC_SCROLL) resetScrollProof()
             return true
@@ -319,6 +389,7 @@ class PersonalDynamicVisit(
     /** The parent first retires its pending command; no cancelled receipt can be replayed. */
     fun interruptOwned(action: NearbyAction) {
         if (action.run != generation) return
+        invalidateOwnedNavigation()
         resetScrollProof()
         when (action.kind) {
             NearbyActionKind.DYNAMIC_TAB -> awaitDynamic()
@@ -387,6 +458,7 @@ class NearbyBrowseRuntime(
     fun interrupt(): NearbyAction? {
         val cancelled = pending
         pending = null
+        visit?.invalidateOwnedNavigation()
         visit?.resetScrollProof()
         // A touch suspends an in-flight action, not the already owned visit.
         // Never inherit a newly opened profile from an uncorrelated manual touch.
@@ -419,6 +491,9 @@ class NearbyBrowseRuntime(
     fun diagnosticActionId(): String? = pending?.id ?: selectedFrom?.id ?: roundActionId
 
     fun attachNavigation(evidence: SelfNavigationTransition) {
+        // The already-owned profile visit may receive the exact tab/return transition
+        // either before or after the gesture terminal. The list-entry ticket stays separate.
+        if (childWindow != null && visit?.attachOwnedNavigation(evidence) == true) return
         val source = pending?.takeIf { it.kind == NearbyActionKind.USER_TAP } ?: selectedFrom ?: return
         // Platform action ID and business command ID are distinct. The original
         // dispatch ledger, not a string convention or a matching rectangle, links them.
@@ -455,8 +530,10 @@ class NearbyBrowseRuntime(
         val window = snapshot.window
         childWindow?.let {
             // A new generation of the already owned physical child window can
-            // recover from an overlay/window event. Never adopt another window/activity.
-            return it == window || (it.windowId >= 0 && it.packageName == window.packageName &&
+            // recover from an overlay/window event. A different Activity is admitted
+            // only by this visit's exact completed navigation and positive destination.
+            return it == window || visit?.confirmsOwnedActivityTransition(it, snapshot) == true ||
+                (it.windowId >= 0 && it.packageName == window.packageName &&
                 it.windowId == window.windowId &&
                 ((it.activityClass.isNotBlank() && it.activityClass == window.activityClass &&
                     window.generation > it.generation) ||
@@ -627,6 +704,7 @@ class NearbyBrowseRuntime(
             transition = null
         }
         pending = action
+        if (phase == Phase.VISIT) visit?.reserveOwnedNavigation(action)
         reportedDecisionGap = null
         if (kind == NearbyActionKind.LIST_SCROLL) {
             roundActionId = action.id

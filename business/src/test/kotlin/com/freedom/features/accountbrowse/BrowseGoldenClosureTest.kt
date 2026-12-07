@@ -483,6 +483,91 @@ class BrowseGoldenClosureTest {
     }
 
     @Test
+    fun nearbyPersonalVisitAcceptsSameWindowNewActivityOnlyThroughItsOwnNavigation() {
+        val f = NearbyFixture()
+        f.settle(f.step(NearbyActionKind.LIST_SCROLL))
+        val tap = f.step(NearbyActionKind.USER_TAP)
+        f.attachProfile(tap, 6)
+        f.settle(tap)
+        val tab = f.step(NearbyActionKind.DYNAMIC_TAB)
+        val target = f.child.copy(activityClass = "PersonalDynamic", generation = f.child.generation + 1)
+        val dynamic = NearbyObservation(target, NearbyPage.Dynamic(f.viewport, false))
+        val entered = SelfNavigationTransition("tab-physical", tab.window.generation, target.activityClass,
+            target.generation, target.windowId, f.now, sourceCommandId = tab.id, sourceWindowId = tab.window.windowId)
+        f.runtime.attachNavigation(entered.copy(sourceCommandId = "unrelated"))
+        assertFalse(f.runtime.ownsChild(dynamic))
+        f.runtime.attachNavigation(entered)
+        assertFalse(f.runtime.ownsChild(dynamic))
+        assertTrue(f.settle(tab))
+        assertTrue(f.runtime.ownsChild(dynamic))
+        assertFalse(f.runtime.ownsChild(dynamic.copy(window = target.copy(generation = target.generation + 1))))
+        assertFalse(f.runtime.ownsChild(dynamic.copy(window = target.copy(windowId = target.windowId + 1))))
+        assertFalse(f.runtime.ownsChild(dynamic.copy(page = NearbyPage.Profile(6, f.viewport, false))))
+        f.page = dynamic
+        f.noAction(ready = false)
+        val scroll = f.step(NearbyActionKind.DYNAMIC_SCROLL)
+        assertEquals(target, scroll.window)
+        assertTrue(f.settle(scroll))
+        f.page = dynamic.copy(page = NearbyPage.Dynamic(f.viewport, true))
+        val back = f.step(NearbyActionKind.BACK)
+        assertTrue(f.settle(back))
+        val restored = f.child.copy(generation = target.generation + 1)
+        val profile = NearbyObservation(restored, NearbyPage.Profile(6, f.viewport, false))
+        assertFalse(f.runtime.ownsChild(profile))
+        f.runtime.attachNavigation(SelfNavigationTransition("back-physical", target.generation, restored.activityClass,
+            restored.generation, restored.windowId, f.now, sourceCommandId = back.id, sourceWindowId = target.windowId))
+        assertTrue(f.runtime.ownsChild(profile))
+        f.page = profile
+        f.noAction() // intermediate arrival, not the final list return
+        val exit = f.step(NearbyActionKind.BACK)
+        assertTrue(exit.profileExitAfterDynamic)
+        assertEquals(restored, exit.window)
+        assertTrue(f.settle(exit))
+        f.list()
+        f.noAction()
+        f.step(NearbyActionKind.LIST_SCROLL)
+    }
+
+    @Test
+    fun nearbyPersonalVisitRejectsConflictingOrUncompletedCrossActivityNavigation() {
+        for (failure in listOf("UNKNOWN", "NOT_DISPATCHED", "INTERMEDIATE", "WRONG_SOURCE",
+                "WRONG_WINDOW", "WRONG_GENERATION", "CONFLICT", "TOUCH")) {
+            val f = NearbyFixture()
+            f.settle(f.step(NearbyActionKind.LIST_SCROLL))
+            val tap = f.step(NearbyActionKind.USER_TAP)
+            f.attachProfile(tap, 6)
+            f.settle(tap)
+            val tab = f.step(NearbyActionKind.DYNAMIC_TAB)
+            val target = f.child.copy(activityClass = "PersonalDynamic", generation = f.child.generation + 1)
+            val dynamic = NearbyObservation(target, NearbyPage.Dynamic(f.viewport, false))
+            val proof = SelfNavigationTransition("physical-tab", tab.window.generation, target.activityClass,
+                target.generation, target.windowId, f.now, sourceCommandId = tab.id, sourceWindowId = tab.window.windowId)
+            val supplied = when (failure) {
+                "INTERMEDIATE" -> proof.copy(intermediateWindow = true)
+                "WRONG_SOURCE" -> proof.copy(sourceWindowId = tab.window.windowId + 1)
+                "WRONG_WINDOW" -> proof.copy(targetWindowId = target.windowId + 1)
+                "WRONG_GENERATION" -> proof.copy(sourcePageGeneration = tab.window.generation - 1)
+                else -> proof
+            }
+            f.runtime.attachNavigation(supplied)
+            if (failure == "CONFLICT") f.runtime.attachNavigation(proof.copy(targetActivityClass = "Unrelated"))
+            if (failure == "TOUCH") {
+                assertEquals(tab, f.runtime.interrupt())
+                assertFalse(f.settle(tab))
+            } else {
+                assertTrue(f.settle(tab, when (failure) {
+                    "UNKNOWN" -> ActionDispatchFact.UNKNOWN
+                    "NOT_DISPATCHED" -> ActionDispatchFact.NOT_DISPATCHED
+                    else -> ActionDispatchFact.COMPLETED
+                }))
+            }
+            assertFalse(f.runtime.ownsChild(dynamic))
+            f.page = dynamic
+            f.noAction()
+        }
+    }
+
+    @Test
     fun nearbyUnexpectedEntryReturnsOnlyThroughVerifiedOwnedComponent() {
         val f = NearbyFixture()
         f.settle(f.step(NearbyActionKind.LIST_SCROLL))

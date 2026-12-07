@@ -1310,8 +1310,11 @@ internal class AccessibilityServiceDependencies internal constructor(
                 is UnifiedAccessibilityEvent.NavigationObservation -> {
                     if (runSessionCoordinator.isRuntimeObserving(RunMode.AI_REPLY)) {
                         val attached = notification.attachedSelfNavigation
-                        if (attached != null) aiReplyObservationRuntime.onSelfNavigationAttached(attached)
-                        else aiReplyObservationRuntime.onUnmatchedNavigationObserved(notification.activityClass)
+                        if (attached != null) {
+                            if (momoSocialAdapterDelegate.isInitialized())
+                                momoSocialAdapter.attachAiPersonalVisitNavigation(attached)
+                            aiReplyObservationRuntime.onSelfNavigationAttached(attached)
+                        } else aiReplyObservationRuntime.onUnmatchedNavigationObserved(notification.activityClass)
                     } else if (runSessionCoordinator.isRuntimeObserving(RunMode.ACCOUNT_BROWSE)) {
                         notification.attachedSelfNavigation?.let(accountBrowseWorkflow::onSelfNavigationAttached)
                     } else if (runSessionCoordinator.isRuntimeObserving(RunMode.NEARBY_BROWSE)) {

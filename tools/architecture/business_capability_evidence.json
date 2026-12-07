@@ -460,6 +460,7 @@
       "unverifiedIdentityCannotRequestModel"
     ],
     "MomoIdentityProfileRecoveryTest": [
+      "personalVisitActivityTransitionRequiresExactNavigationAndFreshDestinationForBothAiParents",
       "duplicateNamesAreAmbiguousWithinSnapshotButDoNotCreateDurableNameContacts",
       "exhaustedProfileRoundRearmsOnlyWithOriginalFreshSource",
       "formalBodyHasPriorityOverTimestampAndNeedsNoOcrTextToBeAChatRow",
@@ -522,6 +523,8 @@
       "nearbyWriteAndReturnRemainBoundToCurrentRound",
       "nearbyUnknownEntryAndTabRecoverFromFreshOwnedPage",
       "nearbyTouchAndWindowChangeKeepOnlyTheOwnedVisit",
+      "nearbyPersonalVisitAcceptsSameWindowNewActivityOnlyThroughItsOwnNavigation",
+      "nearbyPersonalVisitRejectsConflictingOrUncompletedCrossActivityNavigation",
       "nearbyUnexpectedEntryReturnsOnlyThroughVerifiedOwnedComponent",
       "nearbySampleBudgetAndScrollEndRemainDistinctFromNaturalBottom",
       "acceptsOnlyUniqueValidLabelAndPreservesWindowEvidence",

@@ -21,6 +21,7 @@ import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.api.ActionDispatchFact
+import com.freedom.core.accessibility.events.SelfNavigationTransition
 import com.freedom.core.runtime.TaskLease
 import com.freedom.features.nearbybrowse.NearbyAction
 import com.freedom.features.nearbybrowse.NearbyActionKind
@@ -269,6 +270,7 @@ internal class MomoInboxIdentityCaptureState(
                     live.windowId == observedWindow.windowId && live.packageName == observedWindow.packageName &&
                     observedWindow.activityClass.isNotBlank() && live.activityClass == observedWindow.activityClass &&
                     live.generation > observedWindow.generation && execution.stage != PersonalDynamicVisit.Stage.PROFILE)
+                    && !execution.confirmsOwnedActivityTransition(observedWindow, snapshot)
                 ) return false
                 return when (val page = snapshot.page) {
                     is NearbyPage.Profile -> !page.selected
@@ -296,6 +298,7 @@ internal class MomoInboxIdentityCaptureState(
                     action.kind !in setOf(NearbyActionKind.DYNAMIC_TAB, NearbyActionKind.DYNAMIC_SCROLL, NearbyActionKind.BACK))
                     return false
                 pending = Pending(action, nowMs)
+                execution.reserveOwnedNavigation(action)
                 return true
             }
 
@@ -310,6 +313,13 @@ internal class MomoInboxIdentityCaptureState(
                 pending = null
                 return true
             }
+
+            @Synchronized
+            fun attachNavigation(evidence: SelfNavigationTransition, currentLease: TaskLease?): Boolean =
+                lease == currentLease && execution.attachOwnedNavigation(evidence)
+
+            @Synchronized
+            fun invalidateNavigation() = execution.invalidateOwnedNavigation()
 
             @Synchronized
             fun resetScrollProof() = execution.resetScrollProof()

@@ -1,5 +1,12 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-B-10 — 个人动态访问同窗不同 Activity 授权连续性（CI_PENDING）
+
+- 基线 PP-DEV `f4b44cf42a6d9c92d18f26d7ebbd38daf5f29fa6`；基线 CI 47770903048 动作/业务组成功，架构组失败，三处同源于 B-41 TargetAppReadiness.DiagnosticReason 未登记的 core/runtime 声明，APK 作业跳过。本批不混入 B-41 修复或 B-29 指纹治理。
+- 根因：私聊/招呼 PersonalVisit.owns、附近 matchesChild 仅接受旧 Activity 的同窗代次变化；PersonalDynamicVisit.confirmIntermediateProfileReturn 要求旧 WindowRef 完全相等。合法同一访问内切换 Activity 时，结构证据存在但事务归属丢失。
+- 现有 PersonalDynamicVisit 持有唯一原访问内导航证据，与已有 pending 动作共同生存；个人动态 tab 使用原 NAVIGATION_ENTRY 归因能力，既有统一入口转发导航事实至原 AI 访问 owner，附近复用 attachNavigation。仅精确 sourceCommand/window/generation、同包同物理窗口、非中间窗口、严格新代次、真实目标 Activity 与新鲜结构、COMPLETED 回执共同确认跨 Activity 归属；动态退出的中间资料页须回到原资料 Activity。旧动作不迁移，原 lease/READY/触摸/最终手势门禁和独立父页返回确认保留；不改手势算法、参数、指纹、默认配置、业务抽样及节律。拒绝冲突、未派发、未知结果和旧命令；未取得关联或实际结构时保持原只读重检。未新增状态所有者或第二导航账本。
+- 复用 MomoIdentityProfileRecoveryTest（两 AI 父事务）及 BrowseGoldenClosureTest（附近正向完整返回、错误转场、UNKNOWN、NOT_DISPATCHED、触摸等负例），更新业务证据映射；模拟导航证据仅为组件回放，并非真机证据。待 CI、真机同窗 Activity 切换和返回证据；本批不正式核销，不进入 B-29。
+
 ## HTA-B-41 续批 — 模型、目标应用状态、业务周期 producer（CI_PENDING）
 
 - 原始施工基线 PP-DEV `e1bc4ed7c8a841158751e4ddfe7391d138384e7f`；上一批 CI 47766543066 四个必需作业成功，CodeQL/Publish 跳过。施工期间 BIR-01-R1 文档提交 `eb0cc643de27d9db3b7c5ad5b3165603d15c6a9d` 与本批文件无重叠，按最新树叠加，不覆盖。

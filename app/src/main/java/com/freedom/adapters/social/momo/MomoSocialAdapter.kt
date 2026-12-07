@@ -6,6 +6,7 @@ import com.freedom.features.nearbybrowse.NearbyAction
 import com.freedom.features.nearbybrowse.NearbyActionKind
 import com.freedom.features.nearbybrowse.NearbyRecoverySource
 import com.freedom.features.nearbybrowse.PersonalDynamicVisit
+import com.freedom.core.accessibility.events.SelfNavigationTransition
 import com.freedom.gesture.api.GestureApi
 import com.freedom.adapters.social.momo.MomoChatPageContract.unknownChatPageSnapshot
 import com.freedom.adapters.social.momo.MomoChatPageContract.receivedGreetingsListChatPagePlaceholder
@@ -754,7 +755,7 @@ internal class MomoSocialAdapter(
             NearbyActionKind.USER_TAP -> GestureIntent.Tap(bounds, bounds, 90L,
                 feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY)
             NearbyActionKind.DYNAMIC_TAB -> GestureIntent.Tap(bounds, bounds, 90L,
-                feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_TAB)
+                feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY)
             NearbyActionKind.BACK -> return // existing shared return transaction above
             else -> {
                 val duration = loadFeedGestureProfile().durationMillis
@@ -4666,6 +4667,16 @@ internal class MomoSocialAdapter(
         }
     }
 
+    /** Feed the original unified navigation event only to the existing identity owner. */
+    internal fun attachAiPersonalVisitNavigation(transition: SelfNavigationTransition) {
+        val visit = currentAiPersonalVisit() ?: return
+        if (isPersonalVisitTouchActive()) {
+            visit.invalidateNavigation()
+            return
+        }
+        visit.attachNavigation(transition, captureOcrTaskLease())
+    }
+
     /** Read-only projection of the active identity owner, never another lease or route authority. */
     private fun currentAiPersonalVisit(taskId: String? = null): MomoInboxIdentityCaptureState.ProfileCapture.PersonalVisit? {
         val lease = captureOcrTaskLease() ?: return null
@@ -4694,6 +4705,7 @@ internal class MomoSocialAdapter(
         onBackAccepted: () -> Unit
     ): Boolean {
         val visit = capture.personalVisit ?: return false
+        if (isPersonalVisitTouchActive()) visit.invalidateNavigation()
         if (!capture.profileReadCompleted || capture.profileScrollInFlight || capture.profileBackInFlight) return true
         fun current() = ownerCurrent() && capture.personalVisit === visit && currentAiPersonalVisit() === visit
         if (!current()) return true
