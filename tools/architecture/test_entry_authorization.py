@@ -177,7 +177,7 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
 
     def test_l10c_quota_receipt_and_handoff_preserve_original_authorities(self):
         runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
-        owner = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt").read_text(encoding="utf-8")
+        owner = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/integration/paired/AiReplyTaskOwnership.kt").read_text(encoding="utf-8")
         for token in (
             "observedVisit && observedPrivateDetailVerified(snapshot)",
             "verifiedPrivateLedgerContactKey() != null",

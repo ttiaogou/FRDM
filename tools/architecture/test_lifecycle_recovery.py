@@ -89,12 +89,12 @@ REQUIRED = {
     "var checkpointNextCursorKey: String? = null\n        private set",
     "var checkpointTraversalDirection: String = \"BOTTOM_TO_TOP\"\n        private set"
   ],
-  "business/src/main/kotlin/com/freedom/features/aireply/MessageListCheckpointVerification.kt": [
+  "business/src/main/kotlin/com/freedom/features/aireply/privatemessages/recovery/MessageListCheckpointVerification.kt": [
     "observationGeneration <= lastObservationGeneration",
     "runGeneration = currentRunGeneration()",
     "schedule?.suspendForServiceDisconnect()"
   ],
-  "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsCheckpointVerification.kt": [
+  "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/recovery/ReceivedGreetingsCheckpointVerification.kt": [
     "observationGeneration <= lastObservationGeneration",
     "runGeneration = currentRunGeneration()",
     "schedule?.suspendForServiceDisconnect()"
@@ -125,7 +125,7 @@ class RecoveredDetailSearchTest(unittest.TestCase):
         self.assertIn("expected.sourceWindowKey == sourceKey", runtime)
         search = runtime[runtime.index("    private fun trySearchUnreadPrivateDetail("):
                          runtime.index("    private fun handleMessageReadBatch(")]
-        for token in ("privateListRecoveryReasonAfterObservedDetail == null",
+        for token in ("messageListCheckpointVerifier.recoveryReasonAfterObservedDetail == null",
                       "traversal.recoveringUnfinishedSession", "entry?.replyRequestKey != null",
                       "it.conversationKey == conversation && it.replyRequestKey != null",
                       "unreadableVisualReturnIdle()", "hasPendingIdentityReturnReinspectionRequest()",
@@ -536,8 +536,8 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
 
     def test_automatic_recovery_hard_guards_require_all_three_checkpoint_routes(self):
         browse = "business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicPageRecovery.kt"
-        message = "business/src/main/kotlin/com/freedom/features/aireply/MessageListCheckpointVerification.kt"
-        greetings = "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsCheckpointVerification.kt"
+        message = "business/src/main/kotlin/com/freedom/features/aireply/privatemessages/recovery/MessageListCheckpointVerification.kt"
+        greetings = "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/recovery/ReceivedGreetingsCheckpointVerification.kt"
         ai = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
         regressions = (
             (browse, "RecoveryCheckpointVerificationCoordinator(", "LocalVerifier(",
@@ -718,7 +718,7 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
                             for issue in guard.unified_recovery_adapter_registration_violations(changed)))
 
     def test_p5_rejects_missing_secondary_task_ownership_and_new_registry(self):
-        chat = "business/src/main/kotlin/com/freedom/features/aireply/ChatDetailRecoveryRouteAdapter.kt"
+        chat = "business/src/main/kotlin/com/freedom/features/aireply/privatemessages/recovery/ChatDetailRecoveryRouteAdapter.kt"
         changed = dict(self.recovery_code)
         changed[chat] = changed[chat].replace(
             "override val primaryForTask: Boolean = false",

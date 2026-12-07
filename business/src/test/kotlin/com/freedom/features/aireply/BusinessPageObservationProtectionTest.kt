@@ -1,6 +1,7 @@
 package com.freedom.features.aireply
 
 import com.freedom.features.aireply.shared.read.*
+import com.freedom.features.aireply.receivedgreetings.observation.ReceivedGreetingsPageArrivalWatcher
 import com.freedom.features.aireply.shared.reply.*
 import com.freedom.features.aireply.shared.session.*
 
@@ -245,7 +246,6 @@ class MomoPageObservationCoordinatorTest {
         var regionRefreshes = 0
         val coordinator = createCoordinator(
             scheduler = scheduler,
-            statuses = ArrayDeque(listOf(ReceivedGreetingsPageArrivalStatus.NOT_TARGET)),
             runFullInspection = { fullInspections++ },
             runRegionRefresh = { regionRefreshes++ }
         )
@@ -268,32 +268,24 @@ class MomoPageObservationCoordinatorTest {
     @Test
     fun centralCoordinatorPreservesBoundedGreetingStabilityRetriesAndConfirmation() {
         val scheduler = FakeScheduler()
-        val statuses = ArrayDeque(
-            listOf(
-                ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING,
-                ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED
-            )
-        )
         var snapshotRequests = 0
-        val coordinator = createCoordinator(
+        val watcher = createWatcher(
             scheduler = scheduler,
-            statuses = statuses,
-
             onFallback = {},
             onSnapshotRequested = { snapshotRequests++ }
         )
 
         assertEquals(
             ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING,
-            coordinator.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING)
+            watcher.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING)
         )
         assertEquals(1, scheduler.pendingCount())
         assertEquals(350L, scheduler.nextDelay())
 
-        coordinator.onPageChangeEvent()
+        watcher.onPageChangeEvent()
         assertEquals(
             ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING,
-            coordinator.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING)
+            watcher.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING)
         )
         assertEquals(1, scheduler.pendingCount())
 
@@ -301,7 +293,7 @@ class MomoPageObservationCoordinatorTest {
         assertEquals(1, snapshotRequests)
         assertEquals(
             ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED,
-            coordinator.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED)
+            watcher.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED)
         )
         assertEquals(0, scheduler.pendingCount())
     }
@@ -315,15 +307,14 @@ class MomoPageObservationCoordinatorTest {
     fun unknownPagesUseRecurringLowFrequencyFallbackAndEventsCancelIt() {
         val scheduler = FakeScheduler()
         var fallbackRequests = 0
-        val coordinator = createCoordinator(
+        val watcher = createWatcher(
             scheduler = scheduler,
-            statuses = ArrayDeque(listOf(ReceivedGreetingsPageArrivalStatus.UNKNOWN)),
             onFallback = { fallbackRequests++ }
         )
 
         assertEquals(
             ReceivedGreetingsPageArrivalStatus.UNKNOWN,
-            coordinator.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.UNKNOWN)
+            watcher.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.UNKNOWN)
         )
         assertSingleLowFrequencyFallback(scheduler)
 
@@ -331,7 +322,7 @@ class MomoPageObservationCoordinatorTest {
         assertEquals(1, fallbackRequests)
         assertSingleLowFrequencyFallback(scheduler)
 
-        coordinator.onPageChangeEvent()
+        watcher.onPageChangeEvent()
         assertEquals(0, scheduler.pendingCount())
         assertEquals(1, fallbackRequests)
     }
@@ -340,18 +331,16 @@ class MomoPageObservationCoordinatorTest {
     fun quickRetryBudgetIsBoundedAndFallbackContinuesAfterExhaustion() {
         val scheduler = FakeScheduler()
         var fallbackRequests = 0
-        val coordinator = createCoordinator(
+        val watcher = createWatcher(
             scheduler = scheduler,
-            statuses = ArrayDeque(),
-            onFallback = { fallbackRequests++ },
-            inspect = null
+            onFallback = { fallbackRequests++ }
         )
 
-        coordinator.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING)
+        watcher.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING)
         repeat(8) {
             assertEquals(350L, scheduler.nextDelay())
             scheduler.runNext()
-            coordinator.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING)
+            watcher.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING)
         }
 
         assertSingleLowFrequencyFallback(scheduler)
@@ -363,15 +352,14 @@ class MomoPageObservationCoordinatorTest {
     @Test
     fun resetCancelsSnapshotDebouncersAndArrivalWatchdog() {
         val scheduler = FakeScheduler()
-        val coordinator = createCoordinator(
-            scheduler = scheduler,
-            statuses = ArrayDeque(listOf(ReceivedGreetingsPageArrivalStatus.NOT_TARGET))
-        )
+        val coordinator = createCoordinator(scheduler = scheduler)
+        val watcher = createWatcher(scheduler, onFallback = {})
         coordinator.signalFullInspection()
-        coordinator.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.NOT_TARGET)
+        watcher.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.NOT_TARGET)
         assertEquals(2, scheduler.pendingCount())
 
         coordinator.reset()
+        watcher.reset()
 
         assertEquals(0, scheduler.pendingCount())
         assertFalse(coordinator.isFullInspectionPending())
@@ -383,7 +371,6 @@ class MomoPageObservationCoordinatorTest {
         var refreshes = 0
         val coordinator = createCoordinator(
             scheduler = scheduler,
-            statuses = ArrayDeque(),
             runRegionRefresh = { refreshes++ }
         )
         coordinator.signalRegionRefresh()
@@ -401,7 +388,7 @@ class MomoPageObservationCoordinatorTest {
     @Test
     fun explicitReplacementAndCancelledCallbackRetainCurrentPurpose() {
         val scheduler = FakeScheduler()
-        val coordinator = createCoordinator(scheduler, ArrayDeque())
+        val coordinator = createCoordinator(scheduler)
         val observed = mutableListOf<AiReplyPageReadPurpose>()
         val callback = { observed.add(coordinator.consumeFullInspectionPurpose()); Unit }
         coordinator.scheduleExplicitFullInspection(120L, AiReplyPageReadPurpose.SCROLL_AFTER, callback)
@@ -419,7 +406,7 @@ class MomoPageObservationCoordinatorTest {
     @Test
     fun retiredExplicitInspectionCannotDeliverAfterResetBoundary() {
         val scheduler = FakeScheduler()
-        val coordinator = createCoordinator(scheduler, ArrayDeque())
+        val coordinator = createCoordinator(scheduler)
         var callbacks = 0
         coordinator.scheduleExplicitFullInspection(120L, AiReplyPageReadPurpose.SCROLL_AFTER) { callbacks++ }
         coordinator.cancelExplicitInspectionHandle()
@@ -432,24 +419,30 @@ class MomoPageObservationCoordinatorTest {
 
     private fun createCoordinator(
         scheduler: FakeScheduler,
-        statuses: ArrayDeque<ReceivedGreetingsPageArrivalStatus>,
         runFullInspection: () -> Unit = {},
-        runRegionRefresh: () -> Unit = {},
-
-        onFallback: () -> Unit = {},
-        onSnapshotRequested: () -> Unit = {},
-        inspect: (() -> ReceivedGreetingsPageArrivalStatus)? = null
+        runRegionRefresh: () -> Unit = {}
     ): MomoPageObservationCoordinator = MomoPageObservationCoordinator(
         sharedCoordinator = PageObservationCoordinator(scheduler),
         fullInspectionDebounceMs = 250L,
         regionRefreshDebounceMs = 450L,
         maxEventBurstInspectionWaitMs = 1_200L,
         runFullInspection = runFullInspection,
-        runRegionRefresh = runRegionRefresh,
-        onFallbackCheckRequested = onFallback,
-        onSnapshotRequested = onSnapshotRequested,
-        fallbackDelayMs = { 60_000L }
+        runRegionRefresh = runRegionRefresh
     )
+
+    private fun createWatcher(
+        scheduler: FakeScheduler,
+        onFallback: () -> Unit,
+        onSnapshotRequested: () -> Unit = {}
+    ): ReceivedGreetingsPageArrivalWatcher {
+        val sharedCoordinator = PageObservationCoordinator(scheduler)
+        return ReceivedGreetingsPageArrivalWatcher(
+            scheduleReadOnlyObservation = sharedCoordinator::scheduleReadOnlyObservation,
+            onFallbackCheckRequested = onFallback,
+            onSnapshotRequested = onSnapshotRequested,
+            fallbackDelayMs = { 60_000L }
+        )
+    }
 
     private class FakeScheduler : TaskScheduler {
         private data class Entry(

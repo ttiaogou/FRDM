@@ -1,4 +1,6 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.privatemessages.recovery
+
+import com.freedom.features.aireply.PrivateMessagesTaskController
 
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpoint

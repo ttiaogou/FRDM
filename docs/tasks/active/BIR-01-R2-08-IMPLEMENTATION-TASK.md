@@ -95,7 +95,7 @@
 | 阶段 | HEAD/commit | CI run | 实际状态 |
 |---|---|---|---|
 | S1 | `0b791d7a21de59121196b270abf45be27964ffad` | `47810085243` | CI 全部适用 job 通过；CodeQL/publish 条件跳过；设备返回验证 NOT_RUN |
-| S2 | 本地实现与完整门禁通过；原子提交待生成 | push 后待查询 | LOCAL_PASS_CI_PENDING；私聊/招呼闭环通过，真机 NOT_RUN |
+| S2 | `e01939895af10364a6287b81ee3e09482f2357a4` | `47819067349` | 完整 CI 成功；私聊/招呼闭环通过，真机 NOT_RUN |
 | S3 | — | — | NOT_RUN |
 | S4 | — | — | NOT_RUN |
 | S5 | — | — | NOT_RUN |
@@ -103,11 +103,20 @@
 设计冻结不等于生产实现完成；目前仅施工任务书。启动后按顺序连续执行，不逐阶段等待用户确认。
 
 
-### S2 实际施工检查点（本地完整门禁通过，等待精确 SHA CI）
+### S2 实际施工检查点（精确 SHA CI 已通过）
 
 - 公共读取/OCR/会话证据/草稿/发送权威实现已迁至 `business/.../shared/{read,reply,session}/` 与 `app/.../shared/{read,reply,session}/`；原位置实现和平台读取方法体同步退役，Adapter 仅委托既有唯一 `MomoMessageAdapterComponents`。原 OCR 源树门禁（run、lease、window、textCapture、节点上限、时效）保留。
 - `latestGreetingMessageBatch` 由现有 ReceivedGreetingsTaskFlowController 持有；私聊批次、稳定视觉失败、读草稿重试、OCR 恢复及模型重试由现有 PrivateMessagesTraversalTaskExecutor 持有；send-proof retry 移至既有 MomoPageObservationCoordinator。原 read coordinator 仅留共享 read/OCR flight、通用读重试、访问代次与诊断汇总。
 - 回复来源类型移至招呼专属 `GreetingReplySource`；共享 `ReplyOriginPolicy` 通过现有注册策略区分私聊原访问链接和招呼绑定来源哈希。两业务的无回复完成事实收敛为原 draft owner 锁内按 task/visit/window 键控的集合；ledger/schema/source hash 未改变。
 - 私聊专属会话选择策略和招呼入口边界/视口证据已分别从共享会话宿主移出；共享平台会话提取器保留共同页面事实。测试与架构检查已指向实际新 owner，没有删除断言。
-- 本地验证：`:business:compileKotlin :app:compileDebugKotlin` 通过；六模块 Gradle `--rerun` 全部通过；架构测试 316 项通过；边界检查、25 项手势行为、13 组/289 份业务能力证据、15 个 XML 解析、`git diff --check` 通过。S2 精确 SHA 的 CI 尚待推送确认。
-- 下一步：S2 原子提交并等待精确 SHA CI 终态；通过后立即进入 S3。
+- 本地验证：`:business:compileKotlin :app:compileDebugKotlin` 通过；六模块 Gradle `--rerun` 全部通过；架构测试 316 项通过；边界检查、25 项手势行为、13 组/289 份业务能力证据、15 个 XML 解析、`git diff --check` 通过。S2 精确 SHA `e01939895af10364a6287b81ee3e09482f2357a4` 的 CI `47819067349` 全部适用 job 成功。
+- 真机页面与动作行为尚未执行（NOT_RUN）。S2 已提交、推送且完成 CI，进入 S3。
+
+### S3 实际施工检查点（本地完整门禁通过，等待精确 SHA CI）
+
+- 公共页面观察协调器、启动就绪协调器、恢复验证 gate/wiring、Android 恢复执行 gate 已归入 `shared/read` 与 `shared/recovery`；招呼页面 arrival watcher/recognizer 与招呼检查点/路由恢复适配器归入招呼 observation/recovery，私聊检查点/路由恢复适配器归入私聊 recovery。Runtime 直连实际 owner，迁移后的旧包位置不保留实现或兼容 forwarding properties。
+- 唯一 `TaskExecutionController` delegate 由 `shared/task/AiReplyTaskLeaseOwner` 持有，并通过原七方法窄端口提供给两个任务 controller 与 Runtime；`integration/paired/AiReplyTaskOwnership` 仅持有配额、唤醒、交接回执、暂停的私聊恢复快照及配对瞬态状态。无 greeting workflow 时 quota 不会令私聊停止（仍以现有 workflow capability gate 控制交接）。
+- 招呼 watcher 从共享页面观察协调器中完全移除：共享 coordinator 不保留招呼回调、计时参数、watcher state 或转发方法；Runtime 仍通过现有共享只读观察调度器提供 watcher 的 350ms 稳定重试、8 次上限及原随机 fallback 区间。旧两采样验证、服务/代次失效、receipt 计数与 `sessionTransitionTask` 单槽顺序不变。
+- 私聊与招呼的恢复 pending/checkpoint/source state 由各自 verifier 持有；route sample state 留在唯一共享 `PageRecoveryVerificationGate`；最后 readiness wait 属于共享观察 owner。运行时直接访问 verifier，不再通过旧字段 alias 保留第二个表面所有者。
+- 本地验证：架构 unittest 316 项通过；`verify_boundaries.py --root . --show-advisories` 通过；六模块 Gradle `--rerun` 测试通过（business 1,074 tests）；手势结果 25 项、业务能力证据 13 组/289 份、Android XML 解析、`git diff --check`、`:app:assembleDebug` 及 `:ocr-plugin:assembleDebug` 全部通过。失败的反射夹具已迁移到实际 owner 后复验通过。
+- 真机恢复、观察及配对交接未执行（NOT_RUN）。下一步为 S3 全差异审查、原子提交、推送并等待其精确 SHA 的全部适用 CI 成功，随后进入 S4。

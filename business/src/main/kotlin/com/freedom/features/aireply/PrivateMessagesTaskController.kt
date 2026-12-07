@@ -1,5 +1,7 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.shared.task.AiReplyTaskLeasePort
+
 /**
  * 私人消息任务的轻量业务控制器。
  *
@@ -8,7 +10,7 @@ package com.freedom.features.aireply
  * 旧只读模拟观察计数和随机配额不属于任务所有权，不再在此保存。
  */
 internal class PrivateMessagesTaskController(
-    private val ownership: AiReplyTaskOwnership
+    private val ownership: AiReplyTaskLeasePort
 ) {
     companion object {
         const val TASK_ID = "AI_REPLY_PRIVATE_MESSAGES"

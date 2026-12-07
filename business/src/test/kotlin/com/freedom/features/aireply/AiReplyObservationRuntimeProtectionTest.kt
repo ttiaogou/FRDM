@@ -1,5 +1,9 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.integration.paired.AiReplyTaskOwnership
+import com.freedom.features.aireply.integration.paired.AiReplyTaskSliceQuota
+import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
+
 import com.freedom.features.aireply.shared.read.*
 import com.freedom.features.aireply.shared.reply.*
 import com.freedom.features.aireply.shared.session.*
@@ -10810,10 +10814,10 @@ class AiReplyObservationRuntimeTest {
         // been admitted. This fixture adds only that parent lease; recovery contexts still
         // gate every operation, and cold-detail protection tests use the production entry
         // directly without the fixture.
-        val taskOwnership = AiReplyObservationRuntime::class.java.getDeclaredField("taskOwnership")
+        val taskLeaseOwner = AiReplyObservationRuntime::class.java.getDeclaredField("taskLeaseOwner")
             .apply { isAccessible = true }.get(runtime)
-        val activeTaskId = taskOwnership.javaClass.getDeclaredMethod("activeTaskId")
-            .apply { isAccessible = true }.invoke(taskOwnership)
+        val activeTaskId = taskLeaseOwner.javaClass.getDeclaredMethod("activeTaskId")
+            .apply { isAccessible = true }.invoke(taskLeaseOwner)
         if (activeTaskId == null) {
             val claimed = AiReplyObservationRuntime::class.java.getDeclaredMethod(
                 "claimTaskOwnership", String::class.java, String::class.java, Boolean::class.javaPrimitiveType

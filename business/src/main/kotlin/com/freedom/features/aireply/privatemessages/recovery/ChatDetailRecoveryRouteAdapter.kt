@@ -1,4 +1,6 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.privatemessages.recovery
+
+import com.freedom.features.aireply.PrivateMessagesTaskController
 
 import com.freedom.core.runtime.PageFingerprint
 import com.freedom.core.runtime.PageRecoveryRouteAdapter

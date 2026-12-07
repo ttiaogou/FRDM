@@ -1,4 +1,4 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.shared.recovery
 
 import com.freedom.core.runtime.RunMode
 import com.freedom.core.runtime.TargetAppReadinessSnapshot

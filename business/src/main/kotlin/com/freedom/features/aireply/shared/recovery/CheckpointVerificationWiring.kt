@@ -1,4 +1,4 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.shared.recovery
 
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot

@@ -1,4 +1,4 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.receivedgreetings.observation
 
 import com.freedom.core.runtime.ScheduledTask
 
@@ -21,7 +21,7 @@ internal class ReceivedGreetingsPageArrivalWatcher(
 ) {
     private var retryTask: ScheduledTask? = null
     private var fallbackTask: ScheduledTask? = null
-    private var generation = 0L
+    private var watchGeneration = 0L
     private var fallbackGeneration = 0L
     private var stabilityRetryCount = 0
 
@@ -48,7 +48,7 @@ internal class ReceivedGreetingsPageArrivalWatcher(
     }
 
     fun reset() {
-        generation++
+        watchGeneration++
         retryTask?.cancel()
         retryTask = null
         cancelFallbackCheck()
@@ -81,9 +81,9 @@ internal class ReceivedGreetingsPageArrivalWatcher(
     private fun scheduleStabilityRetry() {
         if (retryTask != null) return
         stabilityRetryCount++
-        val expectedGeneration = generation
+        val expectedGeneration = watchGeneration
         retryTask = scheduleReadOnlyObservation(retryDelayMs) retry@{
-            if (expectedGeneration != generation) return@retry
+            if (expectedGeneration != watchGeneration) return@retry
             retryTask = null
             onSnapshotRequested()
         }
@@ -92,10 +92,10 @@ internal class ReceivedGreetingsPageArrivalWatcher(
     private fun scheduleFallbackCheck() {
         if (fallbackTask != null) return
         val delayMs = fallbackDelayMs().coerceAtLeast(1L)
-        val expectedGeneration = generation
+        val expectedGeneration = watchGeneration
         val expectedFallbackGeneration = ++fallbackGeneration
         fallbackTask = scheduleReadOnlyObservation(delayMs) fallback@{
-            if (expectedGeneration != generation ||
+            if (expectedGeneration != watchGeneration ||
                 expectedFallbackGeneration != fallbackGeneration
             ) return@fallback
             fallbackTask = null

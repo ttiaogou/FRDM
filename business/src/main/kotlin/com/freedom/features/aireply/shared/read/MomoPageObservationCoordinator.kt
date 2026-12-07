@@ -1,18 +1,18 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.shared.read
 
 import com.freedom.features.aireply.shared.read.AiReplyPageReadPurpose
+import com.freedom.features.aireply.stabilizeConfirmedChatList
 
 import com.freedom.core.runtime.PageObservationCoordinator
 import com.freedom.core.runtime.PageObservationSubscription
 import com.freedom.core.runtime.ScheduledTask
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot
-import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
 
 /**
- * AI Reply registrations in the service-scoped page-observation coordinator plus its greetings
- * arrival scheduler. The generic coalescing mechanism is shared with AccountBrowse; page
- * recognition and stability confirmation are supplied by the unified AI Reply observation path.
+ * AI Reply registrations in the service-scoped page-observation coordinator. The generic
+ * coalescing mechanism is shared with AccountBrowse; page recognition and stability confirmation
+ * are supplied by the unified AI Reply observation path.
  */
 internal class MomoPageObservationCoordinator(
     sharedCoordinator: PageObservationCoordinator,
@@ -21,11 +21,6 @@ internal class MomoPageObservationCoordinator(
     maxEventBurstInspectionWaitMs: Long,
     runFullInspection: () -> Unit,
     runRegionRefresh: () -> Unit,
-    onFallbackCheckRequested: () -> Unit,
-    onSnapshotRequested: () -> Unit = {},
-    retryDelayMs: Long = 350L,
-    maxStabilityRetries: Int = 8,
-    fallbackDelayMs: () -> Long,
     isObservationActive: () -> Boolean = { true },
     private val createTrace: (String, Long) -> (String, String) -> Unit = { _, _ -> { _, _ -> } }
 ) {
@@ -42,6 +37,7 @@ internal class MomoPageObservationCoordinator(
     /** Last positively confirmed inbox anchor; survives only same-window transient UNKNOWN samples. */
     var lastConfirmedChatListInspection: ChatPageSnapshot? = null
     var lastRegionFingerprint = ""
+    var lastRecoveryAndroidReadinessWait: String? = null
     private val fullPageChannel: PageObservationSubscription = observationCoordinator.registerChannel(
         channelId = FULL_INSPECTION_CHANNEL,
         quietPeriodMs = fullInspectionDebounceMs,
@@ -55,14 +51,6 @@ internal class MomoPageObservationCoordinator(
         maxWaitMs = maxEventBurstInspectionWaitMs,
         onObservationRequested = runRegionRefresh,
         isEnabled = isObservationActive
-    )
-    private val receivedGreetingsWatcher = ReceivedGreetingsPageArrivalWatcher(
-        scheduleReadOnlyObservation = observationCoordinator::scheduleReadOnlyObservation,
-        onFallbackCheckRequested = onFallbackCheckRequested,
-        onSnapshotRequested = onSnapshotRequested,
-        retryDelayMs = retryDelayMs,
-        maxStabilityRetries = maxStabilityRetries,
-        fallbackDelayMs = fallbackDelayMs
     )
 
     fun hasExplicitInspection(): Boolean = pageInspectionTask != null
@@ -168,17 +156,9 @@ internal class MomoPageObservationCoordinator(
 
     fun isFullInspectionPending(): Boolean = fullPageChannel.isPending()
 
-    fun onPageChangeEvent() = receivedGreetingsWatcher.onPageChangeEvent()
-
-    fun onPageSnapshotAvailable(status: ReceivedGreetingsPageArrivalStatus): ReceivedGreetingsPageArrivalStatus =
-        receivedGreetingsWatcher.onPageSnapshotAvailable(status)
-
-    fun resetReceivedGreetingsWatch() = receivedGreetingsWatcher.reset()
-
     fun reset() {
         fullPageChannel.cancel()
         regionRefreshChannel.cancel()
-        receivedGreetingsWatcher.reset()
     }
 
     private companion object {

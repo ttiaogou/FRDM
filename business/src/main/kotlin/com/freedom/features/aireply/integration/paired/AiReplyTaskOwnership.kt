@@ -1,8 +1,7 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.integration.paired
 
 import com.freedom.core.runtime.ScheduledTask
-import com.freedom.core.runtime.TaskCoordinator
-import com.freedom.core.runtime.TaskExecutionController
+import com.freedom.features.recovery.RecoveryContext
 
 /** Shared business yield reason; neither a lease release nor a traversal state. */
 internal enum class AiReplyTaskYieldReason {
@@ -45,14 +44,10 @@ internal class AiReplyTaskSliceQuota {
 }
 
 /**
- * AI Reply 对通用任务执行控制器的领域适配门面。
- * 私聊与收到招呼共享同一个控制器实例，以支持原子租约转交。
+ * Owns state for the private-messages/received-greetings paired workflow.
+ * Task leases remain owned by the shared AiReplyTaskLeaseOwner.
  */
-internal class AiReplyTaskOwnership(
-    coordinator: TaskCoordinator?,
-    currentRunGeneration: () -> Long,
-    onLog: (String) -> Unit
-) {
+internal class AiReplyTaskOwnership {
     // R07-G: run-local paired-task scheduling facts; the delegate alone owns leases.
     // Task-local yield and pair wake are independent facts.
     var privateToGreetingsHandoff: AiReplyTaskYieldReason? = null
@@ -90,6 +85,20 @@ internal class AiReplyTaskOwnership(
     /** Limits repeated handoff lease churn while the original private checkpoint stays pending. */
     val crossTaskGreetingsHandoffRetryGate = CrossTaskGreetingsHandoffRetryGate()
     var crossTaskGreetingsHandoffRetryTask: ScheduledTask? = null
+    var suspendedPrivateRecovery: RecoveryContext.Snapshot? = null
+        private set
+    var greetingsPageProbePending = false
+    var greetingsOwnershipRecheckPending = false
+    var greetingsProbeOrdinaryInboxConfirmed = false
+    var greetingsProbePrivateRouteWon = false
+
+    fun retainSuspendedPrivateRecovery(snapshot: RecoveryContext.Snapshot) {
+        suspendedPrivateRecovery = snapshot
+    }
+
+    fun clearSuspendedPrivateRecovery() {
+        suspendedPrivateRecovery = null
+    }
 
     fun retainPrivateQuotaReceipt(sendConfirmationId: String, participantKey: String = sendConfirmationId) {
         if (sendConfirmationId.isBlank() || participantKey.isBlank() || privateQuotaReturnReady ||
@@ -202,23 +211,4 @@ internal class AiReplyTaskOwnership(
         crossTaskGreetingsHandoffRetryGate.reset()
     }
 
-    private val delegate = TaskExecutionController(
-        coordinator = coordinator,
-        currentRunGeneration = currentRunGeneration,
-        onLog = onLog
-    )
-
-    fun beginRun(generation: Long) = delegate.beginRun(generation)
-
-    fun claim(taskId: String, reason: String): Boolean = delegate.claim(taskId, reason)
-
-    fun owns(taskId: String): Boolean = delegate.owns(taskId)
-
-    fun activeTaskId(): String? = delegate.activeTaskId()
-
-    fun release(taskId: String, reason: String): Boolean = delegate.release(taskId, reason)
-
-    fun releaseCurrent(reason: String) = delegate.releaseCurrent(reason)
-
-    fun reset(reason: String) = delegate.reset(reason)
 }

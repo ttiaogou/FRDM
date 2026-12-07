@@ -1,10 +1,14 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.privatemessages.recovery
+
+import com.freedom.features.aireply.PrivateMessagesTaskController
+import com.freedom.features.aireply.PrivateListRecoveryFaultEvidence
+import com.freedom.features.aireply.assessPrivateListRecoveryFault
+import com.freedom.features.aireply.shared.recovery.CheckpointVerificationWiring
 
 import com.freedom.core.runtime.TaskScheduler
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot
-import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
-import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
+import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpoint
 import com.freedom.features.recovery.RecoveryCheckpointAdapterContext
 import com.freedom.features.recovery.RecoveryEventIdentity
 import com.freedom.features.recovery.RecoveryCheckpointRestoreSource
@@ -16,13 +20,13 @@ import com.freedom.features.recovery.RecoveryTransactionState
 import com.freedom.features.recovery.UnifiedRecoveryTransactionManager
 
 /**
- * 收到招呼持久化检查点的只读验证入口。
+ * 消息列表检查点的只读验证接线。页面身份与结构指纹由原 AI 页面观察链提供；
+ * 只调用通用检查点验证器，不获取 UI 租约、不推进遍历游标、不执行任何手势。
  *
- * 使用 3-A 的映射契约与统一验证器；页面指纹仍由 ChatPagePort 从当前真实窗口采集。
- * 本类不会恢复旧节点、操作 UI、恢复延期队列或转交任务租约。
- * 当前招呼业务阶段必须来自已有任务状态，不能由检查点记录中的行号/延期队列推断。
+ * 旧代次、错误路由及不稳定页面不能完成恢复；页面结构变化会重新执行两次新鲜采样，
+ * 业务检查点仍由原来的 PrivateMessagesTraversalCheckpointRepository 负责保存。
  */
-internal class ReceivedGreetingsCheckpointVerification(
+internal class MessageListCheckpointVerification(
     private val scheduler: TaskScheduler,
     private val targetPackage: () -> String,
     private val currentRunGeneration: () -> Long,
@@ -31,68 +35,80 @@ internal class ReceivedGreetingsCheckpointVerification(
     private val scheduleRepository: RecoveryScheduleRepository? = null,
     private val recoveryTransactionManager: UnifiedRecoveryTransactionManager? = null
 ) {
+    var checkpointRestored = false
+    var checkpointForUnified: PrivateMessagesTraversalCheckpoint? = null
+    var checkpointRestoreSource = RecoveryCheckpointRestoreSource.PROCESS_RESTART
+    var recoveryReasonAfterObservedDetail: String? = null
+    var messageRecoveryVerificationPending = false
+
     private data class Binding(
         val checkpointId: String,
         val savedAtEpochMs: Long,
-        val executionPhase: String,
+        val phase: String,
         val runGeneration: Long,
-        val pageFingerprint: String
+        val pageFingerprint: String,
+        val admittedFaultEvidence: PrivateListRecoveryFaultEvidence?
     )
 
-    private val adapter = ReceivedGreetingsRecoveryCheckpointAdapter()
+    private val adapter = PrivateMessagesRecoveryCheckpointAdapter()
     private var schedule: RecoveryScheduler? = null
     private var verifier: RecoveryCheckpointVerificationCoordinator? = null
     private var binding: Binding? = null
     private var lastObservationGeneration = -1L
 
-    // Route-specific read-only retry debt; the shared plan still owns its own timer.
-    var receivedGreetingsRecoveryRetryAttempt = 0
+    // One-shot observation retry debt before or outside the retained checkpoint plan.
+    var messageRecoveryRetryAttempt = 0
 
     fun observe(
-        checkpoint: MomoSayHiTraversalCheckpointRecord,
+        checkpoint: PrivateMessagesTraversalCheckpoint,
         checkpointId: String,
         recoveryReason: String,
         restoreSource: RecoveryCheckpointRestoreSource,
         snapshot: ChatPageSnapshot,
         pageFingerprint: String,
         routeVerified: Boolean,
-        executionStatus: ReceivedGreetingsTraversalStatus,
-        observationGeneration: Long
+        observationGeneration: Long,
+        originalFaultEvidence: PrivateListRecoveryFaultEvidence =
+            assessPrivateListRecoveryFault(checkpoint, recoveryReason, snapshot)
     ): RecoveryCheckpointVerificationResult {
         if (observationGeneration <= lastObservationGeneration) {
             return RecoveryCheckpointVerificationResult.StaleEvidence
         }
         if (!routeVerified ||
             snapshot.packageName != targetPackage() ||
-            snapshot.pageKind != ChatPageKind.NON_CHAT ||
+            snapshot.pageKind != ChatPageKind.CHAT_LIST ||
             pageFingerprint.isBlank()
         ) return reject(observationGeneration)
 
         lastObservationGeneration = observationGeneration
-        val current = Binding(
+        val newBinding = Binding(
             checkpointId = checkpointId,
             savedAtEpochMs = checkpoint.savedAtEpochMs,
-            executionPhase = executionStatus.name,
+            phase = checkpoint.phase,
             runGeneration = currentRunGeneration(),
-            pageFingerprint = pageFingerprint
+            pageFingerprint = pageFingerprint,
+            // A scope transition (local remediation vs fully cleared) requires its
+            // own two samples without changing the adapter's actual page fingerprint.
+            admittedFaultEvidence = originalFaultEvidence.takeIf { it.allowsResume }
         )
-        if (verifier == null || binding != current) {
+        if (verifier == null || binding != newBinding) {
             // A fresh binding invalidates only this checkpoint's verification lane.
             // The primary UNKNOWN transaction and durable business cursor remain owned elsewhere.
             restartVerificationLane()
+            // Never use an old viewport or contact name as a page fingerprint. The caller passes
+            // the existing recoveryStructuralKey obtained from a fresh, route-matched read.
             val unified = adapter.adapt(
                 checkpoint,
                 RecoveryCheckpointAdapterContext(
                     checkpointId = checkpointId,
                     runGeneration = currentRunGeneration(),
                     targetPackage = targetPackage(),
-                    pageType = ChatPageKind.NON_CHAT.name,
+                    pageType = ChatPageKind.CHAT_LIST.name,
                     pageFingerprint = pageFingerprint,
-                    recoveryReason = recoveryReason,
-                    executionPhase = executionStatus.name
+                    recoveryReason = recoveryReason
                 )
             )
-            val readOnlySchedule = schedule ?: RecoveryScheduler(
+            val observationSchedule = schedule ?: RecoveryScheduler(
                 scheduler = scheduler,
                 nowEpochMs = System::currentTimeMillis,
                 onReadOnlyObservation = { onReadOnlyObservation() },
@@ -103,49 +119,77 @@ internal class ReceivedGreetingsCheckpointVerification(
                 transaction = CheckpointVerificationWiring.newDispatcher(
                     onLog, recoveryTransactionManager, VERIFICATION_LANE
                 ),
-                scheduler = readOnlySchedule,
+                scheduler = observationSchedule,
                 onLog = onLog
             ).also { it.restore(unified, restoreSource) }
-            binding = current
+            binding = newBinding
         }
-        return requireNotNull(verifier).observe(
-            CheckpointVerificationWiring.verifiedEvidence(
-                snapshot = snapshot,
-                pageFingerprint = pageFingerprint,
+        val evidence = if (!originalFaultEvidence.allowsResume) {
+            // Both outcomes must cross the same shared observation boundary.
+            onLog("消息列表统一检查点[ORIGINAL_FAULT_WAIT]：reason=$recoveryReason；" +
+                "evidence=${originalFaultEvidence.name}；原始业务阻塞未解除，不确认恢复")
+            CheckpointVerificationWiring.rejectedEvidence(
+                runGeneration = currentRunGeneration(),
+                observationGeneration = observationGeneration
+            )
+        } else CheckpointVerificationWiring.verifiedEvidence(
+            snapshot = snapshot,
+            pageFingerprint = pageFingerprint,
+            runGeneration = currentRunGeneration(),
+            observationGeneration = observationGeneration
+        )
+        return requireNotNull(verifier).observe(evidence)
+    }
+
+    /** A new non-matching observation invalidates earlier stable samples, not the checkpoint. */
+    fun reject(observationGeneration: Long): RecoveryCheckpointVerificationResult {
+        if (observationGeneration <= lastObservationGeneration) {
+            return RecoveryCheckpointVerificationResult.StaleEvidence
+        }
+        lastObservationGeneration = observationGeneration
+        val activeVerifier = verifier ?: return RecoveryCheckpointVerificationResult.NoActiveCheckpoint
+        return activeVerifier.observe(
+            CheckpointVerificationWiring.rejectedEvidence(
                 runGeneration = currentRunGeneration(),
                 observationGeneration = observationGeneration
             )
         )
     }
 
-    /** 错误页面、未知状态与路由缺失须使上次采样失效；不能删除业务检查点。 */
-    fun reject(observationGeneration: Long): RecoveryCheckpointVerificationResult {
-        if (observationGeneration <= lastObservationGeneration) {
-            return RecoveryCheckpointVerificationResult.StaleEvidence
-        }
-        lastObservationGeneration = observationGeneration
-        return verifier?.observe(
-            CheckpointVerificationWiring.rejectedEvidence(
-                runGeneration = currentRunGeneration(),
-                observationGeneration = observationGeneration
-            )
-        ) ?: RecoveryCheckpointVerificationResult.NoActiveCheckpoint
-    }
-
-    /** 适配器二次确认或租约尚未通过时，不可复用已得到的两次采样凭证。 */
-    fun deferResume() {
+    /** On a denied task lease, require fresh verification again instead of reusing ResumeReady. */
+    fun deferOwnership() {
         restartVerificationLane()
         verifier = null
         binding = null
     }
 
-    /** 仅供任务协调者在完成页面/租约确认后调用。 */
+    /** A verified cross-task handoff suspends callbacks, not the original retry plan. */
+    fun suspendForTaskHandoff() {
+        deferOwnership()
+        schedule?.suspendForServiceDisconnect()
+    }
+
+    fun hasRetainedObservationPlan(): Boolean = schedule?.currentPlan() != null
+
+    /** Only the task owner can acknowledge the shared proof after reclaiming its UI lease. */
     fun completeResume(): Boolean {
-        val active = verifier ?: return false
-        if (active.state() != RecoveryTransactionState.RESUMING || !active.completeResume()) return false
+        val current = verifier ?: return false
+        if (current.state() != RecoveryTransactionState.RESUMING || !current.completeResume()) {
+            return false
+        }
         verifier = null
         binding = null
         return true
+    }
+
+    /** Service boundaries invalidate all pending read-only callbacks and verification samples. */
+    fun reset() {
+        restartVerificationLane()
+        schedule?.suspendForServiceDisconnect()
+        schedule = null
+        verifier = null
+        binding = null
+        lastObservationGeneration = -1L
     }
 
 
@@ -158,8 +202,8 @@ internal class ReceivedGreetingsCheckpointVerification(
         val previous = binding ?: return
         recoveryTransactionManager?.restartVerificationLane(
             RecoveryEventIdentity(
-                taskId = ReceivedGreetingsTaskController.TASK_ID,
-                routeId = ReceivedGreetingsTaskController.TASK_ID,
+                taskId = PrivateMessagesTaskController.TASK_ID,
+                routeId = PrivateMessagesTaskController.TASK_ID,
                 runGeneration = previous.runGeneration,
                 checkpointId = previous.checkpointId,
                 observationGeneration = lastObservationGeneration.coerceAtLeast(0L)
@@ -169,18 +213,8 @@ internal class ReceivedGreetingsCheckpointVerification(
     }
 
     private companion object {
-        const val VERIFICATION_LANE = "AI_REPLY_RECEIVED_GREETINGS_CHECKPOINT"
+        const val VERIFICATION_LANE = "AI_REPLY_PRIVATE_MESSAGES_CHECKPOINT"
     }
 
     fun hasActiveVerification(): Boolean = verifier != null
-
-    /** 服务中断时取消旧定时器；下次必须使用新鲜快照重新验证。 */
-    fun reset() {
-        restartVerificationLane()
-        schedule?.suspendForServiceDisconnect()
-        schedule = null
-        verifier = null
-        binding = null
-        lastObservationGeneration = -1L
-    }
 }

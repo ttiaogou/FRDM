@@ -1,4 +1,4 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.shared.read
 
 import com.freedom.core.runtime.ScheduledTask
 import com.freedom.core.runtime.TaskScheduler
@@ -84,7 +84,7 @@ internal class AiReplyStartupReadinessCoordinator(
         cancelRecovery()
     }
 
-    fun markReceivedGreetingsWorkAreaConfirmed() {
+    fun markVerifiedWorkAreaAdmitted() {
         initializationPending = false
         workAreaConfirmed = true
         cancelRecovery()

@@ -1,5 +1,7 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.shared.task.AiReplyTaskLeaseOwner
+
 
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.accessibility.api.NodePath
@@ -191,7 +193,7 @@ class TaskLeaseLifecycleVerificationTest {
     @Test
     fun normalCompletionReleasesTheExactGreetingsLease() {
         val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
-        val ownership = AiReplyTaskOwnership(coordinator, { 1L }, {})
+        val ownership = AiReplyTaskLeaseOwner(coordinator, { 1L }, {})
         ownership.beginRun(1L)
         val flow = ReceivedGreetingsTaskFlowController(ownership, FakePagePort())
         assertTrue(flow.claimOwnership("test"))
@@ -235,7 +237,7 @@ class TaskLeaseLifecycleVerificationTest {
     @Test
     fun releasedLeaseRejectsLateEventFromTheOldTask() {
         val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
-        val ownership = AiReplyTaskOwnership(coordinator, { 1L }, {})
+        val ownership = AiReplyTaskLeaseOwner(coordinator, { 1L }, {})
         ownership.beginRun(1L)
         val flow = ReceivedGreetingsTaskFlowController(ownership, FakePagePort())
         assertTrue(flow.claimOwnership("test"))
@@ -266,7 +268,7 @@ class TaskLeaseLifecycleVerificationTest {
     @Test
     fun transferredLeaseAllowsPrivateMessagesToResumeAfterGreetingsReturn() {
         val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
-        val ownership = AiReplyTaskOwnership(coordinator, { 1L }, {})
+        val ownership = AiReplyTaskLeaseOwner(coordinator, { 1L }, {})
         ownership.beginRun(1L)
         val greetings = ReceivedGreetingsTaskController(ownership)
         val privateMessages = PrivateMessagesTaskController(ownership)
@@ -279,7 +281,7 @@ class TaskLeaseLifecycleVerificationTest {
     }
 
     private fun flow(port: FakePagePort): ReceivedGreetingsTaskFlowController {
-        val ownership = AiReplyTaskOwnership(
+        val ownership = AiReplyTaskLeaseOwner(
             TaskCoordinator(UiOperationOwnershipCoordinator()),
             { 1L },
             {}

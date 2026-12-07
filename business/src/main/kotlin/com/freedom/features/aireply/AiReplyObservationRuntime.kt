@@ -2,7 +2,9 @@ package com.freedom.features.aireply
 
 import com.freedom.features.aireply.shared.read.AiReplyPageReadCoordinator
 import com.freedom.features.aireply.shared.read.AiReplyPageReadPurpose
+import com.freedom.features.aireply.shared.read.AiReplyStartupReadinessCoordinator
 import com.freedom.features.aireply.shared.read.ChatMessageReadCoordinator
+import com.freedom.features.aireply.shared.read.MomoPageObservationCoordinator
 import com.freedom.features.aireply.shared.read.captureOutgoingSendEvidenceKeys
 import com.freedom.features.aireply.shared.read.countMergedOcrTargets
 import com.freedom.features.aireply.shared.read.createOcrDebugFingerprint
@@ -26,6 +28,21 @@ import com.freedom.features.aireply.shared.session.searchChatWindowSessionKey
 import com.freedom.features.aireply.shared.session.verifiedPlatformContactId
 import com.freedom.features.aireply.shared.session.verifyChatWindowEvidence
 import com.freedom.features.aireply.shared.session.windowSessionKey
+import com.freedom.features.aireply.integration.paired.AiReplyTaskOwnership
+import com.freedom.features.aireply.integration.paired.AiReplyTaskSliceQuota
+import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
+import com.freedom.features.aireply.integration.paired.CrossTaskGreetingsHandoffRetryGate
+import com.freedom.features.aireply.privatemessages.recovery.ChatDetailRecoveryRouteAdapter
+import com.freedom.features.aireply.privatemessages.recovery.MessageListCheckpointVerification
+import com.freedom.features.aireply.privatemessages.recovery.MessageListRecoveryRouteAdapter
+import com.freedom.features.aireply.receivedgreetings.observation.MomoReceivedGreetingsPageRecognizer
+import com.freedom.features.aireply.receivedgreetings.observation.ReceivedGreetingsPageArrivalWatcher
+import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsCheckpointVerification
+import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsRecoveryRouteAdapter
+import com.freedom.features.aireply.shared.recovery.AndroidRecoveryExecutionGate
+import com.freedom.features.aireply.shared.recovery.CheckpointVerificationWiring
+import com.freedom.features.aireply.shared.recovery.PageRecoveryVerificationGate
+import com.freedom.features.aireply.shared.task.AiReplyTaskLeaseOwner
 
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.BusinessCycleOrigin
@@ -380,16 +397,17 @@ class AiReplyObservationRuntime(
         )
     }
 
-    private val taskOwnership = AiReplyTaskOwnership(
+    private val taskLeaseOwner = AiReplyTaskLeaseOwner(
         coordinator = taskCoordinator,
         currentRunGeneration = currentRunGeneration,
         onLog = onLog
     )
+    private val taskOwnership = AiReplyTaskOwnership()
     private val privateMessagesTaskController = PrivateMessagesTaskController(
-        ownership = taskOwnership
+        ownership = taskLeaseOwner
     )
     private val receivedGreetingsTaskFlow = ReceivedGreetingsTaskFlowController(
-        ownership = taskOwnership,
+        ownership = taskLeaseOwner,
         pagePort = chatPagePort
     )
     private val privateMessagesTaskExecutor by lazy(LazyThreadSafetyMode.NONE) {
@@ -427,6 +445,20 @@ class AiReplyObservationRuntime(
     private fun observeReceivedGreetingsPageForUnifiedValidation(): ReceivedGreetingsPageArrivalStatus =
         receivedGreetingsPageRecognizer.recognize()
 
+    private val receivedGreetingsPageArrivalWatcher by lazy(LazyThreadSafetyMode.NONE) {
+        ReceivedGreetingsPageArrivalWatcher(
+            scheduleReadOnlyObservation = sharedPageObservationCoordinator::scheduleReadOnlyObservation,
+            onFallbackCheckRequested = ::requestReceivedGreetingsFallbackCheck,
+            onSnapshotRequested = ::requestReceivedGreetingsSnapshot,
+            retryDelayMs = 350L,
+            maxStabilityRetries = 8,
+            fallbackDelayMs = {
+                chooseRandomInt(LOW_FREQUENCY_IDLE_MIN_SECONDS, LOW_FREQUENCY_IDLE_MAX_SECONDS)
+                    .coerceIn(LOW_FREQUENCY_IDLE_MIN_SECONDS, LOW_FREQUENCY_IDLE_MAX_SECONDS) * 1_000L
+            }
+        )
+    }
+
     private val pageObservationCoordinator by lazy(LazyThreadSafetyMode.NONE) {
         MomoPageObservationCoordinator(
             sharedCoordinator = sharedPageObservationCoordinator,
@@ -437,12 +469,6 @@ class AiReplyObservationRuntime(
                 if (!hasProtectedPrivateInspection() && !hasProtectedSendInspection()) runFullInspection()
             },
             runRegionRefresh = ::runRegionRefresh,
-            onFallbackCheckRequested = ::requestReceivedGreetingsFallbackCheck,
-            onSnapshotRequested = ::requestReceivedGreetingsSnapshot,
-            fallbackDelayMs = {
-                chooseRandomInt(LOW_FREQUENCY_IDLE_MIN_SECONDS, LOW_FREQUENCY_IDLE_MAX_SECONDS)
-                    .coerceIn(LOW_FREQUENCY_IDLE_MIN_SECONDS, LOW_FREQUENCY_IDLE_MAX_SECONDS) * 1_000L
-            },
             isObservationActive = isAiReplyActive,
             createTrace = ::newObservationTrace
         )
@@ -577,17 +603,10 @@ class AiReplyObservationRuntime(
     private val recoveryContext = RecoveryContext()
     private val privateMessagesTraversalTaskExecutor = PrivateMessagesTraversalTaskExecutor()
     // 初始化顺序：这些字段必须先于 init 加载进程检查点。
-    private var messageListCheckpointRestored = false
-    private var messageListCheckpointForUnified: PrivateMessagesTraversalCheckpoint? = null
-    private var messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PROCESS_RESTART
     /** The private UNKNOWN/checkpoint identity is suspended, never completed, during a
      * separately verified manual Received Greetings task. The persisted cursor is untouched. */
-    private var suspendedPrivateRecovery: RecoveryContext.Snapshot? = null
     // A verified child visit can temporarily replace list execution, not list proof.
     // Recheck the original list fault against the updated durable cursor on return.
-    private var privateListRecoveryReasonAfterObservedDetail: String? = null
-    private var receivedGreetingsCheckpointForUnified: MomoSayHiTraversalCheckpointRecord? = null
-    private var receivedGreetingsCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PROCESS_RESTART
     private val messageListRecoveryRoute: PageRecoveryRouteAdapter by lazy(LazyThreadSafetyMode.NONE) {
         MessageListRecoveryRouteAdapter {
             privateMessagesCheckpointRepository?.save(privateMessagesTraversalTaskExecutor.checkpoint())
@@ -689,16 +708,9 @@ class AiReplyObservationRuntime(
         sessionTransitionTask?.cancel()
         sessionTransitionTask = null
     }
-    /** Set by relevant target-app page-change events; probe admission never consults InputOrigin. */
-    private var receivedGreetingsPageProbePending = false
     // Only a cold, page-selected private startup needs to connect the original
     // work-area verification after its fresh page and lease have been admitted.
     private var pageSelectedPrivateStartupVerificationPending = false
-    /** Keeps private-message ownership suspended until the transition destination is confirmed. */
-    private var receivedGreetingsOwnershipRecheckPending = false
-    /** Fresh ordinary-inbox route can overrule a stale dedicated greetings-list result. */
-    private var receivedGreetingsProbeOrdinaryInboxConfirmed = false
-    private var receivedGreetingsProbePrivateRouteWon = false
     /** Short-lived empty accessibility roots are retried without replacing the last confirmed page. */
     private val transientEmptySnapshotRecovery = AiReplySessionTraversalCoordinator(
         RecoveryScheduler.fastRetryDelaysMs()
@@ -708,14 +720,14 @@ class AiReplyObservationRuntime(
         inspectPage = { chatPagePort.inspectChatPage() },
         onLog = onLog
     )
-    private val messageListCheckpointVerifier = MessageListCheckpointVerification(
+    private val messageListCheckpointVerifier: MessageListCheckpointVerification = MessageListCheckpointVerification(
         scheduler = scheduler,
         targetPackage = targetPackage,
         currentRunGeneration = currentRunGeneration,
         onReadOnlyObservation = {
             if (isAiReplyActive() && sessionRunStarted && !userInteractionActive &&
                 recoveryContext.pending && recoveryContext.sourceTaskId == PRIVATE_MESSAGES_TASK_ID &&
-                messageListCheckpointForUnified != null
+                messageListCheckpointVerifier.checkpointForUnified != null
             ) {
                 scheduleFullInspectionAfter(0L)
             }
@@ -724,14 +736,14 @@ class AiReplyObservationRuntime(
         scheduleRepository = privateMessagesRecoveryScheduleRepository,
         recoveryTransactionManager = recoveryTransactionManager
     )
-    private val receivedGreetingsCheckpointVerifier = ReceivedGreetingsCheckpointVerification(
+    private val receivedGreetingsCheckpointVerifier: ReceivedGreetingsCheckpointVerification = ReceivedGreetingsCheckpointVerification(
         scheduler = scheduler,
         targetPackage = targetPackage,
         currentRunGeneration = currentRunGeneration,
         onReadOnlyObservation = {
             if (isAiReplyActive() && sessionRunStarted && !userInteractionActive &&
                 recoveryContext.pending && recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID &&
-                receivedGreetingsCheckpointForUnified != null
+                receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified != null
             ) {
                 scheduleFullInspectionAfter(0L)
             }
@@ -1356,7 +1368,7 @@ class AiReplyObservationRuntime(
         if (!isAiReplyActive() || !sessionRunStarted || receivedGreetingsTaskActive ||
             !receivedGreetingsTaskFlow.supportsWorkflow()
         ) return
-        receivedGreetingsPageProbePending = true
+        taskOwnership.greetingsPageProbePending = true
         onLog("收到的招呼页面观察[LOW_FREQUENCY_CHECK]：执行一次只读页面结构检查")
         // The watchdog callback is already a fresh-observation request. Schedule it through
         // the runtime-owned inspection slot so a stale/coalesced full-inspection channel cannot
@@ -1373,7 +1385,7 @@ class AiReplyObservationRuntime(
         if (!isAiReplyActive() || !sessionRunStarted || receivedGreetingsTaskActive ||
             !receivedGreetingsTaskFlow.supportsWorkflow()
         ) return
-        receivedGreetingsPageProbePending = true
+        taskOwnership.greetingsPageProbePending = true
         // The watcher has already supplied the stability delay. Take the fresh read-only
         // snapshot immediately; adding another full-page debounce here changes the contract
         // from 350ms to 350ms + debounce and leaves LIST_CONFIRMED behind the test/runtime
@@ -1463,7 +1475,7 @@ class AiReplyObservationRuntime(
             if (recoveryContext.pending) {
                 recoveryContext.invalidateFingerprint()
                 if (recoveryContext.sourceTaskId == PRIVATE_MESSAGES_TASK_ID &&
-                    messageListCheckpointForUnified != null
+                    messageListCheckpointVerifier.checkpointForUnified != null
                 ) {
                     messageListCheckpointVerifier.reject(observationDecision.observationGeneration)
                 }
@@ -1472,7 +1484,7 @@ class AiReplyObservationRuntime(
             pageRecoveryVerificationGate.reset(SNAPSHOT_RECOVERY_ROUTE_ID)
             pageRecoveryVerificationGate.reset(RECEIVED_GREETINGS_RECOVERY_ROUTE_ID)
             if (recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID &&
-                receivedGreetingsCheckpointForUnified != null
+                receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified != null
             ) {
                 // A missing fresh snapshot never completes an earlier checkpoint sample.
                 receivedGreetingsCheckpointVerifier.reject(observationDecision.observationGeneration)
@@ -1481,7 +1493,7 @@ class AiReplyObservationRuntime(
                 transientEmptySnapshotRecovery.snapshotRecoveryStartedAtMs = System.currentTimeMillis()
                 // P6: once a task is running, missing page evidence is an actual
                 // recovery transaction, never only a local verification flag.
-                val activeTask = taskOwnership.activeTaskId()
+                val activeTask = taskLeaseOwner.activeTaskId()
                 val checkpointRequested = sessionRunStarted && activeTask != null &&
                     (requestUnifiedPauseAndCheckpoint(activeTask, "EMPTY_SNAPSHOT") || recoveryContext.pending)
                 if (!checkpointRequested) {
@@ -1520,7 +1532,7 @@ class AiReplyObservationRuntime(
         }
         if (sessionRunStarted &&
             (transientEmptySnapshotRecovery.snapshotRecoveryStartedAtMs != 0L ||
-                (pageRecoveryVerificationGate.receivedGreetingsRecoveryVerificationPending && receivedGreetingsCheckpointForUnified == null)) &&
+                (receivedGreetingsCheckpointVerifier.recoveryVerificationPending && receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified == null)) &&
             !ensureAndroidRecoveryReady(recovered, "LEGACY_PAGE_RECOVERY")
         ) return
         if (transientEmptySnapshotRecovery.snapshotRecoveryStartedAtMs != 0L) {
@@ -1540,8 +1552,8 @@ class AiReplyObservationRuntime(
             transientEmptySnapshotRecovery.snapshotRecoveryStartedAtMs = 0L
         }
         if (sessionRunStarted && receivedGreetingsTaskActive &&
-            pageRecoveryVerificationGate.receivedGreetingsRecoveryVerificationPending &&
-            receivedGreetingsCheckpointForUnified == null
+            receivedGreetingsCheckpointVerifier.recoveryVerificationPending &&
+            receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified == null
         ) {
             val fingerprint = runCatching {
                 chatPagePort.receivedGreetingsRecoveryFingerprint()
@@ -1563,7 +1575,7 @@ class AiReplyObservationRuntime(
             recoveryTransaction.dispatch(RecoveryTransactionEvent.VerificationSample(stable = true))
             recoveryTransaction.dispatch(RecoveryTransactionEvent.ResumeRequested)
             recoveryTransaction.dispatch(RecoveryTransactionEvent.ResumeCompleted)
-            pageRecoveryVerificationGate.retainGreetingResumeProof()
+            receivedGreetingsCheckpointVerifier.retainGreetingResumeProof()
             receivedGreetingsCheckpointVerifier.receivedGreetingsRecoveryRetryAttempt = 0
             pageRecoveryVerificationGate.reset(RECEIVED_GREETINGS_RECOVERY_ROUTE_ID)
             onLog("收到的招呼恢复[RECOVERY_VERIFIED]：连续两次新鲜列表指纹一致；恢复收到招呼任务协调器")
@@ -1597,7 +1609,7 @@ class AiReplyObservationRuntime(
                     runCatching { chatPagePort.hasPendingReceivedGreetingsIdentityNavigation() }.getOrDefault(false)
             }
         }
-        if (!ownsTask(PRIVATE_MESSAGES_TASK_ID) || receivedGreetingsOwnershipRecheckPending) return null
+        if (!ownsTask(PRIVATE_MESSAGES_TASK_ID) || taskOwnership.greetingsOwnershipRecheckPending) return null
         val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding ?: return null
         val observed = binding.observedDetailTarget
         val pending = if (observed != null) {
@@ -1697,31 +1709,31 @@ class AiReplyObservationRuntime(
             snapshot = snapshot, expectedPackage = targetPackage(), evidence = evidence
         )
         if (admission.allowed) {
-            if (pageRecoveryVerificationGate.lastRecoveryAndroidReadinessWait != null) {
+            if (pageObservationCoordinator.lastRecoveryAndroidReadinessWait != null) {
                 onLog("统一页面恢复[ANDROID_READINESS_CONFIRMED]：stage=$stage；Android=READY；等待新鲜业务路由复核")
             }
-            pageRecoveryVerificationGate.lastRecoveryAndroidReadinessWait = null
+            pageObservationCoordinator.lastRecoveryAndroidReadinessWait = null
             return true
         }
         recoveryContext.invalidateFingerprint()
         if (recoveryContext.pending) {
             if (recoveryContext.sourceTaskId == PRIVATE_MESSAGES_TASK_ID &&
-                messageListCheckpointForUnified != null
+                messageListCheckpointVerifier.checkpointForUnified != null
             ) messageListCheckpointVerifier.deferOwnership()
             if (recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID &&
-                receivedGreetingsCheckpointForUnified != null
+                receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified != null
             ) receivedGreetingsCheckpointVerifier.deferResume()
         }
         pageRecoveryVerificationGate.reset(SNAPSHOT_RECOVERY_ROUTE_ID)
         pageRecoveryVerificationGate.reset(MESSAGE_LIST_RECOVERY_ROUTE_ID)
         pageRecoveryVerificationGate.reset(RECEIVED_GREETINGS_RECOVERY_ROUTE_ID)
         sessionManagerState = SessionManagerState.PAUSED
-        if (pageRecoveryVerificationGate.lastRecoveryAndroidReadinessWait != admission.reasonCode) {
+        if (pageObservationCoordinator.lastRecoveryAndroidReadinessWait != admission.reasonCode) {
             onLog(
                 "统一页面恢复[ANDROID_READINESS_PENDING]：stage=$stage；status=${evidence?.status ?: "NO_EVIDENCE"}；" +
                     "reason=${admission.reasonCode}；保留检查点并持续只读复核"
             )
-            pageRecoveryVerificationGate.lastRecoveryAndroidReadinessWait = admission.reasonCode
+            pageObservationCoordinator.lastRecoveryAndroidReadinessWait = admission.reasonCode
         }
         scheduleFullInspectionAfter(500L)
         return false
@@ -1780,7 +1792,7 @@ class AiReplyObservationRuntime(
 
     /** Page recovery is complete; independently decide whether the scan can continue. */
     private fun reanchorRestoredMessageList(inspection: ChatPageSnapshot) {
-        if (!messageListCheckpointRestored) return
+        if (!messageListCheckpointVerifier.checkpointRestored) return
         val executor = privateMessagesTraversalTaskExecutor
         executor.clearRecoveryViewportEvidence()
         if (executor.scanContinuityRecoveryPending) {
@@ -1809,7 +1821,7 @@ class AiReplyObservationRuntime(
                 onLog("消息列表检查点恢复[SAFE_RESCAN_REQUIRED]：status=${reanchor.status.name}；原位置未证明；保留原锚点、本轮记录和方向；从当前视口搜索新鲜已读边界或独立物理末端")
             }
         }
-        messageListCheckpointRestored = false
+        messageListCheckpointVerifier.checkpointRestored = false
         privateMessagesCheckpointRepository?.save(executor.checkpoint())
     }
 
@@ -1833,7 +1845,7 @@ class AiReplyObservationRuntime(
             }
         }
         val recoveryContextActive = observedPhysicalInterruption || receivedGreetingsTaskActive || taskOwnership.pairWake != null ||
-            pageRecoveryVerificationGate.messageListRecoveryVerificationPending ||
+            messageListCheckpointVerifier.messageRecoveryVerificationPending ||
             recoveryContext.pending || privateMessagesTraversalTaskExecutor.incompleteUnreadRelocationWait != null || userInteractionActive
         if (!recoveryContextActive) return
         // A touch invalidates a parked relocation intent. Only a new confirmed
@@ -1956,7 +1968,7 @@ class AiReplyObservationRuntime(
 
         // A detail-origin visit may be retired before identity capture finishes. Its
         // deferred list recovery must still earn independent list proof on return.
-        if (privateListRecoveryReasonAfterObservedDetail != null &&
+        if (messageListCheckpointVerifier.recoveryReasonAfterObservedDetail != null &&
             !recoveryContext.pending && sessionRunStarted && !receivedGreetingsTaskActive &&
             privateMessagesTraversalTaskExecutor.currentSessionBinding == null && currentSessionKey == null &&
             matchedRouteId == messageListRecoveryRoute.routeId &&
@@ -1972,14 +1984,14 @@ class AiReplyObservationRuntime(
         // verified private-to-greetings handoff below. Ordinary list admission would reject
         // the pending recovery and return before its verifier could consume this snapshot.
         if (recoveryContext.pending && sessionRunStarted && !receivedGreetingsTaskActive) {
-            receivedGreetingsPageProbePending = false
-            receivedGreetingsProbeOrdinaryInboxConfirmed = false
-            receivedGreetingsProbePrivateRouteWon = false
-            pageObservationCoordinator.resetReceivedGreetingsWatch()
+            taskOwnership.greetingsPageProbePending = false
+            taskOwnership.greetingsProbeOrdinaryInboxConfirmed = false
+            taskOwnership.greetingsProbePrivateRouteWon = false
+            receivedGreetingsPageArrivalWatcher.reset()
             // Preserve the existing private-route arbitration when a prior greetings
             // transition suspended private ownership. Resolve only its read-only evidence;
             // recovery still owns the READY, checkpoint and lease verification below.
-            if (receivedGreetingsOwnershipRecheckPending &&
+            if (taskOwnership.greetingsOwnershipRecheckPending &&
                 observation.status == ObservationStatus.CONFIRMED_PAGE &&
                 inspection.packageName == targetPackage() &&
                 inspection.pageKind == ChatPageKind.CHAT_LIST &&
@@ -1989,7 +2001,7 @@ class AiReplyObservationRuntime(
                     ReceivedGreetingsPageArrivalStatus.NOT_TARGET,
                     ReceivedGreetingsPageArrivalStatus.WAITING_FOR_USER_NAVIGATION,
                     ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED -> {
-                        receivedGreetingsOwnershipRecheckPending = false
+                        taskOwnership.greetingsOwnershipRecheckPending = false
                     }
                     else -> Unit
                 }
@@ -1997,27 +2009,27 @@ class AiReplyObservationRuntime(
         }
 
         // Resolve ordinary greetings transitions only outside an active recovery transaction.
-        if ((receivedGreetingsPageProbePending || receivedGreetingsOwnershipRecheckPending) &&
+        if ((taskOwnership.greetingsPageProbePending || taskOwnership.greetingsOwnershipRecheckPending) &&
             sessionRunStarted &&
             !recoveryContext.pending &&
             !receivedGreetingsTaskActive &&
             receivedGreetingsTaskFlow.supportsWorkflow()
         ) {
-            receivedGreetingsPageProbePending = false
-            val arrivalStatus = pageObservationCoordinator.onPageSnapshotAvailable(
+            taskOwnership.greetingsPageProbePending = false
+            val arrivalStatus = receivedGreetingsPageArrivalWatcher.onPageSnapshotAvailable(
                 observeReceivedGreetingsPageForUnifiedValidation()
             )
-            receivedGreetingsProbeOrdinaryInboxConfirmed =
+            taskOwnership.greetingsProbeOrdinaryInboxConfirmed =
                     observation.status == ObservationStatus.CONFIRMED_PAGE &&
                     inspection.packageName == targetPackage() &&
                     inspection.pageKind == ChatPageKind.CHAT_LIST &&
                     matchedRouteId == messageListRecoveryRoute.routeId
-            receivedGreetingsProbePrivateRouteWon = false
+            taskOwnership.greetingsProbePrivateRouteWon = false
             // Ordinary first admission must share the same live Android readiness
             // evidence as dispatch. Recovery and private-route arbitration keep
             // their existing independent gates and ordering.
             if (arrivalStatus == ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED &&
-                !receivedGreetingsProbeOrdinaryInboxConfirmed && !recoveryContext.pending
+                !taskOwnership.greetingsProbeOrdinaryInboxConfirmed && !recoveryContext.pending
             ) {
                 val readiness = runCatching { inspectAndroidRecoveryReadiness(inspection) }.getOrNull()
                 val admission = AndroidRecoveryExecutionGate.assess(
@@ -2027,7 +2039,7 @@ class AiReplyObservationRuntime(
                     if (ownsTask(PRIVATE_MESSAGES_TASK_ID)) {
                         pauseForReceivedGreetingsPageTransition(arrivalStatus)
                     }
-                    receivedGreetingsPageProbePending = true
+                    taskOwnership.greetingsPageProbePending = true
                     onLog("GREETING_FIRST_ACTION_READINESS_WAIT reason=${admission.reasonCode}；只读复核，不启动遍历")
                     scheduleFullInspectionAfter(
                         RecoveryScheduler.readOnlyRetryDelayMs(1),
@@ -2041,8 +2053,8 @@ class AiReplyObservationRuntime(
                     startReceivedGreetingsTaskFromConfirmedPage(
                         ConfirmedGreetingsListEvidence.Observed(arrivalStatus)
                     )
-                    if (!receivedGreetingsProbePrivateRouteWon) return
-                    receivedGreetingsProbePrivateRouteWon = false
+                    if (!taskOwnership.greetingsProbePrivateRouteWon) return
+                    taskOwnership.greetingsProbePrivateRouteWon = false
                 }
                 ReceivedGreetingsPageArrivalStatus.INTERMEDIATE_PAGE,
                 ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING -> {
@@ -2052,7 +2064,7 @@ class AiReplyObservationRuntime(
                 ReceivedGreetingsPageArrivalStatus.NOT_TARGET,
                 ReceivedGreetingsPageArrivalStatus.WAITING_FOR_USER_NAVIGATION,
                 ReceivedGreetingsPageArrivalStatus.UNKNOWN -> {
-                    if (receivedGreetingsOwnershipRecheckPending) {
+                    if (taskOwnership.greetingsOwnershipRecheckPending) {
                         val privateInboxConfirmed =
                             arrivalStatus in setOf(
                                 ReceivedGreetingsPageArrivalStatus.NOT_TARGET,
@@ -2075,7 +2087,7 @@ class AiReplyObservationRuntime(
                                 "收到招呼观察明确返回NOT_TARGET；允许私人消息任务重新申请操作权"
                         )
                         if (startupReadinessCoordinator.resumeAfterPageRecovery()) return
-                        receivedGreetingsOwnershipRecheckPending = false
+                        taskOwnership.greetingsOwnershipRecheckPending = false
                     }
                 }
             }
@@ -2087,7 +2099,7 @@ class AiReplyObservationRuntime(
         if (handlePrivateStartupDetailOwnership(observation, inspection, matchedRouteId)) return
 
         if (sessionRunStarted && taskOwnership.pairWake != null && !receivedGreetingsTaskActive &&
-            !recoveryContext.pending && !pageRecoveryVerificationGate.messageListRecoveryVerificationPending &&
+            !recoveryContext.pending && !messageListCheckpointVerifier.messageRecoveryVerificationPending &&
             !isSendConfirmationPending() && !isConversationDraftPending()
         ) {
             observePairWake(observation, inspection, matchedRouteId)
@@ -2146,7 +2158,7 @@ class AiReplyObservationRuntime(
             pageObservationCoordinator.lastPageInspection = inspection
             return
         }
-        val activeTaskId = taskOwnership.activeTaskId()
+        val activeTaskId = taskLeaseOwner.activeTaskId()
         val activeRouteId = recoveryRouteIdForTask(activeTaskId)
         // Route recovery is allowed to suppress PAGE_ROUTE_CHANGED only when the
         // unified accessibility layer supplied a matching generic source result.
@@ -2158,7 +2170,7 @@ class AiReplyObservationRuntime(
             pendingNavigationSourceResult = null
             if (recoveryContext.pending &&
                 recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID &&
-                receivedGreetingsCheckpointForUnified != null
+                receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified != null
             ) {
                 // A navigation attribution is not a freshly verified greetings-list checkpoint.
                 // Preserve the recovery gate until two new fingerprints and adapter confirmation.
@@ -2533,11 +2545,11 @@ class AiReplyObservationRuntime(
             val greetingDetailRecovery =
                 recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID &&
                     recoveryContext.routeId == chatDetailRecoveryRoute.routeId
-            val loadedMessageCheckpoint = messageListCheckpointForUnified
+            val loadedMessageCheckpoint = messageListCheckpointVerifier.checkpointForUnified
             val sharedMessageListRecovery =
                 recoveryContext.sourceTaskId == PRIVATE_MESSAGES_TASK_ID &&
                     loadedMessageCheckpoint != null && !receivedGreetingsTaskActive
-            val loadedGreetingsCheckpoint = receivedGreetingsCheckpointForUnified
+            val loadedGreetingsCheckpoint = receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified
             val sharedGreetingsRecovery =
                 recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID &&
                     loadedGreetingsCheckpoint != null && !greetingDetailRecovery
@@ -2654,7 +2666,7 @@ class AiReplyObservationRuntime(
                             checkpoint = checkpoint,
                             checkpointId = requireNotNull(recoveryContext.checkpointId),
                             recoveryReason = requireNotNull(recoveryContext.reason),
-                            restoreSource = messageListCheckpointRestoreSource,
+                            restoreSource = messageListCheckpointVerifier.checkpointRestoreSource,
                             snapshot = inspection,
                             pageFingerprint = recoveryStructuralKey(inspection),
                             routeVerified = targetRoute == messageListRecoveryRoute.routeId,
@@ -2685,7 +2697,7 @@ class AiReplyObservationRuntime(
                             checkpoint = checkpoint,
                             checkpointId = requireNotNull(recoveryContext.checkpointId),
                             recoveryReason = requireNotNull(recoveryContext.reason),
-                            restoreSource = receivedGreetingsCheckpointRestoreSource,
+                            restoreSource = receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointRestoreSource,
                             snapshot = inspection,
                             pageFingerprint = freshFingerprint,
                             routeVerified = targetRoute == receivedGreetingsRecoveryRoute.routeId,
@@ -2802,7 +2814,7 @@ class AiReplyObservationRuntime(
                         return
                     }
                     recoveryContext.acknowledgeVerifiedCheckpoint(targetRoute, sharedProof)
-                    pageRecoveryVerificationGate.clearGreetingResumeProof()
+                    receivedGreetingsCheckpointVerifier.clearGreetingResumeProof()
                     receivedGreetingsCheckpointVerifier.receivedGreetingsRecoveryRetryAttempt = 0
                     pageRecoveryVerificationGate.reset(RECEIVED_GREETINGS_RECOVERY_ROUTE_ID)
                 } else {
@@ -2817,7 +2829,7 @@ class AiReplyObservationRuntime(
                         return
                     }
                     recoveryContext.acknowledgeVerifiedCheckpoint(targetRoute, sharedProof)
-                    pageRecoveryVerificationGate.messageListRecoveryVerificationPending = false
+                    messageListCheckpointVerifier.messageRecoveryVerificationPending = false
                     pageRecoveryVerificationGate.reset(MESSAGE_LIST_RECOVERY_ROUTE_ID)
                 }
             }
@@ -2900,7 +2912,7 @@ class AiReplyObservationRuntime(
             recoveryContext.clear()
             pageRecoveryVerificationGate.reset()
             if (greetingDetailRecovery) {
-                receivedGreetingsCheckpointForUnified = null
+                receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified = null
                 receivedGreetingsCheckpointVerifier.reset()
                 receivedGreetingsTaskFlow.markStarted()
             }
@@ -2914,9 +2926,9 @@ class AiReplyObservationRuntime(
                 completedRecoveryIdentity?.let { recoveryTransactionManager?.completeVerified(it) }
                 recoveryTransaction.reset()
                 if (sharedGreetingsRecovery) {
-                    receivedGreetingsCheckpointForUnified = null
+                    receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified = null
                 } else {
-                    messageListCheckpointForUnified = null
+                    messageListCheckpointVerifier.checkpointForUnified = null
                 }
             }
             onLog(
@@ -2973,7 +2985,7 @@ class AiReplyObservationRuntime(
                     scheduleReceivedGreetingsRecoveryRetry("原招呼草稿或发送事务仍待核验")
                 }
             } else if (targetTaskId == PRIVATE_MESSAGES_TASK_ID) {
-                privateListRecoveryReasonAfterObservedDetail = null
+                messageListCheckpointVerifier.recoveryReasonAfterObservedDetail = null
                 sessionManagerState = if (privateMessagesTraversalTaskExecutor.confirmedPrivateReturnAwaitingRecovery &&
                     privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed
                 ) {
@@ -3015,7 +3027,7 @@ class AiReplyObservationRuntime(
                     handleSessionListPage(inspection)
                 }
             } else {
-                pageRecoveryVerificationGate.clearGreetingResumeProof()
+                receivedGreetingsCheckpointVerifier.clearGreetingResumeProof()
                 pageRecoveryVerificationGate.reset(RECEIVED_GREETINGS_RECOVERY_ROUTE_ID)
                 if (recoveringEntryCard) {
                     // Resume only the original adapter navigation phase, never the final
@@ -3258,7 +3270,7 @@ class AiReplyObservationRuntime(
             // Start the existing verification only after fresh private-list evidence and
             // successful lease admission. Do not substitute classification for its proof.
             if (!receivedGreetingsTaskActive && !recoveryContext.pending &&
-                !receivedGreetingsOwnershipRecheckPending && !userInteractionActive &&
+                !taskOwnership.greetingsOwnershipRecheckPending && !userInteractionActive &&
                 observation.status == ObservationStatus.CONFIRMED_PAGE &&
                 inspection.packageName == targetPackage() &&
                 inspection.pageKind == ChatPageKind.CHAT_LIST &&
@@ -3281,7 +3293,7 @@ class AiReplyObservationRuntime(
             ) && previous?.pageKind == ChatPageKind.CHAT_LIST
         ) {
             requestUnifiedPauseAndCheckpoint(PRIVATE_MESSAGES_TASK_ID, "MESSAGE_LIST_UNKNOWN")
-            pageRecoveryVerificationGate.messageListRecoveryVerificationPending = true
+            messageListCheckpointVerifier.messageRecoveryVerificationPending = true
             scheduleSessionListStabilityRetry("页面结构暂时不可用")
             return
         }
@@ -3421,7 +3433,7 @@ class AiReplyObservationRuntime(
                 // This is read-only; no click, return gesture or draft is replayed.
                 if (sessionRunStarted && !receivedGreetingsTaskActive &&
                     businessPageKind == ChatPageKind.UNKNOWN &&
-                    taskOwnership.activeTaskId() == PRIVATE_MESSAGES_TASK_ID
+                    taskLeaseOwner.activeTaskId() == PRIVATE_MESSAGES_TASK_ID
                 ) {
                     recoverRetryablePrivateList("PRIVATE_MESSAGE_PAGE_UNKNOWN")
                     return
@@ -3435,12 +3447,12 @@ class AiReplyObservationRuntime(
                         "PageRecoveryRequested：收到招呼页面 UNKNOWN；" +
                             "暂停滚动/点击/导航，保留任务检查点，等待新鲜页面指纹复核"
                     )
-                    if (!pageRecoveryVerificationGate.receivedGreetingsRecoveryVerifiedForNextSnapshot) {
-                        pageRecoveryVerificationGate.receivedGreetingsRecoveryVerificationPending = true
+                    if (!receivedGreetingsCheckpointVerifier.recoveryVerifiedForNextSnapshot) {
+                        receivedGreetingsCheckpointVerifier.recoveryVerificationPending = true
                         pageRecoveryVerificationGate.reset(RECEIVED_GREETINGS_RECOVERY_ROUTE_ID)
                     }
-                    val decision = if (pageRecoveryVerificationGate.receivedGreetingsRecoveryVerifiedForNextSnapshot) {
-                        pageRecoveryVerificationGate.receivedGreetingsRecoveryVerifiedForNextSnapshot = false
+                    val decision = if (receivedGreetingsCheckpointVerifier.recoveryVerifiedForNextSnapshot) {
+                        receivedGreetingsCheckpointVerifier.recoveryVerifiedForNextSnapshot = false
                         receivedGreetingsTaskFlow.evaluatePageSnapshot(ChatPageKind.CHAT_LIST)
                     } else {
                         receivedGreetingsTaskFlow.evaluateUnclassifiedPageSnapshot()
@@ -3528,8 +3540,8 @@ class AiReplyObservationRuntime(
     ): Boolean {
         if (!recoveryContext.pending ||
             recoveryContext.sourceTaskId != PRIVATE_MESSAGES_TASK_ID ||
-            messageListCheckpointForUnified == null ||
-            suspendedPrivateRecovery != null
+            messageListCheckpointVerifier.checkpointForUnified == null ||
+            taskOwnership.suspendedPrivateRecovery != null
         ) return false
         val gate = CROSS_TASK_GREETING_HANDOFF_GATE
         if (!sessionRunStarted || !isAiReplyActive() ||
@@ -3648,9 +3660,9 @@ class AiReplyObservationRuntime(
             ConfirmedGreetingsListEvidence.CrossTaskRecoveryVerified
         )
         if (receivedGreetingsTaskActive && ownsTask(RECEIVED_GREETINGS_TASK_ID)) {
-            suspendedPrivateRecovery = pending
+            taskOwnership.retainSuspendedPrivateRecovery(pending)
             taskOwnership.resetCrossTaskGreetingsHandoffRetry()
-            receivedGreetingsPageProbePending = false
+            taskOwnership.greetingsPageProbePending = false
             unmatchedNavigationObservationPending = false
             pageObservationCoordinator.lastPageInspection = inspection
             onLog(
@@ -3697,7 +3709,7 @@ class AiReplyObservationRuntime(
             if (generation != currentRunGeneration() || !isAiReplyActive() || !sessionRunStarted ||
                 !recoveryContext.pending ||
                 recoveryContext.sourceTaskId != PRIVATE_MESSAGES_TASK_ID ||
-                messageListCheckpointForUnified == null
+                messageListCheckpointVerifier.checkpointForUnified == null
             ) return@schedule
             scheduleFullInspectionAfter(0L)
         }
@@ -3764,7 +3776,7 @@ class AiReplyObservationRuntime(
         invalidatePendingMessageRead()
         cancelSessionTransition()
         sessionTransitionTask = null
-        receivedGreetingsPageProbePending = false
+        taskOwnership.greetingsPageProbePending = false
         receivedGreetingsCheckpointVerifier.receivedGreetingsRecoveryRetryAttempt = 0
         pendingNavigationSourceResult = null
         unmatchedNavigationObservationPending = false
@@ -3778,7 +3790,7 @@ class AiReplyObservationRuntime(
         inspection: ChatPageSnapshot,
         matchedRouteId: String?
     ): Boolean {
-        val suspended = suspendedPrivateRecovery ?: return false
+        val suspended = taskOwnership.suspendedPrivateRecovery ?: return false
         if (!hasPendingGreetingsReturnIntent() || !ownsTask(RECEIVED_GREETINGS_TASK_ID) ||
             isSendConfirmationPending() || isConversationDraftPending() ||
             !isConfirmedPrivateInboxRoute(
@@ -3790,9 +3802,9 @@ class AiReplyObservationRuntime(
             scheduleReceivedGreetingsRecoveryRetry("原私聊检查点运行代次不匹配")
             return true
         }
-        val checkpoint = privateMessagesCheckpointRepository?.load() ?: messageListCheckpointForUnified
+        val checkpoint = privateMessagesCheckpointRepository?.load() ?: messageListCheckpointVerifier.checkpointForUnified
         if (checkpoint == null ||
-            messageListCheckpointForUnified?.savedAtEpochMs != checkpoint.savedAtEpochMs
+            messageListCheckpointVerifier.checkpointForUnified?.savedAtEpochMs != checkpoint.savedAtEpochMs
         ) {
             onLog("跨任务恢复[PRIVATE_CHECKPOINT_UNAVAILABLE]：原持久化检查点无法与当前缓存对齐；禁止恢复旧滚动")
             scheduleFullInspectionAfter(EXTERNAL_PAGE_RECOVERY_POLL_DELAY_MS)
@@ -3806,14 +3818,14 @@ class AiReplyObservationRuntime(
             scheduleFullInspectionAfter(EXTERNAL_PAGE_RECOVERY_POLL_DELAY_MS)
             return true
         }
-        if (messageListCheckpointRestoreSource == RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY) {
-            messageListCheckpointForUnified = privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
+        if (messageListCheckpointVerifier.checkpointRestoreSource == RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY) {
+            messageListCheckpointVerifier.checkpointForUnified = privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
         } else {
             privateMessagesTraversalTaskExecutor.restore(checkpoint)
         }
         finishGreetingsToPrivateHandoff()
         releaseTaskOwnership("收到的招呼任务已确认返回普通消息路由；恢复原私聊检查点")
-        suspendedPrivateRecovery = null
+        taskOwnership.clearSuspendedPrivateRecovery()
         sessionManagerState = SessionManagerState.PAUSED
         recordBusinessBoundary(BusinessCycleBoundary.PRIVATE_RECOVERY_REARMED,
             RECEIVED_GREETINGS_TASK_ID, "PRIVATE_CHECKPOINT_REARMED_NOT_RESUMED")
@@ -3881,7 +3893,7 @@ class AiReplyObservationRuntime(
      * which task is eligible to own the UI again.
      */
     private fun pauseForReceivedGreetingsPageTransition(status: ReceivedGreetingsPageArrivalStatus) {
-        receivedGreetingsOwnershipRecheckPending = true
+        taskOwnership.greetingsOwnershipRecheckPending = true
         startupReadinessCoordinator.suspendForPageRecovery()
         sessionActionGeneration += 1L
         val interruptedGestureRequestId = activeSessionGestureRequestId
@@ -3965,7 +3977,7 @@ class AiReplyObservationRuntime(
             runCatching { onLog("业务进度[${boundary}_PRESERVED]：reason=$reason；沿用待恢复检查点，不覆盖已保存凭据") }
             return
         }
-        val taskId = taskOwnership.activeTaskId()
+        val taskId = taskLeaseOwner.activeTaskId()
         val persisted = runCatching {
             when (taskId) {
                 PRIVATE_MESSAGES_TASK_ID -> {
@@ -4029,7 +4041,8 @@ class AiReplyObservationRuntime(
         cancelAiReadinessRetry(resetCount = true)
         cancelSessionSafeViewportRetry(resetCount = true)
         pageObservationCoordinator.reset()
-        pageRecoveryVerificationGate.lastRecoveryAndroidReadinessWait = null
+        receivedGreetingsPageArrivalWatcher.reset()
+        pageObservationCoordinator.lastRecoveryAndroidReadinessWait = null
         lastIdentityReturnNotConsumedReason = null
         serviceInterruptionCheckpointPersisted = false
         // Explicit cancellation precedes retirement of runtime recovery evidence.
@@ -4047,18 +4060,18 @@ class AiReplyObservationRuntime(
         recoveryTransaction.reset()
         messageListCheckpointVerifier.reset()
         receivedGreetingsCheckpointVerifier.reset()
-        receivedGreetingsCheckpointForUnified = null
-        suspendedPrivateRecovery = null
-        privateListRecoveryReasonAfterObservedDetail = null
+        receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified = null
+        taskOwnership.clearSuspendedPrivateRecovery()
+        messageListCheckpointVerifier.recoveryReasonAfterObservedDetail = null
         if (!preservePendingRecovery || !recoveryContext.pending) recoveryContext.clear()
-        pageRecoveryVerificationGate.messageListRecoveryVerificationPending = false
-        messageListCheckpointRestored = false
-        messageListCheckpointForUnified = null
+        messageListCheckpointVerifier.messageRecoveryVerificationPending = false
+        messageListCheckpointVerifier.checkpointRestored = false
+        messageListCheckpointVerifier.checkpointForUnified = null
         messageListCheckpointVerifier.messageRecoveryRetryAttempt = 0
         pageObservationCoordinator.deferredSendProofRetryAttempt = 0
         transientEmptySnapshotRecovery.reset()
         pageRecoveryVerificationGate.reset()
-        pageRecoveryVerificationGate.clearGreetingResumeProof()
+        receivedGreetingsCheckpointVerifier.clearGreetingResumeProof()
         pageObservationCoordinator.lastRegionFingerprint = ""
         messageReadCoordinator.lastMessageFingerprint = ""
         loggedOcrDebugFingerprints.clear()
@@ -4092,7 +4105,7 @@ class AiReplyObservationRuntime(
         taskOwnership.resetPairedRun()
         startupReadinessCoordinator.resetState(sessionStarted = false)
         sessionManagerState = SessionManagerState.STOPPED
-        taskOwnership.reset("运行时重置：$reason")
+        taskLeaseOwner.reset("运行时重置：$reason")
         currentSessionKey = null
         currentSessionName = null
         currentSessionCandidate = null
@@ -4122,7 +4135,7 @@ class AiReplyObservationRuntime(
         // Resetting the runtime must preserve counts and unresolved follow-up checkpoints.
         receivedGreetingsTaskFlow.reset()
         receivedGreetingsCheckpointVerifier.receivedGreetingsRecoveryRetryAttempt = 0
-        receivedGreetingsPageProbePending = false
+        taskOwnership.greetingsPageProbePending = false
     }
 
     /**
@@ -4151,10 +4164,10 @@ class AiReplyObservationRuntime(
         val pendingListRecovery = observedDetailSupported && recoveryContext.pending &&
             recoveryContext.sourceTaskId == PRIVATE_MESSAGES_TASK_ID &&
             recoveryContext.runGeneration == currentRunGeneration() &&
-            messageListCheckpointForUnified != null &&
+            messageListCheckpointVerifier.checkpointForUnified != null &&
             (recoveryContext.routeId == messageListRecoveryRoute.routeId ||
                 (recoveryContext.routeId == chatDetailRecoveryRoute.routeId &&
-                    privateListRecoveryReasonAfterObservedDetail != null))
+                    messageListCheckpointVerifier.recoveryReasonAfterObservedDetail != null))
         val historicalManualDetail = observedDetailSupported &&
             privateMessagesTraversalTaskExecutor.currentUnfinishedSession() != null
         // Startup selection or an unfinished historical row cannot by itself claim
@@ -4162,9 +4175,9 @@ class AiReplyObservationRuntime(
         // or an independently verified durable recovery handoff may own this child.
         val eligible = (pendingListRecovery || alreadyOwnedParentTask) &&
             sessionRunStarted && isAiReplyActive() && !receivedGreetingsTaskActive &&
-            !receivedGreetingsOwnershipRecheckPending && !awaitingNormalInboxAfterGreetingsReturn &&
-            (pendingListRecovery || (!recoveryContext.pending && !pageRecoveryVerificationGate.messageListRecoveryVerificationPending)) &&
-            taskOwnership.pairWake == null && suspendedPrivateRecovery == null &&
+            !taskOwnership.greetingsOwnershipRecheckPending && !awaitingNormalInboxAfterGreetingsReturn &&
+            (pendingListRecovery || (!recoveryContext.pending && !messageListCheckpointVerifier.messageRecoveryVerificationPending)) &&
+            taskOwnership.pairWake == null && taskOwnership.suspendedPrivateRecovery == null &&
             !privateMessagesTraversalTaskExecutor.confirmedPrivateReturnAwaitingRecovery && !privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed &&
             currentSessionCandidate == null && currentSessionKey == null &&
             privateMessagesTraversalTaskExecutor.currentSessionBinding == null && privateMessagesTraversalTaskExecutor.expectedPrivateSessionDetailNavigation == null &&
@@ -4172,7 +4185,7 @@ class AiReplyObservationRuntime(
                 !privateMessagesTraversalTaskExecutor.recoveringUnfinishedSession)) &&
             activeSessionGestureRequestId == null && !isConversationDraftPending() &&
             !isSendConfirmationPending() && !isSendControlRecoveryPending() &&
-            taskOwnership.activeTaskId()?.let { it == PRIVATE_MESSAGES_TASK_ID } != false
+            taskLeaseOwner.activeTaskId()?.let { it == PRIVATE_MESSAGES_TASK_ID } != false
         if (!eligible || snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE) {
             pageRecoveryVerificationGate.reset(gate)
             return false
@@ -4296,7 +4309,7 @@ class AiReplyObservationRuntime(
      * Neither a route selection nor a retained lease authorizes identity capture.
      */
     private fun prepareUnboundPrivateDetailRecovery(observationGeneration: Long): Boolean {
-        val checkpoint = messageListCheckpointForUnified ?: return false
+        val checkpoint = messageListCheckpointVerifier.checkpointForUnified ?: return false
         val saved = recoveryContext.snapshot()
         val old = recoveryTransaction.currentIdentity() ?: return false
         if (!recoveryContext.matches(old) || old.taskId != PRIVATE_MESSAGES_TASK_ID ||
@@ -4304,14 +4317,14 @@ class AiReplyObservationRuntime(
             (!saved.checkpointSaved && !saved.checkpointLoaded) ||
             runCatching {
                 privateMessagesCheckpointRepository?.load()?.let { persisted ->
-                    if (messageListCheckpointRestoreSource == RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY)
+                    if (messageListCheckpointVerifier.checkpointRestoreSource == RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY)
                         PrivateMessagesTraversalTaskExecutor().restoreForNewRun(persisted)
                     else persisted
                 }
             }.getOrNull() != checkpoint
         ) return false
         if (old.routeId == chatDetailRecoveryRoute.routeId &&
-            privateListRecoveryReasonAfterObservedDetail != null
+            messageListCheckpointVerifier.recoveryReasonAfterObservedDetail != null
         ) return true
         if (old.routeId != messageListRecoveryRoute.routeId) return false
         val reason = saved.reason ?: return false
@@ -4321,7 +4334,7 @@ class AiReplyObservationRuntime(
         // Cancel only the stale list verifier. The live executor and durable cursor
         // are not restored/reset; they will be independently verified on the list.
         messageListCheckpointVerifier.reset()
-        privateListRecoveryReasonAfterObservedDetail = reason
+        messageListCheckpointVerifier.recoveryReasonAfterObservedDetail = reason
         recoveryContext.request(next.taskId, reason, next.routeId, next.runGeneration,
             next.checkpointId, next.observationGeneration)
         recoveryContext.markCheckpointSaved()
@@ -4356,8 +4369,8 @@ class AiReplyObservationRuntime(
         recoveryContext.markUiOwnershipTransferred()
         recoveryContext.clear()
         recoveryTransaction.reset()
-        messageListCheckpointForUnified = null
-        pageRecoveryVerificationGate.messageListRecoveryVerificationPending = false
+        messageListCheckpointVerifier.checkpointForUnified = null
+        messageListCheckpointVerifier.messageRecoveryVerificationPending = false
         // A fresh list recovery will revalidate the original fault and the latest
         // ledger. Do not mark the list initialized or advance its scan phase here.
         sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
@@ -4519,7 +4532,7 @@ class AiReplyObservationRuntime(
         }
         if (!sessionRunStarted || !isAiReplyActive() || receivedGreetingsTaskActive ||
             !ownsTask(PRIVATE_MESSAGES_TASK_ID) ||
-            receivedGreetingsOwnershipRecheckPending || awaitingNormalInboxAfterGreetingsReturn ||
+            taskOwnership.greetingsOwnershipRecheckPending || awaitingNormalInboxAfterGreetingsReturn ||
             target.runGeneration != currentRunGeneration() || !observedTaskLeaseCurrent(binding) ||
             isSendConfirmationPending() || isSendControlRecoveryPending() || isConversationDraftPending()
         ) {
@@ -4629,7 +4642,7 @@ class AiReplyObservationRuntime(
 
     private fun claimTaskOwnership(taskId: String, reason: String, verifiedHandoff: Boolean = false): Boolean {
         val claimed = when (taskId) {
-            PrivateMessagesTaskController.TASK_ID -> !receivedGreetingsOwnershipRecheckPending &&
+            PrivateMessagesTaskController.TASK_ID -> !taskOwnership.greetingsOwnershipRecheckPending &&
                 privateMessagesTaskController.claimOwnership(reason)
             ReceivedGreetingsTaskController.TASK_ID -> receivedGreetingsTaskFlow.claimOwnership(reason)
             else -> false
@@ -4639,7 +4652,7 @@ class AiReplyObservationRuntime(
                 it.taskId == taskId && it.runGeneration == currentRunGeneration()
             } ?: return false
             if (!onPageTaskOwnershipConfirmed(lease, verifiedHandoff)) {
-                taskOwnership.release(taskId, "页面任务归属未确认：$reason")
+                taskLeaseOwner.release(taskId, "页面任务归属未确认：$reason")
                 return false
             }
         }
@@ -4653,8 +4666,8 @@ class AiReplyObservationRuntime(
      * decide whether private ownership is granted.
      */
     private fun clearReceivedGreetingsOwnershipRecheckForVerifiedInboxReturn() {
-        if (!receivedGreetingsOwnershipRecheckPending) return
-        receivedGreetingsOwnershipRecheckPending = false
+        if (!taskOwnership.greetingsOwnershipRecheckPending) return
+        taskOwnership.greetingsOwnershipRecheckPending = false
         onLog(
             "页面操作权仲裁[VERIFIED_GREETINGS_RETURN]：招呼返回事务及普通消息列表双快照已确认；" +
                 "解除过渡复核门闩，继续执行私信租约准入"
@@ -4771,7 +4784,7 @@ class AiReplyObservationRuntime(
         var checkpoint = if (privateMessagesCheckpointRepository != null) {
             privateMessagesCheckpointRepository.load() ?: return false
         } else traversal.checkpoint()
-        val listReason = privateListRecoveryReasonAfterObservedDetail ?: saved.reason ?: return false
+        val listReason = messageListCheckpointVerifier.recoveryReasonAfterObservedDetail ?: saved.reason ?: return false
         val next = old.copy(
             routeId = messageListRecoveryRoute.routeId,
             observationGeneration = observationGeneration,
@@ -4842,9 +4855,9 @@ class AiReplyObservationRuntime(
 
         // Do not restore/reset the traversal executor: its existing cursor and
         // round ledger belong to the checkpoint, not to the departed UI window.
-        messageListCheckpointForUnified = checkpoint
-        messageListCheckpointRestored = true
-        messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PAGE_OBSERVATION
+        messageListCheckpointVerifier.checkpointForUnified = checkpoint
+        messageListCheckpointVerifier.checkpointRestored = true
+        messageListCheckpointVerifier.checkpointRestoreSource = RecoveryCheckpointRestoreSource.PAGE_OBSERVATION
         sessionActionGeneration += 1L
         invalidatePendingMessageRead()
         privateMessagesTraversalTaskExecutor.latestPrivateMessageBatch = null
@@ -4885,7 +4898,7 @@ class AiReplyObservationRuntime(
         if (recoveryTransactionManager?.rebindPendingRoute(old, next) == false) return false
         if (old.taskId == PRIVATE_MESSAGES_TASK_ID) {
             messageListCheckpointVerifier.reset()
-            messageListCheckpointForUnified = null
+            messageListCheckpointVerifier.checkpointForUnified = null
         } else {
             receivedGreetingsCheckpointVerifier.reset()
         }
@@ -4955,10 +4968,10 @@ class AiReplyObservationRuntime(
         if (recoverGreetingDetail) receivedGreetingsRecoveryRoute.saveCheckpoint() else route.saveCheckpoint()
         if (taskId == PRIVATE_MESSAGES_TASK_ID) {
             messageListCheckpointVerifier.reset()
-            messageListCheckpointForUnified = if (recoverCurrentChatDetail) null
+            messageListCheckpointVerifier.checkpointForUnified = if (recoverCurrentChatDetail) null
                 else privateMessagesCheckpointRepository?.load()
-            if (!recoverCurrentChatDetail) messageListCheckpointRestored = true
-            messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PAGE_OBSERVATION
+            if (!recoverCurrentChatDetail) messageListCheckpointVerifier.checkpointRestored = true
+            messageListCheckpointVerifier.checkpointRestoreSource = RecoveryCheckpointRestoreSource.PAGE_OBSERVATION
             if (recoverCurrentChatDetail) {
                 if (pendingPrivateSend) {
                     onLog("AI 发送恢复[DETAIL_ROUTE_HELD]：reason=$reason；pendingSend=true；保留原聊天发送检查点，禁止消息列表遍历或重发")
@@ -4968,18 +4981,18 @@ class AiReplyObservationRuntime(
             }
         } else if (taskId == RECEIVED_GREETINGS_TASK_ID) {
             receivedGreetingsCheckpointVerifier.reset()
-            receivedGreetingsCheckpointForUnified = receivedGreetingsCheckpointRepository?.load()
-            receivedGreetingsCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PAGE_OBSERVATION
+            receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified = receivedGreetingsCheckpointRepository?.load()
+            receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PAGE_OBSERVATION
         }
         val savedAtEpochMs = when (taskId) {
             PRIVATE_MESSAGES_TASK_ID -> if (recoverCurrentChatDetail)
                 privateMessagesCheckpointRepository?.load()?.savedAtEpochMs
-                else messageListCheckpointForUnified?.savedAtEpochMs
-            RECEIVED_GREETINGS_TASK_ID -> receivedGreetingsCheckpointForUnified?.savedAtEpochMs
+                else messageListCheckpointVerifier.checkpointForUnified?.savedAtEpochMs
+            RECEIVED_GREETINGS_TASK_ID -> receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified?.savedAtEpochMs
             else -> null
         }
         val recoveryReason = if (taskId == PRIVATE_MESSAGES_TASK_ID && route.routeId == messageListRecoveryRoute.routeId) {
-            privateListRecoveryReasonAfterObservedDetail ?: reason
+            messageListCheckpointVerifier.recoveryReasonAfterObservedDetail ?: reason
         } else reason
         activateRecoveryIdentity(
             taskId, recoveryReason, durableRecoveryCheckpointId(taskId, savedAtEpochMs, recoveryReason),
@@ -5140,14 +5153,14 @@ class AiReplyObservationRuntime(
 
     /** The lease is a reserved task slot; the recovery context gates actual UI actions. */
     private fun canPerformPrivateMessagesUiAction(): Boolean =
-        !recoveryContext.pending && !receivedGreetingsOwnershipRecheckPending &&
+        !recoveryContext.pending && !taskOwnership.greetingsOwnershipRecheckPending &&
             ownsTask(PRIVATE_MESSAGES_TASK_ID)
 
     private fun releaseTaskOwnership(reason: String) {
-        when (taskOwnership.activeTaskId()) {
+        when (taskLeaseOwner.activeTaskId()) {
             PrivateMessagesTaskController.TASK_ID -> privateMessagesTaskController.releaseOwnership(reason)
             ReceivedGreetingsTaskController.TASK_ID -> receivedGreetingsTaskFlow.releaseOwnership(reason)
-            else -> taskOwnership.releaseCurrent(reason)
+            else -> taskLeaseOwner.releaseCurrent(reason)
         }
     }
 
@@ -5224,7 +5237,7 @@ class AiReplyObservationRuntime(
             "draft=${isConversationDraftPending()};privateFollowUp=${isPrivateFollowUpActive()}"
 
     private fun newObservationTrace(kind: String, token: Long): (String, String) -> Unit {
-        val task = taskOwnership.activeTaskId() ?: "UNKNOWN"
+        val task = taskLeaseOwner.activeTaskId() ?: "UNKNOWN"
         val run = currentRunGeneration()
         val phase = sessionManagerState.name
         val request = "$kind:$run:$token"
@@ -5330,16 +5343,16 @@ class AiReplyObservationRuntime(
         }
         cancelAiReadinessRetry(resetCount = true)
         cancelSessionSafeViewportRetry(resetCount = true)
-        pageRecoveryVerificationGate.lastRecoveryAndroidReadinessWait = null
+        pageObservationCoordinator.lastRecoveryAndroidReadinessWait = null
         serviceInterruptionCheckpointPersisted = false
         startupReadinessCoordinator.cancelRecovery()
         recoveryContext.clear()
-        suspendedPrivateRecovery = null
-        privateListRecoveryReasonAfterObservedDetail = null
+        taskOwnership.clearSuspendedPrivateRecovery()
+        messageListCheckpointVerifier.recoveryReasonAfterObservedDetail = null
         messageListCheckpointVerifier.reset()
         receivedGreetingsCheckpointVerifier.reset()
-        messageListCheckpointForUnified = null
-        receivedGreetingsCheckpointForUnified = null
+        messageListCheckpointVerifier.checkpointForUnified = null
+        receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified = null
         sampleStartPending = true
         val expectedActionGeneration = sessionActionGeneration
         val expectedRunGeneration = currentRunGeneration()
@@ -5387,9 +5400,9 @@ class AiReplyObservationRuntime(
             scheduleFullInspection()
             return
         }
-        receivedGreetingsOwnershipRecheckPending = false
-        receivedGreetingsProbeOrdinaryInboxConfirmed = false
-        receivedGreetingsProbePrivateRouteWon = false
+        taskOwnership.greetingsOwnershipRecheckPending = false
+        taskOwnership.greetingsProbeOrdinaryInboxConfirmed = false
+        taskOwnership.greetingsProbePrivateRouteWon = false
         onLog("AI 页面启动[SELECTED_TASK]：task=$selectedTaskId；仅激活当前任务检查点")
         // Rehydrate the adapter's durable greetings view before checking for a saved
         // checkpoint. The removed mode reconnect hook used to do this before run
@@ -5404,8 +5417,8 @@ class AiReplyObservationRuntime(
         ) {
             val greetingsRecord = selectedGreetingsRecord ?: receivedGreetingsCheckpointRepository?.load()
             if (!recoveryContext.pending && greetingsRecord != null) {
-                receivedGreetingsCheckpointForUnified = greetingsRecord
-                receivedGreetingsCheckpointRestoreSource = RecoveryCheckpointRestoreSource.SERVICE_RECONNECT
+                receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified = greetingsRecord
+                receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointRestoreSource = RecoveryCheckpointRestoreSource.SERVICE_RECONNECT
             }
             if (!recoveryContext.pending) {
                 activateRecoveryIdentity(
@@ -5438,7 +5451,7 @@ class AiReplyObservationRuntime(
         taskOwnership.resetPairedRun()
         receivedGreetingsTaskFlow.reset()
         // Do not perform UI actions until a fresh page event classifies the selected route.
-        receivedGreetingsPageProbePending = sessionRunStarted && supportsReceivedGreetingsStartup
+        taskOwnership.greetingsPageProbePending = sessionRunStarted && supportsReceivedGreetingsStartup
         if (sessionRunStarted && !supportsReceivedGreetingsStartup &&
             !claimTaskOwnership(PRIVATE_MESSAGES_TASK_ID, "启动已选择的私人消息主任务")
         ) {
@@ -5457,7 +5470,7 @@ class AiReplyObservationRuntime(
         privateMessagesTraversalTaskExecutor.lockedUnreadSetFinalized = false
         privateMessagesTraversalTaskExecutor.normalInboxHadUnread = false
         privateMessagesTraversalTaskExecutor.normalInboxUnreadStateUnknown = false
-        pageObservationCoordinator.resetReceivedGreetingsWatch()
+        receivedGreetingsPageArrivalWatcher.reset()
         privateMessagesTraversalTaskExecutor.sessionActionCount = 0
         privateMessagesTraversalTaskExecutor.phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
         privateMessagesTraversalTaskExecutor.atTop = false
@@ -5470,7 +5483,7 @@ class AiReplyObservationRuntime(
         privateMessagesTraversalTaskExecutor.pendingBoundaryConfirmationKeys = null
         privateMessagesTraversalTaskExecutor.pendingBoundaryConfirmationToTop = false
         privateMessagesTraversalTaskExecutor.boundaryStabilityConfirmationCount = 0
-        pageRecoveryVerificationGate.messageListRecoveryVerificationPending = false
+        messageListCheckpointVerifier.messageRecoveryVerificationPending = false
         messageListCheckpointVerifier.messageRecoveryRetryAttempt = 0
         if (selectedTaskId == RECEIVED_GREETINGS_TASK_ID) {
             // Greeting-first startup loads private memory without arming a competing lease.
@@ -5492,18 +5505,18 @@ class AiReplyObservationRuntime(
                 reason = "SERVICE_RECONNECT_CHECKPOINT"
                 source = RecoveryTransactionEvent.Source.SERVICE_RECONNECT
                 checkpointId = durableRecoveryCheckpointId(PRIVATE_MESSAGES_TASK_ID, checkpoint.savedAtEpochMs, reason)
-                messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.SERVICE_RECONNECT
+                messageListCheckpointVerifier.checkpointRestoreSource = RecoveryCheckpointRestoreSource.SERVICE_RECONNECT
                 onLog("PRIVATE_HISTORY SERVICE_RECONNECT;unfinished=${checkpoint.unfinishedSessions.size};traversalRestored=true;next=CHECKPOINT_VERIFY")
             } else {
                 verificationCheckpoint = privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
                 reason = "NEW_RUN_MEMORY_CHECKPOINT"
                 source = RecoveryTransactionEvent.Source.NEW_RUN_MEMORY
                 checkpointId = newRunMemoryCheckpointId(checkpoint)
-                messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY
+                messageListCheckpointVerifier.checkpointRestoreSource = RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY
                 onLog("PRIVATE_HISTORY NEW_RUN_MEMORY_LOADED;unfinished=${checkpoint.unfinishedSessions.size};traversalRestored=false;next=READ_BOUNDARY;namedPending=${verificationCheckpoint.unresolvedIncompleteUnreadKeys.size};oldViewportAuthority=false")
             }
-            messageListCheckpointRestored = true
-            messageListCheckpointForUnified = verificationCheckpoint
+            messageListCheckpointVerifier.checkpointRestored = true
+            messageListCheckpointVerifier.checkpointForUnified = verificationCheckpoint
             if (!recoveryContext.pending) {
                 activateRecoveryIdentity(PRIVATE_MESSAGES_TASK_ID, reason, checkpointId)
                 recoveryContext.markCheckpointLoaded()
@@ -5514,7 +5527,7 @@ class AiReplyObservationRuntime(
         if (recoveryContext.pending) {
             // Do not let the optional greeting startup probe intercept the selected
             // task's durable checkpoint verification before its first sample.
-            receivedGreetingsPageProbePending = false
+            taskOwnership.greetingsPageProbePending = false
         }
         pageSelectedPrivateStartupVerificationPending =
             selectedTaskId == PRIVATE_MESSAGES_TASK_ID && sessionRunStarted &&
@@ -5586,8 +5599,8 @@ class AiReplyObservationRuntime(
             !receivedGreetingsTaskActive &&
             receivedGreetingsTaskFlow.supportsWorkflow() && receivedGreetingsPageChangeSignal
         ) {
-            pageObservationCoordinator.onPageChangeEvent()
-            receivedGreetingsPageProbePending = true
+            receivedGreetingsPageArrivalWatcher.onPageChangeEvent()
+            taskOwnership.greetingsPageProbePending = true
         }
         val knownInspection = pageObservationCoordinator.lastPageInspection
         val knownChatDetail = knownInspection?.let {
@@ -5621,11 +5634,11 @@ class AiReplyObservationRuntime(
             // Checkpoint verifiers must not reuse their first sample from the previous window.
             recoveryContext.invalidateFingerprint()
             if (recoveryContext.sourceTaskId == PRIVATE_MESSAGES_TASK_ID &&
-                messageListCheckpointForUnified != null
+                messageListCheckpointVerifier.checkpointForUnified != null
             ) {
                 messageListCheckpointVerifier.deferOwnership()
             } else if (recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID &&
-                receivedGreetingsCheckpointForUnified != null
+                receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified != null
             ) {
                 receivedGreetingsCheckpointVerifier.deferResume()
             }
@@ -5648,7 +5661,7 @@ class AiReplyObservationRuntime(
             isKnownChatDetail = knownChatDetail,
             hasChatNavigationEvidence = hasChatNavigationEvidence
         )
-        if (requiresFullInspection || receivedGreetingsPageProbePending) {
+        if (requiresFullInspection || taskOwnership.greetingsPageProbePending) {
             pageObservationCoordinator.cancelRegionRefresh()
             if (hasProtectedSendInspection()) {
                 // Window/route invalidation above is still mandatory. Only the
@@ -5664,7 +5677,7 @@ class AiReplyObservationRuntime(
             }
             pageObservationCoordinator.cancelExplicitInspectionHandle("REPLACED_BY_COALESCED_PAGE_EVENT")
             pageObservationCoordinator.clearExplicitInspectionHandle()
-            if (receivedGreetingsPageProbePending) {
+            if (taskOwnership.greetingsPageProbePending) {
                 pageObservationCoordinator.pendingPageReadPurpose = AiReplyPageReadPurpose.RECEIVED_GREETINGS
             }
             pageObservationCoordinator.signalFullInspection()
@@ -6082,7 +6095,7 @@ class AiReplyObservationRuntime(
     /** A temporary recovery veto is not a lost transaction. The composition root also
      * applies this veto to the final platform write authority, including delayed commands. */
     fun isPrivateFollowUpWriteBlocked(): Boolean =
-        privateMessagesTraversalTaskExecutor.activePrivateFollowUp != null && (recoveryContext.pending || receivedGreetingsOwnershipRecheckPending ||
+        privateMessagesTraversalTaskExecutor.activePrivateFollowUp != null && (recoveryContext.pending || taskOwnership.greetingsOwnershipRecheckPending ||
             userInteractionActive || isPrivateFollowUpTouchActive())
 
     private fun privateFollowUpTarget(snapshot: ChatPageSnapshot): ChatDraftInputTarget? {
@@ -6760,7 +6773,7 @@ class AiReplyObservationRuntime(
         if (entry?.replyRequestKey != null) return false
         val binding = traversal.currentSessionBinding ?: return isSelectedUnreadSearchVisit(snapshot, allowOpening = true)
         if (binding.observedDetailTarget != null) {
-            if (privateListRecoveryReasonAfterObservedDetail == null) return false
+            if (messageListCheckpointVerifier.recoveryReasonAfterObservedDetail == null) return false
             val conversation = snapshot.conversationIdentityKey() ?: return false
             return traversal.checkpoint().unfinishedSessions.none {
                 it.conversationKey == conversation && it.replyRequestKey != null
@@ -7840,7 +7853,7 @@ class AiReplyObservationRuntime(
     }
 
     private fun handleSessionListPage(snapshot: ChatPageSnapshot) {
-        if (pageRecoveryVerificationGate.messageListRecoveryVerificationPending && sessionRunStarted && !receivedGreetingsTaskActive) {
+        if (messageListCheckpointVerifier.messageRecoveryVerificationPending && sessionRunStarted && !receivedGreetingsTaskActive) {
             if (!ensureAndroidRecoveryReady(snapshot, "MESSAGE_LIST_RECOVERY")) return
             val originalFault = assessPrivateListRecoveryFault(
                 privateMessagesTraversalTaskExecutor.checkpoint(), recoveryContext.reason, snapshot
@@ -7869,7 +7882,7 @@ class AiReplyObservationRuntime(
             }
             recoveryTransaction.dispatch(RecoveryTransactionEvent.ResumeRequested)
             recoveryTransaction.dispatch(RecoveryTransactionEvent.ResumeCompleted)
-            pageRecoveryVerificationGate.messageListRecoveryVerificationPending = false
+            messageListCheckpointVerifier.messageRecoveryVerificationPending = false
             messageListCheckpointVerifier.messageRecoveryRetryAttempt = 0
             pageRecoveryVerificationGate.reset(MESSAGE_LIST_RECOVERY_ROUTE_ID)
             reanchorRestoredMessageList(snapshot)
@@ -8104,7 +8117,7 @@ class AiReplyObservationRuntime(
             // Do not accept the unassociated viewport as a new cursor or dispatch a
             // downward search. Reuse the existing checkpoint/independent page proof.
             sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
-            messageListCheckpointRestored = true
+            messageListCheckpointVerifier.checkpointRestored = true
             onLog("AI 会话遍历[POSITION_UNVERIFIED]：当前位置无法关联原遍历锚点；保留方向、已读边界和本轮身份记录；通过原检查点重新定位")
             recoverRetryablePrivateList("PRIVATE_LIST_POSITION_UNVERIFIED")
             return
@@ -8934,7 +8947,7 @@ class AiReplyObservationRuntime(
             // The fresh inbox passed the same destination, independent samples, READY,
             // busy-send and lease gates above. Reuse the existing viewport reanchor
             // rather than synthesizing an UNKNOWN and reloading a just-saved checkpoint.
-            messageListCheckpointRestored = true
+            messageListCheckpointVerifier.checkpointRestored = true
             reanchorRestoredMessageList(snapshot)
             sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
             recordBusinessBoundary(BusinessCycleBoundary.PRIVATE_STARTED, PRIVATE_MESSAGES_TASK_ID,
@@ -9116,10 +9129,10 @@ class AiReplyObservationRuntime(
     }
 
     private fun startReceivedGreetingsTaskFromConfirmedPage(evidence: ConfirmedGreetingsListEvidence) {
-        if (receivedGreetingsProbeOrdinaryInboxConfirmed) {
-            receivedGreetingsProbeOrdinaryInboxConfirmed = false
-            receivedGreetingsOwnershipRecheckPending = false
-            receivedGreetingsProbePrivateRouteWon = true
+        if (taskOwnership.greetingsProbeOrdinaryInboxConfirmed) {
+            taskOwnership.greetingsProbeOrdinaryInboxConfirmed = false
+            taskOwnership.greetingsOwnershipRecheckPending = false
+            taskOwnership.greetingsProbePrivateRouteWon = true
             onLog(
                 "页面操作权仲裁[PRIVATE_ROUTE_WINS]：新鲜快照匹配普通消息列表恢复路由；" +
                     "收到招呼识别结果不覆盖当前页面归属；继续私聊只读恢复"
@@ -9141,7 +9154,7 @@ class AiReplyObservationRuntime(
         if (start != ReceivedGreetingsTaskFlowController.StartResult.STARTED) {
             onLog("GREETING_LIST_ADMISSION_REJECTED reason=${start.name}；未启用列表遍历")
             if (evidence !is ConfirmedGreetingsListEvidence.CrossTaskRecoveryVerified) {
-                receivedGreetingsPageProbePending = true
+                taskOwnership.greetingsPageProbePending = true
                 scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
             }
             return
@@ -9181,7 +9194,7 @@ class AiReplyObservationRuntime(
             resetPairWake()
         }
         sessionActionGeneration += 1L
-        receivedGreetingsPageProbePending = false
+        taskOwnership.greetingsPageProbePending = false
 
         cancelSessionTransition()
         sessionTransitionTask = null
@@ -9194,7 +9207,7 @@ class AiReplyObservationRuntime(
 
         receivedGreetingsCheckpointVerifier.receivedGreetingsRecoveryRetryAttempt = 0
 
-        startupReadinessCoordinator.markReceivedGreetingsWorkAreaConfirmed()
+        startupReadinessCoordinator.markVerifiedWorkAreaAdmitted()
 
         onLog("收到的招呼任务[STARTED]：页面结构已确认当前列表；任务租约已取得；不重复导航进入列表")
         val firstStepAccepted = receivedGreetingsTaskFlow.performInitialIdleStep()
@@ -9327,7 +9340,7 @@ class AiReplyObservationRuntime(
             scheduleFullInspectionAfter(350L)
             return
         }
-        val active = taskOwnership.activeTaskId()
+        val active = taskLeaseOwner.activeTaskId()
         if ((active != null && active != RECEIVED_GREETINGS_TASK_ID) ||
             !ensureAndroidRecoveryReady(inspection, "GREETINGS_RETURN_BEFORE_LEASE") ||
             !claimTaskOwnership(RECEIVED_GREETINGS_TASK_ID, "招呼完成返回双快照已确认", verifiedHandoff = true) ||
@@ -9349,8 +9362,8 @@ class AiReplyObservationRuntime(
         recoveryContext.markUiOwnershipTransferred()
         recoveryContext.clear()
         recoveryTransaction.reset()
-        receivedGreetingsCheckpointForUnified = null
-        pageRecoveryVerificationGate.clearGreetingResumeProof()
+        receivedGreetingsCheckpointVerifier.receivedGreetingsCheckpointForUnified = null
+        receivedGreetingsCheckpointVerifier.clearGreetingResumeProof()
         receivedGreetingsCheckpointVerifier.receivedGreetingsRecoveryRetryAttempt = 0
         pendingNavigationSourceResult = null
         unmatchedNavigationObservationPending = false
@@ -9430,7 +9443,7 @@ class AiReplyObservationRuntime(
     ) {
         if (receivedGreetingsTaskActive) return
         if ((sessionManagerState == SessionManagerState.PAUSED &&
-                !pageRecoveryVerificationGate.messageListRecoveryVerificationPending) ||
+                !messageListCheckpointVerifier.messageRecoveryVerificationPending) ||
             sessionManagerState == SessionManagerState.STOPPED
         ) return
         cancelSessionTransition()
@@ -10512,7 +10525,7 @@ class AiReplyObservationRuntime(
                 snapshot = fresh
             )
         ) {
-            messageListCheckpointRestored = true
+            messageListCheckpointVerifier.checkpointRestored = true
             recoverRetryablePrivateList("PRIVATE_LIST_POSITION_UNVERIFIED")
             return
         }

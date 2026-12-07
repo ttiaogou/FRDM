@@ -959,22 +959,22 @@ P0_AUTHORITY_CONSTRUCTIONS = {
     "UnifiedRecoveryTransactionStateMachine": {
         "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": 1,
         "business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicPageRecovery.kt": 2,
-        "business/src/main/kotlin/com/freedom/features/aireply/CheckpointVerificationWiring.kt": 1,
+        "business/src/main/kotlin/com/freedom/features/aireply/shared/recovery/CheckpointVerificationWiring.kt": 1,
     },
     "RecoveryEventDispatcher": {
         "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": 1,
         "business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicPageRecovery.kt": 2,
-        "business/src/main/kotlin/com/freedom/features/aireply/CheckpointVerificationWiring.kt": 1,
+        "business/src/main/kotlin/com/freedom/features/aireply/shared/recovery/CheckpointVerificationWiring.kt": 1,
     },
     "RecoveryScheduler": {
         "business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicPageRecovery.kt": 1,
-        "business/src/main/kotlin/com/freedom/features/aireply/MessageListCheckpointVerification.kt": 1,
-        "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsCheckpointVerification.kt": 1,
+        "business/src/main/kotlin/com/freedom/features/aireply/privatemessages/recovery/MessageListCheckpointVerification.kt": 1,
+        "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/recovery/ReceivedGreetingsCheckpointVerification.kt": 1,
     },
     "RecoveryCheckpointVerificationCoordinator": {
         "business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicPageRecovery.kt": 1,
-        "business/src/main/kotlin/com/freedom/features/aireply/MessageListCheckpointVerification.kt": 1,
-        "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsCheckpointVerification.kt": 1,
+        "business/src/main/kotlin/com/freedom/features/aireply/privatemessages/recovery/MessageListCheckpointVerification.kt": 1,
+        "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/recovery/ReceivedGreetingsCheckpointVerification.kt": 1,
     },
 }
 
@@ -1145,7 +1145,7 @@ RUNTIME_DEBT_REFERENCE_CEILINGS = {
     # pageSelectedStartup flag. One additional use of the same flag, no new state.
     _AI_RUNTIME: {"pageSelectedStartup": 4, "onPageTaskOwnershipConfirmed": 2},
     _MOMO_ADAPTER: {"inspectUnifiedEntryPage": 1},
-    "business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt": {"registerChannel": 2},
+    "business/src/main/kotlin/com/freedom/features/aireply/shared/read/MomoPageObservationCoordinator.kt": {"registerChannel": 2},
     "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt": {"pageSelectedStartup": 2},
 }
 
@@ -1219,17 +1219,18 @@ def unified_page_observation_violations(code_by_path: dict[str, str]) -> list[st
         "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": (
             r"\bprivate\s+val\s+sharedPageObservationCoordinator\s*:\s*PageObservationCoordinator\s*,",
             r"\bsharedCoordinator\s*=\s*sharedPageObservationCoordinator\b",
+            r"\bprivate\s+val\s+receivedGreetingsPageArrivalWatcher\s+by\s+lazy\(",
+            r"\bscheduleReadOnlyObservation\s*=\s*sharedPageObservationCoordinator::scheduleReadOnlyObservation\b",
             r"\bisObservationActive\s*=\s*isAiReplyActive\b",
             r"\bpageObservationCoordinator\.scheduleExplicitFullInspection\s*\(",
             r"ReceivedGreetingsPageArrivalStatus\.LIST_CONFIRMED\s*->\s*\{\s*startReceivedGreetingsTaskFromConfirmedPage\s*\(",
         ),
-        "business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt": (
+        "business/src/main/kotlin/com/freedom/features/aireply/shared/read/MomoPageObservationCoordinator.kt": (
             r"\bsharedCoordinator\s*:\s*PageObservationCoordinator\b",
             r"\bisEnabled\s*=\s*isObservationActive\b",
-            r"\bscheduleReadOnlyObservation\s*=\s*observationCoordinator::scheduleReadOnlyObservation\b",
             r"\bpageInspectionTask\s*=\s*observationCoordinator\.scheduleReadOnlyObservation\s*\(",
         ),
-        "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsPageArrivalWatcher.kt": (
+        "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/observation/ReceivedGreetingsPageArrivalWatcher.kt": (
             r"\bprivate\s+val\s+scheduleReadOnlyObservation\s*:\s*\(Long,\s*\(\)\s*->\s*Unit\)",
             r"\bretryTask\s*=\s*scheduleReadOnlyObservation\s*\(",
             r"\bfallbackTask\s*=\s*scheduleReadOnlyObservation\s*\(",
@@ -1257,13 +1258,13 @@ def unified_page_observation_violations(code_by_path: dict[str, str]) -> list[st
             if not re.search(pattern, code):
                 issues.append(f"P2 unified page observation missing required wiring: {rel}: {pattern}")
     forbidden = {
-        "business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt": (
+        "business/src/main/kotlin/com/freedom/features/aireply/shared/read/MomoPageObservationCoordinator.kt": (
             r"\b(?:Shared)?PageObservationCoordinator\s*\(\s*scheduler\b",
             r"\bonReceivedGreetingsConfirmed\b",
             r"\bpageInspectionTask\s*=\s*scheduler\.schedule\s*\(",
             r"\bstartReceivedGreetingsTaskFromConfirmedPage\s*\(",
         ),
-        "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsPageArrivalWatcher.kt": (
+        "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/observation/ReceivedGreetingsPageArrivalWatcher.kt": (
             r"\bonPageConfirmed\b",
             r"\bscheduler\.schedule\s*\(",
         ),
@@ -1297,7 +1298,7 @@ def unified_task_lifecycle_violations(code_by_path: dict[str, str]) -> list[str]
     session_rel = "app/src/main/java/com/freedom/application/runtime/RunSessionCoordinator.kt"
     task_rel = "core/src/main/kotlin/com/freedom/core/runtime/TaskCoordinator.kt"
     execution_rel = "core/src/main/kotlin/com/freedom/core/runtime/TaskExecutionController.kt"
-    ai_rel = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt"
+    ai_rel = "business/src/main/kotlin/com/freedom/features/aireply/shared/task/AiReplyTaskLeaseOwner.kt"
     browse_rel = "app/src/main/java/com/freedom/adapters/runtime/android/AccountBrowseModeRuntimeAdapter.kt"
 
     nearby_rel = _MODE_ADAPTER + "NearbyBrowseModeRuntimeAdapter.kt"
@@ -1401,11 +1402,11 @@ def unified_recovery_adapter_registration_violations(code_by_path: dict[str, str
     ai_rel = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
     browse_rel = "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt"
     adapter_rels = {
-        "business/src/main/kotlin/com/freedom/features/aireply/MessageListRecoveryRouteAdapter.kt":
+        "business/src/main/kotlin/com/freedom/features/aireply/privatemessages/recovery/MessageListRecoveryRouteAdapter.kt":
             (r"\btaskId\s*:\s*String\s*=\s*PrivateMessagesTaskController\.TASK_ID\b",),
-        "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsRecoveryRouteAdapter.kt":
+        "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/recovery/ReceivedGreetingsRecoveryRouteAdapter.kt":
             (r"\btaskId\s*:\s*String\s*=\s*ReceivedGreetingsTaskController\.TASK_ID\b",),
-        "business/src/main/kotlin/com/freedom/features/aireply/ChatDetailRecoveryRouteAdapter.kt":
+        "business/src/main/kotlin/com/freedom/features/aireply/privatemessages/recovery/ChatDetailRecoveryRouteAdapter.kt":
             (r"\btaskId\s*:\s*String\s*=\s*PrivateMessagesTaskController\.TASK_ID\b",
              r"\bprimaryForTask\s*:\s*Boolean\s*=\s*false\b"),
         "business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicFeedRecoveryRouteAdapter.kt":
@@ -1502,9 +1503,9 @@ def unified_recovery_transaction_manager_violations(code_by_path: dict[str, str]
     browse_rel = "business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicPageRecovery.kt"
     browse_runtime = "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt"
     workflow = "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt"
-    wiring = "business/src/main/kotlin/com/freedom/features/aireply/CheckpointVerificationWiring.kt"
-    list_verifier = "business/src/main/kotlin/com/freedom/features/aireply/MessageListCheckpointVerification.kt"
-    greetings_verifier = "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsCheckpointVerification.kt"
+    wiring = "business/src/main/kotlin/com/freedom/features/aireply/shared/recovery/CheckpointVerificationWiring.kt"
+    list_verifier = "business/src/main/kotlin/com/freedom/features/aireply/privatemessages/recovery/MessageListCheckpointVerification.kt"
+    greetings_verifier = "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/recovery/ReceivedGreetingsCheckpointVerification.kt"
 
     required = {
         manager_rel: (
@@ -1538,7 +1539,7 @@ def unified_recovery_transaction_manager_violations(code_by_path: dict[str, str]
             r"\brequestUnifiedPauseAndCheckpoint\s*\(\s*activeTask\s*,",
             r"\brequestUnifiedPauseAndCheckpoint\s*\(\s*PRIVATE_MESSAGES_TASK_ID\s*,",
             r"\bprivate\s+fun\s+recoverRetryablePrivateList\s*\(",
-            r"\bbusinessPageKind\s*==\s*ChatPageKind\.UNKNOWN\s*&&\s*taskOwnership\.activeTaskId\s*\(\s*\)\s*==\s*PRIVATE_MESSAGES_TASK_ID",
+            r"\bbusinessPageKind\s*==\s*ChatPageKind\.UNKNOWN\s*&&\s*taskLeaseOwner\.activeTaskId\s*\(\s*\)\s*==\s*PRIVATE_MESSAGES_TASK_ID",
             r"\bval\s+checkpointRequested\s*=\s*sessionRunStarted\s*&&\s*activeTask\s*!=\s*null",
             r"\brecoveryTransactionManager\?\.completeVerified\s*\(",
         ),
@@ -2104,7 +2105,7 @@ def automatic_recovery_hard_boundary_violations(code_by_path: dict[str, str]) ->
             "browse resume proof": r"RecoveryCheckpointVerificationResult\.ResumeReady",
             "browse resume completion": r"requireNotNull\s*\(\s*checkpointVerifier\s*\)\.completeResume\s*\(",
         },
-        "business/src/main/kotlin/com/freedom/features/aireply/MessageListCheckpointVerification.kt": {
+        "business/src/main/kotlin/com/freedom/features/aireply/privatemessages/recovery/MessageListCheckpointVerification.kt": {
             "message checkpoint adapter": r"PrivateMessagesRecoveryCheckpointAdapter\s*\(",
             "message checkpoint mapping": r"adapter\.adapt\s*\(",
             "shared message verifier": r"RecoveryCheckpointVerificationCoordinator\s*\(",
@@ -2112,7 +2113,7 @@ def automatic_recovery_hard_boundary_violations(code_by_path: dict[str, str]) ->
             "fresh message evidence": r"requireNotNull\s*\(\s*verifier\s*\)\.observe\s*\(",
             "message resume completion": r"current\.completeResume\s*\(",
         },
-        "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsCheckpointVerification.kt": {
+        "business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/recovery/ReceivedGreetingsCheckpointVerification.kt": {
             "greetings checkpoint adapter": r"ReceivedGreetingsRecoveryCheckpointAdapter\s*\(",
             "greetings checkpoint mapping": r"adapter\.adapt\s*\(",
             "shared greetings verifier": r"RecoveryCheckpointVerificationCoordinator\s*\(",

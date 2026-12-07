@@ -9,8 +9,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.freedom.features.accountbrowse.AccountBrowseRecoveryCheckpointAdapter
 import com.freedom.features.accountbrowse.ports.AccountBrowseCheckpoint
-import com.freedom.features.aireply.PrivateMessagesRecoveryCheckpointAdapter
-import com.freedom.features.aireply.ReceivedGreetingsRecoveryCheckpointAdapter
+import com.freedom.features.aireply.privatemessages.recovery.PrivateMessagesRecoveryCheckpointAdapter
+import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsRecoveryCheckpointAdapter
 import com.freedom.features.aireply.ports.MomoSayHiDeferredRowCheckpointRecord
 import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpoint
@@ -18,9 +18,9 @@ import org.junit.Assert.assertThrows
 import com.freedom.core.runtime.PageFingerprint
 import com.freedom.core.runtime.PageObservationCoordinator
 import com.freedom.features.accountbrowse.DynamicFeedRecoveryRouteAdapter
-import com.freedom.features.aireply.ChatDetailRecoveryRouteAdapter
-import com.freedom.features.aireply.MessageListRecoveryRouteAdapter
-import com.freedom.features.aireply.ReceivedGreetingsRecoveryRouteAdapter
+import com.freedom.features.aireply.privatemessages.recovery.ChatDetailRecoveryRouteAdapter
+import com.freedom.features.aireply.privatemessages.recovery.MessageListRecoveryRouteAdapter
+import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsRecoveryRouteAdapter
 import com.freedom.core.runtime.RunMode
 import com.freedom.core.runtime.TaskCoordinator
 import com.freedom.core.runtime.UiOperationOwnershipCoordinator

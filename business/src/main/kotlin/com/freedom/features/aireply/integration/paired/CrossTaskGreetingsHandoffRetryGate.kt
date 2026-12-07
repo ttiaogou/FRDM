@@ -1,4 +1,4 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.integration.paired
 
 import com.freedom.features.recovery.RecoveryScheduler
 

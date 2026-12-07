@@ -57,7 +57,7 @@
         "core/src/main/kotlin/com/freedom/core/runtime/UiOperationOwnershipCoordinator.kt",
         "core/src/main/kotlin/com/freedom/core/runtime/UiWriteAuthorization.kt",
         "app/src/main/java/com/freedom/application/runtime/RunSessionCoordinator.kt",
-        "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt"
+        "business/src/main/kotlin/com/freedom/features/aireply/integration/paired/AiReplyTaskOwnership.kt"
       ],
       "regression_paths": [
         "core/src/test/kotlin/com/freedom/core/runtime/UiOperationOwnershipCoordinatorTest.kt",

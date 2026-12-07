@@ -30,7 +30,8 @@ DOMAIN_OWNERS = {
   "ReceivedGreetingsTaskFlowController": "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskFlowController.kt",
   "MomoSayHiTraversalState": "app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTraversalState.kt",
   "ChatMessageReadCoordinator": "business/src/main/kotlin/com/freedom/features/aireply/shared/read/ChatMessageReadCoordinator.kt",
-  "AiReplyTaskOwnership": "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt",
+  "AiReplyTaskOwnership": "business/src/main/kotlin/com/freedom/features/aireply/integration/paired/AiReplyTaskOwnership.kt",
+  "AiReplyTaskLeaseOwner": "business/src/main/kotlin/com/freedom/features/aireply/shared/task/AiReplyTaskLeaseOwner.kt",
   "AccountBrowseSessionStateOwner": "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseSessionState.kt",
   "AccountBrowseRuntime": "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt",
   "AiReplyDraftCoordinator": "business/src/main/kotlin/com/freedom/features/aireply/shared/reply/AiReplyDraftCoordinator.kt",
@@ -105,7 +106,8 @@ EDGES = {
     "AccountBrowseRuntime("
   ],
   "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": [
-    "private val taskOwnership = AiReplyTaskOwnership(",
+    "private val taskLeaseOwner = AiReplyTaskLeaseOwner(",
+    "private val taskOwnership = AiReplyTaskOwnership()",
     "private val receivedGreetingsTaskFlow = ReceivedGreetingsTaskFlowController(",
     "private val privateMessagesTraversalTaskExecutor = PrivateMessagesTraversalTaskExecutor()",
     "inspectPage = { chatPagePort.inspectChatPage() }",
@@ -132,8 +134,11 @@ EDGES = {
     "private var requestGeneration = 0L",
     "var draftVisitToken = java.util.UUID.randomUUID().toString()"
   ],
-  "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt": [
+  "business/src/main/kotlin/com/freedom/features/aireply/shared/task/AiReplyTaskLeaseOwner.kt": [
     "private val delegate = TaskExecutionController(",
+    "coordinator = coordinator"
+  ],
+  "business/src/main/kotlin/com/freedom/features/aireply/integration/paired/AiReplyTaskOwnership.kt": [
     "private val privateSliceQuota = AiReplyTaskSliceQuota()",
     "private val greetingSliceQuota = AiReplyTaskSliceQuota()"
   ],
@@ -393,7 +398,7 @@ class PlatformComponentOwnershipTest(unittest.TestCase):
 
 AI = "business/src/main/kotlin/com/freedom/features/aireply/"
 RUNTIME = AI + "AiReplyObservationRuntime.kt"
-PAGE_OWNER = AI + "MomoPageObservationCoordinator.kt"
+PAGE_OWNER = AI + "shared/read/MomoPageObservationCoordinator.kt"
 PRIVATE_OWNER = AI + "PrivateMessagesTraversalTaskExecutor.kt"
 GREETING_OWNER = AI + "ReceivedGreetingsTaskFlowController.kt"
 READ_OWNER = AI + "shared/read/ChatMessageReadCoordinator.kt"
@@ -556,7 +561,7 @@ class ReadOnlyEvidenceOwnershipTest(unittest.TestCase):
 STATE_RUNTIME = "AiReplyObservationRuntime.kt"
 ADAPTER = "app/src/main/java/com/freedom/adapters/runtime/android/AiReplyModeRuntimeAdapter.kt"
 FIELDS = {
-  "MomoPageObservationCoordinator.kt": [
+  "shared/read/MomoPageObservationCoordinator.kt": [
     "deferredSendProofRetryAttempt",
     "pageInspectionTask",
     "fullInspectionCallbackToken",
@@ -564,7 +569,8 @@ FIELDS = {
     "regionRefreshTask",
     "lastPageInspection",
     "lastConfirmedChatListInspection",
-    "lastRegionFingerprint"
+    "lastRegionFingerprint",
+    "lastRecoveryAndroidReadinessWait"
   ],
   "PrivateMessagesTraversalTaskExecutor.kt": [
     "latestPrivateMessageBatch",
@@ -611,7 +617,7 @@ FIELDS = {
     "ocrAdmissionRetryAttempt",
     "ocrAdmissionRetryGeneration"
   ],
-  "AiReplyTaskOwnership.kt": [
+  "integration/paired/AiReplyTaskOwnership.kt": [
     "privateToGreetingsHandoff",
     "privateSliceQuota",
     "greetingSliceQuota",
@@ -620,22 +626,43 @@ FIELDS = {
     "pairWake",
     "privateRelocationRetryOwed",
     "crossTaskGreetingsHandoffRetryGate",
-    "crossTaskGreetingsHandoffRetryTask"
+    "crossTaskGreetingsHandoffRetryTask",
+    "suspendedPrivateRecovery",
+    "greetingsPageProbePending",
+    "greetingsOwnershipRecheckPending",
+    "greetingsProbeOrdinaryInboxConfirmed",
+    "greetingsProbePrivateRouteWon"
   ],
   "AiReplySessionTraversalCoordinator.kt": [
     "snapshotRecoveryStartedAtMs"
   ],
-  "PageRecoveryVerificationGate.kt": [
-    "lastRecoveryAndroidReadinessWait",
-    "receivedGreetingsRecoveryVerificationPending",
-    "receivedGreetingsRecoveryVerifiedForNextSnapshot",
-    "messageListRecoveryVerificationPending"
+  "shared/recovery/PageRecoveryVerificationGate.kt": [
+    "routeStates"
   ],
-  "MessageListCheckpointVerification.kt": [
-    "messageRecoveryRetryAttempt"
+  "privatemessages/recovery/MessageListCheckpointVerification.kt": [
+    "messageRecoveryRetryAttempt",
+    "checkpointRestored",
+    "checkpointForUnified",
+    "checkpointRestoreSource",
+    "recoveryReasonAfterObservedDetail",
+    "messageRecoveryVerificationPending"
   ],
-  "ReceivedGreetingsCheckpointVerification.kt": [
-    "receivedGreetingsRecoveryRetryAttempt"
+  "receivedgreetings/recovery/ReceivedGreetingsCheckpointVerification.kt": [
+    "receivedGreetingsRecoveryRetryAttempt",
+    "receivedGreetingsCheckpointForUnified",
+    "receivedGreetingsCheckpointRestoreSource",
+    "recoveryVerificationPending",
+    "recoveryVerifiedForNextSnapshot"
+  ],
+  "receivedgreetings/observation/ReceivedGreetingsPageArrivalWatcher.kt": [
+    "retryTask",
+    "fallbackTask",
+    "watchGeneration",
+    "fallbackGeneration",
+    "stabilityRetryCount"
+  ],
+  "shared/task/AiReplyTaskLeaseOwner.kt": [
+    "delegate"
   ]
 }
 RUNTIME_ORDER = {
@@ -652,7 +679,7 @@ RUNTIME_ORDER = {
     "resetPairWake()",
     "taskOwnership.resetPairedRun()",
     "sessionManagerState = SessionManagerState.STOPPED",
-    "taskOwnership.reset(",
+    "taskLeaseOwner.reset(",
     "privateMessagesTraversalTaskExecutor.reset()",
     "receivedGreetingsTaskFlow.reset()"
   ],
@@ -770,7 +797,7 @@ def lifecycle_violations(runtime, adapter):
     return issues
 
 def task_state_encapsulation_violations(sources):
-    ownership_path = AI + "AiReplyTaskOwnership.kt"
+    ownership_path = AI + "integration/paired/AiReplyTaskOwnership.kt"
     traversal_path = AI + "PrivateMessagesTraversalTaskExecutor.kt"
     ownership = sources.get(ownership_path, "")
     traversal = sources.get(traversal_path, "")
@@ -815,8 +842,8 @@ class CrossOwnerStateTest(unittest.TestCase):
         cls.adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
 
     def test_integrated_63_migrated_declarations_have_nine_unique_owners(self):
-        self.assertEqual(9, len(FIELDS))
-        self.assertEqual(63, sum(len(fields) for fields in FIELDS.values()))
+        self.assertEqual(11, len(FIELDS))
+        self.assertEqual(81, sum(len(fields) for fields in FIELDS.values()))
         self.assertEqual([], ownership_violations(self.sources))
         # The original 63-field inventory includes 62 live fields and one retired field.
         for name in self.sources:
@@ -859,7 +886,7 @@ class CrossOwnerStateTest(unittest.TestCase):
             self.assertTrue(lifecycle_violations(self.sources[STATE_RUNTIME], self.adapter.replace(token, "Unit")), token)
 
     def test_quota_objects_and_private_checkpoint_writes_are_encapsulated(self):
-        ownership_path = AI + "AiReplyTaskOwnership.kt"
+        ownership_path = AI + "integration/paired/AiReplyTaskOwnership.kt"
         traversal_path = AI + "PrivateMessagesTraversalTaskExecutor.kt"
         sources = {
             path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
@@ -958,7 +985,7 @@ class ResponsibilityOwnershipVerifierTest(unittest.TestCase):
         self.assertTrue(any("retired shared observation reset alias" in item
                             for item in guard.runtime_architecture_reduction_violations(changed)))
         # A feature-local reset remains valid and is not a retired global entry.
-        feature = "business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt"
+        feature = "business/src/main/kotlin/com/freedom/features/aireply/shared/read/MomoPageObservationCoordinator.kt"
         changed = dict(self.recovery_code)
         changed[feature] += "\nfun reset() = Unit\n"
         self.assertEqual(guard.runtime_architecture_reduction_violations(changed), [])
@@ -1018,7 +1045,7 @@ class ResponsibilityOwnershipVerifierTest(unittest.TestCase):
                             for item in guard.architecture_authority_violations(changed)))
 
         changed = dict(self.recovery_code)
-        wiring = "business/src/main/kotlin/com/freedom/features/aireply/CheckpointVerificationWiring.kt"
+        wiring = "business/src/main/kotlin/com/freedom/features/aireply/shared/recovery/CheckpointVerificationWiring.kt"
         changed[wiring] += "\nval unintended = RecoveryEventDispatcher(UnifiedRecoveryTransactionStateMachine())\n"
         violations = guard.architecture_authority_violations(changed)
         self.assertTrue(any("construction drift" in item and "RecoveryEventDispatcher" in item

@@ -1,5 +1,10 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.shared.task.AiReplyTaskLeaseOwner
+import com.freedom.features.aireply.privatemessages.recovery.MessageListCheckpointVerification
+import com.freedom.features.aireply.integration.paired.AiReplyTaskSliceQuota
+import com.freedom.features.aireply.shared.recovery.PageRecoveryVerificationGate
+
 import com.freedom.features.aireply.shared.read.*
 import com.freedom.features.aireply.shared.reply.*
 import com.freedom.features.aireply.shared.session.*
@@ -2555,7 +2560,7 @@ class PrivateMessagesTaskControllerTest {
     fun privateMessageTaskRequiresAnExplicitLeaseAndCanReleaseIt() {
         val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
         val controller = PrivateMessagesTaskController(
-            ownership = AiReplyTaskOwnership(
+            ownership = AiReplyTaskLeaseOwner(
                 coordinator = coordinator,
                 currentRunGeneration = { 4L },
                 onLog = {}
@@ -2573,7 +2578,7 @@ class PrivateMessagesTaskControllerTest {
     @Test
     fun staleRunCannotReuseOrClaimPrivateMessageTaskLease() {
         var generation = 2L
-        val ownership = AiReplyTaskOwnership(
+        val ownership = AiReplyTaskLeaseOwner(
             TaskCoordinator(UiOperationOwnershipCoordinator()),
             { generation }, {}
         )
@@ -2593,7 +2598,7 @@ class PrivateMessagesTaskControllerTest {
     @Test
     fun privateMessagesTaskOwnsItsTaskLeaseAndCanTransferItToAnotherAiTask() {
         val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
-        val ownership = AiReplyTaskOwnership(coordinator, { 9L }, {})
+        val ownership = AiReplyTaskLeaseOwner(coordinator, { 9L }, {})
         val privateTask = PrivateMessagesTaskController(ownership)
         val greetingsTask = ReceivedGreetingsTaskController(ownership)
         privateTask.beginRun(9L)
@@ -5868,7 +5873,7 @@ class ChatMessageReadCoordinatorTest {
             override fun inspectChatPage() = page
             override fun refreshKnownChatRegions(previous: ChatPageSnapshot) = ChatRegionSnapshot(false, 0, 0, 0, 0, false)
         }
-        val ownership = AiReplyTaskOwnership(TaskCoordinator(UiOperationOwnershipCoordinator()), { 1L }, {})
+        val ownership = AiReplyTaskLeaseOwner(TaskCoordinator(UiOperationOwnershipCoordinator()), { 1L }, {})
         return ReceivedGreetingsTaskFlowController(ownership, pagePort)
     }
 

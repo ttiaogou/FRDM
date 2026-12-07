@@ -1,5 +1,12 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.integration.paired.AiReplyTaskOwnership
+import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
+import com.freedom.features.aireply.integration.paired.AiReplyTaskSliceQuota
+import com.freedom.features.aireply.privatemessages.recovery.ChatDetailRecoveryRouteAdapter
+import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsRecoveryRouteAdapter
+import com.freedom.features.aireply.shared.recovery.PageRecoveryVerificationGate
+
 import com.freedom.features.aireply.shared.read.*
 import com.freedom.features.aireply.shared.reply.*
 import com.freedom.core.runtime.PageObservationCoordinator
@@ -328,7 +335,7 @@ class PrivateMessagesGoldenClosureTest {
 
     @Test
     fun quotaSlicesRetainReceiptDeduplicationAndReadyReturnProof() {
-        val owner = AiReplyTaskOwnership(TaskCoordinator(UiOperationOwnershipCoordinator()), { 1L }, {})
+        val owner = AiReplyTaskOwnership()
         owner.retainPrivateQuotaReceipt("private-a", "contact-a")
         owner.markPrivateQuotaReturnReady("different")
         assertFalse(owner.privateQuotaReturnReady)
@@ -364,7 +371,7 @@ class PrivateMessagesGoldenClosureTest {
 
     @Test
     fun pairedTaskOwnerCommitsQuotaHandoffsAndWakeTransitions() {
-        val owner = AiReplyTaskOwnership(TaskCoordinator(UiOperationOwnershipCoordinator()), { 1L }, {})
+        val owner = AiReplyTaskOwnership()
         assertTrue(owner.recordPrivateSliceReceipt("private-a", "contact-a"))
         assertFalse(owner.recordPrivateSliceReceipt("private-a", "contact-b"))
         assertTrue(owner.recordPrivateSliceReceipt("private-b", "contact-b"))
@@ -1451,8 +1458,7 @@ class PrivateMessagesGoldenClosureTest {
             val pageOwner = MomoPageObservationCoordinator(
                 sharedCoordinator = PageObservationCoordinator(scheduler), fullInspectionDebounceMs = 250L,
                 regionRefreshDebounceMs = 450L, maxEventBurstInspectionWaitMs = 1_200L,
-                runFullInspection = {}, runRegionRefresh = {}, onFallbackCheckRequested = {},
-                fallbackDelayMs = { 60_000L }
+                runFullInspection = {}, runRegionRefresh = {}
             )
             pageOwner.deferredSendProofRetryAttempt = 3
             coordinator.renewVisit()
@@ -6614,9 +6620,11 @@ internal object GoldenRuntimeFailureInjections {
             val port = greetingDraftTestPort()
             val runtime = greetingRuntimeFixture(scheduler, port, logs, greetingDraft = { true })
             val flow = activateGreetingTestFlow(runtime)
-            AiReplyObservationRuntime::class.java.getDeclaredField("receivedGreetingsOwnershipRecheckPending").apply {
+            val pairedOwner = AiReplyObservationRuntime::class.java.getDeclaredField("taskOwnership")
+                .apply { isAccessible = true }.get(runtime)
+            pairedOwner.javaClass.getDeclaredField("greetingsOwnershipRecheckPending").apply {
                 isAccessible = true
-            }.setBoolean(runtime, true)
+            }.setBoolean(pairedOwner, true)
 
             val claim = AiReplyObservationRuntime::class.java.getDeclaredMethod(
                 "claimTaskOwnership", String::class.java, String::class.java, Boolean::class.javaPrimitiveType!!

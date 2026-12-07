@@ -1,5 +1,8 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
+import com.freedom.features.aireply.shared.task.AiReplyTaskLeasePort
+
 /**
  * 收到的招呼任务状态所有者。
  *
@@ -7,7 +10,7 @@ package com.freedom.features.aireply
  * 遍历仍通过既有 ChatPagePort 执行。任务交接不要求列表遍历完成。
  */
 internal class ReceivedGreetingsTaskController(
-    private val ownership: AiReplyTaskOwnership
+    private val ownership: AiReplyTaskLeasePort
 ) {
     companion object {
         const val TASK_ID = "AI_REPLY_RECEIVED_GREETINGS"

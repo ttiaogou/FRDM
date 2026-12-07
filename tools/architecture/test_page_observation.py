@@ -19,7 +19,7 @@ SEARCH = "app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetin
 ADAPTER = "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt"
 AI = "business/src/main/kotlin/com/freedom/features/aireply/"
 RUNTIME = AI + "AiReplyObservationRuntime.kt"
-OWNER = AI + "MomoPageObservationCoordinator.kt"
+OWNER = AI + "shared/read/MomoPageObservationCoordinator.kt"
 RETIRED = re.compile(r"\b(?:regionRefreshTask|cancelLegacyRegionRefreshHandle|clearLegacyRegionRefreshHandle)\b")
 MODULES = ("app", "business", "core", "gesture/gesture-api", "gesture/gesture-core",
            "gesture/gesture-runtime", "gesture/gesture-android", "ocr-plugin-api", "ocr-plugin")
@@ -73,7 +73,7 @@ class PageObservationVerifierTest(unittest.TestCase):
 
     def test_p2_observation_guard_rejects_local_fallback_construction(self):
         changed = dict(self.recovery_code)
-        momo = "business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt"
+        momo = "business/src/main/kotlin/com/freedom/features/aireply/shared/read/MomoPageObservationCoordinator.kt"
         changed[momo] += "\nval local = PageObservationCoordinator(scheduler)\n"
         self.assertTrue(any("bypasses common scheduler" in item
                             for item in guard.unified_page_observation_violations(changed)))
@@ -82,7 +82,7 @@ class PageObservationVerifierTest(unittest.TestCase):
 
     def test_p2_observation_guard_rejects_direct_greetings_task_start(self):
         changed = dict(self.recovery_code)
-        momo = "business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt"
+        momo = "business/src/main/kotlin/com/freedom/features/aireply/shared/read/MomoPageObservationCoordinator.kt"
         changed[momo] += "\nonReceivedGreetingsConfirmed = ::startReceivedGreetingsTaskFromConfirmedPage\n"
         self.assertTrue(any("bypasses common scheduler" in item
                             for item in guard.unified_page_observation_violations(changed)))
@@ -90,7 +90,7 @@ class PageObservationVerifierTest(unittest.TestCase):
     def test_p2_observation_guard_rejects_legacy_timers_and_missing_runtime_wiring(self):
         changed = dict(self.recovery_code)
         runtime = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
-        momo = "business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt"
+        momo = "business/src/main/kotlin/com/freedom/features/aireply/shared/read/MomoPageObservationCoordinator.kt"
         changed[momo] = changed[momo].replace(
             "pageInspectionTask = observationCoordinator.scheduleReadOnlyObservation",
             "pageInspectionTask = scheduler.schedule"
@@ -109,7 +109,7 @@ class PageObservationVerifierTest(unittest.TestCase):
 
     def test_p2_observation_guard_rejects_disabled_mode_isolation(self):
         changed = dict(self.recovery_code)
-        momo = "business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt"
+        momo = "business/src/main/kotlin/com/freedom/features/aireply/shared/read/MomoPageObservationCoordinator.kt"
         changed[momo] = changed[momo].replace(
             "isEnabled = isObservationActive",
             "isEnabled = { true }"

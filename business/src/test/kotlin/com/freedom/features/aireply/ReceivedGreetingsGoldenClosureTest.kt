@@ -1,5 +1,12 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.shared.task.AiReplyTaskLeaseOwner
+import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
+import com.freedom.features.aireply.integration.paired.AiReplyTaskOwnership
+import com.freedom.features.aireply.integration.paired.CrossTaskGreetingsHandoffRetryGate
+import com.freedom.features.aireply.receivedgreetings.observation.ReceivedGreetingsPageArrivalWatcher
+import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsCheckpointVerification
+
 import com.freedom.features.aireply.shared.read.*
 import com.freedom.features.aireply.shared.reply.*
 import com.freedom.features.aireply.shared.session.*
@@ -107,9 +114,10 @@ class ReceivedGreetingsGoldenClosureTest {
     /** Independent component contracts with direct outputs, not a synthetic business trace. */
     private fun verifyGreetingContextJournalAndOwnershipContracts() {
         val port = GoldenPagePort()
-        val ownership = AiReplyTaskOwnership(TaskCoordinator(UiOperationOwnershipCoordinator()), { 1L }, {})
-        val flow = ReceivedGreetingsTaskFlowController(ownership, port)
-        val privateTask = PrivateMessagesTaskController(ownership)
+        val ownership = AiReplyTaskOwnership()
+        val leaseOwner = AiReplyTaskLeaseOwner(TaskCoordinator(UiOperationOwnershipCoordinator()), { 1L }, {})
+        val flow = ReceivedGreetingsTaskFlowController(leaseOwner, port)
+        val privateTask = PrivateMessagesTaskController(leaseOwner)
         privateTask.beginRun(1L)
         assertTrue(privateTask.claimOwnership("private slice complete"))
         assertTrue(flow.claimOwnership("handoff to greetings"))
@@ -309,7 +317,7 @@ class ReceivedGreetingsGoldenClosureTest {
         }
 
         private fun createFlow(port: SharedGreetingsFlowPagePort): ReceivedGreetingsTaskFlowController {
-            val ownership = AiReplyTaskOwnership(
+            val ownership = AiReplyTaskLeaseOwner(
                 coordinator = TaskCoordinator(UiOperationOwnershipCoordinator()),
                 currentRunGeneration = { 1L },
                 onLog = {}
@@ -939,7 +947,7 @@ class ReceivedGreetingsCheckpointVerificationTest {
 class ReceivedGreetingsTaskControllerTest {
     @Test
     fun confirmedListTaskTransitionsToActiveReturnPending() {
-        val ownership = AiReplyTaskOwnership(TaskCoordinator(UiOperationOwnershipCoordinator()), { 3L }, {})
+        val ownership = AiReplyTaskLeaseOwner(TaskCoordinator(UiOperationOwnershipCoordinator()), { 3L }, {})
         ownership.beginRun(3L)
         val controller = ReceivedGreetingsTaskController(ownership)
 
@@ -958,7 +966,7 @@ class ReceivedGreetingsTaskControllerTest {
 
     @Test
     fun traversalReturnClearsOnlyItsOwnTaskState() {
-        val controller = ReceivedGreetingsTaskController(AiReplyTaskOwnership(null, { 1L }, {}))
+        val controller = ReceivedGreetingsTaskController(AiReplyTaskLeaseOwner(null, { 1L }, {}))
         controller.markStarted()
         controller.requestExhaustedReturn()
         controller.markReturnRequested()
@@ -977,7 +985,7 @@ class ReceivedGreetingsTaskControllerTest {
 
     @Test
     fun repeatedCompletionDoesNotEndTaskOrRestartTraversal() {
-        val controller = ReceivedGreetingsTaskController(AiReplyTaskOwnership(null, { 1L }, {}))
+        val controller = ReceivedGreetingsTaskController(AiReplyTaskLeaseOwner(null, { 1L }, {}))
         controller.markStarted()
         controller.requestExhaustedReturn()
         controller.markReturnRequested()
@@ -992,7 +1000,7 @@ class ReceivedGreetingsTaskControllerTest {
 
     @Test
     fun suspensionAndReadmissionDoNotBehaveLikeRunReset() {
-        val controller = ReceivedGreetingsTaskController(AiReplyTaskOwnership(null, { 1L }, {}))
+        val controller = ReceivedGreetingsTaskController(AiReplyTaskLeaseOwner(null, { 1L }, {}))
         controller.markStarted()
         controller.suspendForRecovery()
         assertFalse(controller.isActive)
@@ -1008,7 +1016,7 @@ class ReceivedGreetingsTaskControllerTest {
 
     @Test
     fun resetClearsLifecycleFlagsWithoutRestoringCompletedTask() {
-        val controller = ReceivedGreetingsTaskController(AiReplyTaskOwnership(null, { 1L }, {}))
+        val controller = ReceivedGreetingsTaskController(AiReplyTaskLeaseOwner(null, { 1L }, {}))
         controller.markStarted()
         controller.requestExhaustedReturn()
         controller.markReturnRequested()
@@ -1809,7 +1817,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
     }
 
     private fun createFlow(port: SharedGreetingsFlowPagePort): ReceivedGreetingsTaskFlowController {
-        val ownership = AiReplyTaskOwnership(
+        val ownership = AiReplyTaskLeaseOwner(
             coordinator = TaskCoordinator(UiOperationOwnershipCoordinator()),
             currentRunGeneration = { 1L },
             onLog = {}

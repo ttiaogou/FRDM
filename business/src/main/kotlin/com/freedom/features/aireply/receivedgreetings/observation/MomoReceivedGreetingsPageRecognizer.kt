@@ -1,4 +1,4 @@
-package com.freedom.features.aireply
+package com.freedom.features.aireply.receivedgreetings.observation
 
 import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
 

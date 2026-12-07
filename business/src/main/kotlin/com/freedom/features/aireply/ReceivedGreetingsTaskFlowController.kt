@@ -1,5 +1,9 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.integration.paired.AiReplyTaskYieldReason
+
+import com.freedom.features.aireply.shared.task.AiReplyTaskLeasePort
+
 import com.freedom.core.runtime.TaskLease
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPagePort
@@ -44,7 +48,7 @@ internal data class ConfirmedGreetingSend(
  * 这些能力仍由页面观察层和 ChatPagePort 适配器提供。
  */
 internal class ReceivedGreetingsTaskFlowController(
-    ownership: AiReplyTaskOwnership,
+    ownership: AiReplyTaskLeasePort,
     pagePort: ChatPagePort
 ) {
     enum class StartResult { STARTED, NOT_SUPPORTED, OWNERSHIP_REJECTED, START_FAILED }
