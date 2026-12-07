@@ -90,35 +90,10 @@ jobs:
           # Preserve default-branch behavior; only trusted PP-DEV pushes additionally save caches.
           cache-read-only: ${{ github.ref_name != github.event.repository.default_branch && (github.event_name != 'push' || github.ref != 'refs/heads/PP-DEV') }}
 
-      - name: Generate and verify Gradle 8.9 Wrapper
-        shell: bash
-        run: |
-          set -euo pipefail
-          wrapper_project="$(mktemp -d)"
-          printf "rootProject.name = 'wrapper-bootstrap'\n" > "$wrapper_project/settings.gradle"
-          gradle --no-daemon -p "$wrapper_project" wrapper --gradle-version 8.9 --distribution-type bin
-          mkdir -p gradle/wrapper
-          cp "$wrapper_project/gradlew" "$wrapper_project/gradlew.bat" .
-          cp "$wrapper_project/gradle/wrapper/"* gradle/wrapper/
-          chmod +x gradlew
-          ./gradlew --version
-
-      - name: Upload generated Gradle Wrapper
-        uses: actions/upload-artifact@v4
-        with:
-          name: Gradle-8.9-wrapper
-          path: |
-            gradlew
-            gradlew.bat
-            gradle/wrapper/gradle-wrapper.jar
-            gradle/wrapper/gradle-wrapper.properties
-          if-no-files-found: error
-          retention-days: 14
-
       - name: "Groups 2–3 — Run all module tests in one Gradle invocation"
         run: |
           # Reuse compilation outputs, but execute all six test tasks afresh.
-          ./gradlew --no-daemon --build-cache --stacktrace --info --continue \
+          gradle --no-daemon --build-cache --stacktrace --info --continue \
             :business:test --rerun \
             :core:test --rerun \
             :gesture-core:test --rerun \
@@ -191,19 +166,6 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Generate and verify Gradle 8.9 Wrapper
-        shell: bash
-        run: |
-          set -euo pipefail
-          wrapper_project="$(mktemp -d)"
-          printf "rootProject.name = 'wrapper-bootstrap'\n" > "$wrapper_project/settings.gradle"
-          gradle --no-daemon -p "$wrapper_project" wrapper --gradle-version 8.9 --distribution-type bin
-          mkdir -p gradle/wrapper
-          cp "$wrapper_project/gradlew" "$wrapper_project/gradlew.bat" .
-          cp "$wrapper_project/gradle/wrapper/"* gradle/wrapper/
-          chmod +x gradlew
-          ./gradlew --version
-
       - name: Restore optional development signing key
         if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
         shell: bash
@@ -213,21 +175,12 @@ jobs:
 
       - name: Build Freedom debug APK
         run: |
-          ./gradlew --no-daemon --build-cache :app:assembleDebug
+          gradle --no-daemon --build-cache :app:assembleDebug
 
       - name: Verify APK signature (fixed certificate when configured)
         if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
         shell: bash
         run: bash tools/ci/development-signing.sh verify app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload Freedom wrapper-test APK (debug signed, not for release)
-        if: ${{ github.ref == 'refs/heads/audit/build-wrapper-test-20261207-v2' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: Freedom-wrapper-test-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Upload Freedom candidate APK
         if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
@@ -278,19 +231,6 @@ jobs:
           restore-keys: |
             freedom-ocr-${{ runner.os }}-
 
-      - name: Generate and verify Gradle 8.9 Wrapper
-        shell: bash
-        run: |
-          set -euo pipefail
-          wrapper_project="$(mktemp -d)"
-          printf "rootProject.name = 'wrapper-bootstrap'\n" > "$wrapper_project/settings.gradle"
-          gradle --no-daemon -p "$wrapper_project" wrapper --gradle-version 8.9 --distribution-type bin
-          mkdir -p gradle/wrapper
-          cp "$wrapper_project/gradlew" "$wrapper_project/gradlew.bat" .
-          cp "$wrapper_project/gradle/wrapper/"* gradle/wrapper/
-          chmod +x gradlew
-          ./gradlew --version
-
       - name: Restore optional development signing key
         if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
         shell: bash
@@ -301,7 +241,7 @@ jobs:
       - name: Build OCR plugin debug APK
         run: |
           mkdir -p "$HOME/.cache/freedom-ocr"
-          ./gradlew --no-daemon --build-cache \
+          gradle --no-daemon --build-cache \
             -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" \
             :ocr-plugin:assembleDebug
 
@@ -309,15 +249,6 @@ jobs:
         if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
         shell: bash
         run: bash tools/ci/development-signing.sh verify ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
-
-      - name: Upload OCR plugin wrapper-test APK (debug signed, not for release)
-        if: ${{ github.ref == 'refs/heads/audit/build-wrapper-test-20261207-v2' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: OCR-plugin-wrapper-test-debug-apk
-          path: ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Upload OCR plugin candidate APK
         if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}

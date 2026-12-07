@@ -1,0 +1,90 @@
+name: Isolated Gradle Wrapper verification
+on:
+  push:
+    branches:
+      - audit/build-wrapper-test-20261207-v2
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wrapper-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  wrapper-test:
+    if: ${{ github.ref == 'refs/heads/audit/build-wrapper-test-20261207-v2' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+          cache-read-only: true
+      - name: Generate Gradle 8.9 Wrapper
+        shell: bash
+        run: |
+          set -euo pipefail
+          wrapper_project="$(mktemp -d)"
+          printf "rootProject.name = 'wrapper-bootstrap'\n" > "$wrapper_project/settings.gradle"
+          gradle --no-daemon -p "$wrapper_project" wrapper --gradle-version 8.9 --distribution-type bin
+          mkdir -p gradle/wrapper
+          cp "$wrapper_project/gradlew" "$wrapper_project/gradlew.bat" .
+          cp "$wrapper_project/gradle/wrapper/"* gradle/wrapper/
+          chmod +x gradlew
+          ./gradlew --version
+      - name: Upload generated Wrapper
+        uses: actions/upload-artifact@v4
+        with:
+          name: Gradle-8.9-wrapper
+          path: |
+            gradlew
+            gradlew.bat
+            gradle/wrapper/gradle-wrapper.jar
+            gradle/wrapper/gradle-wrapper.properties
+          if-no-files-found: error
+      - name: Verify original architecture and safety checks
+        run: |
+          python3 -m unittest discover -s tools/architecture -p 'test_*.py' -v
+          python3 tools/architecture/verify_boundaries.py --root . --show-advisories
+      - name: Execute all six module tests
+        run: |
+          ./gradlew --no-daemon --build-cache --stacktrace --info --continue \
+            :business:test --rerun \
+            :core:test --rerun \
+            :gesture-core:test --rerun \
+            :gesture-runtime:test --rerun \
+            :app:testDebugUnitTest --rerun \
+            :ocr-plugin:testDebugUnitTest --rerun
+      - name: Require executed gesture and business regression results
+        run: |
+          python3 tools/architecture/verify_gesture_behavior_results.py
+          python3 tools/architecture/verify_business_results.py
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wrapper-test-reports
+          path: |
+            **/build/test-results/**
+            **/build/reports/tests/**
+          if-no-files-found: warn
+      - name: Build both debug APKs
+        run: |
+          mkdir -p "$HOME/.cache/freedom-ocr"
+          ./gradlew --no-daemon --build-cache -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :app:assembleDebug :ocr-plugin:assembleDebug
+      - name: Upload debug test APKs (not release candidates)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wrapper-test-debug-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
+          if-no-files-found: error
