@@ -54,7 +54,7 @@ AiReplyObservationRuntime.kt、MomoSocialAdapter.kt、MomoSocialAdapterComponent
 
 ## 4. 交付材料
 
-全部输出至 `docs/active/`，保留本轮原始三份材料不覆盖；原台账的修订使用明确的新版本或增量映射，保留稳定 BIR-PROD/BIR-NP 编号。以下七项材料与汇总报告必须相互关联，TSV 字段齐全，不得用重复通用描述充当源码证据。
+全部输出至 `docs/tasks/active/`，保留本轮原始三份材料不覆盖；原台账的修订使用明确的新版本或增量映射，保留稳定 BIR-PROD/BIR-NP 编号。以下七项材料与汇总报告必须相互关联，TSV 字段齐全，不得用重复通用描述充当源码证据。
 
 | 文件 | 必要字段/内容 |
 |---|---|
