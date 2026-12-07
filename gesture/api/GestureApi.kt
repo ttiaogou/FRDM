@@ -1,0 +1,20 @@
+package com.freedom.gesture.api
+
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
+
+enum class GestureStatus { COMPLETED, NOT_DISPATCHED, CANCELLED, FAILED, UNKNOWN }
+data class GestureResult(val id: String, val status: GestureStatus, val reason: String = "")
+fun interface GestureListener { fun onResult(result: GestureResult) }
+
+/** A passive physical gesture capability. No business or page lifecycle ownership. */
+interface GestureApi : AutoCloseable {
+    fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean
+    fun cancel(id: String): Boolean
+    override fun close()
+}
+
+/** The caller owns permission and current target evidence. Invoke the supplied action at most
+ * once, synchronously, within the caller's authorization boundary. Never defer or retain it. */
+fun interface GestureDispatchGuard {
+    fun dispatchIfAllowed(action: () -> Boolean): Boolean
+}

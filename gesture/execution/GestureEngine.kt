@@ -1,0 +1,219 @@
+package com.freedom.application.gesture
+
+import com.freedom.core.accessibility.api.*
+import com.freedom.core.accessibility.gesture.*
+import com.freedom.gesture.api.*
+import java.util.ArrayDeque
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+
+/** Owns only a bounded physical command queue and its terminal receipts. */
+internal class GestureEngine(
+    private val metrics: () -> DisplayMetricsSnapshot,
+    private val platform: GestureExecutionPort,
+    private val visualizer: GestureVisualizationPort,
+    private val authorization: GestureDispatchGuard,
+    settings: GesturePolicySettingsProvider,
+    random: Random = Random.Default
+) : GestureApi {
+    private class Entry(val request: GestureIntentRequest, val listener: GestureListener) {
+        var command: GestureCommand? = null
+        var cancelled = false
+        var attempted = false
+        var settled = false
+        var scheduled: ScheduledFuture<*>? = null
+        var timeout: ScheduledFuture<*>? = null
+    }
+
+    private val lock = Any()
+    private val worker = ScheduledThreadPoolExecutor(1).apply {
+        removeOnCancelPolicy = true
+        setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
+    }
+    private val pending = ArrayDeque<Entry>()
+    private val validator = GesturePolicyValidator(metrics)
+    private val compiler = GestureCommandCompiler(metrics, random)
+    private val policies = GesturePolicyManager(settings, random)
+    private var active: Entry? = null
+    private var closed = false
+
+    override fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean =
+        synchronized(lock) {
+            if (closed || request.id.isBlank() || active?.request?.id == request.id ||
+                pending.any { it.request.id == request.id } || pending.size >= 32) return false
+            pending.addLast(Entry(request, listener))
+            worker.execute(::pump)
+            true
+        }
+
+    private fun pump() {
+        val entry = synchronized(lock) {
+            if (closed || active != null || pending.isEmpty()) return
+            pending.removeFirst().also { active = it }
+        }
+        val validated = validator.validateRequest(entry.request) as? GestureRequestValidationResult.Accepted
+        val decision = runCatching { policies.select(entry.request) }.getOrNull()
+        if (validated == null || decision == null) {
+            finish(entry, GestureStatus.NOT_DISPATCHED, "invalid_request_or_policy")
+            return
+        }
+        val compiled = compiler.compile(validated.request, decision) as? GestureCommandCompilationResult.Compiled
+        val command = compiled?.command
+        if (command == null || validator.validateAndApprove(command) !is GestureCommandValidationResult.Approved) {
+            finish(entry, GestureStatus.NOT_DISPATCHED, "invalid_geometry")
+            return
+        }
+        entry.command = command
+        if (!current(entry) || !runCatching { visualizer.show(command) }.getOrDefault(false)) {
+            finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_or_visualization_unavailable")
+            return
+        }
+        synchronized(lock) {
+            if (!closed) entry.scheduled = worker.schedule({ dispatch(entry, command) },
+                command.preDispatchDelayMs, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun current(entry: Entry): Boolean = synchronized(lock) {
+        !closed && active === entry && !entry.cancelled && !entry.settled
+    }
+
+    private fun dispatch(entry: Entry, command: GestureCommand) {
+        if (!current(entry) || validator.validate(command) != null) {
+            finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_or_stale_coordinates")
+            return
+        }
+        val guard = GestureDispatchGuard { action ->
+            synchronized(lock) {
+                if (!current(entry) || validator.validate(command) != null) false
+                else {
+                    // The actual platform call is enclosed by the supplied current authorization.
+                    var invoked = false
+                    var accepted = false
+                    authorization.dispatchIfAllowed {
+                        if (invoked || !current(entry)) false
+                        else {
+                            invoked = true
+                            action().also { accepted = it }
+                        }
+                    }
+                    invoked && accepted
+                }
+            }
+        }
+        val submission = runCatching {
+            platform.dispatchGesture(command.gesture, GestureResultListener { result ->
+                synchronized(lock) {
+                    if (!closed) worker.execute {
+                        val cancelled = synchronized(lock) { entry.cancelled }
+                        finish(entry,
+                            if (cancelled || result == GestureCompletion.CANCELLED) GestureStatus.CANCELLED
+                            else GestureStatus.COMPLETED,
+                            if (cancelled) "caller_cancelled;platform=${result.name}" else result.name)
+                    }
+                }
+            }, command.id, guard) {
+                synchronized(lock) { entry.attempted = true }
+            }
+        }.getOrElse {
+            if (synchronized(lock) { entry.attempted }) GestureSubmission.REJECTED
+            else GestureSubmission.DEFERRED_NOT_READY
+        }
+        when (submission) {
+            GestureSubmission.ACCEPTED -> synchronized(lock) {
+                if (!closed && active === entry) {
+                    val duration = (listOf(command.gesture.startDelayMs + command.gesture.durationMs) +
+                        command.gesture.additionalStrokes.map { it.startDelayMs + it.durationMs }).max()
+                    entry.timeout = worker.schedule({ unknown(entry, "platform_callback_timeout") },
+                        duration + 3000L, TimeUnit.MILLISECONDS)
+                }
+            }
+            GestureSubmission.DEFERRED_NOT_READY -> finish(entry, GestureStatus.NOT_DISPATCHED, "platform_guard_denied")
+            // If the platform call was attempted but no trustworthy receipt exists, do not
+            // unblock a later command on speculation. A late platform callback can drain it.
+            GestureSubmission.REJECTED -> unknown(entry, "platform_rejected_or_unknown")
+        }
+    }
+
+    private fun unknown(entry: Entry, reason: String) {
+        val notify = synchronized(lock) {
+            if (active !== entry || entry.settled) false
+            else { entry.settled = true; true }
+        }
+        if (notify) {
+            entry.command?.let { runCatching { visualizer.onFailed(it, reason) } }
+            notify(entry, GestureStatus.UNKNOWN, reason)
+        }
+        // Do not free the active slot until a real platform terminal callback or host disposal.
+    }
+
+    private fun finish(entry: Entry, status: GestureStatus, reason: String) {
+        val notify = synchronized(lock) {
+            if (active !== entry) return
+            entry.scheduled?.cancel(false)
+            entry.timeout?.cancel(false)
+            active = null
+            (!entry.settled).also { entry.settled = true }
+        }
+        if (notify) {
+            entry.command?.let { command ->
+                runCatching {
+                    when (status) {
+                        GestureStatus.COMPLETED -> visualizer.onCompleted(command)
+                        GestureStatus.CANCELLED -> visualizer.onCancelled(command)
+                        GestureStatus.NOT_DISPATCHED -> visualizer.onRejected(command, reason)
+                        else -> visualizer.onFailed(command, reason)
+                    }
+                }
+            }
+            notify(entry, status, reason)
+        }
+        pump()
+    }
+
+    private fun notify(entry: Entry, status: GestureStatus, reason: String) {
+        runCatching { entry.listener.onResult(GestureResult(entry.request.id, status, reason)) }
+    }
+
+    override fun cancel(id: String): Boolean = synchronized(lock) {
+        if (closed) return false
+        val queued = pending.firstOrNull { it.request.id == id }
+        if (queued != null) {
+            pending.remove(queued)
+            worker.execute { notify(queued, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch") }
+            return true
+        }
+        val entry = active?.takeIf { it.request.id == id && !it.settled } ?: return false
+        entry.cancelled = true
+        worker.execute {
+            if (!synchronized(lock) { entry.attempted })
+                finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
+        }
+        true
+    }
+
+    override fun close() {
+        val discarded = synchronized(lock) {
+            if (closed) return
+            closed = true
+            (pending.toList() + listOfNotNull(active)).also {
+                pending.clear()
+                active = null
+                it.forEach { entry ->
+                    entry.cancelled = true
+                    entry.scheduled?.cancel(false)
+                    entry.timeout?.cancel(false)
+                }
+            }
+        }
+        worker.execute {
+            discarded.filterNot { it.settled }.forEach {
+                notify(it, if (it.attempted) GestureStatus.UNKNOWN else GestureStatus.NOT_DISPATCHED, "closed")
+            }
+            runCatching { visualizer.clear() }
+        }
+        worker.shutdown()
+    }
+}
