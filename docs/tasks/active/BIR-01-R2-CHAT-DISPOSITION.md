@@ -89,3 +89,7 @@ R2-01 完成限定分类任务，当前索引和纠正以 `BIR-01-R2-01-REPORT.m
 ## R2-03 资料页与身份事务设计
 
 已完成限定设计，详见 `BIR-01-R2-03-PROFILE-IDENTITY-DESIGN.md` 与 `BIR-01-R2-03-SYMBOL-DISPOSITION.tsv`。当前源码基线 `fa8b269442c6660baef1897550a787fa4bc60e08`（含 B-29）。纠正详情身份 owner 同时服务招呼 recheck 与私聊、PersonalDynamicVisit 并非附近独有的职责认定。保持 B-10 因果导航、B-29 结构确认及双业务访问实例隔离；未执行生产迁移/全引用闭合/编译/CI/真机。R2-07 精确引用与剩余 wrapper 收敛、R2-08 冻结施工仍未完成。NOT_FOR_IMPLEMENTATION。
+
+## R2-04 公共读取、OCR 与会话事务设计
+
+已完成限定设计，见 `BIR-01-R2-04-READ-OCR-SESSION-DESIGN.md`、`BIR-01-R2-04-SYMBOL-DISPOSITION.tsv`。源码锚点 `419f6dcf59771e199bf446cb6e598deae7ab1b06`。冻结单一结构/OCR flight、现有平台读取 owner 与 OCR 资源/证据归属、两业务独立绑定和 baseline、严格 session vs structure-only search 契约；招呼专属搜索边界与 viewport evidence 分离，保留第三方平台系统行排除事实。模型失败 lane 与 send-proof retry 需 R2-05 联合精确接线，R2-06 生命周期，R2-07 余下 wrapper/全引用及工程合同闭合。未修改生产代码、未编译/CI/真机。NOT_FOR_IMPLEMENTATION。
