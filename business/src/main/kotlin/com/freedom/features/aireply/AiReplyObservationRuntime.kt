@@ -169,8 +169,6 @@ class AiReplyObservationRuntime(
     private val isHistoricalSendReadPending: (ChatPageSnapshot?) -> Boolean = { false },
     /** Existing draft coordinator owns the confirmed segment and its exact observation ID. */
     private val nextSegmentConfirmedObservationId: () -> String? = { null },
-    /** Releases only a greeting chat hold after a user-returned list; durable proof remains. */
-    private val deferGreetingSendForManualReturn: () -> Boolean = { false },
     /** Releases only a private-chat send hold after a user-returned inbox; durable proof remains. */
     private val deferPrivateSendForManualReturn: () -> Boolean = { false },
     /** A missing send button after verified draft input is a recoverable wait, not a deadline failure. */
@@ -182,9 +180,6 @@ class AiReplyObservationRuntime(
         ContactRowIdentity?, ChatPageSnapshot, ContactHistoryResolver.DraftHistoryPreload.Context
     ) -> Unit = { _, _, _ -> },
     private val onDraftConversationObserved: (ChatMessageBatch, ChatPageSnapshot, ContactRowIdentity?, String) -> Boolean = { _, _, _, _ -> false },
-    /** Received greetings never consults stored chat history; its verified current-window batch owns the draft. */
-    private val onGreetingDraftConversationObserved: (ChatMessageBatch, ChatPageSnapshot, ContactRowIdentity?, String, GreetingReplySource) -> Boolean =
-        { batch, snapshot, identity, visit, _ -> onDraftConversationObserved(batch, snapshot, identity, visit) },
     /**
      * Single business result for one or more message-level send segments. The draft
      * coordinator alone manages per-segment confirmation and only its final completion
@@ -196,18 +191,10 @@ class AiReplyObservationRuntime(
                 com.freedom.features.aireply.shared.reply.SendConfirmationResult.NOT_PENDING
             )
         },
-    /** A model-only failed attempt can defer only with new page, lease and empty composer proof. */
-    private val verifyGreetingPreSendModelFailure: (
-        com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure, ChatPageSnapshot
-    ) -> Boolean = { _, _ -> false },
     /** Private pre-send rearm requires the durable FAILED_RETRYABLE fact and a fresh empty composer. */
     private val verifyPrivatePreSendModelFailure: (
         com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure, ChatPageSnapshot
     ) -> Boolean = { _, _ -> false },
-    /** Releases only the failed greeting request after the adapter accepted an unprocessed return. */
-    private val onGreetingModelFailureDeferred: (
-        com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure
-    ) -> Unit = {},
     private val draftStartupFailure: () -> String? = { null },
     /** Invalidates late model callbacks when this runtime is reset. */
     private val onDraftRuntimeReset: () -> Unit = {},
@@ -228,8 +215,6 @@ class AiReplyObservationRuntime(
     /** Read-only hint from the existing Android foreground clock, not a write permit. */
     private val foregroundQuietRemainingMs: () -> Long = { 0L },
     private val privateNoReplyCompleted: (String, String) -> Boolean = { _, _ -> false },
-    /** Verified model WAIT/DO_NOT_REPLY terminal for the current greeting visit. */
-    private val greetingNoReplyCompleted: (String, String) -> Boolean = { _, _ -> false },
     private val onRecoveredPrivateSendTransaction: (ChatMessageBatch, ChatPageSnapshot, Long, String?) ->
         com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome = { batch, snapshot, _, _ ->
             onSendTransaction(batch, snapshot)
@@ -246,13 +231,8 @@ class AiReplyObservationRuntime(
     private val isPrivateFollowUpTouchActive: () -> Boolean = { false },
     private val privateImageResourceCount: () -> Int = { 0 },
     private val onDiagnosticLog: (RunDiagnosticInput) -> Unit = { onLog(it.message) },
-    /** Requests an independent read of a held greeting route; never grants write authority. */
-    private val onVerifiedGreetingEntryRouteRecheck: () -> Boolean = { false },
     /** Existing exact page-fault ingress for startup and message-read faults; no UI authority. */
     private val onStartupPageFault: (RunDiagnosticInput) -> Unit = onDiagnosticLog,
-    /** Source evidence is supplied only after the existing greeting binding is revalidated. */
-    private val onRecoveredGreetingSendTransaction: (ChatMessageBatch, ChatPageSnapshot, GreetingReplySource) ->
-        ReplySendTransactionOutcome = { batch, snapshot, _ -> onSendTransaction(batch, snapshot) },
     private val captureCycleOrigin: (String?, Long?) -> BusinessCycleOrigin? = { _, _ -> null }
 ) {
     // Diagnostic-only correlation, not a read/recovery state owner. At most one
@@ -894,12 +874,12 @@ class AiReplyObservationRuntime(
                 sendConfirmationPending = isSendConfirmationPending,
                 sendControlRecoveryPending = isSendControlRecoveryPending,
                 conversationDraftPending = isConversationDraftPending,
-                verifyPreSendModelFailure = verifyGreetingPreSendModelFailure,
+                verifyPreSendModelFailure = receivedGreetingsTaskIntegration?.verifyGreetingPreSendModelFailure ?: { _, _ -> false },
                 readVisibleMessages = ::readVisibleMessages,
                 scheduleRecovery = ::scheduleGreetingModelFailureRecovery,
                 ownerCurrent = ::greetingDetailReturnOwnerCurrent,
                 sourceCurrent = ::greetingDetailReturnSourceCurrent,
-                onModelFailureDeferred = onGreetingModelFailureDeferred,
+                onModelFailureDeferred = receivedGreetingsTaskIntegration?.onGreetingModelFailureDeferred ?: {},
                 invalidateMessageRead = ::invalidatePendingMessageRead,
                 scheduleFullInspection = { delay -> scheduleFullInspectionAfter(delay) },
                 returnInspectionDelayMs = PRIORITY_RETURN_INSPECTION_DELAY_MS,
@@ -2917,7 +2897,7 @@ class AiReplyObservationRuntime(
                     // another independent snapshot, not a reason to reopen UI writes.
                     val routeRecheckRequested = verifiedEntrySource &&
                         (receivedGreetingsTaskIntegration?.receivedGreetingsPagePort?.isReceivedGreetingsEntryNavigationPending() == true) &&
-                        onVerifiedGreetingEntryRouteRecheck()
+                        receivedGreetingsTaskIntegration?.onVerifiedGreetingEntryRouteRecheck?.invoke() == true
                     if (routeRecheckRequested) {
                         onLog("收到招呼入口搜索[ROUTE_RECHECK_REQUESTED]：普通消息列表已独立确认；仅唤醒统一入口取证，保留操作权门禁")
                     }
@@ -3042,7 +3022,8 @@ class AiReplyObservationRuntime(
                     }
                     sessionRunStarted -> {
                         if (receivedGreetingsTaskActive && isSendConfirmationPending()) {
-                            val durableHoldReleased = deferGreetingSendForManualReturn()
+                            val durableHoldReleased =
+                                receivedGreetingsTaskIntegration?.deferGreetingSendForManualReturn?.invoke() == true
                             val rowDeferred = durableHoldReleased && runCatching {
                                 receivedGreetingsTaskFlow?.deferReceivedGreetingAfterManualReturn() == true
                             }.getOrDefault(false)
@@ -5731,8 +5712,9 @@ class AiReplyObservationRuntime(
                 else scheduleOcrReadRecheck("GREETING_HISTORY_SOURCE_WAIT")
                 return null
             }
-            return onRecoveredGreetingSendTransaction(batch, snapshot,
-                GreetingReplySource(binding.rowKeyHash, binding.contactId))
+            return receivedGreetingsTaskIntegration?.onRecoveredGreetingSendTransaction?.invoke(
+                batch, snapshot, GreetingReplySource(binding.rowKeyHash, binding.contactId)
+            ) ?: ReplySendTransactionOutcome(SendConfirmationResult.NOT_PENDING)
         }
         val observedBinding = privateMessagesTraversalTaskExecutor.currentSessionBinding?.takeIf { it.observedBusinessAdmitted }
         return if (observedBinding != null) {
@@ -7326,9 +7308,10 @@ class AiReplyObservationRuntime(
                     if (greetingDetail) {
                         val binding = receivedGreetingsTaskFlow?.greetingChatBinding
                         if (binding == null || receivedGreetingsTaskFlow?.greetingBindingRejectReason(snapshot, binding, currentGreetingAdmissionContext()) != null) false
-                        else onGreetingDraftConversationObserved(batch, snapshot, identity,
-                            messageReadCoordinator.draftVisitToken,
-                            GreetingReplySource(binding.rowKeyHash, binding.contactId))
+                        else receivedGreetingsTaskIntegration?.onGreetingDraftConversationObserved?.invoke(
+                            batch, snapshot, identity, messageReadCoordinator.draftVisitToken,
+                            GreetingReplySource(binding.rowKeyHash, binding.contactId)
+                        ) == true
                     } else if (observedDetail && original != null) {
                         restoreObservedPrivatePendingDraft(batch, snapshot, messageReadCoordinator.draftVisitToken, original)
                     } else onDraftConversationObserved(batch, snapshot, identity, messageReadCoordinator.draftVisitToken)
@@ -7379,9 +7362,10 @@ class AiReplyObservationRuntime(
         // Saving a sample cannot complete the greeting before confirmed send and safe BACK.
         if (greetingDetail) {
             val greetingWindow = receivedGreetingsTaskFlow?.greetingChatBinding?.windowSessionKey
-            val noSendCompleted = greetingWindow != null && greetingNoReplyCompleted(
+            val noSendCompleted = greetingWindow != null &&
+                receivedGreetingsTaskIntegration?.greetingNoReplyCompleted?.invoke(
                 messageReadCoordinator.draftVisitToken, greetingWindow
-            )
+                ) == true
             if (noSendCompleted && !isSendConfirmationPending() &&
                 !isSendControlRecoveryPending() && !isConversationDraftPending()
             ) {

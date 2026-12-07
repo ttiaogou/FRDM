@@ -148,7 +148,7 @@ class AiReplyBusinessPoliciesBoundaryTest(unittest.TestCase):
         private = app.split("onDraftConversationObserved = {", 1)[1].split(
             "onGreetingDraftConversationObserved = {", 1)[0]
         greeting = app.split("onGreetingDraftConversationObserved = {", 1)[1].split(
-            "onSendTransaction = {", 1)[0]
+            "verifyGreetingPreSendModelFailure = {", 1)[0]
         self.assertIn("root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.PRIVATE_MESSAGES)", preload)
         self.assertIn("root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.PRIVATE_MESSAGES)", private)
         self.assertIn("privatePolicy.contextPolicy().verifiedHistoryIdentity(identity)", preload)

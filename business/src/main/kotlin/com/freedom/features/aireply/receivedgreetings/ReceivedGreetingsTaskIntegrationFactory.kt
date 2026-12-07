@@ -9,14 +9,36 @@ import com.freedom.features.aireply.shared.task.AiReplyTaskIntegration
 import com.freedom.features.aireply.receivedgreetings.recovery.ReceivedGreetingsCheckpointVerification
 import com.freedom.features.recovery.RecoveryScheduleRepository
 import com.freedom.features.recovery.UnifiedRecoveryTransactionManager
+import com.freedom.features.aireply.receivedgreetings.GreetingReplySource
+import com.freedom.features.aireply.domain.message.ChatMessageBatch
+import com.freedom.features.aireply.ports.ChatPageSnapshot
+import com.freedom.features.conversation.domain.contact.ContactRowIdentity
+import com.freedom.features.aireply.shared.reply.AiReplyPreSendModelFailure
+import com.freedom.features.aireply.shared.reply.ReplySendTransactionOutcome
 
 /** Creates the received-greetings integration without exposing its internal flow/controller types. */
 public fun createReceivedGreetingsTaskIntegration(
     pagePort: ReceivedGreetingsPagePort?,
-    checkpointRepository: MomoSayHiTraversalCheckpointRepository?
+    checkpointRepository: MomoSayHiTraversalCheckpointRepository?,
+    deferGreetingSendForManualReturn: () -> Boolean,
+    onGreetingDraftConversationObserved:
+        (ChatMessageBatch, ChatPageSnapshot, ContactRowIdentity?, String, GreetingReplySource) -> Boolean,
+    verifyGreetingPreSendModelFailure: (AiReplyPreSendModelFailure, ChatPageSnapshot) -> Boolean,
+    onGreetingModelFailureDeferred: (AiReplyPreSendModelFailure) -> Unit,
+    greetingNoReplyCompleted: (String, String) -> Boolean,
+    onVerifiedGreetingEntryRouteRecheck: () -> Boolean,
+    onRecoveredGreetingSendTransaction:
+        (ChatMessageBatch, ChatPageSnapshot, GreetingReplySource) -> ReplySendTransactionOutcome
 ): AiReplyTaskIntegration = AiReplyTaskIntegration(
     receivedGreetingsPagePort = pagePort,
     receivedGreetingsCheckpointRepository = checkpointRepository,
+    deferGreetingSendForManualReturn = deferGreetingSendForManualReturn,
+    onGreetingDraftConversationObserved = onGreetingDraftConversationObserved,
+    verifyGreetingPreSendModelFailure = verifyGreetingPreSendModelFailure,
+    onGreetingModelFailureDeferred = onGreetingModelFailureDeferred,
+    greetingNoReplyCompleted = greetingNoReplyCompleted,
+    onVerifiedGreetingEntryRouteRecheck = onVerifiedGreetingEntryRouteRecheck,
+    onRecoveredGreetingSendTransaction = onRecoveredGreetingSendTransaction,
     receivedGreetingsVerifierFactory = { scheduler, targetPackage, currentRunGeneration,
                                          shouldObserveReadOnly, scheduleFullInspection, onLog,
                                          scheduleRepository, recoveryTransactionManager ->

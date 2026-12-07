@@ -239,6 +239,42 @@ class DomainOwnershipTest(unittest.TestCase):
         self.assertIn("internal fun buildReceivedGreetingsFlow(", integration)
         self.assertIn("internal fun buildReceivedGreetingsCheckpointVerifier(", integration)
 
+    def test_greeting_callbacks_are_owned_only_by_explicit_optional_registration(self):
+        runtime = self.sources["business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"]
+        factory = self.sources["business/src/main/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskIntegrationFactory.kt"]
+        integration = self.sources["business/src/main/kotlin/com/freedom/features/aireply/shared/task/AiReplyTaskIntegration.kt"]
+        composition = self.sources["app/src/main/java/com/freedom/app/AppCompositionRoot.kt"]
+        callbacks = (
+            "deferGreetingSendForManualReturn",
+            "onGreetingDraftConversationObserved",
+            "verifyGreetingPreSendModelFailure",
+            "onGreetingModelFailureDeferred",
+            "greetingNoReplyCompleted",
+            "onVerifiedGreetingEntryRouteRecheck",
+            "onRecoveredGreetingSendTransaction",
+        )
+        for callback in callbacks:
+            with self.subTest(callback=callback):
+                self.assertNotIn("private val " + callback, runtime)
+                self.assertIn(callback, integration)
+                self.assertIn(callback + " =", composition)
+        registration_signature = factory.split("): AiReplyTaskIntegration", 1)[0]
+        self.assertNotIn("= {", registration_signature)
+
+    def test_source_export_selects_migrated_greetings_owners(self):
+        workflow = (ROOT / ".github/workflows/export-pp-source-txt.yml").read_text(encoding="utf-8")
+        for migrated_source in (
+            "ReceivedGreetingsTaskFlowController",
+            "ReceivedGreetingsTaskIntegrationFactory",
+            "AiReplyTaskIntegration",
+            "AiReplyTaskYieldReason",
+            "MomoReceivedGreetingsWorkflowHost",
+            "MomoReceivedGreetingsWorkflowSettings",
+            "MomoReceivedGreetingsSampleStorePort",
+        ):
+            with self.subTest(source=migrated_source):
+                self.assertIn("'" + migrated_source + "'", workflow)
+
     def test_missing_or_duplicate_authority_and_disconnected_edge_are_rejected(self):
         for name, path in DOMAIN_OWNERS.items():
             # Use tiny source fixtures here; the production check above spans the entire checkout.

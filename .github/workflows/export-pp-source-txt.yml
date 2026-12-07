@@ -87,6 +87,12 @@ jobs:
                           'AiReplyStartupReadinessCoordinator', 'AiReplyPageObservationSemantics',
                           'AiReplyPageReadCoordinator', 'AiReplyPageStability',
                           'AiReplySessionTraversalCoordinator', 'AccountBrowseTask',
+                          'AiReplyTaskIntegration', 'AiReplyTaskOwnership', 'AiReplyTaskYieldReason',
+                          'ReceivedGreetingsTaskController', 'ReceivedGreetingsTaskFlowController',
+                          'ReceivedGreetingsTaskIntegrationFactory', 'ReceivedGreetingsCheckpointVerification',
+                          'MomoReceivedGreetingsWorkflow', 'MomoReceivedGreetingsWorkflowHost',
+                          'MomoReceivedGreetingsWorkflowSettings', 'MomoReceivedGreetingsSampleStorePort',
+                          'MomoSocialAdapter', 'MomoSocialAdapterSettings',
                           'AccountBrowseStateMachine', 'MonitorControlRepository',
                           'AccessibilityEventPipelinePort', 'MonitorActions',
                           'ObservationOverlayVisibilityState', 'ObservationVisibilityLeaseRegistry'}

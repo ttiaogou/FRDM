@@ -120,9 +120,21 @@ B批最终交付：完成已明确的全部施工和适用门禁；真实调用�
 
 | 阶段 | 实际基线/提交SHA | CI链接/结果 | 交付状态 |
 |---|---|---|---|
-| S4-A | — | — | 待执行 |
-| S4-B | — | — | 待执行 |
-| Chat施工复审 | — | — | 等待S4-B真实证据 |
+| S4-A | `80c415ed410bda5137032d56ffee85fed0a2f61a` → `49fb4c393d4b4f93cd138db75368043dab848718` | [Freedom CI 47891815131](https://github.com/ttiaogou/FRDM/actions/runs/47891815131)：完成；适用构建/测试 job 成功，CodeQL/publish 按 workflow 条件跳过 | 已完成并通过；不重复施工 |
+| S4-B | 基线 `49fb4c393d4b4f93cd138db75368043dab848718`；最终 SHA 以本记录所在提交为准 | 推送后查询该准确 SHA 的 Freedom CI；链接及终态随本次交接报告提供 | `S4_AB_BLOCKED_WITH_EVIDENCE`：施工及本地门禁完成；1022/1059 条仍明确标为 BLOCKED，交Chat复审，不视为已核销 |
+| Chat施工复审 | S4-B 实际 SHA 见提交记录/交接 | 待Chat基于实际代码、CI和逐项证据复审 | 等待S4-B真实证据；S5未准入 |
 | S5 | — | — | NOT_ADMITTED；原历史删除模拟FAIL |
+
+### S4-A / S4-B 实际结果与边界
+
+- S4-A 实际提交 `49fb4c393d4b4f93cd138db75368043dab848718`，已推送到唯一授权分支 PP-DEV。该SHA 的 Freedom CI run `47891815131` 全部适用 job 成功；CodeQL 与 publish 按 workflow 条件跳过。生产差异见 `git show 49fb4c393d4b4f93cd138db75368043dab848718`。该批次将 G 流程、平台宿主和状态所有权迁入既有 G owner /窄 host 合同，Runtime 净减少 1,049 行；没有新增独立调度器或状态机。
+- S4-B 将七个 G 专属回调从 `AiReplyObservationRuntime` 构造字段及 `AppCompositionRoot` 的 Runtime 参数迁入可选 `AiReplyTaskIntegration`。生产工厂现在要求七个完整回调，删除默认闭包；App 根只向 G 注册传递原回调。未注册时 Runtime 不持有该对象、不会创建 G flow/verifier，也无回调、恢复或写入口。Runtime 中仍有的 `false` 拒绝分支只用于可选注册为空的 fail-closed 路径。原私聊回调与共享发送/租约/收据/日志语义不变。
+- 七个回调旧字段与新 owner 对应：`deferGreetingSendForManualReturn`、`onGreetingDraftConversationObserved`、`verifyGreetingPreSendModelFailure`、`onGreetingModelFailureDeferred`、`greetingNoReplyCompleted`、`onVerifiedGreetingEntryRouteRecheck`、`onRecoveredGreetingSendTransaction`。旧 Runtime 字段已移除；当前唯一 G 注册在 `ReceivedGreetingsTaskIntegrationFactory` / `AiReplyTaskIntegration`，生产回调仍从 `AppCompositionRoot` 注入。测试专用 fail-closed 回调只存在于 `ReceivedGreetingsTaskIntegrationTestFactory`，不进入生产 API。
+- D17：仅将本批迁移后的事务/host 源文件名加入 `.github/workflows/export-pp-source-txt.yml` 现有分类集合；未改 `PP` 分支触发条件、上传、门禁或导出合同。工作流只在 `PP` 分支运行，本次位于 PP-DEV，故该工作流未执行；不得声称导出产物已验证。
+- D01–04、D06–16 保持已登记的 G route/mode/allowlist、页面与身份事实、策略、paired owner、权限、journal/checkpoint、诊断与 sample 接入。S4 保持招呼业务可运行，没有撤销正式 G 权限或清理历史存储。D05 回调接入与 D17 导出分类为本批实改；其他接入按原 R3-03/R3-01 接线记录继续作为 S5 候选，不因当前 CI 通过而核销。INT-01–20 继续遵循原 R2 §6 映射，不在本批删除。
+- 新增 `BIR-01-S4-POST-CONSTRUCTION-EVIDENCE.tsv`：保留 1059 个唯一原ID及逐项状态，并附当前 G 生产目录文件清单（business 16、Momo adapter 30、data 2）。37 行 `MOVED_RETIRED`：30 行仅证明旧物理路径退出（明确不是全消费者/可删目录证明），7 行证明旧 Runtime callback 字段已退役并迁至 G integration。其余 1022 行均为 `BLOCKED`，当前 path/symbol、消费者或该行测试映射没有充分施工级闭合证据；未将原450/454分组或其他计划裁决冒充实证。
+- S4-B 本地验证（各项成功）：`python3 -m unittest discover -s tools/architecture -p 'test_*.py'`（323 passed）；`python3 tools/architecture/verify_boundaries.py --root . --show-advisories`；`gradle :business:compileKotlin :business:compileTestKotlin :app:compileDebugKotlin`；六模块 `:business:test :core:test :gesture-core:test :gesture-runtime:test :app:testDebugUnitTest :ocr-plugin:testDebugUnitTest`（2644 tests，0 failures/errors/skips）；`verify_gesture_behavior_results.py`（25/25）；`verify_business_results.py`（290份报告、13组能力）；CI 同范围 Android XML 检查（14文件）；`:app:assembleDebug :ocr-plugin:assembleDebug`。三黄金实际 cases：收到招呼 9、私聊 49、浏览 38；均无失败/跳过。APK：app 6,876,347 bytes；OCR plugin 235,217,277 bytes。
+- 首次架构测试因新增测试夹具未登记在 B02 测试源清单而失败；已按现有登记格式加入 `verify_boundaries.py` 的 B02 inventory，未改变检查规则。随后完整架构测试先 322 项通过；加入本批 source-export 检查后，最终全量架构测试 323 项通过。
+- `docs/tasks/active/BIR-01-S4-POST-CONSTRUCTION-EVIDENCE.tsv` 的 1022 条 BLOCKED 是准确剩余证据缺口，不阻止把已授权代码批次交Chat复审，但禁止将本次状态写成完整物理退役或S5通过。当前仍有合法正式 G 生产接入，未执行 S5 删除模拟；真机测试 `NOT_RUN`。
 
 本书仅授权既定施工，不授权扩张任务、重复审计或提前删除模拟。开始执行S4-A，完成并验证后连续S4-B，最终一次集中报告实际成果和阻塞。

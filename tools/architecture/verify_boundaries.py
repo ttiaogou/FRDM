@@ -223,6 +223,7 @@ TEST_SOURCE_REGISTRY = {
     ),
     "B02": (
         "business/src/test/kotlin/com/freedom/features/aireply/ReceivedGreetingsGoldenClosureTest.kt",
+        "business/src/test/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskIntegrationTestFactory.kt",
         "business/src/test/kotlin/com/freedom/features/aireply/receivedgreetings/ReceivedGreetingsTaskFlowControllerTest.kt",
         "app/src/test/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsProtectionTest.kt",
     ),

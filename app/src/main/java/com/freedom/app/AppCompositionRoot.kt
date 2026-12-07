@@ -983,7 +983,47 @@ internal class AccessibilityServiceDependencies internal constructor(
             chatPagePort = momoSocialAdapter,
             receivedGreetingsTaskIntegration = createReceivedGreetingsTaskIntegration(
                 pagePort = momoSocialAdapter.receivedGreetingsWorkflow,
-                checkpointRepository = root.sayHiTraversalCheckpointRepository
+                checkpointRepository = root.sayHiTraversalCheckpointRepository,
+                deferGreetingSendForManualReturn = {
+                    aiReplyDraftCoordinator.deferUnconfirmedSendForManualReturn()
+                },
+                onGreetingDraftConversationObserved = { batch, snapshot, _, visitToken, source ->
+                    // Greeting contacts are new conversations: use the verified current-window OCR
+                    // only. Never reuse a private-chat preload or query stored contact history.
+                    draftHistoryPreload.clear()
+                    val greetingPolicy = requireNotNull(root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.RECEIVED_GREETINGS)) {
+                        "Received greetings policy is not registered"
+                    }
+                    addLog(
+                        "收到招呼草稿上下文[CURRENT_WINDOW_ONLY]：仅使用本次聊天消息=${batch.messages.size}条；" +
+                            "未读取历史记录；本次聊天采集仍由收到招呼任务保存"
+                    )
+                    aiReplyDraftCoordinator.generateVisibleDraft(
+                        batch,
+                        snapshot,
+                        visitToken = visitToken,
+                        history = greetingPolicy.contextPolicy().selectHistory(null),
+                        taskId = greetingPolicy.taskId,
+                        greetingSource = source.toReplySourceEvidence()
+                    )
+                },
+                verifyGreetingPreSendModelFailure = { failure, snapshot ->
+                    aiReplyDraftCoordinator.verifyGreetingPreSendFailure(failure, snapshot)
+                },
+                onGreetingModelFailureDeferred = { failure ->
+                    aiReplyDraftCoordinator.releaseDeferredGreetingModelFailure(failure)
+                },
+                greetingNoReplyCompleted = { visit, window ->
+                    aiReplyDraftCoordinator.isGreetingNoReplyCompleted(visit, window)
+                },
+                onVerifiedGreetingEntryRouteRecheck = {
+                    runSessionCoordinator.requestHeldPageObservation("AI_REPLY_RECEIVED_GREETINGS")
+                },
+                onRecoveredGreetingSendTransaction = { batch, snapshot, source ->
+                    aiReplyDraftCoordinator.confirmSendTransaction(
+                        batch, snapshot, greetingSource = source.toReplySourceEvidence()
+                    )
+                }
             ),
             chatMessagePort = momoSocialAdapter,
             chatSessionManagementPort = momoSocialAdapter,
@@ -1026,9 +1066,6 @@ internal class AccessibilityServiceDependencies internal constructor(
                         }
                     }
                 }
-            },
-            onVerifiedGreetingEntryRouteRecheck = {
-                runSessionCoordinator.requestHeldPageObservation("AI_REPLY_RECEIVED_GREETINGS")
             },
             fullInspectionDebounceMs = FreedomAccessibilityService.AI_CHAT_INSPECT_DEBOUNCE_MS,
             regionRefreshDebounceMs = FreedomAccessibilityService.AI_CHAT_REGION_DEBOUNCE_MS,
@@ -1079,42 +1116,14 @@ internal class AccessibilityServiceDependencies internal constructor(
                     taskId = privatePolicy.taskId
                 )
             },
-            onGreetingDraftConversationObserved = { batch, snapshot, _, visitToken, source ->
-                // Greeting contacts are new conversations: use the verified current-window OCR
-                // only. Never reuse a private-chat preload or query stored contact history.
-                draftHistoryPreload.clear()
-                val greetingPolicy = requireNotNull(root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.RECEIVED_GREETINGS)) {
-                    "Received greetings policy is not registered"
-                }
-                addLog(
-                    "收到招呼草稿上下文[CURRENT_WINDOW_ONLY]：仅使用本次聊天消息=${batch.messages.size}条；" +
-                        "未读取历史记录；本次聊天采集仍由收到招呼任务保存"
-                )
-                aiReplyDraftCoordinator.generateVisibleDraft(
-                    batch,
-                    snapshot,
-                    visitToken = visitToken,
-                    history = greetingPolicy.contextPolicy().selectHistory(null),
-                    taskId = greetingPolicy.taskId,
-                    greetingSource = source.toReplySourceEvidence()
-                )
-            },
             onSendTransaction = { batch, snapshot ->
                 aiReplyDraftCoordinator.confirmSendTransaction(batch, snapshot)
             },
             privateNoReplyCompleted = { visit, window ->
                 aiReplyDraftCoordinator.isPrivateNoReplyCompleted(visit, window)
             },
-            greetingNoReplyCompleted = { visit, window ->
-                aiReplyDraftCoordinator.isGreetingNoReplyCompleted(visit, window)
-            },
             onRecoveredPrivateSendTransaction = { batch, snapshot, openedAt, requestKey ->
                 aiReplyDraftCoordinator.confirmSendTransaction(batch, snapshot, openedAt, requestKey)
-            },
-            onRecoveredGreetingSendTransaction = { batch, snapshot, source ->
-                aiReplyDraftCoordinator.confirmSendTransaction(
-                    batch, snapshot, greetingSource = source.toReplySourceEvidence()
-                )
             },
             observedPrivateJournalAdmitted = { batch, snapshot, openedAt, requestKey ->
                 aiReplyDraftCoordinator.observedPrivateJournalAdmitted(batch, snapshot, openedAt, requestKey)
@@ -1130,14 +1139,8 @@ internal class AccessibilityServiceDependencies internal constructor(
                     batch, snapshot, visitToken = visitToken, recoveredPrivateRequestKey = requestKey
                 )
             },
-            verifyGreetingPreSendModelFailure = { failure, snapshot ->
-                aiReplyDraftCoordinator.verifyGreetingPreSendFailure(failure, snapshot)
-            },
             verifyPrivatePreSendModelFailure = { failure, snapshot ->
                 aiReplyDraftCoordinator.rearmVerifiedPrivatePreSendFailure(failure, snapshot)
-            },
-            onGreetingModelFailureDeferred = { failure ->
-                aiReplyDraftCoordinator.releaseDeferredGreetingModelFailure(failure)
             },
             onVerifiedConversationObserved = { batch, identity, snapshot ->
                 val verifiedIdentity = identity?.takeIf {
@@ -1178,9 +1181,6 @@ internal class AccessibilityServiceDependencies internal constructor(
             isSendConfirmationPending = { aiReplyDraftCoordinator.isSendConfirmationPending },
             isHistoricalSendReadPending = { snapshot -> aiReplyDraftCoordinator.needsHistoricalSendRead(snapshot) },
             nextSegmentConfirmedObservationId = { aiReplyDraftCoordinator.nextSegmentConfirmedObservationId },
-            deferGreetingSendForManualReturn = {
-                aiReplyDraftCoordinator.deferUnconfirmedSendForManualReturn()
-            },
             deferPrivateSendForManualReturn = {
                 aiReplyDraftCoordinator.deferPrivateUnconfirmedSendForManualReturn()
             },
