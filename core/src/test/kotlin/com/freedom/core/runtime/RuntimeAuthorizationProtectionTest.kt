@@ -441,8 +441,8 @@ class UiWriteAuthorizationTest {
         val gate = UiWriteAuthorization(tasks, { generation }, { mode })
         val browse = requireNotNull(tasks.tryAcquire("ACCOUNT_BROWSE", generation))
 
-        assertTrue(gate.permits(UiWriteScope.BROWSE_NODE_ACTION))
-        assertEquals("browse", gate.withAuthorizedWrite(UiWriteScope.BROWSE_NODE_ACTION) { "browse" })
+        assertTrue(gate.permits(UiWriteScope.AUTONOMOUS_GESTURE))
+        assertEquals("browse", gate.withAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE) { "browse" })
         assertTrue(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
         assertTrue(gate.permits(UiWriteScope.AUTONOMOUS_GESTURE))
         assertFalse(gate.permits(UiWriteScope.AI_COMPOSER))
@@ -456,8 +456,8 @@ class UiWriteAuthorizationTest {
         tasks.tryAcquire("AI_REPLY_PRIVATE_MESSAGES", generation)
         assertTrue(gate.permits(UiWriteScope.AI_COMPOSER))
         assertTrue(gate.permits(UiWriteScope.AUTONOMOUS_GESTURE))
-        assertFalse(gate.permits(UiWriteScope.BROWSE_NODE_ACTION))
-        assertNull(gate.withAuthorizedWrite(UiWriteScope.BROWSE_NODE_ACTION) { "wrong mode" })
+        assertFalse(gate.permits(UiWriteScope.VERIFIED_GREETING_COMPOSER))
+        assertNull(gate.withAuthorizedWrite(UiWriteScope.VERIFIED_GREETING_COMPOSER) { "wrong owner" })
     }
 
     @Test

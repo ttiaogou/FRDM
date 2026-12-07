@@ -285,15 +285,8 @@ data class TreeInspectionRequest(
  */
 enum class NodeAction {
     FOCUS,
-    SET_TEXT,
-    DISMISS
+    SET_TEXT
 }
-
-data class NodeActionRequest(
-    val target: NodeTarget,
-    val action: NodeAction,
-    val textArgument: String? = null
-)
 
 data class ActionResult(
     val accepted: Boolean,
@@ -488,7 +481,6 @@ interface ActiveWindowInspectionPort {
 }
 
 interface AccessibilityActionPort {
-    fun performNodeAction(request: NodeActionRequest): ActionResult
     fun performGlobalAction(action: GlobalAccessibilityAction): GlobalActionEvidence
 
 

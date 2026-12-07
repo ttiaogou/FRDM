@@ -366,8 +366,8 @@ class EntryAuthorizationVerifierTest(unittest.TestCase):
             "submit()"
         )
         changed[gateway] = changed[gateway].replace(
-            "uiWriteAuthorization.withAuthorizedWrite(UiWriteScope.BROWSE_NODE_ACTION)",
-            "run"
+            "uiWriteAuthorization.withAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE, submit)",
+            "submit()"
         )
         self.assertTrue(any("P4 UI mutation authorization missing" in x
                             for x in guard.unified_ui_write_authorization_violations(changed)))
@@ -450,6 +450,20 @@ class EntryAuthorizationVerifierTest(unittest.TestCase):
                 changed = dict(self.recovery_code)
                 changed[path] = guard.mask_kotlin_non_code(snippet)
                 self.assertTrue(any("Retired system BACK capability" in item
+                                    for item in guard.android_ui_mutation_bypass_violations(changed)))
+
+    def test_ui_platform_write_guard_rejects_retired_semantic_popup_close(self):
+        path = "app/src/main/java/com/freedom/adapters/social/momo/UnsafeClose.kt"
+        for snippet in (
+            "fun bypass() = node.performAction(AccessibilityNodeInfo.ACTION_DISMISS)",
+            "fun bypass() = NodeAction.DISMISS",
+            "fun bypass() = accessibilityGateway.performNodeAction(request)",
+            "fun bypass() = uiWriteAuthorization.permits(UiWriteScope.BROWSE_NODE_ACTION)",
+        ):
+            with self.subTest(snippet=snippet):
+                changed = dict(self.recovery_code)
+                changed[path] = guard.mask_kotlin_non_code(snippet)
+                self.assertTrue(any("Retired semantic popup close capability" in item
                                     for item in guard.android_ui_mutation_bypass_violations(changed)))
 
     def test_ui_platform_write_guard_rejects_expression_and_callable_reference_bypasses(self):

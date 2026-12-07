@@ -15,7 +15,6 @@ import com.freedom.core.accessibility.api.AccessibilityActionSnapshot
 import com.freedom.core.accessibility.api.AccessibilityCollectionItemSnapshot
 import com.freedom.core.accessibility.api.AccessibilityCollectionSnapshot
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
-import com.freedom.core.accessibility.api.ActionResult
 import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.api.GlobalActionEvidence
 import com.freedom.core.accessibility.api.DisplayMetricsSnapshot
@@ -30,7 +29,6 @@ import com.freedom.core.accessibility.api.GestureStrokeSpec
 import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.api.GlobalAccessibilityAction
 import com.freedom.core.accessibility.api.NodeAction
-import com.freedom.core.accessibility.api.NodeActionRequest
 import com.freedom.core.accessibility.api.NodeIdentityFingerprint
 import com.freedom.core.accessibility.api.NodeTargetRelocationPolicy
 import com.freedom.core.accessibility.api.NodePath
@@ -49,7 +47,6 @@ import com.freedom.core.runtime.TargetAppReadinessController
 import com.freedom.core.runtime.TargetAppReadinessEvidence
 import com.freedom.core.runtime.TargetAppReadinessStatus
 import com.freedom.core.runtime.TargetAppReadinessSnapshot
-import com.freedom.core.accessibility.query.NodeTargetResolver
 import java.util.ArrayDeque
 
 private const val MAX_TARGET_WINDOWS_PER_CAPTURE = 8
@@ -67,7 +64,6 @@ internal class AndroidAccessibilityGateway(
     private val targetPackage: () -> String,
     private val windowActivityClass: (Int, Long) -> String,
     private val inputOriginClassifier: InputOriginClassifier,
-    private val currentRunGeneration: () -> Long,
     private val activeRunMode: () -> RunMode?,
     private val inspectPageReadiness: (AccessibilityNodeInfo, String, RunMode) -> TargetAppPageReadiness,
     private val targetAppReadinessController: TargetAppReadinessController,
@@ -76,7 +72,9 @@ internal class AndroidAccessibilityGateway(
     private val onActivityBindingMissing: () -> Unit = {},
     private val inspectBoundPageReadiness: ((AccessibilityNodeInfo, String, RunMode, String) -> TargetAppPageReadiness)? = null,
     private val inspectObservedChildPageReadiness: ((AccessibilityNodeInfo, String, RunMode) -> TargetAppPageReadiness?)? = null,
-    private val onBoundDispatchReadinessRejected: (String, TargetAppReadinessSnapshot) -> Unit = { _, _ -> }
+    private val onBoundDispatchReadinessRejected: (String, TargetAppReadinessSnapshot) -> Unit = { _, _ -> },
+    /** null: ordinary action; true/false: exact pending physical safety close proof. */
+    private val inspectBoundSafetyClose: ((String) -> Boolean?)? = null
 ) : AccessibilityGateway, GestureExecutionPort, AndroidActiveWindowRootAccess, AndroidScreenshotCapture {
 
     @Volatile
@@ -428,99 +426,6 @@ internal class AndroidAccessibilityGateway(
         }.getOrDefault(false)
     }
 
-    override fun performNodeAction(request: NodeActionRequest): ActionResult {
-        if (!uiWriteAuthorization.permits(UiWriteScope.BROWSE_NODE_ACTION)) {
-            return ActionResult(accepted = false, performed = false, reason = "ui_operation_lease_missing",
-                dispatchFact = ActionDispatchFact.NOT_DISPATCHED)
-        }
-        val readinessFailure = inspectAutonomousDispatchReadiness()
-        if (readinessFailure != null) {
-            return ActionResult(accepted = false, performed = false, reason = "app_not_ready:$readinessFailure",
-                dispatchFact = ActionDispatchFact.NOT_DISPATCHED)
-        }
-        if (!isWindowCurrent(request.target.window)) {
-            return ActionResult(accepted = false, performed = false, reason = "window_stale",
-                dispatchFact = ActionDispatchFact.NOT_DISPATCHED)
-        }
-
-        val relocationEnabled = request.target.identityFingerprint != null &&
-            request.target.relocationPolicy == NodeTargetRelocationPolicy.UNIQUE_MATCH_IN_SAME_WINDOW
-        val resolutionSnapshot = if (relocationEnabled) {
-            // Text is captured only ephemerally so a moved target can be distinguished without
-            // persisting it. Legacy path-only targets keep their previous single-path behavior.
-            inspectActiveWindow(
-                TreeInspectionRequest(
-                    maxNodes = NODE_TARGET_RESOLUTION_MAX_NODES,
-                    textCapture = NodeTextCapture.EPHEMERAL
-                )
-            ) ?: return ActionResult(false, false, "target_snapshot_unavailable",
-                dispatchFact = ActionDispatchFact.NOT_DISPATCHED)
-        } else null
-        val resolvedPath = if (resolutionSnapshot != null) {
-            val resolution = NodeTargetResolver.resolve(request.target, resolutionSnapshot)
-            if (!resolution.isResolved) {
-                return ActionResult(
-                    accepted = false,
-                    performed = false,
-                    reason = "target_${resolution.status.name.lowercase()}",
-                    dispatchFact = ActionDispatchFact.NOT_DISPATCHED
-                )
-            }
-            resolution.resolvedPath
-                ?: return ActionResult(false, false, "target_resolution_missing_path",
-                    dispatchFact = ActionDispatchFact.NOT_DISPATCHED)
-        } else {
-            request.target.path
-        }
-
-        // Reacquire the live root and verify the same window generation and fingerprint again.
-        // This closes the gap between snapshot resolution and the actual semantic action.
-        var platformActionAttempted = false
-        val performed = withActiveTargetRoot { root, window ->
-            if (!sameWindowIdentity(window, request.target.window) ||
-                (resolutionSnapshot != null && !sameWindowIdentity(window, resolutionSnapshot.window))
-            ) return@withActiveTargetRoot false
-            val target = resolvePath(root, resolvedPath) ?: return@withActiveTargetRoot false
-            try {
-                val actualViewId = safeString { target.viewIdResourceName.orEmpty() }
-                val actualClass = safeString { target.className?.toString().orEmpty() }
-                if (request.target.expectedViewId != null && actualViewId != request.target.expectedViewId) {
-                    return@withActiveTargetRoot false
-                }
-                if (request.target.expectedClassName != null && actualClass != request.target.expectedClassName) {
-                    return@withActiveTargetRoot false
-                }
-                request.target.identityFingerprint?.let { expected ->
-                    if (!expected.matches(identityFingerprintFor(target))) {
-                        return@withActiveTargetRoot false
-                    }
-                }
-                // Re-evaluate from the live foreground root as close as possible to performAction.
-                // The previously resolved node is never treated as a reusable readiness token.
-                if (inspectAutonomousDispatchReadiness() != null) {
-                    return@withActiveTargetRoot false
-                }
-                uiWriteAuthorization.withAuthorizedWrite(UiWriteScope.BROWSE_NODE_ACTION) {
-                    platformActionAttempted = true
-                    runCatching { performSemanticNodeAction(target, request.action, request.textArgument) }
-                        .getOrDefault(false)
-                } ?: false
-            } finally {
-                recycle(target)
-            }
-        } ?: false
-        return ActionResult(
-            accepted = performed,
-            performed = performed,
-            reason = if (performed) "performed" else "target_unavailable_or_rejected",
-            dispatchFact = when {
-                performed -> ActionDispatchFact.PLATFORM_ACCEPTED
-                platformActionAttempted -> ActionDispatchFact.UNKNOWN
-                else -> ActionDispatchFact.NOT_DISPATCHED
-            }
-        )
-    }
-
     override fun performGlobalAction(action: GlobalAccessibilityAction): GlobalActionEvidence {
         fun reject(reason: String) = GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, reason)
         // Lock-screen is a manual-review safety response. Other supported global actions
@@ -585,6 +490,15 @@ internal class AndroidAccessibilityGateway(
     private fun inspectAutonomousDispatchReadiness(): String? = inspectAutonomousDispatchReadiness(null)
 
     private fun inspectAutonomousDispatchReadiness(commandId: String?): String? {
+        // This method runs inside authorizedGestureDispatch. A safety close does not
+        // set global READY and cannot authorize any other command. The listener rechecks
+        // the same exact owner/target at the final platform boundary.
+        if (commandId != null && runCatching { activeRunMode() }.getOrNull() == RunMode.ACCOUNT_BROWSE) {
+            val safetyClose = runCatching { inspectBoundSafetyClose?.invoke(commandId) }.getOrElse { false }
+            if (safetyClose != null) {
+                return if (safetyClose) null else "SAFE_POPUP_CLOSE_UNVERIFIED"
+            }
+        }
         val snapshot = if (commandId == null) evaluateCurrentReadiness() else evaluateCurrentReadiness(commandId)
         if (snapshot.status == TargetAppReadinessStatus.READY) return null
         if (commandId != null) runCatching { onBoundDispatchReadinessRejected(commandId, snapshot) }
@@ -802,7 +716,6 @@ internal class AndroidAccessibilityGateway(
         when (action) {
             NodeAction.FOCUS -> node.isFocused || performSemanticNodeAction(node, action, null)
             NodeAction.SET_TEXT -> text != null && performSemanticNodeAction(node, action, text)
-            NodeAction.DISMISS -> false
         }
     } ?: false
 
@@ -825,7 +738,6 @@ internal class AndroidAccessibilityGateway(
             when (action) {
                 NodeAction.FOCUS -> node.isFocused || performSemanticNodeAction(node, action, null)
                 NodeAction.SET_TEXT -> text != null && performSemanticNodeAction(node, action, text)
-                NodeAction.DISMISS -> false
             }
         } ?: false
     }
@@ -838,7 +750,6 @@ internal class AndroidAccessibilityGateway(
         val platformAction = when (action) {
             NodeAction.FOCUS -> AccessibilityNodeInfo.ACTION_FOCUS
             NodeAction.SET_TEXT -> AccessibilityNodeInfo.ACTION_SET_TEXT
-            NodeAction.DISMISS -> AccessibilityNodeInfo.ACTION_DISMISS
         }
         return node.performAction(platformAction, arguments)
     }
@@ -1050,24 +961,6 @@ internal class AndroidAccessibilityGateway(
         }
     }
 
-    private fun sameWindowIdentity(first: WindowRef, second: WindowRef): Boolean =
-        first.packageName == second.packageName &&
-            first.generation == second.generation &&
-            (first.windowId < 0 || second.windowId < 0 || first.windowId == second.windowId) &&
-            (first.activityClass.isBlank() || second.activityClass.isBlank() ||
-                first.activityClass == second.activityClass)
-
-    private fun resolvePath(root: AccessibilityNodeInfo, path: NodePath): AccessibilityNodeInfo? {
-        var current: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(root)
-        for (index in path.childIndices) {
-            val parent = current ?: return null
-            val next = safeNode { parent.getChild(index) }
-            recycle(parent)
-            current = next ?: return null
-        }
-        return current
-    }
-
     private fun activeWindowId(): Int {
         val root = runCatching { service.rootInActiveWindow }.getOrNull() ?: return -1
         return try {
@@ -1111,5 +1004,4 @@ internal interface AndroidActiveWindowRootAccess {
 
 
 /** Identifies whether Android captured the target application window or the whole display. */
-private const val NODE_TARGET_RESOLUTION_MAX_NODES = 3_000
 private const val ROOT_ACQUISITION_DIAGNOSTIC_INTERVAL_MS = 5_000L

@@ -1,5 +1,12 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## HTA-B-18 — 独立安全关闭及 B-11 首轮 CI 返工（CI_PENDING）
+
+- 基线 PP-DEV `a768da7766d341ca32dd8a92d4ff87d79650a2d2`。用户裁决方案 A：仅精确待派发的安全关闭手势允许独立于普通业务 READY 检查，仍持现有写权、运行代次、owner、窗口与触摸/恢复保护。真实弹窗容器及关闭组件身份、边界、完整扫描和其他遮挡必须复验；不放开普通 READY，不新增敏感弹窗关闭规则。未派发退还次数，未知不重放。
+- 退役 ACTION_DISMISS、NodeAction.DISMISS、旧浏览节点写入口及 BROWSE_NODE_ACTION；保留输入 FOCUS/SET_TEXT。迁移原回归与架构断言，新增错窗、移动/缺失组件、敏感弹窗、非绑定命令及未知结果保护验证。无新增/删除文件，未改规范、页面指纹、手势算法或配置。
+- B-11 首轮 CI [47763895494](https://github.com/ttiaogou/FRDM/actions/runs/47763895494)：架构 313 项中两项失败（旧全局动作结构断言、dialog 分支 return false 定位）；动作安全/业务组成功。此次按真实物理返回链及独立分支检查迁移断言，不降低原安全要求；新 CI 待验。X02 未取得真实关闭控件证据，仍仅只读重检；不核销。
+- 无本地 Gradle 或真机环境；B-18 关闭结果沿用当前业务观察契约，现场复核及完整 CI 待验。
+
 ## HTA-B-11 — 系统 BACK 退役（CI_PENDING，X02 能力缺口）
 
 - 基线 PP-DEV `c429d26454ea21da15fa17910cb18d648de5ee0c`。用户明确禁止系统 BACK，所有返回/弹窗关闭通过真实控件及统一物理手势。删除 AndroidAccessibilityGateway 两条系统 BACK 平台执行分支及专属 verified/bound BACK 接口、GlobalAccessibilityAction.BACK 与 VERIFIED_AI_BACK 写权；保留其他全局动作及原授权。资料页普通返回继续使用共享组件定位、原事务 owner/租约、重试门禁及终态后目的地确认。现有精确窗口校验迁移为物理返回提交前检查。

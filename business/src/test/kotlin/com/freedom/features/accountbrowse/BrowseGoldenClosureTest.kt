@@ -1580,7 +1580,7 @@ class BrowseGoldenClosureTest {
         val gate = UiWriteAuthorization(tasks, { 1L }, { RunMode.ACCOUNT_BROWSE }) {
             route.takeUnless { runtime.isRecoveryWriteBlocked() }
         }
-        val scopes = listOf(UiWriteScope.BROWSE_NODE_ACTION, UiWriteScope.GLOBAL_NAVIGATION,
+        val scopes = listOf(UiWriteScope.GLOBAL_NAVIGATION,
             UiWriteScope.AUTONOMOUS_GESTURE)
         var writes = 0
         fun blocked() {

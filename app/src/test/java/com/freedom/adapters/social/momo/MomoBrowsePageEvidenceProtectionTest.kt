@@ -718,80 +718,88 @@ class AndroidBrowseWorkflowReturnTest {
     }
 
     @Test
-    fun unknownSystemDismissResultIsNotReplayedOrConvertedToCoordinateFallback() {
+    fun unknownPhysicalPopupCloseIsNotReplayedAndPreDispatchRejectionDoesNotSpendBudget() {
         val window = WindowRef("com.immomo.momo", "DialogActivity", 4L, 31)
-        val closeBounds = ScreenRect(100, 100, 160, 160)
-        val closeTargetBounds = ScreenRect(80, 80, 180, 180)
         val popup = PopupEvidence(
-            signature = "popup-a",
-            dismissable = true,
-            critical = false,
-            dismissTarget = NodeTarget(window, NodePath(listOf(0)), "com.immomo.momo:id/dialog"),
-            closeBounds = closeBounds,
-            closeTargetBounds = closeTargetBounds,
-            description = "safe close",
-            targetWindow = window
+            signature = "popup-a", critical = false,
+            containerTarget = NodeTarget(window, NodePath(listOf(0)), "com.immomo.momo:id/dialog"),
+            closeTarget = NodeTarget(window, NodePath(listOf(0, 1)), "com.immomo.momo:id/close"),
+            closeBounds = ScreenRect(100, 100, 160, 160),
+            closeTargetBounds = ScreenRect(80, 80, 180, 180),
+            description = "safe close", targetWindow = window
         )
-        var dismissCalls = 0
-        var captureContextCalls = 0
-        var gestureSubmissions = 0
-        val scheduler = object : TaskScheduler {
-            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask { }
-        }
-        val gateway = strictPort(AccessibilityGateway::class.java) { name, _ ->
-            when (name) {
-                "performNodeAction" -> {
-                    dismissCalls++
-                    ActionResult(false, false, "platform outcome unknown", ActionDispatchFact.UNKNOWN)
+        for (safeAtDispatch in listOf(true, false)) {
+            var captureContextCalls = 0
+            var gestureSubmissions = 0
+            var platformCalls = 0
+            var proofCalls = 0
+            val scheduler = object : TaskScheduler {
+                override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask { }
+            }
+            val gateway = strictPort(AccessibilityGateway::class.java) { name, _ ->
+                when (name) {
+                    "displayMetrics" -> DisplayMetricsSnapshot(720, 1600, 2f)
+                    "currentGestureWindow" -> window
+                    "isWindowCurrent" -> true
+                    else -> error("Unexpected gateway call: $name")
                 }
-                "displayMetrics" -> DisplayMetricsSnapshot(720, 1600, 2f)
-                else -> error("Unexpected gateway call: $name")
             }
-        }
-        val social = strictPort(SocialBrowsePort::class.java) { name, _ ->
-            when (name) {
-                "inspectPopup" -> popup
-                else -> error("Unexpected social browse call: $name")
+            val social = strictPort(SocialBrowsePort::class.java) { name, args ->
+                when (name) {
+                    "inspectPopup" -> popup
+                    "isSafePopupCloseCurrent" -> {
+                        assertEquals(popup, args[0]); proofCalls++; safeAtDispatch
+                    }
+                    else -> error("Unexpected social browse call: $name")
+                }
             }
-        }
-        val overlay = strictPort(OverlayPort::class.java) { name, _ ->
-            error("Unexpected overlay call: $name")
-        }
-        val gesture = strictPort(GestureApi::class.java) { name, _ ->
-            when (name) {
-                "captureContext" -> { captureContextCalls++; null }
-                "execute" -> { gestureSubmissions++; GestureSubmission.ACCEPTED }
-                else -> error("Unexpected gesture call: $name")
+            val overlay = strictPort(OverlayPort::class.java) { name, _ -> error("Unexpected overlay call: $name") }
+            lateinit var workflow: AndroidAccountBrowseWorkflow
+            val gesture = strictPort(GestureApi::class.java) { name, args ->
+                when (name) {
+                    "captureContext" -> {
+                        captureContextCalls++
+                        GestureExecutionContext(1L, args[0] as WindowRef, args[1] as GestureCoordinateContext)
+                    }
+                    "execute" -> {
+                        gestureSubmissions++
+                        val request = args[0] as GestureIntentRequest
+                        val listener = args[1] as GestureExecutionListener
+                        assertNull(workflow.inspectBoundSafetyClose("unrelated"))
+                        assertFalse(listener.isDispatchTargetCurrent("unrelated"))
+                        assertEquals(safeAtDispatch, workflow.inspectBoundSafetyClose(request.id))
+                        assertEquals(safeAtDispatch, listener.isDispatchTargetCurrent(request.id))
+                        if (safeAtDispatch) {
+                            platformCalls++
+                            listener.onResult(GestureExecutionResult(request.id, GestureExecutionStatus.CANCELLED))
+                        } else listener.onResult(GestureExecutionResult(request.id, GestureExecutionStatus.DEFERRED))
+                        assertNull(workflow.inspectBoundSafetyClose(request.id))
+                        assertFalse(listener.isDispatchTargetCurrent(request.id))
+                        GestureSubmission.ACCEPTED
+                    }
+                    else -> error("Unexpected gesture call: $name")
+                }
             }
+            workflow = AndroidAccountBrowseWorkflow(
+                accessibilityGateway = gateway, gesturePolicy = gesture, taskScheduler = scheduler,
+                isBrowseModeActive = { true }, socialBrowsePort = social, overlayPort = overlay,
+                isMonitoringRunning = { true }, targetPackage = { "com.immomo.momo" },
+                monitorPageContext = { "" }, onLog = {}, pageObservationCoordinator = PageObservationCoordinator(scheduler)
+            )
+            val runtime = (workflow.javaClass.getDeclaredField("accountBrowseRuntime\$delegate")
+                .apply { isAccessible = true }.get(workflow) as Lazy<*>).value as AccountBrowseRuntime
+            runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DYNAMIC_TAB)
+            workflow.startIfIdle()
+            val inspectPopupAction = workflow.javaClass.getDeclaredMethod("handleMomoPopup").apply { isAccessible = true }
+            assertEquals(true, inspectPopupAction.invoke(workflow))
+            if (safeAtDispatch) assertEquals(true, inspectPopupAction.invoke(workflow))
+            assertEquals(1, captureContextCalls)
+            assertEquals(1, gestureSubmissions)
+            assertEquals(2, proofCalls)
+            assertEquals(if (safeAtDispatch) 1 else 0, platformCalls)
+            assertEquals(safeAtDispatch, runtime.session.popupOutcomeUnknown)
+            assertEquals(if (safeAtDispatch) 1 else 0, runtime.session.popupActionAttempts)
         }
-        val workflow = AndroidAccountBrowseWorkflow(
-            accessibilityGateway = gateway,
-            gesturePolicy = gesture,
-            taskScheduler = scheduler,
-            isBrowseModeActive = { true },
-            socialBrowsePort = social,
-            overlayPort = overlay,
-            isMonitoringRunning = { true },
-            targetPackage = { "com.immomo.momo" },
-            monitorPageContext = { "" },
-            onLog = {},
-            pageObservationCoordinator = PageObservationCoordinator(scheduler)
-        )
-        val inspectPopupAction = workflow.javaClass.getDeclaredMethod("handleMomoPopup").apply {
-            isAccessible = true
-        }
-
-        assertEquals(true, inspectPopupAction.invoke(workflow))
-        assertEquals(true, inspectPopupAction.invoke(workflow))
-
-        val session = workflow.javaClass.getDeclaredMethod("getAccountBrowseSession").apply {
-            isAccessible = true
-        }.invoke(workflow) as com.freedom.features.accountbrowse.AccountBrowseSessionStatePort
-        assertEquals(1, dismissCalls)
-        assertEquals(0, captureContextCalls)
-        assertEquals(0, gestureSubmissions)
-        assertEquals(true, session.popupOutcomeUnknown)
-        assertEquals(1, session.popupActionAttempts)
     }
 
     @Test
@@ -820,14 +828,15 @@ class AndroidBrowseWorkflowReturnTest {
     }
 
     @Test
-    fun onlyConfirmedNotDispatchedDismissMayUseSameFreshCloseTargetAndDoesNotSpendBudget() {
+    fun physicalPopupCloseRequiresSameFreshTargetAndDoesNotSpendBudgetBeforeDispatch() {
         data class Outcome(val inspections: Int, val contextCaptures: Int, val submissions: Int, val attempts: Int)
         val window = WindowRef("com.immomo.momo", "DialogActivity", 4L, 31)
         val closeBounds = ScreenRect(100, 100, 160, 160)
         val closeTargetBounds = ScreenRect(80, 80, 180, 180)
         val popup = PopupEvidence(
-            signature = "popup-a", dismissable = true, critical = false,
-            dismissTarget = NodeTarget(window, NodePath(listOf(0)), "com.immomo.momo:id/dialog"),
+            signature = "popup-a", critical = false,
+            containerTarget = NodeTarget(window, NodePath(listOf(0)), "com.immomo.momo:id/dialog"),
+            closeTarget = NodeTarget(window, NodePath(listOf(0, 1)), "com.immomo.momo:id/close"),
             closeBounds = closeBounds, closeTargetBounds = closeTargetBounds,
             description = "safe close", targetWindow = window
         )
@@ -840,10 +849,6 @@ class AndroidBrowseWorkflowReturnTest {
             }
             val gateway = strictPort(AccessibilityGateway::class.java) { name, _ ->
                 when (name) {
-                    "performNodeAction" -> ActionResult(
-                        false, false, "rejected before platform call",
-                        ActionDispatchFact.NOT_DISPATCHED
-                    )
                     "displayMetrics" -> DisplayMetricsSnapshot(720, 1600, 2f)
                     else -> error("Unexpected gateway call: $name")
                 }
@@ -885,11 +890,21 @@ class AndroidBrowseWorkflowReturnTest {
         assertEquals(0, unchangedTarget.submissions)
         assertEquals(0, unchangedTarget.attempts)
 
-        val movedTarget = attempt(popup.copy(closeTargetBounds = ScreenRect(81, 80, 181, 180)))
-        assertEquals(2, movedTarget.inspections)
-        assertEquals(0, movedTarget.contextCaptures)
-        assertEquals(0, movedTarget.submissions)
-        assertEquals(0, movedTarget.attempts)
+        for (invalid in listOf(
+            popup.copy(closeTargetBounds = ScreenRect(81, 80, 181, 180)),
+            popup.copy(critical = true),
+            popup.copy(targetWindow = window.copy(generation = 5L)),
+            popup.copy(closeTarget = null),
+            popup.copy(closeTarget = NodeTarget(window, NodePath(listOf(1)), "other")),
+            popup.copy(closeBounds = ScreenRect(300, 300, 350, 350)),
+            popup.copy(signature = "different-popup")
+        )) {
+            val movedTarget = attempt(invalid)
+            assertEquals(2, movedTarget.inspections)
+            assertEquals(0, movedTarget.contextCaptures)
+            assertEquals(0, movedTarget.submissions)
+            assertEquals(0, movedTarget.attempts)
+        }
     }
 
     @Test

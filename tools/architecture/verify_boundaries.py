@@ -1735,6 +1735,8 @@ def android_ui_mutation_bypass_violations(code_by_path: dict[str, str]) -> list[
         # BACK is retired at both the platform and gateway contracts. No new path may restore it.
         if re.search(r"\b(?:GLOBAL_ACTION_BACK|performVerifiedNavigationBack|VERIFIED_AI_BACK)\b|\bGlobalAccessibilityAction\s*\.\s*BACK\b", code):
             issues.append(f"Retired system BACK capability: {rel}")
+        if re.search(r"\b(?:BROWSE_NODE_ACTION|performNodeAction|NodeActionRequest)\b|\bNodeAction\s*\.\s*DISMISS\b|\bAccessibilityNodeInfo\s*\.\s*ACTION_DISMISS\b", code):
+            issues.append(f"Retired semantic popup close capability: {rel}")
         # All three original patterns require one of these method literals.
         if not any(name in code for name in ("performAction", "performGlobalAction", "dispatchGesture")):
             continue
@@ -1790,13 +1792,12 @@ def unified_ui_write_authorization_violations(code_by_path: dict[str, str]) -> l
         ),
         gateway_rel: (
             r"\bprivate\s+val\s+uiWriteAuthorization\s*:\s*UiWriteAuthorization\b",
-            r"\buiWriteAuthorization\.permits\s*\(\s*UiWriteScope\.BROWSE_NODE_ACTION\s*\)",
-            r"\buiWriteAuthorization\.withAuthorizedWrite\s*\(\s*UiWriteScope\.BROWSE_NODE_ACTION\s*\)",
             r"\buiWriteAuthorization\.permits\s*\(\s*UiWriteScope\.GLOBAL_NAVIGATION\s*\)",
             r"\buiWriteAuthorization\.withAuthorizedWrite\s*\(\s*UiWriteScope\.GLOBAL_NAVIGATION\s*,\s*submit\s*\)",
             r"\buiWriteAuthorization\.withAuthorizedWrite\s*\(\s*UiWriteScope\.AUTONOMOUS_GESTURE\s*,\s*submit\s*\)",
             r"\buiWriteAuthorization\.withAuthorizedWrite\s*\(\s*UiWriteScope\.AI_COMPOSER\s*\)",
             r"\bprivate\s+fun\s+authorizedGestureDispatch\s*\(",
+            r"\binspectBoundSafetyClose\?\.invoke\(commandId\)",
             r"\bcurrentActiveWindowPackage\s*\(\s*\)\s*==\s*service\.packageName\b",
         ),
         core_rel: (
@@ -1807,7 +1808,6 @@ def unified_ui_write_authorization_violations(code_by_path: dict[str, str]) -> l
             r"\blease\.runGeneration\s*!=\s*runGeneration\b",
             r"\btaskCoordinator\.withCurrentLease\s*\(\s*lease\s*\)",
             r"\bUiWriteScope\.AI_COMPOSER\s*->\s*privateMessages\b",
-            r"\bUiWriteScope\.BROWSE_NODE_ACTION\s*->\s*browse\b",
         ),
     }
     for rel, patterns in required.items():

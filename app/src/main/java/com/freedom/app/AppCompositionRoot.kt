@@ -591,7 +591,6 @@ internal class AccessibilityServiceDependencies internal constructor(
             },
             targetAppReadinessController = targetAppReadinessController,
             inputOriginClassifier = inputOriginClassifier,
-            currentRunGeneration = { runSessionCoordinator.currentRunGeneration() },
             uiWriteAuthorization = uiWriteAuthorization,
             onReadinessDiagnostic = addLog,
             onActivityBindingMissing = {
@@ -599,7 +598,8 @@ internal class AccessibilityServiceDependencies internal constructor(
             },
             onBoundDispatchReadinessRejected = { commandId, readiness ->
                 momoSocialAdapter.onBoundTextSendReadinessRejected(commandId, readiness)
-            }
+            },
+            inspectBoundSafetyClose = { commandId -> accountBrowseWorkflow.inspectBoundSafetyClose(commandId) }
         )
     }
 

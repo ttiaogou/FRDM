@@ -39,7 +39,9 @@ internal class MomoPopupInspector(
         val elapsedMs: Long = 0L,
         val stopReason: String? = null,
         val popupCandidateCount: Int = 0,
-        val expectedCardDeckCandidatesIgnored: Int = 0
+        val expectedCardDeckCandidatesIgnored: Int = 0,
+        /** True only for the one supplied live, non-critical physical close target. */
+        val safeCloseConfirmed: Boolean = false
     )
 
     private data class SafetyCandidate(
@@ -302,7 +304,8 @@ internal class MomoPopupInspector(
      */
     fun inspectBlockingOverlay(
         root: AccessibilityNodeInfo,
-        currentActivity: String? = null
+        currentActivity: String? = null,
+        allowedClose: PopupInspection? = null
     ): SafetyInspectionResult {
         val startedAtNanos = System.nanoTime()
         val deadlineNanos = deadlineAfter(maxScanDurationMs)
@@ -315,6 +318,7 @@ internal class MomoPopupInspector(
         var visited = 0
         var stopReason: String? = null
         var launchAdCue: String? = null
+        var launchAdOutsideAllowedClose = false
         var expectedCardDeckCandidatesIgnored = 0
 
         try {
@@ -382,11 +386,10 @@ internal class MomoPopupInspector(
                             )
 
                         val textForCues = (text + " " + description).trim().take(240)
-                        if (launchAdCue == null) {
-                            launchAdCue = VISIBLE_LAUNCH_AD_CUES.firstOrNull { cue ->
-                                textForCues.contains(cue, ignoreCase = true)
-                            }
+                        val visibleLaunchAdCue = VISIBLE_LAUNCH_AD_CUES.firstOrNull { cue ->
+                            textForCues.contains(cue, ignoreCase = true)
                         }
+                        if (launchAdCue == null) launchAdCue = visibleLaunchAdCue
 
                         val dialogClass = MomoPopupCandidatePolicy.isDialogLikeClassName(className)
                         val centeredOverlay = MomoPopupCandidatePolicy.isCenteredOverlay(
@@ -444,6 +447,13 @@ internal class MomoPopupInspector(
                                 activeCandidateIndexes = pending.candidateIndexes + candidateIndex
                             }
                         }
+
+                        // For ordinary readiness the launch-ad shortcut remains unchanged.
+                        // A close-specific scan must finish and must not exempt cues outside
+                        // the actual candidate containing the explicitly selected close control.
+                        if (allowedClose != null && visibleLaunchAdCue != null &&
+                            activeCandidateIndexes.none { candidates[it].container == allowedClose.container }
+                        ) launchAdOutsideAllowedClose = true
 
                         if (stopReason == null && activeCandidateIndexes.isNotEmpty()) {
                             for (candidateIndex in activeCandidateIndexes) {
@@ -514,14 +524,15 @@ internal class MomoPopupInspector(
                 } finally {
                     runCatching { node.recycle() }
                 }
-                if (stopReason != null || launchAdCue != null) break
+                if (stopReason != null || (launchAdCue != null && allowedClose == null)) break
             }
         } finally {
             while (queue.isNotEmpty()) runCatching { queue.removeFirst().node.recycle() }
         }
 
         val elapsedMs = ((System.nanoTime() - startedAtNanos) / 1_000_000L).coerceAtLeast(0L)
-        if (launchAdCue != null) {
+        if (launchAdCue != null && (allowedClose == null || launchAdOutsideAllowedClose) &&
+            (allowedClose == null || stopReason == null)) {
             recycleSafetyCandidates(candidates)
             return SafetyInspectionResult(
                 complete = true,
@@ -546,6 +557,7 @@ internal class MomoPopupInspector(
 
         try {
             val ordered = candidates.sortedByDescending { it.score }
+            var matchedAllowedClose = false
             for (candidate in ordered) {
                 val joinedText = candidate.texts.joinToString(" ").take(360)
                 val popupCue = MomoPopupCandidatePolicy.hasPopupContentCue(candidate.texts)
@@ -559,7 +571,13 @@ internal class MomoPopupInspector(
                 val description = joinedText.ifBlank {
                     "${candidate.container.className?.toString()?.substringAfterLast('.') ?: "未知弹窗"}，区域=${bounds.toShortString()}"
                 }
+                val exactSafeClose = allowedClose != null && !allowedClose.critical &&
+                    !allowedClose.inspectionIncomplete && !critical &&
+                    allowedClose.closeTarget != null && allowedClose.closeTapBounds?.isEmpty == false &&
+                    candidate.container == allowedClose.container && candidate.closeTarget == allowedClose.closeTarget
+                if (exactSafeClose) matchedAllowedClose = true
                 val blockingReason = when {
+                    exactSafeClose -> null
                     advertising -> "检测到广告/推广弹层：${description.take(100)}"
                     critical -> "检测到权限、账户或其他关键确认弹层：${description.take(100)}"
                     candidate.closeTarget == null -> "检测到弹层但没有已验证的安全关闭目标：${description.take(100)}"
@@ -581,7 +599,8 @@ internal class MomoPopupInspector(
                 visitedNodes = visited,
                 elapsedMs = elapsedMs,
                 popupCandidateCount = candidates.size,
-                expectedCardDeckCandidatesIgnored = expectedCardDeckCandidatesIgnored
+                expectedCardDeckCandidatesIgnored = expectedCardDeckCandidatesIgnored,
+                safeCloseConfirmed = matchedAllowedClose
             )
         } finally {
             recycleSafetyCandidates(candidates)

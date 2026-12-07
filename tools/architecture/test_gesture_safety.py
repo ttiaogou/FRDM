@@ -451,13 +451,19 @@ class HistoricalGestureAccessBoundaryTest(unittest.TestCase):
         contract = self.source(self._gateway)
         self.assertIn("enum class NodeAction {", contract)
         actions = contract.split("enum class NodeAction {", 1)[1].split("}", 1)[0]
-        self.contains_all(actions, ("FOCUS", "SET_TEXT", "DISMISS"))
+        self.contains_all(actions, ("FOCUS", "SET_TEXT"))
+        self.assertNotIn("DISMISS", actions)
         self.assertIsNone(self._node.search(actions))
         self.assertIsNone(re.search(r"\b(?:CLICK|LONG_CLICK|SCROLL_FORWARD|SCROLL_BACKWARD)\b", actions))
         workflow = self.source(self._app + "adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt")
         nav = self.source(self._app + "adapters/accessibility/android/AccountBrowseNavigationExecutor.kt")
-        self.contains_all(workflow, ("gesturePolicy.execute(", "NodeAction.DISMISS", "navigationExecutor.createCoordinateTap(",
-                                     "preferredBounds = closeBounds", "clickableBounds = closeTargetBounds"))
+        self.contains_all(workflow, ("gesturePolicy.execute(", "navigationExecutor.createCoordinateTap(",
+                                     "preferredBounds = closeBounds", "clickableBounds = closeTargetBounds",
+                                     "popup.matchesSafePhysicalClose(freshPopup)",
+                                     "socialBrowsePort.isSafePopupCloseCurrent(popup)",
+                                     "inspectBoundSafetyClose(commandId) == true"))
+        self.assertNotIn("NodeAction.DISMISS", workflow)
+        self.assertNotIn("performNodeAction(", workflow)
         self.assertIsNone(self._node.search(workflow))
         self.contains_all(nav, ("preferredBounds: ScreenRect?", "clickableBounds: ScreenRect?",
             "intersectScreenRects(preferred, clickable, displayBounds) == null", "preferredBounds = preferred", "targetBounds = clickable"))

@@ -6,7 +6,6 @@ package com.freedom.core.runtime
  * also match at the final platform dispatch.
  */
 enum class UiWriteScope {
-    BROWSE_NODE_ACTION,
     AI_COMPOSER,
     VERIFIED_GREETING_COMPOSER,
     GLOBAL_NAVIGATION,
@@ -75,7 +74,6 @@ class UiWriteAuthorization(
         val privateMessages = mode == RunMode.AI_REPLY && taskId == AI_PRIVATE
         val greetings = mode == RunMode.AI_REPLY && taskId == AI_GREETINGS
         return when (scope) {
-            UiWriteScope.BROWSE_NODE_ACTION -> browse
             UiWriteScope.AI_COMPOSER -> privateMessages
             // This is a distinct capability; the Momo adapter must verify live chat/window/target
             // before calling its Android-only composer entry point.

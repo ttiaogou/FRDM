@@ -32,7 +32,6 @@ import com.freedom.adapters.accessibility.android.AndroidDialogWindowObservation
 import com.freedom.adapters.accessibility.android.AndroidTargetWindowRoot
 import com.freedom.adapters.accessibility.android.MonitorOverlay
 import com.freedom.core.accessibility.api.AccessibilityGateway
-import com.freedom.core.accessibility.api.NodeActionRequest
 import com.freedom.core.accessibility.api.AccessibilityNodeField
 import com.freedom.core.accessibility.api.TreeInspectionRequest
 import com.freedom.core.accessibility.api.NodeTextCapture
@@ -1189,26 +1188,50 @@ internal class MomoSocialAdapter(
         targetWindow = null
     )
 
+    private fun popupEvidence(root: AccessibilityNodeInfo, window: WindowRef, popup: PopupInspection): PopupEvidence =
+        PopupEvidence(
+            signature = popup.signature,
+            critical = popup.critical || popup.inspectionIncomplete,
+            containerTarget = popup.container?.let { rootAccess.targetFor(root, it, window) },
+            closeTarget = popup.closeTarget?.let { rootAccess.targetFor(root, it, window) },
+            closeBounds = popup.closeTapBounds?.toScreenRect(),
+            closeTargetBounds = popup.closeTarget?.let {
+                val targetBounds = Rect()
+                runCatching { it.getBoundsInScreen(targetBounds) }.getOrNull()
+                targetBounds.toScreenRect()
+            },
+            description = popup.description,
+            targetWindow = window
+        )
+
     override fun inspectPopup(): PopupEvidence? = rootAccess.withActiveTargetRoot { root, window ->
         val popup = browseComponents.popupInspector.inspect(root) ?: return@withActiveTargetRoot null
         try {
-            PopupEvidence(
-                signature = popup.signature,
-                dismissable = popup.dismissable,
-                critical = popup.critical,
-                dismissTarget = popup.container?.let { rootAccess.targetFor(root, it, window) },
-                closeBounds = popup.closeTapBounds?.toScreenRect(),
-                closeTargetBounds = popup.closeTarget?.let {
-                    val targetBounds = Rect()
-                    runCatching { it.getBoundsInScreen(targetBounds) }
-                    targetBounds.toScreenRect()
-                },
-                description = popup.description,
-                targetWindow = window
-            )
+            popupEvidence(root, window, popup)
         } finally {
-            popup?.let(browseComponents.popupInspector::recycle)
+            browseComponents.popupInspector.recycle(popup)
         }
+    }
+
+    override fun isSafePopupCloseCurrent(expected: PopupEvidence): Boolean {
+        val expectedWindow = expected.targetWindow ?: return false
+        if (!expected.hasSafePhysicalClose() || expectedWindow.packageName != targetPackage) return false
+        return rootAccess.withActiveTargetRoot { root, window ->
+            if (window != expectedWindow || !accessibilityGateway.isWindowCurrent(window)) return@withActiveTargetRoot false
+            val otherDialog = latestDialogWindowObservation()?.windowId
+            if (otherDialog != null && otherDialog >= 0 && otherDialog != window.windowId &&
+                rootAccess.isTargetWindowPresent(otherDialog) != false
+            ) return@withActiveTargetRoot false
+            val popup = browseComponents.popupInspector.inspect(root) ?: return@withActiveTargetRoot false
+            try {
+                if (!expected.matchesSafePhysicalClose(popupEvidence(root, window, popup))) return@withActiveTargetRoot false
+                val safety = browseComponents.popupInspector.inspectBlockingOverlay(root, window.activityClass, allowedClose = popup)
+                safety.complete && safety.safeCloseConfirmed && safety.blockingReason.isNullOrBlank() &&
+                    accessibilityGateway.currentGestureWindow() == window && accessibilityGateway.isWindowCurrent(window)
+            } finally {
+                browseComponents.popupInspector.recycle(popup)
+            }
+        } ?: false
     }
 
     override fun inspectExternalPopup(): PopupEvidence? = rootAccess.withActiveWindowRoot { root ->
@@ -1218,15 +1241,15 @@ internal class MomoSocialAdapter(
         try {
             PopupEvidence(
                 signature = popup.signature,
-                dismissable = false,
                 critical = popup.critical,
-                dismissTarget = null,
+                containerTarget = null,
+                closeTarget = null,
                 closeBounds = null,
                 closeTargetBounds = null,
                 description = popup.description
             )
         } finally {
-            popup?.let(browseComponents.popupInspector::recycle)
+            browseComponents.popupInspector.recycle(popup)
         }
     }
 

@@ -29,7 +29,7 @@ class R09cPageWriteAuthorityTest {
         setOf(UiWriteScope.VERIFIED_GREETING_COMPOSER,
             UiWriteScope.GLOBAL_NAVIGATION, UiWriteScope.AUTONOMOUS_GESTURE))
     private val browseRoute = Route(RunMode.ACCOUNT_BROWSE, "ACCOUNT_BROWSE",
-        setOf(UiWriteScope.BROWSE_NODE_ACTION, UiWriteScope.GLOBAL_NAVIGATION,
+        setOf(UiWriteScope.GLOBAL_NAVIGATION,
             UiWriteScope.AUTONOMOUS_GESTURE))
 
     private class State : RunStateRepository {

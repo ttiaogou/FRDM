@@ -413,8 +413,14 @@ class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
         self.assertLess(readiness.index("if (!blockingOverlay.isNullOrBlank())"), readiness.index("if (ownedBrowseCommentSheet"))
         self.assertLess(readiness.index("rootAccess.isTargetWindowPresent(observedDialogWindowId)"), readiness.index("if (ownedBrowseCommentSheet"))
         gateway = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt").read_text(encoding="utf-8")
-        self.assertIn("performGlobalActionInternal(action, expectedWindow, commandId)", gateway)
-        self.assertIn("else inspectAutonomousDispatchReadiness(commandId)", gateway)
+        self.assertNotIn("performGlobalActionInternal(action, expectedWindow, commandId)", gateway)
+        self.assertNotIn("GLOBAL_ACTION_BACK", gateway)
+        physical_return = adapter.split("fun submitPageReturn(", 1)[1].split("private fun freshMediaSnapshot(", 1)[0]
+        self.assertIn("matchesLiveReturnWindow(target.window, liveWindow)", physical_return)
+        self.assertIn("accessibilityGateway.isWindowCurrent(target.window)", physical_return)
+        self.assertIn("sourceCurrent() && findPageReturnTarget(target.source, target.window) == target", physical_return)
+        self.assertIn("gesturePolicy.execute(request", physical_return)
+        self.assertIn("inspectAutonomousDispatchReadiness(commandId)", gateway)
         self.assertIn("uiWriteAuthorization.withAuthorizedWrite(UiWriteScope.GLOBAL_NAVIGATION, submit)", gateway)
         self.assertFalse(("viewIdResourceName" in image))
         self.assertTrue(("fingerprint = imageIdentity" in adapter))
@@ -810,7 +816,7 @@ class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
         self.ordered(back, ("fun mayWrite(): Boolean = ownerCurrent() && isAiReplyUiOperationOwned()",
                             "isBoundAiReplyUiOperationOwned(lease)", "if (!mayWrite()) return false",
                             "val inspection = inspectProfileReturnSource()", "if (inspection.dialogHPresent) {",
-                            "PROFILE_DIALOG_CLOSE_TARGET_UNVERIFIED", "return false",
+                            "PROFILE_DIALOG_CLOSE_TARGET_UNVERIFIED",
                             "retryGate.maySubmitProfileBack(", "findPageReturnTarget(",
                             "if (target == null)", "capture.reserveProfileBack(id)",
                             "fun settle(receipt: GlobalActionEvidence)", "capture.finishProfileBack(id)",
@@ -819,6 +825,9 @@ class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
                             "submitPageReturn(target, id", "capture.isProfileBackCurrent(id)",
                             "mayWrite() && inspectProfileReturnSource() == inspection",
                             "settle(GlobalActionEvidence(fact,"))
+        dialog = back.split("if (inspection.dialogHPresent) {", 1)[1].split("}", 1)[0]
+        self.assertIn("retryGate.invalidateSamples()", dialog)
+        self.assertIn("return false", back.split("if (inspection.dialogHPresent) {", 1)[1].split("// A positively disappeared", 1)[0])
         self.assertEqual(1, back.count("submitPageReturn("))
         self.assertNotIn("performVerifiedNavigationBack(", back)
         self.assertNotIn("GLOBAL_ACTION_BACK", back)
