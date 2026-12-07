@@ -4,9 +4,9 @@
 
 - 基线 PP-DEV `4b900a29b015f0e85726492d92f4630d09742dfb`，基线 CI [47773438686](https://github.com/ttiaogou/FRDM/actions/runs/47773438686) SUCCESS。并行 BIR 文档提交 `a416f66c6a8283e7d00216c6e9ca01b1ec984d73` 仅涉及独立审计材料，本批基于其最新树叠加，不覆盖。B-41 架构返工与 B-10 不重做。远端 GitHub 接口施工，无本地完整 Gradle/Android SDK。
 - 原 AccountBrowseSessionSnapshot 中 detailActivityClass 替换为实际确认的 detailPageKind，原 owner/状态/清理路径不变；媒体返回消费已确认 IMAGE_VIEWER/VIDEO_VIEWER 而非 Activity 或调用方布尔值，保留原来源、目的地、阶段和独立写权检查。实际资料页分支复用 isSayHiProfileSurfacePresent 的新鲜树及窗口复核；头像超时仅以真实聊天结构判定未进入，未知保持观察。
-- 原视频已知 Activity 的两条结构组合保留；缺/不同 Activity 时额外要求完整全屏媒体、成对顶部标签及顶部发布结构同时成立，排斥普通详情、feed、地点及首页；单 ID 仅提名扫描，不授权。保留既有指纹 owner 与动作目标安全复核。此组合仍需实际不同 Activity 的真机树验证。
+- 首批 CI [47775785774](https://github.com/ttiaogou/FRDM/actions/runs/47775785774) FAILURE：架构、Freedom/OCR debug APK SUCCESS；App 1114 项唯一失败 PageRecoveryHandoffTest.dynamicDetailAlternateAndVideoPathsPreserveIndependentStructuralEvidence，既有 videoActivityMatches=false 必须返回 null，新增三锚点路径却确认视频。缺少独立设备证据，不将旧断言改为放行。返工基线 `fa8b269442c6660baef1897550a787fa4bc60e08`：将 MomoDynamicDetailFingerprintPolicy.kt 和 MomoPageInspector.kt 的视频路径及新增提名扫描恢复至首批前完全相同的 blob；纠正仅首批新增的冲突用例（旧用例不动），同步证据映射并补正常 Activity 下缺锚点/错包/冲突/截断负例。媒体返回来源、真实资料页及招呼读取变更保持。新 CI_PENDING，设备 NOT_RUN；无匹配 Activity 视频仍待独立真实证据。
 - 招呼读身份复用原完整前景卡片 resolver、目标包及容器唯一性；真实列表优先于陈旧 Activity/弱卡锚点，双强结构冲突返回 UNKNOWN。卡片写入的精确 header 目标、Activity、popup 安全/READY 及事务授权暂保持，真实转场证据缺失，不能以读取身份替代动作授权。原旧卡读取兼容路径保留。B29 仍 IN_PROGRESS，待 CI、真机正负证据及卡片写入独立合同。
-- 原 B03 视频/资料投影、黄金媒体返回及 B02 前景卡片/列表测试补强；原 A04 私聊资料确认架构约束补强。不新增/删除文件，不改 AGENTS、规范、手势参数/算法或默认配置。组件回放与静态审查不等于真实设备验收。
+- 原 B03 视频/资料投影、黄金媒体返回及 B02 前景卡片/列表测试补强；原 A04 私聊资料确认架构约束补强。返工只修改两个视频生产文件、一个本批回归文件、证据映射及两份治理记录，共六文件。不新增/删除文件，不改 AGENTS、规范、手势参数/算法或默认配置。组件回放与静态审查不等于真实设备验收。
 
 ## HTA-B-41 — 架构声明准入返工（CI_PENDING）
 

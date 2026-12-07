@@ -682,7 +682,7 @@ class MomoDynamicDetailFingerprintPolicyTest {
         }
     }
 
-    @Test fun videoIdentityRequiresCompleteExclusiveStructureAndCorroboratesMissingActivity() {
+    @Test fun videoIdentityPreservesObservedStructureAndRejectsUncorroboratedActivity() {
         val observed = MomoVideoViewerFingerprintSignals(
             packageMatches = true, snapshotComplete = true, videoActivityMatches = true,
             conflictingHome = false, fullScreenMedia = true, pairedTopTabs = true, topPublishEntry = true
@@ -692,8 +692,9 @@ class MomoDynamicDetailFingerprintPolicyTest {
         assertEquals("FULL_SCREEN_MEDIA_AND_TOP_PUBLISH_ENTRY",
             MomoDynamicDetailFingerprintPolicy.videoMatchedPath(observed.copy(pairedTopTabs = false)))
         val missingActivity = observed.copy(videoActivityMatches = false)
-        assertEquals("FULL_SCREEN_MEDIA_AND_BOTH_TOP_ANCHORS",
-            MomoDynamicDetailFingerprintPolicy.videoMatchedPath(missingActivity))
+        // The three observed anchors are not independently validated outside the
+        // original video Activity. Preserve the pre-existing fail-closed contract.
+        assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(missingActivity))
         for (invalid in listOf(
             missingActivity.copy(fullScreenMedia = false),
             missingActivity.copy(pairedTopTabs = false),
@@ -701,7 +702,11 @@ class MomoDynamicDetailFingerprintPolicyTest {
             missingActivity.copy(snapshotComplete = false),
             missingActivity.copy(packageMatches = false),
             missingActivity.copy(conflictingHome = true),
-            observed.copy(fullScreenMedia = false)
+            observed.copy(fullScreenMedia = false),
+            observed.copy(pairedTopTabs = false, topPublishEntry = false),
+            observed.copy(snapshotComplete = false),
+            observed.copy(packageMatches = false),
+            observed.copy(conflictingHome = true)
         )) assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(invalid))
     }
 

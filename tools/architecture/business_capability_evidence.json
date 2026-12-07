@@ -2540,7 +2540,7 @@
       "textContentCountsOnlyClippedBodyAndIdentifiedCommentRows",
       "anonymousDetailCommentsRemainReadableWhenTitleScrollsAway",
       "allFourStableControlsAndTheirContainerRelationshipsConfirmDetail",
-      "videoIdentityRequiresCompleteExclusiveStructureAndCorroboratesMissingActivity",
+      "videoIdentityPreservesObservedStructureAndRejectsUncorroboratedActivity",
       "bottomCommentLauncherMustBeOutsideTheDynamicContentRecyclerView",
       "contentListRemainsMandatoryAndOnlyOneCompletePathExists",
       "everyOneOfTheFourControlsIsMandatory",

@@ -164,13 +164,8 @@ internal object MomoDynamicDetailFingerprintPolicy {
             (childCount == 2 && clickableImages == 1 && !rightAction))
 
     fun videoMatchedPath(signals: MomoVideoViewerFingerprintSignals): String? {
-        if (!signals.packageMatches || !signals.snapshotComplete || signals.conflictingHome) return null
-        // Missing or stale Activity is not identity. Require both independent
-        // top-bar structures together with the unique full-screen media surface.
-        if (!signals.videoActivityMatches) {
-            return if (signals.fullScreenMedia && signals.pairedTopTabs && signals.topPublishEntry)
-                "FULL_SCREEN_MEDIA_AND_BOTH_TOP_ANCHORS" else null
-        }
+        if (!signals.packageMatches || !signals.snapshotComplete ||
+            !signals.videoActivityMatches || signals.conflictingHome) return null
         return MomoAlternativeFingerprintPolicy.firstMatch(listOf(
             MomoFingerprintPath("FULL_SCREEN_MEDIA_AND_PAIRED_TOP_TABS",
                 listOf(signals.fullScreenMedia, signals.pairedTopTabs)),
