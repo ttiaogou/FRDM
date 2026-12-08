@@ -9,12 +9,12 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 真实 CI、Android 编译及新增用例执行 PENDING；真机、实际宿主授权与服务接线 NOT_RUN。静态门禁不能替代真机；APK Job 仍暂停，不作正式交付。
 - 原 MAIN-GESTURE-001/002 未结限制不变。待 CI 通过后核销自动化已验证部分，保留设备验证和 UI 归属未决事项。
 
-## ACC-01
+## ACC-01 / ACC-R1
 
-- 基线：main `9f04d58f1f636a27f76b2f921f5b5e6095d50674`；ACC-A 工作区已建立 `accessibility` 独立库、唯一服务 Manifest、授权/连接状态、目标范围、事件入口和原始快照公开合同，并接入 app 依赖。
-- 已验证：`python3 tools/architecture/verify.py` 通过；TSV/Gradle 证据登记已补模块边界用例。未验证：Android 编译、合并 Manifest、真实系统授权、设备事件/窗口/节点查询、CI。
-- ACC-A 已提交 `cc90105c`，ACC-B 已提交 `6435fdff`，ACC-C 已提交 `ec40c80c`，ACC-D 已提交 `50bb16fc`；修复提交 `8f049e9c` 解决 CI 47956293266 暴露的 `FreedomAccessibilityService.kt:109` `componentName` 编译错误。CI 47958582783 已成功：架构、业务测试及 Freedom debug APK 通过；OCR APK 与 CodeQL 按工作流条件跳过。真实设备授权、事件/窗口/节点查询仍未完成，保留为 NOT_RUN。
-
+- 返工初始基线 main `0e19eacba97ba4732b668ecc165a129916bb2dc6`；最终集成基线 `601912711e9934e77bfb434e033a2d9724001ebd`，保留 RUN-01 文档和 OBS-01 并行成果。前一 ACC 验收基线 `902bcf29330d9648fbb5545adadab3fb420a7283` CI 47959150808 成功，但复审 ACC_BLOCKED。
+- R1 施工：唯一公开 AccessibilityAccess.client(context) 不依赖服务绑定；独立授权、绑定、初始化、中断事实；连接/配置代次和目标唯一所有者；配置未应用、无目标、非目标、授权撤销、旧代次结果拒绝。重复连接与断开引用清理；现有权限菜单及显式自定义目标接线，不启动业务、不猜默认包名。增加生命周期/范围测试及旧事件分发测试。
+- 验证：候选提交差异、源码静态边界和新增测试登记已核对；新增测试与整合后全量 CI PENDING；设备 NOT_RUN。无本地 Android SDK/Gradle 环境，不将旧 CI 当本批证据。
+- 剩余 ACC-R2：有界事件队列、慢订阅者隔离、查询职责归位、窗口变化证据、快照不可变/预算/异常与资源；新合入 observation 的无障碍基础事实接线仍待按已批准边界处理，禁止反向依赖和新日志中心；ACC-R3：全仓入口负向检测、剩余测试、删除模拟及最终验收。R1 不代表 ACC_PASS。
 
 ## OBS-01 A 批次
 

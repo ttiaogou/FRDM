@@ -14,6 +14,8 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.Toast
 import com.freedom.R
+import com.freedom.accessibility.api.AccessibilityAccess
+import com.freedom.accessibility.api.AccessibilityAuthorization
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.horizontal
 import com.freedom.ui.components.label
@@ -66,7 +68,7 @@ class SettingsMenu(
         body.addView(groupTitle(context, "权限", context.dp(24)))
         body.addView(statusRow(context, "Root授权", "暂未接入"))
         body.addView(line(context))
-        body.addView(permissionRow(context, "无障碍服务"))
+        body.addView(accessibilityPermissionRow(context))
         body.addView(line(context))
         body.addView(permissionRow(context, "忽略电池优化"))
         body.addView(line(context))
@@ -146,6 +148,30 @@ class SettingsMenu(
             isClickable = false
             isFocusable = false
             isLongClickable = false
+        }
+    }
+
+    private fun accessibilityPermissionRow(context: Context) = horizontal(context).apply {
+        val client = AccessibilityAccess.client(context)
+        val authorization = client.status().authorization
+        val state = when (authorization) {
+            AccessibilityAuthorization.GRANTED -> "已授权"
+            AccessibilityAuthorization.NOT_GRANTED -> "未授权"
+            AccessibilityAuthorization.UNKNOWN -> "状态未知"
+        }
+        minimumHeight = context.dp(58)
+        addView(label(context, "无障碍服务", 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
+        addView(menuSwitch(context, authorization == AccessibilityAuthorization.GRANTED).apply {
+            contentDescription = "无障碍服务：$state"
+        })
+        contentDescription = "无障碍服务：$state，打开系统设置"
+        setOnClickListener {
+            try {
+                context.startActivity(client.accessibilitySettingsIntent())
+                dialog.dismiss()
+            } catch (_: android.content.ActivityNotFoundException) {
+                Toast.makeText(context, "无法打开系统无障碍设置", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

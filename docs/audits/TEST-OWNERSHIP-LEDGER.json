@@ -7,7 +7,8 @@
       "suite": "com.freedom.accessibility.AccessibilityEventDispatcherTest",
       "cases": [
         "duplicateContentEventsAreCoalescedPerWindowAndGeneration",
-        "windowEventsAreNeverCoalescedAsContentNoise"
+        "windowEventsAreNeverCoalescedAsContentNoise",
+        "staleEventIsNotDeliveredAndReconfigurationStopsRemainingObservers"
       ]
     },
     {
@@ -89,6 +90,19 @@
         "onlySubmitIsExposedAsPublicEventWriteMethodAndClosedCallsRejectQuickly",
         "exportCancellationStopsAndRemovesTemporaryArchive",
         "normalSessionRollsOldestOrdinaryEventsWithinEightMiB"
+      ]
+    },
+    {
+      "path": "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityConnectionTest.kt",
+      "owner": "A05",
+      "report": "accessibility/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.accessibility.AccessibilityConnectionTest",
+      "cases": [
+        "authorizationBindingInitializationAndInterruptAreIndependent",
+        "duplicateConnectAndOldOwnerDetachCannotInvalidateNewConnection",
+        "targetMustBeExplicitAndNonNullAndConfigurationMustBeApplied",
+        "configurationAndConnectionChangesInvalidateCapturedEvidence",
+        "invalidPackageNamesAreRejected"
       ]
     }
   ],

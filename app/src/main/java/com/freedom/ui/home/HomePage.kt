@@ -14,6 +14,8 @@ import android.widget.ScrollView
 import android.widget.Space
 import android.widget.Toast
 import com.freedom.R
+import com.freedom.accessibility.api.AccessibilityAccess
+import com.freedom.accessibility.api.AccessibilityTarget
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.horizontal
 import com.freedom.ui.components.label
@@ -41,8 +43,9 @@ class HomePage(
     }
 
     private val values = Field.entries.associateWith { 0 }.toMutableMap()
-    private var targetName = "陌陌"
-    private var customPackage = ""
+    private val accessibility = AccessibilityAccess.client(context)
+    private var customPackage = accessibility.status().target?.packageName.orEmpty()
+    private var targetName = customPackage.ifEmpty { "陌陌" }
     private var previewStopped = false
     private var edgeTracking = false
     private var edgeDownX = 0f
@@ -241,6 +244,7 @@ class HomePage(
                 addView(row, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
                 row.setOnClickListener {
                     if (item == "陌陌") {
+                        accessibility.setTarget(null)
                         targetName = "陌陌"
                         build()
                         windowDialog?.dismiss()
@@ -274,11 +278,12 @@ class HomePage(
             if (!isAndroidPackageName(candidate)) {
                 error.text = "请输入有效的 Android 应用包名"
             } else {
+                accessibility.setTarget(AccessibilityTarget(candidate))
                 customPackage = candidate
                 targetName = candidate
                 windowDialog?.dismiss()
                 build()
-                Toast.makeText(context, "目标仅在本次界面中显示，没有启动应用", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "已设置本次进程的监控目标，没有启动应用", Toast.LENGTH_SHORT).show()
             }
         })
         content.addView(actions, LayoutParams(-1, context.dp(48)))

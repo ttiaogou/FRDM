@@ -26,4 +26,24 @@ class AccessibilityEventDispatcherTest {
         dispatcher.dispatch(event.copy(sequence = 2, eventTimeMillis = 1001))
         assertEquals(2, received.size)
     }
+    @Test fun staleEventIsNotDeliveredAndReconfigurationStopsRemainingObservers() {
+        val received = mutableListOf<Long>()
+        val dispatcher = AccessibilityEventDispatcher()
+        var valid = false
+        dispatcher.add(object : AccessibilityObserver {
+            override fun onEvent(event: NormalizedAccessibilityEvent) {
+                received += event.sequence
+                valid = false
+            }
+        })
+        dispatcher.add(object : AccessibilityObserver {
+            override fun onEvent(event: NormalizedAccessibilityEvent) { received += 99L }
+        })
+        val event = NormalizedAccessibilityEvent(32, "target.app", 4, 1000, 1, 1, 1, 0)
+        dispatcher.dispatch(event) { valid }
+        assertEquals(emptyList<Long>(), received)
+        valid = true
+        dispatcher.dispatch(event.copy(sequence = 2)) { valid }
+        assertEquals(listOf(2L), received)
+    }
 }
