@@ -106,20 +106,16 @@ internal class Inbox(
     val hasFullRow get() = rows.any { it.full }
     val bottom get() = list.canScrollForward == false
     val top get() = list.canScrollBackward == false
-    val duplicates get() = rows
-        .groupingBy { it.hint }
-        .eachCount()
-        .filterValues { it > 1 }
-        .keys
+    val duplicates = rows.groupingBy { it.hint }.eachCount().filterValues { it > 1 }.keys
     val allRead get() = hasFullRow &&
         !anonymous &&
         duplicates.isEmpty() &&
         rows.all { it.full && it.badge.status == Unread.READ }
-    val position get() = rows.map { it.hint to it.bounds }
-    val signature get() = listOf(
-        list.bounds, list.canScrollForward, list.canScrollBackward,
-        anonymous, rows.map { listOf(it.hint, it.bounds, it.full, it.badge) }
-    )
+    val position by lazy { rows.map { it.hint to it.bounds } }
+    val signature by lazy {
+        listOf(list.bounds, list.canScrollForward, list.canScrollBackward,
+            anonymous, rows.map { listOf(it.hint, it.bounds, it.full, it.badge) })
+    }
 
     companion object {
         private fun workspace(

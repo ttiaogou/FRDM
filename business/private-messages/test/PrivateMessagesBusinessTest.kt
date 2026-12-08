@@ -3,6 +3,7 @@ package com.freedom.business.privatemessages
 import com.freedom.accessibility.api.*
 import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
+import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -178,6 +179,8 @@ class PrivateMessagesBusinessTest {
         val identical = row(300, "同名", "甲")
         ambiguous.next(inbox(a, identical, forward = false, backward = false))
         assertTrue(ambiguous.next(inbox(a, identical, forward = false, backward = false, version = 2, time = 1600)) is Decision.Wait)
+        assertEquals(Decision.Done, ambiguous.next(inbox(a, identical, forward = false, backward = false, version = 3, time = 2200)))
+        assertTrue(ambiguous.deferred)
     }
     @Test fun topRequiresIndependentEvidenceAndUnresolvedRowsBlockCompletion() {
         val t = Traversal()
@@ -189,6 +192,9 @@ class PrivateMessagesBusinessTest {
         val u = row(200, count = "异常")
         bad.next(inbox(u, forward = false, backward = false))
         assertTrue(bad.next(inbox(u, forward = false, backward = false, version = 2, time = 1600)) is Decision.Wait)
+        assertEquals(Decision.Done, bad.next(inbox(u, forward = false, backward = false, version = 3, time = 2200)))
+        assertTrue(bad.deferred)
+        assertFalse(t.deferred)
     }
     @Test fun historyStartsOnlyAfterOrdinaryTopAndCanSelectAnAlreadyReadVisit() {
         val t = Traversal()
@@ -222,6 +228,74 @@ class PrivateMessagesBusinessTest {
         assertTrue(t.next(inbox(r, forward = false, backward = false, version = 3, time = 2200), records) is Decision.Wait)
         val exhausted = t.next(inbox(r, forward = false, backward = false, version = 4, time = 2800), records) as Decision.HistoryExhausted
         assertEquals(listOf(weak, bound), exhausted.absent)
+    }
+
+    @Test fun localUnavailableRowsDoNotBlockOtherRowsOrNextViewport() {
+        val t = Traversal()
+        val valid = row(200, "可处理")
+        val capped = row(300, "未知数量", count = "99+")
+        val malformed = row(400, "缺组件", timestamp = false)
+        t.next(inbox(valid, capped, malformed, forward = false))
+        val selected = t.next(inbox(valid, capped, malformed, forward = false, version = 2, time = 1600)) as Decision.Select
+        assertEquals("可处理", selected.row.hint.name)
+        assertTrue(t.returned(selected.row.hint))
+        assertEquals(VerticalSwipeDirection.DOWN,
+            (t.next(inbox(valid, capped, malformed, forward = false, version = 3, time = 2200)) as Decision.Scroll).direction)
+        assertTrue(t.deferred)
+        val next = t.next(inbox(row(200, "下一屏"), version = 4, time = 2800)) as Decision.Select
+        assertEquals("下一屏", next.row.hint.name)
+    }
+
+    @Test fun emptyOrSystemOnlyViewportCanContinueButCannotClearHistoryWithoutCoverage() {
+        val t = Traversal()
+        val empty = inbox()
+        assertFalse(empty.allRead)
+        assertEquals(VerticalSwipeDirection.UP, (t.next(empty) as Decision.Scroll).direction)
+        val system = inbox(row(200, user = false))
+        assertEquals(VerticalSwipeDirection.UP, (Traversal().next(system) as Decision.Scroll).direction)
+        val r = row(200, count = null)
+        val h = inbox(r).rows.single().hint
+        val missing = VisitCheckpoint("private-messages", "com.immomo.momo", "missing", h.nameKey, h.rowKey, 1)
+        val history = listOf(missing)
+        assertTrue(t.next(inbox(forward = false, backward = false, version = 2, time = 1600), history) is Decision.Wait)
+        assertTrue(t.next(inbox(forward = false, backward = false, version = 3, time = 2200), history) is Decision.Wait)
+        assertTrue(t.next(inbox(forward = false, backward = false, version = 4, time = 2800), history) is Decision.Wait)
+        val end = t.next(inbox(forward = false, backward = false, version = 5, time = 3400), history) as Decision.HistoryExhausted
+        assertTrue(end.absent.isEmpty())
+        assertTrue(t.deferred)
+    }
+
+    @Test fun coverageCapacityDoesNotFreezeTraversalOrRetireAbsentVisit() {
+        val t = Traversal()
+        val read = row(200, count = null)
+        val base = inbox(read, forward = false, backward = false)
+        val sample = base.rows.single()
+        val history = listOf(VisitCheckpoint("private-messages", "com.immomo.momo", "missing",
+            RowHint("不存在", "旧", "11:00").nameKey, sample.hint.rowKey, 1))
+        val many = List(4097) { index ->
+            InboxRow(RowHint("联系人$index", "消息", "12:00"), sample.bounds, sample.target, true, false, Badge(Unread.READ, 0))
+        }
+        fun view(version: Long) = Inbox(base.page.copy(version = version, capturedAtMillis = version * 600),
+            base.list, many, false, base.scrollRegion)
+        assertTrue(t.next(view(1), history) is Decision.Wait)
+        assertTrue(t.next(view(2), history) is Decision.Wait)
+        assertTrue(t.next(view(3), history) is Decision.Wait)
+        val end = t.next(view(4), history) as Decision.HistoryExhausted
+        assertTrue(end.absent.isEmpty())
+        assertTrue(t.deferred)
+    }
+
+    @Test fun drainedUnknownScrollUsesFreshEvidenceWithoutBlindReplay() {
+        val first = inbox(row(200), version = 1, time = 1000)
+        val pending = PrivateMessagesBusiness.Pending(1, "scroll", first.position, VerticalSwipeDirection.UP)
+        pending.status = GestureStatus.UNKNOWN
+        assertTrue(pending.check(first) is Decision.Wait)
+        assertTrue(pending.check(inbox(row(200), version = 2, time = 1600)) is Decision.Wait)
+        assertTrue(pending.check(inbox(row(200), version = 2, time = 2400)) is Decision.Wait)
+        assertEquals(Decision.Deferred("SCROLL_NO_PROGRESS"),
+            pending.check(inbox(row(200), version = 3, time = 2400)))
+        assertNull(pending.check(inbox(row(200, "已变化"), version = 4, time = 3000)))
+        assertNull(pending.check(inbox(row(200), version = 4, time = 3000, forward = false)))
     }
 
     @Test fun listScrollRegionExcludesLiveFloatingControl() {

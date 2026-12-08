@@ -491,7 +491,11 @@
         "completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords",
         "completedRoundWaitsForChangedRowsOrBoundedRecheck",
         "completeLargeInboxIsNotTruncatedAgainByTheBusiness",
-        "admissionRejectionExplainsActualStructureWithoutRelaxingRules"
+        "admissionRejectionExplainsActualStructureWithoutRelaxingRules",
+        "localUnavailableRowsDoNotBlockOtherRowsOrNextViewport",
+        "emptyOrSystemOnlyViewportCanContinueButCannotClearHistoryWithoutCoverage",
+        "coverageCapacityDoesNotFreezeTraversalOrRetireAbsentVisit",
+        "drainedUnknownScrollUsesFreshEvidenceWithoutBlindReplay"
       ]
     },
     {
