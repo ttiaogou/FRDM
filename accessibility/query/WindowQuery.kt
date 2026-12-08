@@ -392,6 +392,9 @@ internal class WindowQuery(
         }
         budget.timeAvailable()
         return NodeSnapshot(name, viewId, text, description, bounds(rect), visible, clickable,
-            children, budget.reason != null, node.isEditable, node.isEnabled, node.isPassword)
+            children, budget.reason != null, node.isEditable, node.isEnabled, node.isPassword,
+            node.isLongClickable, node.isScrollable, node.isSelected,
+            node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id },
+            node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id })
     }
 }

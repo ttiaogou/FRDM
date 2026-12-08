@@ -1,0 +1,178 @@
+package com.freedom.transactions.profile
+
+import android.os.Looper
+import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.gesture.api.GestureStatus
+import com.freedom.runtime.api.*
+import com.freedom.transactions.navigation.*
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal class ProfileSurface(val tree: PageTree, val pager: Entry)
+
+internal fun profileSurface(page: PageSnapshot): ProfileSurface? {
+    val tree = PageTree.read(page) ?: return null
+    val v = tree.visible
+    if (v.any { it.id in setOf("home_page_layout", "bg_click_intercept_view", "knock_web_mk_container") }) return null
+    val root = v.singleOrNull { it.id == "root_layout" && it.kind == "ViewGroup" } ?: return null
+    val bar = v.singleOrNull { it.id == "appbar_layout" && it.kind == "LinearLayout" && it.below(root) } ?: return null
+    val pager = v.singleOrNull { it.id == "pagertabcontent" && it.kind == "ViewPager" &&
+        it.below(root) && !it.below(bar) } ?: return null
+    val tabs = v.singleOrNull { it.id == "tabs" && it.kind == "HorizontalScrollView" && it.below(bar) } ?: return null
+    // Identity is collected only on the personal information surface, never dynamic text.
+    if (v.any { e -> e.below(tabs) && e.id == "tv_tab_title" && e.label().startsWith("动态") &&
+        (e.node.selected || e.parents.any { it !== tabs.node && it.className?.substringAfterLast('.')?.endsWith("Tab") == true && it.selected }) })
+        return null
+    val background = v.singleOrNull { it.id == "personal_root_image" && it.kind == "ImageView" &&
+        it.parents == root.parents }
+    if (background == null && backControl(tree, ReturnSource.PROFILE) == null) return null
+    return ProfileSurface(tree, pager)
+}
+
+internal class IdRead(val value: String?, val conflict: Boolean)
+private val labelled = Regex("(?:陌陌号|陌陌ID|用户ID|用户号|MOMO\\s*ID|ACCOUNT\\s*ID|USER\\s*ID)\\s*[:：#]?\\s*([A-Za-z0-9_-]{4,32})(?![A-Za-z0-9_-])", RegexOption.IGNORE_CASE)
+private val idValue = Regex("^[A-Za-z0-9_-]{4,32}$")
+private val numeric = Regex("^\\d{6,12}$")
+private val explicitIds = setOf("user_id", "tv_user_id", "momo_id", "tv_momo_id", "profile_user_id", "tv_uid", "uid")
+private val labels = setOf("陌陌号", "陌陌ID", "用户ID", "用户号", "MOMO ID", "USER ID", "ACCOUNT ID")
+
+internal fun profileId(surface: ProfileSurface): IdRead {
+    val candidates = linkedSetOf<String>()
+    val visible = surface.tree.visible
+    for (entry in visible) {
+        val node = entry.node
+        if (!surface.tree.window.contains(node.bounds) || node.password || node.editable) continue
+        val values = listOfNotNull(node.text, node.contentDescription).map(String::trim).distinct()
+        for (value in values) {
+            labelled.findAll(value).forEach { candidates += it.groupValues[1] }
+            if (entry.id in explicitIds && idValue.matches(value)) candidates += value
+        }
+        val parent = entry.parents.lastOrNull() ?: continue
+        if (values.any { it.uppercase(java.util.Locale.ROOT).replace(Regex("\\s+"), " ").trimEnd(':', '：', '#', ' ') in labels }) {
+            val index = parent.children.indexOf(node)
+            parent.children.drop(index + 1).take(2).filter { it.visibleToUser && !it.password && !it.editable &&
+                surface.tree.window.contains(it.bounds) }.forEach { sibling ->
+                listOfNotNull(sibling.text, sibling.contentDescription).map(String::trim)
+                    .filter(idValue::matches).forEach { candidates += it }
+            }
+        }
+        // Actual device layout: numeric ID in TextView name, sibling icon, exact long-clickable parent.
+        if (entry.id == "name" && entry.kind == "TextView" &&
+            parent.className?.substringAfterLast('.') == "LinearLayout" && parent.clickable &&
+            parent.longClickable && parent.children.any { it !== node && it.visibleToUser &&
+                it.viewId == "$MOMO:id/icon" && it.className == "android.widget.ImageView" }) {
+            values.filter(numeric::matches).forEach { candidates += it }
+        }
+    }
+    return IdRead(candidates.singleOrNull(), candidates.size > 1)
+}
+
+internal fun profileViewport(surface: ProfileSurface): ScreenBounds? {
+    val t = surface.tree
+    val w = t.window
+    val width = w.right - w.left
+    val height = w.bottom - w.top
+    val containers = t.visible.filter { it.below(surface.pager) && it.kind == "RecyclerView" &&
+        it.node.scrollable && it.node.enabled && surface.pager.node.bounds.contains(it.node.bounds) }
+    val anchored = containers.filter { c -> t.visible.any { it.below(c) && it.label() == "个人信息" } }
+    val chosen = (if (anchored.isNotEmpty()) anchored else containers).singleOrNull() ?: return null
+    val b = chosen.node.bounds
+    val header = t.visible.singleOrNull { it.id == "personal_profile_name" && it.node.enabled &&
+        it.node.bounds.left >= b.left && it.node.bounds.right <= b.right &&
+        it.node.bounds.top >= w.top + height / 3 && it.node.bounds.bottom <= b.top }
+    val fixedTop = t.visible.filter { it.label() in setOf("关注", "对话") &&
+        it.node.bounds.top >= w.top + height * 3 / 4 && it.node.bounds.left < b.right &&
+        it.node.bounds.right > b.left }.minOfOrNull { it.node.bounds.top } ?: w.bottom
+    val clipped = ScreenBounds(maxOf(w.left, b.left), maxOf(w.top, minOf(b.top, header?.node?.bounds?.top ?: b.top)),
+        minOf(w.right, b.right), minOf(b.bottom, w.top + (height * .82f).toInt(), fixedTop))
+    val cw = clipped.right - clipped.left
+    val ch = clipped.bottom - clipped.top
+    return clipped.takeIf { it.valid() && cw >= width * .60f && ch >= height * .25f &&
+        cw.toLong() * ch >= width.toLong() * height * .15 }
+}
+
+enum class ProfileOutcome { CAPTURED, RETRYABLE, CONFLICT, MISSING, CANCELLED }
+class ProfileResult(val outcome: ProfileOutcome, val contactId: String? = null, val returnedToParent: Boolean = false)
+
+/** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
+ * at most one dispatched upward swipe, and return to the same parent. No separate identity store. */
+class ProfileTransaction(
+    private val runtime: PublicRuntime,
+    private val origin: (PageSnapshot) -> Boolean,
+    private val avatar: (PageSnapshot) -> ScreenBounds?,
+    private val expectedId: String? = null
+) : RuntimeTransaction {
+    override val id = "profile-" + UUID.randomUUID()
+    override val needsPageText = true
+    override fun onPage(snapshot: PageSnapshot) = Unit
+    private val nav = Navigation(runtime)
+    override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
+    private val busy = AtomicBoolean(false)
+    private val entry = ActionStep()
+    private val scroll = ActionStep()
+    private val back = ActionStep()
+    private var authorization: ChildAuthorization? = null
+    private var readout: ProfileResult? = null
+    private var profileWindow: Int? = null
+
+    fun resultFor(auth: ChildAuthorization): ProfileResult? = readout.takeIf { authorization === auth }
+
+    fun execute(auth: ChildAuthorization): ProfileResult {
+        if (Looper.myLooper() == Looper.getMainLooper() || auth.owner != id || !nav.active(auth) ||
+            !busy.compareAndSet(false, true)) return ProfileResult(ProfileOutcome.RETRYABLE)
+        try {
+            if (authorization != null && authorization !== auth) return ProfileResult(ProfileOutcome.CANCELLED)
+            authorization = auth
+            if (readout == null) {
+                if (!entry.submitted) {
+                    val source = nav.read(auth, origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val target = avatar(source) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    if (nav.tap(auth, source, target, entry) == GestureStatus.NOT_DISPATCHED)
+                        return ProfileResult(ProfileOutcome.RETRYABLE)
+                }
+                // Unknown entry result is not proof that the selected peer's avatar was opened.
+                if (entry.status != GestureStatus.COMPLETED) return ProfileResult(ProfileOutcome.RETRYABLE)
+                val current = nav.read(auth) {
+                    (profileSurface(it) != null && (profileWindow == null || it.window.windowId == profileWindow)) ||
+                        profileWindow != null && origin(it)
+                }
+                    ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                if (origin(current)) {
+                    readout = ProfileResult(ProfileOutcome.MISSING)
+                } else {
+                    var surface = profileSurface(current) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    profileWindow = current.window.windowId
+                    var found = profileId(surface)
+                    if (found.value == null && !found.conflict && !scroll.submitted) {
+                        val viewport = profileViewport(surface) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                        if (nav.swipeUp(auth, current, viewport, scroll) == GestureStatus.NOT_DISPATCHED)
+                            return ProfileResult(ProfileOutcome.RETRYABLE)
+                        val fresh = nav.read(auth) { profileSurface(it) != null && it.window.windowId == profileWindow &&
+                            it.version > current.version }
+                            ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                        surface = profileSurface(fresh) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                        found = profileId(surface)
+                    }
+                    readout = when {
+                        found.conflict || found.value != null && expectedId != null && expectedId != found.value ->
+                            ProfileResult(ProfileOutcome.CONFLICT)
+                        found.value != null -> ProfileResult(ProfileOutcome.CAPTURED, found.value)
+                        else -> ProfileResult(ProfileOutcome.MISSING)
+                    }
+                }
+            }
+            val result = checkNotNull(readout)
+            val returned = nav.returnTo(auth, ReturnSource.PROFILE, back,
+                { it.window.windowId == profileWindow && profileSurface(it) != null }, origin)
+                ?: return result
+            val ok = runtime.completeChild(auth, returned.version, ChildResult(
+                if (result.outcome == ProfileOutcome.CAPTURED) ChildResult.Status.COMPLETED else ChildResult.Status.FAILED, true))
+            return ProfileResult(result.outcome, result.contactId, ok)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return ProfileResult(ProfileOutcome.CANCELLED)
+        } catch (_: RuntimeException) {
+            return ProfileResult(ProfileOutcome.RETRYABLE)
+        } finally { busy.set(false) }
+    }
+}

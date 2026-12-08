@@ -417,6 +417,19 @@
         "changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend",
         "actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText"
       ]
+    },
+    {
+      "path": "transactions/test/PublicTransactionTest.kt",
+      "owner": "A03",
+      "report": "transactions/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.transactions.navigation.PublicTransactionTest",
+      "cases": [
+        "profileIdRequiresRealLabelOrObservedNameIconHierarchy",
+        "profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions",
+        "returnControlsRequireExactPageHierarchyAndUniqueClickableTarget",
+        "onlyExplicitNotDispatchedReopensAnActionStep",
+        "chatArrivalRequiresTitleComposerAndCanonicalListAndActualLatestEvidence"
+      ]
     }
   ],
   "python": [

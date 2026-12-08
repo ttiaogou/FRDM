@@ -12,7 +12,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     sourceSets {
-        getByName("main").java.srcDirs("message")
+        getByName("main").java.srcDirs("message", "navigation", "profile", "conversation")
         getByName("test").java.srcDirs("test")
     }
 }

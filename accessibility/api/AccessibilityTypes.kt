@@ -66,7 +66,13 @@ class NodeSnapshot(
     val truncated: Boolean,
     val editable: Boolean = false,
     val enabled: Boolean = false,
-    val password: Boolean = false
+    val password: Boolean = false,
+    val longClickable: Boolean = false,
+    val scrollable: Boolean = false,
+    val selected: Boolean = false,
+    /** Read-only platform action availability, not permission to execute a node action. */
+    val canScrollForward: Boolean? = null,
+    val canScrollBackward: Boolean? = null
 ) {
     val children: List<NodeSnapshot> = Collections.unmodifiableList(ArrayList(children))
 }

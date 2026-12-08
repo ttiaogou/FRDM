@@ -8,6 +8,9 @@ import com.freedom.input.api.TextInput
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
 import com.freedom.transactions.message.MessageOutcome
+import com.freedom.transactions.message.MessageRequest
+import com.freedom.transactions.conversation.ConversationEntry
+import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityDiagnosticKind
 import com.freedom.observation.api.Observation
@@ -103,6 +106,10 @@ class FreedomApplication : Application() {
                 nonSensitiveContentConfirmed = true
             ))
         }
+
+    /** Called only by an admitted main business, never starts a task by itself. */
+    fun conversationTransaction(entry: ConversationEntry, request: MessageRequest): ConversationTransaction =
+        ConversationTransaction(runtime, entry, request, ::messageTransaction)
 
     override fun onCreate() {
         super.onCreate()

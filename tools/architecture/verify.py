@@ -303,6 +303,8 @@ def accessibility_entrypoints(root, paths):
         if path == ACC_QUERY:
             source = re.sub(r"\bnode\.performAction\(AccessibilityNodeInfo\.ACTION_SET_TEXT, arguments\)", "approvedTextWrite()", source)
             source = re.sub(r"\bAccessibilityNodeInfo\.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE\b", "approvedTextArgument", source)
+            # Exact metadata-only reads at the unique query owner; no node action is approved.
+            source = re.sub(r"\bnode\.actionList\.any \{ it\.id == AccessibilityNodeInfo\.AccessibilityAction\.ACTION_SCROLL_(?:FORWARD|BACKWARD)\.id \}", "approvedScrollAvailability()", source)
         assert not re.search(r"\b(?:performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL\w*|ACTION_SET_TEXT|ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)\b", source), f"Node/global action bypass: {path}"
         if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, RUNTIME_IMPL}:
             assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard|captureWindow)\b", source), f"Editor/capture platform authority bypass: {path}"
@@ -575,9 +577,13 @@ def transaction_boundary(root):
         ":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr"
     }, "Public transaction dependency boundary"
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
-    assert {module / "message/MessageTransaction.kt", module / "message/MomoComposer.kt"} <= sources
+    assert {module / name for name in (
+        "message/MessageTransaction.kt", "message/MomoComposer.kt", "navigation/Navigation.kt",
+        "profile/ProfileTransaction.kt", "conversation/ConversationTransaction.kt"
+    )} <= sources, "Missing public transaction implementation"
     for path in sources:
-        assert path.relative_to(module).parts[0] == "message", "Unexpected transaction ownership"
+        ownership = path.relative_to(module).parts[0]
+        assert ownership in {"message", "navigation", "profile", "conversation"}, "Unexpected transaction ownership"
         source = code_without_comments(path.read_text(encoding="utf-8"))
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.transactions.", "com.freedom.runtime.api.",
@@ -585,9 +591,14 @@ def transaction_boundary(root):
                 "com.freedom.core.accessibility.gesture.", "com.freedom.input.api.", "com.freedom.message.api.",
                 "com.freedom.ai.api.", "com.freedom.conversation.api.")) or imp == "com.freedom.ocr.OcrManager", \
                 f"Transaction implementation dependency: {imp}"
-        assert not re.search(r"\b(?:RuntimeBusiness|requestAdmission|authorizeChild|AccessibilityAccess|AccessibilityClient|operateEditor|capturePage|dispatchGesture|AndroidGestureSystem|GestureEngine|AtomicFile|SharedPreferences|openConnection|ExecutorService|ScheduledExecutorService)\b", source), "Public message child must not own admission, platform actions, storage or scheduling"
+        assert not re.search(r"\b(?:RuntimeBusiness|requestAdmission|AccessibilityAccess|AccessibilityClient|operateEditor|capturePage|dispatchGesture|AndroidGestureSystem|GestureEngine|AtomicFile|SharedPreferences|openConnection|ExecutorService|ScheduledExecutorService)\b", source), "Public message child must not own admission, platform actions, storage or scheduling"
+        if ownership != "conversation":
+            assert not re.search(r"\bauthorizeChild\b", source), "Only the detail parent may authorize these children"
+        if ownership in {"profile", "conversation"}:
+            assert not re.search(r"\bsubmitAction\b", source), "Profile/detail navigation must reuse shared navigation"
         assert not re.search(r"\b(?:TextInput|AiModelSystem|ConversationData|OcrManager)\s*\(", source), "Public child must consume existing shared owners"
     assert (module / "test/MessageTransactionTest.kt").is_file(), "Missing shared message transaction protection"
+    assert (module / "test/PublicTransactionTest.kt").is_file(), "Missing public navigation/profile protection"
 
 
 def main():

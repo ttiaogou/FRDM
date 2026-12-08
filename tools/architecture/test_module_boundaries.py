@@ -134,6 +134,13 @@ class ModuleBoundariesTest(unittest.TestCase):
         candidate.parent.mkdir(parents=True, exist_ok=True)
         candidate.write_text("node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)", encoding="utf-8")
         verify.accessibility_entrypoints(self.root, [query])
+        for direction in ("FORWARD", "BACKWARD"):
+            metadata = "node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_" + direction + ".id }"
+            candidate.write_text(metadata, encoding="utf-8")
+            verify.accessibility_entrypoints(self.root, [query])
+            candidate.write_text("node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_" + direction + ".id)", encoding="utf-8")
+            with self.assertRaises(AssertionError):
+                verify.accessibility_entrypoints(self.root, [query])
         for source in ("node.performAction(AccessibilityNodeInfo.ACTION_CLICK, arguments)",
                        "other.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)",
                        "node.performAction(16, arguments)"):
@@ -322,7 +329,9 @@ class ModuleBoundariesTest(unittest.TestCase):
 
     def test_message_transaction_cannot_create_parallel_authority_or_module_owners(self):
         module = self.root / "transactions"
-        for name in ("message/MessageTransaction.kt", "message/MomoComposer.kt", "test/MessageTransactionTest.kt"):
+        for name in ("message/MessageTransaction.kt", "message/MomoComposer.kt", "test/MessageTransactionTest.kt",
+                     "navigation/Navigation.kt", "profile/ProfileTransaction.kt",
+                     "conversation/ConversationTransaction.kt", "test/PublicTransactionTest.kt"):
             path = module / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("package com.freedom.transactions.message", encoding="utf-8")
@@ -340,3 +349,13 @@ class ModuleBoundariesTest(unittest.TestCase):
             with self.subTest(source=source):
                 with self.assertRaises(AssertionError):
                     verify.transaction_boundary(self.root)
+        path.write_text("package com.freedom.transactions.message", encoding="utf-8")
+        detail = module / "conversation/ConversationTransaction.kt"
+        detail.write_text("runtime.authorizeChild(parent, version, child, callback)", encoding="utf-8")
+        verify.transaction_boundary(self.root)
+        for name in ("profile/ProfileTransaction.kt", "conversation/ConversationTransaction.kt"):
+            candidate = module / name
+            candidate.write_text("runtime.submitAction(auth, version, request)", encoding="utf-8")
+            with self.assertRaises(AssertionError):
+                verify.transaction_boundary(self.root)
+            candidate.write_text("package com.freedom.transactions", encoding="utf-8")
