@@ -45,7 +45,6 @@ internal object MessageVisualOcr {
         }
         frame.use {
             val completed = ArrayList<MessageRow>()
-            var usable = 0
             var attempted = 0
             for (row in native.rows) {
                 val area = row.ocrRegion
@@ -79,20 +78,19 @@ internal object MessageVisualOcr {
                     crop.getPixels(values, 0, crop.width, 0, 0, crop.width, crop.height)
                     val pixels = ContentSeparation.Pixels(crop.width, crop.height, values)
                     ContentSeparation.project(pixels, recognize(ScreenBounds(0, 0, crop.width, crop.height))) { rect ->
-                        if (!current() || SystemClock.elapsedRealtime() >= deadline) null
-                        else try { recognize(rect) } catch (_: Exception) { null }
+                        recognize(rect)
                     }
                 } catch (_: Exception) { ContentSeparation.failed(OcrFailure.RECOGNITION_FAILED) }
                 finally { if (crop !== frame.bitmap) crop.recycle() }
                 if (!current()) return failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
-                if (projection.text != null || projection.quality == ContentQuality.VERIFIED) usable++
                 completed += update(row, projection)
             }
             if (!current()) return failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
             val allResolved = completed.none { it.status in setOf(RowStatus.OCR_REQUIRED, RowStatus.UNRESOLVED, RowStatus.UNKNOWN_DIRECTION) }
+            val evidence = completed.mapNotNull { it.ocrEvidence }
             val batch = when {
-                completed.filter { it.ocrEvidence != null }.all { it.ocrEvidence?.failure == null } -> OcrBatchStatus.COMPLETE
-                usable > 0 -> OcrBatchStatus.PARTIAL
+                evidence.all { it.executionFailure == null } -> OcrBatchStatus.COMPLETE
+                evidence.any { it.executionFailure == null || it.lines.isNotEmpty() } -> OcrBatchStatus.PARTIAL
                 else -> OcrBatchStatus.FAILED
             }
             return MessageObservation(native.id, native.chatCandidate,

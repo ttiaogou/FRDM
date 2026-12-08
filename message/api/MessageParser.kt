@@ -14,9 +14,14 @@ enum class MessageKind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, CARD, DYNAMIC, INTERA
 enum class ContentQuality { VERIFIED, UNEXPOSED, AMBIGUOUS, NOT_TEXT }
 enum class TokenKind { TEXT, EMOJI, PLACEHOLDER }
 enum class TokenSource { NODE, OCR_LINE, OCR_REGION }
+/** Coverage of the original content, not an accuracy guarantee. PARTIAL can contain
+ * independently verified text even when graphics or other lines remain unresolved. */
 enum class ProjectionStatus { COMPLETE, PARTIAL, NONE }
 enum class OcrBatchStatus { NOT_REQUESTED, COMPLETE, PARTIAL, FAILED, STALE }
-enum class OcrFailure { CAPTURE_UNAVAILABLE, STALE, BUDGET, RECOGNITION_FAILED, INVALID_RESULT, NO_TEXT, AMBIGUOUS }
+enum class OcrFailure {
+    CAPTURE_UNAVAILABLE, STALE, BUDGET, RECOGNITION_FAILED, INVALID_RESULT,
+    NO_TEXT, AMBIGUOUS, LOW_CONFIDENCE, NON_TEXT
+}
 enum class RowStatus { CONFIRMED, UNKNOWN_DIRECTION, UNRESOLVED, OCR_REQUIRED, AUXILIARY }
 enum class ObservationStatus { COMPLETE, PARTIAL, OCR_REQUIRED, NOT_CHAT, NO_UNIQUE_LIST, TRUNCATED, STALE }
 
@@ -38,9 +43,22 @@ class OcrRegionRead(val area: ScreenBounds, val observed: ScreenBounds, val conf
                     val text: String)
 class OcrLineEvidence(val index: Int, val bounds: ScreenBounds, val confidence: Float,
                       val visualRegions: List<ScreenBounds>, val projectionStatus: ProjectionStatus,
-                      val regionReads: List<OcrRegionRead>)
+                      val regionReads: List<OcrRegionRead>,
+                      /** Only text admitted from this line or independently verified regions. */
+                      val projectedText: String? = null,
+                      /** Minimum supporting OCR score, not the mean and not a probability of correctness. */
+                      val projectionConfidence: Float? = null,
+                      val failure: OcrFailure? = null)
 class MessageOcrEvidence(val lines: List<OcrLineEvidence>, val visualRegions: List<ScreenBounds>,
-                         val failure: OcrFailure?)
+                         val failure: OcrFailure?) {
+    val includedLineIndices: List<Int> get() = lines.filter { it.projectedText != null }.map { it.index }
+    val excludedLineIndices: List<Int> get() = lines.filter { it.projectedText == null }.map { it.index }
+    val projectionConfidence: Float? get() = lines.mapNotNull { it.projectionConfidence }.minOrNull()
+    /** Empty, ambiguous and low-confidence content are not OCR execution failures. */
+    val executionFailure: OcrFailure? get() = (listOfNotNull(failure) + lines.mapNotNull { it.failure })
+        .firstOrNull { it in setOf(OcrFailure.CAPTURE_UNAVAILABLE, OcrFailure.STALE, OcrFailure.BUDGET,
+            OcrFailure.RECOGNITION_FAILED, OcrFailure.INVALID_RESULT) }
+}
 
 class MessageRow internal constructor(
     val rowIndex: Int,
@@ -64,7 +82,10 @@ class MessageRow internal constructor(
     val ocrRegion: ScreenBounds?,
     val projectionStatus: ProjectionStatus = if (textProjection == null) ProjectionStatus.NONE else ProjectionStatus.COMPLETE,
     val ocrEvidence: MessageOcrEvidence? = null
-)
+) {
+    /** Native node evidence has no OCR score; do not invent a value of 1.0. */
+    val projectionConfidence: Float? get() = if (textProjection == null) null else ocrEvidence?.projectionConfidence
+}
 
 class MessageObservation internal constructor(
     val id: MessageObservationId,

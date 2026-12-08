@@ -223,7 +223,14 @@
         "isolatedTextCanOmitAnExplicitEdgeEmojiButNotAnUnprovenOcrCharacter",
         "separatedComponentsMustShareOneEdgeBandAndAllBeRepresented",
         "regionReadOutsideOriginalLineOrColorRegionCannotCertifyText",
-        "corroboratedColoredTextUsesIndependentReadsAndKeepsOriginalRawQuality"
+        "corroboratedColoredTextUsesIndependentReadsAndKeepsOriginalRawQuality",
+        "ordinaryOcrTextRequiresHighLineConfidenceAndDoesNotBorrowSymbolFloor",
+        "confidenceIsPerLineAndProjectionDoesNotAverageInUnverifiedText",
+        "standaloneOcrSymbolsAndUncertaintyMarkersCannotBecomeVerifiedWords",
+        "nativeAndOcrProjectionCoverageIsIndependentFromRawQuality",
+        "lowerWholeLineScoreCanOnlySupplyCorroborationForHighConfidenceIndependentText",
+        "independentRegionalCorrectionUsesMinimumOfAllSupportingScores",
+        "noTextAndContentUncertaintyRemainDistinctFromRegionalExecutionFailure"
       ]
     },
     {

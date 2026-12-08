@@ -18,7 +18,7 @@
 | app/ui/ocr, UiHost, MainActivity | OCR 管理与用户发起单图测试界面、系统图片选择/安装结果回调；复用 app 进程的唯一 OcrManager，不持有诊断监听、识别、插件、请求或业务状态；OCR 观测由 FreedomApplication 进程宿主接入唯一 Observation |
 | runtime/api, control | 公共运行意图、运行代次、唯一页面证据采集/版本/失效/分发、连接重检、业务自主准入冲突协调、唯一根租约及逐级子事务当前执行权、直接父事务结果交接；业务规则仍归业务，持有真实动作预约、最终派发授权与原事务回执供给；文本读写及目标截图复用同一当前授权、页面版本与动作互斥边界；仅输出脱敏运行事实，不依赖观测实现 |
 | input/api, execution | 独立文字输入：调用者确认同一页面与目标，内部字素分段、停留、精确比较写入、逐段回读和真实结果；只消费 runtime 公开授权合同，无发送/业务状态/独立写权 |
-| message/api, momo, separation | 基于真实不可变页面观察的陌陌行/方向/正文/媒体/临时身份，统一 separation 负责 Unicode、OCR 视觉区域及图文分离证据、逐行投影和边缘独立复认规则；momo 只负责页面行结构及实际 OCR 接线；通过现有 runtime 授权截图及进程唯一 OcrManager 识别，不持业务或操作状态、不决定发送、不留存图像。 |
+| message/api, momo, separation | 基于真实不可变页面观察的陌陌行/方向/正文/媒体/临时身份，统一 separation 负责 Unicode、OCR 视觉区域及图文分离证据、逐行置信度与独立文字投影、内容质量/覆盖及执行失败裁决、边缘独立复认规则；momo 只负责页面行结构及实际 OCR 接线；通过现有 runtime 授权截图及进程唯一 OcrManager 识别，不持业务或操作状态、不决定发送、不留存图像。 |
 | ai/api, config, generation | 唯一 AiModelSystem；独立模型配置、Keystore 密文原子存储、明确云端授权、个性化、请求协议及有限技术退避；仅消费已核验文字，返回决策或失败，无页面、操作、任务队列与发送权 |
 | app/ui/aimodel, personalization | 现有页面通过进程唯一 AI 入口读取/保存，模型预设与 29 项风格共享 AI 权威数据；不持有模型通信及明文密钥存储职责 |
 | conversation/api, storage | 唯一会话数据入口与加密原子快照；经调用者核验的会话隔离、观察证据/历史投影、原子任务认领、分条写前未知、确认回执、保留周期；不决定业务、模型、页面或发送权限。 |

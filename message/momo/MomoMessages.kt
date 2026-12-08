@@ -136,12 +136,14 @@ internal object MomoMessages {
                   evidence: DirectionEvidence = DirectionEvidence.AMBIGUOUS,
                   bubble: ScreenBounds? = null, avatar: ScreenBounds? = null, raw: String? = null,
                   tokens: List<MessageToken> = emptyList(), projection: String? = null,
-                  crop: ScreenBounds? = null): MessageRow {
+                  crop: ScreenBounds? = null,
+                  projectionStatus: ProjectionStatus = if (projection == null) ProjectionStatus.NONE else
+                      if (tokens.any { it.kind != TokenKind.TEXT }) ProjectionStatus.PARTIAL else ProjectionStatus.COMPLETE): MessageRow {
             // Text and following rows are excluded from the visual identity. Geometry is provisional.
             val identity = digest(listOf(index, row.bounds, bubble, avatar, direction, timestamp,
                 previous, structure).joinToString("\u001f"))
             return MessageRow(index, row.bounds, bubble, avatar, direction, evidence, kind, status, quality,
-                raw, frozen(tokens), projection, timestamp, identity, digest(raw.orEmpty()), crop)
+                raw, frozen(tokens), projection, timestamp, identity, digest(raw.orEmpty()), crop, projectionStatus)
         }
         fun unresolved() = build(MessageKind.UNKNOWN, RowStatus.UNRESOLVED, ContentQuality.AMBIGUOUS)
         if (!scanned.complete || !contains(list, row.bounds)) return unresolved()

@@ -366,4 +366,135 @@ class MessageParserTest {
         assertEquals(ProjectionStatus.PARTIAL, result.status)
         assertTrue(result.tokens.none { it.verified })
     }
+
+    @Test fun ordinaryOcrTextRequiresHighLineConfidenceAndDoesNotBorrowSymbolFloor() {
+        val box = ScreenBounds(4, 4, 70, 20)
+        for (score in listOf(0f, 0.41f, 0.42f, 0.43f, 0.79f)) {
+            val result = ContentSeparation.project(pixels(), listOf(line("你好", box, score)))
+            assertEquals("你好", result.raw)
+            assertNull(result.text)
+            assertEquals(ContentQuality.AMBIGUOUS, result.quality)
+            assertEquals(ProjectionStatus.NONE, result.status)
+            assertEquals(OcrFailure.LOW_CONFIDENCE, result.evidence.failure)
+            assertNull(result.evidence.executionFailure)
+            assertNull(result.evidence.projectionConfidence)
+            assertEquals(score, result.evidence.lines.single().confidence, 0f)
+            assertTrue(result.tokens.none { it.verified })
+        }
+        val result = ContentSeparation.project(pixels(), listOf(line("你好", box, 0.80f)))
+        assertEquals("你好", result.text)
+        assertEquals(ContentQuality.VERIFIED, result.quality)
+        assertEquals(ProjectionStatus.COMPLETE, result.status)
+        assertEquals(0.80f, result.evidence.projectionConfidence!!, 0f)
+        assertEquals(listOf(0), result.evidence.includedLineIndices)
+        assertTrue(result.evidence.excludedLineIndices.isEmpty())
+    }
+
+    @Test fun confidenceIsPerLineAndProjectionDoesNotAverageInUnverifiedText() {
+        val p = pixels(h = 80)
+        val result = ContentSeparation.project(p, listOf(
+            line("可靠甲", ScreenBounds(4, 3, 70, 18), 0.99f),
+            line("错误候选", ScreenBounds(4, 24, 70, 39), 0.50f),
+            line("可靠乙", ScreenBounds(4, 47, 70, 62), 0.81f)))
+        assertEquals("可靠甲\n错误候选\n可靠乙", result.raw)
+        assertEquals("可靠甲\n可靠乙", result.text)
+        assertEquals(ContentQuality.AMBIGUOUS, result.quality)
+        assertEquals(ProjectionStatus.PARTIAL, result.status)
+        assertEquals(listOf(0, 2), result.evidence.includedLineIndices)
+        assertEquals(listOf(1), result.evidence.excludedLineIndices)
+        assertEquals(0.81f, result.evidence.projectionConfidence!!, 0f)
+        assertEquals(OcrFailure.LOW_CONFIDENCE, result.evidence.lines[1].failure)
+        assertNull(result.evidence.lines[1].projectedText)
+        assertNull(result.evidence.executionFailure)
+    }
+
+    @Test fun standaloneOcrSymbolsAndUncertaintyMarkersCannotBecomeVerifiedWords() {
+        val box = ScreenBounds(4, 4, 70, 20)
+        for (raw in listOf("？？？", "…", "1️⃣2️⃣", "2️⃣3",
+            "[表情/图形未识别]你好", "你好[标点/符号待确认]", "[图形/符号内容待确认]")) {
+            val result = ContentSeparation.project(pixels(), listOf(line(raw, box, 0.99f)))
+            assertEquals(raw, result.raw)
+            assertNull(result.text)
+            assertNotEquals(ContentQuality.VERIFIED, result.quality)
+            assertTrue(result.tokens.none { it.verified })
+        }
+        val native = MessageParser.parse(page(listOf(row(text = "你好[表情/图形未识别]")))).rows.single()
+        assertNull(native.textProjection)
+        assertEquals(ContentQuality.AMBIGUOUS, native.quality)
+        assertEquals("你好[表情/图形未识别]", native.tokens.joinToString("") { it.value })
+        assertEquals("你好？", ContentSeparation.project(pixels(), listOf(line("你好？", box))).text)
+    }
+
+    @Test fun nativeAndOcrProjectionCoverageIsIndependentFromRawQuality() {
+        val native = MessageParser.parse(page(listOf(row(text = "😊你好")))).rows.single()
+        assertEquals(ContentQuality.VERIFIED, native.quality)
+        assertEquals(ProjectionStatus.PARTIAL, native.projectionStatus)
+        assertEquals("你好", native.textProjection)
+        assertNull(native.projectionConfidence)
+        val direct = MessageParser.parse(page(listOf(row(text = "你好")))).rows.single()
+        assertEquals(ProjectionStatus.COMPLETE, direct.projectionStatus)
+        assertNull(direct.projectionConfidence)
+        val ocr = ContentSeparation.project(pixels(), listOf(line("😊你好", ScreenBounds(4, 4, 70, 20), 0.92f)))
+        assertEquals(ContentQuality.AMBIGUOUS, ocr.quality)
+        assertEquals(ProjectionStatus.PARTIAL, ocr.status)
+        assertEquals("你好", ocr.text)
+        assertEquals(0.92f, ocr.evidence.projectionConfidence!!, 0f)
+        assertEquals(listOf(0), ocr.evidence.includedLineIndices)
+        assertTrue(ocr.evidence.excludedLineIndices.isEmpty())
+    }
+
+    @Test fun lowerWholeLineScoreCanOnlySupplyCorroborationForHighConfidenceIndependentText() {
+        val p = pixels(spots = listOf(ScreenBounds(4, 8, 16, 24)))
+        val first = listOf(line("你好", ScreenBounds(4, 6, 70, 30), 0.60f))
+        val projection = ContentSeparation.project(p, first) { crop ->
+            if (crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28), 0.88f)) else null
+        }
+        assertEquals("你好", projection.text)
+        assertEquals(ProjectionStatus.PARTIAL, projection.status)
+        assertEquals(ContentQuality.AMBIGUOUS, projection.quality)
+        assertEquals(0.60f, projection.evidence.lines.single().confidence, 0f)
+        assertEquals(0.88f, projection.evidence.projectionConfidence!!, 0f)
+        assertTrue(projection.tokens.none { it.verified })
+        val weak = ContentSeparation.project(p, first) { crop ->
+            if (crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28), 0.79f)) else null
+        }
+        assertNull(weak.text)
+        assertEquals(OcrFailure.LOW_CONFIDENCE, weak.evidence.failure)
+    }
+
+    @Test fun independentRegionalCorrectionUsesMinimumOfAllSupportingScores() {
+        val p = pixels(spots = listOf(ScreenBounds(4, 8, 16, 24)))
+        val result = ContentSeparation.project(p, listOf(line("🅰️你号", ScreenBounds(4, 6, 70, 30), 0.85f))) { crop ->
+            if (crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28), 0.98f))
+            else listOf(line("A", ScreenBounds(4, 8, 16, 24), 0.81f))
+        }
+        assertEquals("A你好", result.text)
+        assertEquals("🅰️你号", result.raw)
+        assertEquals(0.81f, result.evidence.projectionConfidence!!, 0f)
+        assertEquals(ProjectionStatus.PARTIAL, result.status)
+        assertEquals(ContentQuality.AMBIGUOUS, result.quality)
+    }
+
+    @Test fun noTextAndContentUncertaintyRemainDistinctFromRegionalExecutionFailure() {
+        val p = pixels(spots = listOf(ScreenBounds(4, 8, 16, 24)))
+        val raw = listOf(line("你好", ScreenBounds(4, 6, 70, 30)))
+        val empty = ContentSeparation.project(p, emptyList())
+        assertEquals(OcrFailure.NO_TEXT, empty.evidence.failure)
+        assertNull(empty.evidence.executionFailure)
+        val ambiguous = ContentSeparation.project(p, raw) { null }
+        assertEquals(OcrFailure.AMBIGUOUS, ambiguous.evidence.failure)
+        assertNull(ambiguous.evidence.executionFailure)
+        val broken = ContentSeparation.project(p, raw) { throw IllegalStateException("plugin failed") }
+        assertEquals(OcrFailure.RECOGNITION_FAILED, broken.evidence.executionFailure)
+        assertEquals("你好", broken.raw)
+        assertNull(broken.text)
+        val partial = ContentSeparation.project(p, raw) { crop ->
+            if (crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28)))
+            else throw IllegalStateException("second read failed")
+        }
+        assertEquals("你好", partial.text)
+        assertEquals(ProjectionStatus.PARTIAL, partial.status)
+        assertEquals(OcrFailure.RECOGNITION_FAILED, partial.evidence.executionFailure)
+        assertEquals(ContentQuality.AMBIGUOUS, partial.quality)
+    }
 }

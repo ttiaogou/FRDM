@@ -17,8 +17,12 @@ internal object ContentSeparation {
     private const val MAX_TEXT = 4000
     private const val MAX_LINES = 64
     private const val ISOLATION_GAP = 2
-    private const val REGION_CONFIDENCE = 0.80f
-    private val graphemes = Pattern.compile("\\X")
+    // The engine provides line scores, not character scores. 0.80 is a conservative
+    // initial line gate, using the already established independent-region threshold.
+    private const val TEXT_CONFIDENCE = 0.80f
+    private const val MIN_EDGE_CORROBORATION = 0.42f
+    private val uncertaintyMarkers = listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]")
+    private val graphemes = Pattern.compile(uncertaintyMarkers.joinToString("|") { Pattern.quote(it) } + "|\\X")
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
 
     internal class Pixels(val width: Int, val height: Int, val values: IntArray) {
@@ -60,6 +64,17 @@ internal object ContentSeparation {
     internal fun textOf(tokens: List<MessageToken>): String = tokens.filter { it.kind == TokenKind.TEXT }
         .joinToString("") { recognizedLabel(it.value) ?: it.value }
 
+    /** The ordinary-text OCR policy is owned here, not inferred by consumers.
+     * Standalone punctuation, emoji and uncertainty markers are not OCR conversational text. */
+    private fun verifiedOcrText(tokens: List<MessageToken>): String? =
+        textOf(tokens).takeIf { value -> tokens.isNotEmpty() &&
+            tokens.none { it.kind == TokenKind.PLACEHOLDER } &&
+            uncertaintyMarkers.none(value::contains) &&
+            value.codePoints().anyMatch { Character.isLetterOrDigit(it) } &&
+            !(tokens.any { it.kind == TokenKind.EMOJI && '\u20E3' in it.value } &&
+                value.codePoints().noneMatch { Character.isLetter(it) })
+        }
+
     internal fun tokenize(value: String): List<MessageToken> {
         val matcher = graphemes.matcher(value)
         val tokens = ArrayList<MessageToken>()
@@ -69,8 +84,11 @@ internal object ContentSeparation {
             val hasPictograph = cps.any(::pictograph)
             val keycap = cps.lastOrNull() == 0x20E3 && cps.firstOrNull()?.let {
                 it in 0x30..0x39 || it == 0x23 || it == 0x2A } == true
-            val uncertain = cps.any { it == 0xFFFD || it == 0xFFFC || it in 0xD800..0xDFFF ||
-                Character.getType(it) == Character.PRIVATE_USE.toInt() }
+            val uncertain = cluster in uncertaintyMarkers || cps.any {
+                it == 0xFFFD || it == 0xFFFC || it in 0xD800..0xDFFF ||
+                    Character.getType(it) == Character.PRIVATE_USE.toInt() ||
+                    (Character.isISOControl(it) && it != 9 && it != 10 && it != 13)
+            }
             val kind = when {
                 uncertain -> TokenKind.PLACEHOLDER
                 recognizedLabel(cluster) != null -> TokenKind.TEXT
@@ -223,50 +241,61 @@ internal object ContentSeparation {
             MessageOcrEvidence(emptyList(), detected.regions, OcrFailure.NO_TEXT))
         val raw = observed.joinToString("\n") { it.text }
         val tokens = ArrayList<MessageToken>(); val evidence = ArrayList<OcrLineEvidence>()
-        val projected = ArrayList<String>()
         var complete = !detected.ambiguous && detected.regions.all { r -> observed.count { belongs(r, it.box) } == 1 }
         for ((index, line) in observed.withIndex()) {
             val regions = detected.regions.filter { belongs(it, line.box) }
             val original = tokenize(line.text)
             val clean = !detected.ambiguous && regions.isEmpty() && original.isNotEmpty() &&
-                original.none { it.kind == TokenKind.PLACEHOLDER } && line.confidence >= 0.42f
-            val allText = clean && original.all { it.kind == TokenKind.TEXT }
+                original.none { it.kind == TokenKind.PLACEHOLDER } && line.confidence >= TEXT_CONFIDENCE
+            val cleanText = if (clean) verifiedOcrText(original) else null
+            val allText = cleanText != null && original.all { it.kind == TokenKind.TEXT }
             var independent: List<OcrRegionRead> = emptyList()
             var projection: String? = null
+            var confidence: Float? = null
+            var readFailed = false
             var status = ProjectionStatus.NONE
             val lineTokens = ArrayList<MessageToken>()
             if (clean) {
                 for (token in original) lineTokens += MessageToken(token.kind, token.value, index, line.box,
-                    TokenSource.OCR_LINE, token.kind == TokenKind.TEXT)
-                projection = textOf(original).takeIf { it.isNotBlank() }
-                if (projection != null) status = if (allText) ProjectionStatus.COMPLETE else ProjectionStatus.PARTIAL
+                    TokenSource.OCR_LINE, cleanText != null && token.kind == TokenKind.TEXT)
+                projection = cleanText
+                if (projection != null) {
+                    confidence = line.confidence
+                    status = if (allText) ProjectionStatus.COMPLETE else ProjectionStatus.PARTIAL
+                }
             } else {
+                // The old lower score is only the minimum for initiating an independent
+                // corroboration. It can never itself admit ordinary text.
                 if (observed.size == 1 && !detected.ambiguous && regions.isNotEmpty() &&
-                    regions.size == detected.regions.size && line.confidence >= 0.42f) {
+                    regions.size == detected.regions.size && line.confidence >= MIN_EDGE_CORROBORATION) {
                     val edge = edgeRegion(line.box, regions)
                     if (edge != null) {
-                        independent = isolate(pixels, line, edge, read)
+                        independent = isolate(pixels, line, edge) { bounds ->
+                            try { read(bounds) } catch (_: Exception) { readFailed = true; null }
+                        }
                         val plain = independent.firstOrNull()
                         if (plain != null) {
                             val visual = independent.getOrNull(1)
-                            val rawText = textOf(original)
-                            val plainText = textOf(tokenize(plain.text))
+                            val rawText = verifiedOcrText(original)
+                            val plainText = verifiedOcrText(tokenize(plain.text))
                             val leading = edge.leading
                             val explicitEmoji = if (leading) original.takeWhile { it.kind == TokenKind.EMOJI }
                                 else original.takeLastWhile { it.kind == TokenKind.EMOJI }
                             val emojiText = explicitEmoji.joinToString("") { it.value }
                             val visualTokens = visual?.let { tokenize(it.text) }.orEmpty()
-                            val visualLabel = textOf(visualTokens)
-                            val visualIsText = visualLabel.isNotBlank() &&
+                            val visualLabel = verifiedOcrText(visualTokens)
+                            val visualIsText = visualLabel != null && rawText != null &&
                                 visualTokens.all { it.kind == TokenKind.TEXT } &&
                                 (if (leading) rawText.startsWith(visualLabel) else rawText.endsWith(visualLabel))
                             val visualIsEmoji = emojiText.isNotEmpty() && visual != null && visual.text == emojiText
                             val noUnexpectedEmoji = original.filter { it.kind == TokenKind.EMOJI } == explicitEmoji
-                            val plainMatches = original.none { it.kind == TokenKind.PLACEHOLDER } &&
-                                noUnexpectedEmoji && plainText == rawText
+                            val plainMatches = plainText != null && rawText != null && noUnexpectedEmoji && plainText == rawText
+                            val combined = if (visualIsText && plainText != null && visualLabel != null &&
+                                original.all { it.kind == TokenKind.TEXT }) {
+                                if (leading) visualLabel + plainText else plainText + visualLabel
+                            } else null
                             val confirmed = when {
-                                visualIsText && original.all { it.kind == TokenKind.TEXT } ->
-                                    if (leading) visualLabel + plainText else plainText + visualLabel
+                                combined != null -> combined
                                 plainMatches -> plainText
                                 else -> null
                             }
@@ -275,7 +304,7 @@ internal object ContentSeparation {
                                     TokenSource.OCR_REGION, false, frozen(regions))
                                 // Raw graphemes keep their original order and value. When a new
                                 // regional read corrects the first read, do not certify its raw tokens.
-                                val certifyRaw = plainMatches && !visualIsText
+                                val certifyRaw = plainMatches && combined == null && line.confidence >= TEXT_CONFIDENCE
                                 val render = original.map { token ->
                                     MessageToken(token.kind, token.value, index, line.box,
                                         TokenSource.OCR_LINE, certifyRaw && token.kind == TokenKind.TEXT)
@@ -284,6 +313,8 @@ internal object ContentSeparation {
                                 lineTokens += render
                                 if (!leading && !visualIsText && !visualIsEmoji) lineTokens += marker
                                 projection = confirmed
+                                confidence = if (combined != null && visual != null)
+                                    minOf(line.confidence, plain.confidence, visual.confidence) else plain.confidence
                                 status = ProjectionStatus.PARTIAL
                             }
                         }
@@ -292,21 +323,37 @@ internal object ContentSeparation {
                 if (lineTokens.isEmpty()) lineTokens += MessageToken(TokenKind.PLACEHOLDER, line.text, index,
                     line.box, TokenSource.OCR_LINE, false, regions)
             }
-            if (index > 0) tokens += MessageToken(TokenKind.TEXT, "\n", index, line.box, TokenSource.OCR_LINE, allText)
+            if (index > 0) tokens += MessageToken(TokenKind.TEXT, "\n", index, line.box, TokenSource.OCR_LINE, false)
             tokens += lineTokens
-            if (projection != null) projected += projection
             if (status != ProjectionStatus.COMPLETE) complete = false
-            evidence += OcrLineEvidence(index, line.box, line.confidence, frozen(regions), status, frozen(independent))
+            val failure = when {
+                readFailed -> OcrFailure.RECOGNITION_FAILED
+                projection != null -> if (status == ProjectionStatus.COMPLETE) null else OcrFailure.AMBIGUOUS
+                line.confidence < TEXT_CONFIDENCE -> OcrFailure.LOW_CONFIDENCE
+                clean -> OcrFailure.NON_TEXT
+                else -> OcrFailure.AMBIGUOUS
+            }
+            evidence += OcrLineEvidence(index, line.box, line.confidence, frozen(regions), status, frozen(independent),
+                projection, confidence, failure)
         }
         if (tokens.joinToString("") { it.value } != raw) return failed(OcrFailure.INVALID_RESULT)
-        val text = projected.joinToString("\n").takeIf { it.isNotBlank() }
+        val text = evidence.mapNotNull { it.projectedText }.joinToString("\n").takeIf { it.isNotBlank() }
+        if (text != null && text.length > MAX_TEXT) return failed(OcrFailure.INVALID_RESULT)
         val status = when { text == null -> ProjectionStatus.NONE; complete -> ProjectionStatus.COMPLETE; else -> ProjectionStatus.PARTIAL }
         val emojiOnly = tokens.any { it.kind == TokenKind.EMOJI } &&
             tokens.filter { it.value.isNotBlank() }.all { it.kind == TokenKind.EMOJI }
+        val failure = when {
+            complete && text != null -> null
+            evidence.any { it.failure == OcrFailure.RECOGNITION_FAILED } -> OcrFailure.RECOGNITION_FAILED
+            text != null -> OcrFailure.AMBIGUOUS
+            evidence.any { it.failure == OcrFailure.LOW_CONFIDENCE } -> OcrFailure.LOW_CONFIDENCE
+            evidence.all { it.failure == OcrFailure.NON_TEXT } && !detected.ambiguous && detected.regions.isEmpty() -> OcrFailure.NON_TEXT
+            else -> OcrFailure.AMBIGUOUS
+        }
         return Projection(raw, frozen(tokens), text, status,
             if (complete && text != null) ContentQuality.VERIFIED else ContentQuality.AMBIGUOUS,
             if (text != null) MessageKind.TEXT else if (emojiOnly) MessageKind.EMOJI else MessageKind.UNKNOWN,
-            MessageOcrEvidence(frozen(evidence), detected.regions, if (complete && text != null) null else OcrFailure.AMBIGUOUS))
+            MessageOcrEvidence(frozen(evidence), detected.regions, failure))
     }
 
     private class Edge(val bounds: ScreenBounds, val leading: Boolean, val components: List<ScreenBounds>)
@@ -350,10 +397,10 @@ internal object ContentSeparation {
             val found = read(box) ?: return null
             val recognized = lines(found, box.right - box.left, box.bottom - box.top)?.singleOrNull() ?: return null
             val tokens = tokenize(recognized.text)
-            if (recognized.confidence < REGION_CONFIDENCE || tokens.isEmpty() ||
+            if (recognized.confidence < TEXT_CONFIDENCE || tokens.isEmpty() ||
                 tokens.any { it.kind == TokenKind.PLACEHOLDER } ||
                 (!colored && (tokens.any { it.kind != TokenKind.TEXT } ||
-                    textOf(tokens).codePoints().noneMatch { Character.isLetterOrDigit(it) }))) return null
+                    verifiedOcrText(tokens) == null))) return null
             val b = recognized.box
             val observed = ScreenBounds(b.left + box.left, b.top + box.top, b.right + box.left, b.bottom + box.top)
             val lineMargin = ScreenBounds(line.box.left - 4, line.box.top - 4, line.box.right + 4, line.box.bottom + 4)
@@ -364,7 +411,7 @@ internal object ContentSeparation {
             return OcrRegionRead(box, observed, recognized.confidence, recognized.text)
         }
         val plainRead = verified(plain, false) ?: return emptyList()
-        val visualRead = if (line.confidence >= REGION_CONFIDENCE) verified(visual, true) else null
+        val visualRead = if (line.confidence >= TEXT_CONFIDENCE) verified(visual, true) else null
         return listOfNotNull(plainRead, visualRead)
     }
 }
