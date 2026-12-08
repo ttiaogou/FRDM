@@ -180,7 +180,7 @@
       "report": "input/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.input.TextInputTest",
       "cases": [
-        "packsTwoOrThreeGraphemesWithoutChangingText",
+        "packsOneToThreeGraphemesWithoutWholeMultiCharacterWrite",
         "preservesExtendedGraphemeClusters",
         "confirmsEveryCumulativeWriteAndFinalText",
         "oneGraphemeStillWaitsAndReads",
@@ -382,6 +382,7 @@
         "reservationPersistsBeforeDispatchAndUnknownSurvivesRestart",
         "receiptIsExactIdempotentAndCannotConfirmAnotherTaskOrChangedRevision",
         "orderedSegmentsDoNotAdvanceUntilConfirmedAndKnownFailureResumesOnlyRemainder",
+        "encryptedCodecRetainsOnlyUnconfirmedOriginalsAndContinuationAcrossRestart",
         "preDispatchFailureDoesNotRestartModelAndNoReplyCreatesNoReceipt",
         "writeFailureDoesNotPublishAndCorruptionDoesNotBecomeEmptyHistory",
         "historyExpiresFromFirstRecordButUnknownSendIsNeverEvicted",
@@ -402,6 +403,7 @@
       "suite": "com.freedom.transactions.message.MessageTransactionTest",
       "cases": [
         "sendConfirmationRequiresNewStableOutgoingAfterExactTail",
+        "verifiedOcrWrapOnlyJoinsIndependentCompleteLines",
         "sameTextIsNotConfirmationWithoutStableIdentityAndExactRevision",
         "unverifiedIncomingMediaAndWrongTextCannotConfirmSend",
         "actualComposerRequiresUniqueSiblingButtonWithCorrectTypeAndBounds",

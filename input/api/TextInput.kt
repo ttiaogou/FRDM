@@ -40,9 +40,9 @@ class TextInput(private val runtime: PublicRuntime) {
      * A focused editor can be prepared by the caller
      * through existing authorized physical gestures if required by the target app. */
     fun enter(authorization: OperationAuthorization, text: String, expectedPrefix: String = "",
-              isCancelled: () -> Boolean = { false },
+              seed: Long? = null, isCancelled: () -> Boolean = { false },
               selectEditor: (PageSnapshot) -> EditorTarget?): InputResult {
-        return execution.enter(Request(authorization, selectEditor, isCancelled), expectedPrefix, text, isCancelled)
+        return execution.enter(Request(authorization, selectEditor, isCancelled), expectedPrefix, text, seed, isCancelled)
     }
 
     /** Final comparison on the exact supplied current page, with no write or refresh. */

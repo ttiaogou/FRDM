@@ -31,6 +31,28 @@ class MessageTransactionTest {
         assertNull(newOutgoing(baseline(a, b), listOf(sent), messageHash("回复")))
     }
 
+    @Test fun verifiedOcrWrapOnlyJoinsIndependentCompleteLines() {
+        fun line(i: Int, value: String, status: ProjectionStatus = ProjectionStatus.COMPLETE) =
+            com.freedom.message.api.OcrLineEvidence(i, ScreenBounds(0, i * 20, 100, i * 20 + 18), 0.95f,
+                emptyList(), status, emptyList(), value, 0.95f)
+        val raw = "今天晚上\n有时间吗"
+        val lines = listOf(line(0, "今天晚上"), line(1, "有时间吗"))
+        val proof = com.freedom.message.api.MessageOcrEvidence(lines, emptyList(), null)
+        val joined = checkNotNull(verifiedWrappedText(raw, raw, proof))
+        assertEquals("今天晚上有时间吗", joined)
+        assertNull(verifiedWrappedText(raw, raw, null))
+        assertNull(verifiedWrappedText(raw, "今天晚上", proof))
+        val bad = com.freedom.message.api.MessageOcrEvidence(listOf(lines[0], line(1, "有时间吗", ProjectionStatus.PARTIAL)), emptyList(), null)
+        assertNull(verifiedWrappedText(raw, raw, bad))
+        val a = row("a", "前文", 0)
+        val sent = row("new", raw, 1)
+        assertNull(newOutgoing(baseline(a), listOf(a, sent), messageHash(joined)))
+        assertSame(sent, newOutgoing(baseline(a), listOf(a, sent), messageHash(joined), mapOf(1 to joined)))
+        assertNull(newOutgoing(baseline(a), listOf(a, sent), messageHash("今天晚上 有时间吗"), mapOf(1 to joined)))
+        assertNull(newOutgoing(baseline(a), listOf(a, row("new", raw, 1, quality = Quality.PARTIAL)), messageHash(joined), mapOf(1 to joined)))
+        assertNull(newOutgoing(baseline(a), listOf(a, row("a", raw, 1)), messageHash(joined), mapOf(1 to joined)))
+    }
+
     @Test fun sameTextIsNotConfirmationWithoutStableIdentityAndExactRevision() {
         val a = row("a", "前文", 0)
         val original = baseline(a)
@@ -109,6 +131,8 @@ class MessageTransactionTest {
         val first = partial("m1", "你好", 0)
         assertTrue(sameVisibleProjection(listOf(first), listOf(partial("m1", "你好", 0))))
         assertFalse(sameVisibleProjection(listOf(first), listOf(partial("m1", "你号", 0))))
+        assertEquals(continuationProjection(listOf(first)), continuationProjection(listOf(partial("m1", "你好", 0))))
+        assertNotEquals(continuationProjection(listOf(first)), continuationProjection(listOf(partial("m1", "你号", 0))))
         assertFalse(sameVisibleProjection(listOf(first), listOf(row("m1", "e你好", 0,
             Direction.INCOMING, Quality.PARTIAL))))
         val outgoing = partial("new", "回复", 1, raw = "回复", direction = Direction.OUTGOING)

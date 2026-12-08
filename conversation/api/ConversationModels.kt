@@ -57,9 +57,11 @@ class MessageEvidence(val observationId: String, val rowIndex: Int, val visualId
             kind == Kind.TEXT && direction != Direction.UNKNOWN &&
             it.isNotBlank() && it.none { c -> Character.isISOControl(c) && c != '\n' && c != '\t' } &&
             it.codePoints().noneMatch { cp -> cp == 0xFFFC || cp == 0xFFFD || cp in 0xD800..0xDFFF ||
-                Character.getType(cp) == Character.PRIVATE_USE.toInt() } &&
+                Character.getType(cp) in setOf(Character.PRIVATE_USE.toInt(), Character.FORMAT.toInt()) ||
+                cp in 0xFE0E..0xFE0F || cp == 0x20E3 } &&
             listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]").none(it::contains)
     }?.take(2000)?.let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
+        ?.takeIf { it.codePoints().anyMatch { cp -> Character.isLetterOrDigit(cp) } }
 }
 class ContextMessage internal constructor(val direction: Direction, val text: String,
     val stableMessageId: String?, val contentRevision: String, val current: Boolean)
@@ -90,10 +92,14 @@ class SendBaseline(rows: List<BaselineRow>) {
 class ReplySegment internal constructor(val index: Int, val textHash: String, val state: SegmentState,
     val dispatchId: String? = null, val receiptId: String? = null,
     val confirmedMessageId: String? = null, val confirmedRevision: String? = null,
-    val baseline: SendBaseline? = null)
+    val baseline: SendBaseline? = null,
+    /** Only unconfirmed segments retain original text in the encrypted snapshot. */
+    val originalText: String? = null, val inputSeed: Long? = null,
+    val verifiedInputPrefix: Int = 0)
 class ReplyTask internal constructor(val request: ReplyRequest, val state: TaskState,
     val claimId: String?, val attempt: Int, val createdAtMillis: Long, val updatedAtMillis: Long,
-    val cooldownUntilMillis: Long, segments: List<ReplySegment>) {
+    val cooldownUntilMillis: Long, segments: List<ReplySegment>,
+    val continuationBaseline: SendBaseline? = null, val continuationProjection: String? = null) {
     val segments = immutable(segments)
 }
 class ClaimResult internal constructor(val task: ReplyTask, val acquired: Boolean)

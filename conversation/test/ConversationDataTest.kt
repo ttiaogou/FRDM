@@ -109,6 +109,8 @@ class ConversationDataTest {
         assertEquals("m5", context.first().stableMessageId)
         assertTrue(context.all { it.text.length == 2000 })
         assertEquals(39, f.data.history(f.scope).size)
+        assertNull(f.row("bad", "你好\u200d", batch = "next").qualifiedText())
+        assertNull(f.row("punct", "？？？", batch = "next").qualifiedText())
     }
 
     @Test fun taskClaimsAreAtomicAndContentRevisionCannotCreateSecondTask() {
@@ -193,10 +195,45 @@ class ConversationDataTest {
         f.time += 10
         val resumed = f.data.resumeKnownFailure(f.scope, "task", claim).task
         assertEquals(SegmentState.CONFIRMED, resumed.segments[0].state)
+        assertNull(resumed.segments[0].originalText)
+        assertEquals("第二", resumed.segments[1].originalText)
         assertNotEquals(claim, resumed.claimId)
         fails(DataError.INVALID_STATE) { f.data.reserveDispatch(f.scope, "task", claim, 1, "第二", "d3") }
         val last = f.data.reserveDispatch(f.scope, "task", resumed.claimId!!, 1, "第二", "d3")
         assertEquals(TaskState.COMPLETED, f.data.confirm(last, f.receipt("r2", "s2", "第二")).state)
+    }
+
+    @Test fun encryptedCodecRetainsOnlyUnconfirmedOriginalsAndContinuationAcrossRestart() {
+        val f = Fixture()
+        val t = f.claim()
+        val start = SendBaseline(listOf(BaselineRow("old", hashText("前文"))))
+        val original = f.data.prepare(f.scope, "task", t.claimId!!, listOf("第一", "第二"), start, hashText("projection"))
+        f.data.recordInputProgress(f.scope, "task", t.claimId!!, 0, 1)
+        assertEquals(1, f.data.task(f.scope, "task")!!.segments[0].verifiedInputPrefix)
+        val ticket = f.data.reserveDispatch(f.scope, "task", t.claimId!!, 0, "第一", "d1", start)
+        val restored = f.restart()
+        val storedFirst = restored.task(f.scope, "task")!!.segments[0]
+        assertEquals("第一", storedFirst.originalText)
+        assertEquals(original.segments[0].inputSeed, storedFirst.inputSeed)
+        assertEquals(2, storedFirst.verifiedInputPrefix)
+        val after = SendBaseline(start.rows + BaselineRow("s1", hashText("第一")))
+        val verified = restored.confirm(ticket, f.receipt("r1", "s1", "第一"), after, hashText("after"))
+        assertNull(verified.segments[0].originalText)
+        assertNull(verified.segments[0].inputSeed)
+        assertEquals(0, verified.segments[0].verifiedInputPrefix)
+        assertEquals("第二", verified.segments[1].originalText)
+        assertEquals(original.segments[1].inputSeed, verified.segments[1].inputSeed)
+        val restarted = f.restart()
+        val failed = restarted.task(f.scope, "task")!!
+        assertEquals(TaskState.FAILED, failed.state)
+        assertEquals(after.rows, failed.continuationBaseline!!.rows)
+        assertEquals(hashText("after"), failed.continuationProjection)
+        val resumed = restarted.resumeKnownFailure(f.scope, "task", original.claimId!!).task
+        assertEquals("第二", resumed.segments[1].originalText)
+        val next = restarted.reserveDispatch(f.scope, "task", resumed.claimId!!, 1, "第二", "d2", after)
+        val done = restarted.confirm(next, f.receipt("r2", "s2", "第二"))
+        assertTrue(done.segments.all { it.originalText == null })
+        assertNull(done.continuationBaseline)
     }
 
     @Test fun preDispatchFailureDoesNotRestartModelAndNoReplyCreatesNoReceipt() {

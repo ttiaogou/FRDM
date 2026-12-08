@@ -200,7 +200,9 @@ class ConversationData internal constructor(private val storage: ConversationSto
         synchronized(lock) {
             val at = now(); val s = state(at); val t = find(s, scope, taskId)
             if (t.state != TaskState.FAILED || t.claimId != previousClaimId || t.segments.isEmpty() ||
-                t.segments.none { it.state == SegmentState.PREPARED } || t.attempt == Int.MAX_VALUE)
+                t.segments.none { it.state == SegmentState.PREPARED } ||
+                t.segments.any { it.state == SegmentState.PREPARED && it.originalText == null } ||
+                t.attempt == Int.MAX_VALUE)
                 return@synchronized ClaimResult(t, false)
             if (at < t.cooldownUntilMillis) fail(DataError.COOLDOWN)
             verifyTrigger(s, t.request)
@@ -208,21 +210,42 @@ class ConversationData internal constructor(private val storage: ConversationSto
             replace(s, t, next); fact(DataFactKind.TASK_CLAIMED, next); ClaimResult(next, true)
         }
 
-    fun prepare(scope: ConversationScope, taskId: String, claimId: String, segments: List<String>): ReplyTask =
+    fun prepare(scope: ConversationScope, taskId: String, claimId: String, segments: List<String>,
+                baseline: SendBaseline? = null, projection: String? = null): ReplyTask =
         synchronized(lock) {
             val at = now(); val s = state(at); val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
             if (segments.isEmpty() || segments.size > MAX_SEGMENTS ||
                 segments.any { it.isBlank() || it.length > 2000 }) fail(DataError.INVALID_EVIDENCE)
+            require((baseline == null) == (projection == null))
+            projection?.let(::requireHash)
             val hashes = segments.map(::hashText)
             if (t.segments.isNotEmpty()) {
                 if (t.segments.map { it.textHash } != hashes) fail(DataError.CONFLICT)
                 return@synchronized t
             }
             val next = change(t, t.state, at, segments = hashes.mapIndexed { i, h ->
-                ReplySegment(i, h, SegmentState.PREPARED)
-            })
+                ReplySegment(i, h, SegmentState.PREPARED, originalText = segments[i],
+                    inputSeed = kotlin.random.Random.nextLong())
+            }, baseline = baseline, projection = projection)
             replace(s, t, next); next
         }
+
+    /** Records only historical input readback; the transaction must recheck the exact editor
+     * and continuation checkpoint before using this prefix. Never a write authorization. */
+    fun recordInputProgress(scope: ConversationScope, taskId: String, claimId: String,
+                            index: Int, confirmedPrefix: Int): ReplyTask = synchronized(lock) {
+        val at = now(); val s = state(at); val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
+        val segment = t.segments.firstOrNull { it.state != SegmentState.CONFIRMED } ?: fail(DataError.INVALID_STATE)
+        val original = segment.originalText ?: fail(DataError.INVALID_EVIDENCE)
+        if (segment.index != index || segment.state != SegmentState.PREPARED || confirmedPrefix !in 0..original.length)
+            fail(DataError.INVALID_EVIDENCE)
+        if (segment.verifiedInputPrefix == confirmedPrefix) return@synchronized t
+        val next = change(t, t.state, at, segments = t.segments.map {
+            if (it.index == index) ReplySegment(index, it.textHash, SegmentState.PREPARED,
+                originalText = original, inputSeed = it.inputSeed, verifiedInputPrefix = confirmedPrefix) else it
+        })
+        replace(s, t, next); next
+    }
 
     /** Persist SEND_UNKNOWN BEFORE any possible platform dispatch. The returned ticket is only
      * data evidence; caller still needs actual runtime authorization and fresh page checks. */
@@ -236,7 +259,9 @@ class ConversationData internal constructor(private val storage: ConversationSto
         if (s.tasks.any { it.request.scope == scope && it.segments.any { x -> x.dispatchId == dispatchId } })
             fail(DataError.CONFLICT)
         val next = change(t, TaskState.SEND_UNKNOWN, at, segments = t.segments.map {
-            if (it.index == index) ReplySegment(index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId, baseline = baseline) else it
+            if (it.index == index) ReplySegment(index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId, baseline = baseline,
+                originalText = it.originalText, inputSeed = it.inputSeed,
+                verifiedInputPrefix = it.originalText?.length ?: 0) else it
         })
         replace(s, t, next); fact(DataFactKind.DISPATCH_RESERVED, next)
         DispatchTicket(scope, taskId, claimId, index, segment.textHash, dispatchId, baseline)
@@ -244,9 +269,14 @@ class ConversationData internal constructor(private val storage: ConversationSto
 
     /** Only a fresh, independently confirmed receipt supplied by the transaction can resolve
      * an unknown send; gesture completion alone is not a receipt. Exact repeat is idempotent. */
-    fun confirm(ticket: DispatchTicket, receipt: SendReceipt): ReplyTask = synchronized(lock) {
+    fun confirm(ticket: DispatchTicket, receipt: SendReceipt,
+                continuation: SendBaseline? = null, projection: String? = null): ReplyTask = synchronized(lock) {
         val at = now(); val s = state(at); val t = find(s, ticket.scope, ticket.taskId)
         val segment = ticketSegment(t, ticket)
+        require((continuation == null) == (projection == null))
+        projection?.let(::requireHash)
+        if (continuation != null && continuation.rows.lastOrNull() !=
+                BaselineRow(receipt.observedMessageId, receipt.observedRevision)) fail(DataError.INVALID_EVIDENCE)
         if (hashText(receipt.confirmedText) != ticket.textHash ||
             segment.baseline?.rows?.any { it.messageId == receipt.observedMessageId } == true)
             fail(DataError.INVALID_EVIDENCE)
@@ -262,7 +292,9 @@ class ConversationData internal constructor(private val storage: ConversationSto
             ReplySegment(it.index, it.textHash, SegmentState.CONFIRMED, it.dispatchId, receipt.receiptId,
                 receipt.observedMessageId, receipt.observedRevision, it.baseline) else it }
         val status = if (updated.all { it.state == SegmentState.CONFIRMED }) TaskState.COMPLETED else TaskState.EXECUTING
-        val next = change(t, status, at, segments = updated)
+        val next = change(t, status, at, segments = updated,
+            baseline = if (status == TaskState.COMPLETED) null else continuation,
+            projection = if (status == TaskState.COMPLETED) null else projection)
         replace(s, t, next); fact(DataFactKind.SEND_CONFIRMED, next)
         if (status == TaskState.COMPLETED) fact(DataFactKind.TASK_COMPLETED, next)
         next
@@ -283,7 +315,8 @@ class ConversationData internal constructor(private val storage: ConversationSto
         val seg = ticketSegment(t, ticket)
         if (seg.state != SegmentState.SEND_UNKNOWN) fail(DataError.INVALID_STATE)
         val next = change(t, TaskState.FAILED, at, cooldown = cooldownUntilMillis, segments = t.segments.map {
-            if (it.index == ticket.index) ReplySegment(it.index, it.textHash, SegmentState.PREPARED) else it
+            if (it.index == ticket.index) ReplySegment(it.index, it.textHash, SegmentState.PREPARED, originalText = it.originalText,
+                inputSeed = it.inputSeed, verifiedInputPrefix = it.verifiedInputPrefix) else it
         })
         replace(s, t, next); fact(DataFactKind.TASK_FAILED, next); next
     }
@@ -325,9 +358,12 @@ class ConversationData internal constructor(private val storage: ConversationSto
     }
     private fun change(t: ReplyTask, status: TaskState, at: Long, claim: String? = t.claimId,
                        attempt: Int = t.attempt, cooldown: Long = t.cooldownUntilMillis,
-                       segments: List<ReplySegment> = t.segments): ReplyTask {
+                       segments: List<ReplySegment> = t.segments,
+                       baseline: SendBaseline? = t.continuationBaseline,
+                       projection: String? = t.continuationProjection): ReplyTask {
         require(cooldown >= 0)
-        return ReplyTask(t.request, status, claim, attempt, t.createdAtMillis, maxOf(at, t.updatedAtMillis), cooldown, segments)
+        return ReplyTask(t.request, status, claim, attempt, t.createdAtMillis, maxOf(at, t.updatedAtMillis), cooldown,
+            segments, baseline, projection)
     }
     private fun replace(s: State, old: ReplyTask, next: ReplyTask) =
         persist(State(s.histories, s.tasks.map { if (it === old) next else it }))

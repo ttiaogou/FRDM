@@ -90,7 +90,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(3); d.writeInt(state.histories.size)
+            d.writeInt(4); d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope); d.writeLong(h.firstRecordedAtMillis); d.writeInt(h.rows.size)
                 h.rows.forEach { m ->
@@ -121,7 +121,16 @@ internal object ConversationCodec {
                         d.writeInt(baseline.rows.size)
                         baseline.rows.forEach { row -> d.writeUTF(row.messageId); d.writeUTF(row.revision) }
                     }
+                    d.nullable(s.originalText)
+                    d.writeBoolean(s.inputSeed != null); s.inputSeed?.let(d::writeLong)
+                    d.writeInt(s.verifiedInputPrefix)
                 }
+                d.writeBoolean(t.continuationBaseline != null)
+                t.continuationBaseline?.let { baseline ->
+                    d.writeInt(baseline.rows.size)
+                    baseline.rows.forEach { row -> d.writeUTF(row.messageId); d.writeUTF(row.revision) }
+                }
+                d.nullable(t.continuationProjection)
             }
         }
         return out.toByteArray()
@@ -131,7 +140,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..3)
+            check(version in 1..4)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope(); val first = d.readLong()
@@ -159,9 +168,16 @@ internal object ConversationCodec {
                     val baseline = if (version >= 2 && d.readBoolean()) SendBaseline(List(d.count(48)) {
                         BaselineRow(d.readUTF(), d.readUTF())
                     }) else null
-                    ReplySegment(index, hash, status, dispatch, receipt, message, revision, baseline)
+                    val original = if (version >= 4) d.nullable() else null
+                    val seed = if (version >= 4 && d.readBoolean()) d.readLong() else null
+                    val prefix = if (version >= 4) d.readInt() else 0
+                    ReplySegment(index, hash, status, dispatch, receipt, message, revision, baseline, original, seed, prefix)
                 }
-                ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments)
+                val continuation = if (version >= 4 && d.readBoolean()) SendBaseline(List(d.count(48)) {
+                    BaselineRow(d.readUTF(), d.readUTF())
+                }) else null
+                val projection = if (version >= 4) d.nullable() else null
+                ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments, continuation, projection)
             }
             check(d.read() == -1)
             State(histories, tasks).also(::validate)
@@ -185,6 +201,8 @@ internal object ConversationCodec {
         s.tasks.forEach { t ->
             check(t.attempt >= 0 && t.createdAtMillis > 0 && t.updatedAtMillis >= t.createdAtMillis &&
                 t.cooldownUntilMillis >= 0 && t.segments.size <= MAX_SEGMENTS)
+            check((t.continuationBaseline == null) == (t.continuationProjection == null))
+            t.continuationProjection?.let(::requireHash)
             t.claimId?.let(::requireId)
             check((t.state != TaskState.PENDING) == (t.claimId != null))
             check((t.attempt == 0) == (t.state == TaskState.PENDING))
@@ -192,6 +210,12 @@ internal object ConversationCodec {
             var unconfirmed = false
             t.segments.forEach { seg ->
                 requireHash(seg.textHash); seg.dispatchId?.let(::requireId); seg.receiptId?.let(::requireId)
+                check((seg.originalText == null) == (seg.inputSeed == null))
+                check(seg.verifiedInputPrefix in 0..(seg.originalText?.length ?: 0))
+                seg.originalText?.let { text ->
+                    check(seg.state != SegmentState.CONFIRMED && text.isNotBlank() && text.length <= 2000 &&
+                        hashText(text) == seg.textHash)
+                }
                 check(!unconfirmed || seg.state == SegmentState.PREPARED)
                 when (seg.state) {
                     SegmentState.PREPARED -> check(seg.dispatchId == null && seg.receiptId == null && seg.baseline == null)

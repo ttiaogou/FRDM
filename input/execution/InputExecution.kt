@@ -14,15 +14,17 @@ import kotlin.random.Random
 internal class InputExecution<T>(
     private val access: (T, EditorOperation) -> EditorOutcome,
     private val dwellMillis: () -> Long = { Random.nextLong(500L, 901L) },
-    private val pause: (Long) -> Unit = { Thread.sleep(it) }
+    private val pause: (Long) -> Unit = { Thread.sleep(it) },
+    private val chooseChunk: (List<Int>) -> Int = { it.random() }
 ) {
     private val busy = AtomicBoolean(false)
 
-    fun enter(target: T, expectedPrefix: String, text: String,
+    fun enter(target: T, expectedPrefix: String, text: String, seed: Long? = null,
               isCancelled: () -> Boolean = { false }): InputResult {
         if (!busy.compareAndSet(false, true)) return InputResult(InputStatus.BUSY)
         try {
-            val segments = InputSegments.remaining(text, expectedPrefix)
+            val segments = (if (seed == null) InputSegments.remaining(text, expectedPrefix, chooseChunk)
+                else InputSegments.seededRemaining(text, expectedPrefix, seed))
                 ?: return InputResult(InputStatus.INVALID_REQUEST)
             var confirmed = 0
             var attempted = 0
@@ -92,12 +94,12 @@ internal class InputExecution<T>(
     }
 }
 
-/** Unicode extended graphemes and feasible 2–3 packing, independent of UI. */
+/** Unicode extended graphemes, 1–3 per checked write; no whole multi-grapheme fill. */
 internal object InputSegments {
     private val grapheme = Pattern.compile("\\X")
     private const val MAX_UTF16 = 2_000
 
-    fun remaining(text: String, prefix: String): List<String>? {
+    fun remaining(text: String, prefix: String, choose: (List<Int>) -> Int = { it.random() }): List<String>? {
         if (text.isBlank() || text.length > MAX_UTF16 || !text.startsWith(prefix) || !validUtf16(text)) return null
         val matcher = grapheme.matcher(text)
         val boundaries = mutableListOf(0)
@@ -109,25 +111,33 @@ internal object InputSegments {
         val segments = ArrayList<String>()
         while (index < count) {
             val left = count - index
-            val take = when (left) {
-                1, 2, 3 -> left
-                4 -> 2
-                else -> (2..3).filter { left - it != 1 }.maxWithOrNull(
-                    compareBy<Int> { size ->
-                        val end = boundaries[index + size]
-                        val cp = text.codePointBefore(end)
-                        when {
-                            Character.getType(cp) in punctuation || Character.isWhitespace(cp) -> 2
-                            words.isBoundary(end) -> 1
-                            else -> 0
-                        }
-                    }.thenBy { it }
-                ) ?: return null
+            val max = minOf(3, if (index == 0 && left > 1) left - 1 else left)
+            val candidates = (1..max).toList()
+            val marks = candidates.filter {
+                Character.getType(text.codePointBefore(boundaries[index + it])) in punctuation
             }
+            val wordsAtBoundary = candidates.filter {
+                val end = boundaries[index + it]
+                val cp = text.codePointBefore(end)
+                Character.isWhitespace(cp) || Character.isSpaceChar(cp) ||
+                    end < text.length && words.isBoundary(end)
+            }
+            val choices = marks.ifEmpty { wordsAtBoundary.ifEmpty { candidates } }
+            val take = if (choices.size == 1) choices.single() else choose(choices)
+            if (take !in choices) return null
             segments += text.substring(boundaries[index], boundaries[index + take])
             index += take
         }
         return segments
+    }
+
+    /** The same saved random seed reconstructs the original plan, not a new suffix plan. */
+    fun seededRemaining(text: String, prefix: String, seed: Long): List<String>? {
+        if (!text.startsWith(prefix)) return null
+        val random = Random(seed)
+        val plan = remaining(text, "") { choices -> choices[random.nextInt(choices.size)] } ?: return null
+        val boundary = plan.runningFold(0) { length, chunk -> length + chunk.length }.indexOf(prefix.length)
+        return if (boundary < 0) null else plan.drop(boundary)
     }
 
     private fun validUtf16(value: String): Boolean {

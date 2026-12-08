@@ -33,17 +33,20 @@ class TextInputTest {
         }
     }
     private fun input(e: Editor, delay: Long = 700, wait: (Long) -> Unit = {}) =
-        InputExecution(e::access, { delay }, wait)
+        InputExecution(e::access, { delay }, wait, { it.last() })
     private fun status(expected: InputStatus, result: InputResult) = assertEquals(expected, result.status)
 
-    @Test fun packsTwoOrThreeGraphemesWithoutChangingText() {
+    @Test fun packsOneToThreeGraphemesWithoutWholeMultiCharacterWrite() {
         for (length in 1..200) {
             val text = "字".repeat(length)
-            val parts = checkNotNull(InputSegments.remaining(text, ""))
-            assertEquals(text, parts.joinToString(""))
-            assertTrue(parts.all { if (length == 1) it.length == 1 else it.length in 2..3 })
+            for (choose in listOf<(List<Int>) -> Int>({ it.first() }, { it.last() })) {
+                val parts = checkNotNull(InputSegments.remaining(text, "", choose))
+                assertEquals(text, parts.joinToString(""))
+                assertTrue(parts.all { it.length in 1..3 })
+                if (length > 1) assertTrue(parts.size > 1)
+            }
         }
-        assertEquals("你好，", InputSegments.remaining("你好，朋友呀", "")!!.first())
+        assertEquals("你好，", InputSegments.remaining("你好，朋友呀", "") { it.last() }!!.first())
     }
     @Test fun preservesExtendedGraphemeClusters() {
         val text = "A👩🏽‍🚀e\u0301🇨🇳1️⃣。B"
@@ -51,7 +54,7 @@ class TextInputTest {
         val pattern = Pattern.compile("\\X")
         fun clusters(s: String): List<String> { val m = pattern.matcher(s); return buildList { while (m.find()) add(m.group()) } }
         assertEquals(clusters(text), parts.flatMap(::clusters))
-        assertTrue(parts.all { clusters(it).size in 2..3 })
+        assertTrue(parts.all { clusters(it).size in 1..3 })
         assertNull(InputSegments.remaining("e\u0301你好", "e"))
         assertNull(InputSegments.remaining("\uD800", ""))
     }
@@ -59,10 +62,11 @@ class TextInputTest {
         val e = Editor(); val waits = mutableListOf<Long>()
         val r = input(e, 500) { waits += it }.enter("editor", "", "你好，朋友呀")
         status(InputStatus.COMPLETE, r)
-        assertEquals(listOf("你好，", "你好，朋友呀"), e.writes)
-        assertEquals(listOf(500L, 500L), waits)
+        val parts = InputSegments.remaining("你好，朋友呀", "") { it.last() }!!
+        assertEquals(parts.runningFold("") { prefix, part -> prefix + part }.drop(1), e.writes)
+        assertEquals(List(parts.size) { 500L }, waits)
         assertEquals(e.content.length, r.confirmedUtf16Length)
-        assertFalse(r.lastWriteUnverified); assertEquals(4, e.reads)
+        assertFalse(r.lastWriteUnverified); assertEquals(parts.size * 2, e.reads)
     }
     @Test fun oneGraphemeStillWaitsAndReads() {
         val e = Editor(); var waits = 0
@@ -108,10 +112,21 @@ class TextInputTest {
     @Test fun distinguishesKnownPartialAndSupportsExactExplicitResume() {
         val e = Editor(); val r = input(e) { e.result = EditorOutcome.Rejected(Reason.NOT_WRITTEN) }
             .enter("editor", "", "你好朋友")
-        status(InputStatus.PARTIAL, r); assertEquals(2, r.confirmedUtf16Length); assertFalse(r.lastWriteUnverified)
+        status(InputStatus.PARTIAL, r)
+        assertEquals(e.content.length, r.confirmedUtf16Length); assertFalse(r.lastWriteUnverified)
+        val prefix = e.content
+        assertTrue(prefix.isNotEmpty() && prefix.length < "你好朋友".length)
         e.result = EditorOutcome.Accepted
-        status(InputStatus.COMPLETE, input(e).enter("editor", "你好", "你好朋友"))
+        status(InputStatus.COMPLETE, input(e).enter("editor", prefix, "你好朋友"))
         assertEquals("你好朋友", e.content)
+        val text = "你好，朋友👩‍🚀今天开心吗"
+        val plan = InputSegments.seededRemaining(text, "", 71L)!!
+        assertEquals(text, plan.joinToString(""))
+        for (index in 0..plan.size) {
+            val prefix = plan.take(index).joinToString("")
+            assertEquals(plan.drop(index), InputSegments.seededRemaining(text, prefix, 71L))
+        }
+        assertNull(InputSegments.seededRemaining(text, "不是原文", 71L))
     }
     @Test fun invalidDwellDoesNotWriteAndConcurrentEntryIsRejected() {
         val e = Editor(); status(InputStatus.NOT_WRITTEN, input(e, 499).enter("editor", "", "你好"))
@@ -119,6 +134,6 @@ class TextInputTest {
         lateinit var i: InputExecution<String>
         i = input(e) { status(InputStatus.BUSY, i.enter("editor", "", "别写")) }
         status(InputStatus.COMPLETE, i.enter("editor", "", "你好"))
-        assertEquals(listOf("你好"), e.writes)
+        assertEquals(listOf("你", "你好"), e.writes)
     }
 }
