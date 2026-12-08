@@ -47,7 +47,8 @@ class FreedomApplication : Application() {
                 else ObservationResult.SUCCESS,
                 reason = fact.reason?.name,
                 correlation = ObservationCorrelation(generation = fact.connectionGeneration),
-                attributes = attributes
+                attributes = attributes,
+                nonSensitiveContentConfirmed = true // only fixed diagnostic codes and numeric counters
             ))
         }
     }

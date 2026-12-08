@@ -55,7 +55,7 @@ class MainActivity : Activity() {
 
     private fun lifecycleEvent(name: String) {
         observation?.submit(ObservationRecord(ObservationLevel.INFO, "app.lifecycle", name,
-            ObservationResult.SUCCESS, message = "Main host lifecycle: $name"))
+            ObservationResult.SUCCESS, message = "Main host lifecycle: $name", nonSensitiveContentConfirmed = true))
     }
 
     private fun exportObservation() {

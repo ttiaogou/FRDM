@@ -34,7 +34,10 @@ data class ObservationStats(
     val storageDrops: Long,
     val recentEvents: Int,
     val recentBytes: Int,
-    val subscribers: Int
+    val subscribers: Int,
+    val historyEvictions: Long = 0,
+    val normalCycleRetired: Long = 0,
+    val attachmentFailures: Long = 0
 )
 
 enum class ObservationExitState { NORMAL, CRASH, UNKNOWN_EXIT, CORRUPT_TAIL, EMPTY, EVENT_FILE_MISSING, UNREADABLE }
@@ -147,7 +150,7 @@ class Observation internal constructor(
         try {
             submit(ObservationRecord(ObservationLevel.FATAL, "app.uncaught", "thread.uncaught",
                 ObservationResult.FAILURE, reason = "UNCAUGHT_EXCEPTION", message = "Uncaught exception captured",
-                exception = ObservationException.capture(error, "uncaught", uncaught = true)))
+                exception = ObservationException.capture(error, "uncaught", uncaught = true), nonSensitiveContentConfirmed = true))
         } finally {
             pipeline.closeAfterCrash()
         }

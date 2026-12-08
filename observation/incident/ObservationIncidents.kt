@@ -28,6 +28,9 @@ internal class ObservationIncidents {
         val stage: String,
         val correlation: ObservationCorrelation,
         val firstSequence: Long,
+        val triggerId: String,
+        val hasPrior: Boolean,
+        var hasFollowup: Boolean,
         var lastSequence: Long,
         var count: Int,
         val evidence: ArrayDeque<String>
@@ -36,39 +39,47 @@ internal class ObservationIncidents {
     private val active = LinkedHashMap<String, Active>()
 
     fun prepare(record: ObservationRecord, eventId: String, sequence: Long, prior: List<ObservationEvent>): Prepared {
-        if (record.incident != null) return Prepared(record.incident) {}
-        val failure = record.exception
+        val failure = record.exception?.takeUnless { it.failureClass == ObservationFailureClass.CANCELLED }
         val correlation = correlationKey(record.correlation)
         if (failure == null) {
-            val item = correlation?.let(active::get) ?: return Prepared(null) {}
+            val candidates = active.values.filter {
+                if (record.incidentEndId != null) it.incidentId == record.incidentEndId &&
+                    (correlation == null || correlationKey(it.correlation) == correlation)
+                else correlation != null && correlationKey(it.correlation) == correlation
+            }
+            val item = candidates.singleOrNull() ?: return Prepared(null) {}
             val evidence = ArrayDeque(item.evidence)
-            appendEvidence(evidence, eventId)
-            return Prepared(snapshot(item, evidence)) {
-                item.evidence.clear(); item.evidence.addAll(evidence); item.lastSequence = sequence
+            appendEvidence(evidence, eventId, item.triggerId)
+            val ending = record.incidentEndId != null
+            return Prepared(snapshot(item, evidence, lastSequence = sequence, hasFollowup = true,
+                state = if (ending) ObservationIncidentState.ENDED else ObservationIncidentState.OPEN,
+                finishReason = record.incidentEndReason)) {
+                item.evidence.clear(); item.evidence.addAll(evidence); item.lastSequence = sequence; item.hasFollowup = true
+                if (ending) active.remove(item.key)
             }
         }
-        if (failure.failureClass == ObservationFailureClass.CANCELLED) return Prepared(null) {}
         val signature = ObservationException.stableSignature(failure)
-        val key = correlation?.let { "$it|$signature|${failure.stage}|${failure.failureClass.name}" } ?: "unique:$eventId"
+        val key = correlation?.let { "$it|${record.component}|${record.eventType}|$signature|${failure.stage}|${failure.failureClass.name}" } ?: "unique:$eventId"
         val existing = active[key]
         val evidence = ArrayDeque(existing?.evidence.orEmpty())
         if (existing == null && correlation != null) {
             prior.asSequence().filter { correlationKey(it.correlation) == correlation }
-                .toList().takeLast(MAX_EVIDENCE - 1).forEach { appendEvidence(evidence, it.eventId) }
+                .distinctBy { it.eventId }.sortedBy { it.sequence }.toList().takeLast(MAX_EVIDENCE - 1)
+                .forEach { appendEvidence(evidence, it.eventId) }
         }
-        appendEvidence(evidence, eventId)
+        val hasPrior = evidence.isNotEmpty()
+        appendEvidence(evidence, eventId, existing?.triggerId)
         val item = existing ?: Active(key, UUID.randomUUID().toString(), signature, failure.failureClass,
-            failure.stage, record.correlation, sequence, sequence, 0, ArrayDeque())
+            failure.stage, record.correlation, sequence, eventId, hasPrior, false, sequence, 0, ArrayDeque())
         val count = (item.count + 1).coerceAtMost(1_000_000)
-        val result = snapshot(item, evidence, count, sequence)
+        val result = if (existing == null && active.size >= MAX_ACTIVE)
+            snapshot(item, evidence, count, sequence, ObservationIncidentState.INTERRUPTED, "INCIDENT_CAPACITY_LIMIT")
+        else snapshot(item, evidence, count, sequence)
         return Prepared(result) {
             item.count = count
             item.lastSequence = sequence
             item.evidence.clear(); item.evidence.addAll(evidence)
-            if (existing == null) {
-                active[key] = item
-                while (active.size > MAX_ACTIVE) active.remove(active.keys.first())
-            }
+            if (existing == null && active.size < MAX_ACTIVE) active[key] = item
         }
     }
 
@@ -94,24 +105,38 @@ internal class ObservationIncidents {
         count: Int = item.count.coerceAtLeast(1),
         lastSequence: Long = item.lastSequence,
         state: ObservationIncidentState = ObservationIncidentState.OPEN,
-        finishReason: String? = null
+        finishReason: String? = null,
+        hasFollowup: Boolean = item.hasFollowup
     ) = ObservationIncident(
         item.incidentId, item.signature, item.failureClass, item.stage, state, count,
         item.firstSequence, lastSequence, evidence.toList(),
-        if (evidence.size > 1) ObservationCaptureState.COMPLETE else ObservationCaptureState.NOT_AVAILABLE,
-        finishReason, if (evidence.size > 1) null else "NO_PRIOR_EVENTS"
+        when {
+            item.hasPrior && hasFollowup -> ObservationCaptureState.COMPLETE
+            evidence.size > 1 -> ObservationCaptureState.PARTIAL
+            else -> ObservationCaptureState.NOT_AVAILABLE
+        },
+        finishReason, when {
+            !item.hasPrior -> "NO_PRIOR_EVENTS"
+            !hasFollowup -> if (state == ObservationIncidentState.OPEN) "POST_EVIDENCE_PENDING" else "NO_POST_EVENTS"
+            else -> null
+        }
     )
 
-    private fun appendEvidence(evidence: ArrayDeque<String>, eventId: String) {
+    private fun appendEvidence(evidence: ArrayDeque<String>, eventId: String, triggerId: String? = null) {
         if (evidence.lastOrNull() == eventId) return
         evidence.addLast(eventId)
-        while (evidence.size > MAX_EVIDENCE) evidence.removeFirst()
+        // Preserve first evidence and the most recent observations, with a hard bound.
+        while (evidence.size > MAX_EVIDENCE) {
+            val removable = evidence.firstOrNull { it != evidence.first && it != triggerId } ?: break
+            evidence.remove(removable)
+        }
     }
 
     private fun correlationKey(c: ObservationCorrelation): String? {
-        val values = listOf(c.runId, c.taskId, c.transactionId, c.actionId, c.traceId, c.requestId,
-            c.parentEventId, c.pageIdentity, c.windowIdentity, c.generation?.toString())
-        if (values.none { it != null }) return null
+        // A page/window alone is not an operation identity. Navigation and parent links may change.
+        if (c.transactionId == null && c.actionId == null && c.traceId == null && c.requestId == null &&
+            (c.runId == null || c.taskId == null)) return null
+        val values = listOf(c.runId, c.taskId, c.transactionId, c.actionId, c.traceId, c.requestId, c.generation?.toString())
         return values.joinToString("|") { it ?: "?" }
     }
 
