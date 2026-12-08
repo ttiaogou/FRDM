@@ -13,7 +13,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.Toast
-import com.freedom.R
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityAuthorization
 import com.freedom.ui.components.dp
@@ -33,6 +32,8 @@ class SettingsMenu(
     private val onDestination: (MenuDestination) -> Unit
 ) {
     private val dialog = Dialog(context)
+    private val accessibility = AccessibilityAccess.client(context)
+    private val accessibilityToggle = menuSwitch(context, false)
 
     init {
         val root = vertical(context)
@@ -76,25 +77,49 @@ class SettingsMenu(
         scroll.addView(body, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
+        val panelWidth = (context.resources.displayMetrics.widthPixels * 0.86f).toInt()
+        root.translationX = -panelWidth.toFloat()
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         dialog.setContentView(root)
         dialog.setCanceledOnTouchOutside(true)
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.24f)
+            setGravity(Gravity.START or Gravity.TOP)
+            setLayout(panelWidth, WindowManager.LayoutParams.MATCH_PARENT)
+            setWindowAnimations(0)
+        }
         dialog.setOnShowListener {
-            dialog.window?.apply {
-                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                setDimAmount(0.24f)
-                setGravity(Gravity.START or Gravity.TOP)
-                setLayout((context.resources.displayMetrics.widthPixels * 0.86f).toInt(),
-                    WindowManager.LayoutParams.MATCH_PARENT)
-            }
             root.post {
-                root.translationX = -root.width.toFloat()
-                root.animate().translationX(0f).setDuration(220L).start()
+                if (dialog.isShowing) root.animate().translationX(0f).setDuration(220L).start()
             }
         }
     }
 
-    fun show() = dialog.show()
+    val isShowing: Boolean get() = dialog.isShowing
+
+    fun show() {
+        refreshAuthorization()
+        dialog.show()
+    }
+
+    fun onHostResumed() {
+        if (isShowing) refreshAuthorization()
+    }
+
+    fun dismiss() = dialog.dismiss()
+
+    private fun refreshAuthorization() {
+        val authorization = accessibility.status().authorization
+        val state = when (authorization) {
+            AccessibilityAuthorization.GRANTED -> "已授权"
+            AccessibilityAuthorization.NOT_GRANTED -> "未授权"
+            AccessibilityAuthorization.UNKNOWN -> "状态未知"
+        }
+        accessibilityToggle.isChecked = authorization == AccessibilityAuthorization.GRANTED
+        accessibilityToggle.contentDescription = "无障碍服务：$state，打开系统设置"
+    }
 
     private fun header(context: Context): View = FrameLayout(context).apply {
         val title = horizontal(context).apply {
@@ -152,27 +177,25 @@ class SettingsMenu(
     }
 
     private fun accessibilityPermissionRow(context: Context) = horizontal(context).apply {
-        val client = AccessibilityAccess.client(context)
-        val authorization = client.status().authorization
-        val state = when (authorization) {
-            AccessibilityAuthorization.GRANTED -> "已授权"
-            AccessibilityAuthorization.NOT_GRANTED -> "未授权"
-            AccessibilityAuthorization.UNKNOWN -> "状态未知"
-        }
         minimumHeight = context.dp(58)
         addView(label(context, "无障碍服务", 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
-        addView(menuSwitch(context, authorization == AccessibilityAuthorization.GRANTED).apply {
-            contentDescription = "无障碍服务：$state"
-        })
-        contentDescription = "无障碍服务：$state，打开系统设置"
-        setOnClickListener {
+        fun openSettings() {
+            // A switch click must display the actual authorization, not its tentative checked state.
+            refreshAuthorization()
             try {
-                context.startActivity(client.accessibilitySettingsIntent())
-                dialog.dismiss()
+                context.startActivity(accessibility.accessibilitySettingsIntent())
             } catch (_: android.content.ActivityNotFoundException) {
                 Toast.makeText(context, "无法打开系统无障碍设置", Toast.LENGTH_SHORT).show()
             }
         }
+        addView(accessibilityToggle.apply {
+            isEnabled = true
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { openSettings() }
+        })
+        contentDescription = "无障碍服务，打开系统设置"
+        setOnClickListener { openSettings() }
     }
 
     private fun permissionRow(context: Context, title: String) = horizontal(context).apply {

@@ -25,6 +25,7 @@ class UiHost(
     private lateinit var homePage: HomePage
     private var currentPage: android.view.View? = null
     private var ocrScreens: OcrPreviewScreens? = null
+    private var settingsMenu: SettingsMenu? = null
 
     init {
         homePage = HomePage(context,
@@ -65,8 +66,14 @@ class UiHost(
     }
 
     private fun openMenu() {
-        SettingsMenu(context, floatingPreviewEnabled,
-            onFloatingChanged = { floatingPreviewEnabled = it; currentPage?.let(::display) },
+        if (settingsMenu?.isShowing == true) return
+        settingsMenu = SettingsMenu(context, floatingPreviewEnabled,
+            onFloatingChanged = { enabled ->
+                floatingPreviewEnabled = enabled
+                val floating = getChildAt(1) as? FloatingPreview
+                if (enabled && floating == null && currentPage !is InspectorPreview) attachFloatingPreview()
+                else if (!enabled && floating != null) removeView(floating)
+            },
             onDestination = { destination ->
                 when (destination) {
                     MenuDestination.AI_MODEL -> display(AiModelPage(context, (context.applicationContext as com.freedom.FreedomApplication).aiModel) { display(homePage) })
@@ -83,16 +90,21 @@ class UiHost(
                     }
                 }
             }
-        ).show()
+        ).also { it.show() }
     }
 
     private fun showExport() { ExportPreview(context, onExport = onExport).show() }
 
     fun onOcrImageSelected(uri: Uri?) { ocrScreens?.onImageSelected(uri) }
 
-    fun onHostResumed() { ocrScreens?.onHostResumed() }
+    fun onHostResumed() {
+        settingsMenu?.onHostResumed()
+        ocrScreens?.onHostResumed()
+    }
 
     fun dispose() {
+        settingsMenu?.dismiss()
+        settingsMenu = null
         ocrScreens?.dispose()
         ocrScreens = null
     }
