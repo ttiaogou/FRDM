@@ -101,6 +101,7 @@ internal class GestureEngine(
             finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_or_stale_coordinates")
             return
         }
+        val trajectoryBounds = command.gesture.trajectoryBounds()
         val guard = GestureDispatchGuard { action ->
             synchronized(lock) {
                 if (!current(entry) || validator.validate(command) != null) false
@@ -108,7 +109,7 @@ internal class GestureEngine(
                     // The actual platform call is enclosed by the supplied current authorization.
                     var invoked = false
                     var accepted = false
-                    authorization.dispatchIfAllowed(entry.request) {
+                    authorization.dispatchIfAllowed(entry.request, trajectoryBounds) {
                         if (invoked || !current(entry)) false
                         else {
                             invoked = true

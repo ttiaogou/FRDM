@@ -20,7 +20,7 @@ import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.RuntimeActionReceipt
 import com.freedom.runtime.api.RuntimeTransaction
-import com.freedom.transactions.navigation.ComponentReturn
+import com.freedom.transactions.navigation.createComponentReturn
 import java.util.UUID
 import kotlin.random.Random
 
@@ -46,7 +46,7 @@ internal class DynamicReadingTransaction(
         var stableVersion = 0L
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null, val expected: Int? = null)
-    private val returning = ComponentReturn(runtime)
+    private val returning = createComponentReturn(runtime)
     @Volatile private var pending: Pending? = null
     private var owner: ChildAuthorization? = null
     private var entered: ReadingKind? = null

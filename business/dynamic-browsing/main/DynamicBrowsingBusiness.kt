@@ -9,6 +9,8 @@ import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.ActionResult
+import com.freedom.ocr.OcrRecognition
+import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.ChildResult
 import com.freedom.runtime.api.OperationLease
@@ -65,7 +67,13 @@ internal sealed interface ListStep {
 }
 
 /** Root feed selection and direct child authorization. Process registration remains DB-04. */
-class DynamicBrowsingBusiness(
+fun createDynamicBrowsingBusiness(
+    runtime: PublicRuntime,
+    capture: CaptureRuntime,
+    ocr: OcrRecognition
+): RuntimeBusiness = DynamicBrowsingBusiness(runtime, DynamicText(capture, ocr))
+
+internal class DynamicBrowsingBusiness(
     private val runtime: PublicRuntime,
     private val text: DynamicText = DynamicText()
 ) : RuntimeBusiness {

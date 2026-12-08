@@ -15,6 +15,7 @@ class RuntimePageObservationTest {
         @Volatile var rootId = "root-id"
         @Volatile var failure: ReadRejection? = null
         @Volatile var actionWindowAllowed = true
+        var actionAreaAllowed: (ScreenBounds) -> Boolean = { true }
         @Volatile var editorNode: NodeSnapshot? = null
         var editorCall: ((EditorOperation, EditorDispatchGuard) -> EditorOutcome)? = null
         override fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
@@ -40,7 +41,7 @@ class RuntimePageObservationTest {
         override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
             failure?.let { AccessibilityReadResult.Rejected(it) } ?: AccessibilityReadResult.Success(window)
         override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
-            if (actionWindowAllowed && expected == window) AccessibilityReadResult.Success(Unit)
+            if (actionWindowAllowed && expected == window && actionAreaAllowed(area)) AccessibilityReadResult.Success(Unit)
             else AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
         override fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> = error("not used")
         override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> {

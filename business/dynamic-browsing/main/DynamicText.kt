@@ -9,7 +9,7 @@ import com.freedom.runtime.api.PageSnapshot
 
 /** The sole optional dynamic-content OCR adapter. It receives only the existing read-only
  * capture and recognition roles. No image, recognized text or owner is retained. */
-class DynamicText(
+internal class DynamicText(
     private val capture: CaptureRuntime? = null,
     private val ocr: OcrRecognition? = null
 ) {

@@ -31,7 +31,7 @@ private fun NodeSnapshot.nodes(): Sequence<NodeSnapshot> = sequence {
 private fun NodeSnapshot.control() = clickable || longClickable || editable || password || hasClickAction == true
 
 /** A position is local to the current viewport, not an author/content identity. */
-data class DynamicCard(val slot: Int, val bounds: ScreenBounds, val safeRegions: List<ScreenBounds>)
+internal data class DynamicCard(val slot: Int, val bounds: ScreenBounds, val safeRegions: List<ScreenBounds>)
 
 /** Only current-viewport movement evidence, never a visited-content key. */
 internal data class FeedShape(val viewport: ScreenBounds, val rows: List<ScreenBounds>, val projection: List<Int>)

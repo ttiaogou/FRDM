@@ -88,7 +88,7 @@ internal class PageTree private constructor(
     }
 }
 
-enum class ReturnSource { CHAT, PROFILE }
+internal enum class ReturnSource { CHAT, PROFILE }
 
 internal fun backControl(
     tree: PageTree,
@@ -346,13 +346,25 @@ internal class Navigation(
 
 /** Public component-based return only. The authorized child declares source, control and
  * destination; the existing Navigation owns dispatch, receipts and stable return evidence. */
-class ComponentReturn(runtime: PublicRuntime) {
+interface ComponentReturn {
+    fun onActionResult(receipt: RuntimeActionReceipt)
+    fun returnTo(
+        auth: ChildAuthorization,
+        sourceMatches: (PageSnapshot) -> Boolean,
+        destination: (PageSnapshot) -> Boolean,
+        control: (PageSnapshot) -> ScreenBounds?
+    ): PageSnapshot?
+}
+
+fun createComponentReturn(runtime: PublicRuntime): ComponentReturn = ComponentReturnImpl(runtime)
+
+internal class ComponentReturnImpl(runtime: PublicRuntime) : ComponentReturn {
     private val navigation = Navigation(runtime)
     private val step = ActionStep()
 
-    fun onActionResult(receipt: RuntimeActionReceipt) = navigation.receipt(receipt)
+    override fun onActionResult(receipt: RuntimeActionReceipt) = navigation.receipt(receipt)
 
-    fun returnTo(
+    override fun returnTo(
         auth: ChildAuthorization,
         sourceMatches: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean,

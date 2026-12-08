@@ -114,12 +114,24 @@ class ConversationResult(
 
 /** Public conversation-detail child, created once per selected row. The caller owns the worker
  * and retries this same instance on fresh page evidence; no main-business admission here. */
-class ConversationTransaction(
+interface ConversationTransaction : RuntimeTransaction {
+    fun execute(auth: ChildAuthorization): ConversationResult
+    fun resultFor(auth: ChildAuthorization): ConversationResult?
+}
+
+fun createConversationTransaction(
+    runtime: PublicRuntime,
+    selected: ConversationEntry,
+    request: MessageRequest,
+    createMessage: (MessageTarget) -> MessageTransaction
+): ConversationTransaction = ConversationTransactionImpl(runtime, selected, request, createMessage)
+
+internal class ConversationTransactionImpl(
     private val runtime: PublicRuntime,
     private val selected: ConversationEntry,
     private val request: MessageRequest,
     private val createMessage: (MessageTarget) -> MessageTransaction
-) : RuntimeTransaction {
+) : ConversationTransaction {
     override val id = "conversation-" + UUID.randomUUID()
     override val needsPageText = true
 
@@ -148,11 +160,11 @@ class ConversationTransaction(
         return surface.takeIf { it.matchesOrigin(selected.peerName, chatWindow, originalAnchors.orEmpty()) }
     }
 
-    fun resultFor(auth: ChildAuthorization): ConversationResult? = final.takeIf { authorization === auth }
+    override fun resultFor(auth: ChildAuthorization): ConversationResult? = final.takeIf { authorization === auth }
 
     private fun retry(reason: String) = ConversationResult(ConversationOutcome.RETRYABLE, reason)
 
-    fun execute(auth: ChildAuthorization): ConversationResult {
+    override fun execute(auth: ChildAuthorization): ConversationResult {
         if (Looper.myLooper() == Looper.getMainLooper() || auth.owner != id || !busy.compareAndSet(false, true))
             return retry("WORKER_OR_INVOCATION_BUSY")
         try {
