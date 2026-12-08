@@ -134,6 +134,8 @@ internal class ObservationExporter(private val root: File, private val store: Ob
         var eventCount = 0
         var corruptCount = 0
         var attachmentsMissing = 0
+        var metricIndexOmitted = 0
+        var incidentIndexOmitted = 0
         var evidenceReferencesMissing = 0
         var referenceIndexLimited = 0
         val totalBytes = CountingOutputStream(BufferedOutputStream(output.outputStream()))
@@ -172,7 +174,13 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                                             else -> item
                                         }
                                     }
-                                    val event = decoded.copy(incident = incident)
+                                    // R2 stores and verifies actual attachment bytes. R3 will add frozen attachment export snapshots.
+                                    // Until then the archive must not claim a payload that is absent from the ZIP.
+                                    val event = decoded.copy(incident = incident, attachments = decoded.attachments.map { item ->
+                                        if (item.availability == com.freedom.observation.event.AttachmentAvailability.AVAILABLE)
+                                            item.copy(availability = com.freedom.observation.event.AttachmentAvailability.NOT_AVAILABLE,
+                                                missingReason = "ATTACHMENT_NOT_EXPORTED") else item
+                                    })
                                     val encoded = (ObservationCodec.encode(event) + "\n").toByteArray(StandardCharsets.UTF_8)
                                     entry.write(encoded)
                                     eventCount++
@@ -187,9 +195,10 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                                     event.metric?.let {
                                         if (metrics.size < MAX_INDEX_RECORDS) metrics +=
                                             "{\"eventId\":\"${event.eventId}\",\"sessionId\":\"${event.processSessionId}\",\"sequence\":${event.sequence},\"name\":\"${it.name}\",\"value\":${it.value},\"unit\":\"${it.unit}\"}"
+                                        else metricIndexOmitted++
                                     }
                                     event.incident?.let {
-                                        if (incidents.size < MAX_INDEX_RECORDS) incidents += incidentIndex(event)
+                                        if (incidents.size < MAX_INDEX_RECORDS) incidents += incidentIndex(event) else incidentIndexOmitted++
                                     }
                                     attachmentsMissing += event.attachments.count { it.availability.name != "AVAILABLE" }
                                 } catch (_: Exception) {
@@ -214,10 +223,13 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                 append("Sessions in snapshot: ${snapshots.size}\nEvents exported: $eventCount\n")
                 append("Incidents exported: ${incidents.size}\nMetrics exported: ${metrics.size}\n")
                 append("Corrupt or rejected lines: $corruptCount\nUnavailable attachment references: $attachmentsMissing\n")
+                append("Bounded index omissions: metrics=$metricIndexOmitted; incidents=$incidentIndexOmitted\n")
+                snapshots.forEach { snapshot -> append("Session ${snapshot.sessionId} loss checkpoint: ${snapshot.losses?.joinToString(",") ?: "UNKNOWN"}\n") }
+                append("Loss checkpoint columns: queueDrops,invalidInputs,internalFailures,persistenceFailures,storageDrops,historyEvictions,normalCycleRetired,attachmentFailures\n")
                 append("Missing evidence references: $evidenceReferencesMissing; reference index limited incidents: $referenceIndexLimited\n")
                 append("Runtime accepted=${stats.accepted}; processed=${stats.processed}; queueDrops=${stats.queueDrops}; ")
-                append("storageDrops=${stats.storageDrops}; persistenceFailures=${stats.persistenceFailures}; internalFailures=${stats.internalFailures}\n")
-                append("Missing: screenshots, OCR, node trees, and external attachments were not supplied to this observation store.\n")
+                append("storageDrops=${stats.storageDrops}; persistenceFailures=${stats.persistenceFailures}; internalFailures=${stats.internalFailures}; historyEvictions=${stats.historyEvictions}; normalCycleRetired=${stats.normalCycleRetired}; attachmentFailures=${stats.attachmentFailures}\n")
+                append("Attachment payload export is not yet included; missing payloads are explicitly marked. Screenshots, OCR and node trees are not captured by observation.\n")
             }
             digests += writeEntry(zip, "summary.txt") { it.write(summary.toByteArray(StandardCharsets.UTF_8)) }
             val manifest = manifestJson(snapshots, ranges.values.toList(), digests, corruptCount,
@@ -267,7 +279,7 @@ internal class ObservationExporter(private val root: File, private val store: Ob
         append("],\"corruptLines\":$corrupt,\"missingEvidenceReferences\":$missingEvidenceReferences,")
         append("\"referenceIndexLimitedIncidents\":$referenceIndexLimited,\"lost\":{\"queueDrops\":${stats.queueDrops},\"storageDrops\":${stats.storageDrops},")
         append("\"persistenceFailures\":${stats.persistenceFailures},\"internalFailures\":${stats.internalFailures}},")
-        append("\"missing\":[\"attachments_without_authorized_payload\",\"screenshots_not_in_scope\",\"node_trees_not_in_scope\"]}\n")
+        append("\"missing\":[\"attachment_payload_export_pending\",\"screenshots_not_in_scope\",\"node_trees_not_in_scope\"]}\n")
     }
 
     private fun incidentIndex(event: ObservationEvent): String {

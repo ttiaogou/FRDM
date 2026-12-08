@@ -11,10 +11,24 @@ internal object ObservationCodec {
     private const val MAX_ATTACHMENT_BYTES = 2L * 1024 * 1024
     private val code = Regex("[A-Za-z0-9][A-Za-z0-9_.:/-]{0,95}")
     private val fieldKey = Regex("[a-z][a-z0-9_]{0,47}")
+    private val forbiddenFieldParts = setOf("password", "passwd", "token", "secret", "credential", "body", "phone", "email", "contact", "account", "username", "raw", "api_key")
     private val secret = Regex("(?i)(?:\\b(?:password|passwd|token|secret|api[_ -]?key|authorization|bearer)\\b\\s*[:=]\\s*\\S+|\\bsk-[A-Za-z0-9_-]{12,}\\b|\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b)")
     private val control = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]")
 
-    fun validate(record: ObservationRecord): ObservationRejectReason? {
+    fun validate(record: ObservationRecord, submitting: Boolean = false): ObservationRejectReason? {
+        if (submitting && ((record.message.isNotEmpty() || record.attributes.isNotEmpty() || record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty()) && !record.nonSensitiveContentConfirmed))
+            return ObservationRejectReason.SENSITIVE_INPUT
+        if (submitting && record.attributes.keys.any { it.startsWith("obs_cycle_") }) return ObservationRejectReason.INVALID_INPUT
+        if (submitting && record.attributes.keys.any { key -> key in forbiddenFieldParts || key.split('_').any { it in forbiddenFieldParts } })
+            return ObservationRejectReason.SENSITIVE_INPUT
+        record.cycle?.let {
+            if (!isCode(it.kind) || !isCode(it.id) || record.attributes.size > MAX_ATTRIBUTES - 5 ||
+                (it.phase == ObservationCyclePhase.COMPLETE && record.result != ObservationResult.SUCCESS)) return ObservationRejectReason.INVALID_INPUT
+        }
+        if (submitting && record.incident != null) return ObservationRejectReason.INVALID_INPUT // generated snapshots are observation-owned
+        if ((record.incidentEndId == null) != (record.incidentEndReason == null) ||
+            record.incidentEndId?.let { !isCode(it) } == true || record.incidentEndReason?.let { !isCode(it) } == true ||
+            (record.incidentEndId != null && record.exception != null)) return ObservationRejectReason.INVALID_INPUT
         if (!isCode(record.component) || !isCode(record.eventType) ||
             (record.reason != null && !isCode(record.reason)) ||
             (record.stage != null && !isCode(record.stage))) return ObservationRejectReason.INVALID_INPUT
@@ -26,7 +40,7 @@ internal object ObservationCodec {
         }
         if (record.attributes.size > MAX_ATTRIBUTES || record.attributes.any { (key, value) ->
                 !fieldKey.matches(key) || !safeText(value, 128)
-            }) return if (record.attributes.values.any { secret.containsMatchIn(it) })
+            }) return if (record.attributes.values.any { secret.containsMatchIn(it) || phone.containsMatchIn(it) })
             ObservationRejectReason.SENSITIVE_INPUT else ObservationRejectReason.INVALID_INPUT
         record.exception?.let { e ->
             if (!isCode(e.type) || !isCode(e.errorCode) || !isCode(e.stage) ||
@@ -55,6 +69,22 @@ internal object ObservationCodec {
                     (a.availability == AttachmentAvailability.AVAILABLE && a.sha256 == null) ||
                     (a.availability != AttachmentAvailability.AVAILABLE && (a.missingReason == null || !isCode(a.missingReason)))
             }) return ObservationRejectReason.INVALID_INPUT
+        if (submitting) {
+            if (record.attachments.map { it.attachmentId }.distinct().size != record.attachments.size ||
+                record.attachmentContents.size > MAX_ATTACHMENTS ||
+                record.attachmentContents.values.sumOf { it.size.toLong() } > MAX_ATTACHMENT_BYTES ||
+                record.attachmentContents.any { (id, bytes) ->
+                    record.attachments.none { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE && it.sizeBytes == bytes.size.toLong() }
+                } || record.attachments.any { it.availability == AttachmentAvailability.AVAILABLE && it.attachmentId !in record.attachmentContents })
+                return ObservationRejectReason.INVALID_INPUT
+            // Reject unstructured attachment payloads unless their source explicitly confirms non-sensitive content.
+            // Raw text supplied as a file must still pass the common secret/control screening.
+            if (record.attachments.any { a ->
+                    val bytes = record.attachmentContents[a.attachmentId]
+                    bytes != null && a.mediaType.startsWith("text/") &&
+                        (bytes.size > 64 * 1024 || !safeText(String(bytes, Charsets.UTF_8), 64 * 1024))
+                }) return ObservationRejectReason.SENSITIVE_INPUT
+        }
         return null
     }
 
@@ -184,10 +214,11 @@ internal object ObservationCodec {
     }
 
     private fun nullable(value: String?) = value?.let(::quote) ?: "null"
-    private fun isCode(value: String) = value.length <= 96 && code.matches(value)
+    private fun isCode(value: String) = value.length <= 96 && code.matches(value) && !secret.containsMatchIn(value)
     private fun isMediaType(value: String) = value.length <= 96 && Regex("[a-z0-9.+-]+/[a-z0-9.+-]+").matches(value)
-    private fun safeText(value: String, max: Int) = value.length <= max && !control.containsMatchIn(value) && !secret.containsMatchIn(value)
-    private fun textRejectReason(value: String, max: Int) = if (value.length <= max && !control.containsMatchIn(value) && secret.containsMatchIn(value))
+    private val phone = Regex("(?<![A-Za-z0-9])(?:\\+?[0-9][0-9 ()-]{7,}[0-9])(?![A-Za-z0-9])")
+    private fun safeText(value: String, max: Int) = value.length <= max && !control.containsMatchIn(value) && !secret.containsMatchIn(value) && !phone.containsMatchIn(value)
+    private fun textRejectReason(value: String, max: Int) = if (value.length <= max && !control.containsMatchIn(value) && (secret.containsMatchIn(value) || phone.containsMatchIn(value)))
         ObservationRejectReason.SENSITIVE_INPUT else ObservationRejectReason.INVALID_INPUT
 
     private val EVENT_KEYS = setOf("schemaVersion", "eventId", "processSessionId", "sequence", "wallTimeMillis", "elapsedTimeNanos",

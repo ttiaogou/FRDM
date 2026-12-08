@@ -97,7 +97,11 @@
         "normalSessionRollsOldestOrdinaryEventsWithinEightMiB",
         "closeRequestsShutdownWithoutWaitingForBlockedWriter",
         "fatalEvidenceNeverSealsAsNormalAndRecoveryDistinguishesConfirmedCrash",
-        "processHostReusesObservationAcrossActivityOwners"
+        "processHostReusesObservationAcrossActivityOwners",
+        "incidentContinuationUsesStableScopeAndExplicitEndWithoutCrossLink",
+        "unconfirmedPayloadAndSensitiveFieldsAreRejectedBeforeQueueing",
+        "authorizedAttachmentBytesAreVerifiedStoredAndBadHashIsNotAvailable",
+        "onlyPersistedConfirmedNormalCycleReplacesPriorAcrossSessions"
       ]
     },
     {

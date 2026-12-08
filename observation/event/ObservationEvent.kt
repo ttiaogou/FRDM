@@ -87,6 +87,11 @@ data class ObservationAttachment(
     val missingReason: String? = null
 )
 
+enum class ObservationCyclePhase { START, STEP, COMPLETE, ABORT, DEFERRED }
+
+/** An explicit producer-confirmed retention boundary, not a business state machine. */
+data class ObservationCycle(val kind: String, val id: String, val phase: ObservationCyclePhase)
+
 /** Caller-supplied facts only. Free text is a short, non-sensitive diagnostic summary. */
 data class ObservationRecord(
     val level: ObservationLevel,
@@ -101,7 +106,12 @@ data class ObservationRecord(
     val exception: ObservationException? = null,
     val incident: ObservationIncident? = null,
     val metric: ObservationMetric? = null,
-    val attachments: List<ObservationAttachment> = emptyList()
+    val attachments: List<ObservationAttachment> = emptyList(),
+    val incidentEndId: String? = null,
+    val incidentEndReason: String? = null,
+    val nonSensitiveContentConfirmed: Boolean = false,
+    val attachmentContents: Map<String, ByteArray> = emptyMap(),
+    val cycle: ObservationCycle? = null
 ) {
     companion object {
         fun elapsedMetric(component: String, eventType: String, startedAtNanos: Long): ObservationRecord =
