@@ -88,7 +88,7 @@ internal class PageTree private constructor(
     }
 }
 
-enum class ReturnSource { CHAT, PROFILE }
+internal enum class ReturnSource { CHAT, PROFILE }
 
 internal fun backControl(
     tree: PageTree,

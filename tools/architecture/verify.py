@@ -131,6 +131,12 @@ def execution_public_symbols(path, source):
                                         "VerticalSwipeDirection", "GestureCoordinateContext", "GestureExecutionContext", "GestureIntentRequest"},
         "gesture/api/GesturePhysicalTypes.kt": {"ScreenRect"},
         "input/api/TextInput.kt": {"TextInput", "InputStatus", "InputResult"},
+        "business/private-messages/main/PrivateMessagesBusiness.kt": {"createPrivateMessagesBusiness"},
+        "transactions/conversation/ConversationTransaction.kt": {"ConversationEntry", "ConversationOutcome", "ConversationResult",
+                                                                  "ConversationTransaction", "createConversationTransaction"},
+        "transactions/message/MessageTransaction.kt": {"ConversationProof", "MessageTarget", "MessageMode", "MessageRequest",
+                                                        "MessageOutcome", "MessageResult", "MessageFact",
+                                                        "MessageTransaction", "createMessageTransaction"},
         "message/api/MessageParser.kt": {"MessageParser", "MessageDirection", "DirectionEvidence", "MessageKind",
                                         "ContentQuality", "TokenKind", "TokenSource", "ProjectionStatus", "OcrBatchStatus",
                                         "OcrFailure", "RowStatus", "ObservationStatus", "MessageObservationId",
@@ -267,7 +273,9 @@ def architecture(root):
     transaction_boundary(root)
     private_messages_boundary(root)
     reading_boundary(root)
-    independent_capability_boundary(root, tracked_paths(root))
+    paths = tracked_paths(root)
+    independent_capability_boundary(root, paths)
+    business_capability_boundary(root, paths)
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -707,7 +715,7 @@ def private_messages_boundary(root):
     app_sources = list((root / "app/src/main").rglob("*.kt"))
     references = [path for path in app_sources
                   if marker in code_without_comments(path.read_text(encoding="utf-8")) or
-                  re.search(r"\bPrivateMessagesBusiness\b", code_without_comments(path.read_text(encoding="utf-8")))]
+                  re.search(r"\b(?:PrivateMessagesBusiness|createPrivateMessagesBusiness)\b", code_without_comments(path.read_text(encoding="utf-8")))]
     if not module.exists():
         assert '":private-messages"' not in settings and "project(':private-messages')" not in app, "Private messages removal leaves build registration"
         assert not references, "Private messages removal leaves production references"
@@ -715,8 +723,8 @@ def private_messages_boundary(root):
     if host.exists():
         assert references == [host], "Private messages registration must belong to the process host alone"
         code = code_without_comments(host.read_text(encoding="utf-8"))
-        assert len(re.findall(r"\bPrivateMessagesBusiness\s*\(", code)) == 1, "Private messages must have one process registration"
-        assert re.search(r"runtimeImpl\.register\(\s*PrivateMessagesBusiness\s*\(", code), "Private messages not registered"
+        assert len(re.findall(r"\bcreatePrivateMessagesBusiness\s*\(", code)) == 1, "Private messages must have one process registration"
+        assert re.search(r"runtimeImpl\.register\(\s*createPrivateMessagesBusiness\s*\(", code), "Private messages not registered"
     assert '":private-messages"' in settings and 'file("business/private-messages")' in settings, "Private messages module not registered"
     assert "implementation project(':private-messages')" in app, "Private messages not packaged"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
@@ -856,6 +864,54 @@ def independent_capability_boundary(root, paths):
             if path in observation_hosts:
                 assert not re.search(r"\bobservation\s*\??\.\s*close\s*\(", source), f"Observation process lifetime bypass: {path}"
             assert not re.search(r"\b(?:ObservationPipeline|ObservationStore|ObservationExporter|ObservationEvent)\b", source), f"Observation internal implementation bypass: {path}"
+
+
+def business_capability_boundary(root, paths):
+    """Keep the host's construction-only role and hide business/transaction implementations."""
+    pm = "business/private-messages/main/PrivateMessagesBusiness.kt"
+    contracts = {
+        "transactions/conversation/ConversationTransaction.kt": ("ConversationTransaction", "ConversationTransactionImpl"),
+        "transactions/message/MessageTransaction.kt": ("MessageTransaction", "MessageTransactionImpl"),
+    }
+    for path in paths:
+        file = root / path
+        if Path(path).suffix not in {".kt", ".java"} or test_source(path) or not file.is_file():
+            continue
+        source = code_without_comments(file.read_text(encoding="utf-8"))
+        if path.startswith(("transactions/", "business/private-messages/")):
+            execution_public_symbols(path, source)
+        if path == pm:
+            assert re.search(r"^internal class PrivateMessagesBusiness\b", source, re.M), "Private messages implementation exposed"
+            assert re.search(r"^fun createPrivateMessagesBusiness\([\s\S]*?\): RuntimeBusiness\s*=", source, re.M), "Private messages entry must return runtime contract"
+        if path in contracts:
+            contract, implementation = contracts[path]
+            match = re.search(r"^interface " + contract + r"\s*:\s*RuntimeTransaction\s*\{([\s\S]*?)^\}", source, re.M)
+            assert match is not None, f"Missing transaction execution contract: {contract}"
+            assert set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == {"execute", "resultFor"}, f"Transaction capability expansion: {contract}"
+            assert re.search(r"^internal class " + implementation + r"\b", source, re.M), f"Transaction implementation exposed: {implementation}"
+        if not path.startswith("business/private-messages/"):
+            assert not re.search(r"\bPrivateMessagesBusiness\b", source), f"Private messages implementation bypass: {path}"
+            if path != RUNTIME_HOST:
+                assert not re.search(r"\bcreatePrivateMessagesBusiness\b|com\.freedom\.business\.privatemessages\.", source), f"Private messages entry bypass: {path}"
+        if not path.startswith("transactions/"):
+            assert not re.search(r"\b(?:ConversationTransactionImpl|MessageTransactionImpl|ProfileTransaction|ReturnSource|retryHandoff)\b", source), f"Transaction implementation bypass: {path}"
+            if path != RUNTIME_HOST:
+                assert not re.search(r"\b(?:createConversationTransaction|createMessageTransaction|MessageTransaction|MessageTarget|ConversationProof|MessageFact|MessageResult|MessageOutcome)\b", source), f"Transaction construction or nested child bypass: {path}"
+                if not path.startswith("business/"):
+                    assert not re.search(r"com\.freedom\.transactions\.|\b(?:ConversationTransaction|ConversationEntry|ConversationResult|ConversationOutcome|MessageRequest|MessageMode)\b", source), f"Business transaction access bypass: {path}"
+        if path == RUNTIME_HOST:
+            assert not re.search(r"\b(?:ConversationTransaction|MessageTransaction)\s*\(", source), "Host directly constructs transaction implementation"
+            assert not re.search(r"\.\s*(?:execute|resultFor|retryHandoff)\s*\(", source), "Host must not execute transactions"
+            assert not re.search(r"^\s*(?:public\s+|internal\s+)?fun\s+(?:messageTransaction|conversationTransaction)\s*\(", source, re.M), "Host exposes transaction factory to UI"
+        if path.startswith("app/src/main/java/com/freedom/ui/"):
+            allowed = {
+                "app/src/main/java/com/freedom/ui/home/HomePage.kt": {"runtime"},
+                "app/src/main/java/com/freedom/ui/UiHost.kt": {"aiModel", "ocrManager"},
+                "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt": {"reportFloating"},
+            }.get(path, set())
+            actual = set(re.findall(r"\bFreedomApplication\s*\)\s*\.\s*(\w+)", source))
+            assert actual <= allowed, f"UI host capability bypass: {path}: {sorted(actual - allowed)}"
+            assert not re.search(r"\b(?:runtimeImpl|aiOwner|ocrOwner|conversationData|messageTransaction|conversationTransaction)\b", source), f"UI host owner bypass: {path}"
 
 
 def main():

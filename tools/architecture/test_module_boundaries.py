@@ -477,6 +477,36 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.runtime_capability_boundary(self.root, [name])
             path.unlink()
 
+    def test_business_capability_rejects_implementation_and_host_bypass(self):
+        cases = (
+            ("business/private-messages/main/Inbox.kt", "class ExposedInbox {}"),
+            ("transactions/navigation/Navigation.kt", "enum class ReturnSource { CHAT }"),
+            ("transactions/profile/ProfileTransaction.kt", "class ProfileTransaction {}"),
+            ("business/example/Example.kt", "val child: MessageTransaction"),
+            ("app/src/main/java/com/freedom/ui/Other.kt", "val business = createPrivateMessagesBusiness(runtime, data, factory)"),
+            ("app/src/main/java/com/freedom/ui/Other.kt", "val child: ConversationTransaction"),
+            (verify.RUNTIME_HOST, "child.execute(auth, request)"),
+            (verify.RUNTIME_HOST, "fun messageTransaction(target: MessageTarget): MessageTransaction = factory(target)"),
+            ("app/src/main/java/com/freedom/ui/home/HomePage.kt", "(context.applicationContext as FreedomApplication).ocrManager"),
+        )
+        for path, source in cases:
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(source, encoding="utf-8")
+            with self.subTest(path=path, source=source), self.assertRaises(AssertionError):
+                verify.business_capability_boundary(self.root, [path])
+        positives = {
+            "transactions/navigation/Navigation.kt": "internal enum class ReturnSource { CHAT }",
+            "app/src/main/java/com/freedom/ui/home/HomePage.kt": "(context.applicationContext as FreedomApplication).runtime",
+            "business/example/Example.kt": "val child: ConversationTransaction",
+            verify.RUNTIME_HOST: "private fun messageTransaction(target: MessageTarget): MessageTransaction = createMessageTransaction(target)",
+        }
+        for path, source in positives.items():
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(source, encoding="utf-8")
+        verify.business_capability_boundary(self.root, list(positives))
+
     def test_private_messages_retirement_rejects_remaining_process_reference(self):
         (self.root / "settings.gradle.kts").write_text("", encoding="utf-8")
         host = self.root / verify.RUNTIME_HOST

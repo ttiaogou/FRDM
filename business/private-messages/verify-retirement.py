@@ -30,8 +30,8 @@ def retire(root):
     remove_line(root, "settings.gradle.kts", 'project(":private-messages").projectDir')
     remove_line(root, "app/build.gradle", "implementation project(':private-messages')")
     host = "app/src/main/java/com/freedom/FreedomApplication.kt"
-    remove_line(root, host, "import com.freedom.business.privatemessages.PrivateMessagesBusiness")
-    remove_line(root, host, "runtimeImpl.register(PrivateMessagesBusiness(")
+    remove_line(root, host, "import com.freedom.business.privatemessages.createPrivateMessagesBusiness")
+    remove_line(root, host, "runtimeImpl.register(createPrivateMessagesBusiness(")
 
     ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
     data = json.loads(ledger.read_text(encoding="utf-8"))
@@ -50,7 +50,7 @@ def retire(root):
 
     run(root, "git", "add", "-A")
     paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0")
-    residue = re.compile(r"com\.freedom\.business\.privatemessages|\bPrivateMessagesBusiness\b|:private-messages")
+    residue = re.compile(r"com\.freedom\.business\.privatemessages|\b(?:PrivateMessagesBusiness|createPrivateMessagesBusiness)\b|:private-messages")
     for name in paths:
         path = root / name
         if (not name or name.startswith("docs/") or name.startswith("tools/architecture/")
