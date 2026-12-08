@@ -3,10 +3,12 @@ package com.freedom.observation.export
 import com.freedom.observation.api.ObservationExportResult
 import com.freedom.observation.api.ObservationExportStatus
 import com.freedom.observation.api.ObservationStats
+import com.freedom.observation.event.AttachmentAvailability
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.storage.ObservationStore
 import java.io.BufferedOutputStream
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -38,23 +40,6 @@ internal class ObservationExporter(private val root: File, private val store: Ob
             safeCallback(callback, ObservationExportResult(ObservationExportStatus.BUSY, reason = "EXPORT_ALREADY_RUNNING"))
             return Handle {}
         }
-        val exportDirectory = File(root.canonicalFile, "export")
-        if (exportDirectory.exists()) {
-            val canonicalExport = exportDirectory.canonicalFile
-            if (!exportDirectory.isDirectory || canonicalExport.parentFile != root.canonicalFile || canonicalExport.name != "export") {
-                PROCESS_ACTIVE.set(false)
-                safeCallback(callback, ObservationExportResult(ObservationExportStatus.FAILED, reason = "EXPORT_STORAGE_UNAVAILABLE"))
-                return Handle {}
-            }
-            exportDirectory.listFiles()?.filter { it.name.startsWith("export-") }?.forEach { file ->
-                if (!file.name.startsWith("export-$PROCESS_ID-") || file.name.endsWith(".partial")) file.delete()
-            }
-            if (exportDirectory.listFiles()?.any { it.name.startsWith("export-$PROCESS_ID-") && it.name.endsWith(".zip") } == true) {
-                PROCESS_ACTIVE.set(false)
-                safeCallback(callback, ObservationExportResult(ObservationExportStatus.BUSY, reason = "EXPORT_ARTIFACT_PENDING"))
-                return Handle {}
-            }
-        }
         val cancelled = AtomicBoolean(false)
         val thread = Thread({
             var result: ObservationExportResult
@@ -64,10 +49,17 @@ internal class ObservationExporter(private val root: File, private val store: Ob
             try {
                 if (closed.get()) cancelled.set(true)
                 checkActive(cancelled)
-                snapshots = store.snapshotSessions()
-                val exportDir = exportDirectory
+                val exportDir = File(root.canonicalFile, "export")
                 if (!exportDir.exists() && !exportDir.mkdirs()) error("EXPORT_STORAGE_UNAVAILABLE")
-                require(exportDir.canonicalFile.parentFile == root.canonicalFile && exportDir.canonicalFile.name == "export")
+                require(exportDir.isDirectory && exportDir.canonicalFile.parentFile == root.canonicalFile && exportDir.canonicalFile.name == "export")
+                exportDir.listFiles().orEmpty().filter { it.name.startsWith("export-") }.forEach { file ->
+                    if (!file.name.startsWith("export-$PROCESS_ID-") || file.name.endsWith(".partial"))
+                        check(file.delete() || !file.exists()) { "EXPORT_CLEANUP_FAILED" }
+                }
+                if (exportDir.listFiles().orEmpty().any { it.name.startsWith("export-$PROCESS_ID-") && it.name.endsWith(".zip") })
+                    error("EXPORT_ARTIFACT_PENDING")
+                checkActive(cancelled)
+                snapshots = store.snapshotSessions()
                 temporary = File(exportDir, "export-$PROCESS_ID-${UUID.randomUUID()}.zip.partial")
                 finished = File(exportDir, temporary!!.name.removeSuffix(".partial"))
                 writeArchive(temporary!!, snapshots, stats, cancelled)
@@ -81,15 +73,19 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                 finished?.delete()
                 val code = when {
                     cancelled.get() || Thread.currentThread().isInterrupted || error.message == "CANCELLED" -> "CANCELLED"
-                    error.message == "EXPORT_TEMP_LIMIT" -> "EXPORT_TEMP_LIMIT"
+                    error.message in setOf("EXPORT_TEMP_LIMIT", "EXPORT_ARTIFACT_PENDING", "EXPORT_CLEANUP_FAILED") -> error.message!!
                     else -> "EXPORT_FAILED"
                 }
-                result = ObservationExportResult(if (code == "CANCELLED") ObservationExportStatus.CANCELLED else ObservationExportStatus.FAILED,
+                result = ObservationExportResult(when (code) {
+                    "CANCELLED" -> ObservationExportStatus.CANCELLED
+                    "EXPORT_ARTIFACT_PENDING" -> ObservationExportStatus.BUSY
+                    else -> ObservationExportStatus.FAILED
+                },
                     reason = code)
             } finally {
                 snapshots.forEach { runCatching { it.close() } }
-                PROCESS_ACTIVE.set(false)
                 worker = null
+                PROCESS_ACTIVE.set(false)
             }
             safeCallback(callback, result)
         }, "Freedom-Observation-Export").apply { isDaemon = true }
@@ -111,6 +107,7 @@ internal class ObservationExporter(private val root: File, private val store: Ob
     private fun stop(thread: Thread) { thread.interrupt() }
 
     private data class FileDigest(val path: String, val bytes: Long, val sha256: String)
+    private data class AttachmentRef(val event: ObservationEvent, val id: String, val path: String, val size: Long)
     private data class SessionRange(
         val sessionId: String,
         var first: Long? = null,
@@ -131,6 +128,8 @@ internal class ObservationExporter(private val root: File, private val store: Ob
         val metrics = ArrayList<String>()
         val incidents = ArrayList<String>()
         val eventIds = HashSet<String>()
+        val attachmentRefs = ArrayList<AttachmentRef>()
+        var attachmentBytes = 0L
         var eventCount = 0
         var corruptCount = 0
         var attachmentsMissing = 0
@@ -143,17 +142,24 @@ internal class ObservationExporter(private val root: File, private val store: Ob
             val eventsDigest = writeEntry(zip, "events.jsonl") { entry ->
                 snapshots.forEach { snapshot ->
                     checkActive(cancelled)
+                    eventIds.clear() // evidence references are session-local
+                    var previousSequence = 0L
                     var remaining = snapshot.byteLimit
-                    LimitedInputStream(snapshot.input, snapshot.byteLimit).use { input ->
+                    LimitedInputStream(BufferedInputStream(snapshot.input), snapshot.byteLimit).use { input ->
                             while (remaining > 0) {
                                 checkActive(cancelled)
-                                val line = readBoundedLine(input, remaining, MAX_EVENT_LINE_BYTES)
+                                val line = readBoundedLine(input, remaining, MAX_EVENT_LINE_BYTES, cancelled)
                                 if (line == null) break
                                 remaining = input.remaining
                                 if (line.oversized) { corruptCount++; continue }
-                                try {
-                                    val decoded = ObservationCodec.decode(String(line.bytes, StandardCharsets.UTF_8))
-                                    if (decoded.processSessionId != snapshot.sessionId) error("SESSION_MISMATCH")
+                                val decoded = try {
+                                    ObservationCodec.decode(String(line.bytes, StandardCharsets.UTF_8))
+                                } catch (_: Exception) { corruptCount++; continue }
+                                if (decoded.processSessionId != snapshot.sessionId || decoded.sequence <= previousSequence || decoded.eventId in eventIds) {
+                                    corruptCount++; continue
+                                }
+                                previousSequence = decoded.sequence
+                                run {
                                     val incident = decoded.incident?.let { item ->
                                         val indexLimited = eventIds.size >= MAX_EXPORTED_EVENTS
                                         val missing = item.evidenceEventIds.filterNot { it == decoded.eventId || it in eventIds }
@@ -174,12 +180,25 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                                             else -> item
                                         }
                                     }
-                                    // R2 stores and verifies actual attachment bytes. R3 will add frozen attachment export snapshots.
-                                    // Until then the archive must not claim a payload that is absent from the ZIP.
                                     val event = decoded.copy(incident = incident, attachments = decoded.attachments.map { item ->
-                                        if (item.availability == com.freedom.observation.event.AttachmentAvailability.AVAILABLE)
-                                            item.copy(availability = com.freedom.observation.event.AttachmentAvailability.NOT_AVAILABLE,
-                                                missingReason = "ATTACHMENT_NOT_EXPORTED") else item
+                                        if (item.availability != AttachmentAvailability.AVAILABLE) item
+                                        else {
+                                            checkActive(cancelled)
+                                            if (attachmentRefs.size >= MAX_ATTACHMENT_ENTRIES || attachmentBytes + item.sizeBytes > MAX_EXPORT_BYTES) {
+                                                item.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EXPORT_ATTACHMENT_LIMIT")
+                                            } else {
+                                                val bytes = store.readAttachment(decoded, item.attachmentId)
+                                                if (bytes == null) item.copy(availability = AttachmentAvailability.CORRUPT,
+                                                    missingReason = "ATTACHMENT_MISSING_OR_HASH_MISMATCH")
+                                                else {
+                                                    val key = MessageDigest.getInstance("SHA-256")
+                                                        .digest("${decoded.processSessionId}:${decoded.eventId}:${item.attachmentId}".toByteArray(Charsets.UTF_8)).toHex()
+                                                    attachmentRefs += AttachmentRef(decoded, item.attachmentId, "attachments/$key.bin", bytes.size.toLong())
+                                                    attachmentBytes += bytes.size
+                                                    item
+                                                }
+                                            }
+                                        }
                                     })
                                     val encoded = (ObservationCodec.encode(event) + "\n").toByteArray(StandardCharsets.UTF_8)
                                     entry.write(encoded)
@@ -201,14 +220,26 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                                         if (incidents.size < MAX_INDEX_RECORDS) incidents += incidentIndex(event) else incidentIndexOmitted++
                                     }
                                     attachmentsMissing += event.attachments.count { it.availability.name != "AVAILABLE" }
-                                } catch (_: Exception) {
-                                    corruptCount++
                                 }
                             }
                     }
                 }
             }
             digests += eventsDigest
+            for (ref in attachmentRefs) {
+                checkActive(cancelled)
+                val bytes = store.readAttachment(ref.event, ref.id) ?: error("ATTACHMENT_CHANGED_DURING_EXPORT")
+                require(bytes.size.toLong() == ref.size)
+                digests += writeEntry(zip, ref.path) { it.write(bytes) }
+            }
+            if (attachmentRefs.isNotEmpty()) {
+                digests += writeEntry(zip, "attachments/index.jsonl") { entry ->
+                    attachmentRefs.forEach { ref ->
+                        checkActive(cancelled)
+                        entry.write(("{\"sessionId\":\"${ref.event.processSessionId}\",\"eventId\":\"${ref.event.eventId}\",\"attachmentId\":\"${ref.id}\",\"path\":\"${ref.path}\"}\n").toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
             if (incidents.isNotEmpty()) {
                 digests += writeEntry(zip, "incidents/incidents.jsonl") { entry ->
                     incidents.forEach { entry.write((it + "\n").toByteArray(StandardCharsets.UTF_8)) }
@@ -229,16 +260,17 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                 append("Missing evidence references: $evidenceReferencesMissing; reference index limited incidents: $referenceIndexLimited\n")
                 append("Runtime accepted=${stats.accepted}; processed=${stats.processed}; queueDrops=${stats.queueDrops}; ")
                 append("storageDrops=${stats.storageDrops}; persistenceFailures=${stats.persistenceFailures}; internalFailures=${stats.internalFailures}; historyEvictions=${stats.historyEvictions}; normalCycleRetired=${stats.normalCycleRetired}; attachmentFailures=${stats.attachmentFailures}\n")
-                append("Attachment payload export is not yet included; missing payloads are explicitly marked. Screenshots, OCR and node trees are not captured by observation.\n")
+                append("Verified attachments exported: ${attachmentRefs.size}; bytes: $attachmentBytes\n")
+                append("Missing or unauthorized payloads are explicitly marked. Observation does not capture screenshots, OCR or node trees itself.\n")
             }
             digests += writeEntry(zip, "summary.txt") { it.write(summary.toByteArray(StandardCharsets.UTF_8)) }
             val manifest = manifestJson(snapshots, ranges.values.toList(), digests, corruptCount,
-                evidenceReferencesMissing, referenceIndexLimited, stats)
+                evidenceReferencesMissing, referenceIndexLimited, attachmentsMissing, metricIndexOmitted, incidentIndexOmitted, stats)
             digests += writeEntry(zip, "manifest.json") { it.write(manifest.toByteArray(StandardCharsets.UTF_8)) }
             checkActive(cancelled)
         }
         check(totalBytes.count <= MAX_EXPORT_BYTES) { "EXPORT_TEMP_LIMIT" }
-        verifyArchive(output, digests)
+        verifyArchive(output, digests, cancelled)
     }
 
     private fun writeEntry(zip: ZipOutputStream, name: String, write: (OutputStream) -> Unit): FileDigest {
@@ -264,6 +296,9 @@ internal class ObservationExporter(private val root: File, private val store: Ob
         corrupt: Int,
         missingEvidenceReferences: Int,
         referenceIndexLimited: Int,
+        attachmentsMissing: Int,
+        metricIndexOmitted: Int,
+        incidentIndexOmitted: Int,
         stats: ObservationStats
     ): String = buildString {
         append("{\"formatVersion\":1,\"files\":[")
@@ -274,12 +309,15 @@ internal class ObservationExporter(private val root: File, private val store: Ob
             "{\"sessionId\":\"${snapshot.sessionId}\",\"sealed\":${snapshot.sealed},\"snapshotBytes\":${snapshot.byteLimit}," +
                 "\"firstSequence\":${range.first ?: "null"}," +
                 "\"lastSequence\":${range.last ?: "null"},\"firstWallTimeMillis\":${range.firstWall ?: "null"}," +
-                "\"lastWallTimeMillis\":${range.lastWall ?: "null"},\"eventCount\":${range.count}}"
+                "\"lastWallTimeMillis\":${range.lastWall ?: "null"},\"eventCount\":${range.count}," +
+                "\"lossCheckpoint\":${snapshot.losses?.joinToString(prefix = "[", postfix = "]") ?: "null"}}"
         })
         append("],\"corruptLines\":$corrupt,\"missingEvidenceReferences\":$missingEvidenceReferences,")
         append("\"referenceIndexLimitedIncidents\":$referenceIndexLimited,\"lost\":{\"queueDrops\":${stats.queueDrops},\"storageDrops\":${stats.storageDrops},")
-        append("\"persistenceFailures\":${stats.persistenceFailures},\"internalFailures\":${stats.internalFailures}},")
-        append("\"missing\":[\"attachment_payload_export_pending\",\"screenshots_not_in_scope\",\"node_trees_not_in_scope\"]}\n")
+        append("\"persistenceFailures\":${stats.persistenceFailures},\"internalFailures\":${stats.internalFailures},\"invalidInputs\":${stats.invalidInputs},\"historyEvictions\":${stats.historyEvictions},\"normalCycleRetired\":${stats.normalCycleRetired},\"attachmentFailures\":${stats.attachmentFailures}},")
+        append("\"unavailableAttachments\":$attachmentsMissing,\"metricIndexOmitted\":$metricIndexOmitted,\"incidentIndexOmitted\":$incidentIndexOmitted,")
+        append("\"lossCheckpointColumns\":[\"queueDrops\",\"invalidInputs\",\"internalFailures\",\"persistenceFailures\",\"storageDrops\",\"historyEvictions\",\"normalCycleRetired\",\"attachmentFailures\"],")
+        append("\"missing\":[\"screenshots_not_captured_by_observation\",\"node_trees_not_captured_by_observation\"]}\n")
     }
 
     private fun incidentIndex(event: ObservationEvent): String {
@@ -292,9 +330,12 @@ internal class ObservationExporter(private val root: File, private val store: Ob
             "\"captureState\":\"${incident.captureState.name}\",\"missingReason\":$missing,\"evidenceEventIds\":[$references]}"
     }
 
-    private fun verifyArchive(file: File, expected: List<FileDigest>) {
+    private fun verifyArchive(file: File, expected: List<FileDigest>, cancelled: AtomicBoolean) {
         java.util.zip.ZipFile(file).use { zip ->
+            val names = zip.entries().toList().map { it.name }
+            require(names.size == expected.size && names.toSet() == expected.map { it.path }.toSet())
             expected.forEach { item ->
+                checkActive(cancelled)
                 val entry = zip.getEntry(item.path) ?: error("EXPORT_ENTRY_MISSING")
                 require(entry.size == item.bytes)
                 val digest = MessageDigest.getInstance("SHA-256")
@@ -302,6 +343,7 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                 zip.getInputStream(entry).use { input ->
                     val buffer = ByteArray(8192)
                     while (true) {
+                        checkActive(cancelled)
                         val read = input.read(buffer)
                         if (read < 0) break
                         digest.update(buffer, 0, read); count += read
@@ -314,12 +356,13 @@ internal class ObservationExporter(private val root: File, private val store: Ob
 
     private data class ReadLine(val bytes: ByteArray, val oversized: Boolean)
 
-    private fun readBoundedLine(input: LimitedInputStream, maximumRemaining: Long, limit: Int): ReadLine? {
+    private fun readBoundedLine(input: LimitedInputStream, maximumRemaining: Long, limit: Int, cancelled: AtomicBoolean): ReadLine? {
         if (maximumRemaining <= 0) return null
         val bytes = ByteArrayOutputStream()
         var oversized = false
         var consumed = 0L
         while (consumed < maximumRemaining) {
+            if (consumed % 4096L == 0L) checkActive(cancelled)
             val next = input.read()
             if (next < 0) break
             consumed++
@@ -355,7 +398,7 @@ internal class ObservationExporter(private val root: File, private val store: Ob
 
     private fun checkActive(cancelled: AtomicBoolean) { check(!cancelled.get() && !Thread.currentThread().isInterrupted) { "CANCELLED" } }
     private fun safeCallback(callback: (ObservationExportResult) -> Unit, result: ObservationExportResult) {
-        try { callback(result) } catch (_: Exception) { }
+        try { callback(result) } catch (_: Exception) { result.file?.delete() }
     }
     private fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
 
@@ -364,6 +407,7 @@ internal class ObservationExporter(private val root: File, private val store: Ob
         private val PROCESS_ID = UUID.randomUUID().toString()
         private const val MAX_EXPORT_BYTES = 64L * 1024 * 1024
         private const val MAX_EVENT_LINE_BYTES = ObservationCodec.MAX_EVENT_BYTES
+        private const val MAX_ATTACHMENT_ENTRIES = 1024
         private const val MAX_INDEX_RECORDS = 10_000
         private const val MAX_EXPORTED_EVENTS = 100_000
     }
