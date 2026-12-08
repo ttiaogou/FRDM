@@ -102,7 +102,7 @@ class UiHost(
                             com.freedom.ocr.OcrPluginInstaller(context, com.freedom.BuildConfig.OCR_PLUGIN_CATALOG_URL),
                             onOcrImagePicker,
                             allowOcrActivityWake,
-                        ).also { it.showManager() }
+                        ).also { it.showManager(allowWake = true) }
                     }
                 }
             }

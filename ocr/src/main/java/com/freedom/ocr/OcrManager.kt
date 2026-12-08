@@ -764,7 +764,9 @@ class OcrManager private constructor(context: android.content.Context, hostVersi
 
     fun discoverInstalledPlugins(): List<InstalledOcrPlugin> = host.discoverInstalled()
 
-    fun discoverInstalledPluginsWithDiagnostics(): OcrPluginDiscoveryReport = host.discoverInstalledWithDiagnostics()
+    fun discoverInstalledPluginsWithDiagnostics(
+        allowActivityWake: () -> Boolean = { false },
+    ): OcrPluginDiscoveryReport = host.discoverInstalledWithDiagnostics(allowActivityWake = allowActivityWake)
 
     fun setPluginEnabled(packageName: String, enabled: Boolean) {
         val retired = synchronized(activeRequestLock) {

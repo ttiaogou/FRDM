@@ -59,7 +59,7 @@ class MainActivity : Activity() {
                 uiEvent(event, if (success) ObservationResult.SUCCESS else ObservationResult.FAILURE, detail)
             },
             onOcrImagePicker = ::launchOcrImagePicker,
-            allowOcrActivityWake = { foregroundResumed && hasWindowFocus() && !isFinishing && !isDestroyed },
+            allowOcrActivityWake = { foregroundResumed && !isFinishing && !isDestroyed },
         )
         setContentView(requireNotNull(uiHost))
         if (savedInstanceState?.getBoolean("settings_open") == true) uiHost?.restoreSettings()

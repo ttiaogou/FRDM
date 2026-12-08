@@ -315,6 +315,7 @@
         "api23Through25AreRejectedBeforePluginPlatformCalls",
         "v1AdmissionRequiresExplicitProtocolAndRejectsIncompatibleVersion",
         "wakeRequiresExplicitActivationTrustAndEnabledState",
+        "wakeIsLimitedToOneAttemptForConnectionFailures",
         "disabledSystemComponentsAreNotEligible",
         "diagnosticFactsKeepRequestIdentityAndDropRawFailureText",
         "lateRequestDiagnosticsCannotBorrowNewCorrelation",

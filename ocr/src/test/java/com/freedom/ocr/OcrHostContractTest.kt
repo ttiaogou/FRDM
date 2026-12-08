@@ -147,6 +147,19 @@ class OcrHostContractTest {
     }
 
     @Test
+    fun wakeIsLimitedToOneAttemptForConnectionFailures() {
+        assertTrue(ocrProbeMayWake(OcrPluginFailureKind.BIND_REJECTED, false))
+        assertTrue(ocrProbeMayWake(OcrPluginFailureKind.BIND_TIMEOUT, false))
+        assertTrue(ocrProbeMayWake(OcrPluginFailureKind.SERVICE_NOT_DISCOVERED, false))
+        assertFalse(ocrProbeMayWake(OcrPluginFailureKind.BIND_REJECTED, true))
+        assertFalse(ocrProbeMayWake(OcrPluginFailureKind.PERMISSION_DENIED, false))
+        assertFalse(ocrProbeMayWake(OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE, false))
+        assertFalse(ocrProbeMayWake(OcrPluginFailureKind.PLUGIN_DISABLED, false))
+        assertFalse(ocrProbeMayWake(OcrPluginFailureKind.PLUGIN_NOT_INSTALLED, false))
+        assertFalse(ocrProbeMayWake(OcrPluginFailureKind.OCR_TIMEOUT, false))
+    }
+
+    @Test
     fun disabledSystemComponentsAreNotEligible() {
         assertTrue(isOcrComponentDisabled(PackageManager.COMPONENT_ENABLED_STATE_DISABLED))
         assertTrue(isOcrComponentDisabled(PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER))

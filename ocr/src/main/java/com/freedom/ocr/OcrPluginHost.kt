@@ -156,6 +156,7 @@ class OcrPluginHost(context: Context, private val hostVersionCode: Long) {
         var eligible = 0
         var queryCompleted = false
         var failureKind = OcrPluginFailureKind.UNKNOWN
+        var wakeAttempted = false
         fun report(plugin: InstalledOcrPlugin? = null) = OcrPluginDiscoveryReport(
             listOfNotNull(plugin), attempts, candidates, eligible, queryCompleted,
             failures.toList(), if (plugin == null) failureKind else null,
@@ -223,10 +224,14 @@ class OcrPluginHost(context: Context, private val hostVersionCode: Long) {
             }
             val retryable = failureKind.isRetryable() || failureKind == OcrPluginFailureKind.SERVICE_NOT_DISCOVERED
             if (attempt >= maxAttempts || !retryable) break
-            val wake = wakePlugin(FREEDOM_OCR_PACKAGE, allowActivityWake)
-            failures += "插件唤醒结果：$wake"
-            onEvent(OcrPluginHostEvent(OcrPluginHostStage.WAKE_RESULT, attempt, FREEDOM_OCR_PACKAGE, detail = wake))
-            onDiagnostic("OCR_WAKE attempt=$attempt package=$FREEDOM_OCR_PACKAGE result=$wake")
+            if (ocrProbeMayWake(failureKind, wakeAttempted)) {
+                val wake = wakePlugin(FREEDOM_OCR_PACKAGE, allowActivityWake)
+                // A denied foreground check does not consume the one activation attempt.
+                wakeAttempted = wake != "WAKE_SKIPPED_SERVICE_ONLY"
+                failures += "插件唤醒结果：$wake"
+                onEvent(OcrPluginHostEvent(OcrPluginHostStage.WAKE_RESULT, attempt, FREEDOM_OCR_PACKAGE, detail = wake))
+                onDiagnostic("OCR_WAKE attempt=$attempt package=$FREEDOM_OCR_PACKAGE result=$wake")
+            }
             SystemClock.sleep(DISCOVERY_RETRY_DELAY_MS * attempt)
         }
         return report() to null
@@ -513,6 +518,14 @@ internal fun evaluateOcrCompatibility(
 
 internal fun ocrHostPlatformFailure(sdkInt: Int): OcrPluginFailureKind? =
     if (sdkInt < 26) OcrPluginFailureKind.UNSUPPORTED_PLATFORM else null
+
+/** A probe may attempt activation once, and only for connection/discovery failures. */
+internal fun ocrProbeMayWake(failure: OcrPluginFailureKind, attempted: Boolean): Boolean =
+    !attempted && failure in setOf(
+        OcrPluginFailureKind.BIND_REJECTED, OcrPluginFailureKind.BIND_TIMEOUT,
+        OcrPluginFailureKind.SERVICE_NOT_DISCOVERED, OcrPluginFailureKind.BINDER_DIED,
+        OcrPluginFailureKind.SERVICE_DISCONNECTED,
+    )
 
 /** Activity activation is a user-facing fallback, not an ordinary Binder recovery action. */
 internal fun ocrActivityWakeRejection(

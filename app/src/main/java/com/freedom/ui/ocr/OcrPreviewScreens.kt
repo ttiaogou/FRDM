@@ -40,6 +40,8 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /** OCR UI uses the process-owned Manager for both management and foreground image tests. */
 class OcrPreviewScreens(
@@ -58,6 +60,7 @@ class OcrPreviewScreens(
     @Volatile private var disposed = false
     private var managerVisible = false
     private var managerGeneration = 0L
+    private var managerScanGeneration: Long? = null
     @Volatile private var testGeneration = 0L
     private var managerStatus: TextView? = null
     private var pluginRows: LinearLayout? = null
@@ -97,14 +100,20 @@ class OcrPreviewScreens(
         managerDialog = null
     }
 
-    private fun refreshManager(loadCatalog: Boolean) {
+    private fun refreshManager(loadCatalog: Boolean, allowWake: Boolean = false) {
         if (disposed || !managerVisible) return
         val token = ++managerGeneration
+        managerScanGeneration = token
         val cached = managerSnapshot
         managerStatus?.text = "正在读取已安装插件和发行目录…"
         worker.submit {
-            val report = runCatching { manager.discoverInstalledPluginsWithDiagnostics() }
-                .getOrElse { failure ->
+            val report = runCatching {
+                manager.discoverInstalledPluginsWithDiagnostics(allowActivityWake = {
+                    allowWake && canWakeFromDialog {
+                        isManagerCurrent(token) && managerDialog?.window?.decorView?.hasWindowFocus() == true
+                    }
+                })
+            }.getOrElse { failure ->
                     OcrPluginDiscoveryReport(
                         emptyList(), 0, 0, 0, false,
                         listOf(failure.message ?: failure.javaClass.simpleName),
@@ -125,6 +134,7 @@ class OcrPreviewScreens(
             val uninstallable = knownPackages.filter { manager.canUninstallPlugin(it) }.toSet()
             val snapshot = ManagerSnapshot(report, catalog, catalogError, versions, uninstallable)
             mainHandler.post {
+                if (managerScanGeneration == token) managerScanGeneration = null
                 if (!isManagerCurrent(token)) return@post
                 managerSnapshot = snapshot
                 renderManager(snapshot)
@@ -134,6 +144,25 @@ class OcrPreviewScreens(
 
     private fun isManagerCurrent(token: Long): Boolean =
         !disposed && managerVisible && token == managerGeneration && managerDialog?.isShowing == true
+
+    // The host probes on a worker; the actual foreground Dialog and its generation are UI-owned.
+    // A stalled/dismissed/background window must not authorize an Activity launch.
+    private fun canWakeFromDialog(isCurrentFocusedDialog: () -> Boolean): Boolean {
+        val check = FutureTask<Boolean> {
+            !disposed && allowActivityWake() && isCurrentFocusedDialog()
+        }
+        if (!mainHandler.post(check)) return false
+        return try {
+            check.get(500, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (_: Exception) {
+            false
+        } finally {
+            check.cancel(false)
+        }
+    }
 
     private fun renderManager(snapshot: ManagerSnapshot) {
         val rows = pluginRows ?: return
@@ -229,7 +258,7 @@ class OcrPreviewScreens(
         }
     }
 
-    fun showManager() {
+    fun showManager(allowWake: Boolean = false) {
         if (disposed) return
         testDialog?.dismiss()
         pluginActionsDialog?.dismiss()
@@ -271,7 +300,7 @@ class OcrPreviewScreens(
                 showTest()
             }
             val refresh = actionButton("刷新", pale = true) {
-                refreshManager(loadCatalog = true)
+                refreshManager(loadCatalog = true, allowWake = true)
             }
             val close = actionButton("关闭", pale = false) { dismissManager() }
             addView(test, LinearLayout.LayoutParams(0, context.dp(44), 1f))
@@ -279,8 +308,14 @@ class OcrPreviewScreens(
             addView(close, LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) })
         }, LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(10) })
         managerDialog = showUiDialog(context, root, 0.92f)
-        managerDialog?.setOnCancelListener { managerVisible = false }
-        refreshManager(loadCatalog = true)
+        val displayed = managerDialog
+        displayed?.setOnDismissListener {
+            if (managerDialog === displayed) {
+                managerVisible = false
+                managerScanGeneration = null
+            }
+        }
+        refreshManager(loadCatalog = true, allowWake = allowWake)
     }
 
     private fun showReview() {
@@ -449,7 +484,11 @@ class OcrPreviewScreens(
         updateTestControls()
         operation = worker.submit {
             val result = runCatching {
-                manager.preflight(allowActivityWake = allowActivityWake, correlationId = correlation)
+                manager.preflight(allowActivityWake = {
+                    canWakeFromDialog {
+                        isTestCurrent(token) && operationBusy && testDialog?.window?.decorView?.hasWindowFocus() == true
+                    }
+                }, correlationId = correlation)
             }
             mainHandler.post {
                 if (!isTestCurrent(token)) return@post
@@ -484,7 +523,11 @@ class OcrPreviewScreens(
                     ownedBitmap,
                     OcrOptions(),
                     correlationId = correlation,
-                    allowActivityWake = allowActivityWake,
+                    allowActivityWake = {
+                        canWakeFromDialog {
+                            isTestCurrent(token) && recognizing && testDialog?.window?.decorView?.hasWindowFocus() == true
+                        }
+                    },
                     isRequestCurrent = { !disposed && testGeneration == token },
                     cancellation = cancellation,
                 ))
@@ -698,7 +741,7 @@ class OcrPreviewScreens(
     fun onHostResumed() {
         if (disposed) return
         when {
-            managerVisible -> refreshManager(loadCatalog = false)
+            managerVisible -> if (managerScanGeneration == null) refreshManager(loadCatalog = false)
             pluginActionsDialog?.isShowing == true -> {
                 val previous = pluginActionsDialog
                 val packageName = selectedPackage
