@@ -14,3 +14,12 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 基线：main `9f04d58f1f636a27f76b2f921f5b5e6095d50674`；ACC-A 工作区已建立 `accessibility` 独立库、唯一服务 Manifest、授权/连接状态、目标范围、事件入口和原始快照公开合同，并接入 app 依赖。
 - 已验证：`python3 tools/architecture/verify.py` 通过；TSV/Gradle 证据登记已补模块边界用例。未验证：Android 编译、合并 Manifest、真实系统授权、设备事件/窗口/节点查询、CI。
 - ACC-A 已提交 `cc90105c`，ACC-B 已提交 `6435fdff`，ACC-C 已提交 `ec40c80c`，ACC-D 已提交 `50bb16fc`；修复提交 `8f049e9c` 解决 CI 47956293266 暴露的 `FreedomAccessibilityService.kt:109` `componentName` 编译错误。CI 47958582783 已成功：架构、业务测试及 Freedom debug APK 通过；OCR APK 与 CodeQL 按工作流条件跳过。真实设备授权、事件/窗口/节点查询仍未完成，保留为 NOT_RUN。
+
+
+## OBS-01 A 批次
+
+- 基线：`cd315d13ed087d056b2c6704893fc0bf969691e0`，分支 `main`，开工工作区清洁；集成时保留远端后续 ACC 提交及其 AGENTS/治理更新。
+- 新增独立 `:observation` Android library；唯一公共事件写入方法为 `Observation.submit`，事件采用版本化 JSON 编解码、会话序号、墙钟与单调时间，输入敏感信息拒绝；内存队列、近期时间线及订阅缓冲有硬上限。
+- A 测试登记：`observation/test/ObservationTest.kt`（B05，4 项）；JSON 往返/敏感拒绝、重要队列预留、订阅回放及实时/取消、并发序号/容量。
+- A 验证：`:observation:testDebugUnitTest` 4 项通过；初次验证发现 JSON 正则编译及类型问题，已修复后重跑通过。整合后的完整回归与架构检测待最终验收。
+- 未完成：持久化/恢复、异常/Incident、指标、ZIP 导出、App 接线、最终 CI 及删除模拟均待后续批次。

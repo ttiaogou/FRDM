@@ -60,6 +60,18 @@
         "defaultsMatchTheFrozenDisplayContract"
       ],
       "reason": "Existing UI preview contract; fixed B/A categories do not explicitly cover standalone UI behavior. Preserve execution; ownership requires decision."
+    },
+    {
+      "path": "observation/test/ObservationTest.kt",
+      "owner": "B05",
+      "report": "observation/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.observation.ObservationTest",
+      "cases": [
+        "structuredEventRoundTripsAndRejectsSensitiveText",
+        "queueReservesCapacityForImportantEventsAndBoundsTimeline",
+        "subscriptionReplaysHistoryThenReceivesOrderedLiveEventsAndCanCancel",
+        "concurrentSubmissionsHaveUniqueMonotonicSequenceNumbers"
+      ]
     }
   ],
   "python": [

@@ -1,0 +1,115 @@
+package com.freedom.observation.api
+
+import com.freedom.observation.event.ObservationCodec
+import com.freedom.observation.event.ObservationEvent
+import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.logging.ObservationPipeline
+import java.io.Closeable
+import java.io.File
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
+
+enum class ObservationRejectReason {
+    CLOSED, INVALID_INPUT, SENSITIVE_INPUT, QUEUE_FULL, SUBSCRIBER_LIMIT, INTERNAL_FAILURE
+}
+
+sealed class ObservationSubmission {
+    data class Accepted(val eventId: String, val sequence: Long) : ObservationSubmission()
+    data class Rejected(val reason: ObservationRejectReason) : ObservationSubmission()
+}
+
+data class ObservationStats(
+    val accepted: Long,
+    val processed: Long,
+    val queueDepth: Int,
+    val queueHighWater: Int,
+    val queueDrops: Long,
+    val invalidInputs: Long,
+    val internalFailures: Long,
+    val recentEvents: Int,
+    val recentBytes: Int,
+    val subscribers: Int
+)
+
+class ObservationSubscription internal constructor(
+    private val queue: ArrayBlockingQueue<ObservationEvent>,
+    private val streamAfterSequence: Long,
+    private val cancelAction: (ObservationSubscription) -> Unit,
+    initialEvents: List<ObservationEvent>,
+    val isActive: Boolean,
+    val inactiveReason: ObservationRejectReason? = null
+) : Closeable {
+    @Volatile private var cancelled = !isActive
+    @Volatile var droppedEvents: Long = 0
+        private set
+
+    init { initialEvents.forEach(::offerHistory) }
+
+    fun poll(): ObservationEvent? = if (cancelled) null else queue.poll()
+
+    fun poll(timeout: Long, unit: TimeUnit): ObservationEvent? =
+        if (cancelled) null else queue.poll(timeout.coerceAtMost(5_000), unit)
+
+    fun drain(): List<ObservationEvent> {
+        if (cancelled) return emptyList()
+        val result = ArrayList<ObservationEvent>(queue.size)
+        queue.drainTo(result)
+        return result
+    }
+
+    internal fun offer(event: ObservationEvent) {
+        if (cancelled || event.sequence <= streamAfterSequence) return
+        enqueue(event)
+    }
+
+    private fun offerHistory(event: ObservationEvent) {
+        if (cancelled) return
+        enqueue(event)
+    }
+
+    private fun enqueue(event: ObservationEvent) {
+        if (!queue.offer(event)) {
+            queue.poll()
+            droppedEvents++
+            queue.offer(event)
+        }
+    }
+
+    internal fun finish() { cancelled = true; queue.clear() }
+
+    override fun close() {
+        if (cancelled) return
+        cancelled = true
+        queue.clear()
+        cancelAction(this)
+    }
+}
+
+/** The only public event-write API. Submission never waits for persistence or a consumer. */
+class Observation internal constructor(
+    rootDirectory: File,
+    clock: ObservationPipeline.Clock,
+    queueCapacity: Int = 512,
+    reservedCapacity: Int = 128,
+    startWorker: Boolean = true
+) : Closeable {
+    constructor(rootDirectory: File) : this(rootDirectory, ObservationPipeline.SystemClock, 512, 128, true)
+
+    private val pipeline = ObservationPipeline(rootDirectory, clock, queueCapacity, reservedCapacity, startWorker)
+
+    fun submit(record: ObservationRecord): ObservationSubmission = pipeline.submit(record)
+
+    fun recent(afterSequence: Long = 0L, limit: Int = 256): List<ObservationEvent> =
+        pipeline.recent(afterSequence, limit)
+
+    fun subscribe(afterSequence: Long = 0L, capacity: Int = 256): ObservationSubscription =
+        pipeline.subscribe(afterSequence, capacity)
+
+    fun stats(): ObservationStats = pipeline.stats()
+
+    override fun close() = pipeline.close()
+
+    companion object {
+        const val SCHEMA_VERSION = ObservationCodec.SCHEMA_VERSION
+    }
+}
