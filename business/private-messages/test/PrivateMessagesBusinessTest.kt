@@ -1,0 +1,137 @@
+package com.freedom.business.privatemessages
+
+import com.freedom.accessibility.api.*
+import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
+import com.freedom.runtime.api.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class PrivateMessagesBusinessTest {
+    private val screen = ScreenBounds(0, 0, 400, 800)
+    private val viewport = ScreenBounds(0, 100, 400, 750)
+    private fun node(id: String, kind: String, b: ScreenBounds = screen, text: String? = null,
+                     click: Boolean = false, children: List<NodeSnapshot> = emptyList(),
+                     focus: Boolean? = null, action: Boolean? = null, visible: Boolean = true,
+                     forward: Boolean? = null, backward: Boolean? = null, truncated: Boolean = false) =
+        NodeSnapshot("android.widget.$kind", if (id.isBlank()) null else "com.immomo.momo:id/$id",
+            text, null, b, visible, click, children, truncated, enabled = true,
+            scrollable = forward == true || backward == true, canScrollForward = forward,
+            canScrollBackward = backward, focusable = focus, hasClickAction = action)
+    private fun row(y: Int, name: String = "联系人", preview: String = "消息", count: String? = "1",
+                    fire: Boolean = false, user: Boolean = true, badgeVisible: Boolean = true,
+                    timestamp: Boolean = !fire): NodeSnapshot {
+        fun field(id: String, text: String, x: Int, top: Int) =
+            node(id, "TextView", ScreenBounds(x, y + top, x + 70, y + top + 20), text)
+        val fields = mutableListOf(
+            node("chatlist_item_iv_face", "FrameLayout", ScreenBounds(5, y + 5, 55, y + 55),
+                click = user, focus = user, action = user),
+            field("chatlist_item_tv_name", name, 60, 5),
+            field("chatlist_item_tv_content", preview, 60, 35))
+        if (timestamp) fields += field("chatlist_item_tv_timestamp", "12:00", 290, 5)
+        if (fire) fields += node("session_fire", "ImageView", ScreenBounds(290, y + 5, 325, y + 30))
+        if (count != null) fields += node("chatlist_item_tv_status_new", "TextView",
+            ScreenBounds(350, y + 5, 380, y + 25), count, visible = badgeVisible)
+        return node("item_layout", "FrameLayout", ScreenBounds(0, y, 400, y + 65), click = true, children = fields)
+    }
+    private fun page(vararg rows: NodeSnapshot, version: Long = 1, time: Long = 1000,
+                     forward: Boolean? = true, backward: Boolean? = true,
+                     search: Boolean = true, partial: Boolean = false,
+                     overlay: NodeSnapshot? = null): PageSnapshot {
+        val list = node("recyclerview", "RecyclerView", viewport, children = rows.toList(),
+            forward = forward, backward = backward)
+        val inner = node("session_list_inner_container", "FrameLayout", children = listOf(list))
+        val container = node("session_list_page_layout", "FrameLayout", children = listOf(inner))
+        val pager = node("pagertabcontent", "ViewPager", children = listOf(container))
+        val searchNode = node("session_global_search", "FrameLayout", ScreenBounds(10, 10, 390, 65), click = true)
+        val toolbar = node("toolbar_id", "FrameLayout", children = if (search) listOf(searchNode) else emptyList())
+        val bar = node("appbar_id", "FrameLayout", children = listOf(toolbar))
+        return PageSnapshot(version, RuntimeGeneration(1), 1, 1,
+            WindowSnapshot(1, "com.immomo.momo", 1, screen, true, true), time,
+            node("", "FrameLayout", children = listOfNotNull(bar, pager, overlay)), version,
+            if (partial) ReadRejection.BUDGET_EXCEEDED else null)
+    }
+    private fun inbox(vararg rows: NodeSnapshot, version: Long = 1, time: Long = 1000,
+                      forward: Boolean? = true, backward: Boolean? = true) =
+        checkNotNull(Inbox.read(page(*rows, version = version, time = time, forward = forward, backward = backward)))
+
+    @Test fun admissionRequiresSearchAndPositiveAvatarStructureNotNamesOrPreview() {
+        val real = row(200, "订阅内容", "新成就：火花熄灭")
+        val system = row(300, "系统", user = false)
+        val result = checkNotNull(Inbox.read(page(real, system)))
+        assertTrue(result.admits)
+        assertEquals(1, result.rows.size)
+        assertEquals("订阅内容", result.rows.single().hint.name)
+        assertFalse(checkNotNull(Inbox.read(page(system))).admits)
+        assertNull(Inbox.read(page(real, search = false)))
+        assertNull(Inbox.read(page(real, partial = true)))
+    }
+    @Test fun unreadCountUsesOwnedBadgeAndFireCannotCreateUnread() {
+        fun state(row: NodeSnapshot) = inbox(row).rows.single().badge
+        assertEquals(Badge(Unread.UNREAD, 2), state(row(200, count = "2", fire = true)))
+        assertEquals(Badge(Unread.UNREAD), state(row(200, count = "99+")))
+        assertEquals(Badge(Unread.READ, 0), state(row(200, count = "0")))
+        assertEquals(Badge(Unread.READ, 0), state(row(200, count = "")))
+        assertEquals(Badge(Unread.READ, 0), state(row(200, count = null, fire = true)))
+        assertEquals(Badge(Unread.UNKNOWN), state(row(200, count = "异常")))
+        assertEquals(Badge(Unread.UNKNOWN), state(row(200, count = "1", badgeVisible = false)))
+    }
+    @Test fun boundaryNeedsTwoIndependentStableReadObservations() {
+        val t = Traversal()
+        val read = row(200, count = null)
+        assertTrue(t.next(inbox(row(200))) is Decision.Scroll)
+        assertTrue(t.next(inbox(read, version = 2)) is Decision.Wait)
+        assertTrue(t.next(inbox(read, version = 2, time = 1700)) is Decision.Wait)
+        assertTrue(t.next(inbox(read, version = 3, time = 1200)) is Decision.Wait)
+        val up = t.next(inbox(read, version = 4, time = 1600)) as Decision.Scroll
+        assertEquals(VerticalSwipeDirection.DOWN, up.direction)
+    }
+    @Test fun unknownBadgeAndClippedRowsCannotProveReadBoundary() {
+        val t = Traversal()
+        val malformed = row(200, count = "异常")
+        val clipped = row(710, name = "裁切", count = null)
+        val i = inbox(malformed, clipped)
+        assertFalse(i.allRead)
+        assertEquals(VerticalSwipeDirection.UP, (t.next(i) as Decision.Scroll).direction)
+        assertEquals(VerticalSwipeDirection.UP, (t.next(inbox(malformed, version = 2, time = 1800)) as Decision.Scroll).direction)
+    }
+    @Test fun physicalBottomFallsBackAndSelectsBottommostUnreadBeforeTop() {
+        val t = Traversal()
+        val upper = row(200, "上")
+        val lower = row(300, "下")
+        assertTrue(t.next(inbox(upper, lower, forward = false)) is Decision.Wait)
+        val lowerSelected = t.next(inbox(upper, lower, version = 2, time = 1600, forward = false)) as Decision.Select
+        assertEquals("下", lowerSelected.row.hint.name)
+        assertTrue(t.next(inbox(upper, lower, version = 3, time = 2200, forward = false)) is Decision.Wait)
+        assertTrue(t.returned(lowerSelected.row.hint))
+        val upperSelected = t.next(inbox(upper, lower, version = 4, time = 2800, forward = false)) as Decision.Select
+        assertEquals("上", upperSelected.row.hint.name)
+    }
+    @Test fun sameNicknameDifferentRowsAreNotCollapsedAndAmbiguityIsNotCompletion() {
+        val t = Traversal()
+        val a = row(200, "同名", "甲")
+        val b = row(300, "同名", "乙")
+        t.next(inbox(a, b, forward = false))
+        val s = t.next(inbox(a, b, forward = false, version = 2, time = 1600)) as Decision.Select
+        assertEquals("乙", s.row.hint.preview)
+        val ambiguous = Traversal()
+        val identical = row(300, "同名", "甲")
+        ambiguous.next(inbox(a, identical, forward = false, backward = false))
+        assertTrue(ambiguous.next(inbox(a, identical, forward = false, backward = false, version = 2, time = 1600)) is Decision.Wait)
+    }
+    @Test fun topRequiresIndependentEvidenceAndUnresolvedRowsBlockCompletion() {
+        val t = Traversal()
+        val r = row(200, count = null)
+        assertTrue(t.next(inbox(r, forward = false, backward = false)) is Decision.Wait)
+        assertTrue(t.next(inbox(r, forward = false, backward = false, version = 2, time = 1600)) is Decision.Wait)
+        assertEquals(Decision.Done, t.next(inbox(r, forward = false, backward = false, version = 3, time = 2200)))
+        val bad = Traversal()
+        val u = row(200, count = "异常")
+        bad.next(inbox(u, forward = false, backward = false))
+        assertTrue(bad.next(inbox(u, forward = false, backward = false, version = 2, time = 1600)) is Decision.Wait)
+    }
+    @Test fun listScrollRegionExcludesLiveFloatingControl() {
+        val overlay = node("mf_view", "FrameLayout", ScreenBounds(0, 600, 400, 720))
+        val i = checkNotNull(Inbox.read(page(row(200), overlay = overlay)))
+        assertEquals(ScreenBounds(0, 100, 400, 600), i.scrollRegion)
+    }
+}

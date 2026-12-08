@@ -447,6 +447,22 @@
         "onlyExplicitNotDispatchedReopensAnActionStep",
         "chatArrivalRequiresTitleComposerAndCanonicalListAndActualLatestEvidence"
       ]
+    },
+    {
+      "path": "business/private-messages/test/PrivateMessagesBusinessTest.kt",
+      "owner": "B01",
+      "report": "business/private-messages/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.business.privatemessages.PrivateMessagesBusinessTest",
+      "cases": [
+        "admissionRequiresSearchAndPositiveAvatarStructureNotNamesOrPreview",
+        "unreadCountUsesOwnedBadgeAndFireCannotCreateUnread",
+        "boundaryNeedsTwoIndependentStableReadObservations",
+        "unknownBadgeAndClippedRowsCannotProveReadBoundary",
+        "physicalBottomFallsBackAndSelectsBottommostUnreadBeforeTop",
+        "sameNicknameDifferentRowsAreNotCollapsedAndAmbiguityIsNotCompletion",
+        "topRequiresIndependentEvidenceAndUnresolvedRowsBlockCompletion",
+        "listScrollRegionExcludesLiveFloatingControl"
+      ]
     }
   ],
   "python": [
@@ -486,7 +502,8 @@
         "test_screenshot_uses_existing_platform_and_runtime_authority",
         "test_ai_rejects_reverse_dependency_and_network_bypass",
         "test_conversation_rejects_reverse_dependency_and_storage_bypass",
-        "test_message_transaction_cannot_create_parallel_authority_or_module_owners"
+        "test_message_transaction_cannot_create_parallel_authority_or_module_owners",
+        "test_private_messages_rejects_reverse_or_implementation_dependencies"
       ]
     },
     {

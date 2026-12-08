@@ -52,6 +52,7 @@ dependencies {
     implementation project(':ai')
     implementation project(':conversation')
     implementation project(':transactions')
+    implementation project(':private-messages')
     implementation project(':gesture')
     implementation project(':ocr')
     testImplementation 'junit:junit:4.13.2'

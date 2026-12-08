@@ -242,6 +242,7 @@ def architecture(root):
     ai_boundary(root)
     conversation_boundary(root)
     transaction_boundary(root)
+    private_messages_boundary(root)
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -304,6 +305,7 @@ def accessibility_entrypoints(root, paths):
             source = re.sub(r"\bnode\.performAction\(AccessibilityNodeInfo\.ACTION_SET_TEXT, arguments\)", "approvedTextWrite()", source)
             source = re.sub(r"\bAccessibilityNodeInfo\.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE\b", "approvedTextArgument", source)
             # Exact metadata-only reads at the unique query owner; no node action is approved.
+            source = re.sub(r"\bnode\.actionList\.any \{ it\.id == AccessibilityNodeInfo\.AccessibilityAction\.ACTION_CLICK\.id \}", "approvedClickAvailability()", source)
             source = re.sub(r"\bnode\.actionList\.any \{ it\.id == AccessibilityNodeInfo\.AccessibilityAction\.ACTION_SCROLL_(?:FORWARD|BACKWARD)\.id \}", "approvedScrollAvailability()", source)
         assert not re.search(r"\b(?:performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL\w*|ACTION_SET_TEXT|ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)\b", source), f"Node/global action bypass: {path}"
         if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, RUNTIME_IMPL}:
@@ -599,6 +601,36 @@ def transaction_boundary(root):
         assert not re.search(r"\b(?:TextInput|AiModelSystem|ConversationData|OcrManager)\s*\(", source), "Public child must consume existing shared owners"
     assert (module / "test/MessageTransactionTest.kt").is_file(), "Missing shared message transaction protection"
     assert (module / "test/PublicTransactionTest.kt").is_file(), "Missing public navigation/profile protection"
+
+
+def private_messages_boundary(root):
+    module = root / "business/private-messages"
+    settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
+    app = (root / "app/build.gradle").read_text(encoding="utf-8")
+    if not module.exists():
+        assert '":private-messages"' not in settings and "project(':private-messages')" not in app, "Private messages removal leaves build registration"
+        return
+    assert '":private-messages"' in settings and 'file("business/private-messages")' in settings, "Private messages module not registered"
+    assert "implementation project(':private-messages')" in app, "Private messages not packaged"
+    build = (module / "build.gradle.kts").read_text(encoding="utf-8")
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture"}, "Private messages dependency boundary"
+    required = {module / "main/Inbox.kt", module / "main/PrivateMessagesBusiness.kt"}
+    sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
+    assert required <= sources, "Missing private messages business"
+    for path in sources:
+        assert path.relative_to(module).parts[0] == "main", "Private messages source ownership"
+        code = code_without_comments(path.read_text(encoding="utf-8"))
+        for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", code, re.M):
+            assert imp.startswith(("com.freedom.business.privatemessages.", "com.freedom.runtime.api.",
+                "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
+                "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.")), f"Private messages implementation dependency: {imp}"
+        assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|capturePage|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Private messages cannot own platform, storage or scheduler"
+    assert (module / "test/PrivateMessagesBusinessTest.kt").is_file(), "Missing B01 list protection"
+    for other in ("accessibility", "gesture", "runtime", "transactions", "message", "input", "ai", "conversation", "ocr", "observation"):
+        for path in (root / other).rglob("*.kt"):
+            if "build" in path.relative_to(root / other).parts or test_source(path.relative_to(root).as_posix()):
+                continue
+            assert "com.freedom.business.privatemessages" not in code_without_comments(path.read_text(encoding="utf-8")), f"Reverse private messages dependency: {path}"
 
 
 def main():

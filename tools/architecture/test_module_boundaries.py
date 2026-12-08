@@ -359,3 +359,26 @@ class ModuleBoundariesTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 verify.transaction_boundary(self.root)
             candidate.write_text("package com.freedom.transactions", encoding="utf-8")
+
+    def test_private_messages_rejects_reverse_or_implementation_dependencies(self):
+        module = self.root / "business/private-messages"
+        for name in ("main/Inbox.kt", "main/PrivateMessagesBusiness.kt", "test/PrivateMessagesBusinessTest.kt"):
+            path = module / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("package com.freedom.business.privatemessages", encoding="utf-8")
+        (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))', encoding="utf-8")
+        (self.root / "settings.gradle.kts").write_text('include(":private-messages")\nproject(":private-messages").projectDir = file("business/private-messages")', encoding="utf-8")
+        (self.root / "app").mkdir(exist_ok=True)
+        (self.root / "app/build.gradle").write_text("implementation project(':private-messages')", encoding="utf-8")
+        verify.private_messages_boundary(self.root)
+        source = module / "main/Inbox.kt"
+        source.write_text("import com.freedom.runtime.control.PublicRuntimeImpl", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Private messages implementation dependency"):
+            verify.private_messages_boundary(self.root)
+        source.write_text("package com.freedom.business.privatemessages", encoding="utf-8")
+        reverse = self.root / "runtime/api/Reverse.kt"
+        reverse.parent.mkdir(parents=True, exist_ok=True)
+        reverse.write_text("import com.freedom.business.privatemessages.PrivateMessagesBusiness", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Reverse private messages dependency"):
+            verify.private_messages_boundary(self.root)
+

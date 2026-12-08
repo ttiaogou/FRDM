@@ -72,7 +72,10 @@ class NodeSnapshot(
     val selected: Boolean = false,
     /** Read-only platform action availability, not permission to execute a node action. */
     val canScrollForward: Boolean? = null,
-    val canScrollBackward: Boolean? = null
+    val canScrollBackward: Boolean? = null,
+    /** Read-only interaction structure; not a grant of platform node actions. */
+    val focusable: Boolean? = null,
+    val hasClickAction: Boolean? = null
 ) {
     val children: List<NodeSnapshot> = Collections.unmodifiableList(ArrayList(children))
 }

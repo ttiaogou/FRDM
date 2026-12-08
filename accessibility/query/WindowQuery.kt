@@ -395,6 +395,8 @@ internal class WindowQuery(
             children, budget.reason != null, node.isEditable, node.isEnabled, node.isPassword,
             node.isLongClickable, node.isScrollable, node.isSelected,
             node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id },
-            node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id })
+            node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id },
+            node.isFocusable,
+            node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK.id })
     }
 }
