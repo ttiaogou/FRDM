@@ -1070,6 +1070,127 @@ class ObservationTest {
         root.deleteRecursively()
     }
 
+    @Test fun transientQueryFactsRemainInNormalPoolWithoutCreatingIncidents() {
+        val root = Files.createTempDirectory("obs-transient-query").toFile()
+        val observation = Observation(root, FakeClock())
+        for (reason in listOf("BUSY", "STALE", "NOT_TARGET", "NO_WINDOW", "WINDOW_PACKAGE_UNKNOWN")) {
+            assertTrue(observation.submit(record("query rejected", ObservationLevel.WARN).copy(
+                component = "accessibility.foundation", eventType = "QUERY_REJECTED", reason = reason,
+                result = ObservationResult.UNKNOWN)).isAccepted())
+        }
+        observation.close()
+        assertTrue(observation.awaitTermination())
+        assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
+        assertEquals(5, observation.recent().size)
+        assertTrue(observation.recent().all { it.incident == null && it.result == ObservationResult.UNKNOWN })
+        root.deleteRecursively()
+    }
+
+    @Test fun guardCauseAndUndispatchedResultAggregateWithinExactFaultScope() {
+        val root = Files.createTempDirectory("obs-guard-scope").toFile()
+        Observation(root, FakeClock(), startWorker = false).use { observation ->
+            val base = ObservationCorrelation(runId = "run-1", taskId = "task-1", transactionId = "transaction-1",
+                actionId = "action-1", generation = 1, windowIdentity = "window-99", pageIdentity = "page-12",
+                requestId = "guard-scope")
+            val failure = record("guard", ObservationLevel.WARN).copy(component = "runtime.foundation",
+                eventType = "ACTION_GUARD_DENIED", result = ObservationResult.FAILURE, reason = "NOT_TARGET",
+                correlation = base, attributes = mapOf("scene_state" to "REQUESTED", "window_revision" to "31",
+                    "connection_generation" to "1", "configuration_generation" to "1"),
+                exception = ObservationException("runtime.page_fault", "NOT_TARGET", ObservationFailureClass.UNKNOWN,
+                    "ACTION_GUARD_DENIED"))
+            var incidentId: String? = null
+            repeat(4) { index ->
+                val correlation = base.copy(actionId = "action-${index + 1}", pageIdentity = "page-${index + 12}")
+                val guard = observation.submit(failure.copy(correlation = correlation)) as ObservationSubmission.Accepted
+                if (index == 0) incidentId = guard.incidentId
+                assertNotNull(incidentId)
+                assertEquals(incidentId, guard.incidentId)
+                assertEquals(index < 2, guard.captureScene)
+                val outcome = observation.submit(failure.copy(eventType = "ACTION_RESULT", reason = "NOT_DISPATCHED",
+                    correlation = correlation.copy(requestId = "result-scope"),
+                    exception = ObservationException("runtime.page_fault", "NOT_DISPATCHED",
+                        ObservationFailureClass.UNKNOWN, "ACTION_RESULT"))) as ObservationSubmission.Accepted
+                assertEquals(incidentId, outcome.incidentId)
+                assertFalse(outcome.captureScene)
+                assertEquals(index + 1, observation.recent().last().incident!!.occurrenceCount)
+            }
+            val changed = observation.submit(failure.copy(correlation = base.copy(actionId = "action-new"),
+                attributes = failure.attributes + ("window_revision" to "32"))) as ObservationSubmission.Accepted
+            assertNotEquals(incidentId, changed.incidentId)
+            val other = observation.submit(failure.copy(correlation = base.copy(actionId = "action-other",
+                taskId = "task-2", transactionId = "transaction-2"))) as ObservationSubmission.Accepted
+            assertNotEquals(incidentId, other.incidentId)
+            val unpaired = observation.submit(failure.copy(eventType = "ACTION_RESULT", reason = "NOT_DISPATCHED",
+                correlation = base.copy(actionId = "action-unpaired", requestId = "result-scope"),
+                exception = ObservationException("runtime.page_fault", "NOT_DISPATCHED",
+                    ObservationFailureClass.UNKNOWN, "ACTION_RESULT"))) as ObservationSubmission.Accepted
+            assertNotEquals(incidentId, unpaired.incidentId)
+        }
+        root.deleteRecursively()
+    }
+
+    @Test fun identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences() {
+        val root = Files.createTempDirectory("obs-shared-scene").toFile()
+        val store = ObservationStore(root)
+        val session = UUID.randomUUID().toString()
+        store.openSession(session)
+        val bytes = byteArrayOf(1, 2, 3)
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val attachment = ObservationAttachment("node-tree", "node-tree.json", "application/json",
+            bytes.size.toLong(), hash, AttachmentAvailability.AVAILABLE)
+        val incident = ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64), ObservationFailureClass.UNKNOWN,
+            "PAGE_FAULT", firstSequence = 1, firstWallTimeMillis = 1_700_000_000_000L)
+        fun scene(sequence: Long, owner: ObservationIncident = incident): ObservationEvent {
+            val event = ObservationEvent(1, UUID.randomUUID().toString(), session, sequence,
+                1_700_000_000_000L, sequence, ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_FAULT_SCENE", ObservationResult.UNKNOWN, null, "", ObservationCorrelation(), null,
+                emptyMap(), null, owner, null, listOf(attachment))
+            val persisted = store.persistAttachments(event, mapOf("node-tree" to bytes))
+            assertEquals(AttachmentAvailability.AVAILABLE, persisted.attachments.single().availability)
+            assertTrue(store.append(persisted, false) is ObservationStore.AppendResult.Written)
+            return persisted
+        }
+        val first = scene(1)
+        val second = scene(2)
+        fun payloadCount() = File(root, "incidents").walkTopDown().count { it.isFile && it.name.startsWith("attachment-") }
+        assertEquals(1, payloadCount())
+        assertArrayEquals(bytes, store.readAttachment(first, "node-tree"))
+        assertArrayEquals(bytes, store.readAttachment(second, "node-tree"))
+        val exporter = com.freedom.observation.export.ObservationExporter(root, store)
+        val exported = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+        val done = CountDownLatch(1)
+        exporter.start(com.freedom.observation.api.ObservationStats(2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            emptyList(), store::purgeExported) { result ->
+            exported.set(result)
+            done.countDown()
+        }
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertEquals(ObservationExportStatus.SUCCESS, exported.get().status)
+        ZipFile(checkNotNull(exported.get().file)).use { zip ->
+            val scenes = archiveLines(zip).map(ObservationCodec::decode)
+            assertEquals(2, scenes.size)
+            val paths = scenes.map { it.attachments.single().path }.distinct()
+            assertEquals(1, paths.size)
+            val path = checkNotNull(paths.single())
+            assertArrayEquals(bytes, zip.getInputStream(zip.getEntry(path)).use { it.readBytes() })
+            assertEquals(1, zip.entries().toList().count { it.name.contains("/attachments/") })
+        }
+        assertTrue(checkNotNull(exported.get().file).delete())
+        assertTrue(store.purgeExported(mapOf(session to 1L)))
+        assertEquals(1, payloadCount())
+        assertArrayEquals(bytes, store.readAttachment(second, "node-tree"))
+        val independent = scene(3, incident.copy(incidentId = UUID.randomUUID().toString(), firstSequence = 3))
+        assertEquals(2, payloadCount())
+        assertTrue(store.purgeExported(mapOf(session to 2L)))
+        assertEquals(1, payloadCount())
+        assertArrayEquals(bytes, store.readAttachment(independent, "node-tree"))
+        assertTrue(store.purgeExported(mapOf(session to 3L)))
+        assertEquals(0, payloadCount())
+        assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
+        store.sealSession()
+        root.deleteRecursively()
+    }
+
     @Test fun sceneFailureAllowsRecaptureAndRoundEndLinksWithoutClaimingRecovery() {
         val root = Files.createTempDirectory("obs-fault-scene-link").toFile()
         Observation(root, FakeClock(), startWorker = false).use { observation ->

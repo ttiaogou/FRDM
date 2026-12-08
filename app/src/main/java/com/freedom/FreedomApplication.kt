@@ -230,8 +230,10 @@ class FreedomApplication : Application() {
         AccessibilityAccess.installDiagnosticSink { fact ->
             val source = observation ?: return@installDiagnosticSink
             val failure = fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED ||
-                fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED
-            val warning = failure ||
+                fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED && fact.reason?.name in setOf(
+                    "PLATFORM_ERROR", "CALLER_THREAD", "SUBSCRIBER_LIMIT"
+                )
+            val warning = failure || fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED ||
                 fact.kind == AccessibilityDiagnosticKind.QUERY_PARTIAL ||
                 fact.kind == AccessibilityDiagnosticKind.EVENT_OVERFLOW
             val attributes = mutableMapOf(

@@ -121,6 +121,9 @@
         "exportIncludesVerifiedAttachmentPayloadAndMarksDamagedReference",
         "snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure",
         "independentFaultArchivesUseFirstOccurrenceTimeAndSurviveProcessRestart",
+        "transientQueryFactsRemainInNormalPoolWithoutCreatingIncidents",
+        "guardCauseAndUndispatchedResultAggregateWithinExactFaultScope",
+        "identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences",
         "sceneFailureAllowsRecaptureAndRoundEndLinksWithoutClaimingRecovery",
         "fullSizeSceneAttachmentsSurviveQueueStorageRestartAndExport",
         "confirmedExportRemovesOnlySavedPrefixAndItsPayloads"

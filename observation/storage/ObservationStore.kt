@@ -589,12 +589,26 @@ internal class ObservationStore(
             if (directory == null || !writable) return@map missing("STORAGE_UNAVAILABLE")
             if (bytes.size.toLong() != item.sizeBytes || !sha256(bytes).equals(item.sha256, ignoreCase = true))
                 return@map item.copy(availability = AttachmentAvailability.CORRUPT, missingReason = "ATTACHMENT_HASH_MISMATCH")
-            if (!makeImportantRoom(bytes.size.toLong() + ObservationCodec.MAX_EVENT_BYTES + 1, protected = incidentFiles(event) + File(directory, "incident.id")) ||
-                !makeRoom(bytes.size.toLong() + ObservationCodec.MAX_EVENT_BYTES + 1)
-            ) return@map missing("ATTACHMENT_BUDGET")
             var temporary: File? = null
             try {
-                val target = attachmentFile(directory, event.eventId, item.attachmentId)
+                val target = scenePayloadFile(directory, event, item) ?: attachmentFile(directory, event.eventId, item.attachmentId)
+                if (target.isFile) {
+                    check(target.length() == bytes.size.toLong() && target.inputStream().buffered().use { input ->
+                        val buffer = ByteArray(8192)
+                        var offset = 0
+                        while (offset < bytes.size) {
+                            val count = input.read(buffer, 0, minOf(buffer.size, bytes.size - offset))
+                            if (count <= 0 || (0 until count).any { buffer[it] != bytes[offset + it] }) return@use false
+                            offset += count
+                        }
+                        input.read() == -1
+                    })
+                    return@map item.copy(availability = AttachmentAvailability.AVAILABLE, missingReason = null)
+                }
+                if (!makeImportantRoom(bytes.size.toLong() + ObservationCodec.MAX_EVENT_BYTES + 1,
+                        protected = incidentFiles(event) + File(directory, "incident.id")) ||
+                    !makeRoom(bytes.size.toLong() + ObservationCodec.MAX_EVENT_BYTES + 1)
+                ) return@map missing("ATTACHMENT_BUDGET")
                 temporary = checkedFile(directory, File(directory, target.name + ".tmp"))
                 FileOutputStream(temporary).use { output ->
                     output.write(bytes);
@@ -616,10 +630,9 @@ internal class ObservationStore(
     @Synchronized fun discardAttachments(event: ObservationEvent) {
         event.attachments.filter { it.availability == AttachmentAvailability.AVAILABLE }.forEach { item ->
             runCatching {
-                val directory = findAttachmentDirectory(event, item.attachmentId) ?: return@runCatching
-                val file = attachmentFile(directory, event.eventId, item.attachmentId)
+                val file = findAttachmentFile(event, item) ?: return@runCatching
                 val size = file.length()
-                if (file.delete()) {
+                if (deleteUnreferencedPayload(file) && !file.exists()) {
                     attachmentBytes -= size;
                     historyBytes -= size
                 }
@@ -635,8 +648,7 @@ internal class ObservationStore(
         runCatching {
             val item = event.attachments.single { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE }
             val stream = synchronized(this) {
-                val directory = findAttachmentDirectory(event, id) ?: return@runCatching null
-                val file = attachmentFile(directory, event.eventId, id)
+                val file = findAttachmentFile(event, item) ?: return@runCatching null
                 if (file.length() != item.sizeBytes || item.sizeBytes !in 0..Observation.MAX_ATTACHMENT_BYTES) return@runCatching null
                 file.inputStream()
             }
@@ -710,9 +722,7 @@ internal class ObservationStore(
                         if (event.sequence <= cutoff) {
                             removed += event.eventId
                             event.attachments.filter { it.availability == AttachmentAvailability.AVAILABLE }.forEach {
-                                findAttachmentDirectory(event, it.attachmentId)?.let { owner ->
-                                    payloads += attachmentFile(owner, event.eventId, it.attachmentId)
-                                }
+                                findAttachmentFile(event, it)?.let(payloads::add)
                             }
                         } else {
                             output.write(line.bytes)
@@ -757,7 +767,7 @@ internal class ObservationStore(
             }
             completedCycles.entries.removeAll { it.value.isEmpty() }
             var allDeleted = true
-            for (payload in payloads) if (payload.exists() && !payload.delete()) allDeleted = false
+            for (payload in payloads) if (!deleteUnreferencedPayload(payload)) allDeleted = false
             return allDeleted
         } finally {
             temporary.delete()
@@ -920,8 +930,47 @@ internal class ObservationStore(
                 event.exception != null || event.level.ordinal >= ObservationLevel.ERROR.ordinal)
     }
 
-    private fun findAttachmentDirectory(event: ObservationEvent, id: String): File? =
-        incidentDirectories().firstOrNull { attachmentFile(it, event.eventId, id).isFile }
+    private fun scenePayloadFile(directory: File, event: ObservationEvent, item: ObservationAttachment): File? {
+        val identity = event.incident?.incidentId ?: event.attributes["scene_incident_id"] ?: return null
+        if (event.eventType != "PAGE_FAULT_SCENE" ||
+            readIncidentOwner(directory) != "${event.processSessionId}\n$identity\n") return null
+        val hash = item.sha256 ?: return null
+        return checkedFile(directory, File(directory, "attachment-scene-" +
+            sha256("${hash.lowercase(java.util.Locale.ROOT)}:${item.attachmentId}".toByteArray(Charsets.UTF_8)) + ".bin"))
+    }
+
+    private fun findAttachmentFile(event: ObservationEvent, item: ObservationAttachment): File? {
+        for (directory in incidentDirectories()) {
+            // Existing event-owned payloads remain readable until consumed.
+            val original = attachmentFile(directory, event.eventId, item.attachmentId)
+            if (original.isFile) return original
+            val shared = scenePayloadFile(directory, event, item)
+            if (shared?.isFile == true) return shared
+        }
+        return null
+    }
+
+    /** The same scene bytes may be referenced by a newer, not-yet-exported event.
+     * Scan only the bounded owning archive; a corrupt record forbids destructive cleanup. */
+    private fun deleteUnreferencedPayload(file: File): Boolean {
+        if (!file.exists()) return true
+        if (!file.name.startsWith("attachment-scene-")) return file.delete()
+        val directory = requireNotNull(file.parentFile)
+        var corrupt = false
+        for (partFile in directory.listFiles().orEmpty().filter(::isPart)) {
+            Part(checkedFile(directory, partFile), partFile.length()).use { part ->
+                while (true) {
+                    val event = part.next(partSession(partFile), false, {}, { corrupt = true })?.event ?: break
+                    if (event.attachments.any { item ->
+                            item.availability == AttachmentAvailability.AVAILABLE &&
+                                (attachmentFile(directory, event.eventId, item.attachmentId) == file ||
+                                    scenePayloadFile(directory, event, item) == file)
+                        }) return true
+                }
+            }
+        }
+        return !corrupt && file.delete()
+    }
 
     private fun countPart(file: File): Int {
         var count = 0
@@ -1061,7 +1110,7 @@ internal class ObservationStore(
         private const val MAX_PARTS = 384
         private val SESSION_ID = Regex("[a-f0-9-]{36}")
         private val INCIDENT_NAME = Regex("incident_(?:[0-9]{8}_[0-9]{6}_[0-9]{3}|unknown_[a-f0-9]{16})(?:_[0-9]+)?")
-        private val ATTACHMENT_FILE = Regex("attachment-[a-f0-9]{64}\\.bin")
+        private val ATTACHMENT_FILE = Regex("attachment-(?:scene-)?[a-f0-9]{64}\\.bin")
         private val FILE_NAME =
             Regex("(?:normal|frozen|important)-[0-9]{20}\\.jsonl|cycle-[a-f0-9]{64}-[0-9]{20}\\.jsonl|done-[0-9]{1,7}-[a-f0-9]{64}-[0-9]{20}\\.jsonl")
     }

@@ -39,6 +39,7 @@ internal class ObservationIncidents {
         val hasPrior: Boolean,
         val sceneExpected: Boolean,
         var sceneCaptured: Boolean,
+        var captureBaseline: Int,
         var hasFollowup: Boolean,
         var lastSequence: Long,
         var count: Int,
@@ -66,9 +67,23 @@ internal class ObservationIncidents {
                     ObservationFailureClass.UNKNOWN, record.stage ?: record.eventType)
             else null
         val correlation = correlationKey(record.correlation)
-        if (failure == null) {
+        val causeEvent = if (record.component == "runtime.foundation" &&
+            record.eventType == "ACTION_RESULT" && record.reason == "NOT_DISPATCHED" &&
+            record.correlation.actionId != null
+        ) prior.lastOrNull { event ->
+            event.component == record.component && event.eventType == "ACTION_GUARD_DENIED" &&
+                event.correlation.copy(requestId = null, pageIdentity = null, parentEventId = null) ==
+                record.correlation.copy(requestId = null, pageIdentity = null, parentEventId = null)
+        } else null
+        val cause = causeEvent?.incident?.incidentId
+        if (failure == null || cause != null) {
             val candidates = active.values.filter {
-                if (record.incidentEndId != null) it.incidentId == record.incidentEndId &&
+                if (cause != null) it.incidentId == cause
+                else if (record.eventType == "PAGE_FAULT_SCENE" &&
+                    record.attributes["scene_incident_id"] == it.incidentId &&
+                    record.correlation.parentEventId in it.evidence
+                ) true
+                else if (record.incidentEndId != null) it.incidentId == record.incidentEndId &&
                     (correlation == null || correlationKey(it.correlation) == correlation)
                 else correlation != null &&
                     (correlationKey(it.correlation) == correlation ||
@@ -76,7 +91,17 @@ internal class ObservationIncidents {
                             correlationKey(it.correlation.copy(requestId = null)) == correlation)) &&
                     (record.correlation.parentEventId == null || record.correlation.parentEventId in it.evidence)
             }
-            val item = candidates.singleOrNull() ?: return Prepared(null) {}
+            val item = candidates.singleOrNull()
+            if (item == null && cause != null) {
+                // The cause has left the active index; retain its identity without reopening it.
+                val previous = requireNotNull(causeEvent?.incident)
+                val evidence = ArrayDeque(previous.evidenceEventIds)
+                appendEvidence(evidence, eventId, causeEvent?.eventId)
+                return Prepared(previous.copy(
+                    lastSequence = sequence, evidenceEventIds = evidence.toList()
+                )) {}
+            }
+            if (item == null) return Prepared(null) {}
             val evidence = ArrayDeque(item.evidence)
             appendEvidence(evidence, eventId, item.triggerId)
             val ending = record.incidentEndId != null
@@ -95,9 +120,23 @@ internal class ObservationIncidents {
             }
         }
         val signature = ObservationException.stableSignature(failure)
-        val key =
-            correlation?.let { "$it|${record.component}|${record.eventType}|$signature|${failure.stage}|${failure.failureClass.name}" }
-                ?: "unique:$eventId"
+        // The host request digest includes the original window, revision, connection,
+        // configuration, generation, transaction, stage and reason. Different action IDs
+        // are retry facts within that proven scope, not new incidents.
+        val guardScope = record.component == "runtime.foundation" &&
+            record.eventType == "ACTION_GUARD_DENIED" && record.reason == "NOT_TARGET" &&
+            record.correlation.runId != null && record.correlation.taskId != null &&
+            record.correlation.transactionId != null && record.correlation.actionId != null &&
+            record.correlation.generation != null && record.correlation.windowIdentity != null &&
+            record.correlation.requestId != null && record.attributes["window_revision"] != null &&
+            record.attributes["connection_generation"] != null && record.attributes["configuration_generation"] != null
+        val scope = if (guardScope) listOf(
+            correlationKey(record.correlation.copy(actionId = null)),
+            record.correlation.windowIdentity, record.attributes["window_revision"],
+            record.attributes["connection_generation"], record.attributes["configuration_generation"]
+        ).joinToString("|") else correlation
+        val key = scope?.let { "$it|${record.component}|${record.eventType}|$signature|${failure.stage}|${failure.failureClass.name}" }
+            ?: "unique:$eventId"
         val existing = active[key]
         val evidence = ArrayDeque(existing?.evidence.orEmpty())
         if (existing == null && correlation != null) {
@@ -127,15 +166,15 @@ internal class ObservationIncidents {
         val item = existing ?: Active(
             key, UUID.randomUUID().toString(), signature, failure.failureClass,
             failure.stage, record.correlation, sequence, wallTimeMillis, eventId, hasPrior,
-            record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY"), false, false, sequence, 0, ArrayDeque()
+            record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY"), false, 0, false, sequence, 0, ArrayDeque()
         )
         val count = (item.count + 1).coerceAtMost(1_000_000)
         val result = if (existing == null && active.size >= MAX_ACTIVE)
             snapshot(item, evidence, count, sequence, ObservationIncidentState.INTERRUPTED, "INCIDENT_CAPACITY_LIMIT")
         else snapshot(item, evidence, count, sequence)
-        // A failed/partial capture never prevents a later attempt. After successful persistence,
-        // sample a bounded representative recurrence instead of copying every scene.
-        val capture = item.sceneExpected && (!item.sceneCaptured || count % 16 == 0)
+        // Permit two initial attempts when evidence is incomplete, then bounded representative
+        // recapture; a new scope or confirmed export starts a fresh capture opportunity.
+        val capture = item.sceneExpected && ((!item.sceneCaptured && count - item.captureBaseline <= 2) || count % 16 == 0)
         return Prepared(result, capture) {
             item.count = count
             item.lastSequence = sequence
@@ -148,7 +187,10 @@ internal class ObservationIncidents {
     /** Active incident identity is kept for in-flight followup, but exported scenes no
      * longer suppress a later representative capture in a new diagnostic export. */
     fun afterExport(cutoff: Long) {
-        active.values.filter { it.firstSequence <= cutoff }.forEach { it.sceneCaptured = false }
+        active.values.filter { it.firstSequence <= cutoff }.forEach {
+            it.sceneCaptured = false
+            it.captureBaseline = it.count
+        }
     }
 
     fun scenePersisted(event: ObservationEvent) {
