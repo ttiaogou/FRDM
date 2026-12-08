@@ -41,7 +41,7 @@ internal class ObservationPipeline(
         override fun elapsedTimeNanos() = System.nanoTime()
     }
 
-    private data class Pending(val event: ObservationEvent, val normal: Boolean, val contents: Map<String, ByteArray>)
+    private data class Pending(val event: ObservationEvent, val normal: Boolean, val contents: Map<String, ByteArray>, val encoded: ByteArray)
     private var payloadBytes = 0L
     private val normalCapacity: Int
     private val lock = Any()
@@ -99,7 +99,7 @@ internal class ObservationPipeline(
                 }
                 val nextSequence = sequence + 1
                 val eventId = UUID.randomUUID().toString()
-                val prior = if (record.exception != null) (recent.map { it.first } + queue.toList().map { it.event } + listOfNotNull(inFlight?.event)) else emptyList()
+                val prior = if (record.exception != null) timelineLocked() else emptyList()
                 val preparedIncident = incidents.prepare(record, eventId, nextSequence, prior)
                 if (record.incidentEndId != null && preparedIncident.snapshot == null) {
                     invalidInputs++
@@ -118,12 +118,13 @@ internal class ObservationPipeline(
                         if (a.attachmentId in record.attachmentContents) a.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "PENDING_PERSISTENCE") else a
                     }
                 )
-                if (ObservationCodec.encode(event).toByteArray(Charsets.UTF_8).size > ObservationCodec.MAX_EVENT_BYTES) {
+                val encoded = ObservationCodec.encodeLine(event)
+                if (encoded.size - 1 > ObservationCodec.MAX_EVENT_BYTES) {
                     invalidInputs++
                     return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
                 }
                 val pending = Pending(event, normal = !highPriority && event.incident == null,
-                    contents = record.attachmentContents.mapValues { it.value.copyOf() })
+                    contents = record.attachmentContents.mapValues { it.value.copyOf() }, encoded = encoded)
                 if (!queue.offer(pending)) {
                     queueDrops++
                     return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
@@ -143,13 +144,15 @@ internal class ObservationPipeline(
         }
     }
 
+    /** Same ordered timeline for recent reads, subscription replay and incident context. Caller holds lock. */
+    private fun timelineLocked(): List<ObservationEvent> =
+        (recent.map { it.first } + queue.map { it.event } + listOfNotNull(inFlight?.event))
+            .distinctBy { it.sequence }.sortedBy { it.sequence }
+
     fun recent(afterSequence: Long, limit: Int): List<ObservationEvent> {
         if (afterSequence < 0 || limit <= 0) return emptyList()
         synchronized(lock) {
-            val combined = (recent.map { it.first } + queue.toList().map { it.event } + listOfNotNull(inFlight?.event))
-                .asSequence().filter { it.sequence > afterSequence }.distinctBy { it.sequence }
-                .sortedBy { it.sequence }.toList()
-            return combined.takeLast(limit.coerceAtMost(256)).map { it.detached() }
+            return timelineLocked().filter { it.sequence > afterSequence }.takeLast(limit.coerceAtMost(256)).map { it.detached() }
         }
     }
 
@@ -161,9 +164,7 @@ internal class ObservationPipeline(
             if (subscriptions.size >= 8) return ObservationSubscription(ArrayBlockingQueue(size), afterSequence, {}, emptyList(), false,
                 ObservationRejectReason.SUBSCRIBER_LIMIT)
             val cutoff = sequence
-            val history = (recent.map { it.first } + queue.toList().map { it.event } + listOfNotNull(inFlight?.event))
-                .asSequence().filter { it.sequence > afterSequence && it.sequence <= cutoff }.distinctBy { it.sequence }
-                .sortedBy { it.sequence }.toList().takeLast(size)
+            val history = timelineLocked().filter { it.sequence > afterSequence && it.sequence <= cutoff }.takeLast(size)
             val sub = ObservationSubscription(ArrayBlockingQueue(size), cutoff, ::unsubscribe, history, true)
             subscriptions.add(sub)
             return sub
@@ -226,7 +227,7 @@ internal class ObservationPipeline(
                     drainedNormally = true
                     break
                 }
-                persistEvent(pending.event, pending.normal, pending.contents)
+                persistEvent(pending.event, pending.normal, pending.contents, pending.encoded)
                 synchronized(lock) { payloadBytes -= pending.contents.values.sumOf { it.size.toLong() }; inFlight = null }
             }
         } catch (_: InterruptedException) {
@@ -257,22 +258,22 @@ internal class ObservationPipeline(
         }
     }
 
-    private fun persistEvent(pendingEvent: ObservationEvent, normal: Boolean, contents: Map<String, ByteArray> = emptyMap()) {
-        var event = if (contents.isEmpty()) pendingEvent else store.persistAttachments(pendingEvent, contents)
-        event = store.prepareCycle(event)
+    private fun persistEvent(pendingEvent: ObservationEvent, normal: Boolean, contents: Map<String, ByteArray> = emptyMap(),
+        initialBytes: ByteArray = ObservationCodec.encodeLine(pendingEvent)) {
+        var event = pendingEvent
+        var encodedEvent = pendingEvent
+        var encoded = initialBytes
         try {
-            val result = store.append(event, normal)
+            if (contents.isNotEmpty()) event = store.persistAttachments(event, contents)
+            event = store.prepareCycle(event)
+            if (event != encodedEvent) {
+                encoded = ObservationCodec.encodeLine(event)
+                encodedEvent = event
+            }
+            val result = store.append(event, normal, encoded)
             val written = result is ObservationStore.AppendResult.Written || result is ObservationStore.AppendResult.Rolled
             if (!written) {
-                if (contents.isNotEmpty()) {
-                    store.discardAttachments(event)
-                    event = event.copy(attachments = event.attachments.map { a ->
-                        if (a.availability == AttachmentAvailability.AVAILABLE)
-                            a.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EVENT_NOT_PERSISTED") else a
-                    })
-                }
-                if (event.attributes["obs_cycle_commit"] == "VALID")
-                    event = event.copy(attributes = event.attributes + ("obs_cycle_commit" to "NOT_PERSISTED"))
+                event = notPersisted(event, contents.isNotEmpty())
             }
             store.noteCycle(event, written)
             when (result) {
@@ -287,19 +288,11 @@ internal class ObservationPipeline(
             }
         } catch (_: Exception) {
             synchronized(lock) { persistenceFailures++ }
-            if (contents.isNotEmpty()) {
-                runCatching { store.discardAttachments(event) }
-                event = event.copy(attachments = event.attachments.map { a ->
-                    if (a.availability == AttachmentAvailability.AVAILABLE)
-                        a.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EVENT_NOT_PERSISTED") else a
-                })
-            }
-            if (event.attributes["obs_cycle_commit"] == "VALID")
-                event = event.copy(attributes = event.attributes + ("obs_cycle_commit" to "NOT_PERSISTED"))
+            event = notPersisted(event, contents.isNotEmpty())
             runCatching { store.noteCycle(event, false) }
         }
+        val bytes = (if (event == encodedEvent) encoded.size else ObservationCodec.encodeLine(event).size) - 1
         synchronized(lock) {
-            val bytes = ObservationCodec.encode(event).toByteArray(Charsets.UTF_8).size
             recent.addLast(event to bytes)
             recentBytes += bytes
             while (recent.size > 256 || recentBytes > 2 * 1024 * 1024) recentBytes -= recent.removeFirst().second
@@ -310,6 +303,18 @@ internal class ObservationPipeline(
         if (event.sequence % 32L == 0L || !normal) {
             runCatching { store.checkpointLosses(stats()) }.onFailure { synchronized(lock) { persistenceFailures++ } }
         }
+    }
+
+    private fun notPersisted(event: ObservationEvent, hasContents: Boolean): ObservationEvent {
+        if (hasContents) runCatching { store.discardAttachments(event) }.onFailure { synchronized(lock) { persistenceFailures++ } }
+        return event.copy(
+            attachments = if (!hasContents) event.attachments else event.attachments.map { a ->
+                if (a.availability == AttachmentAvailability.AVAILABLE)
+                    a.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EVENT_NOT_PERSISTED") else a
+            },
+            attributes = if (event.attributes["obs_cycle_commit"] == "VALID")
+                event.attributes + ("obs_cycle_commit" to "NOT_PERSISTED") else event.attributes
+        )
     }
 
     override fun close() = requestClose(crashed = false)

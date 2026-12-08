@@ -125,8 +125,8 @@ internal class ObservationExporter(private val root: File, private val store: Ob
     ) {
         val digests = ArrayList<FileDigest>()
         val ranges = snapshots.associate { it.sessionId to SessionRange(it.sessionId) }
-        val metrics = ArrayList<String>()
-        val incidents = ArrayList<String>()
+        val metrics = ArrayList<Map<String, Any?>>()
+        val incidents = ArrayList<Map<String, Any?>>()
         val eventIds = HashSet<String>()
         val attachmentRefs = ArrayList<AttachmentRef>()
         var attachmentBytes = 0L
@@ -200,8 +200,8 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                                             }
                                         }
                                     })
-                                    val encoded = (ObservationCodec.encode(event) + "\n").toByteArray(StandardCharsets.UTF_8)
-                                    entry.write(encoded)
+                                    if (event == decoded) { entry.write(line.bytes); entry.write('\n'.code) }
+                                    else entry.write(ObservationCodec.encodeLine(event))
                                     eventCount++
                                     if (eventIds.size < MAX_EXPORTED_EVENTS) eventIds.add(event.eventId)
                                     ranges.getValue(snapshot.sessionId).apply {
@@ -213,7 +213,8 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                                     }
                                     event.metric?.let {
                                         if (metrics.size < MAX_INDEX_RECORDS) metrics +=
-                                            "{\"eventId\":\"${event.eventId}\",\"sessionId\":\"${event.processSessionId}\",\"sequence\":${event.sequence},\"name\":\"${it.name}\",\"value\":${it.value},\"unit\":\"${it.unit}\"}"
+                                            mapOf("eventId" to event.eventId, "sessionId" to event.processSessionId, "sequence" to event.sequence,
+                                                "name" to it.name, "value" to it.value, "unit" to it.unit)
                                         else metricIndexOmitted++
                                     }
                                     event.incident?.let {
@@ -236,18 +237,18 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                 digests += writeEntry(zip, "attachments/index.jsonl") { entry ->
                     attachmentRefs.forEach { ref ->
                         checkActive(cancelled)
-                        entry.write(("{\"sessionId\":\"${ref.event.processSessionId}\",\"eventId\":\"${ref.event.eventId}\",\"attachmentId\":\"${ref.id}\",\"path\":\"${ref.path}\"}\n").toByteArray(Charsets.UTF_8))
+                        entry.write((ObservationCodec.encodeJson(mapOf("sessionId" to ref.event.processSessionId,
+                            "eventId" to ref.event.eventId, "attachmentId" to ref.id, "path" to ref.path)) + "\n").toByteArray(Charsets.UTF_8))
                     }
                 }
             }
             if (incidents.isNotEmpty()) {
                 digests += writeEntry(zip, "incidents/incidents.jsonl") { entry ->
-                    incidents.forEach { entry.write((it + "\n").toByteArray(StandardCharsets.UTF_8)) }
+                    incidents.forEach { entry.write((ObservationCodec.encodeJson(it) + "\n").toByteArray(StandardCharsets.UTF_8)) }
                 }
             }
             digests += writeEntry(zip, "metrics.json") { entry ->
-                val json = metrics.joinToString(prefix = "[\n", postfix = "\n]\n", separator = ",\n")
-                entry.write(json.toByteArray(StandardCharsets.UTF_8))
+                entry.write((ObservationCodec.encodeJson(metrics) + "\n").toByteArray(StandardCharsets.UTF_8))
             }
             val summary = buildString {
                 append("Observation export (bounded retained data; not complete lifetime history)\n")
@@ -300,34 +301,35 @@ internal class ObservationExporter(private val root: File, private val store: Ob
         metricIndexOmitted: Int,
         incidentIndexOmitted: Int,
         stats: ObservationStats
-    ): String = buildString {
-        append("{\"formatVersion\":1,\"files\":[")
-        append(files.joinToString(",") { "{\"path\":\"${it.path}\",\"bytes\":${it.bytes},\"sha256\":\"${it.sha256}\"}" })
-        append("],\"sessions\":[")
-        append(snapshots.joinToString(",") { snapshot ->
+    ): String = ObservationCodec.encodeJson(linkedMapOf(
+        "formatVersion" to 1,
+        "files" to files.map { mapOf("path" to it.path, "bytes" to it.bytes, "sha256" to it.sha256) },
+        "sessions" to snapshots.map { snapshot ->
             val range = ranges.first { it.sessionId == snapshot.sessionId }
-            "{\"sessionId\":\"${snapshot.sessionId}\",\"sealed\":${snapshot.sealed},\"snapshotBytes\":${snapshot.byteLimit}," +
-                "\"firstSequence\":${range.first ?: "null"}," +
-                "\"lastSequence\":${range.last ?: "null"},\"firstWallTimeMillis\":${range.firstWall ?: "null"}," +
-                "\"lastWallTimeMillis\":${range.lastWall ?: "null"},\"eventCount\":${range.count}," +
-                "\"lossCheckpoint\":${snapshot.losses?.joinToString(prefix = "[", postfix = "]") ?: "null"}}"
-        })
-        append("],\"corruptLines\":$corrupt,\"missingEvidenceReferences\":$missingEvidenceReferences,")
-        append("\"referenceIndexLimitedIncidents\":$referenceIndexLimited,\"lost\":{\"queueDrops\":${stats.queueDrops},\"storageDrops\":${stats.storageDrops},")
-        append("\"persistenceFailures\":${stats.persistenceFailures},\"internalFailures\":${stats.internalFailures},\"invalidInputs\":${stats.invalidInputs},\"historyEvictions\":${stats.historyEvictions},\"normalCycleRetired\":${stats.normalCycleRetired},\"attachmentFailures\":${stats.attachmentFailures}},")
-        append("\"unavailableAttachments\":$attachmentsMissing,\"metricIndexOmitted\":$metricIndexOmitted,\"incidentIndexOmitted\":$incidentIndexOmitted,")
-        append("\"lossCheckpointColumns\":[\"queueDrops\",\"invalidInputs\",\"internalFailures\",\"persistenceFailures\",\"storageDrops\",\"historyEvictions\",\"normalCycleRetired\",\"attachmentFailures\"],")
-        append("\"missing\":[\"screenshots_not_captured_by_observation\",\"node_trees_not_captured_by_observation\"]}\n")
-    }
+            mapOf("sessionId" to snapshot.sessionId, "sealed" to snapshot.sealed, "snapshotBytes" to snapshot.byteLimit,
+                "firstSequence" to range.first, "lastSequence" to range.last, "firstWallTimeMillis" to range.firstWall,
+                "lastWallTimeMillis" to range.lastWall, "eventCount" to range.count, "lossCheckpoint" to snapshot.losses)
+        },
+        "corruptLines" to corrupt, "missingEvidenceReferences" to missingEvidenceReferences,
+        "referenceIndexLimitedIncidents" to referenceIndexLimited,
+        "lost" to mapOf("queueDrops" to stats.queueDrops, "storageDrops" to stats.storageDrops,
+            "persistenceFailures" to stats.persistenceFailures, "internalFailures" to stats.internalFailures,
+            "invalidInputs" to stats.invalidInputs, "historyEvictions" to stats.historyEvictions,
+            "normalCycleRetired" to stats.normalCycleRetired, "attachmentFailures" to stats.attachmentFailures),
+        "unavailableAttachments" to attachmentsMissing, "metricIndexOmitted" to metricIndexOmitted,
+        "incidentIndexOmitted" to incidentIndexOmitted,
+        "lossCheckpointColumns" to listOf("queueDrops", "invalidInputs", "internalFailures", "persistenceFailures",
+            "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures"),
+        "missing" to listOf("screenshots_not_captured_by_observation", "node_trees_not_captured_by_observation")
+    )) + "\n"
 
-    private fun incidentIndex(event: ObservationEvent): String {
-        val incident = event.incident ?: return "{}"
-        val references = incident.evidenceEventIds.joinToString(",") { "\"$it\"" }
-        val missing = incident.missingReason?.let { "\"$it\"" } ?: "null"
-        return "{\"eventId\":\"${event.eventId}\",\"sessionId\":\"${event.processSessionId}\"," +
-            "\"sequence\":${event.sequence},\"incidentId\":\"${incident.incidentId}\",\"signature\":\"${incident.signature}\"," +
-            "\"stage\":\"${incident.stage}\",\"state\":\"${incident.state.name}\",\"occurrences\":${incident.occurrenceCount}," +
-            "\"captureState\":\"${incident.captureState.name}\",\"missingReason\":$missing,\"evidenceEventIds\":[$references]}"
+    private fun incidentIndex(event: ObservationEvent): Map<String, Any?> {
+        val incident = requireNotNull(event.incident)
+        return mapOf("eventId" to event.eventId, "sessionId" to event.processSessionId, "sequence" to event.sequence,
+            "incidentId" to incident.incidentId, "signature" to incident.signature, "stage" to incident.stage,
+            "state" to incident.state.name, "occurrences" to incident.occurrenceCount,
+            "captureState" to incident.captureState.name, "missingReason" to incident.missingReason,
+            "evidenceEventIds" to incident.evidenceEventIds)
     }
 
     private fun verifyArchive(file: File, expected: List<FileDigest>, cancelled: AtomicBoolean) {

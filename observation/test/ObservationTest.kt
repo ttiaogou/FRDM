@@ -52,6 +52,10 @@ class ObservationTest {
             val event = observation.recent().single()
             val encoded = ObservationCodec.encode(event)
             assertEquals(event, ObservationCodec.decode(encoded))
+            val exact = event.copy(sequence = 9_007_199_254_740_993L,
+                message = "Unicode 中文 \"quote\" \\ \n", correlation = ObservationCorrelation(generation = Long.MAX_VALUE))
+            assertEquals(exact, ObservationCodec.decode(ObservationCodec.encode(exact)))
+            assertArrayEquals((encoded + "\n").toByteArray(Charsets.UTF_8), ObservationCodec.encodeLine(event))
             runCatching { (event.attributes as MutableMap)["mode"] = "caller-change" }
             assertEquals("safe", observation.recent().single().attributes["mode"])
             assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
@@ -73,6 +77,20 @@ class ObservationTest {
             }
             assertThrows(IllegalArgumentException::class.java) {
                 ObservationCodec.decode(" ".repeat(ObservationCodec.MAX_EVENT_BYTES + 1))
+            }
+            val malformed = listOf(
+                encoded.dropLast(1) + ",\"sequence\":1}",
+                encoded.replace("\"runId\":null", "\"runId\":null,\"runId\":null"),
+                encoded.replace("\"sequence\":${event.sequence}", "\"sequence\":1.5"),
+                encoded.replace("\"schemaVersion\":1", "\"schemaVersion\":4294967297"),
+                encoded + " {}",
+                encoded.dropLast(1) + ",\"extra\":" + "[".repeat(1024) + "0" + "]".repeat(1024) + "}"
+            )
+            malformed.forEach { invalid ->
+                assertNotEquals(encoded, invalid)
+                assertTrue("Invalid JSON must fail without a JVM Error", runCatching {
+                    ObservationCodec.decode(invalid)
+                }.exceptionOrNull() is Exception)
             }
             val unsafeAttachment = record().copy(attachments = listOf(ObservationAttachment(
                 "attachment-1", "../private", "text/plain", 32, availability = AttachmentAvailability.NOT_AVAILABLE,

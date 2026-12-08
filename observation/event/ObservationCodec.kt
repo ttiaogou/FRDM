@@ -2,6 +2,12 @@ package com.freedom.observation.event
 
 import com.freedom.observation.api.ObservationRejectReason
 import java.nio.charset.StandardCharsets
+import java.io.StringReader
+import java.math.BigDecimal
+import com.google.gson.GsonBuilder
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 
 internal object ObservationCodec {
     const val SCHEMA_VERSION = 1
@@ -88,35 +94,32 @@ internal object ObservationCodec {
         return null
     }
 
-    fun encode(event: ObservationEvent): String {
-        val fields = linkedMapOf<String, String>()
-        fields["schemaVersion"] = event.schemaVersion.toString()
-        fields["eventId"] = quote(event.eventId)
-        fields["processSessionId"] = quote(event.processSessionId)
-        fields["sequence"] = event.sequence.toString()
-        fields["wallTimeMillis"] = event.wallTimeMillis.toString()
-        fields["elapsedTimeNanos"] = event.elapsedTimeNanos.toString()
-        fields["level"] = quote(event.level.name)
-        fields["component"] = quote(event.component)
-        fields["eventType"] = quote(event.eventType)
-        fields["result"] = quote(event.result.name)
-        fields["reason"] = nullable(event.reason)
-        fields["message"] = quote(event.message)
-        fields["correlation"] = encodeCorrelation(event.correlation)
-        fields["stage"] = nullable(event.stage)
-        fields["attributes"] = event.attributes.toSortedMap().entries.joinToString(prefix = "{", postfix = "}") {
-            "${quote(it.key)}:${quote(it.value)}"
-        }
-        fields["exception"] = event.exception?.let(::encodeException) ?: "null"
-        fields["incident"] = event.incident?.let(::encodeIncident) ?: "null"
-        fields["metric"] = event.metric?.let(::encodeMetric) ?: "null"
-        fields["attachments"] = event.attachments.joinToString(prefix = "[", postfix = "]", transform = ::encodeAttachment)
-        return fields.entries.joinToString(prefix = "{", postfix = "}") { "${quote(it.key)}:${it.value}" }
-    }
+    private val json = GsonBuilder().serializeNulls().disableHtmlEscaping()
+        .setStrictness(Strictness.STRICT).create()
+
+    internal fun encodeJson(value: Any?): String = json.toJson(value)
+    fun encode(event: ObservationEvent): String = encodeJson(linkedMapOf(
+        "schemaVersion" to event.schemaVersion, "eventId" to event.eventId,
+        "processSessionId" to event.processSessionId, "sequence" to event.sequence,
+        "wallTimeMillis" to event.wallTimeMillis, "elapsedTimeNanos" to event.elapsedTimeNanos,
+        "level" to event.level.name, "component" to event.component, "eventType" to event.eventType,
+        "result" to event.result.name, "reason" to event.reason, "message" to event.message,
+        "correlation" to encodeCorrelation(event.correlation), "stage" to event.stage,
+        "attributes" to event.attributes.toSortedMap(), "exception" to event.exception?.let(::encodeException),
+        "incident" to event.incident?.let(::encodeIncident), "metric" to event.metric?.let(::encodeMetric),
+        "attachments" to event.attachments.map(::encodeAttachment)
+    ))
+
+    fun encodeLine(event: ObservationEvent): ByteArray = (encode(event) + "\n").toByteArray(StandardCharsets.UTF_8)
 
     fun decode(line: String): ObservationEvent {
         require(line.toByteArray(StandardCharsets.UTF_8).size <= MAX_EVENT_BYTES)
-        val root = JsonParser(line).parse() as? Map<*, *> ?: error("event is not an object")
+        val root = JsonReader(StringReader(line)).use { reader ->
+            reader.strictness = Strictness.STRICT
+            val value = readValue(reader, 0)
+            require(reader.peek() == JsonToken.END_DOCUMENT) { "trailing JSON" }
+            value as? Map<*, *> ?: error("event is not an object")
+        }
         require(root.keys == EVENT_KEYS) { "event fields do not match schema" }
         require(root.int("schemaVersion") == SCHEMA_VERSION) { "unsupported schema version" }
         val c = root.obj("correlation")
@@ -163,57 +166,26 @@ internal object ObservationCodec {
     }
 
     private fun encodeCorrelation(c: ObservationCorrelation) = linkedMapOf(
-        "runId" to nullable(c.runId), "taskId" to nullable(c.taskId), "transactionId" to nullable(c.transactionId),
-        "actionId" to nullable(c.actionId), "pageIdentity" to nullable(c.pageIdentity), "windowIdentity" to nullable(c.windowIdentity),
-        "generation" to (c.generation?.toString() ?: "null"), "traceId" to nullable(c.traceId),
-        "requestId" to nullable(c.requestId), "parentEventId" to nullable(c.parentEventId)
-    ).entries.joinToString(prefix = "{", postfix = "}") { "${quote(it.key)}:${it.value}" }
+        "runId" to c.runId, "taskId" to c.taskId, "transactionId" to c.transactionId, "actionId" to c.actionId,
+        "pageIdentity" to c.pageIdentity, "windowIdentity" to c.windowIdentity, "generation" to c.generation,
+        "traceId" to c.traceId, "requestId" to c.requestId, "parentEventId" to c.parentEventId
+    )
+    private fun encodeException(e: ObservationException) = linkedMapOf(
+        "type" to e.type, "errorCode" to e.errorCode, "failureClass" to e.failureClass.name,
+        "stage" to e.stage, "causeType" to e.causeType, "frames" to e.frames
+    )
+    private fun encodeIncident(i: ObservationIncident) = linkedMapOf(
+        "incidentId" to i.incidentId, "signature" to i.signature, "failureClass" to i.failureClass.name,
+        "stage" to i.stage, "state" to i.state.name, "occurrenceCount" to i.occurrenceCount,
+        "firstSequence" to i.firstSequence, "lastSequence" to i.lastSequence, "evidenceEventIds" to i.evidenceEventIds,
+        "captureState" to i.captureState.name, "finishReason" to i.finishReason, "missingReason" to i.missingReason
+    )
+    private fun encodeMetric(m: ObservationMetric) = linkedMapOf("name" to m.name, "value" to m.value, "unit" to m.unit)
+    private fun encodeAttachment(a: ObservationAttachment) = linkedMapOf(
+        "attachmentId" to a.attachmentId, "name" to a.name, "mediaType" to a.mediaType, "sizeBytes" to a.sizeBytes,
+        "sha256" to a.sha256, "availability" to a.availability.name, "missingReason" to a.missingReason
+    )
 
-    private fun encodeException(e: ObservationException) = "{" + listOf(
-        "type" to quote(e.type), "errorCode" to quote(e.errorCode), "failureClass" to quote(e.failureClass.name),
-        "stage" to quote(e.stage), "causeType" to nullable(e.causeType),
-        "frames" to e.frames.joinToString(prefix = "[", postfix = "]", transform = ::quote)
-    ).joinToString(",") { "${quote(it.first)}:${it.second}" } + "}"
-
-    private fun encodeIncident(i: ObservationIncident) = "{" + listOf(
-        "incidentId" to quote(i.incidentId), "signature" to quote(i.signature),
-        "failureClass" to quote(i.failureClass.name), "stage" to quote(i.stage),
-        "state" to quote(i.state.name), "occurrenceCount" to i.occurrenceCount.toString(),
-        "firstSequence" to (i.firstSequence?.toString() ?: "null"),
-        "lastSequence" to (i.lastSequence?.toString() ?: "null"),
-        "evidenceEventIds" to i.evidenceEventIds.joinToString(prefix = "[", postfix = "]", transform = ::quote),
-        "captureState" to quote(i.captureState.name), "finishReason" to nullable(i.finishReason),
-        "missingReason" to nullable(i.missingReason)
-    ).joinToString(",") { "${quote(it.first)}:${it.second}" } + "}"
-
-    private fun encodeMetric(m: ObservationMetric) = "{" + listOf(
-        "name" to quote(m.name), "value" to m.value.toString(), "unit" to quote(m.unit)
-    ).joinToString(",") { "${quote(it.first)}:${it.second}" } + "}"
-
-    private fun encodeAttachment(a: ObservationAttachment) = "{" + listOf(
-        "attachmentId" to quote(a.attachmentId), "name" to quote(a.name), "mediaType" to quote(a.mediaType),
-        "sizeBytes" to a.sizeBytes.toString(), "sha256" to nullable(a.sha256), "availability" to quote(a.availability.name),
-        "missingReason" to nullable(a.missingReason)
-    ).joinToString(",") { "${quote(it.first)}:${it.second}" } + "}"
-
-    private fun quote(value: String): String = buildString(value.length + 2) {
-        append('"')
-        value.forEach { char ->
-            when (char) {
-                '"' -> append("\\\"")
-                '\\' -> append("\\\\")
-                '\b' -> append("\\b")
-                '\u000C' -> append("\\f")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else -> if (char.code < 0x20) append("\\u%04x".format(char.code)) else append(char)
-            }
-        }
-        append('"')
-    }
-
-    private fun nullable(value: String?) = value?.let(::quote) ?: "null"
     private fun isCode(value: String) = value.length <= 96 && code.matches(value) && !secret.containsMatchIn(value)
     private fun isMediaType(value: String) = value.length <= 96 && Regex("[a-z0-9.+-]+/[a-z0-9.+-]+").matches(value)
     private val phone = Regex("(?<![A-Za-z0-9])(?:\\+?[0-9][0-9 ()-]{7,}[0-9])(?![A-Za-z0-9])")
@@ -234,9 +206,9 @@ internal object ObservationCodec {
         is String -> value
         else -> error("$key is not optional text")
     }
-    private fun Map<*, *>.long(key: String) = (this[key] as? Number)?.toLong() ?: error("$key is not an integer")
-    private fun Map<*, *>.optionalLong(key: String) = this[key]?.let { (it as? Number)?.toLong() ?: error("$key is not an integer") }
-    private fun Map<*, *>.int(key: String) = long(key).toInt()
+    private fun Map<*, *>.long(key: String) = this[key] as? Long ?: error("$key is not an integer")
+    private fun Map<*, *>.optionalLong(key: String) = this[key]?.let { it as? Long ?: error("$key is not an integer") }
+    private fun Map<*, *>.int(key: String) = long(key).also { require(it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) }.toInt()
     private fun Map<*, *>.number(key: String) = (this[key] as? Number)?.toDouble() ?: error("$key is not a number")
     private fun Map<*, *>.obj(key: String) = this[key] as? Map<*, *> ?: error("$key is not an object")
     private fun Map<*, *>.optionalObj(key: String) = when (val value = this[key]) {
@@ -246,109 +218,32 @@ internal object ObservationCodec {
     }
     private fun Map<*, *>.array(key: String) = this[key] as? List<*> ?: error("$key is not an array")
 
-    private class JsonParser(private val source: String) {
-        private var index = 0
-        fun parse(): Any? {
-            val value = value()
-            whitespace()
-            require(index == source.length) { "trailing JSON" }
-            return value
-        }
-        private fun value(): Any? {
-            whitespace()
-            require(index < source.length) { "unexpected end of JSON" }
-            return when (source[index]) {
-                '{' -> obj()
-                '[' -> array()
-                '"' -> string()
-                't' -> literal("true", true)
-                'f' -> literal("false", false)
-                'n' -> literal("null", null)
-                '-', in '0'..'9' -> number()
-                else -> error("unexpected JSON token")
-            }
-        }
-        private fun obj(): Map<String, Any?> {
-            index++
-            whitespace()
-            val result = linkedMapOf<String, Any?>()
-            if (take('}')) return result
-            while (true) {
-                whitespace(); require(source.getOrNull(index) == '"') { "object key expected" }
-                val key = string()
-                require(!result.containsKey(key)) { "duplicate JSON key" }
-                whitespace(); require(take(':')) { "colon expected" }
-                result[key] = value()
-                whitespace()
-                if (take('}')) return result
-                require(take(',')) { "comma expected" }
-            }
-        }
-        private fun array(): List<Any?> {
-            index++
-            whitespace()
-            val result = ArrayList<Any?>()
-            if (take(']')) return result
-            while (true) {
-                result.add(value())
-                whitespace()
-                if (take(']')) return result
-                require(take(',')) { "comma expected" }
-            }
-        }
-        private fun string(): String {
-            require(take('"'))
-            val out = StringBuilder()
-            while (index < source.length) {
-                val char = source[index++]
-                when (char) {
-                    '"' -> return out.toString()
-                    '\\' -> {
-                        require(index < source.length) { "bad escape" }
-                        when (val escaped = source[index++]) {
-                            '"', '\\', '/' -> out.append(escaped)
-                            'b' -> out.append('\b')
-                            'f' -> out.append('\u000C')
-                            'n' -> out.append('\n')
-                            'r' -> out.append('\r')
-                            't' -> out.append('\t')
-                            'u' -> {
-                                require(index + 4 <= source.length) { "bad unicode escape" }
-                                out.append(source.substring(index, index + 4).toInt(16).toChar())
-                                index += 4
-                            }
-                            else -> error("bad escape")
-                        }
-                    }
-                    else -> { require(char.code >= 0x20); out.append(char) }
+    // Gson owns JSON grammar, escapes and tokenization. The event contract owns duplicate keys,
+    // exact integer types and bounded nesting (the schema itself is shallow).
+    private fun readValue(reader: JsonReader, depth: Int): Any? {
+        require(depth <= 8) { "JSON nesting limit" }
+        return when (reader.peek()) {
+            JsonToken.BEGIN_OBJECT -> linkedMapOf<String, Any?>().apply {
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    val key = reader.nextName()
+                    require(!containsKey(key)) { "duplicate JSON key" }
+                    put(key, readValue(reader, depth + 1))
                 }
+                reader.endObject()
             }
-            error("unterminated string")
-        }
-        private fun number(): Number {
-            val start = index
-            if (source[index] == '-') index++
-            while (source.getOrNull(index)?.isDigit() == true) index++
-            var decimal = false
-            if (source.getOrNull(index) == '.') { decimal = true; index++; while (source.getOrNull(index)?.isDigit() == true) index++ }
-            if (source.getOrNull(index) == 'e' || source.getOrNull(index) == 'E') {
-                decimal = true; index++
-                if (source.getOrNull(index) == '+' || source.getOrNull(index) == '-') index++
-                while (source.getOrNull(index)?.isDigit() == true) index++
+            JsonToken.BEGIN_ARRAY -> buildList<Any?> {
+                reader.beginArray()
+                while (reader.hasNext()) add(readValue(reader, depth + 1))
+                reader.endArray()
             }
-            val text = source.substring(start, index)
-            return if (decimal) text.toDouble() else text.toLong()
+            JsonToken.STRING -> reader.nextString()
+            JsonToken.NUMBER -> reader.nextString().let { raw ->
+                if (raw.any { it == '.' || it == 'e' || it == 'E' }) BigDecimal(raw) else raw.toLong()
+            }
+            JsonToken.BOOLEAN -> reader.nextBoolean()
+            JsonToken.NULL -> { reader.nextNull(); null }
+            else -> error("unexpected JSON token")
         }
-        private fun <T> literal(text: String, result: T): T {
-            require(source.startsWith(text, index)) { "invalid literal" }
-            index += text.length
-            return result
-        }
-        private fun take(char: Char): Boolean {
-            if (source.getOrNull(index) != char) return false
-            index++
-            return true
-        }
-        private fun whitespace() { while (source.getOrNull(index)?.isWhitespace() == true) index++ }
     }
 }

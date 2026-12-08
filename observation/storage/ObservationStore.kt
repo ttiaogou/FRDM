@@ -159,30 +159,31 @@ internal class ObservationStore(private val rootPath: File) {
         return Restored(events.map { it.first }, recovery)
     }
 
-    @Synchronized fun append(event: ObservationEvent, normal: Boolean): AppendResult {
+    @Synchronized fun append(event: ObservationEvent, normal: Boolean,
+        bytes: ByteArray = ObservationCodec.encodeLine(event)): AppendResult {
         val directory = current ?: return AppendResult.Failed
         if (!writable) return AppendResult.Failed
         var rolled = 0
         return try {
             val file = checkedFile(directory, File(directory, EVENTS))
-            val line = ObservationCodec.encode(event) + "\n"
-            val bytes = line.toByteArray(StandardCharsets.UTF_8)
+            if (bytes.size - 1 > ObservationCodec.MAX_EVENT_BYTES) return AppendResult.Failed
+            val size = bytes.size // JSONL delimiter is already included
             val budget = if (normal) NORMAL_BUDGET else IMPORTANT_BUDGET
             val used = if (normal) normalBytes else importantBytes + attachmentBytes
-            if (used + bytes.size > budget) {
+            if (used + size > budget) {
                 if (!normal) return AppendResult.BudgetReached
-                rolled = rollOldNormalEvents(directory, file, bytes.size) ?: return AppendResult.BudgetReached
-                if (normalBytes + bytes.size > NORMAL_BUDGET) return AppendResult.BudgetReached
+                rolled = rollOldNormalEvents(directory, file, size) ?: return AppendResult.BudgetReached
+                if (normalBytes + size > NORMAL_BUDGET) return AppendResult.BudgetReached
             }
-            if (!makeRoomForBytes(bytes.size.toLong())) return if (rolled > 0) AppendResult.FailedAfterRoll(rolled) else AppendResult.BudgetReached
+            if (!makeRoomForBytes(size.toLong())) return if (rolled > 0) AppendResult.FailedAfterRoll(rolled) else AppendResult.BudgetReached
             FileOutputStream(file, true).use { output ->
                 output.write(bytes)
                 pendingSync++
                 // Batch ordinary durability; important evidence is synced immediately.
                 if (!normal || event.attributes["obs_cycle_commit"] == "VALID" || pendingSync >= 32) { output.fd.sync(); pendingSync = 0 }
             }
-            historyBytes += bytes.size
-            if (normal) normalBytes += bytes.size else importantBytes += bytes.size
+            historyBytes += size
+            if (normal) normalBytes += size else importantBytes += size
             event.incident?.evidenceEventIds?.let(::freeze)
             if (rolled > 0) AppendResult.Rolled(rolled) else AppendResult.Written
         } catch (_: Exception) {
@@ -225,7 +226,7 @@ internal class ObservationStore(private val rootPath: File) {
                         val old = ObservationCodec.decode(line)
                         require(old.processSessionId == directory.name)
                         if (isNormal(old) && old.sequence <= throughSequence && old.eventId !in frozenIds && !isProtectedCycle(old)) continue
-                        val encoded = (ObservationCodec.encode(old) + "\n").toByteArray(StandardCharsets.UTF_8)
+                        val encoded = (line + "\n").toByteArray(StandardCharsets.UTF_8)
                         output.write(encoded)
                         if (isNormal(old)) retainedNormal += encoded.size else retainedImportant += encoded.size
                     }

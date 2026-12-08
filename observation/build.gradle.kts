@@ -19,4 +19,8 @@ kotlin {
     sourceSets["test"].kotlin.srcDir("test")
 }
 
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies {
+    // Strict, JVM-testable JSON tokenization; no reflective domain deserialization.
+    implementation("com.google.code.gson:gson:2.13.2")
+    testImplementation("junit:junit:4.13.2")
+}
