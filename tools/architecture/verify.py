@@ -267,6 +267,7 @@ def architecture(root):
     transaction_boundary(root)
     private_messages_boundary(root)
     reading_boundary(root)
+    independent_capability_boundary(root, tracked_paths(root))
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -599,10 +600,10 @@ def message_boundary(root):
         visual = relative in {"api/MessageParser.kt", "momo/MessageVisualOcr.kt"}
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.message.", "com.freedom.runtime.api.", "com.freedom.accessibility.api.")) or (
-                (visual and imp in {"com.freedom.ocr.OcrManager", "com.freedom.ocr.OcrLineResult"}) or
+                (visual and imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrLineResult"}) or
                 (relative == "separation/ContentSeparation.kt" and imp == "com.freedom.ocr.OcrLineResult")), f"Message reverse dependency: {imp}"
         if not visual:
-            assert not re.search(r"\b(?:PublicRuntime|CaptureRuntime|EditorRuntime|RuntimeControl|PageAccess|PageEvidence|OperationAuthorization|OcrManager)\b", source), "Native parser must remain detached"
+            assert not re.search(r"\b(?:PublicRuntime|CaptureRuntime|EditorRuntime|RuntimeControl|PageAccess|PageEvidence|OperationAuthorization|OcrManager|OcrRecognition|OcrManagement)\b", source), "Native parser must remain detached"
         if relative.startswith("separation/"):
             assert not re.search(r"\b(?:Bitmap|PageSnapshot|NodeSnapshot|SystemClock|capturePage|recognize)\b", source), "Separation must consume detached evidence only"
         assert not re.search(r"\b(?:RuntimeBusiness|AccessibilityAccess|AccessibilityClient|operateEditor|submitAction|authorizeChild|completeChild|requestAdmission|GestureIntentRequest|dispatchGesture|ClipboardManager|SharedPreferences|Thread|ExecutorService|Log)\b", source), "Message parser must remain read-only"
@@ -626,7 +627,7 @@ def ai_boundary(root):
         source = code_without_comments(path.read_text(encoding="utf-8"))
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith("com.freedom.ai."), f"AI reverse dependency: {imp}"
-        assert not re.search(r"\b(?:AccessibilityService|AccessibilityNodeInfo|AccessibilityAccess|PublicRuntime|OperationAuthorization|GestureIntentRequest|dispatchGesture|operateEditor|MessageParser|OcrManager|ClipboardManager|SharedPreferences|Log)\b", source), "AI must not read pages, control actions or own business state"
+        assert not re.search(r"\b(?:AccessibilityService|AccessibilityNodeInfo|AccessibilityAccess|PublicRuntime|OperationAuthorization|GestureIntentRequest|dispatchGesture|operateEditor|MessageParser|OcrManager|OcrRecognition|OcrManagement|ClipboardManager|SharedPreferences|Log)\b", source), "AI must not read pages, control actions or own business state"
         if relative != "generation/AiHttp.kt":
             assert not re.search(r"\b(?:openConnection|HttpsURLConnection)\b", source), "AI network entry bypass"
     assert (module / "test/AiModelSystemTest.kt").is_file(), "Missing AI contract protection"
@@ -652,7 +653,7 @@ def conversation_boundary(root):
         source = code_without_comments(path.read_text(encoding="utf-8"))
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith("com.freedom.conversation."), f"Conversation reverse dependency: {imp}"
-        assert not re.search(r"\b(?:AccessibilityService|AccessibilityNodeInfo|PublicRuntime|OperationAuthorization|GestureIntentRequest|dispatchGesture|operateEditor|MessageParser|OcrManager|AiModelSystem|HttpsURLConnection|openConnection|SharedPreferences|ExecutorService|Log)\b", source), "Conversation must remain a passive data owner"
+        assert not re.search(r"\b(?:AccessibilityService|AccessibilityNodeInfo|PublicRuntime|OperationAuthorization|GestureIntentRequest|dispatchGesture|operateEditor|MessageParser|OcrManager|OcrRecognition|OcrManagement|AiModelSystem|HttpsURLConnection|openConnection|SharedPreferences|ExecutorService|Log)\b", source), "Conversation must remain a passive data owner"
         if path.relative_to(module).as_posix() != "storage/EncryptedConversationStorage.kt":
             assert not re.search(r"\b(?:AtomicFile|FileOutputStream|KeyStore|KeyGenerator)\b", source), "Conversation storage bypass"
     assert (module / "test/ConversationDataTest.kt").is_file(), "Missing conversation data protection"
@@ -685,14 +686,14 @@ def transaction_boundary(root):
             assert imp.startswith(("com.freedom.transactions.", "com.freedom.runtime.api.",
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.",
                 "com.freedom.core.accessibility.gesture.", "com.freedom.input.api.", "com.freedom.message.api.",
-                "com.freedom.ai.api.", "com.freedom.conversation.api.")) or imp == "com.freedom.ocr.OcrManager", \
+                "com.freedom.ai.api.", "com.freedom.conversation.api.")) or imp == "com.freedom.ocr.OcrRecognition", \
                 f"Transaction implementation dependency: {imp}"
         assert not re.search(r"\b(?:RuntimeBusiness|requestAdmission|AccessibilityAccess|AccessibilityClient|operateEditor|capturePage|dispatchGesture|AndroidGestureSystem|GestureEngine|AtomicFile|SharedPreferences|openConnection|ExecutorService|ScheduledExecutorService)\b", source), "Public message child must not own admission, platform actions, storage or scheduling"
         if ownership != "conversation":
             assert not re.search(r"\bauthorizeChild\b", source), "Only the detail parent may authorize these children"
         if ownership in {"profile", "conversation"}:
             assert not re.search(r"\bsubmitAction\b", source), "Profile/detail navigation must reuse shared navigation"
-        assert not re.search(r"\b(?:TextInput|AiModelSystem|ConversationData|OcrManager)\s*\(", source), "Public child must consume existing shared owners"
+        assert not re.search(r"\b(?:TextInput|AiModelSystem|ConversationData|OcrManager|OcrRecognition|OcrManagement)\s*\(", source), "Public child must consume existing shared owners"
     assert (module / "test/MessageTransactionTest.kt").is_file(), "Missing shared message transaction protection"
     assert (module / "test/PublicTransactionTest.kt").is_file(), "Missing public navigation/profile protection"
 
@@ -759,6 +760,102 @@ def reading_boundary(root):
         for imported in re.findall(r"^\s*import\s+([^\n]+)", code, re.M):
             assert imported.startswith(("kotlin.", "com.freedom.reading.")), f"Reading external dependency: {imported}"
         assert not re.search(r"\b(?:android\.|androidx\.|java\.(?:io|net|nio|util\.concurrent)\.|com\.freedom\.(?!reading(?:\.|\b)))", code), "Reading platform or reverse dependency"
+
+
+def independent_capability_boundary(root, paths):
+    """Check actual cross-module consumers of process-owned capabilities."""
+    message_child = "transactions/message/MessageTransaction.kt"
+    ai_ui = {
+        "app/src/main/java/com/freedom/ui/aimodel/AiModelPage.kt",
+        "app/src/main/java/com/freedom/ui/personalization/PersonalizationPage.kt",
+    }
+    ocr_ui = {
+        "app/src/main/java/com/freedom/ui/UiHost.kt",
+        "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt",
+    }
+    observation_hosts = {RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt"}
+    parser_paths = {"message/api/MessageParser.kt", "message/momo/MessageVisualOcr.kt"}
+    for path in paths:
+        file = root / path
+        if Path(path).suffix not in {".kt", ".java"} or test_source(path) or not file.is_file():
+            continue
+        source = code_without_comments(file.read_text(encoding="utf-8"))
+        contracts = {
+            "ai/api/AiModelSystem.kt": {
+                "AiReplyGenerator": {"generate"},
+                "AiConfiguration": {"settings", "saveModel", "savePersonalization"},
+            },
+            "conversation/api/ConversationData.kt": {
+                "ConversationVisits": {"withDiagnosticScope", "pendingVisits", "rememberVisit", "bindVisit", "clearVisit"},
+                "ConversationReplies": {"reconcileLatest", "enqueue", "task", "unknownTasks", "claim",
+                    "resumeKnownFailure", "prepare", "recordInputProgress", "reserveDispatch", "confirm",
+                    "unresolvedDispatch", "confirmNotDispatched", "failBeforeDispatch"},
+            },
+            "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {
+                "OcrRecognition": {"recognize"},
+                "OcrManagement : OcrRecognition": {"cancelRequest", "preflight", "discoverInstalledPluginsWithDiagnostics",
+                    "setPluginEnabled", "installedPluginVersionCode", "canUninstallPlugin"},
+            },
+        }
+        for contract, methods in contracts.get(path, {}).items():
+            match = re.search(r"\binterface\s+" + re.escape(contract) + r"\s*\{([\s\S]*?)^\}", source, re.M)
+            assert match is not None, f"Missing independent capability: {contract}"
+            actual = set(re.findall(r"\bfun\s+(?:<[^>]+>\s*)?(\w+)\s*\(", match.group(1)))
+            assert actual == methods, f"Independent capability expansion: {contract}: {actual ^ methods}"
+        if path.startswith(("ai/config/", "ai/generation/", "conversation/storage/", "observation/logging/",
+                            "observation/storage/", "observation/incident/", "observation/export/")):
+            execution_public_symbols(path, source)
+        hidden = {
+            "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt": ("OcrPluginHost", "BoundOcrPlugin"),
+            "ocr/src/main/java/com/freedom/ocr/settings/OcrPluginSettingsStore.kt": ("OcrPluginSettingsStore",),
+            "observation/api/Observation.kt": ("ObservationStats", "ObservationExitState", "ObservationRecovery"),
+            "observation/event/ObservationEvent.kt": ("ObservationEvent",),
+        }
+        for symbol in hidden.get(path, ()):
+            assert re.search(r"^internal\s+(?:data\s+|enum\s+)?class\s+" + symbol + r"\b", source, re.M), f"Internal implementation exposed: {symbol}"
+        constructors = {
+            "ai/api/AiModelSystem.kt": "AiModelSystem",
+            "conversation/api/ConversationData.kt": "ConversationData",
+            "observation/api/Observation.kt": "Observation",
+        }
+        if path in constructors:
+            assert re.search(r"\bclass\s+" + constructors[path] + r"\s+internal\s+constructor\b", source), f"Owner constructor exposed: {path}"
+            assert not re.search(r"^\s*(?:(?:public|protected)\s+)?constructor\s*\(", source, re.M), f"Public alternate owner constructor: {path}"
+        if not path.startswith("ai/"):
+            if path != RUNTIME_HOST:
+                assert not re.search(r"\bAiModelSystem\b", source), f"AI owner bypass: {path}"
+            if path not in ai_ui | {RUNTIME_HOST}:
+                assert not re.search(r"\bAiConfiguration\b", source), f"AI configuration bypass: {path}"
+            if path not in {message_child, RUNTIME_HOST}:
+                assert not re.search(r"\bAiReplyGenerator\b", source), f"AI generation bypass: {path}"
+            assert not re.search(r"com\.freedom\.ai\.(?:config|generation)\.", source), f"AI internal implementation bypass: {path}"
+        if not path.startswith("conversation/"):
+            if path != RUNTIME_HOST:
+                # The existing UI retention label consumes a constant, not the owner instance.
+                owner_refs = re.sub(r"\bConversationData\.HISTORY_RETENTION_DAYS\b", "", source)
+                if path in ai_ui:
+                    owner_refs = re.sub(r"^\s*import com\.freedom\.conversation\.api\.ConversationData\s*$", "", owner_refs, flags=re.M)
+                assert not re.search(r"\bConversationData\b", owner_refs), f"Conversation owner bypass: {path}"
+            if path not in {message_child, RUNTIME_HOST}:
+                assert not re.search(r"\bConversationReplies\b", source), f"Reply data capability bypass: {path}"
+            if path != RUNTIME_HOST and not path.startswith("business/"):
+                assert not re.search(r"\bConversationVisits\b", source), f"Visit data capability bypass: {path}"
+            assert not re.search(r"com\.freedom\.conversation\.storage\.", source), f"Conversation storage bypass: {path}"
+        if not path.startswith("ocr/"):
+            if path != RUNTIME_HOST:
+                assert not re.search(r"\bOcrManager\b", source), f"OCR owner bypass: {path}"
+            if path not in parser_paths | {message_child, RUNTIME_HOST}:
+                assert not re.search(r"\bOcrRecognition\b", source), f"OCR recognition capability bypass: {path}"
+            if path not in ocr_ui | {RUNTIME_HOST}:
+                assert not re.search(r"\b(?:OcrManagement|OcrPluginInstaller)\b", source), f"OCR management capability bypass: {path}"
+            assert not re.search(r"\b(?:OcrPluginHost|BoundOcrPlugin|OcrPluginSettingsStore)\b", source), f"OCR internal implementation bypass: {path}"
+        if not path.startswith("observation/"):
+            assert not re.search(r"\bObservation\s*\(", source), f"Duplicate observation owner: {path}"
+            if path not in observation_hosts:
+                assert not re.search(r"\bObservation\s*(?:[.(]|::)|(?:\b(?:as|is)\s+|:\s*)Observation\b|com\.freedom\.observation\.", source), f"Observation host bypass: {path}"
+            if path in observation_hosts:
+                assert not re.search(r"\bobservation\s*\??\.\s*close\s*\(", source), f"Observation process lifetime bypass: {path}"
+            assert not re.search(r"\b(?:ObservationPipeline|ObservationStore|ObservationExporter|ObservationEvent)\b", source), f"Observation internal implementation bypass: {path}"
 
 
 def main():

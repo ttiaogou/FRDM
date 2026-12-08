@@ -10,7 +10,7 @@ import com.freedom.gesture.api.GestureStatus
 import com.freedom.input.api.TextInput
 import com.freedom.input.api.InputStatus
 import com.freedom.message.api.*
-import com.freedom.ocr.OcrManager
+import com.freedom.ocr.OcrRecognition
 import com.freedom.runtime.api.*
 import java.security.MessageDigest
 import java.util.UUID
@@ -270,9 +270,9 @@ class MessageTransaction(
     private val runtime: PublicRuntime,
     private val capture: CaptureRuntime,
     private val input: TextInput,
-    private val ai: AiModelSystem,
-    private val data: ConversationData,
-    private val ocr: OcrManager,
+    private val ai: AiReplyGenerator,
+    private val data: ConversationReplies,
+    private val ocr: OcrRecognition,
     private val target: MessageTarget,
     private val observe: (MessageFact) -> Unit = {}
 ) : RuntimeTransaction {
