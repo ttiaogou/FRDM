@@ -20,6 +20,7 @@ import java.io.OutputStreamWriter
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import com.freedom.ai.api.AiModelSystem
+import com.freedom.ai.api.AiConfiguration
 import com.freedom.conversation.api.ConversationData
 import com.freedom.conversation.api.DataFactKind
 import com.freedom.input.api.TextInput
@@ -42,6 +43,7 @@ import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrManager
+import com.freedom.ocr.OcrManagement
 import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.runtime.api.RuntimeControl
 import com.freedom.runtime.api.RuntimeFactOutcome
@@ -73,7 +75,9 @@ class FreedomApplication : Application() {
     val runtime: RuntimeControl get() = runtimeImpl
 
     /** Process-owned OCR manager and one diagnostic listener; no Activity lifetime coupling. */
-    val ocrManager: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    val ocrManager: OcrManagement get() = ocrOwner
+
+    private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
         OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong()).also { manager ->
             manager.addDiagnosticListener { event ->
@@ -86,8 +90,10 @@ class FreedomApplication : Application() {
     }
 
     /** One process-owned AI boundary; neither UI nor future business constructs another store. */
-    val aiModel: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        AiModelSystem(this) { fact ->
+    val aiModel: AiConfiguration get() = aiOwner
+
+    private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AiModelSystem.forProcess(this) { fact ->
             val observation = Observation.forProcess(File(filesDir, "observation"))
             val record = ObservationRecord(
                     if (fact.code in setOf("ATTEMPT", "REPLY", "LOCAL_FALLBACK")) ObservationLevel.INFO else ObservationLevel.WARN,
@@ -110,8 +116,8 @@ class FreedomApplication : Application() {
     }
 
     /** Process-owned conversation storage. Observation consumes facts only. */
-    val conversationData: ConversationData by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        ConversationData(this) { fact ->
+    private val conversationData: ConversationData by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ConversationData.forProcess(this) { fact ->
             val observation = Observation.forProcess(File(filesDir, "observation"))
             val failure = fact.kind in setOf(DataFactKind.STORAGE_FAILED, DataFactKind.CAPACITY_REACHED, DataFactKind.TASK_FAILED)
             observation?.submit(
@@ -135,7 +141,7 @@ class FreedomApplication : Application() {
 
     /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
     private fun messageTransaction(target: MessageTarget): MessageTransaction =
-        MessageTransaction(runtimeImpl, runtimeImpl, textInput, aiModel, conversationData, ocrManager, target) { fact ->
+        MessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->
             val source = Observation.forProcess(File(filesDir, "observation"))
             val successful = fact.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)
             source?.submit(ObservationRecord(

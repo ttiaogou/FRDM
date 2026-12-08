@@ -3,7 +3,7 @@ package com.freedom.ocr.settings
 import android.content.Context
 
 /** Persists per-package OCR plugin enablement in the Data layer. */
-class OcrPluginSettingsStore(
+internal class OcrPluginSettingsStore(
     context: Context
 ) {
     private val preferences = context.applicationContext.getSharedPreferences(

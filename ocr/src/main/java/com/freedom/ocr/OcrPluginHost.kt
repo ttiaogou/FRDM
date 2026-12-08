@@ -104,7 +104,7 @@ internal data class OcrPluginHostEvent(
  * verifies PluginInfo on the live Binder connection and transfers ownership of that connection
  * to OcrManager. A preflight and the first real OCR request must share the same OcrManager instance.
  */
-class OcrPluginHost(
+internal class OcrPluginHost(
     context: Context,
     private val hostVersionCode: Long
 ) {
@@ -662,7 +662,7 @@ internal data class OcrBinderSnapshot(
     val proxyGeneration: Long,
 )
 
-class BoundOcrPlugin internal constructor(
+internal class BoundOcrPlugin internal constructor(
     descriptor: InstalledOcrPlugin,
     private val binding: OcrPluginBinding,
 ) : Closeable {

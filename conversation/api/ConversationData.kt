@@ -4,18 +4,122 @@ import android.content.Context
 import com.freedom.conversation.storage.*
 import java.util.UUID
 
+/** Main business owns visit selection only, not reply task state or dispatch receipts. */
+interface ConversationVisits {
+    fun <T> withDiagnosticScope(scope: String, block: () -> T): T
+
+    fun pendingVisits(
+        owner: String,
+        platform: String
+    ): List<VisitCheckpoint>
+
+    fun rememberVisit(visit: VisitCheckpoint): VisitCheckpoint
+
+    fun bindVisit(
+        visit: VisitCheckpoint,
+        contactId: String
+    ): VisitCheckpoint
+
+    fun clearVisit(visit: VisitCheckpoint): Boolean
+}
+
+/** Message transaction owns reply and receipt operations, not list traversal checkpoints. */
+interface ConversationReplies {
+    fun reconcileLatest(
+        scope: ConversationScope,
+        evidence: List<MessageEvidence>,
+        unreadCount: Int? = null
+    ): LatestObservation?
+
+    fun enqueue(request: ReplyRequest): ReplyTask
+
+    fun task(
+        scope: ConversationScope,
+        taskId: String
+    ): ReplyTask?
+
+    fun unknownTasks(scope: ConversationScope): List<ReplyTask>
+
+    fun claim(
+        scope: ConversationScope,
+        taskId: String
+    ): ClaimResult
+
+    fun resumeKnownFailure(
+        scope: ConversationScope,
+        taskId: String,
+        previousClaimId: String
+    ): ClaimResult
+
+    fun prepare(
+        scope: ConversationScope,
+        taskId: String,
+        claimId: String,
+        segments: List<String>,
+        baseline: SendBaseline? = null,
+        projection: String? = null
+    ): ReplyTask
+
+    fun recordInputProgress(
+        scope: ConversationScope,
+        taskId: String,
+        claimId: String,
+        index: Int,
+        confirmedPrefix: Int
+    ): ReplyTask
+
+    fun reserveDispatch(
+        scope: ConversationScope,
+        taskId: String,
+        claimId: String,
+        index: Int,
+        text: String,
+        dispatchId: String,
+        baseline: SendBaseline? = null
+    ): DispatchTicket
+
+    fun confirm(
+        ticket: DispatchTicket,
+        receipt: SendReceipt,
+        continuation: SendBaseline? = null,
+        projection: String? = null
+    ): ReplyTask
+
+    fun unresolvedDispatch(
+        scope: ConversationScope,
+        taskId: String
+    ): DispatchTicket?
+
+    fun confirmNotDispatched(
+        ticket: DispatchTicket,
+        cooldownUntilMillis: Long = 0
+    ): ReplyTask
+
+    fun failBeforeDispatch(
+        scope: ConversationScope,
+        taskId: String,
+        claimId: String,
+        cooldownUntilMillis: Long = 0
+    ): ReplyTask
+}
+
 /** Process-owned data boundary, synchronous worker-thread calls.
  * No autonomous scheduler, page access, model request, or authorization of sending. */
 class ConversationData internal constructor(
     private val storage: ConversationStorage,
     private val clock: () -> Long,
     private val observation: (DataFact) -> Unit = {}
-) {
-    constructor(context: Context, observation: (DataFact) -> Unit = {}) :
+) : ConversationVisits, ConversationReplies {
+    private constructor(context: Context, observation: (DataFact) -> Unit) :
         this(EncryptedConversationStorage(context.applicationContext), System::currentTimeMillis, observation)
 
     companion object {
         const val HISTORY_RETENTION_DAYS = RETENTION_DAYS
+        private var processOwner: ConversationData? = null
+
+        @Synchronized
+        fun forProcess(context: Context, observation: (DataFact) -> Unit = {}): ConversationData =
+            processOwner ?: ConversationData(context, observation).also { processOwner = it }
     }
 
     private val lock = Any()
@@ -23,7 +127,7 @@ class ConversationData internal constructor(
     private val diagnosticScope = ThreadLocal<String>()
 
     /** Only synchronous calls made inside this caller-owned scope inherit its opaque diagnostic ID. */
-    fun <T> withDiagnosticScope(scope: String, block: () -> T): T {
+    override fun <T> withDiagnosticScope(scope: String, block: () -> T): T {
         val previous = diagnosticScope.get()
         diagnosticScope.set(scope)
         return try { block() } finally {
@@ -108,7 +212,7 @@ class ConversationData internal constructor(
 
     /** The data owner stores opaque visit evidence; the caller alone decides traversal/recovery.
      * No visit expires merely because the program restarts or history is cleaned. */
-    fun pendingVisits(
+    override fun pendingVisits(
         owner: String,
         platform: String
     ): List<VisitCheckpoint> =
@@ -118,7 +222,7 @@ class ConversationData internal constructor(
         }
 
     /** Commit the intent before a caller authorizes navigation. Idempotent on the exact checkpoint. */
-    fun rememberVisit(visit: VisitCheckpoint): VisitCheckpoint =
+    override fun rememberVisit(visit: VisitCheckpoint): VisitCheckpoint =
         synchronized(lock) {
             val s = state(now())
             val old = s.visits.singleOrNull { it.sameKey(visit) }
@@ -132,7 +236,7 @@ class ConversationData internal constructor(
         }
 
     /** A previously verified binding cannot be replaced by another person's profile. */
-    fun bindVisit(
+    override fun bindVisit(
         visit: VisitCheckpoint,
         contactId: String
     ): VisitCheckpoint =
@@ -151,7 +255,7 @@ class ConversationData internal constructor(
         }
 
     /** Removes only the visit obligation, not history, reply tasks or their receipts. */
-    fun clearVisit(visit: VisitCheckpoint): Boolean =
+    override fun clearVisit(visit: VisitCheckpoint): Boolean =
         synchronized(lock) {
             val s = state(now())
             val old = s.visits.singleOrNull { it.sameKey(visit) } ?: return@synchronized true
@@ -162,10 +266,10 @@ class ConversationData internal constructor(
 
     /** Sole message intake. Match only within the verified latest conversation;
      * caller supplies observed rows, never permanent message IDs or guessed time order. */
-    fun reconcileLatest(
+    override fun reconcileLatest(
         scope: ConversationScope,
         evidence: List<MessageEvidence>,
-        unreadCount: Int? = null
+        unreadCount: Int?
     ): LatestObservation? =
         synchronized(lock) {
             val at = now();
@@ -307,7 +411,7 @@ class ConversationData internal constructor(
 
     /** New task and trigger uniqueness are persisted together. A new task ID cannot bypass an
      * existing claim for the same message, including an OCR content revision. */
-    fun enqueue(request: ReplyRequest): ReplyTask =
+    override fun enqueue(request: ReplyRequest): ReplyTask =
         synchronized(lock) {
             val at = now();
             val s = state(at)
@@ -354,7 +458,7 @@ class ConversationData internal constructor(
             task
         }
 
-    fun task(
+    override fun task(
         scope: ConversationScope,
         taskId: String
     ): ReplyTask? =
@@ -363,13 +467,13 @@ class ConversationData internal constructor(
         }
 
     /** Same-conversation unresolved reservations, not a scheduler or replay queue. */
-    fun unknownTasks(scope: ConversationScope): List<ReplyTask> =
+    override fun unknownTasks(scope: ConversationScope): List<ReplyTask> =
         synchronized(lock) {
             immutable(state(now()).tasks.filter { it.request.scope == scope && it.state == TaskState.SEND_UNKNOWN })
         }
 
     /** Only one caller wins the durable claim. An explicit resume is separate; no timed retry. */
-    fun claim(
+    override fun claim(
         scope: ConversationScope,
         taskId: String
     ): ClaimResult =
@@ -383,7 +487,7 @@ class ConversationData internal constructor(
 
     /** Only an explicitly revalidated, known-not-dispatched failure can be resumed. The caller
      * must not use this to repeat a model failure. Existing confirmed segments are never reset. */
-    fun resumeKnownFailure(
+    override fun resumeKnownFailure(
         scope: ConversationScope,
         taskId: String,
         previousClaimId: String
@@ -416,13 +520,13 @@ class ConversationData internal constructor(
         return ClaimResult(next, true)
     }
 
-    fun prepare(
+    override fun prepare(
         scope: ConversationScope,
         taskId: String,
         claimId: String,
         segments: List<String>,
-        baseline: SendBaseline? = null,
-        projection: String? = null
+        baseline: SendBaseline?,
+        projection: String?
     ): ReplyTask =
         synchronized(lock) {
             val at = now();
@@ -455,7 +559,7 @@ class ConversationData internal constructor(
 
     /** Records only historical input readback; the transaction must recheck the exact editor
      * and continuation checkpoint before using this prefix. Never a write authorization. */
-    fun recordInputProgress(
+    override fun recordInputProgress(
         scope: ConversationScope,
         taskId: String,
         claimId: String,
@@ -486,14 +590,14 @@ class ConversationData internal constructor(
 
     /** Persist SEND_UNKNOWN BEFORE any possible platform dispatch. The returned ticket is only
      * data evidence; caller still needs actual runtime authorization and fresh page checks. */
-    fun reserveDispatch(
+    override fun reserveDispatch(
         scope: ConversationScope,
         taskId: String,
         claimId: String,
         index: Int,
         text: String,
         dispatchId: String,
-        baseline: SendBaseline? = null
+        baseline: SendBaseline?
     ): DispatchTicket =
         synchronized(lock) {
             requireId(dispatchId)
@@ -522,11 +626,11 @@ class ConversationData internal constructor(
 
     /** Only a fresh, independently confirmed receipt supplied by the transaction can resolve
      * an unknown send; gesture completion alone is not a receipt. Exact repeat is idempotent. */
-    fun confirm(
+    override fun confirm(
         ticket: DispatchTicket,
         receipt: SendReceipt,
-        continuation: SendBaseline? = null,
-        projection: String? = null
+        continuation: SendBaseline?,
+        projection: String?
     ): ReplyTask =
         synchronized(lock) {
             val at = now();
@@ -578,7 +682,7 @@ class ConversationData internal constructor(
 
     /** Recovery can retrieve the unresolved reservation for read-only confirmation, never
      * use it as permission to repeat the action. */
-    fun unresolvedDispatch(
+    override fun unresolvedDispatch(
         scope: ConversationScope,
         taskId: String
     ): DispatchTicket? =
@@ -590,9 +694,9 @@ class ConversationData internal constructor(
 
     /** Only explicit platform evidence proving no dispatch is allowed here. An exception,
      * timeout, missing message or absent callback is not such proof. */
-    fun confirmNotDispatched(
+    override fun confirmNotDispatched(
         ticket: DispatchTicket,
-        cooldownUntilMillis: Long = 0
+        cooldownUntilMillis: Long
     ): ReplyTask =
         synchronized(lock) {
             val at = now();
@@ -611,11 +715,11 @@ class ConversationData internal constructor(
             )
         }
 
-    fun failBeforeDispatch(
+    override fun failBeforeDispatch(
         scope: ConversationScope,
         taskId: String,
         claimId: String,
-        cooldownUntilMillis: Long = 0
+        cooldownUntilMillis: Long
     ): ReplyTask =
         synchronized(lock) {
             val at = now();

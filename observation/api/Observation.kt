@@ -31,7 +31,7 @@ sealed class ObservationSubmission {
     ) : ObservationSubmission()
 }
 
-data class ObservationStats(
+internal data class ObservationStats(
     val accepted: Long,
     val processed: Long,
     val queueDepth: Int,
@@ -48,9 +48,9 @@ data class ObservationStats(
     val attachmentFailures: Long = 0
 )
 
-enum class ObservationExitState { NORMAL, CRASH, UNKNOWN_EXIT, CORRUPT_TAIL, EMPTY, EVENT_FILE_MISSING, UNREADABLE }
+internal enum class ObservationExitState { NORMAL, CRASH, UNKNOWN_EXIT, CORRUPT_TAIL, EMPTY, EVENT_FILE_MISSING, UNREADABLE }
 
-data class ObservationRecovery(
+internal data class ObservationRecovery(
     val sessionId: String,
     val state: ObservationExitState,
     val recoveredEvents: Int,
@@ -84,7 +84,7 @@ class Observation internal constructor(
     reservedCapacity: Int = 128,
     startWorker: Boolean = true
 ) : Closeable {
-    constructor(rootDirectory: File) : this(rootDirectory, ObservationPipeline.SystemClock, 512, 128, true)
+    private constructor(rootDirectory: File) : this(rootDirectory, ObservationPipeline.SystemClock, 512, 128, true)
 
     private val pipeline = ObservationPipeline(rootDirectory, clock, queueCapacity, reservedCapacity, startWorker)
 
