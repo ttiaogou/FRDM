@@ -1,6 +1,7 @@
 package com.freedom.business.privatemessages
 
 import com.freedom.accessibility.api.*
+import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.runtime.api.*
 import org.junit.Assert.*
@@ -129,6 +130,40 @@ class PrivateMessagesBusinessTest {
         bad.next(inbox(u, forward = false, backward = false))
         assertTrue(bad.next(inbox(u, forward = false, backward = false, version = 2, time = 1600)) is Decision.Wait)
     }
+    @Test fun historyStartsOnlyAfterOrdinaryTopAndCanSelectAnAlreadyReadVisit() {
+        val t = Traversal()
+        val r = row(200, "历史", count = null)
+        val hint = inbox(r).rows.single().hint
+        val visit = VisitCheckpoint("private-messages", "com.immomo.momo", "history",
+            hint.nameKey, hint.rowKey, 2, "12345678")
+        val records = listOf(visit)
+        assertTrue(t.next(inbox(r, forward = false, backward = false), records) is Decision.Wait)
+        assertTrue(t.next(inbox(r, forward = false, backward = false, version = 2, time = 1600), records) is Decision.Wait)
+        val selected = t.next(inbox(r, forward = false, backward = false, version = 3, time = 2200), records) as Decision.Select
+        assertTrue(selected.historical)
+        assertEquals(visit, selected.visit)
+        assertEquals(Unread.READ, selected.row.badge.status)
+        assertTrue(t.returned(hint))
+        assertEquals(Decision.Done, t.next(inbox(r, version = 4, time = 2800), records))
+    }
+
+    @Test fun completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords() {
+        val r = row(200, "在场", count = null)
+        val hint = inbox(r).rows.single().hint
+        val absent = RowHint("不在场", "旧消息", "11:00")
+        val weak = VisitCheckpoint("private-messages", "com.immomo.momo", "weak",
+            absent.nameKey, absent.rowKey, 1)
+        val bound = weak.copy(taskId = "bound", contactId = "12345678")
+        val possible = weak.copy(taskId = "possible", nameKey = hint.nameKey)
+        val records = listOf(weak, bound, possible)
+        val t = Traversal()
+        t.next(inbox(r, forward = false, backward = false), records)
+        t.next(inbox(r, forward = false, backward = false, version = 2, time = 1600), records)
+        assertTrue(t.next(inbox(r, forward = false, backward = false, version = 3, time = 2200), records) is Decision.Wait)
+        val exhausted = t.next(inbox(r, forward = false, backward = false, version = 4, time = 2800), records) as Decision.HistoryExhausted
+        assertEquals(listOf(weak, bound), exhausted.absent)
+    }
+
     @Test fun listScrollRegionExcludesLiveFloatingControl() {
         val overlay = node("mf_view", "FrameLayout", ScreenBounds(0, 600, 400, 720))
         val i = checkNotNull(Inbox.read(page(row(200), overlay = overlay)))

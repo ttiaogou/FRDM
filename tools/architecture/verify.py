@@ -613,7 +613,7 @@ def private_messages_boundary(root):
     assert '":private-messages"' in settings and 'file("business/private-messages")' in settings, "Private messages module not registered"
     assert "implementation project(':private-messages')" in app, "Private messages not packaged"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture"}, "Private messages dependency boundary"
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture", ":transactions", ":conversation"}, "Private messages dependency boundary"
     required = {module / "main/Inbox.kt", module / "main/PrivateMessagesBusiness.kt"}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required <= sources, "Missing private messages business"
@@ -623,7 +623,9 @@ def private_messages_boundary(root):
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", code, re.M):
             assert imp.startswith(("com.freedom.business.privatemessages.", "com.freedom.runtime.api.",
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
-                "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.")), f"Private messages implementation dependency: {imp}"
+                "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
+                "com.freedom.conversation.api.", "com.freedom.transactions.conversation.",
+                "com.freedom.transactions.message.")), f"Private messages implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|capturePage|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Private messages cannot own platform, storage or scheduler"
     assert (module / "test/PrivateMessagesBusinessTest.kt").is_file(), "Missing B01 list protection"
     for other in ("accessibility", "gesture", "runtime", "transactions", "message", "input", "ai", "conversation", "ocr", "observation"):

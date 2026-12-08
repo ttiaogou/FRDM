@@ -416,7 +416,11 @@
         "versionOneUnknownReservationDoesNotInventABaseline",
         "admittedPartialProjectionSurvivesRestartWithoutPromotingRawQuality",
         "partialCoverageDoesNotAuthorizeUnknownDirectionMediaOrMissingProof",
-        "legacyHistoryRetainsRawAndProjectionButRequiresFreshAdmission"
+        "legacyHistoryRetainsRawAndProjectionButRequiresFreshAdmission",
+        "visitIntentSurvivesRestartBindsOnceAndClearsWithoutDeletingMessageState",
+        "visitWriteFailureDoesNotAuthorizeAnUnpersistedIntent",
+        "visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates",
+        "directConversationUsesPeerIdentityWithoutLoginAndPreservesLegacyPartition"
       ]
     },
     {
@@ -462,7 +466,9 @@
         "physicalBottomFallsBackAndSelectsBottommostUnreadBeforeTop",
         "sameNicknameDifferentRowsAreNotCollapsedAndAmbiguityIsNotCompletion",
         "topRequiresIndependentEvidenceAndUnresolvedRowsBlockCompletion",
-        "listScrollRegionExcludesLiveFloatingControl"
+        "listScrollRegionExcludesLiveFloatingControl",
+        "historyStartsOnlyAfterOrdinaryTopAndCanSelectAnAlreadyReadVisit",
+        "completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords"
       ]
     }
   ],

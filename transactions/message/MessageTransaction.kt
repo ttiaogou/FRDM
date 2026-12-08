@@ -37,7 +37,7 @@ sealed interface MessageMode {
         init { require(unreadCount in 1..48) }
     }
 }
-class MessageRequest(val taskId: String, val mode: MessageMode)
+class MessageRequest(val taskId: String, val mode: MessageMode, val resumeOnly: Boolean = false)
 enum class MessageOutcome {
     SENT, ALREADY_COMPLETED, FAILED, RETRYABLE, CANCELLED, SEND_UNKNOWN, IN_PROGRESS, IDENTITY_UNAVAILABLE
 }
@@ -257,6 +257,8 @@ class MessageTransaction(
                 }
                 if (existing?.state == TaskState.COMPLETED)
                     return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", existing.segments.size)
+                if (request.resumeOnly && (existing == null || existing.state == TaskState.PENDING))
+                    return@execution MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REQUIRES_ORIGINAL_TASK")
                 if (existing != null && existing.state !in setOf(TaskState.PENDING, TaskState.FAILED))
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "EXISTING_TASK_NOT_REPLAYED")
                 val unread = (request.mode as? MessageMode.Generated)?.unreadCount

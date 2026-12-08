@@ -93,7 +93,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(5); d.writeInt(state.histories.size)
+            d.writeInt(6); d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope); d.writeLong(h.firstRecordedAtMillis); d.writeInt(h.rows.size)
                 h.rows.forEach { m ->
@@ -136,6 +136,11 @@ internal object ConversationCodec {
                 }
                 d.nullable(t.continuationProjection)
             }
+            d.writeInt(state.visits.size)
+            state.visits.forEach { v ->
+                d.writeUTF(v.owner); d.writeUTF(v.platform); d.writeUTF(v.taskId)
+                d.writeUTF(v.nameKey); d.writeUTF(v.rowKey); d.writeInt(v.unreadCount); d.nullable(v.contactId); d.nullable(v.replyTaskId)
+            }
         }
         return out.toByteArray()
     }
@@ -144,7 +149,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..5)
+            check(version in 1..6)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope(); val first = d.readLong()
@@ -184,12 +189,18 @@ internal object ConversationCodec {
                 val projection = if (version >= 4) d.nullable() else null
                 ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments, continuation, projection)
             }
+            val visits = if (version >= 6) List(d.count(MAX_VISITS)) {
+                VisitCheckpoint(d.readUTF(), d.readUTF(), d.readUTF(),
+                    d.readUTF(), d.readUTF(), d.readInt(), d.nullable(), d.nullable())
+            } else emptyList()
             check(d.read() == -1)
-            State(histories, tasks).also(::validate)
+            State(histories, tasks, visits).also(::validate)
         }
     }
 
     private fun validate(s: State) {
+        check(s.visits.size <= MAX_VISITS)
+        check(s.visits.map { listOf(it.owner, it.platform, it.taskId) }.distinct().size == s.visits.size)
         check(s.histories.size <= MAX_CONVERSATIONS && s.tasks.size <= MAX_TASKS &&
             s.histories.sumOf { it.rows.size } <= MAX_MESSAGES)
         check(s.histories.map { it.scope }.distinct().size == s.histories.size)

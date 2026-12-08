@@ -37,7 +37,14 @@ private fun badge(text: String?): Badge {
 }
 
 /** Local viewport hint only; never a platform identity or persistent contact key. */
-internal data class RowHint(val name: String, val preview: String, val time: String)
+internal data class RowHint(val name: String, val preview: String, val time: String) {
+    val nameKey = lookupKey(name)
+    val rowKey = lookupKey(name, preview, time)
+}
+
+private fun lookupKey(vararg parts: String) = java.security.MessageDigest.getInstance("SHA-256")
+    .digest(parts.joinToString("") { "${it.length}:$it" }.toByteArray(Charsets.UTF_8))
+    .joinToString("") { "%02x".format(it) }
 internal class InboxRow(val hint: RowHint, val bounds: ScreenBounds, val target: NodeSnapshot?,
                         val full: Boolean, val fire: Boolean, val badge: Badge)
 internal class Inbox(val page: PageSnapshot, val list: NodeSnapshot, val rows: List<InboxRow>,

@@ -25,7 +25,7 @@ class ConversationData internal constructor(private val storage: ConversationSto
 
     private fun persist(next: State) {
         if (next.histories.size > MAX_CONVERSATIONS || next.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
-            next.tasks.size > MAX_TASKS) {
+            next.tasks.size > MAX_TASKS || next.visits.size > MAX_VISITS) {
             fact(DataFactKind.CAPACITY_REACHED); fail(DataError.CAPACITY)
         }
         try { storage.save(next) }
@@ -49,7 +49,7 @@ class ConversationData internal constructor(private val storage: ConversationSto
                 if (t.state == TaskState.EXECUTING) change(t, TaskState.FAILED, at) else t
             }
             if (recovered.zip(restored.tasks).any { (a, b) -> a !== b })
-                persist(State(restored.histories, recovered))
+                persist(State(restored.histories, recovered, restored.visits))
             else loaded = restored
             checkNotNull(loaded)
         }
@@ -60,9 +60,51 @@ class ConversationData internal constructor(private val storage: ConversationSto
                 t.segments.none { it.state == SegmentState.CONFIRMED }) && elapsed(at, t.updatedAtMillis)
         }
         if (histories.size != existing.histories.size || tasks.size != existing.tasks.size) {
-            persist(State(histories, tasks)); fact(DataFactKind.HISTORY_EXPIRED)
+            persist(State(histories, tasks, existing.visits)); fact(DataFactKind.HISTORY_EXPIRED)
         }
         return checkNotNull(loaded)
+    }
+
+    /** The data owner stores opaque visit evidence; the caller alone decides traversal/recovery.
+     * No visit expires merely because the program restarts or history is cleaned. */
+    fun pendingVisits(owner: String, platform: String): List<VisitCheckpoint> = synchronized(lock) {
+        listOf(owner, platform).forEach(::requireId)
+        immutable(state(now()).visits.filter { it.owner == owner && it.platform == platform })
+    }
+
+    /** Commit the intent before a caller authorizes navigation. Idempotent on the exact checkpoint. */
+    fun rememberVisit(visit: VisitCheckpoint): VisitCheckpoint = synchronized(lock) {
+        val s = state(now())
+        val old = s.visits.singleOrNull { it.sameKey(visit) }
+        if (old != null) {
+            if (old != visit) fail(DataError.CONFLICT)
+            return@synchronized old
+        }
+        if (visit.contactId != null || visit.replyTaskId != null) fail(DataError.INVALID_EVIDENCE)
+        persist(State(s.histories, s.tasks, s.visits + visit))
+        visit
+    }
+
+    /** A previously verified binding cannot be replaced by another person's profile. */
+    fun bindVisit(visit: VisitCheckpoint, contactId: String): VisitCheckpoint = synchronized(lock) {
+        requireId(contactId)
+        val s = state(now())
+        val old = s.visits.singleOrNull { it.sameKey(visit) } ?: fail(DataError.NOT_FOUND)
+        if (old.copy(contactId = visit.contactId, replyTaskId = visit.replyTaskId) != visit ||
+            old.contactId != null && old.contactId != contactId) fail(DataError.CONFLICT)
+        if (old.contactId == contactId) return@synchronized old
+        val next = old.copy(contactId = contactId)
+        persist(State(s.histories, s.tasks, s.visits.map { if (it === old) next else it }))
+        next
+    }
+
+    /** Removes only the visit obligation, not history, reply tasks or their receipts. */
+    fun clearVisit(visit: VisitCheckpoint): Boolean = synchronized(lock) {
+        val s = state(now())
+        val old = s.visits.singleOrNull { it.sameKey(visit) } ?: return@synchronized true
+        if (old != visit) return@synchronized false
+        persist(State(s.histories, s.tasks, s.visits.filterNot { it === old }))
+        true
     }
 
     /** Sole message intake. Match only within the verified latest conversation;
@@ -154,7 +196,7 @@ class ConversationData internal constructor(private val storage: ConversationSto
             val linkedIds = linked.mapNotNull { it.stableMessageId }.toSet()
             val rows = history.filterNot { it.stableMessageId in linkedIds } + linked
             val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId)
-            persist(State(s.histories.filterNot { it.scope == scope } + next, s.tasks))
+            persist(State(s.histories.filterNot { it.scope == scope } + next, s.tasks, s.visits))
             fact(DataFactKind.OBSERVATION_SAVED)
         }
         LatestObservation(mapped, context, history.isNotEmpty())
@@ -171,11 +213,25 @@ class ConversationData internal constructor(private val storage: ConversationSto
         matches.singleOrNull()?.let { existing ->
             if (existing.request.taskId == request.taskId &&
                 existing.request.triggerMessageId != request.triggerMessageId) fail(DataError.CONFLICT)
+            // The existing trigger may resolve to an earlier task ID. Keep that exact
+            // association with the write-ahead visit; never create a second reply task.
+            if (existing.request.taskId != request.taskId) {
+                val scope = request.scope
+                val pending = s.visits.filter { scope.accountId == ConversationScope.LOCAL_PARTITION &&
+                    it.platform == scope.platform && it.contactId == scope.contactId && it.taskId == request.taskId }
+                if (pending.size > 1) fail(DataError.CONFLICT)
+                pending.singleOrNull()?.let { visit ->
+                    if (visit.replyTaskId != null && visit.replyTaskId != existing.request.taskId)
+                        fail(DataError.CONFLICT)
+                    if (visit.replyTaskId == null) persist(State(s.histories, s.tasks,
+                        s.visits.map { if (it === visit) it.copy(replyTaskId = existing.request.taskId) else it }))
+                }
+            }
             return@synchronized existing
         }
         verifyTrigger(s, request)
         val task = ReplyTask(request, TaskState.PENDING, null, 0, at, at, 0, emptyList())
-        persist(State(s.histories, s.tasks + task)); task
+        persist(State(s.histories, s.tasks + task, s.visits)); task
     }
 
     fun task(scope: ConversationScope, taskId: String): ReplyTask? = synchronized(lock) {
@@ -367,5 +423,5 @@ class ConversationData internal constructor(private val storage: ConversationSto
             segments, baseline, projection)
     }
     private fun replace(s: State, old: ReplyTask, next: ReplyTask) =
-        persist(State(s.histories, s.tasks.map { if (it === old) next else it }))
+        persist(State(s.histories, s.tasks.map { if (it === old) next else it }, s.visits))
 }

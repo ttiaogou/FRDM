@@ -366,7 +366,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             path = module / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("package com.freedom.business.privatemessages", encoding="utf-8")
-        (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))', encoding="utf-8")
+        (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))\nimplementation(project(":transactions"))\nimplementation(project(":conversation"))', encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text('include(":private-messages")\nproject(":private-messages").projectDir = file("business/private-messages")', encoding="utf-8")
         (self.root / "app").mkdir(exist_ok=True)
         (self.root / "app/build.gradle").write_text("implementation project(':private-messages')", encoding="utf-8")

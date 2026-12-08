@@ -57,6 +57,72 @@ class ConversationDataTest {
         catch (e: ConversationDataException) { assertEquals(expected, e.code) }
     }
 
+    @Test fun visitIntentSurvivesRestartBindsOnceAndClearsWithoutDeletingMessageState() {
+        val f = Fixture()
+        val scope = ConversationScope(f.scope.platform, f.scope.contactId)
+        val v = VisitCheckpoint("business", scope.platform, "visit-1",
+            hashText("nickname"), hashText("row"), 2)
+        assertEquals(v, f.data.rememberVisit(v))
+        assertEquals(v, f.data.rememberVisit(v))
+        val restarted = f.restart()
+        assertEquals(listOf(v), restarted.pendingVisits("business", scope.platform))
+        assertTrue(restarted.pendingVisits("other-business", scope.platform).isEmpty())
+        val bound = restarted.bindVisit(v, f.scope.contactId)
+        assertEquals(f.scope.contactId, bound.contactId)
+        fails(DataError.CONFLICT) { restarted.bindVisit(v, "another-contact") }
+        assertFalse(restarted.clearVisit(v))
+        restarted.enqueue(ReplyRequest(scope, v.taskId, null, null))
+        val reopened = f.restart()
+        assertEquals(listOf(bound), reopened.pendingVisits("business", scope.platform))
+        assertTrue(reopened.clearVisit(bound))
+        assertTrue(f.restart().pendingVisits("business", scope.platform).isEmpty())
+        assertNotNull(f.restart().task(scope, v.taskId))
+    }
+
+    @Test fun visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates() {
+        val f = Fixture()
+        val scope = ConversationScope(f.scope.platform, f.scope.contactId)
+        val observed = checkNotNull(f.data.reconcileLatest(scope, listOf(f.row(null, "消息")), 1)).rows.single()
+        val trigger = checkNotNull(observed.stableMessageId)
+        val original = f.data.enqueue(ReplyRequest(scope, "original", trigger, observed.contentRevision))
+        val v = f.data.rememberVisit(VisitCheckpoint("business", scope.platform,
+            "visit-alias", hashText("name"), hashText("row"), 1))
+        f.data.bindVisit(v, f.scope.contactId)
+        val duplicate = f.data.enqueue(ReplyRequest(scope, v.taskId, trigger, observed.contentRevision))
+        assertEquals(original.request.taskId, duplicate.request.taskId)
+        val restart = f.restart()
+        val saved = restart.pendingVisits("business", scope.platform).single()
+        assertEquals("original", saved.replyTaskId)
+        assertNotNull(restart.task(scope, checkNotNull(saved.replyTaskId)))
+        assertNull(restart.task(scope, v.taskId))
+        assertTrue(restart.clearVisit(saved))
+        assertNotNull(f.restart().task(scope, "original"))
+    }
+
+    @Test fun directConversationUsesPeerIdentityWithoutLoginAndPreservesLegacyPartition() {
+        val f = Fixture()
+        val scope = ConversationScope("momo", "contact")
+        assertEquals(scope, ConversationScope("momo", "contact"))
+        assertNotEquals(scope, ConversationScope("momo", "other"))
+        assertNotEquals(scope, ConversationScope("other-platform", "contact"))
+        assertNotEquals(scope, f.scope)
+        f.observe(f.row(null, "旧分区"))
+        val current = checkNotNull(f.restart().reconcileLatest(scope, listOf(f.row(null, "新消息")), 1))
+        assertFalse(current.existingContact)
+        assertEquals(listOf("新消息"), current.context.map { it.text })
+        assertEquals(listOf("旧分区"), f.saved().map { it.rawText })
+    }
+
+    @Test fun visitWriteFailureDoesNotAuthorizeAnUnpersistedIntent() {
+        val f = Fixture()
+        val v = VisitCheckpoint("business", "momo", "visit", hashText("name"), hashText("row"), 1)
+        f.disk.failSave = true
+        fails(DataError.STORAGE_FAILED) { f.data.rememberVisit(v) }
+        f.disk.failSave = false
+        assertTrue(f.restart().pendingVisits("business", "momo").isEmpty())
+        assertEquals(v, f.data.rememberVisit(v))
+    }
+
     @Test fun scopesAreIsolatedAndUnprovenRowsAreNotPermanentAnchors() {
         val f = Fixture()
         assertNull(f.data.reconcileLatest(f.scope, listOf(f.row("caller-id", "消息"))))

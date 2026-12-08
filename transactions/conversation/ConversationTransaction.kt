@@ -16,16 +16,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** The admitted parent owns list recognition and the selected direct-chat row, not detail-page
  * recognition. A fresh locator must return the actual currently selected row node, never cached
- * coordinates. accountId is the independently verified active platform account. */
+ * coordinates. The verified peer profile identifies the direct conversation. */
 class ConversationEntry(
-    val accountId: String,
     val peerName: String,
     val expectedContactId: String?,
     val sourceMatches: (PageSnapshot) -> Boolean,
-    val locateSelectedRow: (PageSnapshot) -> NodeSnapshot?
+    val locateSelectedRow: (PageSnapshot) -> NodeSnapshot?,
+    /** The caller persists the verified peer binding before message work starts. */
+    val onIdentity: (String) -> Unit
 ) {
     init {
-        require(accountId.isNotBlank() && accountId.length <= 256 && accountId.none { Character.isISOControl(it) })
         require(peerName.isNotBlank() && peerName.length <= 256)
         require(expectedContactId == null || expectedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
     }
@@ -101,6 +101,7 @@ class ConversationTransaction(
     private var profile: ProfileTransaction? = null
     private var profileAuth: ChildAuthorization? = null
     private var profileResult: ProfileResult? = null
+    private var identityBound = false
     private var message: MessageTransaction? = null
     private var messageAuth: ChildAuthorization? = null
     private var messageResult: MessageResult? = null
@@ -164,13 +165,17 @@ class ConversationTransaction(
             }
             if (final == null && profileResult?.outcome != ProfileOutcome.CAPTURED)
                 final = ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED")
+            if (final == null && !identityBound) {
+                val contact = checkNotNull(profileResult?.contactId)
+                selected.onIdentity(contact)
+                identityBound = true
+            }
             if (final == null && (messageResult == null || messageAuth != null)) {
                 if (message == null) {
                     val page = nav.confirmed(auth) { sameChat(it)?.atLatest == true } ?: return retry("LATEST_POSITION_UNCONFIRMED")
                     returnedWindow = page.window.windowId
                     val contact = checkNotNull(profileResult?.contactId)
-                    // One-to-one Momo conversation is scoped by active account and the actual peer ID.
-                    val conversationScope = ConversationScope(MOMO, selected.accountId, contact, contact)
+                    val conversationScope = ConversationScope(MOMO, contact)
                     val target = object : MessageTarget {
                         override val scope = conversationScope
                         override fun matches(page: PageSnapshot) = page.window.windowId == returnedWindow &&

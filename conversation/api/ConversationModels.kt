@@ -3,9 +3,16 @@ package com.freedom.conversation.api
 import java.security.MessageDigest
 import java.util.Collections
 
-/** Values must be verified by the caller; never use a title, window ID or geometry as identity. */
+/** The production direct-chat entry uses the verified peer ID in one local data partition.
+ * The existing four-field storage key is retained to read older snapshots without merging
+ * unrelated legacy partitions. No active login identity is collected or inferred. */
 class ConversationScope(val platform: String, val accountId: String, val contactId: String,
                         val conversationId: String) {
+    constructor(platform: String, contactId: String) :
+        this(platform, LOCAL_PARTITION, contactId, contactId)
+
+    internal companion object { const val LOCAL_PARTITION = "frdm-local-single-account" }
+
     init { listOf(platform, accountId, contactId, conversationId).forEach(::requireId) }
     override fun equals(other: Any?) = other is ConversationScope && platform == other.platform &&
         accountId == other.accountId && contactId == other.contactId && conversationId == other.conversationId
@@ -18,6 +25,24 @@ internal fun hashText(value: String) = MessageDigest.getInstance("SHA-256")
     .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 internal fun requireHash(value: String) { require(Regex("[a-f0-9]{64}").matches(value)) }
 internal fun <T> immutable(items: List<T>): List<T> = Collections.unmodifiableList(ArrayList(items))
+
+/** A caller-owned visit intent, stored in the same encrypted snapshot as its message task.
+ * The row/name keys are transient lookup hints, never a verified platform identity. */
+data class VisitCheckpoint(val owner: String, val platform: String,
+                           val taskId: String, val nameKey: String, val rowKey: String,
+                           val unreadCount: Int, val contactId: String? = null,
+                           val replyTaskId: String? = null) {
+    init {
+        listOf(owner, platform, taskId).forEach(::requireId)
+        requireHash(nameKey); requireHash(rowKey)
+        require(unreadCount in 1..48)
+        contactId?.let(::requireId)
+        replyTaskId?.let(::requireId)
+        require(replyTaskId == null || contactId != null)
+    }
+    internal fun sameKey(other: VisitCheckpoint) = owner == other.owner &&
+        platform == other.platform && taskId == other.taskId
+}
 
 enum class Direction { INCOMING, OUTGOING, UNKNOWN }
 enum class Kind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, CARD, DYNAMIC, INTERACTIVE, SYSTEM, UNKNOWN }
