@@ -330,6 +330,6 @@ internal class Navigation(
         }
         if (tap(auth, page, target, step) == GestureStatus.NOT_DISPATCHED) return null
         // Even completed physical gestures are not a return receipt.
-        return confirmed(auth, destinationOnly)
+        return confirmed(auth, accept = destinationOnly)
     }
 }
