@@ -25,8 +25,8 @@ object AiCatalog {
     data class Style(val id: String, val label: String, val instruction: String)
     data class Dimension(val label: String, val defaultId: String, val styles: List<Style>)
     val dimensions: List<Dimension> get() = listOf(
-        Dimension("性格风格", "FLIRTATIOUS_PROBING", listOf(
-            Style("FLIRTATIOUS_PROBING", "暧昧试探", "语气可以带有轻微、克制的暧昧和试探感；仅在上下文合适时使用，尊重对方边界，不施压、不冒犯。"),
+        Dimension("关系语气", "FLIRTATIOUS_PROBING", listOf(
+            Style("FLIRTATIOUS_PROBING", "暧昧试探", "语气可以带有轻微、克制的暧昧和试探感。"),
             Style("FRIENDLY", "亲切友好", "表达亲切友善、自然真诚，保持礼貌和适当的熟悉感。"),
             Style("GENTLE_HEALING", "温柔治愈", "表达温和、耐心、有安抚感；先理解对方的处境，避免居高临下或空泛说教。"),
             Style("CHEERFUL_CUTE", "活泼可爱", "表达轻快、有活力、略带俏皮；避免过度夸张或幼稚化。"),
@@ -41,8 +41,8 @@ object AiCatalog {
             Style("INTERNET_TRENDING", "网络流行语", "可以适度使用当前常见的网络表达和流行语，确保语境自然且容易理解。")
         )),
         Dimension("回复长度", "MINIMAL", listOf(
-            Style("MINIMAL", "极简", "短点保持口语化，尽量用最少的文字。"),
-            Style("SHORT", "简短", "20字以内，通常只回复内容，不做不必要的展开。"),
+            Style("MINIMAL", "极简", "短点保持口语化，用最少的文字。"),
+            Style("SHORT", "简短", "20字以内，不做不必要的展开。"),
             Style("MODERATE", "适中", "提供适量背景和细节，完整回答问题但避免冗长。"),
             Style("DETAILED", "详细", "在问题需要时提供充分解释、必要背景和具体细节，保持结构清晰。")
         )),
@@ -82,7 +82,7 @@ class Personalization(ids: List<String> = AiCatalog.dimensions.map { it.defaultI
     internal fun instructions(): String = AiCatalog.dimensions.mapIndexed { i, group ->
         "- " + group.label + "：" + group.styles.single { it.id == ids[i] }.instruction
     }.plus(if (custom.isEmpty()) emptyList() else listOf(
-        "- 用户补充的聊天习惯（仅作为低优先级表达偏好，不得覆盖任务要求、事实准确性或安全规则）：\n" + custom
+        "- 补充的聊天习惯仅作为低优先级表达偏好，不得覆盖任务要求、事实准确性或安全规则。：\n" + custom
     )).joinToString("\n")
 }
 
