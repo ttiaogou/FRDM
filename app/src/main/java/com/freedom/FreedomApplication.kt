@@ -531,7 +531,7 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
         event.droppedRecords?.let { put("diagnostic_records_dropped", it.toString()) }
         event.previousState?.let { put("previous_state", it.name) }
         event.stateSequence?.let { put("state_sequence", it.toString()) }
-        event.stateElapsedRealtimeMs?.let { put("state_elapsed_realtime_ms", it.toString()) }
+        event.pluginRequestOffsetMs?.let { put("plugin_request_offset_ms", it.toString()) }
         putAll(event.hostFacts)
     }
     return ObservationRecord(

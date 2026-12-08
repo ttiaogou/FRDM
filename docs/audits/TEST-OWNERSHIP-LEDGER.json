@@ -364,7 +364,8 @@
         "observationKeepsFailureCancellationAndIncompleteDiagnosticsDistinct",
         "completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity",
         "installedBindFailureIsNotDescribedAsSignatureOrProtocolMismatch",
-        "managementBindFactsAreAcceptedByExistingObservation"
+        "managementBindFactsAreAcceptedByExistingObservation",
+        "ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy"
       ]
     },
     {

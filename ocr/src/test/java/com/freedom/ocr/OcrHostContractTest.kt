@@ -196,18 +196,23 @@ class OcrHostContractTest {
     @Test
     fun diagnosticDrainKeepsElapsedTimeAndStopsAtTerminalFrame() {
         val events = mutableListOf<OcrDiagnosticEvent>()
-        val drain = OcrPluginDiagnosticDrain(events::add)
+        val requestStartedAt = 123_456_789L
+        val drain = OcrPluginDiagnosticDrain(requestStartedAt, events::add)
         fun frame(level: String, elapsed: Long, message: String) =
-            OcrPluginDiagnosticWire.encode(level, elapsed, message)!!.decodeToString().trim()
+            OcrPluginDiagnosticWire.encode(level, requestStartedAt + elapsed, message)!!.decodeToString().trim()
         drain.read(sequenceOf(
             frame("INFO", 3, "OCR_ENGINE_STARTED"),
-            frame("WARN", 7, "OCR_ENGINE_STAGE"),
+            frame("WARN", 7, "OCR_ENGINE_STAGE durationMs=4"),
             frame("INFO", 9, "OCR_PLUGIN_DIAGNOSTIC_END dropped=2"),
             frame("INFO", 10, "OCR_AFTER_TERMINAL"),
         ))
         drain.finish(interrupted = false)
         assertEquals(3, drain.received)
-        assertEquals(3L, events.first().elapsedMs)
+        assertNull(events.first().elapsedMs)
+        assertEquals(3L, events.first().pluginRequestOffsetMs)
+        assertEquals(4L, events[1].elapsedMs)
+        assertEquals(7L, events[1].pluginRequestOffsetMs)
+        assertEquals(9L, events[2].pluginRequestOffsetMs)
         assertEquals("OCR_PLUGIN_DIAGNOSTIC_END", events[2].code)
         assertEquals(2, events[2].droppedRecords)
         assertEquals("PLUGIN_END", events.last().result)
@@ -219,15 +224,16 @@ class OcrHostContractTest {
     @Test
     fun diagnosticDrainReportsMissingTerminalAndRejectedFrames() {
         val events = mutableListOf<OcrDiagnosticEvent>()
-        val drain = OcrPluginDiagnosticDrain(events::add)
+        val drain = OcrPluginDiagnosticDrain(6L, events::add)
         val frame = OcrPluginDiagnosticWire.encode("INFO", 5, "OCR_ENGINE_STARTED")!!.decodeToString().trim()
         drain.read(sequenceOf("malformed frame", frame))
         drain.finish(interrupted = false)
+        assertNull(events.first().pluginRequestOffsetMs)
         assertEquals("EOF_WITHOUT_PLUGIN_END", events.last().result)
         assertEquals(1, events.last().droppedRecords)
 
         val interruptedEvents = mutableListOf<OcrDiagnosticEvent>()
-        val interruptedDrain = OcrPluginDiagnosticDrain(interruptedEvents::add)
+        val interruptedDrain = OcrPluginDiagnosticDrain(0L, interruptedEvents::add)
         interruptedDrain.read(sequenceOf(frame))
         interruptedDrain.finish(interrupted = true)
         assertEquals("OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END", interruptedEvents.last().code)

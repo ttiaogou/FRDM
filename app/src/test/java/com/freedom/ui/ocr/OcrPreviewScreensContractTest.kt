@@ -37,7 +37,9 @@ class OcrPreviewScreensContractTest {
             mapOf("decodeMs" to "0", "detInputShape" to "[640,640]",
                 "recInputShapes" to List(16) { "[48,320,3]" }.joinToString(",", "[", "]"),
                 "perLineRecMs" to "UNAVAILABLE", "metricsCarrier" to "RESULT_EXTRAS")
-        val source = event("INFO", "OCR_CLIENT_PLUGIN_TIMINGS").copy(performanceFields = fields)
+        val source = event("INFO", "OCR_CLIENT_PLUGIN_TIMINGS").copy(
+            performanceFields = fields, pluginRequestOffsetMs = 9020L
+        )
         val records = ocrObservationRecords(source)
         assertTrue(records.size > 1)
         val attributes = records.flatMap { it.attributes.entries }.associate { it.key to it.value }
@@ -53,6 +55,8 @@ class OcrPreviewScreensContractTest {
                 assertTrue(record.attributes.size <= 16)
                 assertEquals(source.requestId, record.correlation.requestId)
                 assertEquals(source.correlationId, record.correlation.traceId)
+                assertEquals("9020", record.attributes["plugin_request_offset_ms"])
+                assertEquals("57", record.attributes["elapsed_ms"])
                 assertTrue(observation.submit(record) is com.freedom.observation.api.ObservationSubmission.Accepted)
             }
         } finally {
@@ -184,6 +188,39 @@ class OcrPreviewScreensContractTest {
             assertEquals("scan-1", record.correlation.requestId)
             assertEquals(ObservationResult.FAILURE, record.result)
             assertTrue(observation.submit(record) is com.freedom.observation.api.ObservationSubmission.Accepted)
+        } finally {
+            observation.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy() {
+        val root = Files.createTempDirectory("ocr-relative-timing").toFile()
+        val observation = Observation(root)
+        try {
+            val plugin = ocrObservationRecord(
+                event("INFO", "OCR_ENGINE_STAGE").copy(elapsedMs = 4L, pluginRequestOffsetMs = 7L)
+            )
+            assertEquals("4", plugin.attributes["elapsed_ms"])
+            assertEquals("7", plugin.attributes["plugin_request_offset_ms"])
+            val state = ocrObservationRecord(
+                event("SUCCESS", "OCR_STATE_TRANSITION").copy(
+                    phase = "OCR_SUCCESS", elapsedMs = null, previousState = com.freedom.ocr.OcrLifecycleState.OCR_RUNNING,
+                    stateSequence = 12L,
+                )
+            )
+            assertEquals("12", state.attributes["state_sequence"])
+            assertEquals("OCR_RUNNING", state.attributes["previous_state"])
+            assertFalse(state.attributes.containsKey("state_elapsed_realtime_ms"))
+            for (record in listOf(plugin, state)) {
+                assertTrue(observation.submit(record) is com.freedom.observation.api.ObservationSubmission.Accepted)
+            }
+            assertEquals(0L, observation.stats().invalidInputs)
+            val rejected = observation.submit(plugin.copy(attributes = plugin.attributes +
+                ("elapsed_ms" to "123456789"))) as com.freedom.observation.api.ObservationSubmission.Rejected
+            assertEquals(com.freedom.observation.api.ObservationRejectReason.SENSITIVE_INPUT, rejected.reason)
+            assertEquals(1L, observation.stats().invalidInputs)
         } finally {
             observation.close()
             root.deleteRecursively()

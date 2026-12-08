@@ -105,7 +105,7 @@ data class OcrDiagnosticEvent(
     val performanceFields: Map<String, String> = emptyMap(),
     val previousState: OcrLifecycleState? = null,
     val stateSequence: Long? = null,
-    val stateElapsedRealtimeMs: Long? = null,
+    val pluginRequestOffsetMs: Long? = null,
     val hostFacts: Map<String, String> = emptyMap(),
 )
 
@@ -135,7 +135,6 @@ internal fun ocrDiagnosticEventFromMessage(
     originalAttempt: Int? = null,
     correlationId: String? = null,
     levelOverride: String? = null,
-    elapsedMsOverride: Long? = null,
     receivedRecordsOverride: Int? = null,
     droppedRecordsOverride: Int? = null,
     trustedHostCallback: Boolean = false,
@@ -163,7 +162,7 @@ internal fun ocrDiagnosticEventFromMessage(
     val failureKind = (failureToken ?: reportedOutcome?.removePrefix("TIMEOUT_"))?.let { token ->
         OcrPluginFailureKind.entries.firstOrNull { it.name == token }
     }
-    val elapsedMs = elapsedMsOverride ?: Regex("(?:^|[; ])(?:durationMs|elapsedMs|pluginElapsedMs)=([0-9]{1,12})(?=$|[; ])")
+    val elapsedMs = Regex("(?:^|[; ])(?:durationMs|elapsedMs|pluginElapsedMs)=([0-9]{1,12})(?=$|[; ])")
         .find(message)
         ?.groupValues
         ?.getOrNull(1)
@@ -344,7 +343,6 @@ class OcrManager private constructor(
                     else -> "INFO"
                 },
                 previousState = transition.previous, stateSequence = transition.sequence,
-                stateElapsedRealtimeMs = transition.atElapsedRealtimeMs,
             )
         },
     )
@@ -589,7 +587,7 @@ class OcrManager private constructor(
                             if (diagnosticListeners.isNotEmpty()) {
                                 // Capture immutable identity before the async drain; never look up a later request.
                                 val originalCorrelation = correlationId
-                                OcrPluginDiagnosticChannel.open(supported) { event ->
+                                OcrPluginDiagnosticChannel.open(supported, binderCallStartedAt) { event ->
                                     // Prefer the actual pipe evidence (including empty results). Emit the
                                     // extras fallback only when no performance fact arrived for this attempt.
                                     if (event.performanceFields.isEmpty() || performanceReported.compareAndSet(false, true)) {
@@ -1222,14 +1220,13 @@ class OcrManager private constructor(
         performanceFields: Map<String, String> = emptyMap(),
         previousState: OcrLifecycleState? = null,
         stateSequence: Long? = null,
-        stateElapsedRealtimeMs: Long? = null,
     ) {
         publishDiagnostic(
             OcrDiagnosticEvent(
                 code, requestId, attempt, phase, result,
                 failureKind, elapsedMs, requestCorrelations[requestId], level,
                 performanceFields = performanceFields, previousState = previousState,
-                stateSequence = stateSequence, stateElapsedRealtimeMs = stateElapsedRealtimeMs
+                stateSequence = stateSequence
             )
         )
     }

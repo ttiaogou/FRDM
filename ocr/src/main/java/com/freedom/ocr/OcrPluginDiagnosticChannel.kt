@@ -11,8 +11,9 @@ internal class OcrPluginDiagnosticChannel private constructor(
     private val readEnd: ParcelFileDescriptor,
     val writeEnd: ParcelFileDescriptor,
     private val record: (OcrDiagnosticEvent) -> Unit,
+    requestStartedAtMs: Long,
 ) : Closeable {
-    private val drain = OcrPluginDiagnosticDrain(record)
+    private val drain = OcrPluginDiagnosticDrain(requestStartedAtMs, record)
     private val reader = thread(isDaemon = true, name = "Freedom-OCR-DiagnosticPipe") {
         var interrupted = false
         try {
@@ -47,6 +48,7 @@ internal class OcrPluginDiagnosticChannel private constructor(
     companion object {
         fun open(
             supported: Boolean,
+            requestStartedAtMs: Long,
             record: (OcrDiagnosticEvent) -> Unit
         ): OcrPluginDiagnosticChannel? {
             if (!supported) {
@@ -63,7 +65,7 @@ internal class OcrPluginDiagnosticChannel private constructor(
                 return null
             }
             return try {
-                OcrPluginDiagnosticChannel(pipe[0], pipe[1], record)
+                OcrPluginDiagnosticChannel(pipe[0], pipe[1], record, requestStartedAtMs)
             } catch (_: Exception) {
                 pipe.forEach { runCatching { it.close() } }
                 record(
@@ -80,6 +82,7 @@ internal class OcrPluginDiagnosticChannel private constructor(
 
 /** A valid terminal frame ends the stream even when a Binder FD copy delays EOF. */
 internal class OcrPluginDiagnosticDrain(
+    private val requestStartedAtMs: Long,
     private val record: (OcrDiagnosticEvent) -> Unit
 ) {
     private val count = AtomicInteger()
@@ -112,8 +115,11 @@ internal class OcrPluginDiagnosticDrain(
                 ocrDiagnosticEventFromMessage(
                     wire.message,
                     levelOverride = wire.level,
-                    elapsedMsOverride = wire.elapsedMs,
                     receivedRecordsOverride = if (terminal) received else null,
+                ).copy(
+                    // v1 wire carries the shared device monotonic clock, not a stage duration.
+                    pluginRequestOffsetMs = wire.elapsedMs.takeIf { it >= requestStartedAtMs }
+                        ?.minus(requestStartedAtMs),
                 )
             )
             if (terminal) return
