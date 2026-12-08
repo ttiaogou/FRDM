@@ -664,5 +664,85 @@ class ObservationTest {
         root.deleteRecursively()
     }
 
+    @Test fun exportIncludesVerifiedAttachmentPayloadAndMarksDamagedReference() {
+        val root = Files.createTempDirectory("obs-export-attachment").toFile()
+        val source = Observation(root, FakeClock())
+        val bytes = "verified diagnostic".toByteArray()
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val item = ObservationAttachment("sample", "evidence.txt", "text/plain", bytes.size.toLong(), hash, AttachmentAvailability.AVAILABLE)
+        repeat(2) {
+            assertTrue(source.submit(record().copy(attachments = listOf(item),
+                attachmentContents = mapOf("sample" to bytes))).isAccepted())
+        }
+        source.close()
+        assertTrue(source.awaitTermination())
+        val events = source.recent()
+        val session = File(root, "sessions/${events.first().processSessionId}")
+        val damagedKey = MessageDigest.getInstance("SHA-256")
+            .digest("${events.last().eventId}:sample".toByteArray()).joinToString("") { "%02x".format(it) }
+        File(session, "attachment-$damagedKey.bin").writeBytes(ByteArray(bytes.size))
+        val reader = Observation(root, FakeClock())
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (reader.recoveryReport().isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
+        val done = CountDownLatch(1)
+        val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+        reader.export { result.set(it); done.countDown() }
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertEquals(ObservationExportStatus.SUCCESS, result.get().status)
+        val archive = result.get().file!!
+        ZipFile(archive).use { zip ->
+            val names = zip.entries().toList().map { it.name }
+            val payload = names.single { it.startsWith("attachments/") && it.endsWith(".bin") }
+            assertArrayEquals(bytes, zip.getInputStream(zip.getEntry(payload)).readBytes())
+            val index = zip.getInputStream(zip.getEntry("attachments/index.jsonl")).bufferedReader().readText()
+            assertTrue(index.contains(events.first().eventId) && index.contains(payload))
+            assertFalse(index.contains(events.last().eventId))
+            val exported = zip.getInputStream(zip.getEntry("events.jsonl")).bufferedReader().readLines().map(ObservationCodec::decode)
+            assertEquals(AttachmentAvailability.AVAILABLE, exported.first().attachments.single().availability)
+            assertEquals(AttachmentAvailability.CORRUPT, exported.last().attachments.single().availability)
+            val manifest = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().readText()
+            assertTrue(manifest.contains(payload) && manifest.contains(hash) && manifest.contains("\"unavailableAttachments\":1"))
+        }
+        assertTrue(archive.delete())
+        reader.close()
+        assertTrue(reader.awaitTermination())
+        assertTrue(File(session, "events.jsonl").isFile)
+        root.deleteRecursively()
+    }
+
+    @Test fun snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure() {
+        val root = Files.createTempDirectory("obs-export-snapshot").toFile()
+        val source = Observation(root, FakeClock())
+        assertTrue(source.submit(record("initial")).isAccepted())
+        source.close()
+        assertTrue(source.awaitTermination())
+        val first = source.recent().single()
+        val store = ObservationStore(root)
+        val nextId = UUID.randomUUID().toString()
+        store.openSession(nextId)
+        val current = first.copy(eventId = UUID.randomUUID().toString(), processSessionId = nextId, sequence = 1)
+        assertTrue(store.append(current, normal = true) is ObservationStore.AppendResult.Written)
+        val snapshots = store.snapshotSessions()
+        try {
+            val active = snapshots.single { it.sessionId == nextId }
+            assertFalse(active.sealed)
+            assertTrue(store.append(current.copy(eventId = UUID.randomUUID().toString(), sequence = 2), normal = true)
+                is ObservationStore.AppendResult.Written)
+            val bytes = ByteArray(active.byteLimit.toInt())
+            java.io.DataInputStream(active.input).readFully(bytes)
+            assertEquals(listOf(current), String(bytes, Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }.map(ObservationCodec::decode).toList())
+            assertTrue(File(root, "sessions/$nextId/events.jsonl").length() > active.byteLimit)
+            repeat(24) {
+                val directory = File(root, "sessions/${UUID.randomUUID()}").apply { mkdirs() }
+                File(directory, "session.sealed").writeText("sealed\n")
+            }
+            store.sealSession()
+            assertTrue(File(root, "sessions/${first.processSessionId}/events.jsonl").isFile)
+        } finally {
+            snapshots.forEach { it.close() }
+            root.deleteRecursively()
+        }
+    }
+
     private fun ObservationSubmission.isAccepted() = this is ObservationSubmission.Accepted
 }

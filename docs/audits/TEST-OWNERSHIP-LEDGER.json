@@ -101,7 +101,9 @@
         "incidentContinuationUsesStableScopeAndExplicitEndWithoutCrossLink",
         "unconfirmedPayloadAndSensitiveFieldsAreRejectedBeforeQueueing",
         "authorizedAttachmentBytesAreVerifiedStoredAndBadHashIsNotAvailable",
-        "onlyPersistedConfirmedNormalCycleReplacesPriorAcrossSessions"
+        "onlyPersistedConfirmedNormalCycleReplacesPriorAcrossSessions",
+        "exportIncludesVerifiedAttachmentPayloadAndMarksDamagedReference",
+        "snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure"
       ]
     },
     {

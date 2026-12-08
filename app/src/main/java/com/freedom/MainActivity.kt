@@ -5,6 +5,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import android.net.Uri
+import android.provider.DocumentsContract
+import com.freedom.observation.api.ObservationExportHandle
 import android.widget.Toast
 import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationExportResult
@@ -21,11 +23,15 @@ import java.security.MessageDigest
 class MainActivity : Activity() {
     private var observation: Observation? = null
     private var pendingExport: File? = null
-    private var destroyed = false
+    private var exportHandle: ObservationExportHandle? = null
+    private var saving = false
+    @Volatile private var destroyed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         observation = try { Observation.forProcess(File(filesDir, "observation")) } catch (_: Exception) { null }
+        val savedName = savedInstanceState?.getString("observation_export_file")
+        if (savedName != null && EXPORT_NAME.matches(savedName)) pendingExport = File(File(filesDir, "observation/export"), savedName)
         lifecycleEvent("created")
         window.statusBarColor = getColor(UiColors.background)
         window.navigationBarColor = getColor(UiColors.background)
@@ -48,7 +54,9 @@ class MainActivity : Activity() {
         destroyed = true
         lifecycleEvent("destroyed")
         // Activity recreation is not a process exit; the process owns the observation session.
-        pendingExport?.delete()
+        exportHandle?.close()
+        exportHandle = null
+        if (!isChangingConfigurations) discardAsync(pendingExport)
         pendingExport = null
         super.onDestroy()
     }
@@ -58,15 +66,33 @@ class MainActivity : Activity() {
             ObservationResult.SUCCESS, message = "Main host lifecycle: $name", nonSensitiveContentConfirmed = true))
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        pendingExport?.let { outState.putString("observation_export_file", it.name) }
+        super.onSaveInstanceState(outState)
+    }
+
     private fun exportObservation() {
+        if (exportHandle != null || pendingExport != null || saving) {
+            Toast.makeText(this, "导出正在进行，请稍后重试", Toast.LENGTH_SHORT).show()
+            return
+        }
         val source = observation ?: return showExportFailure()
-        source.export(::onExportReady)
+        exportHandle = source.export { result ->
+            // Post even when the exporter rejects synchronously, so handle assignment precedes callback.
+            if (destroyed) discardAsync(result.file)
+            else android.os.Handler(android.os.Looper.getMainLooper()).post { onExportReady(result) }
+        }
+    }
+
+    private fun discardAsync(file: File?) {
+        if (file != null) Thread({ file.delete() }, "Freedom-Observation-Cleanup").apply { isDaemon = true; start() }
     }
 
     private fun onExportReady(result: ObservationExportResult) {
-        if (destroyed) { result.file?.delete(); return }
+        exportHandle = null
+        if (destroyed) { discardAsync(result.file); return }
         runOnUiThread {
-            if (destroyed) { result.file?.delete(); return@runOnUiThread }
+            if (destroyed) { discardAsync(result.file); return@runOnUiThread }
             when (result.status) {
                 ObservationExportStatus.SUCCESS -> {
                     val file = result.file ?: return@runOnUiThread showExportFailure()
@@ -77,7 +103,7 @@ class MainActivity : Activity() {
                         putExtra(Intent.EXTRA_TITLE, "freedom-observation.zip")
                     }
                     try { startActivityForResult(intent, EXPORT_REQUEST) } catch (_: Exception) {
-                        pendingExport = null; file.delete(); showExportFailure()
+                        pendingExport = null; discardAsync(file); showExportFailure()
                     }
                 }
                 ObservationExportStatus.BUSY -> Toast.makeText(this, "导出正在进行，请稍后重试", Toast.LENGTH_SHORT).show()
@@ -94,21 +120,30 @@ class MainActivity : Activity() {
         val archive = pendingExport.also { pendingExport = null } ?: return
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) {
-            archive.delete()
+            discardAsync(archive)
             Toast.makeText(this, "导出已取消，原始观测数据已保留", Toast.LENGTH_SHORT).show()
             return
         }
+        saving = true
         Thread({
             val succeeded = copyAndVerifyExport(archive, uri)
+            // ACTION_CREATE_DOCUMENT creates a new user-selected document; remove incomplete output if possible.
+            val cleaned = succeeded || runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false)
             archive.delete()
             runOnUiThread {
-                Toast.makeText(this, if (succeeded) "观测 ZIP 已保存并校验" else "保存或回读校验失败，观测数据已保留",
-                    Toast.LENGTH_LONG).show()
+                saving = false
+                if (!destroyed) Toast.makeText(this, when {
+                    succeeded -> "观测 ZIP 已保存并校验"
+                    cleaned -> "保存或回读校验失败，已清理不完整文件，原始观测数据已保留"
+                    else -> "保存或回读校验失败，可能留有不完整文件；原始观测数据已保留"
+                }, Toast.LENGTH_LONG).show()
             }
         }, "Freedom-Observation-SAF").apply { isDaemon = true; start() }
     }
 
     private fun copyAndVerifyExport(file: File, uri: Uri): Boolean = try {
+        val directory = File(filesDir, "observation/export").canonicalFile
+        require(file.canonicalFile.parentFile == directory && EXPORT_NAME.matches(file.name) && file.isFile)
         val expectedSize = file.length()
         require(expectedSize in 1..(64L * 1024 * 1024))
         val expected = digest(file)
@@ -159,5 +194,8 @@ class MainActivity : Activity() {
         Toast.makeText(this, "观测 ZIP 创建失败，原始数据已保留", Toast.LENGTH_LONG).show()
     }
 
-    companion object { private const val EXPORT_REQUEST = 7301 }
+    companion object {
+        private const val EXPORT_REQUEST = 7301
+        private val EXPORT_NAME = Regex("export-[a-f0-9-]{36}-[a-f0-9-]{36}\\.zip")
+    }
 }

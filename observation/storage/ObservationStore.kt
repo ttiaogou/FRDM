@@ -14,12 +14,17 @@ import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** One private, bounded JSONL store used only by the observation writer thread. */
 internal class ObservationStore(private val rootPath: File) {
     data class Restored(val events: List<ObservationEvent>, val recovery: List<ObservationRecovery>)
-    data class SnapshotFile(val sessionId: String, val input: FileInputStream, val byteLimit: Long, val sealed: Boolean, val losses: List<Long>?) : java.io.Closeable {
-        override fun close() = input.close()
+    class SnapshotFile(val sessionId: String, val input: FileInputStream, val byteLimit: Long,
+        val sealed: Boolean, val losses: List<Long>?, private val release: () -> Unit) : java.io.Closeable {
+        private val closed = AtomicBoolean(false)
+        override fun close() {
+            if (closed.compareAndSet(false, true)) try { input.close() } finally { release() }
+        }
     }
     sealed class AppendResult {
         object Written : AppendResult()
@@ -32,6 +37,7 @@ internal class ObservationStore(private val rootPath: File) {
     private val root by lazy { rootPath.canonicalFile }
     private val sessionsRoot by lazy { File(root, "sessions") }
     private var current: File? = null
+    private val snapshotPins = HashMap<String, Int>()
     private var normalBytes = 0L
     private var importantBytes = 0L
     private var writable = true
@@ -255,6 +261,7 @@ internal class ObservationStore(private val rootPath: File) {
     }
 
     private fun evict(directory: File): Boolean {
+        if ((snapshotPins[directory.name] ?: 0) > 0) return false
         val size = directoryBytes(directory)
         if (!directory.deleteRecursively() || directory.exists()) return false
         historyBytes = (historyBytes - size).coerceAtLeast(0)
@@ -418,12 +425,15 @@ internal class ObservationStore(private val rootPath: File) {
     }
 
     /** Only the existing exporter may resolve actual attachment bytes. */
-    @Synchronized fun readAttachment(event: ObservationEvent, id: String): ByteArray? = runCatching {
+    fun readAttachment(event: ObservationEvent, id: String): ByteArray? = runCatching {
         val item = event.attachments.single { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE }
-        val directory = sessionDirectories().single { it.name == event.processSessionId }
-        val file = attachmentFile(directory, event.eventId, id)
-        if (file.length() != item.sizeBytes || item.sizeBytes !in 0..(2L * 1024 * 1024)) return@runCatching null
-        val bytes = file.inputStream().use { stream ->
+        val stream = synchronized(this) {
+            val directory = sessionDirectories().single { it.name == event.processSessionId }
+            val file = attachmentFile(directory, event.eventId, id)
+            if (file.length() != item.sizeBytes || item.sizeBytes !in 0..(2L * 1024 * 1024)) return@runCatching null
+            file.inputStream()
+        }
+        val bytes = stream.use { stream ->
             val buffer = ByteArray(item.sizeBytes.toInt())
             var offset = 0
             while (offset < buffer.size) {
@@ -463,7 +473,15 @@ internal class ObservationStore(private val rootPath: File) {
                     val losses = if (lossesFile.isFile && lossesFile.length() <= 512) runCatching {
                         lossesFile.readText().trim().split(',').map { it.toLong() }.takeIf { it.size == 8 && it.all { value -> value >= 0 } }
                     }.getOrNull() else null
-                    snapshots += SnapshotFile(directory.name, FileInputStream(checked), byteLimit, File(directory, SEALED).isFile, losses)
+                    val input = FileInputStream(checked)
+                    val id = directory.name
+                    snapshotPins[id] = (snapshotPins[id] ?: 0) + 1
+                    snapshots += SnapshotFile(id, input, byteLimit, File(directory, SEALED).isFile, losses) {
+                        synchronized(this) {
+                            val count = (snapshotPins[id] ?: 1) - 1
+                            if (count <= 0) snapshotPins.remove(id) else snapshotPins[id] = count
+                        }
+                    }
                 }
             }
             return snapshots

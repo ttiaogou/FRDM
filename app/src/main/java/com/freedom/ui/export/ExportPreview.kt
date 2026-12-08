@@ -46,7 +46,7 @@ class ExportPreview(
             if (previewState == PreviewState.IDLE) showConfirmation() else showArchiveChoices()
         }
         root.addView(label(context,
-            "导出有界留存范围内的结构化观测事件、异常证据与指标，不包含截图、OCR、节点树或外部附件",
+            "导出有界留存范围内的结构化观测事件、异常证据、指标及已授权并校验的附件；未采集或不可用的证据标记缺失",
             12f, UiColors.muted), LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = context.dp(8); bottomMargin = context.dp(6)
         })
@@ -112,7 +112,7 @@ class ExportPreview(
         root.addView(label(context, "综合导出 ZIP", 19f, UiColors.forest, true),
             LinearLayout.LayoutParams(-1, context.dp(44)))
         root.addView(label(context,
-            "仅导出本应用已持久化且通过隐私校验的结构化观测事件、异常证据和指标；未接入或未授权的截图、OCR、节点树及外部附件会标记缺失。\n\n" +
+            "仅导出本应用已持久化且通过隐私校验的结构化观测事件、异常证据、指标及已授权并校验的附件；未接入、未授权或损坏的证据会标记缺失。\n\n" +
                 "系统将打开文件选择器供你指定 ZIP 保存位置。取消或保存失败时，观测数据保持不变。",
             14f, UiColors.secondary), LinearLayout.LayoutParams(-1, -2))
         root.addView(horizontal(context).apply {
