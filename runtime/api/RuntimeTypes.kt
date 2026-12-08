@@ -1,6 +1,7 @@
 package com.freedom.runtime.api
 
 import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.AccessibilityFaultContext
 import com.freedom.accessibility.api.NormalizedAccessibilityEvent
 import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.accessibility.api.WindowObstruction
@@ -103,6 +104,8 @@ data class OperationLease internal constructor(
     override val token: String
 ) : OperationAuthorization {
     override val rootTaskId = requireNotNull(diagnosticId(token))
+    // A copied capability never inherits the original issued object's fact provenance.
+    internal var factIssuer: Any? = null
 }
 
 data class ChildAuthorization internal constructor(
@@ -112,7 +115,9 @@ data class ChildAuthorization internal constructor(
     override val businessId: String,
     override val token: String,
     override val rootTaskId: String
-) : OperationAuthorization
+) : OperationAuthorization {
+    internal var factIssuer: Any? = null
+}
 
 /** Business-owned outcome. Runtime never infers that a child has returned or completed. */
 data class ChildResult(
@@ -194,19 +199,11 @@ data class RuntimeFact(
     val configurationGeneration: Long?,
     val windowRevision: Long?,
     val evidenceMissing: Boolean = false,
-    /** Explicit page-fault request. The read capability is short-lived, never persisted. */
-    val faultScene: (() -> RuntimeFaultScene)? = null,
+    /** Detached fault-point platform facts, not an operation capability or a capture decision. */
+    val faultContext: AccessibilityFaultContext? = null,
     val businessId: String? = null,
     val roundOutcome: RuntimeRoundOutcome? = null,
     val obstruction: WindowObstruction? = null
-)
-
-/** Detached, scoped diagnostic read. The consumer owns and closes any successful image. */
-data class RuntimeFaultScene(
-    val window: WindowSnapshot?,
-    val nodes: AccessibilityReadResult<NodeSnapshot>,
-    val screenshot: AccessibilityReadResult<WindowImage>,
-    val pageVersion: Long? = null
 )
 
 /** User-facing run intent only. No business registration or action authority. */

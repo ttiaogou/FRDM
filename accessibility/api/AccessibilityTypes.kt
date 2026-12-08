@@ -274,6 +274,80 @@ data class AccessibilityDiagnostic(
     val eventStats: EventDeliveryStats? = null
 )
 
+/** Fault-point platform evidence; neither business permission nor capture policy. */
+data class AccessibilityFaultContext(
+    val status: AccessibilityStatus?,
+    val expectedWindow: WindowSnapshot?,
+    val occurredAtNanos: Long,
+    val pageVersion: Long?
+)
+
+data class AccessibilityFaultScene(
+    val window: WindowSnapshot?,
+    val nodes: AccessibilityReadResult<NodeSnapshot>,
+    val screenshot: AccessibilityReadResult<WindowImage>,
+    val pageVersion: Long? = null
+)
+
+/** An interrupt counter alone is neither a different target nor revoked permission. */
+internal fun AccessibilityStatus.sameCaptureScope(expected: AccessibilityStatus, purpose: CapturePurpose): Boolean =
+    if (purpose == CapturePurpose.BUSINESS) this == expected
+    else copy(interruptCount = expected.interruptCount) == expected
+
+/** The observer chooses when to read. Only the original proven target may be inspected. */
+fun AccessibilityClient.readFaultScene(context: AccessibilityFaultContext): AccessibilityFaultScene {
+    fun missing(reason: ReadRejection, stage: CaptureStage = CaptureStage.FAULT_SCOPE) =
+        AccessibilityFaultScene(null, AccessibilityReadResult.Rejected(reason),
+            AccessibilityReadResult.Rejected(reason, captureStage = stage))
+    val scope = context.status ?: return missing(ReadRejection.STALE)
+    fun current() = status().sameCaptureScope(scope, CapturePurpose.FAULT_EVIDENCE)
+    val rejection = when {
+        scope.authorization == AccessibilityAuthorization.UNKNOWN -> ReadRejection.AUTHORIZATION_UNKNOWN
+        scope.authorization != AccessibilityAuthorization.GRANTED -> ReadRejection.NOT_AUTHORIZED
+        !scope.bound -> ReadRejection.DISCONNECTED
+        !scope.initialized -> ReadRejection.INITIALIZING
+        scope.target == null -> ReadRejection.NOT_CONFIGURED
+        !scope.configurationApplied -> ReadRejection.CONFIGURATION_PENDING
+        else -> null
+    }
+    if (rejection != null) return missing(rejection)
+    if (!current()) return missing(ReadRejection.STALE)
+    val expected = context.expectedWindow
+    fun matches(window: WindowSnapshot) = expected == null ||
+        window.windowId == expected.windowId && window.packageName == expected.packageName &&
+        window.type == expected.type && window.bounds == expected.bounds
+    val active = activeWindow()
+    val window = when (active) {
+        is AccessibilityReadResult.Success -> active.value.takeIf { matches(it) }
+            ?: return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
+        is AccessibilityReadResult.Partial -> return missing(active.reason, CaptureStage.TARGET_WINDOW)
+        is AccessibilityReadResult.Rejected -> {
+            // A known window can be obscured by an overlay. Do not select arbitrary
+            // background windows for a fault with no original window identity.
+            if (expected == null || active.reason !in setOf(ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW))
+                return missing(active.reason, CaptureStage.TARGET_WINDOW)
+            when (val windows = targetWindows()) {
+                is AccessibilityReadResult.Success -> windows.value.singleOrNull { matches(it) }
+                    ?: return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
+                is AccessibilityReadResult.Partial -> return missing(windows.reason, CaptureStage.TARGET_WINDOW)
+                is AccessibilityReadResult.Rejected -> return missing(windows.reason, CaptureStage.TARGET_WINDOW)
+            }
+        }
+    }
+    if (window.packageName != scope.target?.packageName || !current())
+        return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
+    val nodes = nodeSnapshot(window.windowId, includeText = false)
+    if (!current()) return missing(ReadRejection.STALE)
+    val image = if (nodes is AccessibilityReadResult.Success && !nodes.value.truncated)
+        captureWindow(window, scope, window.bounds, CapturePurpose.FAULT_EVIDENCE, ::current)
+    else AccessibilityReadResult.Rejected(
+        (nodes as? AccessibilityReadResult.Rejected)?.reason ?: ReadRejection.NODE_UNAVAILABLE,
+        captureStage = CaptureStage.NODE_TREE
+    )
+    // A later screenshot failure cannot discard an independently verified node tree.
+    return AccessibilityFaultScene(window, nodes, image, context.pageVersion?.takeIf { expected != null && matches(window) })
+}
+
 /** Obtain the single platform contract even before the system connects the service. */
 object AccessibilityAccess {
     /** The process host installs the existing nonblocking observation submission adapter once. */

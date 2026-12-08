@@ -111,7 +111,7 @@ class RuntimePageObservationTest {
                     captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 6)
             }
             runtime.reportPageFault(lease, "TEST_FAULT")
-            val scene = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultScene).invoke()
+            val scene = source.readFaultScene(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext))
             assertTrue(scene.nodes is AccessibilityReadResult.Success)
             val failure = scene.screenshot as AccessibilityReadResult.Rejected
             assertEquals(CaptureStage.PLATFORM_CALLBACK, failure.captureStage)

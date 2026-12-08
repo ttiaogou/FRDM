@@ -1,24 +1,16 @@
 package com.freedom
 
 import android.app.Application
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.util.JsonWriter
 import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.AccessibilityFaultScene
+import com.freedom.accessibility.api.readFaultScene
+import com.freedom.observation.api.ObservationFaultBounds
+import com.freedom.observation.api.ObservationFaultNode
+import com.freedom.observation.api.ObservationFaultImage
+import com.freedom.observation.api.ObservationFaultScene
+import com.freedom.observation.api.ObservationFaultRequest
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
-import com.freedom.accessibility.api.WindowImage
-import com.freedom.runtime.api.RuntimeFact
-import com.freedom.runtime.api.RuntimeFaultScene
-import com.freedom.observation.api.ObservationSubmission
-import com.freedom.observation.event.ObservationException
-import com.freedom.observation.event.ObservationFailureClass
-import java.io.ByteArrayOutputStream
-import java.io.OutputStreamWriter
-import java.security.MessageDigest
-import java.util.concurrent.atomic.AtomicBoolean
 import com.freedom.ai.api.AiModelSystem
 import com.freedom.ai.api.AiConfiguration
 import com.freedom.conversation.api.ConversationData
@@ -49,8 +41,6 @@ import com.freedom.ocr.OcrManagement
 import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.runtime.api.RuntimeControl
 import com.freedom.runtime.api.RuntimeFactOutcome
-import com.freedom.observation.event.ObservationAttachment
-import com.freedom.observation.event.AttachmentAvailability
 import com.freedom.runtime.control.PublicRuntimeImpl
 import com.freedom.gesture.api.AndroidGestureSystem
 import java.io.File
@@ -136,9 +126,6 @@ class FreedomApplication : Application() {
         }
     }
 
-    // A single in-flight diagnostic read; no backlog of screenshots or stale page requests.
-    private val faultSceneBusy = AtomicBoolean(false)
-
     private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TextInput(runtimeImpl) }
 
     /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
@@ -177,7 +164,8 @@ class FreedomApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        runtimeImpl = PublicRuntimeImpl(AccessibilityAccess.client(this))
+        val platform = AccessibilityAccess.client(this)
+        runtimeImpl = PublicRuntimeImpl(platform)
         check(runtimeImpl.register(createPrivateMessagesBusiness(runtimeImpl, conversationData, ::conversationTransaction)))
         AccessibilityAccess.installGestureHost { service, connectionGeneration ->
             val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
@@ -242,8 +230,9 @@ class FreedomApplication : Application() {
                 nonSensitiveContentConfirmed = true,
                 cycle = cycle
             )
-            if (fact.faultScene == null) source.submit(record)
-            else observePageFault(source, fact, record)
+            source.submit(record, fact.faultContext?.let { context ->
+                ObservationFaultRequest(context.occurredAtNanos) { platform.readFaultScene(context).toObservationScene() }
+            })
         }
         AccessibilityAccess.installDiagnosticSink { fact ->
             val source = observation ?: return@installDiagnosticSink
@@ -279,271 +268,49 @@ class FreedomApplication : Application() {
         }
     }
 
-    /** Host composition: submit the actual fault immediately, then one bounded read of its exact scope. */
-    private fun observePageFault(
-        source: Observation,
-        fact: RuntimeFact,
-        original: ObservationRecord
-    ) {
-        val read = fact.faultScene ?: return
-        val key = sceneDigest(
-            listOf(
-                fact.generation, fact.taskId, fact.transactionId,
-                fact.kind.name, fact.reason, fact.windowId, fact.connectionGeneration,
-                fact.configurationGeneration, fact.windowRevision
-            ).joinToString("|").toByteArray(Charsets.UTF_8)
-        )
-        val correlation = original.correlation.copy(requestId = key)
-        val claimed = faultSceneBusy.compareAndSet(false, true)
-        val fault = original.copy(
-            correlation = correlation,
-            attributes = original.attributes + ("scene_state" to if (claimed) "REQUESTED" else "CAPTURE_BUSY"),
-            exception = ObservationException(
-                "runtime.page_fault", original.reason ?: fact.kind.name,
-                ObservationFailureClass.UNKNOWN, fact.kind.name
-            )
-        )
-        val accepted = source.submit(fault) as? ObservationSubmission.Accepted
-        if (accepted == null || !accepted.captureScene) {
-            if (claimed) faultSceneBusy.set(false)
-            return
+
+}
+
+private fun ScreenBounds.toObservationBounds() = ObservationFaultBounds(left, top, right, bottom)
+
+private fun NodeSnapshot.toObservationNode(): ObservationFaultNode = ObservationFaultNode(
+    className, viewId, bounds.toObservationBounds(), visibleToUser, clickable,
+    children.map { it.toObservationNode() }, truncated, editable, enabled, password,
+    longClickable, scrollable, selected, canScrollForward, canScrollBackward, focusable, hasClickAction
+)
+
+private fun AccessibilityFaultScene.toObservationScene(): ObservationFaultScene {
+    val nodeResult = nodes
+    val imageResult = screenshot
+    val image = (imageResult as? AccessibilityReadResult.Success)?.value
+    val partial = (imageResult as? AccessibilityReadResult.Partial)?.value
+    try {
+        val node = when (nodeResult) {
+            is AccessibilityReadResult.Success -> nodeResult.value
+            is AccessibilityReadResult.Partial -> nodeResult.value
+            is AccessibilityReadResult.Rejected -> null
         }
-
-        fun finish(
-            scene: RuntimeFaultScene?,
-            missing: String
-        ) {
-            val contents = linkedMapOf<String, ByteArray>()
-            val attachments = ArrayList<ObservationAttachment>()
-            val attributes = mutableMapOf("scene_state" to "FINISHED")
-            accepted.incidentId?.let { attributes["scene_incident_id"] = it }
-
-            fun add(
-                id: String,
-                name: String,
-                media: String,
-                bytes: ByteArray?,
-                reason: String
-            ) {
-                if (bytes != null && bytes.isNotEmpty() && contents.values.sumOf { it.size.toLong() } + bytes.size <= Observation.MAX_ATTACHMENT_BYTES) {
-                    contents[id] = bytes
-                    attachments +=
-                        ObservationAttachment(id, name, media, bytes.size.toLong(), sceneDigest(bytes), AttachmentAvailability.AVAILABLE)
-                } else attachments += ObservationAttachment(
-                    id, name, media, 0,
-                    availability = AttachmentAvailability.NOT_AVAILABLE,
-                    missingReason = if (bytes != null) "ATTACHMENT_BUDGET" else reason
-                )
-            }
-            val nodes = when (val value = scene?.nodes) {
-                is AccessibilityReadResult.Success -> value.value
-                is AccessibilityReadResult.Partial -> {
-                    attributes["node_read"] = value.reason.name;
-                    value.value
-                }
+        val rejected = imageResult as? AccessibilityReadResult.Rejected
+        return ObservationFaultScene(
+            windowId = window?.windowId, windowBounds = window?.bounds?.toObservationBounds(),
+            pageVersion = pageVersion, nodes = node?.toObservationNode(),
+            nodeReason = when (nodeResult) {
+                is AccessibilityReadResult.Rejected -> nodeResult.reason.name
+                is AccessibilityReadResult.Partial -> nodeResult.reason.name
                 else -> null
-            }
-            val nodeBytes = nodes?.let { runCatching { sceneNodes(it) }.getOrNull() }
-            add(
-                "node-tree", "node-tree.json", "application/json", nodeBytes,
-                (scene?.nodes as? AccessibilityReadResult.Rejected)?.reason?.name ?: if (nodes != null) "NODE_ENCODING_FAILED" else missing
-            )
-            val image = (scene?.screenshot as? AccessibilityReadResult.Success)?.value
-            val partialImage = (scene?.screenshot as? AccessibilityReadResult.Partial)?.value
-            try {
-                val screenshot = if (image != null &&
-                    nodes != null &&
-                    scene?.nodes is AccessibilityReadResult.Success &&
-                    scene?.window?.bounds == image.bounds
-                ) runCatching { sceneScreenshot(image, nodes) }.getOrNull() else null
-                add(
-                    "screenshot", "screenshot.jpg", "image/jpeg", screenshot,
-                    if (android.os.Build.VERSION.SDK_INT < 30 && scene?.window != null) "SCREENSHOT_UNSUPPORTED_API"
-                    else (scene?.screenshot as? AccessibilityReadResult.Rejected)?.reason?.name
-                        ?: if (image != null) "PRIVACY_OR_ENCODING_UNAVAILABLE" else missing
-                )
-                val rejected = scene?.screenshot as? AccessibilityReadResult.Rejected
-                rejected?.captureStage?.let { attributes["screenshot_stage"] = it.name }
-                rejected?.screenshotErrorCode?.let { attributes["screenshot_error_code"] = it.toString() }
-                if (screenshot != null) {
-                    attributes["screenshot_redacted"] = "true"
-                    attributes["screenshot_stage"] = if (attachments.last().availability == AttachmentAvailability.AVAILABLE)
-                        "ENCODED" else "ATTACHMENT_BUDGET"
-                } else if (image != null) attributes["screenshot_stage"] = "PRIVACY_ENCODING"
-            } finally {
-                image?.close();
-                partialImage?.close()
-            }
-            scene?.window?.let { attributes["captured_window"] = it.windowId.toString() }
-            fact.windowRevision?.let { attributes["scene_window_revision"] = it.toString() }
-            fact.connectionGeneration?.let { attributes["scene_connection_generation"] = it.toString() }
-            fact.configurationGeneration?.let { attributes["scene_configuration_generation"] = it.toString() }
-            source.submit(ObservationRecord(
-                    if (attachments.all {
-                            it.availability == AttachmentAvailability.AVAILABLE
-                        }
-                    ) ObservationLevel.INFO else ObservationLevel.WARN,
-                    "runtime.foundation", "PAGE_FAULT_SCENE",
-                    if (attachments.all {
-                            it.availability == AttachmentAvailability.AVAILABLE
-                        }
-                    ) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
-                    correlation = correlation.copy(
-                        parentEventId = accepted.eventId,
-                        pageIdentity = scene?.pageVersion?.let { "page-$it" },
-                        windowIdentity = scene?.window?.windowId?.let { "window-$it" }
-                    ),
-                    attributes = attributes,
-                    attachments = attachments, attachmentContents = contents, nonSensitiveContentConfirmed = true,
-                    cycle = original.cycle?.copy(phase = ObservationCyclePhase.STEP)
-                )
-            )
-        }
-
-        if (!claimed) {
-            finish(null, "CAPTURE_BUSY");
-            return
-        }
-        try {
-            Thread({
-                try {
-                    val scene = runCatching { read() }.getOrNull()
-                    runCatching { finish(scene, "CAPTURE_FAILED") }.onFailure {
-                        // A diagnostic failure must not crash the process or leave native image ownership behind.
-                        (scene?.screenshot as? AccessibilityReadResult.Success)?.value?.close()
-                        (scene?.screenshot as? AccessibilityReadResult.Partial)?.value?.close()
-                        runCatching { finish(null, "CAPTURE_ENCODING_FAILED") }
-                    }
-                } finally {
-                    faultSceneBusy.set(false)
-                }
-            }, "Freedom-Fault-Scene").apply {
-                isDaemon = true;
-                start()
-            }
-        } catch (_: Exception) {
-            faultSceneBusy.set(false)
-            finish(null, "CAPTURE_START_FAILED")
-        }
-    }
-
-    private fun sceneDigest(bytes: ByteArray) =
-        MessageDigest
-            .getInstance("SHA-256")
-            .digest(bytes)
-            .joinToString("") { "%02x".format(it) }
-
-    /** No text, contentDescription, editable values or password values enter the attachment. */
-    private fun sceneNodes(root: NodeSnapshot): ByteArray {
-        val output = ByteArrayOutputStream()
-        val classCode = Regex("[A-Za-z_][A-Za-z0-9_.]{0,127}")
-        val resourceCode = Regex("[A-Za-z_][A-Za-z0-9_.]{0,127}:id/[A-Za-z0-9_]{1,96}")
-        JsonWriter(OutputStreamWriter(output, Charsets.UTF_8)).use { writer ->
-            fun node(n: NodeSnapshot) {
-                writer.beginObject()
-                writer.name("class").value(n.className?.takeIf(classCode::matches))
-                writer.name("viewId").value(n.viewId?.takeIf(resourceCode::matches))
-                writer
-                    .name("bounds")
-                    .beginArray()
-                    .value(n.bounds.left.toLong())
-                    .value(n.bounds.top.toLong())
-                    .value(n.bounds.right.toLong())
-                    .value(n.bounds.bottom.toLong())
-                    .endArray()
-                writer.name("visible").value(n.visibleToUser)
-                writer.name("clickable").value(n.clickable)
-                writer.name("editable").value(n.editable)
-                writer.name("enabled").value(n.enabled)
-                writer.name("password").value(n.password)
-                writer.name("scrollable").value(n.scrollable)
-                writer.name("longClickable").value(n.longClickable)
-                writer.name("focusable")
-                n.focusable?.let { writer.value(it) } ?: writer.nullValue()
-                writer.name("hasClickAction")
-                n.hasClickAction?.let { writer.value(it) } ?: writer.nullValue()
-                writer.name("canScrollForward")
-                n.canScrollForward?.let { writer.value(it) } ?: writer.nullValue()
-                writer.name("canScrollBackward")
-                n.canScrollBackward?.let { writer.value(it) } ?: writer.nullValue()
-                writer.name("selected").value(n.selected)
-                writer.name("truncated").value(n.truncated)
-                writer.name("children").beginArray()
-                n.children.forEach(::node)
-                writer.endArray().endObject()
-            }
-            node(root)
-        }
-        return output.toByteArray().also { require(it.size <= 4 * 1024 * 1024) }
-    }
-
-    /** Actual window pixels, with content-bearing/unknown node rectangles masked before persistence.
-     * A complete tree is mandatory. This is layout evidence, not a copy of private messages. */
-    private fun sceneScreenshot(
-        image: WindowImage,
-        root: NodeSnapshot
-    ): ByteArray? {
-        val bounds = image.bounds
-        val width = bounds.right - bounds.left
-        val height = bounds.bottom - bounds.top
-        if (width <= 0 || height <= 0 || root.truncated) return null
-        val raw = image.bitmap
-        val scale = minOf(1.0, 1024.0 / maxOf(raw.width, raw.height))
-        val scaled = Bitmap.createScaledBitmap(
-            raw, maxOf(1, (raw.width * scale).toInt()),
-            maxOf(1, (raw.height * scale).toInt()), true
+            },
+            nodePartial = nodeResult is AccessibilityReadResult.Partial,
+            image = image?.let { ObservationFaultImage(it.bitmap, it.bounds.toObservationBounds(), it::close) },
+            screenshotReason = rejected?.reason?.name
+                ?: (imageResult as? AccessibilityReadResult.Partial)?.reason?.name,
+            screenshotStage = rejected?.captureStage?.name,
+            screenshotErrorCode = rejected?.screenshotErrorCode
         )
-        val redacted = try {
-            scaled.copy(Bitmap.Config.ARGB_8888, true)
-        } finally {
-            if (scaled !== raw) scaled.recycle()
-        }
-            ?: return null
-        try {
-            val canvas = Canvas(redacted)
-            val paint = Paint().apply {
-                color = Color.BLACK;
-                isAntiAlias = false
-            }
-            val sx = redacted.width.toFloat() / width
-            val sy = redacted.height.toFloat() / height
-            // Only known platform containers may expose their layout background; every leaf, custom
-            // renderer and editable/password container is covered, even if text was not read.
-            val containers = setOf(
-                "android.widget.FrameLayout", "android.widget.LinearLayout",
-                "android.widget.RelativeLayout", "android.widget.ScrollView", "android.widget.HorizontalScrollView"
-            )
-
-            fun redact(node: NodeSnapshot) {
-                if (node.truncated) error("partial privacy scope")
-                if (!node.visibleToUser) return
-                if (node.editable || node.password || node.children.isEmpty() || node.className !in containers) {
-                    val b = node.bounds
-                    if (b.left >= b.right || b.top >= b.bottom) error("unknown privacy bounds")
-                    canvas.drawRect(
-                        (b.left - bounds.left) * sx - 2, (b.top - bounds.top) * sy - 2,
-                        (b.right - bounds.left) * sx + 2, (b.bottom - bounds.top) * sy + 2, paint
-                    )
-                } else node.children.forEach(::redact)
-            }
-            // Do not export a blacked-out, unknown root as if it were meaningful evidence.
-            if (root.className !in containers ||
-                root.children.isEmpty() ||
-                root.editable ||
-                root.password ||
-                !root.visibleToUser ||
-                root.bounds.left > bounds.left ||
-                root.bounds.top > bounds.top ||
-                root.bounds.right < bounds.right ||
-                root.bounds.bottom < bounds.bottom
-            ) return null
-            redact(root)
-            val output = ByteArrayOutputStream()
-            if (!redacted.compress(Bitmap.CompressFormat.JPEG, 80, output)) return null
-            return output.toByteArray().takeIf { it.size <= 1536 * 1024 }
-        } finally {
-            redacted.recycle()
-        }
+    } catch (failure: Throwable) {
+        image?.close()
+        throw failure
+    } finally {
+        partial?.close()
     }
 }
 
