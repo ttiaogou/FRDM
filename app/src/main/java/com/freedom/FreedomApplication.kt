@@ -31,7 +31,7 @@ class FreedomApplication : Application() {
     val aiModel: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AiModelSystem(this) { fact ->
             val observation = Observation.forProcess(File(filesDir, "observation"))
-            observation.submit(ObservationRecord(
+            observation?.submit(ObservationRecord(
                 if (fact.code in setOf("ATTEMPT", "REPLY", "WAIT", "DO_NOT_REPLY")) ObservationLevel.INFO else ObservationLevel.WARN,
                 "ai.generation", "MODEL_ATTEMPT",
                 when (fact.code) {
