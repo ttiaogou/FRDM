@@ -68,6 +68,7 @@ data class OcrPluginCatalogEntry(
 class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
     private val appContext = context.applicationContext
     private val catalogCache = File(appContext.filesDir, CATALOG_CACHE_NAME)
+    val catalogConfigured: Boolean get() = catalogUrl.isNotBlank()
 
     fun loadCatalog(): List<OcrPluginCatalogEntry> {
         val url = catalogUrl.trim()

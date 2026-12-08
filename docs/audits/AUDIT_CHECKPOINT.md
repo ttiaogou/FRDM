@@ -132,3 +132,11 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 发现无障碍门禁把 OCR 的 Android `ServiceConnection.onServiceConnected(ComponentName, IBinder)` 误判为第二个 AccessibilityService；将检测改为精确识别无障碍零参数生命周期 callback，并新增普通 Binder callback 通过及真实第二入口拒绝用例，未放宽真实安全边界。
 - 验证：架构 Python 24/24，`tools/architecture/verify.py` PASS。Gradle 8.11.1/JDK17：`:ocr-plugin-api:assembleDebug :ocr:testDebugUnitTest :ocr:assembleDebug :ocr-plugin:testDebugUnitTest :ocr-plugin:assembleDebug :app:compileDebugKotlin` PASS；宿主单测 10 项，插件运行保护 34 项（本次输入未变，Gradle 标记 UP-TO-DATE，OCR-01 原始通过证据仍适用）。`:app:assembleDebug` PASS；任务图仅包含 `ocr` 与轻量 `ocr-plugin-api`，不含 `ocr-plugin`/SDK/模型准备任务。主 APK 2.9 MiB、SHA-256 `eec68db55c8dfcf68e2411f03d279565f1a6a488233e43941fa53a78b6909db0`，签名证书 SHA-256 `f4d5fbb5ab834f406859cf706ed0ca5dd7c5101bf866e601f44a44bd35efb53d` 与 OCR-01 插件一致；APK/DEX 无 OCR 模型、ONNX Runtime、OpenCV 或 Paddle 类。Merged Manifest 已核对自定义 signature 权限、OCR 查询及不可导出 FileProvider。`verify.py --gradle-results` 当前报告 23 个既有 accessibility/observation 用例尚未执行，因此此项是未完成门禁而非断言失败；完整报告门禁留最终回归运行。对应 CI、真机安装/IPC/识别未执行。
 - 最新 `origin/main` 在 OCR-02 实施期间由 `7eb60417` 前进至 `de12d8e0`（13 个远端提交，含 RUN-A—R1 与 OBS-R3）；已先备份并将 OCR-01 安全 rebase 至最新 main，形成 `83f64672`，保留 runtime/gesture/observation 变更。最新 OBS-R3 提交删除了 OCR 固定源及来源/许可证文件；因本任务明确要求 OCR-01 继续有效，rebase 按任务恢复其原文件和登记，没有改写远端提交。PP-DEV 保持只读。合并后再次执行架构 24/24、AIDL/host/plugin 测试与主 APK 构建；OCR-02 以本次阶段提交收束后直接进入 OCR-03；远端 CI 与真机验收统一在最终阶段执行。
+
+## MAIN-OCR-01 OCR-03（本地验证完成，待提交）
+
+- `FreedomApplication` 按需持有进程内唯一 `OcrManager`；现有 `UiHost`/OCR 预览页面接入插件扫描、启用/禁用、安装/更新/卸载的系统用户确认、刷新和真实失败显示。配置缺少在线 catalog 时明确显示未配置，不提供虚构地址。
+- 单图测试由系统 `ACTION_OPEN_DOCUMENT` 选择图片，仅授予本次读取 URI 权限；后台读取并按 32 MiB/12,000 px 约束采样解码，连接验证是真实本机 Binder 预检，识别结果展示文字/置信度/坐标及空结果，完成、取消和离屏均释放图片并拒绝过期 UI 回调。人工核验预览继续明确标记为未接入合成示例。
+- `MainActivity` 将受限 OCR 诊断白名单映射到现有 Observation；请求关联真实来自 OCR 请求，业务 run/task/page 关联保持为空。观测接纳失败被隔离，不影响识别；不采集原图、识别正文、URI 或任意错误消息。
+- 新增 6 项 B07 UI/观测契约测试并登记唯一所有权；本地 `:app:testDebugUnitTest :app:compileDebugKotlin` 通过。阶段 diff 已 `git diff --check`，无生产模块或规范越界。
+- 阶段提交及提交后回读待执行；随后进入 OCR-04 完整回归、工作流/配套签名/独立性核验。设备矩阵、在线 catalog、远端 CI 待最终验收。

@@ -8,6 +8,7 @@ import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
+import com.freedom.ocr.OcrManager
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.RuntimeFactOutcome
 import com.freedom.observation.event.ObservationAttachment
@@ -20,6 +21,10 @@ import java.io.File
 class FreedomApplication : Application() {
     lateinit var runtime: PublicRuntime
         private set
+    /** Lazily created, process-owned OCR Binder/request manager shared by every OCR UI entry. */
+    val ocrManager: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        OcrManager(this, BuildConfig.VERSION_CODE.toLong())
+    }
 
     override fun onCreate() {
         super.onCreate()

@@ -14,6 +14,8 @@ import com.freedom.observation.api.ObservationExportStatus
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
+import com.freedom.observation.event.ObservationCorrelation
+import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.ui.UiHost
 import com.freedom.ui.theme.UiColors
 import java.io.File
@@ -26,6 +28,8 @@ class MainActivity : Activity() {
     private var exportHandle: ObservationExportHandle? = null
     private var saving = false
     @Volatile private var destroyed = false
+    @Volatile private var foregroundResumed = false
+    private var uiHost: UiHost? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,17 +46,27 @@ class MainActivity : Activity() {
                 android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        setContentView(UiHost(this, onExport = ::exportObservation))
+        uiHost = UiHost(
+            this,
+            onExport = ::exportObservation,
+            onOcrImagePicker = ::launchOcrImagePicker,
+            onOcrDiagnostic = ::submitOcrDiagnostic,
+            allowOcrActivityWake = { foregroundResumed && hasWindowFocus() && !isFinishing && !isDestroyed },
+        )
+        setContentView(requireNotNull(uiHost))
     }
 
     override fun onStart() { super.onStart(); lifecycleEvent("started") }
-    override fun onResume() { super.onResume(); lifecycleEvent("resumed") }
-    override fun onPause() { lifecycleEvent("paused"); super.onPause() }
+    override fun onResume() { super.onResume(); foregroundResumed = true; lifecycleEvent("resumed"); uiHost?.onHostResumed() }
+    override fun onPause() { foregroundResumed = false; lifecycleEvent("paused"); super.onPause() }
     override fun onStop() { lifecycleEvent("stopped"); super.onStop() }
 
     override fun onDestroy() {
         destroyed = true
+        foregroundResumed = false
         lifecycleEvent("destroyed")
+        uiHost?.dispose()
+        uiHost = null
         // Activity recreation is not a process exit; the process owns the observation session.
         exportHandle?.close()
         exportHandle = null
@@ -116,6 +130,10 @@ class MainActivity : Activity() {
     @Deprecated("Activity result is used for the existing SAF host integration")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == OCR_IMAGE_REQUEST) {
+            uiHost?.onOcrImageSelected(if (resultCode == RESULT_OK) data?.data else null)
+            return
+        }
         if (requestCode != EXPORT_REQUEST) return
         val archive = pendingExport.also { pendingExport = null } ?: return
         val uri = data?.data
@@ -139,6 +157,24 @@ class MainActivity : Activity() {
                 }, Toast.LENGTH_LONG).show()
             }
         }, "Freedom-Observation-SAF").apply { isDaemon = true; start() }
+    }
+
+    private fun launchOcrImagePicker(): Boolean = try {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }, OCR_IMAGE_REQUEST)
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun submitOcrDiagnostic(event: OcrDiagnosticEvent) {
+        val source = observation ?: return
+        // Only bounded host-generated codes/enums/counters are forwarded. Observation rejection
+        // is isolated from OCR result delivery and raw image/text/URI/exception messages stay out.
+        runCatching { source.submit(ocrObservationRecord(event)) }
     }
 
     private fun copyAndVerifyExport(file: File, uri: Uri): Boolean = try {
@@ -196,6 +232,43 @@ class MainActivity : Activity() {
 
     companion object {
         private const val EXPORT_REQUEST = 7301
+        private const val OCR_IMAGE_REQUEST = 7302
         private val EXPORT_NAME = Regex("export-[a-f0-9-]{36}-[a-f0-9-]{36}\\.zip")
     }
+}
+
+internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord {
+    val result = when (event.result) {
+        "SUCCESS", "EMPTY", "INFO", "PLUGIN_END" -> ObservationResult.SUCCESS
+        "CANCELLED" -> ObservationResult.CANCELLED
+        "FAILURE", "TIMEOUT" -> ObservationResult.FAILURE
+        else -> ObservationResult.UNKNOWN
+    }
+    val level = when (event.level) {
+        "ERROR" -> ObservationLevel.ERROR
+        "WARN" -> ObservationLevel.WARN
+        "DEBUG" -> ObservationLevel.DEBUG
+        else -> ObservationLevel.INFO
+    }
+    val attributes = buildMap {
+        put("ocr_result", event.result)
+        event.attempt?.let { put("attempt", it.toString()) }
+        event.phase?.let { put("phase", it) }
+        event.failureKind?.let { put("failure_kind", it.name) }
+        event.elapsedMs?.let { put("elapsed_ms", it.toString()) }
+        event.receivedRecords?.let { put("diagnostic_records_received", it.toString()) }
+        event.droppedRecords?.let { put("diagnostic_records_dropped", it.toString()) }
+    }
+    return ObservationRecord(
+        level = level,
+        component = "ocr.host",
+        eventType = event.code,
+        result = result,
+        reason = event.failureKind?.name,
+        message = event.code,
+        correlation = ObservationCorrelation(requestId = event.requestId, traceId = event.correlationId),
+        stage = event.phase,
+        attributes = attributes,
+        nonSensitiveContentConfirmed = true,
+    )
 }

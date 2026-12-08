@@ -279,6 +279,20 @@
         "onlyExactPluginSignalsReceiveTypedFailureKinds",
         "profileNormalizationRetainsSelectionContract"
       ]
+    },
+    {
+      "path": "app/src/test/java/com/freedom/ui/ocr/OcrPreviewScreensContractTest.kt",
+      "owner": "B07",
+      "report": "app/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.ui.ocr.OcrPreviewScreensContractTest",
+      "cases": [
+        "imageSamplingKeepsDimensionsAndBitmapBudgetBounded",
+        "invalidImageBoundsAreRejectedBeforeDecode",
+        "lateImageOrRecognitionResultCannotCrossUiGeneration",
+        "successfulEmptyOcrResultRemainsDistinctFromFailure",
+        "renderedResultsIncludeTextConfidenceAndCoordinates",
+        "observationReceivesOnlyStructuredOcrFactsAndNoBusinessContext"
+      ]
     }
   ],
   "python": [
