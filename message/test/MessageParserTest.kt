@@ -6,6 +6,7 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.message.api.*
 import com.freedom.message.momo.MessageVisualOcr
+import com.freedom.message.separation.ContentSeparation
 import com.freedom.ocr.OcrLineResult
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeGeneration
@@ -192,7 +193,7 @@ class MessageParserTest {
 
     private fun pixels(w: Int = 80, h: Int = 40, color: Int = 0xffffffff.toInt(),
                        spots: List<ScreenBounds> = emptyList()) =
-        MessageVisualOcr.Pixels(w, h, IntArray(w * h) { i ->
+        ContentSeparation.Pixels(w, h, IntArray(w * h) { i ->
             val x = i % w; val y = i / w
             if (spots.any { x >= it.left && x < it.right && y >= it.top && y < it.bottom })
                 0xffff9900.toInt() else color
@@ -211,33 +212,33 @@ class MessageParserTest {
 
     @Test fun colorRegionsUseMeasuredBackgroundAndEightConnectedMerge() {
         val background = pixels(color = 0xff1a9ef0.toInt())
-        assertTrue(MessageVisualOcr.detect(background).regions.isEmpty())
+        assertTrue(ContentSeparation.detect(background).regions.isEmpty())
         val spots = listOf(ScreenBounds(8, 8, 16, 16), ScreenBounds(18, 9, 26, 17))
-        assertEquals(listOf(ScreenBounds(8, 8, 26, 17)), MessageVisualOcr.detect(pixels(spots = spots)).regions)
+        assertEquals(listOf(ScreenBounds(8, 8, 26, 17)), ContentSeparation.detect(pixels(spots = spots)).regions)
     }
 
     @Test fun ocrLineGeometryAndTokenReconstructionAreRequired() {
-        val good = MessageVisualOcr.project(pixels(), listOf(
+        val good = ContentSeparation.project(pixels(), listOf(
             line("第二行", ScreenBounds(5, 24, 55, 35)), line("第一行", ScreenBounds(4, 4, 60, 18))))
         assertEquals(ProjectionStatus.COMPLETE, good.status)
         assertEquals(ContentQuality.VERIFIED, good.quality)
         assertEquals("第一行\n第二行", good.text)
         assertEquals(good.raw, good.tokens.joinToString("") { it.value })
-        val invalid = MessageVisualOcr.project(pixels(), listOf(line("错误", ScreenBounds(-1, 0, 20, 20))))
+        val invalid = ContentSeparation.project(pixels(), listOf(line("错误", ScreenBounds(-1, 0, 20, 20))))
         assertEquals(OcrFailure.INVALID_RESULT, invalid.evidence.failure)
         assertNull(invalid.text)
     }
 
     @Test fun unknownGraphicCannotBecomeTextAndOtherLinesRemainPartial() {
         val p = pixels(spots = listOf(ScreenBounds(12, 4, 24, 16)))
-        val result = MessageVisualOcr.project(p, listOf(line("误识别", ScreenBounds(3, 2, 70, 20)),
+        val result = ContentSeparation.project(p, listOf(line("误识别", ScreenBounds(3, 2, 70, 20)),
             line("真实文字", ScreenBounds(3, 25, 70, 39))))
         assertEquals("真实文字", result.text)
         assertEquals(ProjectionStatus.PARTIAL, result.status)
         assertEquals(ContentQuality.AMBIGUOUS, result.quality)
         assertEquals(result.raw, result.tokens.joinToString("") { it.value })
         assertTrue(result.tokens.any { it.kind == TokenKind.PLACEHOLDER && !it.verified })
-        val empty = MessageVisualOcr.project(p, emptyList())
+        val empty = ContentSeparation.project(p, emptyList())
         assertEquals(OcrFailure.NO_TEXT, empty.evidence.failure)
         assertNull(empty.text)
     }
@@ -246,9 +247,9 @@ class MessageParserTest {
         val p = pixels(spots = listOf(ScreenBounds(4, 8, 16, 24)))
         val calls = mutableListOf<ScreenBounds>()
         val raw = listOf(line("你好", ScreenBounds(4, 6, 70, 30)))
-        val result = MessageVisualOcr.project(p, raw) { area ->
+        val result = ContentSeparation.project(p, raw) { area ->
             calls += area
-            if (area.left == 16) listOf(line("你好", ScreenBounds(4, 7, 40, 28), 0.80f)) else null
+            if (area.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28), 0.80f)) else null
         }
         assertEquals(2, calls.size)
         assertEquals(calls[0].left, calls[1].right)
@@ -256,16 +257,16 @@ class MessageParserTest {
         assertEquals(ProjectionStatus.PARTIAL, result.status)
         assertEquals(ContentQuality.AMBIGUOUS, result.quality)
         assertTrue(result.tokens.any { it.kind == TokenKind.PLACEHOLDER })
-        val rejected = MessageVisualOcr.project(p, raw) { area ->
-            if (area.left == 16) listOf(line("不同", ScreenBounds(4, 7, 40, 28), 0.79f)) else null
+        val rejected = ContentSeparation.project(p, raw) { area ->
+            if (area.left == 18) listOf(line("不同", ScreenBounds(4, 7, 40, 28), 0.79f)) else null
         }
         assertNull(rejected.text)
     }
 
     @Test fun lowConfidenceSymbolsAndUnicodeEmojiAreNotVerifiedOcrText() {
-        val low = MessageVisualOcr.project(pixels(), listOf(line("?", ScreenBounds(4, 4, 20, 20), 0.41f)))
+        val low = ContentSeparation.project(pixels(), listOf(line("?", ScreenBounds(4, 4, 20, 20), 0.41f)))
         assertNull(low.text)
-        val emoji = MessageVisualOcr.project(pixels(), listOf(line("👩‍🚀", ScreenBounds(4, 4, 20, 20))))
+        val emoji = ContentSeparation.project(pixels(), listOf(line("👩‍🚀", ScreenBounds(4, 4, 20, 20))))
         assertEquals(MessageKind.EMOJI, emoji.kind)
         assertNull(emoji.text)
         assertFalse(emoji.tokens.single().verified)
@@ -277,5 +278,92 @@ class MessageParserTest {
         val result = MessageParser.parse(page(listOf(row(inner = listOf(dynamic)), row(220, inner = listOf(game)))))
         assertEquals(listOf(MessageKind.DYNAMIC, MessageKind.INTERACTIVE), result.rows.map { it.kind })
         assertTrue(result.rows.all { it.textProjection == null })
+    }
+
+    @Test fun textBearingUnicodeLabelsRemainTextWithoutChangingRawGraphemes() {
+        val raw = "🆗你好😊🅰️"
+        val result = MessageParser.parse(page(listOf(row(text = raw)))).rows.single()
+        assertEquals(raw, result.rawText)
+        assertEquals(raw, result.tokens.joinToString("") { it.value })
+        assertEquals("OK你好A", result.textProjection)
+        assertTrue(result.tokens.any { it.kind == TokenKind.EMOJI && it.value == "😊" })
+        assertEquals("AB", ContentSeparation.project(pixels(), listOf(
+            line("🆎", ScreenBounds(4, 4, 20, 20)))).text)
+    }
+
+    @Test fun independentlyVerifiedLeadingAndTrailingGraphicsKeepTheirOrderAndGap() {
+        for (leading in listOf(true, false)) {
+            val spot = if (leading) ScreenBounds(4, 8, 16, 24) else ScreenBounds(58, 8, 70, 24)
+            val calls = mutableListOf<ScreenBounds>()
+            val result = ContentSeparation.project(pixels(spots = listOf(spot)),
+                listOf(line("你好", ScreenBounds(4, 6, 70, 30)))) { crop ->
+                calls += crop
+                if (leading && crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28), 0.8f))
+                else if (!leading && crop.right == 56) listOf(line("你好", ScreenBounds(8, 7, 40, 28), 0.8f))
+                else null
+            }
+            assertEquals(2, calls.size)
+            assertEquals("你好", result.text)
+            assertEquals("你好", result.tokens.joinToString("") { it.value })
+            assertEquals(TokenKind.PLACEHOLDER, (if (leading) result.tokens.first() else result.tokens.last()).kind)
+            assertEquals(ContentQuality.AMBIGUOUS, result.quality)
+            assertEquals(ProjectionStatus.PARTIAL, result.status)
+        }
+    }
+
+    @Test fun isolatedTextCanOmitAnExplicitEdgeEmojiButNotAnUnprovenOcrCharacter() {
+        val p = pixels(spots = listOf(ScreenBounds(4, 8, 16, 24)))
+        fun project(raw: String) = ContentSeparation.project(p, listOf(line(raw, ScreenBounds(4, 6, 70, 30)))) { crop ->
+            if (crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28))) else null
+        }
+        val known = project("😊你好")
+        assertEquals("你好", known.text)
+        assertEquals("😊你好", known.tokens.joinToString("") { it.value })
+        assertNull(project("e你好").text)
+        assertNull(project("你😊好").text)
+    }
+
+    @Test fun separatedComponentsMustShareOneEdgeBandAndAllBeRepresented() {
+        val adjacent = listOf(ScreenBounds(4, 8, 12, 24), ScreenBounds(16, 8, 24, 24))
+        var reads = 0
+        fun run(spots: List<ScreenBounds>) = ContentSeparation.project(pixels(spots = spots),
+            listOf(line("你好", ScreenBounds(4, 6, 70, 30)))) { crop ->
+            reads++
+            if (crop.left == 26) listOf(line("你好", ScreenBounds(4, 7, 40, 28))) else null
+        }
+        assertEquals("你好", run(adjacent).text)
+        assertEquals(2, reads)
+        reads = 0
+        assertNull(run(listOf(adjacent.first(), ScreenBounds(35, 8, 43, 24))).text)
+        assertEquals(0, reads)
+        assertNull(run(listOf(adjacent.first(), ScreenBounds(58, 8, 70, 24))).text)
+        assertEquals(0, reads)
+    }
+
+    @Test fun regionReadOutsideOriginalLineOrColorRegionCannotCertifyText() {
+        val p = pixels(spots = listOf(ScreenBounds(4, 8, 16, 24)))
+        val result = ContentSeparation.project(p, listOf(line("你好", ScreenBounds(4, 6, 70, 30)))) { crop ->
+            if (crop.left == 18) listOf(line("你好", ScreenBounds(4, 0, 40, 40))) else null
+        }
+        assertNull(result.text)
+        val invalid = ContentSeparation.project(p, listOf(line("A你好", ScreenBounds(4, 6, 70, 30)))) { crop ->
+            if (crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28)))
+            else listOf(line("A", ScreenBounds(0, 0, 4, 4)))
+        }
+        assertNull(invalid.text)
+    }
+
+    @Test fun corroboratedColoredTextUsesIndependentReadsAndKeepsOriginalRawQuality() {
+        val p = pixels(spots = listOf(ScreenBounds(4, 8, 16, 24)))
+        val result = ContentSeparation.project(p, listOf(line("🅰️你号", ScreenBounds(4, 6, 70, 30)))) { crop ->
+            if (crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28)))
+            else listOf(line("A", ScreenBounds(4, 8, 16, 24)))
+        }
+        assertEquals("A你好", result.text)
+        assertEquals("🅰️你号", result.raw)
+        assertEquals(result.raw, result.tokens.joinToString("") { it.value })
+        assertEquals(ContentQuality.AMBIGUOUS, result.quality)
+        assertEquals(ProjectionStatus.PARTIAL, result.status)
+        assertTrue(result.tokens.none { it.verified })
     }
 }

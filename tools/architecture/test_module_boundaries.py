@@ -159,7 +159,8 @@ class ModuleBoundariesTest(unittest.TestCase):
         parser = module / "momo/MomoMessages.kt"
         tests = module / "test/MessageParserTest.kt"
         visual = module / "momo/MessageVisualOcr.kt"
-        for path in (api, parser, tests, visual):
+        separation = module / "separation/ContentSeparation.kt"
+        for path in (api, parser, tests, visual, separation):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("package com.freedom.message", encoding="utf-8")
         (module / "build.gradle.kts").write_text('dependencies { implementation(project(":runtime")); implementation(project(":accessibility")); implementation(project(":ocr")) }', encoding="utf-8")
@@ -174,6 +175,11 @@ class ModuleBoundariesTest(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     verify.message_boundary(self.root)
         parser.write_text("package com.freedom.message", encoding="utf-8")
+        for source in ("val page: PageSnapshot", "val bitmap: Bitmap", "val manager: OcrManager"):
+            separation.write_text(source, encoding="utf-8")
+            with self.assertRaises(AssertionError):
+                verify.message_boundary(self.root)
+        separation.write_text("package com.freedom.message", encoding="utf-8")
         (module / "build.gradle.kts").write_text('dependencies { implementation(project(":app")) }', encoding="utf-8")
         with self.assertRaises(AssertionError):
             verify.message_boundary(self.root)

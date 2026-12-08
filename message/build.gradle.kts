@@ -15,7 +15,7 @@ android {
 }
 
 kotlin {
-    sourceSets["main"].kotlin.srcDirs("api", "momo")
+    sourceSets["main"].kotlin.srcDirs("api", "momo", "separation")
     sourceSets["test"].kotlin.srcDir("test")
 }
 

@@ -3,11 +3,11 @@ package com.freedom.message.momo
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.api.*
+import com.freedom.message.separation.ContentSeparation
 import com.freedom.runtime.api.PageSnapshot
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.Locale
-import java.util.regex.Pattern
 
 /** Momo-specific detached evidence only. No platform entry or retained observation state. */
 internal object MomoMessages {
@@ -43,7 +43,6 @@ internal object MomoMessages {
     private val uiSeparators = Regex("[\\s\\p{Punct}，。！？、：；（）【】《》“”‘’·…]+")
     private val clock = Regex("^(?:[01]?\\d|2[0-3]):[0-5]\\d$")
     private val date = Regex("^(?:今天|昨天|前天|星期[一二三四五六日天]|周[一二三四五六日天]|\\d{1,2}月\\d{1,2}日|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2})$")
-    private val graphemes = Pattern.compile("\\X")
 
     private class Entry(val node: NodeSnapshot, val parents: List<NodeSnapshot>) {
         val id get() = resource(node)
@@ -247,14 +246,14 @@ internal object MomoMessages {
                 direction, evidence, bubble, avatar, crop = crop)
         }
         if (native.length > 4000) return unresolved()
-        val tokens = tokenize(native)
+        val tokens = ContentSeparation.tokenize(native)
         if (tokens.isEmpty() || tokens.any { it.kind == TokenKind.PLACEHOLDER }) {
             val crop = if (allowOcr && direction != MessageDirection.UNKNOWN && bubble != null)
                 cropRegion(body.node.bounds, root.bounds, bubble) else null
             return build(MessageKind.UNKNOWN, if (crop != null) RowStatus.OCR_REQUIRED else RowStatus.UNRESOLVED,
                 ContentQuality.AMBIGUOUS, direction, evidence, bubble, avatar, native, tokens, crop = crop)
         }
-        val projection = tokens.filter { it.kind == TokenKind.TEXT }.joinToString("") { it.value }
+        val projection = ContentSeparation.textOf(tokens)
         val kind = if (projection.isBlank() && tokens.any { it.kind == TokenKind.EMOJI }) MessageKind.EMOJI else MessageKind.TEXT
         return build(kind, success, ContentQuality.VERIFIED, direction, evidence, bubble, avatar, native, tokens,
             projection.takeIf { kind == MessageKind.TEXT && direction != MessageDirection.UNKNOWN && it.isNotBlank() })
@@ -310,27 +309,6 @@ internal object MomoMessages {
             minOf(root.right.toLong(), bubble.right.toLong(), body.right.toLong() + 8).toInt(),
             minOf(root.bottom.toLong(), bubble.bottom.toLong(), body.bottom.toLong() + 8).toInt())
         return crop.takeIf { it.right.toLong() - it.left >= 8 && it.bottom.toLong() - it.top >= 8 }
-    }
-    internal fun tokenize(value: String): List<MessageToken> {
-        val matcher = graphemes.matcher(value)
-        val tokens = ArrayList<MessageToken>()
-        while (matcher.find()) {
-            val cluster = matcher.group()
-            val cps = cluster.codePoints().toArray()
-            val pictograph = cps.any { it in 0x1F000..0x1FAFF || it in 0x2600..0x27BF || it in 0x2300..0x23FF }
-            val keycap = cps.lastOrNull() == 0x20E3 && cps.firstOrNull()?.let {
-                it in 0x30..0x39 || it == 0x23 || it == 0x2A } == true
-            val uncertain = cps.any { it == 0xFFFD || it == 0xFFFC || it in 0xD800..0xDFFF ||
-                Character.getType(it) == Character.PRIVATE_USE.toInt() }
-            val kind = when {
-                uncertain -> TokenKind.PLACEHOLDER
-                keycap || pictograph -> TokenKind.EMOJI
-                cps.any { it == 0x20E3 || it == 0x200D || it == 0xFE0F } -> TokenKind.PLACEHOLDER
-                else -> TokenKind.TEXT
-            }
-            tokens += MessageToken(kind, cluster)
-        }
-        return tokens.takeIf { it.joinToString("") { t -> t.value } == value }.orEmpty()
     }
     private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }

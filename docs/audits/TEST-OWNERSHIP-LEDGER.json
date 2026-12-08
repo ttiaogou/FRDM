@@ -217,7 +217,13 @@
         "unknownGraphicCannotBecomeTextAndOtherLinesRemainPartial",
         "edgeIsolationIsBoundedDisjointExactAndNeverUpgradesOriginalQuality",
         "lowConfidenceSymbolsAndUnicodeEmojiAreNotVerifiedOcrText",
-        "scopedDynamicAndInteractiveCardTypesDoNotExposeCardLabels"
+        "scopedDynamicAndInteractiveCardTypesDoNotExposeCardLabels",
+        "textBearingUnicodeLabelsRemainTextWithoutChangingRawGraphemes",
+        "independentlyVerifiedLeadingAndTrailingGraphicsKeepTheirOrderAndGap",
+        "isolatedTextCanOmitAnExplicitEdgeEmojiButNotAnUnprovenOcrCharacter",
+        "separatedComponentsMustShareOneEdgeBandAndAllBeRepresented",
+        "regionReadOutsideOriginalLineOrColorRegionCannotCertifyText",
+        "corroboratedColoredTextUsesIndependentReadsAndKeepsOriginalRawQuality"
       ]
     },
     {

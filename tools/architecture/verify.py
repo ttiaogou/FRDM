@@ -491,19 +491,22 @@ def message_boundary(root):
     assert "implementation project(':message')" in (root / "app/build.gradle").read_text(encoding="utf-8"), "Message module not packaged"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
     assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":ocr"}, "Message dependency boundary"
-    required = {module / "api/MessageParser.kt", module / "momo/MomoMessages.kt", module / "momo/MessageVisualOcr.kt"}
+    required = {module / "api/MessageParser.kt", module / "momo/MomoMessages.kt", module / "momo/MessageVisualOcr.kt", module / "separation/ContentSeparation.kt"}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required <= sources, "Missing message parser contract"
     for path in sources:
         relative = path.relative_to(module).as_posix()
-        assert path.relative_to(module).parts[0] in {"api", "momo"}, "Unexpected message source ownership"
+        assert path.relative_to(module).parts[0] in {"api", "momo", "separation"}, "Unexpected message source ownership"
         source = code_without_comments(path.read_text(encoding="utf-8"))
         visual = relative in {"api/MessageParser.kt", "momo/MessageVisualOcr.kt"}
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.message.", "com.freedom.runtime.api.", "com.freedom.accessibility.api.")) or (
-                visual and imp in {"com.freedom.ocr.OcrManager", "com.freedom.ocr.OcrLineResult"}), f"Message reverse dependency: {imp}"
+                (visual and imp in {"com.freedom.ocr.OcrManager", "com.freedom.ocr.OcrLineResult"}) or
+                (relative == "separation/ContentSeparation.kt" and imp == "com.freedom.ocr.OcrLineResult")), f"Message reverse dependency: {imp}"
         if not visual:
             assert not re.search(r"\b(?:PublicRuntime|OperationAuthorization|OcrManager)\b", source), "Native parser must remain detached"
+        if relative.startswith("separation/"):
+            assert not re.search(r"\b(?:Bitmap|PageSnapshot|NodeSnapshot|SystemClock|capturePage|recognize)\b", source), "Separation must consume detached evidence only"
         assert not re.search(r"\b(?:RuntimeBusiness|AccessibilityAccess|AccessibilityClient|operateEditor|submitAction|authorizeChild|completeChild|requestAdmission|GestureIntentRequest|dispatchGesture|ClipboardManager|SharedPreferences|Thread|ExecutorService|Log)\b", source), "Message parser must remain read-only"
         assert not re.search(r"\bOcrManager\s*\(", source), "Message cannot create a second OCR manager"
     assert (module / "test/MessageParserTest.kt").is_file(), "Missing message contract protection"
