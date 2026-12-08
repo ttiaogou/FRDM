@@ -132,16 +132,22 @@ class ObservationTest {
 
     @Test fun queueReservesCapacityForImportantEventsAndBoundsTimeline() {
         val dir = Files.createTempDirectory("obs-queue").toFile()
-        Observation(dir, FakeClock(), queueCapacity = 2, reservedCapacity = 1, startWorker = false).use { observation ->
+        Observation(dir, FakeClock(), queueCapacity = 2, reservedCapacity = 2, startWorker = false).use { observation ->
             assertTrue(observation.submit(record("one")).isAccepted())
             assertTrue(observation.submit(record("two")).isAccepted())
             assertEquals(ObservationRejectReason.QUEUE_FULL,
                 (observation.submit(record("three")) as ObservationSubmission.Rejected).reason)
             assertEquals(ObservationRejectReason.QUEUE_FULL,
                 (observation.submit(record("ordinary warning", ObservationLevel.WARN)) as ObservationSubmission.Rejected).reason)
+            val notInScope = ObservationAttachment("sample", "sample.bin", "application/octet-stream", 0,
+                availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "NOT_IN_SCOPE")
+            assertEquals(ObservationRejectReason.QUEUE_FULL,
+                (observation.submit(record("ordinary placeholder").copy(attachments = listOf(notInScope))) as ObservationSubmission.Rejected).reason)
             assertTrue(observation.submit(record("urgent", ObservationLevel.ERROR)).isAccepted())
-            assertEquals(3, observation.recent().size)
-            assertEquals(2, observation.stats().queueDrops)
+            assertTrue(observation.submit(record("missing scene").copy(eventType = "PAGE_FAULT_SCENE",
+                result = ObservationResult.UNKNOWN, attachments = listOf(notInScope.copy(missingReason = "CAPTURE_BUSY")))).isAccepted())
+            assertEquals(4, observation.recent().size)
+            assertEquals(3, observation.stats().queueDrops)
         }
         dir.deleteRecursively()
     }
@@ -368,6 +374,12 @@ class ObservationTest {
         assertTrue(events.any { it.eventId == fault.eventId })
         assertEquals(sequence, events.last().sequence)
         assertArrayEquals(originalBytes, frozen.readBytes())
+        val missingScene = sample.copy(eventId = UUID.randomUUID().toString(), sequence = sequence + 1,
+            eventType = "PAGE_FAULT_SCENE", result = ObservationResult.UNKNOWN,
+            attachments = listOf(attachments.first().copy(missingReason = "CAPTURE_BUSY")))
+        assertTrue(store.append(missingScene, normal = true) is ObservationStore.AppendResult.Written)
+        assertTrue(session.listFiles()!!.filter { it.name.startsWith("important-") }
+            .flatMap { it.readLines().map(ObservationCodec::decode) }.any { it.eventId == missingScene.eventId })
         assertFalse(File(session, "events.roll").exists())
         assertFalse(File(session, "events.jsonl").exists())
         store.sealSession()

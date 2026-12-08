@@ -105,6 +105,10 @@ data class ObservationAttachment(
     val path: String? = null
 )
 
+/** An explicitly out-of-scope attachment is not a failed capture or retained payload. */
+internal fun ObservationAttachment.requiresEvidenceRetention() =
+    availability != AttachmentAvailability.NOT_AVAILABLE || missingReason != "NOT_IN_SCOPE"
+
 enum class ObservationCyclePhase { START, STEP, COMPLETE, ABORT, DEFERRED }
 
 /** An explicit producer-confirmed retention boundary, not a business state machine. */

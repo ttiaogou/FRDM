@@ -664,7 +664,8 @@ internal class ObservationStore(
             event.result != ObservationResult.FAILURE &&
             event.exception == null &&
             event.incident == null &&
-            event.attachments.isEmpty()
+            event.attachments.none { it.requiresEvidenceRetention() } &&
+            event.eventType != "PAGE_FAULT_SCENE"
 
     @Synchronized fun sealSession() {
         val directory = current ?: return

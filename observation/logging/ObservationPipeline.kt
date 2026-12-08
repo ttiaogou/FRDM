@@ -13,6 +13,7 @@ import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.detached
+import com.freedom.observation.event.requiresEvidenceRetention
 import com.freedom.observation.storage.ObservationStore
 import com.freedom.observation.incident.ObservationIncidents
 import com.freedom.observation.export.ObservationExporter
@@ -101,7 +102,8 @@ internal class ObservationPipeline(
                     record.result == com.freedom.observation.event.ObservationResult.FAILURE ||
                     record.exception != null ||
                     record.incidentEndId != null ||
-                    record.attachments.isNotEmpty()
+                    record.attachments.any { it.requiresEvidenceRetention() } ||
+                    record.eventType == "PAGE_FAULT_SCENE"
                 if (queue.remainingCapacity() == 0 ||
                     (!highPriority && normalQueued >= normalCapacity) ||
                     payloadBytes + contentSize > 2L * 1024 * 1024
