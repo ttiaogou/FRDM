@@ -57,6 +57,16 @@ class ConversationDataTest {
         catch (e: ConversationDataException) { assertEquals(expected, e.code) }
     }
 
+    @Test fun diagnosticScopeIsLexicalAndRestoredEvenWhenSynchronousCallFails() {
+        val f = Fixture()
+        val scope = "private-messages/1/" + "a".repeat(64)
+        f.data.withDiagnosticScope(scope) { f.claim("scoped-task") }
+        assertTrue(f.facts.any { it.diagnosticScope == scope && it.kind == DataFactKind.TASK_CLAIMED })
+        runCatching { f.data.withDiagnosticScope(scope) { error("test") } }
+        f.claim("independent-task")
+        assertNull(f.facts.last().diagnosticScope)
+    }
+
     @Test fun visitIntentSurvivesRestartBindsOnceAndClearsWithoutDeletingMessageState() {
         val f = Fixture()
         val scope = ConversationScope(f.scope.platform, f.scope.contactId)

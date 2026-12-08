@@ -32,6 +32,28 @@ class OcrPreviewScreensContractTest {
     }
 
     @Test
+    fun messageOcrEvidenceCorrelatesExactOriginatingPageWithoutAttributingManagementCalls() {
+        val origin = ocrObservationRecord(event("SUCCESS", "OCR_CLIENT_REQUEST_FINISHED").copy(correlationId = "message-7-24-2"))
+        assertEquals("run-7", origin.correlation.runId)
+        assertEquals(7L, origin.correlation.generation)
+        assertEquals("page-24", origin.correlation.pageIdentity)
+        assertEquals("message-7-24-2", origin.correlation.traceId)
+        assertEquals(null, origin.correlation.taskId)
+        val root = "a".repeat(64)
+        val scoped = event("SUCCESS", "OCR_CLIENT_REQUEST_FINISHED").copy(
+            correlationId = "message-7-24-2", diagnosticScope = "private-messages/7/$root",
+            performanceFields = mapOf("decodeMs" to "7", "recognitionMs" to "19"),
+            hostFacts = (1..8).associate { "fact_$it" to it.toString() })
+        val groups = ocrObservationRecords(scoped)
+        assertTrue(groups.all { it.cycle?.id == root && it.correlation.taskId == root && it.attributes.size <= 11 })
+        assertEquals("19", groups.flatMap { it.attributes.entries }.associate { it.key to it.value }["recognition_ms"])
+        assertEquals("8", groups.flatMap { it.attributes.entries }.associate { it.key to it.value }["fact_8"])
+        val management = ocrObservationRecord(event("SUCCESS", "OCR_CLIENT_REQUEST_FINISHED"))
+        assertEquals(null, management.correlation.runId)
+        assertEquals(null, management.correlation.pageIdentity)
+    }
+
+    @Test
     fun completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity() {
         val fields = OcrPerformanceDiagnostics.numericFields.associate { it.first to "7" } +
             mapOf("decodeMs" to "0", "detInputShape" to "[640,640]",
@@ -137,18 +159,11 @@ class OcrPreviewScreensContractTest {
             failureKind = OcrPluginFailureKind.BINDER_DIED,
         ))
         assertTrue(producer.submit(record) is com.freedom.observation.api.ObservationSubmission.Accepted)
-        val processedDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-        while (producer.stats().processed < 1L && System.nanoTime() < processedDeadline) Thread.sleep(5)
-        assertEquals(1L, producer.stats().processed)
-
-        assertEquals(1, producer.recent().count { it.eventType == "OCR_CLIENT_BINDER_CALL_FAILED" })
-        val done = CountDownLatch(1)
-        val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
-        producer.export { result.set(it); done.countDown() }
-        assertTrue(done.await(5, TimeUnit.SECONDS))
-        assertEquals(ObservationExportStatus.SUCCESS, result.get().status)
-        ZipFile(result.get().file!!).use { zip ->
-            val exported = zip.getInputStream(zip.getEntry("events.jsonl")).bufferedReader().readText()
+        try {
+            val (events, _) = exportPersistedEvents(producer, 1)
+            assertEquals(1, events.size)
+            assertEquals(1, events.count { it.contains("\"eventType\":\"OCR_CLIENT_BINDER_CALL_FAILED\"") })
+            val exported = events.joinToString("\n")
             assertTrue(exported.contains("\"eventType\":\"OCR_CLIENT_BINDER_CALL_FAILED\""))
             assertTrue(exported.contains("\"component\":\"ocr.host\""))
             assertTrue(exported.contains("\"requestId\":\"ocr-request-7\""))
@@ -157,10 +172,10 @@ class OcrPreviewScreensContractTest {
             assertFalse(exported.contains("\"taskId\":\""))
             assertFalse(exported.contains("private"))
             assertFalse(exported.contains("sample text"))
+        } finally {
+            producer.close()
+            root.deleteRecursively()
         }
-        result.get().file?.delete()
-        producer.close()
-        root.deleteRecursively()
     }
 
     @Test
@@ -216,16 +231,52 @@ class OcrPreviewScreensContractTest {
             for (record in listOf(plugin, state)) {
                 assertTrue(observation.submit(record) is com.freedom.observation.api.ObservationSubmission.Accepted)
             }
-            assertEquals(0L, observation.stats().invalidInputs)
+            val (before, beforeManifest) = exportPersistedEvents(observation, 2)
+            assertEquals(2, before.size)
+            assertEquals("0", invalidInputs(beforeManifest))
             val rejected = observation.submit(plugin.copy(attributes = plugin.attributes +
                 ("elapsed_ms" to "123456789"))) as com.freedom.observation.api.ObservationSubmission.Rejected
             assertEquals(com.freedom.observation.api.ObservationRejectReason.SENSITIVE_INPUT, rejected.reason)
-            assertEquals(1L, observation.stats().invalidInputs)
+            val (after, afterManifest) = exportPersistedEvents(observation, 2)
+            assertEquals(before, after)
+            assertEquals("1", invalidInputs(afterManifest))
         } finally {
             observation.close()
             root.deleteRecursively()
         }
     }
+
+    /** Observe persisted evidence only through the public AI archive contract. */
+    private fun exportPersistedEvents(observation: Observation, expectedCount: Int): Pair<List<String>, String> {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        do {
+            val done = CountDownLatch(1)
+            val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            val handle = observation.export { result.set(it); done.countDown() }
+            if (!done.await(5, TimeUnit.SECONDS)) {
+                handle.close()
+                throw AssertionError("Observation export did not finish")
+            }
+            val exported = result.get()
+            assertEquals(ObservationExportStatus.SUCCESS, exported.status)
+            val archive = checkNotNull(exported.file)
+            val snapshot = try {
+                ZipFile(archive).use { zip ->
+                    val events = zip.getInputStream(zip.getEntry("events.jsonl")).bufferedReader().use { it.readLines() }
+                    val manifest = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().use { it.readText() }
+                    events to manifest
+                }
+            } finally {
+                assertTrue(archive.delete())
+            }
+            if (snapshot.first.size >= expectedCount) return snapshot
+            Thread.sleep(5)
+        } while (System.nanoTime() < deadline)
+        throw AssertionError("Expected $expectedCount persisted events in the exported archive")
+    }
+
+    private fun invalidInputs(manifest: String): String? =
+        Regex("\"invalidInputs\":([0-9]+)").find(manifest)?.groupValues?.get(1)
 
     private fun event(
         result: String,

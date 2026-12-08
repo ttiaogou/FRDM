@@ -7,7 +7,6 @@ import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.runtime.api.*
 import java.util.UUID
-import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -91,14 +90,6 @@ class PublicRuntimeImpl(
             observationSink = sink
         }
 
-    private fun diagnosticId(value: String?): String? =
-        value?.let {
-            MessageDigest
-                .getInstance("SHA-256")
-                .digest(it.toByteArray(Charsets.UTF_8))
-                .joinToString("") { byte -> "%02x".format(byte) }
-        }
-
     // Only called at existing authority transitions. No new queue, persistence, or decision state.
     private fun factLocked(
         kind: RuntimeFactKind,
@@ -106,10 +97,11 @@ class PublicRuntimeImpl(
         reason: String? = null,
         evidence: PageSnapshot? = page,
         owner: OperationAuthorization? = currentAuthorizationLocked(),
-        taskId: String? = diagnosticId(lease?.token),
+        taskId: String? = owner?.rootTaskId ?: lease?.rootTaskId,
         actionId: String? = null,
         run: Long = owner?.generation?.value ?: evidence?.generation?.value ?: generation,
-        missing: Boolean = false
+        missing: Boolean = false,
+        roundOutcome: RuntimeRoundOutcome? = null
     ) {
         val sink = observationSink ?: return
         runCatching {
@@ -148,7 +140,7 @@ class PublicRuntimeImpl(
                         ?: platform?.takeIf { run == generation }?.configurationGeneration,
                     scope?.windowRevision ?: evidence?.windowRevision
                         ?: platform?.takeIf { run == generation }?.windowRevision?.takeIf { it >= 0 },
-                    missing, faultScene
+                    missing, faultScene, owner?.businessId ?: lease?.takeIf { it.rootTaskId == taskId }?.businessId, roundOutcome
                 )
             )
         }
@@ -336,10 +328,14 @@ class PublicRuntimeImpl(
             AutoCloseable { synchronized(lock) { observers.remove(observer) } }
         }
 
-    private fun clearOwnershipLocked(reason: String = "PLATFORM_SCOPE_CHANGED") {
+    private fun clearOwnershipLocked(
+        reason: String = "PLATFORM_SCOPE_CHANGED",
+        roundOutcome: RuntimeRoundOutcome? = null
+    ) {
         if (lease != null) factLocked(
             RuntimeFactKind.OWNERSHIP_RELEASED, reason = reason,
-            owner = currentAuthorizationLocked() ?: lease
+            owner = currentAuthorizationLocked() ?: lease,
+            roundOutcome = roundOutcome
         )
         if (executing === lease && executionThread !== Thread.currentThread()) {
             executionThread?.interrupt()
@@ -688,12 +684,18 @@ class PublicRuntimeImpl(
         val recipients = synchronized(lock) {
             if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
             page = null
-            if (lastUnavailable == reason) return
+            val repeated = lastUnavailable == reason
+            val pageFault = lease != null && reason in setOf(
+                ReadRejection.PLATFORM_ERROR, ReadRejection.BUDGET_EXCEEDED, ReadRejection.NODE_UNAVAILABLE
+            )
+            if (repeated && !pageFault) return
             lastUnavailable = reason
             factLocked(
-                RuntimeFactKind.PAGE_UNAVAILABLE, RuntimeFactOutcome.UNKNOWN, reason.name,
-                evidence = null, missing = true
+                RuntimeFactKind.PAGE_UNAVAILABLE,
+                if (pageFault) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN, reason.name,
+                evidence = null, missing = pageFault
             )
+            if (repeated) return
             observers.toList() to recipientsLocked()
         }
         recipients.first.forEach { observer ->
@@ -794,7 +796,7 @@ class PublicRuntimeImpl(
             ) return null
             val authorization = ChildAuthorization(
                 parent.token, child.id, parent.generation,
-                parent.businessId, UUID.randomUUID().toString()
+                parent.businessId, UUID.randomUUID().toString(), parent.rootTaskId
             )
             children.add(ChildFrame(authorization, child, onResult))
             factLocked(RuntimeFactKind.CHILD_AUTHORIZED, owner = authorization)
@@ -848,13 +850,13 @@ class PublicRuntimeImpl(
         }
     }
 
-    override fun release(lease: OperationLease): Boolean {
+    override fun release(lease: OperationLease, roundOutcome: RuntimeRoundOutcome?): Boolean {
         val now = accessibility.status()
         return synchronized(lock) {
             if (!running) return false
             reconcileLocked(now)
             if (currentAuthorizationLocked() !== lease || pendingAction != null) return false
-            clearOwnershipLocked("BUSINESS_RELEASED")
+            clearOwnershipLocked("BUSINESS_RELEASED", roundOutcome)
             invalidateLocked()
             lastUnavailable = null
             scheduleLocked(0)
@@ -1151,7 +1153,7 @@ class PublicRuntimeImpl(
                 ?: return rejectAction(ActionResult.Reason.NOT_CURRENT_OWNER, authorization, request, pageVersion)
             val area = actionArea(request, evidence.window)
                 ?: return rejectAction(ActionResult.Reason.STALE_PAGE, authorization, request, pageVersion)
-            PendingAction(authorization, owner, host, evidence, request, area, diagnosticId(lease?.token)).also {
+            PendingAction(authorization, owner, host, evidence, request, area, authorization.rootTaskId).also {
                 pendingAction = it
                 actionFactLocked(it, RuntimeFactKind.ACTION_REQUESTED)
             }

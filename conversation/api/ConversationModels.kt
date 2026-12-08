@@ -299,5 +299,6 @@ enum class DataFactKind {
 
 class DataFact internal constructor(
     val kind: DataFactKind,
-    val taskDigest: String? = null
+    val taskDigest: String? = null,
+    val diagnosticScope: String? = null
 )

@@ -20,12 +20,22 @@ class ConversationData internal constructor(
 
     private val lock = Any()
     private var loaded: State? = null
+    private val diagnosticScope = ThreadLocal<String>()
+
+    /** Only synchronous calls made inside this caller-owned scope inherit its opaque diagnostic ID. */
+    fun <T> withDiagnosticScope(scope: String, block: () -> T): T {
+        val previous = diagnosticScope.get()
+        diagnosticScope.set(scope)
+        return try { block() } finally {
+            if (previous == null) diagnosticScope.remove() else diagnosticScope.set(previous)
+        }
+    }
 
     private fun fact(
         value: DataFactKind,
         task: ReplyTask? = null
     ) {
-        runCatching { observation(DataFact(value, task?.request?.taskId?.let(::hashText))) }
+        runCatching { observation(DataFact(value, task?.request?.taskId?.let(::hashText), diagnosticScope.get())) }
     }
 
     private fun fail(code: DataError): Nothing = throw ConversationDataException(code)

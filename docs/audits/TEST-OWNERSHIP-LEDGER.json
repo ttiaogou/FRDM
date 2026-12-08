@@ -88,7 +88,7 @@
         "structuredEventRoundTripsAndRejectsSensitiveText",
         "accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection",
         "queueReservesCapacityForImportantEventsAndBoundsTimeline",
-        "subscriptionReplaysHistoryThenReceivesOrderedLiveEventsAndCanCancel",
+        "realtimeSubscriptionIsNotExposed",
         "concurrentSubmissionsHaveUniqueMonotonicSequenceNumbers",
         "unfinishedSessionRestoresValidPrefixAndReportsUnknownExit",
         "normalCloseSealsPersistedSessionAndRestartIsIdempotent",
@@ -100,7 +100,7 @@
         "incidentsAggregateOnlyWithKnownMatchingCorrelationAndKeepEvidence",
         "incidentSessionEndIsExplicitlyInterruptedAndNotBusinessRecovery",
         "elapsedAndHeapMetricsAreStructuredAndBounded",
-        "exportProducesVerifiedZipManifestSummaryEventsIncidentsAndMetrics",
+        "exportProducesVerifiedZipWithSingleEventAuthority",
         "exportFailureDoesNotReportFileAndCleansPartialOutput",
         "codecRejectsUnknownFieldsOversizeRecordsAndUnsafeAttachmentNames",
         "wallClockJumpsDoNotReorderSessionSequenceOrMonotonicElapsedTime",
@@ -115,9 +115,12 @@
         "unconfirmedPayloadAndSensitiveFieldsAreRejectedBeforeQueueing",
         "authorizedAttachmentBytesAreVerifiedStoredAndBadHashIsNotAvailable",
         "onlyPersistedConfirmedNormalCycleReplacesPriorAcrossSessions",
+        "failedRoundFreezesItsPriorAndSubsequentRecoveryFacts",
+        "scopedProducerFactsShareOneCompletedRoundWithoutAbsorbingUnscopedOrLateEvents",
+        "importantEvidenceRollsAndRetainsNewestAttachments",
         "exportIncludesVerifiedAttachmentPayloadAndMarksDamagedReference",
         "snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure",
-        "explicitSceneResultLinksFaultAndEndsCollectionWithoutClaimingRecovery"
+        "sceneFailureAllowsRecaptureAndRoundEndLinksWithoutClaimingRecovery"
       ]
     },
     {
@@ -180,6 +183,7 @@
         "conflictingAdmissionsAndChangedEvidenceNeverGrantOwnership",
         "nestedChildReturnsOnlyToItsDirectParentWithoutReadmission",
         "onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff",
+        "roundCompletionIsExplicitAndOnlyReportedForCurrentLease",
         "finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt",
         "stoppedOrRevokedChildrenCannotReturnOrReacquire",
         "editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch",
@@ -362,6 +366,7 @@
         "observationReceivesOnlyStructuredOcrFactsAndNoBusinessContext",
         "structuredOcrDiagnosticIsVisibleThroughExistingObservationExport",
         "observationKeepsFailureCancellationAndIncompleteDiagnosticsDistinct",
+        "messageOcrEvidenceCorrelatesExactOriginatingPageWithoutAttributingManagementCalls",
         "completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity",
         "installedBindFailureIsNotDescribedAsSignatureOrProtocolMismatch",
         "managementBindFactsAreAcceptedByExistingObservation",
@@ -374,6 +379,7 @@
       "report": "ai/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.ai.AiModelSystemTest",
       "cases": [
+        "modelFactsRetainTheExplicitOriginWithoutChangingGeneration",
         "catalogAndPromptPreserveAllSixDimensions",
         "strictAndSimpleFormatsHaveExactContracts",
         "invalidOutputCodesAreSpecificAndContainNoModelText",
@@ -422,6 +428,7 @@
         "admittedPartialProjectionSurvivesRestartWithoutPromotingRawQuality",
         "partialCoverageDoesNotAuthorizeUnknownDirectionMediaOrMissingProof",
         "legacyHistoryRetainsRawAndProjectionButRequiresFreshAdmission",
+        "diagnosticScopeIsLexicalAndRestoredEvenWhenSynchronousCallFails",
         "visitIntentSurvivesRestartBindsOnceAndClearsWithoutDeletingMessageState",
         "visitWriteFailureDoesNotAuthorizeAnUnpersistedIntent",
         "visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates",

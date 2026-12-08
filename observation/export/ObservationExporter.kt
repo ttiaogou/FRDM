@@ -3,6 +3,8 @@ package com.freedom.observation.export
 import com.freedom.observation.api.ObservationExportResult
 import com.freedom.observation.api.ObservationExportStatus
 import com.freedom.observation.api.ObservationStats
+import com.freedom.observation.api.ObservationRecovery
+import java.nio.charset.StandardCharsets
 import com.freedom.observation.event.AttachmentAvailability
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
@@ -11,7 +13,6 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FilterOutputStream
 import java.io.OutputStream
-import java.nio.charset.StandardCharsets
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.UUID
@@ -33,6 +34,7 @@ internal class ObservationExporter(
 
     fun start(
         stats: ObservationStats,
+        recovery: List<ObservationRecovery>,
         callback: (ObservationExportResult) -> Unit
     ): Handle {
         if (closed.get()) {
@@ -69,7 +71,7 @@ internal class ObservationExporter(
                 snapshots = store.snapshotSessions()
                 temporary = File(exportDir, "export-$PROCESS_ID-${UUID.randomUUID()}.zip.partial")
                 finished = File(exportDir, temporary!!.name.removeSuffix(".partial"))
-                writeArchive(temporary!!, snapshots, stats, cancelled)
+                writeArchive(temporary!!, snapshots, stats, recovery, cancelled)
                 check(!cancelled.get() && !Thread.currentThread().isInterrupted) { "CANCELLED" }
                 if (temporary!!.length() > MAX_EXPORT_BYTES) error("EXPORT_TEMP_LIMIT")
                 if (finished!!.exists() || !temporary!!.renameTo(finished!!)) error("EXPORT_PUBLISH_FAILED")
@@ -148,20 +150,16 @@ internal class ObservationExporter(
         output: File,
         snapshots: List<ObservationStore.SnapshotFile>,
         stats: ObservationStats,
+        recovery: List<ObservationRecovery>,
         cancelled: AtomicBoolean
     ) {
         val digests = ArrayList<FileDigest>()
         val ranges = snapshots.associate { it.sessionId to SessionRange(it.sessionId) }
-        val metrics = ArrayList<Map<String, Any?>>()
-        val incidents = ArrayList<Map<String, Any?>>()
         val eventIds = HashSet<String>()
         val attachmentRefs = ArrayList<AttachmentRef>()
         var attachmentBytes = 0L
-        var eventCount = 0
         var corruptCount = 0
         var attachmentsMissing = 0
-        var metricIndexOmitted = 0
-        var incidentIndexOmitted = 0
         var evidenceReferencesMissing = 0
         var referenceIndexLimited = 0
         val totalBytes = CountingOutputStream(BufferedOutputStream(output.outputStream()))
@@ -228,7 +226,7 @@ internal class ObservationExporter(
                                             attachmentRefs +=
                                                 AttachmentRef(decoded, item.attachmentId, "attachments/$key.bin", bytes.size.toLong())
                                             attachmentBytes += bytes.size
-                                            item
+                                            item.copy(path = "attachments/$key.bin")
                                         }
                                     }
                                 }
@@ -238,7 +236,6 @@ internal class ObservationExporter(
                             entry.write(line.bytes);
                             entry.write('\n'.code)
                         } else entry.write(ObservationCodec.encodeLine(event))
-                        eventCount++
                         if (eventIds.size < MAX_EXPORTED_EVENTS) eventIds.add(event.eventId)
                         ranges.getValue(snapshot.sessionId).apply {
                             if (first == null) first = event.sequence
@@ -246,17 +243,6 @@ internal class ObservationExporter(
                             if (firstWall == null) firstWall = event.wallTimeMillis
                             lastWall = event.wallTimeMillis
                             count++
-                        }
-                        event.metric?.let {
-                            if (metrics.size < MAX_INDEX_RECORDS) metrics +=
-                                mapOf(
-                                    "eventId" to event.eventId, "sessionId" to event.processSessionId, "sequence" to event.sequence,
-                                    "name" to it.name, "value" to it.value, "unit" to it.unit
-                                )
-                            else metricIndexOmitted++
-                        }
-                        event.incident?.let {
-                            if (incidents.size < MAX_INDEX_RECORDS) incidents += incidentIndex(event) else incidentIndexOmitted++
                         }
                         attachmentsMissing += event.attachments.count { it.availability.name != "AVAILABLE" }
                     }
@@ -269,51 +255,9 @@ internal class ObservationExporter(
                 require(bytes.size.toLong() == ref.size)
                 digests += writeEntry(zip, ref.path) { it.write(bytes) }
             }
-            if (attachmentRefs.isNotEmpty()) {
-                digests += writeEntry(zip, "attachments/index.jsonl") { entry ->
-                    attachmentRefs.forEach { ref ->
-                        checkActive(cancelled)
-                        entry.write(
-                            (
-                                ObservationCodec.encodeJson(
-                                    mapOf(
-                                        "sessionId" to ref.event.processSessionId,
-                                        "eventId" to ref.event.eventId, "attachmentId" to ref.id, "path" to ref.path
-                                    )
-                                ) + "\n"
-                            ).toByteArray(Charsets.UTF_8)
-                        )
-                    }
-                }
-            }
-            if (incidents.isNotEmpty()) {
-                digests += writeEntry(zip, "incidents/incidents.jsonl") { entry ->
-                    incidents.forEach { entry.write((ObservationCodec.encodeJson(it) + "\n").toByteArray(StandardCharsets.UTF_8)) }
-                }
-            }
-            digests += writeEntry(zip, "metrics.json") { entry ->
-                entry.write((ObservationCodec.encodeJson(metrics) + "\n").toByteArray(StandardCharsets.UTF_8))
-            }
-            val summary = buildString {
-                append("Observation export (bounded retained data; not complete lifetime history)\n")
-                append("Sessions in snapshot: ${snapshots.size}\nEvents exported: $eventCount\n")
-                append("Incidents exported: ${incidents.size}\nMetrics exported: ${metrics.size}\n")
-                append("Corrupt or rejected lines: $corruptCount\nUnavailable attachment references: $attachmentsMissing\n")
-                append("Bounded index omissions: metrics=$metricIndexOmitted; incidents=$incidentIndexOmitted\n")
-                snapshots.forEach { snapshot ->
-                    append("Session ${snapshot.sessionId} loss checkpoint: ${snapshot.losses?.joinToString(",") ?: "UNKNOWN"}\n")
-                }
-                append("Loss checkpoint columns: queueDrops,invalidInputs,internalFailures,persistenceFailures,storageDrops,historyEvictions,normalCycleRetired,attachmentFailures\n")
-                append("Missing evidence references: $evidenceReferencesMissing; reference index limited incidents: $referenceIndexLimited\n")
-                append("Runtime accepted=${stats.accepted}; processed=${stats.processed}; queueDrops=${stats.queueDrops}; ")
-                append("storageDrops=${stats.storageDrops}; persistenceFailures=${stats.persistenceFailures}; internalFailures=${stats.internalFailures}; historyEvictions=${stats.historyEvictions}; normalCycleRetired=${stats.normalCycleRetired}; attachmentFailures=${stats.attachmentFailures}\n")
-                append("Verified attachments exported: ${attachmentRefs.size}; bytes: $attachmentBytes\n")
-                append("Scene images and node trees are supplied by authorized producers; missing or unauthorized payloads are explicitly marked.\n")
-            }
-            digests += writeEntry(zip, "summary.txt") { it.write(summary.toByteArray(StandardCharsets.UTF_8)) }
             val manifest = manifestJson(
                 snapshots, ranges.values.toList(), digests, corruptCount,
-                evidenceReferencesMissing, referenceIndexLimited, attachmentsMissing, metricIndexOmitted, incidentIndexOmitted, stats
+                evidenceReferencesMissing, referenceIndexLimited, attachmentsMissing, stats, recovery
             )
             digests += writeEntry(zip, "manifest.json") { it.write(manifest.toByteArray(StandardCharsets.UTF_8)) }
             checkActive(cancelled)
@@ -364,13 +308,12 @@ internal class ObservationExporter(
         missingEvidenceReferences: Int,
         referenceIndexLimited: Int,
         attachmentsMissing: Int,
-        metricIndexOmitted: Int,
-        incidentIndexOmitted: Int,
-        stats: ObservationStats
+        stats: ObservationStats,
+        recovery: List<ObservationRecovery>
     ): String =
         ObservationCodec.encodeJson(
             linkedMapOf(
-                "formatVersion" to 1,
+                "formatVersion" to 2,
                 "files" to files.map { mapOf("path" to it.path, "bytes" to it.bytes, "sha256" to it.sha256) },
                 "sessions" to snapshots.map { snapshot ->
                     val range = ranges.first { it.sessionId == snapshot.sessionId }
@@ -380,6 +323,11 @@ internal class ObservationExporter(
                         "lastWallTimeMillis" to range.lastWall, "eventCount" to range.count, "lossCheckpoint" to snapshot.losses
                     )
                 },
+                "startupRecovery" to recovery.map { report ->
+                    mapOf("sessionId" to report.sessionId, "state" to report.state.name,
+                        "recoveredEvents" to report.recoveredEvents, "corruptLines" to report.corruptLines,
+                        "missingReason" to report.missingReason)
+                },
                 "corruptLines" to corrupt, "missingEvidenceReferences" to missingEvidenceReferences,
                 "referenceIndexLimitedIncidents" to referenceIndexLimited,
                 "lost" to mapOf(
@@ -388,8 +336,7 @@ internal class ObservationExporter(
                     "invalidInputs" to stats.invalidInputs, "historyEvictions" to stats.historyEvictions,
                     "normalCycleRetired" to stats.normalCycleRetired, "attachmentFailures" to stats.attachmentFailures
                 ),
-                "unavailableAttachments" to attachmentsMissing, "metricIndexOmitted" to metricIndexOmitted,
-                "incidentIndexOmitted" to incidentIndexOmitted,
+                "unavailableAttachments" to attachmentsMissing,
                 "lossCheckpointColumns" to listOf(
                     "queueDrops", "invalidInputs", "internalFailures", "persistenceFailures",
                     "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures"
@@ -397,17 +344,6 @@ internal class ObservationExporter(
                 "missing" to if (attachmentsMissing > 0) listOf("unavailable_attachment_references") else emptyList<String>()
             )
         ) + "\n"
-
-    private fun incidentIndex(event: ObservationEvent): Map<String, Any?> {
-        val incident = requireNotNull(event.incident)
-        return mapOf(
-            "eventId" to event.eventId, "sessionId" to event.processSessionId, "sequence" to event.sequence,
-            "incidentId" to incident.incidentId, "signature" to incident.signature, "stage" to incident.stage,
-            "state" to incident.state.name, "occurrences" to incident.occurrenceCount,
-            "captureState" to incident.captureState.name, "missingReason" to incident.missingReason,
-            "evidenceEventIds" to incident.evidenceEventIds
-        )
-    }
 
     private fun verifyArchive(
         file: File,
@@ -483,7 +419,6 @@ internal class ObservationExporter(
         private val PROCESS_ID = UUID.randomUUID().toString()
         private const val MAX_EXPORT_BYTES = 64L * 1024 * 1024
         private const val MAX_ATTACHMENT_ENTRIES = 1024
-        private const val MAX_INDEX_RECORDS = 10_000
         private const val MAX_EXPORTED_EVENTS = 100_000
     }
 }

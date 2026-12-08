@@ -6,19 +6,15 @@ import com.freedom.observation.event.ObservationException
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationResult
 import com.freedom.observation.event.ObservationRecord
-import com.freedom.observation.event.detached
 import com.freedom.observation.logging.ObservationPipeline
 import java.io.Closeable
 import java.io.File
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
 
 enum class ObservationRejectReason {
     CLOSED,
     INVALID_INPUT,
     SENSITIVE_INPUT,
     QUEUE_FULL,
-    SUBSCRIBER_LIMIT,
     INTERNAL_FAILURE
 }
 
@@ -26,7 +22,8 @@ sealed class ObservationSubmission {
     data class Accepted(
         val eventId: String,
         val sequence: Long,
-        val incidentId: String? = null
+        val incidentId: String? = null,
+        val captureScene: Boolean = false
     ) : ObservationSubmission()
 
     data class Rejected(
@@ -46,7 +43,6 @@ data class ObservationStats(
     val storageDrops: Long,
     val recentEvents: Int,
     val recentBytes: Int,
-    val subscribers: Int,
     val historyEvictions: Long = 0,
     val normalCycleRetired: Long = 0,
     val attachmentFailures: Long = 0
@@ -76,77 +72,6 @@ class ObservationExportHandle internal constructor(
     override fun close() = cancelAction()
 }
 
-class ObservationSubscription internal constructor(
-    private val queue: ArrayBlockingQueue<ObservationEvent>,
-    private val streamAfterSequence: Long,
-    private val cancelAction: (ObservationSubscription) -> Unit,
-    initialEvents: List<ObservationEvent>,
-    initiallyActive: Boolean,
-    val inactiveReason: ObservationRejectReason? = null
-) : Closeable {
-    @Volatile private var cancelled = !initiallyActive
-    val isActive: Boolean get() = !cancelled
-
-    @Volatile var droppedEvents: Long = 0
-        private set
-
-    init {
-        initialEvents.forEach(::offerHistory)
-    }
-
-    fun poll(): ObservationEvent? = if (cancelled) null else queue.poll()?.detached()
-
-    fun poll(
-        timeout: Long,
-        unit: TimeUnit
-    ): ObservationEvent? =
-        if (cancelled) null else queue
-            .poll(unit.toMillis(timeout).coerceIn(0, 5_000), TimeUnit.MILLISECONDS)
-            ?.takeUnless { cancelled }
-            ?.detached()
-
-    fun drain(): List<ObservationEvent> {
-        if (cancelled) return emptyList()
-        val result = ArrayList<ObservationEvent>(queue.size)
-        queue.drainTo(result)
-        return result.map { it.detached() }
-    }
-
-    internal fun offer(event: ObservationEvent) {
-        if (cancelled || event.sequence <= streamAfterSequence) return
-        enqueue(event)
-    }
-
-    private fun offerHistory(event: ObservationEvent) {
-        if (cancelled) return
-        enqueue(event)
-    }
-
-    @Synchronized private fun enqueue(event: ObservationEvent) {
-        if (cancelled) return
-        if (!queue.offer(event)) {
-            queue.poll()
-            droppedEvents++
-            queue.offer(event)
-        }
-    }
-
-    @Synchronized internal fun finish() {
-        cancelled = true;
-        queue.clear()
-    }
-
-    override fun close() {
-        val wasActive = synchronized(this) {
-            if (cancelled) false else {
-                finish();
-                true
-            }
-        }
-        if (wasActive) cancelAction(this)
-    }
-}
-
 /** The only public event-write API. Submission never waits for persistence or a consumer. */
 class Observation internal constructor(
     rootDirectory: File,
@@ -161,21 +86,14 @@ class Observation internal constructor(
 
     fun submit(record: ObservationRecord): ObservationSubmission = pipeline.submit(record)
 
-    fun recent(
+    internal fun recent(
         afterSequence: Long = 0L,
         limit: Int = 256
     ): List<ObservationEvent> = pipeline.recent(afterSequence, limit)
 
-    fun subscribe(
-        afterSequence: Long = 0L,
-        capacity: Int = 256
-    ): ObservationSubscription = pipeline.subscribe(afterSequence, capacity)
+    internal fun stats(): ObservationStats = pipeline.stats()
 
-    fun stats(): ObservationStats = pipeline.stats()
-
-    fun recoveredEvents(): List<ObservationEvent> = pipeline.recoveredEvents()
-
-    fun recoveryReport(): List<ObservationRecovery> = pipeline.recoveryReport()
+    internal fun recoveryReport(): List<ObservationRecovery> = pipeline.recoveryReport()
 
     /** Creates one verified archive asynchronously in app-private storage for a user-directed SAF save. */
     fun export(callback: (ObservationExportResult) -> Unit): ObservationExportHandle = pipeline.export(callback)

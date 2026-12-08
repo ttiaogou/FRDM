@@ -107,6 +107,7 @@ data class OcrDiagnosticEvent(
     val stateSequence: Long? = null,
     val pluginRequestOffsetMs: Long? = null,
     val hostFacts: Map<String, String> = emptyMap(),
+    val diagnosticScope: String? = null,
 )
 
 internal fun ocrDiagnosticOutcome(outcome: String): String =
@@ -125,8 +126,9 @@ internal fun ocrDiagnosticOutcome(outcome: String): String =
 internal fun OcrDiagnosticEvent.forRequest(
     requestId: String,
     attempt: Int,
-    correlationId: String?
-) = copy(requestId = requestId, attempt = attempt, correlationId = correlationId)
+    correlationId: String?,
+    diagnosticScope: String? = null
+) = copy(requestId = requestId, attempt = attempt, correlationId = correlationId, diagnosticScope = diagnosticScope)
 
 /** Decode the existing bounded textual diagnostic wire/host callbacks only at their boundary. */
 internal fun ocrDiagnosticEventFromMessage(
@@ -320,7 +322,7 @@ class OcrManager private constructor(
     private val operationLock = ReentrantLock(true)
     private val idleHandler = Handler(Looper.getMainLooper())
     private val diagnosticListeners = CopyOnWriteArrayList<(OcrDiagnosticEvent) -> Unit>()
-    private val requestCorrelations = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val requestCorrelations = java.util.concurrent.ConcurrentHashMap<String, Pair<String?, String?>>()
     private var idleUnbindRunnable: Runnable? = null
     private val requestSequence = AtomicLong(0L)
 
@@ -427,6 +429,7 @@ class OcrManager private constructor(
         requestDeadlineElapsedMs: Long? = null,
         allowActivityWake: () -> Boolean = { false },
         cancellation: OcrRequestCancellation? = null,
+        diagnosticScope: String? = null,
         isRequestCurrent: () -> Boolean = { true },
     ): List<OcrLineResult> =
         operationLock.withLock {
@@ -458,7 +461,7 @@ class OcrManager private constructor(
                 throw OcrPluginException("OCR 识别参数超出支持范围", failureKind = OcrPluginFailureKind.OCR_INPUT_INVALID)
             }
             val requestId = "ocr-${requestSequence.incrementAndGet()}"
-            rememberCorrelation(requestId, correlationId)
+            rememberCorrelation(requestId, correlationId, diagnosticScope)
             var attemptsUsed = 0
             var requestOutcome = "FAILURE"
             var requestFailureKind: OcrPluginFailureKind? = null
@@ -591,7 +594,7 @@ class OcrManager private constructor(
                                     // Prefer the actual pipe evidence (including empty results). Emit the
                                     // extras fallback only when no performance fact arrived for this attempt.
                                     if (event.performanceFields.isEmpty() || performanceReported.compareAndSet(false, true)) {
-                                        publishDiagnostic(event.forRequest(requestId, attempt, originalCorrelation))
+                                        publishDiagnostic(event.forRequest(requestId, attempt, originalCorrelation, diagnosticScope))
                                     }
                                 }
                             } else null
@@ -1201,11 +1204,12 @@ class OcrManager private constructor(
 
     private fun rememberCorrelation(
         requestId: String,
-        correlationId: String?
+        correlationId: String?,
+        diagnosticScope: String? = null
     ) {
-        if (correlationId == null) return
-        require(correlationId.matches(Regex("[A-Za-z0-9._-]{1,96}"))) { "OCR correlation ID must be an opaque bounded token" }
-        requestCorrelations[requestId] = correlationId
+        if (correlationId == null && diagnosticScope == null) return
+        require(correlationId == null || correlationId.matches(Regex("[A-Za-z0-9._-]{1,96}"))) { "OCR correlation ID must be an opaque bounded token" }
+        requestCorrelations[requestId] = correlationId to diagnosticScope
     }
 
     private fun emitFact(
@@ -1224,9 +1228,9 @@ class OcrManager private constructor(
         publishDiagnostic(
             OcrDiagnosticEvent(
                 code, requestId, attempt, phase, result,
-                failureKind, elapsedMs, requestCorrelations[requestId], level,
+                failureKind, elapsedMs, requestCorrelations[requestId]?.first, level,
                 performanceFields = performanceFields, previousState = previousState,
-                stateSequence = stateSequence
+                stateSequence = stateSequence, diagnosticScope = requestCorrelations[requestId]?.second
             )
         )
     }
@@ -1237,7 +1241,8 @@ class OcrManager private constructor(
     ) {
         val event = ocrDiagnosticEventFromMessage(message, originalRequestId = originalRequestId, trustedHostCallback = true)
         // Existing bounded host diagnostic callbacks retain their own request identity.
-        publishDiagnostic(event.copy(correlationId = event.requestId?.let(requestCorrelations::get)))
+        val origin = event.requestId?.let(requestCorrelations::get)
+        publishDiagnostic(event.copy(correlationId = origin?.first, diagnosticScope = origin?.second))
     }
 
     private fun publishDiagnostic(event: OcrDiagnosticEvent) {

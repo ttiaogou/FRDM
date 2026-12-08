@@ -293,6 +293,8 @@ class RuntimeAuthorizationTest {
             val receipt = facts.first { it.kind == RuntimeFactKind.ACTION_RESULT }
             assertNotNull(granted.taskId)
             assertEquals(granted.taskId, childGrant.taskId)
+            assertEquals(root.rootTaskId, granted.taskId)
+            assertEquals(root.diagnosticScope, authorization.diagnosticScope)
             assertEquals(granted.taskId, submitted.taskId)
             assertEquals(childGrant.transactionId, submitted.transactionId)
             assertEquals(submitted.actionId, receipt.actionId)
@@ -304,6 +306,27 @@ class RuntimeAuthorizationTest {
             assertTrue(facts.any { it.kind == RuntimeFactKind.ACTION_RESULT && it.outcome == RuntimeFactOutcome.UNKNOWN && it.evidenceMissing })
             runtime.stop()
             assertTrue(facts.any { it.kind == RuntimeFactKind.STOPPED && it.generation == root.generation.value })
+        }
+    }
+
+    @Test fun roundCompletionIsExplicitAndOnlyReportedForCurrentLease() {
+        val source = RuntimePageObservationTest.Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val facts = java.util.concurrent.CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts.add(it) }
+            val business = Business("root")
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            assertFalse(runtime.release(root.copy(), RuntimeRoundOutcome.COMPLETE))
+            assertTrue(runtime.release(root, RuntimeRoundOutcome.DEFERRED))
+            val end = facts.single { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED }
+            assertEquals(RuntimeRoundOutcome.DEFERRED, end.roundOutcome)
+            assertEquals(business.id, end.businessId)
+            val start = facts.single { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS }
+            assertEquals(start.taskId, end.taskId)
+            assertFalse(facts.any { it.roundOutcome == RuntimeRoundOutcome.COMPLETE })
         }
     }
 

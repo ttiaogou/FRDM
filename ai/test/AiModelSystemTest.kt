@@ -33,8 +33,17 @@ class AiModelSystemTest {
         }
         fun body(text: String) = WireResult.Body(text, AiMetadata(AiProvider.DEEPSEEK, "deepseek-flash"))
         fun request(current: () -> Boolean = { true }) = AiRequest("request1", "task1",
-            listOf(AiMessage(AiRole.ASSISTANT, "你好"), AiMessage(AiRole.USER, "今天开心吗")), current)
+            listOf(AiMessage(AiRole.ASSISTANT, "你好"), AiMessage(AiRole.USER, "今天开心吗")), isCurrent = current)
         fun reply() = body("""{"action":"REPLY","reason":"NORMAL","draft":"挺开心的"}""")
+    }
+
+    @Test fun modelFactsRetainTheExplicitOriginWithoutChangingGeneration() {
+        val f = Fixture(); f.configure(); f.replies += f.reply()
+        val scope = "private-messages/1/" + "a".repeat(64)
+        val request = AiRequest("request-scoped", "task-scoped", listOf(AiMessage(AiRole.USER, "你好")), diagnosticScope = scope) { true }
+        assertTrue(f.system.generate(request) is AiResult.Decision)
+        assertTrue(f.facts.isNotEmpty())
+        assertTrue(f.facts.all { it.diagnosticScope == scope })
     }
 
     @Test fun catalogAndPromptPreserveAllSixDimensions() {
