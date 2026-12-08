@@ -268,13 +268,14 @@ class ConversationDataTest {
         assertNull(done.continuationBaseline)
     }
 
-    @Test fun preDispatchFailureDoesNotRestartModelAndNoReplyCreatesNoReceipt() {
+    @Test fun preDispatchFailureDoesNotRestartModelOrCompleteWithoutReceipt() {
         val f = Fixture()
         val t = f.claim()
         f.data.failBeforeDispatch(f.scope, "task", t.claimId!!)
         assertFalse(f.data.resumeKnownFailure(f.scope, "task", t.claimId!!).acquired)
-        val noReply = f.claim("no-reply")
-        assertTrue(f.data.completeWithoutSend(f.scope, "no-reply", noReply.claimId!!).segments.isEmpty())
+        assertEquals(TaskState.FAILED, f.data.task(f.scope, "task")!!.state)
+        assertTrue(f.data.task(f.scope, "task")!!.segments.isEmpty())
+        assertEquals(0, f.facts.count { it.kind == DataFactKind.TASK_COMPLETED })
         assertEquals(0, f.facts.count { it.kind == DataFactKind.SEND_CONFIRMED })
     }
 

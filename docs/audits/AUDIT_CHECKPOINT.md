@@ -1,5 +1,12 @@
 # Main 检查点
 
+## AI-S1 AI 独立模块精简（CI_PENDING）
+- 基线 `7b899308f32e649ee309b562ef8877faf69423a5`，CI 48064093362 success；只操作 main。施工时并行 OCR 修复推进至 `e388274e6022eab2bb057d8962334e641a35e02d`，生产文件无重叠，保留 OCR 修复及台账，整合后重新执行 CI。实际固定 temperature=0.4、token=256 保留，退役无效配置及页面透传；现有加密设置 JSON v2 可读取 v1、保留全部有效配置/密钥/授权/超时/个性化，旧无效字段不再写入，不支持旧 APK 反读 v2。
+- 本地凭据及敏感内容规则单一来源，保留场景差异（输入风险、历史排除、相邻凭据、回复安全），一次脱敏后构造各次独立请求；原远端协议、预设、九项解析错误及三次重试/本地兜底不变。保留会话数据入库证据检查与 AI 独立出网边界格式检查（非重复 OCR/图文识别），删除 AI 内部重复空值/占位判断；不新增依赖或公共工具。
+- 配置读改写使用唯一 repository.update：认证读取、原子写入、真实回读验证，退役原额外认证读取及调用者再次读取；每次请求/传输/响应的实时授权和取消检查保留。退役测试专用 parse 包装，测试直接走 parseDetailed。
+- 用户明确强制退役 WAIT/DO_NOT_REPLY 下游行为：AI 远端解析内部保留，成功出口只允许非空回复；删除 completeWithoutSend、NO_REPLY、事务分支与宿主观测映射。旧持久化记录不清空。原 preDispatchFailureDoesNotRestartModelAndNoReplyCreatesNoReceipt 按授权替换为 preDispatchFailureDoesNotRestartModelOrCompleteWithoutReceipt，保留失败不重新生成及零发送回执保护，新增失败不标记完成断言；远端 WAIT/DO_NOT_REPLY 重试测试保留并覆盖三次均不回复的本地兜底，配置夹具断言一次读改写只两次读取。旧无效配置值断言退役，实际参数断言保留。
+- 不改规范、不新增文件、不改消息身份、历史合并或存储兼容；其余会话管理精简留 CD-S1。未运行本地完整 Android 构建；现有 CI 待核，实际服务商、真机 Keystore 和业务发送 NOT_RUN，不核销。
+
 ## MSG-R3 收尾（CI_PENDING）
 
 - Main 基线 `552aa13e9e7f2ebf95be73d922ac9fff3af71f69`，CI 48055505699 success。施工期间 Main 并行推进 OCR-S1 至 `0e1d6a57b7f4dc36eba993a840eb05bce5dbc061`，生产文件无重叠，治理文档按实际变更合并；该 OCR CI 48061719908 尚待确认，整合后完整 CI 重新验证。用户授权一次收尾提交；不改规范、不新增文件/模块、恢复调度器或业务。PP-DEV 不修改。

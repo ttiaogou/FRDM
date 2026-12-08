@@ -104,8 +104,7 @@ class AiModelPage(context: Context, private val ai: AiModelSystem, private val o
                 LinearLayout.LayoutParams(-1, context.dp(52)))
         }
         fun save(address: String = model.address, name: String = model.model, key: KeyChange = KeyChange.Keep) {
-            change({ ai.saveModel(ModelSettings(model.provider, address, name, model.temperature,
-                model.maxTokens, model.timeoutMillis), key) }, true)
+            change({ ai.saveModel(ModelSettings(model.provider, address, name, model.timeoutMillis), key) }, true)
         }
 
         column.addView(label(context, "模型服务", 14f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(30)))

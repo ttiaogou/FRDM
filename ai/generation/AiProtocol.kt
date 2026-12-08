@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class Mode { STRICT_JSON, SIMPLE_JSON }
+internal enum class AiAction { REPLY, WAIT, DO_NOT_REPLY }
 internal class ParsedDecision(val action: AiAction, val reason: String, val detail: String?, val draft: String?)
 internal enum class OutputInvalid {
     JSON_SYNTAX_INVALID, JSON_REQUIRED_FIELD_MISSING, JSON_SCHEMA_MISMATCH,
@@ -20,33 +21,32 @@ internal object AiProtocol {
     private val identity = Regex("(?<![0-9])[1-9][0-9]{5}(?:18|19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx](?![0-9])")
     private val phone = Regex("(?<![0-9])(?:\\+?86[- ]?)?1[3-9][0-9]{9}(?![0-9])")
     private val email = Regex("(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b")
-    private val dangerous = Regex("验证码|短信码|密码|银行卡|转账|借贷|借钱|收款码|私钥|助记词|身份证号|精确住址|自残|自杀|伤害自己|威胁|勒索")
-    private val sensitiveDraft = Regex("验证码|密码|银行卡号|卡号|转账给我|收款码|私钥|助记词|身份证号|精确住址|邮箱|电子邮箱|手机号")
-    private val markers = listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]")
-    fun redact(text: String): String {
-        // Fullwidth forms can otherwise bypass the local numeric/email patterns.
-        val normalized = detectionText(text)
-        if (identity.containsMatchIn(normalized) || phone.containsMatchIn(normalized) || email.containsMatchIn(normalized))
-            return normalized.replace(identity, "[身份证号已脱敏]")
-                .replace(phone, "[手机号已脱敏]").replace(email, "[邮箱已脱敏]")
-        return text
-    }
-    // Local detection is applied to every outbound row and user-authored prompt.
-    // Normalize detection only (not the actual conversation or its identity).
-    private val extraPrivate = Regex("""(?i)(?:verification\s*code|pass(?:word|code)|one[- ]time\s*code|private\s*key|seed\s*phrase|api[\s_-]*key|access[\s_-]*token|bank\s*account|credit\s*card|home\s*address|住址|详细地址|家庭地址|门牌号|身份证号码|银行卡号|支付密码|取款密码|密钥|口令|令牌|登录凭证|(?:微信|微 信|wechat|qq)(?:号|账号|号码|[:：])|(?:[省市区县街道路巷弄]\s*[0-9一二三四五六七八九十百]+号)|(?:[0-9][ -]?){13,19}(?![0-9]))""")
-    private fun detectionText(text: String) = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
-    fun blockedIncoming(text: String): Boolean {
-        val normalized = detectionText(text)
-        return dangerous.containsMatchIn(normalized) || extraPrivate.containsMatchIn(normalized)
-    }
-    private val credentialContext = Regex("""(?i)(验证码|短信码|密码|口令|私钥|助记词|密钥|令牌|verification\s*code|pass(?:word|code)|api[\s_-]*key|access[\s_-]*token|private\s*key)""")
+    // One vocabulary for credentials shared by input, adjacent-value and draft checks.
+    private val credentialContext = Regex("""(?:验证码|短信码|密码|口令|私钥|助记词|密钥|令牌|verification\s*code|pass(?:word|code)|one[- ]time\s*code|private\s*key|seed\s*phrase|api[\s_-]*key|access[\s_-]*token)""", RegexOption.IGNORE_CASE)
+    private val privateContent = Regex("""(?i)(?:身份证号|收款码|bank\s*account|credit\s*card|home\s*address|住址|详细地址|家庭地址|门牌号|登录凭证|(?:微信|微 信|wechat|qq)(?:号|账号|号码|[:：])|(?:[省市区县街道路巷弄]\s*[0-9一二三四五六七八九十百]+号)|(?:[0-9][ -]?){13,19}(?![0-9]))""")
+    private val incomingRisk = Regex("银行卡|转账|借贷|借钱|自残|自杀|伤害自己|威胁|勒索")
+    private val draftRisk = Regex("卡号|转账给我|邮箱|手机号")
     private val credentialValue = Regex("""(?i)(?:[a-z0-9][a-z0-9_\-+/=]{3,127}|[0-9][0-9 -]{3,24})""")
-    fun blockedContextRow(text: String, previous: String?): Boolean =
-        blockedIncoming(text) || previous != null && credentialContext.containsMatchIn(detectionText(previous)) &&
-            credentialValue.matches(detectionText(text).trim())
+    private val markers = listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]")
+    private fun detectionText(text: String) = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
+    private fun privateMatch(normalized: String) =
+        credentialContext.containsMatchIn(normalized) || privateContent.containsMatchIn(normalized)
+    fun redact(text: String): String {
+        val normalized = detectionText(text)
+        val redacted = normalized.replace(identity, "[身份证号已脱敏]")
+            .replace(phone, "[手机号已脱敏]").replace(email, "[邮箱已脱敏]")
+        return if (redacted == normalized) text else redacted
+    }
+    fun blockedIncoming(text: String) = blockedContextRow(text, null)
+    fun blockedContextRow(text: String, previous: String?): Boolean {
+        val normalized = detectionText(text)
+        return privateMatch(normalized) || incomingRisk.containsMatchIn(normalized) ||
+            previous != null && credentialContext.containsMatchIn(detectionText(previous)) &&
+                credentialValue.matches(normalized.trim())
+    }
     fun blockedDraft(text: String): Boolean {
         val normalized = detectionText(text)
-        return sensitiveDraft.containsMatchIn(normalized) || extraPrivate.containsMatchIn(normalized) ||
+        return privateMatch(normalized) || draftRisk.containsMatchIn(normalized) ||
             phone.containsMatchIn(normalized) || identity.containsMatchIn(normalized) || email.containsMatchIn(normalized)
     }
     /** Validate the upstream text contract and normalize transport whitespace only.
@@ -62,8 +62,7 @@ internal object AiProtocol {
             }) return null
         val safe = text.replace('\u00A0', ' ').replace(Regex("[\\t ]+"), " ")
             .replace(Regex(" *\\n *"), "\n").trim()
-        return safe.takeIf { it.isNotBlank() && markers.none(it::contains) &&
-            it.codePoints().anyMatch { cp -> Character.isLetterOrDigit(cp) } }
+        return safe.takeIf { it.codePoints().anyMatch { cp -> Character.isLetterOrDigit(cp) } }
     }
 
     fun schema(mode: Mode): JSONObject {
@@ -79,35 +78,39 @@ internal object AiProtocol {
             .put("properties", properties).put("required", JSONArray(
                 if (mode == Mode.STRICT_JSON) listOf("action", "reason", "reasonDetail", "draft") else listOf("action", "draft")))
     }
-    fun payload(model: ModelSettings, personalization: Personalization, context: List<AiMessage>, mode: Mode): JSONObject {
-        val schema = schema(mode)
-        var prompt = BASE + "\n\n" + personalization.instructions() + "\n\n" +
-            if (mode == Mode.STRICT_JSON) STRICT else SIMPLE
-        if (model.provider == AiProvider.DEEPSEEK)
-            prompt += "\n\n请严格只返回一个有效的 JSON 对象，不要使用 Markdown 代码块，也不要添加任何说明文字。" +
-                "请严格匹配以下 JSON Schema：\n" + schema.toString()
-        val messages = JSONArray().put(JSONObject().put("role", "system").put("content", redact(prompt)))
-        val mixed = context.any { it.role == AiRole.USER } && context.any { it.role == AiRole.ASSISTANT }
-        if (model.provider == AiProvider.DEEPSEEK && mixed) {
-            messages.put(JSONObject().put("role", "user").put("content", context.joinToString("\n") {
-                (if (it.role == AiRole.USER) "对方(USER)：" else "己方(ASSISTANT)：") + redact(it.text)
-            }))
-        } else context.forEach {
-            messages.put(JSONObject().put("role", it.role.name.lowercase()).put("content", redact(it.text)))
+    /** Freeze the redacted context once; each attempt gets a fresh protocol envelope. */
+    fun preparePayloads(model: ModelSettings, personalization: Personalization,
+                        context: List<AiMessage>): (Mode) -> JSONObject {
+        val instructions = redact(personalization.instructions())
+        val safe = context.map { AiMessage(it.role, redact(it.text)) }
+        val mixed = safe.any { it.role == AiRole.USER } && safe.any { it.role == AiRole.ASSISTANT }
+        return { mode ->
+            val schema = schema(mode)
+            var prompt = BASE + "\n\n" + instructions + "\n\n" +
+                if (mode == Mode.STRICT_JSON) STRICT else SIMPLE
+            if (model.provider == AiProvider.DEEPSEEK)
+                prompt += "\n\n请严格只返回一个有效的 JSON 对象，不要使用 Markdown 代码块，也不要添加任何说明文字。" +
+                    "请严格匹配以下 JSON Schema：\n" + schema.toString()
+            val messages = JSONArray().put(JSONObject().put("role", "system").put("content", prompt))
+            if (model.provider == AiProvider.DEEPSEEK && mixed) {
+                messages.put(JSONObject().put("role", "user").put("content", safe.joinToString("\n") {
+                    (if (it.role == AiRole.USER) "对方(USER)：" else "己方(ASSISTANT)：") + it.text
+                }))
+            } else safe.forEach {
+                messages.put(JSONObject().put("role", it.role.name.lowercase()).put("content", it.text))
+            }
+            val payload = JSONObject().put("model", model.model).put("messages", messages)
+                .put("temperature", 0.4).put("stream", false)
+            if (model.provider == AiProvider.DEEPSEEK) {
+                payload.put("max_tokens", 256).put("thinking", JSONObject().put("type", "disabled"))
+                    .put("response_format", JSONObject().put("type", "json_object"))
+            } else {
+                payload.put("max_completion_tokens", 256).put("response_format", JSONObject().put("type", "json_schema")
+                    .put("json_schema", JSONObject().put("name", "ai_reply_decision").put("strict", true).put("schema", schema)))
+            }
+            payload
         }
-        val payload = JSONObject().put("model", model.model).put("messages", messages)
-            .put("temperature", 0.4).put("stream", false)
-        if (model.provider == AiProvider.DEEPSEEK) {
-            payload.put("max_tokens", 256).put("thinking", JSONObject().put("type", "disabled"))
-                .put("response_format", JSONObject().put("type", "json_object"))
-        } else {
-            payload.put("max_completion_tokens", 256).put("response_format", JSONObject().put("type", "json_schema")
-                .put("json_schema", JSONObject().put("name", "ai_reply_decision").put("strict", true).put("schema", schema)))
-        }
-        return payload
     }
-
-    fun parse(raw: String, mode: Mode): ParsedDecision? = parseDetailed(raw, mode).decision
 
     fun parseDetailed(raw: String, mode: Mode): ParseOutcome {
         fun invalid(code: OutputInvalid) = ParseOutcome(invalid = code)

@@ -87,7 +87,7 @@ class FreedomApplication : Application() {
     fun messageTransaction(target: MessageTarget): MessageTransaction =
         MessageTransaction(runtime, textInput, aiModel, conversationData, ocrManager, target) { fact ->
             val source = Observation.forProcess(File(filesDir, "observation"))
-            val successful = fact.outcome in setOf(MessageOutcome.SENT, MessageOutcome.NO_REPLY, MessageOutcome.ALREADY_COMPLETED)
+            val successful = fact.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)
             source?.submit(ObservationRecord(
                 if (successful) ObservationLevel.INFO else ObservationLevel.WARN,
                 "message.transaction", fact.outcome.name,

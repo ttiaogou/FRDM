@@ -388,7 +388,7 @@
         "receiptIsExactIdempotentAndCannotConfirmAnotherTaskOrChangedRevision",
         "orderedSegmentsDoNotAdvanceUntilConfirmedAndKnownFailureResumesOnlyRemainder",
         "encryptedCodecRetainsOnlyUnconfirmedOriginalsAndContinuationAcrossRestart",
-        "preDispatchFailureDoesNotRestartModelAndNoReplyCreatesNoReceipt",
+        "preDispatchFailureDoesNotRestartModelOrCompleteWithoutReceipt",
         "writeFailureDoesNotPublishAndCorruptionDoesNotBecomeEmptyHistory",
         "historyExpiresFromFirstRecordButUnknownSendIsNeverEvicted",
         "codecRoundTripRetainsEvidenceAndRejectsTruncatedTrailingOrOversizedData",

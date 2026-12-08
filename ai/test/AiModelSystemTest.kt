@@ -11,8 +11,12 @@ class AiModelSystemTest {
     private class Memory : AiSettingsRepository {
         var stored = StoredSettings()
         var broken = false
-        override fun load(): StoredSettings { check(!broken); return stored }
-        override fun save(value: StoredSettings) { check(!broken); stored = value }
+        var reads = 0
+        override fun load(): StoredSettings { reads++; check(!broken); return stored }
+        override fun update(transform: (StoredSettings) -> StoredSettings): StoredSettings {
+            stored = transform(load())
+            return load()
+        }
     }
     private class Fixture {
         val store = Memory()
@@ -49,16 +53,16 @@ class AiModelSystemTest {
 
     @Test fun strictAndSimpleFormatsHaveExactContracts() {
         val valid = """{"action":"REPLY","reason":"NORMAL","draft":"你好\n很高兴"}"""
-        assertEquals("你好\n很高兴", AiProtocol.parse(valid, Mode.STRICT_JSON)?.draft)
-        assertEquals("SIMPLE_JSON", AiProtocol.parse("""{"action":"WAIT","draft":null}""", Mode.SIMPLE_JSON)?.reason)
-        assertNull(AiProtocol.parse("""{"action":"WAIT","draft":null}""", Mode.STRICT_JSON))
+        assertEquals("你好\n很高兴", AiProtocol.parseDetailed(valid, Mode.STRICT_JSON).decision?.draft)
+        assertEquals("SIMPLE_JSON", AiProtocol.parseDetailed("""{"action":"WAIT","draft":null}""", Mode.SIMPLE_JSON).decision?.reason)
+        assertNull(AiProtocol.parseDetailed("""{"action":"WAIT","draft":null}""", Mode.STRICT_JSON).decision)
         listOf("""{"action":"WAIT","reason":"OK","draft":""}""",
             """{"action":"REPLY","reason":"bad","draft":"hi"}""",
             """{"action":"REPLY","reason":"OK","draft":" hi"}""",
             """{"action":"REPLY","reason":"OK","draft":"hi","extra":null}""",
             """{"action":"WAIT","action":"REPLY","reason":"OK","draft":null}""",
             """{"action":"WAIT","reason":"OK","reasonDetail":"","draft":null}""",
-            "plain reply", valid + "trailing").forEach { assertNull(AiProtocol.parse(it, Mode.STRICT_JSON)) }
+            "plain reply", valid + "trailing").forEach { assertNull(AiProtocol.parseDetailed(it, Mode.STRICT_JSON).decision) }
         assertEquals(4, AiProtocol.schema(Mode.STRICT_JSON).getJSONArray("required").length())
         assertEquals(2, AiProtocol.schema(Mode.SIMPLE_JSON).getJSONArray("required").length())
     }
@@ -124,7 +128,7 @@ class AiModelSystemTest {
         val context = listOf(AiMessage(AiRole.USER, "手机号13812345678"), AiMessage(AiRole.ASSISTANT, "你好"),
             AiMessage(AiRole.USER, "邮箱 foo@example.org"))
         val settings = Personalization(custom = "联系我 foo@example.org")
-        val deep = AiProtocol.payload(ModelSettings(), settings, context, Mode.STRICT_JSON)
+        val deep = AiProtocol.preparePayloads(ModelSettings(), settings, context)(Mode.STRICT_JSON)
         assertEquals(256, deep.getInt("max_tokens"))
         assertEquals(0.4, deep.getDouble("temperature"), 0.0)
         assertEquals("disabled", deep.getJSONObject("thinking").getString("type"))
@@ -135,9 +139,9 @@ class AiModelSystemTest {
         assertFalse(deep.toString().contains("13812345678"))
         assertFalse(deep.toString().contains("foo@example.org"))
         assertEquals(1, Regex("additionalProperties").findAll(messages.getJSONObject(0).getString("content")).count())
-        assertEquals(3, AiProtocol.payload(ModelSettings(), settings, context.filter { it.role == AiRole.USER }, Mode.SIMPLE_JSON).getJSONArray("messages").length())
+        assertEquals(3, AiProtocol.preparePayloads(ModelSettings(), settings, context.filter { it.role == AiRole.USER })(Mode.SIMPLE_JSON).getJSONArray("messages").length())
         for (provider in listOf(AiProvider.OPENAI, AiProvider.CUSTOM)) {
-            val open = AiProtocol.payload(ModelSettings(provider), settings, context, Mode.STRICT_JSON)
+            val open = AiProtocol.preparePayloads(ModelSettings(provider), settings, context)(Mode.STRICT_JSON)
             assertEquals(4, open.getJSONArray("messages").length())
             assertEquals(256, open.getInt("max_completion_tokens"))
             assertFalse(open.has("thinking"))
@@ -189,7 +193,6 @@ class AiModelSystemTest {
         val f = Fixture(); f.configure()
         repeat(3) { f.replies.add(f.body("not a decision")) }
         val result = f.system.generate(f.request()) as AiResult.Decision
-        assertEquals(AiAction.REPLY, result.action)
         assertEquals("？？？", result.draft)
         assertTrue(result.localFallback)
         assertEquals(3, result.attempts)
@@ -210,6 +213,14 @@ class AiModelSystemTest {
         assertEquals("开心", reply.draft)
         assertEquals(3, reply.attempts)
         assertFalse(reply.localFallback)
+        val allNoReply = Fixture(); allNoReply.configure()
+        allNoReply.replies.add(allNoReply.body("""{"action":"WAIT","reason":"WAIT","draft":null}"""))
+        allNoReply.replies.add(allNoReply.body("""{"action":"DO_NOT_REPLY","draft":null}"""))
+        allNoReply.replies.add(allNoReply.body("""{"action":"WAIT","draft":null}"""))
+        val fallback = allNoReply.system.generate(allNoReply.request()) as AiResult.Decision
+        assertEquals("？？？", fallback.draft)
+        assertTrue(fallback.localFallback)
+        assertEquals(3, allNoReply.payloads.size)
         f.replies.add(f.body("""{"action":"REPLY","reason":"OK","draft":"转账给我"}"""))
         assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(f.request()) as AiResult.Failure).code)
         assertEquals(4, f.payloads.size)
@@ -298,14 +309,17 @@ class AiModelSystemTest {
     @Test fun personalizationSaveReachesNextGeneration() {
         val f = Fixture(); f.configure()
         val ids = Personalization().ids.toMutableList().apply { this[2] = "SHORT" }
-        f.system.savePersonalization(Personalization(ids, "保持礼貌"))
+        val readsBefore = f.store.reads
+        val updated = f.system.savePersonalization(Personalization(ids, "保持礼貌"))
+        assertEquals(2, f.store.reads - readsBefore)
+        assertEquals(ids, updated.personalization.ids)
         assertEquals(ids, f.system.settings().personalization.ids)
         f.replies.add(f.reply()); f.system.generate(f.request())
         val prompt = f.payloads.single().getJSONArray("messages").getJSONObject(0).getString("content")
         assertTrue(prompt.contains("- 回复长度：20字以内"))
         assertTrue(prompt.contains("保持礼貌"))
-        assertEquals(0.3, f.system.settings().model.temperature, 0.0)
         assertEquals(0.4, f.payloads.single().getDouble("temperature"), 0.0)
+        assertEquals(256, f.payloads.single().getInt("max_tokens"))
     }
 
     @Test fun settingsLoadFailureDoesNotBecomeDefaults() {

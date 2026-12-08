@@ -17,38 +17,37 @@ class AiModelSystem internal constructor(private val repository: AiSettingsRepos
     fun settings(): AiSettings = synchronized(lock) { repository.load().publicSettings() }
 
     fun saveModel(model: ModelSettings, keyChange: KeyChange = KeyChange.Keep): AiSettings = synchronized(lock) {
-        val previous = repository.load()
-        val next = model.normalized()
-        val sameEndpoint = previous.model.sameEndpoint(next)
-        val key = when (keyChange) {
-            KeyChange.Keep -> if (sameEndpoint) previous.key else ""
-            KeyChange.Clear -> ""
-            is KeyChange.Replace -> keyChange.value.also {
-                require(it.length <= 8192 && it.none { c -> Character.isISOControl(c) }) { "INVALID_KEY" }
-            }.trim()
-        }
-        val retainConsent = previous.granted && sameEndpoint && key == previous.key
-        val changed = StoredSettings(next, key, previous.personalization,
-            if (retainConsent) previous.consentVersion else 0, if (retainConsent) previous.consentAt else 0,
-            previous.revision + 1)
-        repository.save(changed)
-        repository.load().publicSettings()
+        repository.update { previous ->
+            val next = model.normalized()
+            val sameEndpoint = previous.model.sameEndpoint(next)
+            val key = when (keyChange) {
+                KeyChange.Keep -> if (sameEndpoint) previous.key else ""
+                KeyChange.Clear -> ""
+                is KeyChange.Replace -> keyChange.value.also {
+                    require(it.length <= 8192 && it.none { c -> Character.isISOControl(c) }) { "INVALID_KEY" }
+                }.trim()
+            }
+            val retainConsent = previous.granted && sameEndpoint && key == previous.key
+            StoredSettings(next, key, previous.personalization,
+                if (retainConsent) previous.consentVersion else 0, if (retainConsent) previous.consentAt else 0,
+                previous.revision + 1)
+        }.publicSettings()
     }
 
     fun savePersonalization(value: Personalization): AiSettings = synchronized(lock) {
-        val previous = repository.load()
-        repository.save(StoredSettings(previous.model, previous.key, value, previous.consentVersion,
-            previous.consentAt, previous.revision + 1))
-        repository.load().publicSettings()
+        repository.update { previous ->
+            StoredSettings(previous.model, previous.key, value, previous.consentVersion,
+                previous.consentAt, previous.revision + 1)
+        }.publicSettings()
     }
 
     fun setCloudConsent(granted: Boolean): AiSettings = synchronized(lock) {
-        val previous = repository.load()
-        require(!granted || ready(previous)) { "NOT_CONFIGURED" }
-        repository.save(StoredSettings(previous.model, previous.key, previous.personalization,
-            if (granted) CONSENT_VERSION else 0, if (granted) now().coerceAtLeast(1) else 0,
-            previous.revision + 1))
-        repository.load().publicSettings()
+        repository.update { previous ->
+            require(!granted || ready(previous)) { "NOT_CONFIGURED" }
+            StoredSettings(previous.model, previous.key, previous.personalization,
+                if (granted) CONSENT_VERSION else 0, if (granted) now().coerceAtLeast(1) else 0,
+                previous.revision + 1)
+        }.publicSettings()
     }
 
     private fun ready(value: StoredSettings) = value.key.isNotBlank() &&
@@ -94,12 +93,13 @@ class AiModelSystem internal constructor(private val repository: AiSettingsRepos
         fun fact(attempt: Int, code: String, attributes: Map<String, String> = emptyMap()) {
             runCatching { observation(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code, attributes)) }
         }
+        val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext)
         for (attempt in 1..3) {
             validity()?.let { return AiResult.Failure(it, attempt - 1) }
             // Retain the proven strict-to-simple protocol; the third submission uses
             // the same simple contract, never treats unvalidated prose as a draft.
             val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.SIMPLE_JSON
-            val payload = AiProtocol.payload(snapshot.model, snapshot.personalization, safeContext, mode)
+            val payload = payloadFor(mode)
             fact(attempt, "ATTEMPT", mapOf("mode" to mode.name,
                 "wireDigest" to digest(payload.toString()), "contextCount" to safeContext.size.toString(),
                 "wireMessageCount" to payload.getJSONArray("messages").length().toString()))
@@ -148,7 +148,7 @@ class AiModelSystem internal constructor(private val repository: AiSettingsRepos
                         }
                         fact(attempt, decision.action.name, fields)
                         if (decision.action == AiAction.REPLY && !decision.draft.isNullOrBlank())
-                            return AiResult.Decision(decision.action, decision.reason, decision.detail,
+                            return AiResult.Decision(decision.reason, decision.detail,
                                 decision.draft, response.metadata, attempt)
                     }
                 }
@@ -157,7 +157,7 @@ class AiModelSystem internal constructor(private val repository: AiSettingsRepos
                 validity()?.let { return AiResult.Failure(it, attempt) }
                 fact(attempt, "LOCAL_FALLBACK")
                 // Local text policy, not another provider or a successful remote response.
-                return AiResult.Decision(AiAction.REPLY, "LOCAL_FALLBACK", null, "？？？",
+                return AiResult.Decision("LOCAL_FALLBACK", null, "？？？",
                     AiMetadata(snapshot.model.provider, snapshot.model.model), attempt, localFallback = true)
             }
             // Reuse the existing retry interval for both retry opportunities.

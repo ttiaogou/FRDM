@@ -23,7 +23,7 @@ internal class StoredSettings(val model: ModelSettings = ModelSettings(), val ke
 }
 internal interface AiSettingsRepository {
     fun load(): StoredSettings
-    fun save(value: StoredSettings)
+    fun update(transform: (StoredSettings) -> StoredSettings): StoredSettings
 }
 
 /** One encrypted, atomic store; missing or invalid keys never replace existing ciphertext. */
@@ -63,9 +63,9 @@ internal class AiSettingsStore(context: Context) : AiSettingsRepository {
         val raw = cipher.doFinal(bytes.copyOfRange(13, bytes.size))
         try {
             val j = JSONObject(String(raw, Charsets.UTF_8))
-            check(j.getInt("format") == 1)
+            check(j.getInt("format") in 1..2)
             val model = ModelSettings(AiProvider.valueOf(j.getString("provider")), j.getString("address"),
-                j.getString("model"), j.getDouble("temperature"), j.getInt("tokens"), j.getInt("timeout")).normalized()
+                j.getString("model"), j.getInt("timeout")).normalized()
             val secret = j.getString("key")
             require(secret.length <= 8192 && secret.none { Character.isISOControl(it) })
             val ids = j.getJSONArray("styles")
@@ -73,13 +73,13 @@ internal class AiSettingsStore(context: Context) : AiSettingsRepository {
                 j.getString("custom")), j.getInt("consentVersion"), j.getLong("consentAt"), j.getLong("revision"))
         } finally { raw.fill(0) }
     }
-    override fun save(value: StoredSettings) {
-        // Authentication of the previous version is mandatory before replacement.
-        load()
+    override fun update(transform: (StoredSettings) -> StoredSettings): StoredSettings {
+        // The sole owner transforms one authenticated snapshot before atomic replacement.
+        val value = transform(load())
         val m = value.model
-        val raw = JSONObject().put("format", 1).put("provider", m.provider.name)
-            .put("address", m.address).put("model", m.model).put("temperature", m.temperature)
-            .put("tokens", m.maxTokens).put("timeout", m.timeoutMillis).put("key", value.key)
+        val raw = JSONObject().put("format", 2).put("provider", m.provider.name)
+            .put("address", m.address).put("model", m.model)
+            .put("timeout", m.timeoutMillis).put("key", value.key)
             .put("styles", JSONArray(value.personalization.ids)).put("custom", value.personalization.custom)
             .put("consentVersion", value.consentVersion).put("consentAt", value.consentAt)
             .put("revision", value.revision).toString().toByteArray(Charsets.UTF_8)
@@ -98,5 +98,6 @@ internal class AiSettingsStore(context: Context) : AiSettingsRepository {
             actual.key == value.key && actual.personalization.ids == value.personalization.ids &&
             actual.personalization.custom == value.personalization.custom &&
             actual.consentVersion == value.consentVersion && actual.consentAt == value.consentAt) { "CONFIG_VERIFY_FAILED" }
+        return actual
     }
 }

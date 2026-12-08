@@ -39,7 +39,7 @@ sealed interface MessageMode {
 }
 class MessageRequest(val taskId: String, val mode: MessageMode)
 enum class MessageOutcome {
-    SENT, NO_REPLY, ALREADY_COMPLETED, FAILED, RETRYABLE, CANCELLED, SEND_UNKNOWN, IN_PROGRESS, IDENTITY_UNAVAILABLE
+    SENT, ALREADY_COMPLETED, FAILED, RETRYABLE, CANCELLED, SEND_UNKNOWN, IN_PROGRESS, IDENTITY_UNAVAILABLE
 }
 class MessageResult(val outcome: MessageOutcome, val reason: String, val confirmedSegments: Int = 0,
                     val returnedToParent: Boolean = false)
@@ -317,9 +317,7 @@ class MessageTransaction(
                             if (decision is AiResult.Failure)
                                 return@execution failKnown("AI_" + decision.code.name, MessageOutcome.FAILED)
                             decision as AiResult.Decision
-                            if (decision.action != AiAction.REPLY)
-                                return@execution failKnown("AI_FINAL_REPLY_MISSING", MessageOutcome.FAILED)
-                            decision.draft.orEmpty().lines().filter { it.isNotBlank() }.map { it.trim() }
+                            decision.draft.lines().filter { it.isNotBlank() }.map { it.trim() }
                         }
                     }
                     if (draft.isEmpty() || draft.size > 30 || draft.any { it.isBlank() || it.length > 2000 })
@@ -485,7 +483,7 @@ class MessageTransaction(
             catch (_: Exception) { null } ?: return result
         if (!target.matches(page) || !MessageParser.parse(page).chatCandidate || !runtime.isPageCurrent(auth, page)) return result
         val status = when (result.outcome) {
-            MessageOutcome.SENT, MessageOutcome.NO_REPLY, MessageOutcome.ALREADY_COMPLETED -> ChildResult.Status.COMPLETED
+            MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED -> ChildResult.Status.COMPLETED
             MessageOutcome.SEND_UNKNOWN -> ChildResult.Status.UNKNOWN
             MessageOutcome.CANCELLED -> ChildResult.Status.CANCELLED
             else -> ChildResult.Status.FAILED

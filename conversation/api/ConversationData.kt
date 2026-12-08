@@ -420,15 +420,6 @@ class ConversationData internal constructor(private val storage: ConversationSto
         replace(s, t, next); fact(DataFactKind.TASK_FAILED, next); next
     }
 
-    /** Legitimate WAIT/DO_NOT_REPLY completes the task without creating a send receipt. */
-    fun completeWithoutSend(scope: ConversationScope, taskId: String, claimId: String): ReplyTask =
-        synchronized(lock) {
-            val at = now(); val s = state(at); val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
-            if (t.segments.isNotEmpty()) fail(DataError.INVALID_STATE)
-            val next = change(t, TaskState.COMPLETED, at)
-            replace(s, t, next); fact(DataFactKind.TASK_COMPLETED, next); next
-        }
-
     private fun verifyTrigger(s: State, request: ReplyRequest) {
         if (request.triggerMessageId == null) return
         val trigger = s.histories.singleOrNull { it.scope == request.scope }?.rows?.singleOrNull {

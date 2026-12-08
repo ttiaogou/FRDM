@@ -90,14 +90,11 @@ class ModelSettings(
     val provider: AiProvider = AiProvider.DEEPSEEK,
     val address: String = provider.defaultAddress,
     val model: String = provider.defaultModel,
-    val temperature: Double = 0.3,
-    val maxTokens: Int = 256,
     val timeoutMillis: Int = 30_000
 ) {
     init {
         require(address.length <= 2048 && model.length <= 256 &&
-            !model.any { Character.isISOControl(it) } && temperature.isFinite() &&
-            temperature in 0.0..2.0 && maxTokens in 1..8192 &&
+            !model.any { Character.isISOControl(it) } &&
             timeoutMillis in 1000..180000) { "INVALID_MODEL_CONFIG" }
         if (address.isNotBlank()) {
             val uri = runCatching { URI(address.trim()) }.getOrNull()
@@ -107,11 +104,11 @@ class ModelSettings(
         }
     }
     internal fun normalized() = ModelSettings(provider, address.trim().trimEnd('/'), model.trim(),
-        temperature, maxTokens, timeoutMillis)
+        timeoutMillis)
     internal fun endpoint() = if (address.endsWith("/chat/completions")) address else address + "/chat/completions"
     internal fun sameEndpoint(other: ModelSettings) = provider == other.provider && address == other.address
     internal fun same(other: ModelSettings) = sameEndpoint(other) && model == other.model &&
-        temperature == other.temperature && maxTokens == other.maxTokens && timeoutMillis == other.timeoutMillis
+        timeoutMillis == other.timeoutMillis
 }
 
 sealed interface KeyChange {
@@ -129,7 +126,6 @@ class AiRequest(val requestId: String, val taskId: String, messages: List<AiMess
                 val isCurrent: () -> Boolean) {
     val messages = java.util.Collections.unmodifiableList(messages.toList())
 }
-enum class AiAction { REPLY, WAIT, DO_NOT_REPLY }
 enum class AiError {
     INVALID_CONTEXT, CANCELLED, CONFIG_STORAGE_FAILED, NOT_CONFIGURED, CLOUD_NOT_AUTHORIZED,
     SAFETY_BLOCKED, HTTP_401, HTTP_403, HTTP_404, HTTP_408, HTTP_413, HTTP_429, HTTP_5XX,
@@ -144,8 +140,9 @@ class AiMetadata(val provider: AiProvider, val model: String, val usage: AiUsage
                  val providerErrorCode: String? = null, val providerErrorType: String? = null,
                  val providerErrorParam: String? = null)
 sealed interface AiResult {
-    class Decision(val action: AiAction, val reason: String, val reasonDetail: String?,
-                   val draft: String?, val metadata: AiMetadata, val attempts: Int,
+    /** A successful generation always contains a reply. Remote no-reply stays internal. */
+    class Decision internal constructor(val reason: String, val reasonDetail: String?,
+                   val draft: String, val metadata: AiMetadata, val attempts: Int,
                    val localFallback: Boolean = false) : AiResult
     class Failure(val code: AiError, val attempts: Int = 0, val transient: Boolean = false,
                   val metadata: AiMetadata? = null) : AiResult
