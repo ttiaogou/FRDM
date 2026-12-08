@@ -296,7 +296,10 @@
         "failureRecoverySeparatesRetryFreshInputCancellationAndDeferral",
         "selectionAndDiscoveryRemainDeterministicAndReportDistinctFailureBoundaries",
         "diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics",
-        "fixedPluginSignalsMapToTheirExactFailureKinds"
+        "fixedPluginSignalsMapToTheirExactFailureKinds",
+        "cancellationTokenCannotRetireAnotherCallerOrItsSuccessor",
+        "disableRetiresOnlyMatchingOrUnpublishedSelection",
+        "managerConstructionIsRestrictedToItsExistingSharedFactory"
       ]
     },
     {

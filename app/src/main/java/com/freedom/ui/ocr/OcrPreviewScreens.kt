@@ -19,6 +19,7 @@ import android.widget.Toast
 import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.ocr.OcrLineResult
 import com.freedom.ocr.OcrManager
+import com.freedom.ocr.OcrRequestCancellation
 import com.freedom.ocr.OcrPluginCatalogEntry
 import com.freedom.ocr.OcrPluginDiscoveryReport
 import com.freedom.ocr.OcrPluginInstallAction
@@ -38,6 +39,7 @@ import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.Future
 
 /** OCR UI uses the process-owned Manager for both management and foreground image tests. */
@@ -76,6 +78,8 @@ class OcrPreviewScreens(
     private var selectionPending = false
     private var operationBusy = false
     private var recognizing = false
+    private var recognitionCancellation: OcrRequestCancellation? = null
+    private var pendingRecognitionBitmap: AtomicReference<Bitmap?>? = null
     private var operation: Future<*>? = null
     private var managerDialog: android.app.Dialog? = null
     private var reviewDialog: android.app.Dialog? = null
@@ -464,30 +468,38 @@ class OcrPreviewScreens(
 
     private fun recognizeSelectedImage() {
         val bitmap = selectedBitmap ?: return
-        if (operationBusy) return
+        if (disposed || operationBusy) return
         selectedBitmap = null
         val token = testGeneration
         val correlation = newOcrUiCorrelation()
+        val cancellation = OcrRequestCancellation()
+        val pendingBitmap = AtomicReference<Bitmap?>(bitmap)
+        recognitionCancellation = cancellation
+        pendingRecognitionBitmap = pendingBitmap
         operationBusy = true
         recognizing = true
         testStatus?.text = "正在通过本地插件识别所选图片…"
         updateTestControls()
         operation = worker.submit {
+            val ownedBitmap = pendingBitmap.getAndSet(null) ?: return@submit
             val result = try {
                 Result.success(manager.recognize(
-                    bitmap,
+                    ownedBitmap,
                     OcrOptions(),
                     correlationId = correlation,
                     allowActivityWake = allowActivityWake,
                     isRequestCurrent = { !disposed && testGeneration == token },
+                    cancellation = cancellation,
                 ))
             } catch (failure: Exception) {
                 Result.failure(failure)
             } finally {
-                bitmap.recycle()
+                ownedBitmap.recycle()
             }
             mainHandler.post {
                 if (!isTestCurrent(token)) return@post
+                recognitionCancellation = null
+                pendingRecognitionBitmap = null
                 operationBusy = false
                 recognizing = false
                 testStatus?.text = result.fold(
@@ -507,12 +519,20 @@ class OcrPreviewScreens(
     private fun cancelRecognition() {
         if (!recognizing) return
         testGeneration++
+        cancelOwnedRecognition()
         operation?.cancel(true)
-        manager.markTimedOut("OCR_UI_REQUEST_CANCELLED")
         recognizing = false
         operationBusy = false
         testStatus?.text = "识别已取消；迟到结果将被丢弃。"
         updateTestControls()
+    }
+
+    /** Retire only this screen's request; reclaim an image if its worker never started. */
+    private fun cancelOwnedRecognition() {
+        recognitionCancellation?.let(manager::cancelRequest)
+        recognitionCancellation = null
+        pendingRecognitionBitmap?.getAndSet(null)?.recycle()
+        pendingRecognitionBitmap = null
     }
 
     private fun closeTest(openManager: Boolean = true) {
@@ -520,10 +540,9 @@ class OcrPreviewScreens(
         testDialog = null
         testGeneration++
         selectionPending = false
+        cancelOwnedRecognition()
         operation?.cancel(true)
         operation = null
-        if (recognizing) manager.markTimedOut("OCR_UI_LEFT_TEST_SCREEN")
-        manager.releaseWhenIdle()
         recognizing = false
         operationBusy = false
         selectedBitmap?.recycle()
@@ -712,7 +731,6 @@ class OcrPreviewScreens(
         reviewDialog = null
         detailDialog = null
         diagnosticRegistration.close()
-        manager.releaseWhenIdle()
         worker.shutdownNow()
     }
 

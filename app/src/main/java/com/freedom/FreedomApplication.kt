@@ -30,7 +30,7 @@ class FreedomApplication : Application() {
         private set
     /** Lazily created, process-owned OCR Binder/request manager shared by every OCR UI entry. */
     val ocrManager: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        OcrManager(this, BuildConfig.VERSION_CODE.toLong())
+        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong())
     }
 
     /** One process-owned AI boundary; neither UI nor future business constructs another store. */

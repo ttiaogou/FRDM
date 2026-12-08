@@ -16,6 +16,38 @@ import org.junit.Test
 
 class OcrHostContractTest {
     @Test
+    fun cancellationTokenCannotRetireAnotherCallerOrItsSuccessor() {
+        val activeBusiness = OcrRequestCancellation().apply { claim() }
+        val queuedUi = OcrRequestCancellation()
+        assertFalse(queuedUi.cancelAgainst(activeBusiness))
+        assertTrue(queuedUi.isCancelled)
+        assertFalse(activeBusiness.isCancelled)
+        assertTrue(runCatching { queuedUi.claim() }.exceptionOrNull() is OcrRequestCancelledException)
+        assertTrue(runCatching { activeBusiness.claim() }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(activeBusiness.cancelAgainst(activeBusiness))
+        assertTrue(activeBusiness.isCancelled)
+        val successor = OcrRequestCancellation().apply { claim() }
+        assertFalse(activeBusiness.cancelAgainst(successor))
+        assertFalse(successor.isCancelled)
+    }
+
+    @Test
+    fun disableRetiresOnlyMatchingOrUnpublishedSelection() {
+        assertTrue(shouldRetireOcrBindingOnDisable(false, "p", "p"))
+        assertTrue(shouldRetireOcrBindingOnDisable(false, "p", null))
+        assertFalse(shouldRetireOcrBindingOnDisable(false, "p", "other"))
+        assertFalse(shouldRetireOcrBindingOnDisable(true, "p", "p"))
+        assertFalse(shouldRetireOcrBindingOnDisable(true, "p", null))
+    }
+
+    @Test
+    fun managerConstructionIsRestrictedToItsExistingSharedFactory() {
+        val constructors = OcrManager::class.java.declaredConstructors.filterNot { it.isSynthetic }
+        assertEquals(1, constructors.size)
+        assertTrue(java.lang.reflect.Modifier.isPrivate(constructors.single().modifiers))
+    }
+
+    @Test
     fun api23Through25AreRejectedBeforePluginPlatformCalls() {
         assertEquals(OcrPluginFailureKind.UNSUPPORTED_PLATFORM, ocrHostPlatformFailure(23))
         assertEquals(OcrPluginFailureKind.UNSUPPORTED_PLATFORM, ocrHostPlatformFailure(25))
