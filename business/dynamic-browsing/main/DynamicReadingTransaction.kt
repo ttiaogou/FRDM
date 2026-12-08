@@ -1,0 +1,283 @@
+package com.freedom.business.dynamicbrowsing
+
+import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.gesture.GestureExecutionContext
+import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.HorizontalPagingDirection
+import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
+import com.freedom.gesture.api.GestureStatus
+import com.freedom.reading.ImageDirection
+import com.freedom.reading.ReadingContent
+import com.freedom.reading.ReadingPolicy
+import com.freedom.reading.TimedSwipe
+import com.freedom.runtime.api.ActionResult
+import com.freedom.runtime.api.ChildAuthorization
+import com.freedom.runtime.api.ChildResult
+import com.freedom.runtime.api.PageSnapshot
+import com.freedom.runtime.api.PublicRuntime
+import com.freedom.runtime.api.RuntimeActionReceipt
+import com.freedom.runtime.api.RuntimeTransaction
+import com.freedom.transactions.navigation.createComponentReturn
+import java.util.UUID
+import kotlin.random.Random
+
+/** One authorized visit; the runtime owns scheduling and physical action exclusivity. */
+internal class DynamicReadingTransaction(
+    private val runtime: PublicRuntime,
+    private val text: DynamicText,
+    private val origin: FeedShape,
+    private val slot: Int,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val random: Random = Random.Default
+) : RuntimeTransaction {
+    override val id = "dynamic-detail-" + UUID.randomUUID()
+    override val needsPageText = true
+
+    private enum class Kind { ENTRY, VERTICAL, HORIZONTAL, COMMENTS }
+    private class Pending(
+        val owner: ChildAuthorization, val version: Long, val id: String, val kind: Kind,
+        val before: ReadingSurface?, val expectedImage: Int?
+    ) {
+        @Volatile var status: GestureStatus? = null
+        var stableAt: Long? = null
+        var stableVersion = 0L
+    }
+    private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null, val expected: Int? = null)
+    private val returning = createComponentReturn(runtime)
+    @Volatile private var pending: Pending? = null
+    private var owner: ChildAuthorization? = null
+    private var entered: ReadingKind? = null
+    private var phase: ReadingKind? = null
+    private var started = 0L
+    private var deadline = 0L
+    private var actions = emptyList<Turn>()
+    private var index = 0
+    private var commentWanted = false
+    private var commentAttempted = false
+    private var returnRequested = false
+    private var result = ChildResult.Status.COMPLETED
+
+    override fun onActionResult(receipt: RuntimeActionReceipt) {
+        pending?.let {
+            if (receipt.authorization === it.owner && receipt.pageVersion == it.version && receipt.result.id == it.id)
+                it.status = receipt.result.status
+        }
+        returning.onActionResult(receipt)
+    }
+
+    private fun active(auth: ChildAuthorization) =
+        !Thread.currentThread().isInterrupted && auth.owner == id &&
+            auth.businessId == "dynamic-browsing" && runtime.isCurrent(auth)
+
+    private fun owns(surface: ReadingSurface?) =
+        surface != null && when (entered) {
+            ReadingKind.IMAGE -> surface.kind == ReadingKind.IMAGE ||
+                (commentAttempted && surface.kind == ReadingKind.IMAGE_COMMENTS)
+            else -> surface.kind == entered
+        }
+
+    fun execute(auth: ChildAuthorization): Long? {
+        if (!active(auth) || (owner != null && owner !== auth)) return null
+        owner = auth
+        val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
+            ?.takeIf { runtime.isPageCurrent(auth, it) } ?: return null
+        val feed = DynamicFeed.read(page)
+        val observed = DynamicReadingPage.read(page)
+        pending?.let { p ->
+            val status = p.status ?: return null
+            if (page.version <= p.version) return null
+            when (p.kind) {
+                Kind.ENTRY -> when {
+                    status == GestureStatus.NOT_DISPATCHED && feed?.shape == origin -> pending = null
+                    status != GestureStatus.NOT_DISPATCHED && observed != null &&
+                        observed.kind != ReadingKind.IMAGE_COMMENTS && feed == null -> {
+                        entered = observed.kind
+                        pending = null
+                    }
+                    feed != null -> {
+                        if (!stable(p, page)) return 500L
+                        pending = null
+                        result = ChildResult.Status.FAILED
+                        returnRequested = true
+                    }
+                    else -> return fault(auth, "DYNAMIC_ENTRY_UNCONFIRMED")
+                }
+                Kind.VERTICAL, Kind.HORIZONTAL -> {
+                    if (feed != null) {
+                        pending = null
+                        result = ChildResult.Status.FAILED
+                        returnRequested = true
+                    } else {
+                        if (!owns(observed) || observed?.kind != phase) return fault(auth, "DYNAMIC_READING_PHASE_CHANGED")
+                        val progressed = if (p.kind == Kind.HORIZONTAL)
+                            observed?.position?.current == p.expectedImage && observed?.position?.total == p.before?.position?.total
+                        else observed?.progress != p.before?.progress
+                        if (status != GestureStatus.NOT_DISPATCHED && progressed) index++
+                        else {
+                            if (status != GestureStatus.NOT_DISPATCHED && clock() < deadline &&
+                                observed?.bottom != true && !stable(p, page)) return 250L
+                            index = actions.size
+                        }
+                        pending = null
+                    }
+                }
+                Kind.COMMENTS -> when {
+                    observed?.kind == ReadingKind.IMAGE_COMMENTS &&
+                        status != GestureStatus.NOT_DISPATCHED && observed.position == p.before?.position -> {
+                        pending = null
+                        phase = null
+                    }
+                    observed?.kind == ReadingKind.IMAGE -> {
+                        if (status != GestureStatus.NOT_DISPATCHED && !stable(p, page)) return 500L
+                        pending = null
+                        returnRequested = true
+                    }
+                    feed != null -> {
+                        pending = null
+                        result = ChildResult.Status.FAILED
+                        returnRequested = true
+                    }
+                    else -> return fault(auth, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED")
+                }
+            }
+        }
+        if (returnRequested) return finish(auth)
+        if (entered == null) {
+            if (feed == null) return null
+            val target = feed.cards.singleOrNull { it.slot == slot }?.takeIf { feed.shape == origin }
+            if (target == null) {
+                result = ChildResult.Status.FAILED
+                returnRequested = true
+                return finish(auth)
+            }
+            val region = target.safeRegions.randomOrNull(random) ?: return null
+            return submit(auth, page, Kind.ENTRY, tap(region), null)
+        }
+        if (feed != null) {
+            result = ChildResult.Status.FAILED
+            returnRequested = true
+            return finish(auth)
+        }
+        val surface = observed?.takeIf(::owns) ?: return fault(auth, "DYNAMIC_DETAIL_UNCONFIRMED")
+        if (surface.kind == ReadingKind.VIDEO) {
+            returnRequested = true
+            return finish(auth)
+        }
+        if (phase == null && !plan(auth, page, surface)) return null
+        if (phase != surface.kind) return fault(auth, "DYNAMIC_READING_PHASE_CHANGED")
+        if (surface.bottom) index = actions.size
+        val now = clock()
+        if (now >= deadline) {
+            val comment = surface.commentControl
+            if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted && comment != null) {
+                commentAttempted = true
+                return submit(auth, page, Kind.COMMENTS, tap(comment), surface)
+            }
+            returnRequested = true
+            return finish(auth)
+        }
+        val next = actions.getOrNull(index) ?: return (deadline - now).coerceAtLeast(1L)
+        val due = started + next.timing.startOffsetMs
+        if (now < due) return (due - now).coerceAtLeast(1L)
+        val viewport = surface.viewport
+        if (deadline - now < next.timing.durationMs || viewport == null) {
+            index = actions.size
+            return (deadline - now).coerceAtLeast(1L)
+        }
+        if (next.direction != null) {
+            val pos = surface.position
+            val expected = next.expected
+            val delta = if (next.direction == ImageDirection.LEFT) 1 else -1
+            if (pos == null || expected == null || expected != pos.current + delta || expected !in 1..pos.total) {
+                index = actions.size
+                return (deadline - now).coerceAtLeast(1L)
+            }
+            val direction = if (next.direction == ImageDirection.LEFT) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
+            return submit(auth, page, Kind.HORIZONTAL, GestureIntent.HorizontalPagingSwipe(rect(viewport), direction), surface, expected)
+        }
+        return submit(auth, page, Kind.VERTICAL, GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L), surface)
+    }
+
+    private fun plan(auth: ChildAuthorization, page: PageSnapshot, surface: ReadingSurface): Boolean {
+        val start = clock()
+        val body = text.count(auth, page, surface.body, 1_000L)
+        val comments = text.count(auth, page, surface.comments, (1_000L - (clock() - start)).coerceAtLeast(0))
+        if (!active(auth) || !runtime.isPageCurrent(auth, page)) return false
+        val richness = ReadingPolicy.assess(ReadingContent(body, comments, surface.images, surface.commentCount, surface.likes))
+        started = start
+        phase = surface.kind
+        index = 0
+        val position = surface.position
+        if (surface.kind == ReadingKind.IMAGE && position != null) {
+            commentWanted = richness.readComments
+            val plan = ReadingPolicy.imagePlan(position, 2_400L, random)
+            deadline = start + plan.totalMs
+            actions = plan.turns.map { Turn(it.timing, it.direction, it.expectedIndex) }
+        } else {
+            val plan = ReadingPolicy.verticalPlan(richness, 1_800L, random)
+            deadline = start + plan.totalMs
+            actions = if (surface.kind == ReadingKind.IMAGE) emptyList() else plan.swipes.map { Turn(it) }
+            if (surface.kind == ReadingKind.IMAGE) commentWanted = richness.readComments
+        }
+        return true
+    }
+
+    private fun stable(p: Pending, page: PageSnapshot): Boolean {
+        val first = p.stableAt
+        if (first == null) {
+            p.stableAt = page.capturedAtMillis
+            p.stableVersion = page.version
+            return false
+        }
+        return page.version > p.stableVersion && page.capturedAtMillis - first >= 500L
+    }
+
+    private fun submit(auth: ChildAuthorization, page: PageSnapshot, kind: Kind, intent: GestureIntent,
+                       before: ReadingSurface?, expected: Int? = null): Long? {
+        if (!active(auth) || !runtime.isPageCurrent(auth, page)) return null
+        val coordinates = runtime.gestureCoordinates(auth, page) ?: return null
+        if ((kind == Kind.VERTICAL || kind == Kind.HORIZONTAL) &&
+            deadline - clock() < (actions.getOrNull(index)?.timing?.durationMs ?: Long.MAX_VALUE)) {
+            index = actions.size
+            return (deadline - clock()).coerceAtLeast(1L)
+        }
+        val request = GestureIntentRequest(UUID.randomUUID().toString(), intent,
+            GestureExecutionContext(coordinates), "dynamic-" + kind.name.lowercase())
+        val step = Pending(auth, page.version, request.id, kind, before, expected)
+        pending = step
+        return when (val submitted = runtime.submitAction(auth, page.version, request)) {
+            is ActionResult.Submitted -> 250L
+            is ActionResult.Rejected -> {
+                if (submitted.reason == ActionResult.Reason.ACTION_PENDING) {
+                    if (step.status == null) step.status = GestureStatus.UNKNOWN
+                } else {
+                    pending = null
+                    if (kind == Kind.VERTICAL || kind == Kind.HORIZONTAL) index = actions.size
+                    if (kind == Kind.COMMENTS) returnRequested = true
+                }
+                null
+            }
+        }
+    }
+
+    private fun finish(auth: ChildAuthorization): Long? {
+        if (!active(auth)) return null
+        val page = returning.returnTo(auth,
+            sourceMatches = { owns(DynamicReadingPage.read(it)) },
+            destination = { DynamicFeed.read(it) != null },
+            control = { DynamicReadingPage.read(it)?.takeIf(::owns)?.close }) ?: return null
+        if (!runtime.isPageCurrent(auth, page)) return null
+        return if (runtime.completeChild(auth, page.version, ChildResult(result, true))) 500L else null
+    }
+
+    private fun fault(auth: ChildAuthorization, code: String): Long? {
+        runtime.reportPageFault(auth, code)
+        return null
+    }
+
+    private fun rect(b: ScreenBounds) = ScreenRect(b.left, b.top, b.right, b.bottom)
+    private fun tap(b: ScreenBounds) = GestureIntent.Tap(rect(b), rect(b), 90L)
+}
