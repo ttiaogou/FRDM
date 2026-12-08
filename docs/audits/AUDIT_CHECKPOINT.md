@@ -1,5 +1,12 @@
 # Main 检查点
 
+## MSG-R1 消息识别与解析技术纠正（CI_PENDING）
+
+- 用户授权仅 main；初始 HEAD `9fb45532ec2e4b002a42efb187598e441e02e208`，基线 CI 48039546249 success。PP-DEV `b61a5b7eed16bdbefa381ceb5146ae64a2ac4412` 仅读取其正向消息归属、正式正文、OCR 候选及头像 ID 技术依据，不搬运源码。
+- 在原 MomoMessages.kt 删除卡片枚举/黑名单、动态和互动分类、文案枚举、祖先名称和气泡/头像几何方向推断；完整非消息行按 AUXILIARY 排除，正式载荷缺证及截断仍不冒充非消息。方向仅由同根唯一合法头像容器 ID 决定。保留原有截图及授权边界、媒体正向分类、原始文本和结构证据。
+- 移除解析层先到先得 OCR 配额，由原 MessageVisualOcr 的 20 个目标/60 秒预算对最新行优先执行，输出顺序不变；超预算仍保留结构与未识别证据。现有 Unicode 带文字标签/独立区域复认算法保留，补充 🈶 语义保护；未经真机校准的普通 OCR 0.80 门槛不修改。
+- 原四项方向/卡片行为测试按已授权退役契约更名并登记：sameRootAvatarIsTheOnlyDirectionAuthority、conflictingAvatarIdsAndMultipleRootsStayUnknown、missingAvatarContainerNeverUsesGeometryOrImageHints、arbitraryNonMessagePresentationsDoNotBlockEffectiveMessages；保留冲突、多根、截断及不可确认保护，增加新未知展示、有效顺序、OCR 配额和 Unicode 断言。未运行本地完整 Android 测试，待既有远端 CI；真实陌陌节点/高亮 OCR 设备样本 NOT_RUN，不核销。公共事务稳定 ID/有效未读尾部及发送恢复仍属 MSG-R3；AI 属 MSG-R2，不修改其他模块或规范。
+
 ## MSG-02 OCR 补齐（CI_PENDING）
 
 - 整合基线 `e2ae14052442ab2a45303df30bc25e475f005d94`，保留 OCR-04 远端证据；原节点源码 82995457 的 CI 47981464077 已通过。MP09–12 使用现有 runtime 当前叶授权/真实页面实例、现有 accessibility 唯一查询入口截图，API34+目标窗口、API30–33 默认显示精确坐标及遮挡校验后只交付目标区域，不保存图片；API26–29 明确不可用，不新增投屏权限或降级旁路。

@@ -9,8 +9,8 @@ import com.freedom.runtime.api.OperationAuthorization
 import com.freedom.runtime.api.PageSnapshot
 
 enum class MessageDirection { INCOMING, OUTGOING, UNKNOWN }
-enum class DirectionEvidence { SAME_ROOT_AVATAR, ANCESTOR, BUBBLE, BUBBLE_AND_AVATAR, AMBIGUOUS }
-enum class MessageKind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, CARD, DYNAMIC, INTERACTIVE, SYSTEM, UNKNOWN }
+enum class DirectionEvidence { SAME_ROOT_AVATAR, AMBIGUOUS }
+enum class MessageKind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, SYSTEM, UNKNOWN }
 enum class ContentQuality { VERIFIED, UNEXPOSED, AMBIGUOUS, NOT_TEXT }
 enum class TokenKind { TEXT, EMOJI, PLACEHOLDER }
 enum class TokenSource { NODE, OCR_LINE, OCR_REGION }
@@ -22,6 +22,7 @@ enum class OcrFailure {
     CAPTURE_UNAVAILABLE, STALE, BUDGET, RECOGNITION_FAILED, INVALID_RESULT,
     NO_TEXT, AMBIGUOUS, LOW_CONFIDENCE, NON_TEXT
 }
+/** AUXILIARY is a fully observed row with no positive message payload; never a message. */
 enum class RowStatus { CONFIRMED, UNKNOWN_DIRECTION, UNRESOLVED, OCR_REQUIRED, AUXILIARY }
 enum class ObservationStatus { COMPLETE, PARTIAL, OCR_REQUIRED, NOT_CHAT, NO_UNIQUE_LIST, TRUNCATED, STALE }
 

@@ -84,36 +84,42 @@ class MessageParserTest {
         assertNull(r.rows[2].textProjection)
     }
 
-    @Test fun appliesSameRootMarkersAndCounterintuitiveAncestorNames() {
+    @Test fun sameRootAvatarIsTheOnlyDirectionAuthority() {
         val r = MessageParser.parse(page(listOf(row(), row(220, marks = emptyList(), hint = "message_layout_leftcontainer"),
             row(320, marks = emptyList(), hint = "message_layout_rightcontainer"),
-            row(420, marks = listOf("message_layout_avatarcontainer")))))
-        assertEquals(listOf(MessageDirection.INCOMING, MessageDirection.OUTGOING, MessageDirection.INCOMING,
+            row(420, marks = listOf("message_layout_avatarcontainer"), hint = "message_layout_rightcontainer"))))
+        assertEquals(listOf(MessageDirection.INCOMING, MessageDirection.UNKNOWN, MessageDirection.UNKNOWN,
             MessageDirection.OUTGOING), r.rows.map { it.direction })
         assertEquals(DirectionEvidence.SAME_ROOT_AVATAR, r.rows[0].directionEvidence)
-        assertEquals(DirectionEvidence.ANCESTOR, r.rows[1].directionEvidence)
+        assertEquals(DirectionEvidence.AMBIGUOUS, r.rows[1].directionEvidence)
+        assertEquals(DirectionEvidence.SAME_ROOT_AVATAR, r.rows[3].directionEvidence)
+        assertNull(r.rows[1].textProjection)
+        assertNull(r.rows[2].textProjection)
     }
 
-    @Test fun conflictingMarkersNeverFallbackToGeometryAndMultipleRootsStayUnknown() {
-        val conflict = row(marks = listOf("message_iv_avatar_container"), hint = "message_layout_leftcontainer")
+    @Test fun conflictingAvatarIdsAndMultipleRootsStayUnknown() {
+        val independent = row(marks = listOf("message_iv_avatar_container"), hint = "message_layout_leftcontainer")
         val multiple = row(220, marks = listOf("message_iv_avatar_container", "message_layout_avatarcontainer"))
         val second = node("message_root", ScreenBounds(0, 320, 1000, 400))
         val roots = row(320, extra = listOf(second))
-        val r = MessageParser.parse(page(listOf(conflict, multiple, roots)))
+        val r = MessageParser.parse(page(listOf(independent, multiple, roots)))
         assertEquals(ObservationStatus.PARTIAL, r.status)
-        assertTrue(r.rows.all { it.direction == MessageDirection.UNKNOWN && it.textProjection == null })
+        assertEquals(MessageDirection.INCOMING, r.rows.first().direction)
+        assertEquals("你好", r.rows.first().textProjection)
+        assertTrue(r.rows.drop(1).all { it.direction == MessageDirection.UNKNOWN && it.textProjection == null })
         assertEquals(RowStatus.UNRESOLVED, r.rows.last().status)
+        assertFalse(r.structureComplete)
     }
 
-    @Test fun geometryIsOnlyUsedWhenExplicitDirectionIsAbsentAndAvatarCanConflict() {
+    @Test fun missingAvatarContainerNeverUsesGeometryOrImageHints() {
         val middle = row(220, marks = emptyList(), x = 400)
         val outgoing = row(320, marks = emptyList(), x = 700)
         val avatar = node("message_avatar", ScreenBounds(900, 425, 950, 480), "android.widget.ImageView")
         val conflict = row(420, marks = emptyList(), extra = listOf(avatar))
         val r = MessageParser.parse(page(listOf(row(marks = emptyList()), middle, outgoing, conflict)))
-        assertEquals(listOf(MessageDirection.INCOMING, MessageDirection.UNKNOWN, MessageDirection.OUTGOING,
-            MessageDirection.UNKNOWN), r.rows.map { it.direction })
-        assertEquals(DirectionEvidence.BUBBLE, r.rows.first().directionEvidence)
+        assertTrue(r.rows.all { it.direction == MessageDirection.UNKNOWN &&
+            it.directionEvidence == DirectionEvidence.AMBIGUOUS && it.textProjection == null })
+        assertFalse(r.structureComplete)
     }
 
     @Test fun nativeTextAndEmojiPreserveOriginalAndUnknownGraphicsNeverBecomeText() {
@@ -133,13 +139,15 @@ class MessageParserTest {
     @Test fun classifiesScopedMediaWithoutReadingItsDecorationAsMessageText() {
         val image = node("message_image", ScreenBounds(110, 130, 280, 180), "android.widget.ImageView")
         val nestedImage = node("message_image", ScreenBounds(110, 230, 280, 280), "android.widget.ImageView")
-        val card = node("share_card", ScreenBounds(100, 225, 300, 290), children = listOf(nestedImage))
+        val presentation = node("unseen_presentation_type", ScreenBounds(100, 225, 300, 290), children = listOf(nestedImage))
         val outside = node("message_image", ScreenBounds(110, 330, 280, 380), "android.widget.ImageView")
         val r = MessageParser.parse(page(listOf(row(text = null, inner = listOf(image)),
-            row(220, text = null, inner = listOf(card)), row(320, text = null, inner = emptyList(), extra = listOf(outside)))))
+            row(220, text = null, inner = listOf(presentation)), row(320, text = null, inner = emptyList(), extra = listOf(outside)))))
         assertEquals(MessageKind.IMAGE, r.rows[0].kind)
-        assertEquals(MessageKind.CARD, r.rows[1].kind)
+        assertEquals(MessageKind.UNKNOWN, r.rows[1].kind)
+        assertEquals(RowStatus.AUXILIARY, r.rows[1].status)
         assertEquals(MessageKind.UNKNOWN, r.rows[2].kind)
+        assertEquals(RowStatus.UNRESOLVED, r.rows[2].status)
         assertTrue(r.rows.all { it.textProjection == null })
     }
 
@@ -153,6 +161,10 @@ class MessageParserTest {
         val missingId = MessageParser.parse(page(listOf(row(text = "未证实", hint = "message_layout_rightcontainer", id = ""))))
         assertEquals(RowStatus.OCR_REQUIRED, missingId.rows.single().status)
         assertNull(missingId.rows.single().rawText)
+        // Parser proves all rows; the existing execution budget belongs only to the OCR adapter.
+        val many = MessageParser.parse(page(List(21) { row(120 + it * 30, text = null) }))
+        assertTrue(many.structureComplete)
+        assertEquals(21, many.rows.count { it.status == RowStatus.OCR_REQUIRED })
     }
 
     @Test fun identityDoesNotDependOnTextRevisionOrFollowingRow() {
@@ -272,12 +284,21 @@ class MessageParserTest {
         assertFalse(emoji.tokens.single().verified)
     }
 
-    @Test fun scopedDynamicAndInteractiveCardTypesDoNotExposeCardLabels() {
-        val dynamic = node("publish_dynamic", ScreenBounds(110, 130, 280, 180), children = emptyList())
-        val game = node("game_content", ScreenBounds(110, 230, 280, 280), children = emptyList())
-        val result = MessageParser.parse(page(listOf(row(inner = listOf(dynamic)), row(220, inner = listOf(game)))))
-        assertEquals(listOf(MessageKind.DYNAMIC, MessageKind.INTERACTIVE), result.rows.map { it.kind })
-        assertTrue(result.rows.all { it.textProjection == null })
+    @Test fun arbitraryNonMessagePresentationsDoNotBlockEffectiveMessages() {
+        val dynamic = node("publish_dynamic", ScreenBounds(110, 230, 280, 280), children = emptyList())
+        val game = node("game_content", ScreenBounds(110, 330, 280, 380), children = emptyList())
+        val label = node("brand_new_title", ScreenBounds(110, 430, 280, 480), "android.widget.TextView", "推荐内容")
+        val unknown = node("new_presentation_2026", ScreenBounds(100, 425, 300, 490), children = listOf(label))
+        val bare = node("unknown_presentation", ScreenBounds(0, 520, 1000, 580), "android.widget.TextView", "新内容")
+        val result = MessageParser.parse(page(listOf(row(text = "甲"), row(220, inner = listOf(dynamic)),
+            row(320, inner = listOf(game)), row(420, inner = listOf(unknown)), bare, row(620, text = "乙"))))
+        assertEquals(ObservationStatus.COMPLETE, result.status)
+        assertTrue(result.structureComplete)
+        assertTrue(result.rows.subList(1, 5).all { it.status == RowStatus.AUXILIARY &&
+            it.kind == MessageKind.UNKNOWN && it.textProjection == null && it.ocrRegion == null })
+        assertEquals(listOf("甲", "乙"), result.rows.filter { it.status == RowStatus.CONFIRMED }.map { it.textProjection })
+        val incomplete = node("new_presentation_2026", ScreenBounds(0, 420, 1000, 490), truncated = true)
+        assertFalse(MessageParser.parse(page(listOf(row(), incomplete))).structureComplete)
     }
 
     @Test fun textBearingUnicodeLabelsRemainTextWithoutChangingRawGraphemes() {
@@ -289,6 +310,9 @@ class MessageParserTest {
         assertTrue(result.tokens.any { it.kind == TokenKind.EMOJI && it.value == "😊" })
         assertEquals("AB", ContentSeparation.project(pixels(), listOf(
             line("🆎", ScreenBounds(4, 4, 20, 20)))).text)
+        val encoded = MessageParser.parse(page(listOf(row(text = "🈶 吗")))).rows.single()
+        assertEquals("🈶 吗", encoded.rawText)
+        assertEquals("有 吗", encoded.textProjection)
     }
 
     @Test fun independentlyVerifiedLeadingAndTrailingGraphicsKeepTheirOrderAndGap() {
@@ -616,6 +640,12 @@ class MessageParserTest {
         }
         assertNull(encoded.text)
         assertEquals("🈶吗", encoded.raw)
+        val corroborated = ContentSeparation.project(p, listOf(line("🈶 吗", ScreenBounds(4, 6, 70, 30)))) { crop ->
+            if (crop.left == 18) listOf(line("吗", ScreenBounds(4, 7, 40, 28)))
+            else listOf(line("有", ScreenBounds(4, 8, 16, 24)))
+        }
+        assertEquals("🈶 吗", corroborated.raw)
+        assertEquals("有 吗", corroborated.text)
     }
 
     @Test fun edgeCharacterRemovalRequiresPositiveNontextEvidenceAndFullGraphicCoverage() {

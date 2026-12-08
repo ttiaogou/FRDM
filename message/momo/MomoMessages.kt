@@ -21,28 +21,16 @@ internal object MomoMessages {
     private val bodies = setOf("message_tv_layouttextview", "message_text", "msg_text", "chat_content", "bubble_text")
     private val ignored = setOf("message_tv_timestamp", "message_tv_noticemessage", "tv_show", "rd_tv_show",
         "tv_tips", "tv_desc", "tv_loading_tips")
-    private val outgoing = setOf("msg_right", "message_right", "right_message", "send_msg", "sent_msg",
-        "outgoing", "sender", "mine", "self", "message_layout_leftcontainer")
-    private val incoming = setOf("msg_left", "message_left", "left_message", "receive_msg", "received_msg",
-        "incoming", "receiver", "other", "message_layout_rightcontainer")
+    private val payloadLayouts = setOf("message_layout_leftcontainer", "message_layout_rightcontainer",
+        CONTAINER, "message_bubble")
     private val media = mapOf(
         MessageKind.IMAGE to setOf("msg_image", "message_image", "chat_image", "photo_content", "image_content", "message_gifview"),
         MessageKind.VOICE to setOf("msg_voice", "message_voice", "voice_wave", "audio_message"),
-        MessageKind.VIDEO to setOf("msg_video", "message_video", "video_content"),
-        MessageKind.CARD to setOf("msg_card", "message_card", "share_card", "link_card", "profile_card"),
-        MessageKind.DYNAMIC to setOf("card_view", "dynamic", "feed", "publish_dynamic"),
-        MessageKind.INTERACTIVE to setOf("cardcontainer", "game_content")
+        MessageKind.VIDEO to setOf("msg_video", "message_video", "video_content")
     )
-    private val cardLike = media.getValue(MessageKind.CARD) + media.getValue(MessageKind.DYNAMIC) +
-        media.getValue(MessageKind.INTERACTIVE) + setOf("message_btn_ai_chat", "message_btn_game_together",
-        "message_btn_gift_or_loc", "message_btn_gotoaudio", "message_btn_openemotes",
-        "message_btn_selectpic", "message_open_emotes_view")
-    private val uiLabels = setOf("是否关注对方", "关注后可以订阅对方动态", "通过随机匹配向你打招呼",
-        "来自在线推荐", "关注", "已关注", "取消关注", "发送", "语音", "图片", "更多", "表情",
-        "拍摄", "按住说话", "通过敲敲向你打招呼")
-    private val uiSeparators = Regex("[\\s\\p{Punct}，。！？、：；（）【】《》“”‘’·…]+")
-    private val clock = Regex("^(?:[01]?\\d|2[0-3]):[0-5]\\d$")
-    private val date = Regex("^(?:今天|昨天|前天|星期[一二三四五六日天]|周[一二三四五六日天]|\\d{1,2}月\\d{1,2}日|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2})$")
+    private val mediaIds = media.values.flatten().toSet()
+    private const val INCOMING_AVATAR = "message_iv_avatar_container"
+    private const val OUTGOING_AVATAR = "message_layout_avatarcontainer"
 
     private class Entry(val node: NodeSnapshot, val parents: List<NodeSnapshot>) {
         val id get() = resource(node)
@@ -56,8 +44,6 @@ internal object MomoMessages {
     private fun good(b: ScreenBounds) = b.left < b.right && b.top < b.bottom
     private fun contains(a: ScreenBounds, b: ScreenBounds) = good(a) && good(b) &&
         b.left >= a.left && b.top >= a.top && b.right <= a.right && b.bottom <= a.bottom
-    private fun overlaps(a: ScreenBounds, b: ScreenBounds) = good(a) && good(b) &&
-        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
     private fun visible(e: Entry) = e.node.visibleToUser && good(e.node.bounds) &&
         e.trail.none { it.password || it.editable }
     private fun <T> frozen(v: List<T>): List<T> = Collections.unmodifiableList(ArrayList(v))
@@ -108,11 +94,8 @@ internal object MomoMessages {
             .thenBy { it.value.bounds.bottom }.thenBy { it.index })
         val rows = ArrayList<MessageRow>()
         var previous: ScreenBounds? = null
-        var ocrCount = 0
         for ((index, node) in ordered) {
-            val row = parseRow(index, node, list.bounds, previous, ocrCount < 20)
-            rows += row
-            if (row.ocrRegion != null) ocrCount++
+            rows += parseRow(index, node, list.bounds, previous)
             previous = node.bounds
         }
         val status = when {
@@ -124,8 +107,7 @@ internal object MomoMessages {
         return result(true, status, list.bounds, rows)
     }
 
-    private fun parseRow(index: Int, row: NodeSnapshot, list: ScreenBounds, previous: ScreenBounds?,
-                         allowOcr: Boolean): MessageRow {
+    private fun parseRow(index: Int, row: NodeSnapshot, list: ScreenBounds, previous: ScreenBounds?): MessageRow {
         val scanned = scan(row, 64)
         val entries = scanned.entries
         val timestamp = entries.filter { it.id == "message_tv_timestamp" && visible(it) }
@@ -138,27 +120,27 @@ internal object MomoMessages {
                   tokens: List<MessageToken> = emptyList(), projection: String? = null,
                   crop: ScreenBounds? = null,
                   projectionStatus: ProjectionStatus = if (projection == null) ProjectionStatus.NONE else
-                      if (tokens.any { it.kind != TokenKind.TEXT }) ProjectionStatus.PARTIAL else ProjectionStatus.COMPLETE): MessageRow {
+                      if (tokens.any { it.kind != TokenKind.TEXT }) ProjectionStatus.PARTIAL else ProjectionStatus.COMPLETE,
+                  structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED, RowStatus.AUXILIARY)): MessageRow {
             // Text and following rows are excluded from the visual identity. Geometry is provisional.
             val identity = digest(listOf(index, row.bounds, bubble, avatar, direction, timestamp,
                 previous, structure).joinToString("\u001f"))
             return MessageRow(index, row.bounds, bubble, avatar, direction, evidence, kind, status, quality,
-                raw, frozen(tokens), projection, timestamp, identity, digest(raw.orEmpty()), crop, projectionStatus)
+                raw, frozen(tokens), projection, timestamp, identity, digest(raw.orEmpty()), crop, projectionStatus,
+                structureConfirmed = structureConfirmed)
         }
         fun unresolved() = build(MessageKind.UNKNOWN, RowStatus.UNRESOLVED, ContentQuality.AMBIGUOUS)
         if (!scanned.complete || !contains(list, row.bounds)) return unresolved()
         val roots = entries.filter { it.id == ROOT }
-        val hasBodyAnchor = entries.any { it.id in bodies || it.id == CONTENT || it.id == CONTAINER }
         val notice = entries.filter { it.id == "message_tv_noticemessage" && visible(it) }
-        if (roots.isEmpty() && !hasBodyAnchor) {
+        fun nonMessage() = build(MessageKind.UNKNOWN, RowStatus.AUXILIARY, ContentQuality.NOT_TEXT)
+        if (roots.isEmpty()) {
+            // A complete row without positive payload evidence is outside the message sequence.
+            // A misplaced formal payload is unresolved, not proof of a non-message.
+            if (entries.any { it.id in bodies || it.id in mediaIds } || notice.size > 1) return unresolved()
             if (notice.size == 1) return build(MessageKind.SYSTEM, RowStatus.CONFIRMED, ContentQuality.NOT_TEXT,
                 raw = notice.single().node.text)
-            if (notice.size > 1) return unresolved()
-            val labels = entries.filter { visible(it) && it.node.children.isEmpty() &&
-                !it.node.text.isNullOrBlank() }
-            if (labels.isNotEmpty() && labels.all { it.id in ignored || auxiliary(it.node.text.orEmpty()) })
-                return build(MessageKind.UNKNOWN, RowStatus.AUXILIARY, ContentQuality.NOT_TEXT)
-            return unresolved()
+            return nonMessage()
         }
         val root = roots.singleOrNull()?.node?.takeIf { cls(it, "RelativeLayout") &&
             it.visibleToUser && contains(row.bounds, it.bounds) } ?: return unresolved()
@@ -174,21 +156,34 @@ internal object MomoMessages {
                 !visible(e) || !contains(root.bounds, e.node.bounds)) return null
             return parents
         }
-        val formal = entries.filter { e ->
-            e.id in bodies && bodyBranch(e)?.none { resource(it) in cardLike || resource(it) in bodies } == true
-        }
-        val mediaBodies = entries.mapNotNull { e ->
-            val parents = bodyBranch(e) ?: return@mapNotNull null
+        // Positive payload ancestry: named message layouts or anonymous layout wrappers.
+        // An arbitrary presentation branch does not become a message by exposing media or text.
+        fun payloadPath(parents: List<NodeSnapshot>): Boolean {
             val ids = parents.map(::resource)
-            if (ids.indexOf(CONTAINER) <= ids.indexOf(CONTENT) || ids.any { it in cardLike })
-                return@mapNotNull null
+            return ids.firstOrNull() == CONTENT && parents.drop(1).all {
+                resource(it) in payloadLayouts || resource(it).isEmpty() &&
+                    (cls(it, "LinearLayout") || cls(it, "RelativeLayout") || cls(it, "FrameLayout"))
+            }
+        }
+        fun payloadBranch(e: Entry) = bodyBranch(e)?.takeIf(::payloadPath)
+        val formal = entries.filter { it.id in bodies && payloadBranch(it) != null }
+        val mediaBodies = entries.mapNotNull { e ->
+            val parents = payloadBranch(e) ?: return@mapNotNull null
+            if (parents.none { resource(it) == CONTAINER }) return@mapNotNull null
             val kind = media.entries.singleOrNull { e.id in it.value }?.key ?: return@mapNotNull null
             e to kind
         }
-        if (notice.isNotEmpty() && (formal.isNotEmpty() || mediaBodies.isNotEmpty())) return unresolved()
+        val possibleBody = entries.any { e ->
+            e.id in bodies || e.id in mediaIds && (scoped(e)?.let { parents ->
+                // Misplaced media without a content ancestor is unresolved; media decoration
+                // under a distinct presentation branch is not a positive message payload.
+                parents.none { resource(it) == CONTENT } || payloadPath(parents)
+            } != false)
+        }
+        if (notice.isNotEmpty() && (possibleBody || notice.size > 1)) return unresolved()
         if (notice.size == 1) return build(MessageKind.SYSTEM, RowStatus.CONFIRMED, ContentQuality.NOT_TEXT,
             raw = notice.single().node.text)
-        if (notice.size > 1 || formal.size + mediaBodies.size > 1) return unresolved()
+        if (formal.size + mediaBodies.size > 1) return unresolved()
         // Missing-ID OCR fallback: exactly one leaf at the end of the established payload chain.
         // A nonformal label is never admitted as native conversation text.
         val supplemental = if (formal.isEmpty() && mediaBodies.isEmpty()) entries.filter { e ->
@@ -201,38 +196,36 @@ internal object MomoMessages {
                 chain.drop(3).all { resource(it).isEmpty() &&
                     (cls(it, "LinearLayout") || cls(it, "RelativeLayout") || cls(it, "FrameLayout")) }
         }.singleOrNull() else null
-        val body = formal.singleOrNull() ?: mediaBodies.singleOrNull()?.first ?: supplemental ?: return unresolved()
+        val body = formal.singleOrNull() ?: mediaBodies.singleOrNull()?.first ?: supplemental
+            ?: return if (possibleBody) unresolved() else nonMessage()
         val ancestors = bodyBranch(body) ?: return unresolved()
+        // Geometry belongs to crop selection only, never to sender identity.
         val bubble = ancestors.map { it.bounds }.filter {
-            contains(root.bounds, it) && contains(it, body.node.bounds) && reliableBubble(it, list)
-        }.minByOrNull { it.right.toLong() - it.left }
-            ?: body.node.bounds.takeIf { reliableBubble(it, list) }
+            contains(root.bounds, it) && contains(it, body.node.bounds)
+        }.minByOrNull { it.right.toLong() - it.left } ?: body.node.bounds
         val marks = entries.filter { e ->
-            scoped(e) != null && e.id in setOf("message_iv_avatar_container", "message_layout_avatarcontainer") &&
-                cls(e.node, "RelativeLayout")
+            scoped(e) != null && e.id in setOf(INCOMING_AVATAR, OUTGOING_AVATAR) &&
+                e.parents.none { resource(it) == CONTAINER }
         }
-        val avatar = marks.singleOrNull()?.takeIf { visible(it) && contains(root.bounds, it.node.bounds) }?.node?.bounds
-            ?: entries.filter { e -> scoped(e) != null && visible(e) && contains(root.bounds, e.node.bounds) &&
-                cls(e.node, "ImageView") && e.id.contains("avatar") &&
-                e.parents.none { resource(it) == CONTAINER } }.singleOrNull()?.node?.bounds
-        val (direction, evidence) = direction(body, root, marks, bubble, avatar, list)
+        val marker = marks.singleOrNull()?.takeIf {
+            cls(it.node, "RelativeLayout") && visible(it) && contains(root.bounds, it.node.bounds)
+        }
+        val avatar = marker?.node?.bounds
+        val direction = when (marker?.id) {
+            INCOMING_AVATAR -> MessageDirection.INCOMING
+            OUTGOING_AVATAR -> MessageDirection.OUTGOING
+            else -> MessageDirection.UNKNOWN
+        }
+        val evidence = if (marker == null) DirectionEvidence.AMBIGUOUS else DirectionEvidence.SAME_ROOT_AVATAR
         val success = if (direction == MessageDirection.UNKNOWN) RowStatus.UNKNOWN_DIRECTION else RowStatus.CONFIRMED
-        mediaBodies.singleOrNull()?.let { (entry, kind) ->
-            val nestedKinds = entries.filter { candidate ->
-                visible(candidate) && entry.node in candidate.parents && contains(entry.node.bounds, candidate.node.bounds)
-            }.mapNotNull { candidate ->
-                listOf(MessageKind.DYNAMIC, MessageKind.INTERACTIVE).singleOrNull { candidate.id in media.getValue(it) }
-            }.distinct()
-            val classifications = (nestedKinds + listOf(kind).filter { it == MessageKind.DYNAMIC || it == MessageKind.INTERACTIVE }).distinct()
-            if (classifications.size > 1) return unresolved()
-            return build(if (kind == MessageKind.CARD) classifications.singleOrNull() ?: kind else kind,
-                success, ContentQuality.NOT_TEXT, direction, evidence, bubble, avatar)
+        mediaBodies.singleOrNull()?.let { (_, kind) ->
+            return build(kind, success, ContentQuality.NOT_TEXT, direction, evidence, bubble, avatar)
         }
-        if (supplemental != null && evidence != DirectionEvidence.SAME_ROOT_AVATAR) return unresolved()
+        if (supplemental != null && marker == null) return unresolved()
         // Read the formal container or its proven noninteractive descendant, never a sibling label.
         val textEvidence = if (supplemental != null) emptyList() else entries.filter { e ->
             (e.node === body.node || body.node in e.parents) &&
-                bodyBranch(e)?.none { resource(it) in cardLike } == true && e.id !in ignored &&
+                bodyBranch(e) != null && e.id !in ignored &&
                 (e.node === body.node || (!e.node.clickable && cls(e.node, "TextView") && e.node.children.isEmpty()))
         }.mapNotNull { e ->
             val value = e.node.text?.takeIf { it.isNotBlank() }
@@ -241,19 +234,18 @@ internal object MomoMessages {
         }.distinct()
         val native = textEvidence.singleOrNull()?.first
         if (native == null) {
-            val crop = if (allowOcr && direction != MessageDirection.UNKNOWN && bubble != null)
-                cropRegion(body.node.bounds, root.bounds, bubble) else null
+            val crop = if (marker != null) cropRegion(body.node.bounds, root.bounds, bubble) else null
             return build(MessageKind.UNKNOWN, if (crop != null) RowStatus.OCR_REQUIRED else RowStatus.UNRESOLVED,
                 if (textEvidence.size > 1) ContentQuality.AMBIGUOUS else ContentQuality.UNEXPOSED,
-                direction, evidence, bubble, avatar, crop = crop)
+                direction, evidence, bubble, avatar, crop = crop, structureConfirmed = marker != null)
         }
         if (native.length > 4000) return unresolved()
         val tokens = ContentSeparation.tokenize(native)
         if (tokens.isEmpty() || tokens.any { it.kind == TokenKind.PLACEHOLDER }) {
-            val crop = if (allowOcr && direction != MessageDirection.UNKNOWN && bubble != null)
-                cropRegion(body.node.bounds, root.bounds, bubble) else null
+            val crop = if (marker != null) cropRegion(body.node.bounds, root.bounds, bubble) else null
             return build(MessageKind.UNKNOWN, if (crop != null) RowStatus.OCR_REQUIRED else RowStatus.UNRESOLVED,
-                ContentQuality.AMBIGUOUS, direction, evidence, bubble, avatar, native, tokens, crop = crop)
+                ContentQuality.AMBIGUOUS, direction, evidence, bubble, avatar, native, tokens, crop = crop,
+                structureConfirmed = marker != null)
         }
         val projection = ContentSeparation.textOf(tokens)
         val kind = if (projection.isBlank() && tokens.any { it.kind == TokenKind.EMOJI }) MessageKind.EMOJI else MessageKind.TEXT
@@ -261,48 +253,6 @@ internal object MomoMessages {
             projection.takeIf { kind == MessageKind.TEXT && direction != MessageDirection.UNKNOWN && it.isNotBlank() })
     }
 
-    private fun reliableBubble(b: ScreenBounds, list: ScreenBounds): Boolean {
-        if (!contains(list, b)) return false
-        val ratio = (b.right.toLong() - b.left).toDouble() / (list.right.toLong() - list.left)
-        return ratio >= 0.035 && ratio < 0.90
-    }
-    private fun center(b: ScreenBounds, list: ScreenBounds): Double =
-        ((b.left.toLong() + b.right) / 2.0 - list.left) / (list.right.toLong() - list.left)
-    private fun direction(body: Entry, root: NodeSnapshot, marks: List<Entry>, bubble: ScreenBounds?,
-                          avatar: ScreenBounds?, list: ScreenBounds): Pair<MessageDirection, DirectionEvidence> {
-        val unknown = MessageDirection.UNKNOWN to DirectionEvidence.AMBIGUOUS
-        val scoped = body.trail.dropWhile { it !== root }.map(::resource)
-        val out = scoped.any { name -> outgoing.any { name.contains(it) } }
-        val inc = scoped.any { name -> incoming.any { name.contains(it) } }
-        if (out && inc || marks.size > 1) return unknown
-        val ancestor = when { out -> MessageDirection.OUTGOING; inc -> MessageDirection.INCOMING; else -> null }
-        if (marks.size == 1) {
-            val mark = if (marks.single().id == "message_iv_avatar_container") MessageDirection.INCOMING
-                else MessageDirection.OUTGOING
-            if (ancestor != null && ancestor != mark) return unknown
-            return mark to DirectionEvidence.SAME_ROOT_AVATAR
-        }
-        if (ancestor != null) return ancestor to DirectionEvidence.ANCESTOR
-        if (bubble == null || !reliableBubble(bubble, list)) return unknown
-        val ratio = center(bubble, list)
-        val geometric = when {
-            ratio <= 0.43 -> MessageDirection.INCOMING
-            ratio >= 0.57 -> MessageDirection.OUTGOING
-            else -> MessageDirection.UNKNOWN
-        }
-        if (avatar == null) return if (geometric == MessageDirection.UNKNOWN) unknown else geometric to DirectionEvidence.BUBBLE
-        if (!contains(list, avatar)) return unknown
-        val a = center(avatar, list)
-        val ad = when { a < 0.5 -> MessageDirection.INCOMING; a > 0.5 -> MessageDirection.OUTGOING
-            else -> MessageDirection.UNKNOWN }
-        return if (ad != MessageDirection.UNKNOWN && (geometric == MessageDirection.UNKNOWN || geometric == ad))
-            ad to DirectionEvidence.BUBBLE_AND_AVATAR else unknown
-    }
-
-    private fun auxiliary(value: String): Boolean {
-        val normalized = uiSeparators.replace(value.trim().lowercase(Locale.ROOT), "")
-        return normalized in uiLabels || clock.matches(value.trim()) || date.matches(value.trim())
-    }
     private fun cropRegion(body: ScreenBounds, root: ScreenBounds, bubble: ScreenBounds): ScreenBounds? {
         if (!contains(root, body) || !contains(bubble, body)) return null
         val crop = ScreenBounds(

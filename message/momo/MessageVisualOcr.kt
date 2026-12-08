@@ -46,7 +46,9 @@ internal object MessageVisualOcr {
         frame.use {
             val completed = ArrayList<MessageRow>()
             var attempted = 0
-            for (row in native.rows) {
+            // Spend the existing bounded recognition budget on the most recent message rows first.
+            // Keep the original ordered slots, including older unattempted rows, in the result.
+            for (row in native.rows.asReversed()) {
                 val area = row.ocrRegion
                 if (row !in candidates || area == null) { completed += row; continue }
                 if (!current()) return failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
@@ -86,6 +88,7 @@ internal object MessageVisualOcr {
                 completed += update(row, projection)
             }
             if (!current()) return failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
+            completed.reverse()
             val allResolved = completed.none { it.status in setOf(RowStatus.OCR_REQUIRED, RowStatus.UNRESOLVED, RowStatus.UNKNOWN_DIRECTION) }
             val evidence = completed.mapNotNull { it.ocrEvidence }
             val batch = when {
