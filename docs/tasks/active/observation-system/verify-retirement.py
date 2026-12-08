@@ -79,12 +79,12 @@ def retire(root):
     data["gradle"] = [entry for entry in data["gradle"] if not entry["path"].startswith("observation/")]
     ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    workflow = root / ".github/workflows/gesture.yml"
+    workflow = root / ".github/workflows/android-build.yml"
     source = workflow.read_text(encoding="utf-8")
-    source = re.sub(r" :observation:[A-Za-z0-9_]+", "", source)
+    source = re.sub(r" :observation:[A-Za-z0-9_]+(?: --rerun)?", "", source)
     source = "".join(l for l in source.splitlines(keepends=True) if "observation/build/" not in l)
     a = source.index("      - name: OBS isolated retirement build and regression")
-    b = source.index("      - name: Upload Freedom debug APK", a)
+    b = source.index("      - name: Verify paired APK signatures and record delivery evidence", a)
     workflow.write_text(source[:a] + source[b:], encoding="utf-8")
     strip_lines(root, "docs/audits/RESPONSIBILITY_MAP.md", lambda l: l.startswith("| observation/"))
     strip_lines(root, "docs/audits/AUDIT_REGISTER.md", lambda l: l.startswith("| MAIN-OBS-001 |"))

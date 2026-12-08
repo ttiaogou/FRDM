@@ -91,12 +91,12 @@ def retire(root):
             entry["cases"] = [case for case in entry["cases"] if not case.startswith("test_accessibility_")]
     ledger_path.write_text(json.dumps(original, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    workflow = root / ".github/workflows/gesture.yml"
+    workflow = root / ".github/workflows/android-build.yml"
     source = workflow.read_text(encoding="utf-8")
-    source = re.sub(r" :accessibility:[A-Za-z0-9_]+", "", source)
+    source = re.sub(r" :accessibility:[A-Za-z0-9_]+(?: --rerun)?", "", source)
     source = "".join(line for line in source.splitlines(keepends=True) if "accessibility/build/" not in line)
     a = source.index("      - name: Verify merged accessibility registration")
-    b = source.index("      - name: Upload Freedom debug APK", a)
+    b = source.index("      - name: Verify paired APK signatures and record delivery evidence", a)
     workflow.write_text(source[:a] + source[b:], encoding="utf-8")
 
     # Current governance rows, not historical Git or the original task documents.
