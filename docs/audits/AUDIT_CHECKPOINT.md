@@ -1,5 +1,11 @@
 # Main 检查点
 
+## RUN-01
+
+- 基线：`21343df298bc2ee53d8e86081675a1999144800c`，授权分支 `main`；此前 ACC/OBS 成果已在该基线保留。
+- 当前：创建 `:runtime` 独立模块，提供运行意图/代次、页面快照、业务注册与准入、唯一租约、父子授权及 GestureApi 动作提交边界；app 仅组装 AccessibilityAccess 客户端与 runtime 实例。
+- 待验证：Android 编译、runtime 单测、远端 CI、真实无障碍授权及手势宿主/设备闭环。未接入具体业务，不将基础合同视为业务验收。
+
 本批基线 cd315d13ed087d056b2c6704893fc0bf969691e0；授权分支 main。
 
 MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 architecture job 已通过，Gradle 与 CodeQL 在第二批施工前尚未完成。UI 预览 6 项保持执行，主归属 PENDING。

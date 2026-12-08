@@ -8,12 +8,19 @@ import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
+import com.freedom.accessibility.api.AccessibilityAccess
+import com.freedom.runtime.api.PublicRuntime
+import com.freedom.runtime.control.PublicRuntimeImpl
 import java.io.File
 
 /** Composition only: starts before either the Activity or the system accessibility service. */
 class FreedomApplication : Application() {
+    lateinit var runtime: PublicRuntime
+        private set
+
     override fun onCreate() {
         super.onCreate()
+        runtime = PublicRuntimeImpl(AccessibilityAccess.client(this))
         val observation = try { Observation.forProcess(File(filesDir, "observation")) }
             catch (_: Exception) { null }
         AccessibilityAccess.installDiagnosticSink { fact ->

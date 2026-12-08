@@ -26,5 +26,6 @@ android {
 dependencies {
     implementation project(':accessibility')
     implementation project(':observation')
+    implementation project(':runtime')
     testImplementation 'junit:junit:4.13.2'
 }

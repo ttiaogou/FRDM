@@ -41,7 +41,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Run all current module tests
-        run: gradle --no-daemon --rerun-tasks --continue :accessibility:assembleDebug :accessibility:testDebugUnitTest :gesture:assembleDebug :gesture:testDebugUnitTest :observation:assembleDebug :observation:testDebugUnitTest :app:testDebugUnitTest
+        run: gradle --no-daemon --rerun-tasks --continue :accessibility:assembleDebug :accessibility:testDebugUnitTest :gesture:assembleDebug :gesture:testDebugUnitTest :observation:assembleDebug :observation:testDebugUnitTest :runtime:assembleDebug :runtime:testDebugUnitTest :app:testDebugUnitTest
       - name: Require actual registered test results
         run: python3 tools/architecture/verify.py --gradle-results
       - name: Upload Gradle test reports
@@ -56,6 +56,8 @@ jobs:
             accessibility/build/reports/tests/**
             observation/build/test-results/**
             observation/build/reports/tests/**
+            runtime/build/test-results/**
+            runtime/build/reports/tests/**
             app/build/test-results/**
             app/build/reports/tests/**
           if-no-files-found: warn
@@ -82,7 +84,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build Freedom debug APK
-        run: gradle --no-daemon --build-cache :accessibility:assembleDebug :observation:assembleDebug :app:assembleDebug
+        run: gradle --no-daemon --build-cache :accessibility:assembleDebug :observation:assembleDebug :runtime:assembleDebug :app:assembleDebug
       - name: Verify merged accessibility registration
         run: python3 tools/architecture/verify.py --apk app/build/outputs/apk/debug/app-debug.apk
       # T11 runs only for an explicitly requested ACC retirement probe, not every push.
@@ -154,7 +156,7 @@ jobs:
           build-mode: manual
           queries: security-extended,security-and-quality
       - name: Compile current Main modules for CodeQL
-        run: gradle --no-daemon --no-build-cache :accessibility:compileDebugKotlin :accessibility:compileDebugJavaWithJavac :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac :observation:compileDebugKotlin :observation:compileDebugJavaWithJavac :app:compileDebugKotlin :app:compileDebugJavaWithJavac
+        run: gradle --no-daemon --no-build-cache :accessibility:compileDebugKotlin :accessibility:compileDebugJavaWithJavac :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac :observation:compileDebugKotlin :observation:compileDebugJavaWithJavac :runtime:compileDebugKotlin :runtime:compileDebugJavaWithJavac :app:compileDebugKotlin :app:compileDebugJavaWithJavac
       - name: Analyze Kotlin and Java
         uses: github/codeql-action/analyze@v4
         with:
