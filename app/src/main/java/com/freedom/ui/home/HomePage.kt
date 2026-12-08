@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Space
 import android.widget.Toast
+import com.freedom.FreedomApplication
 import com.freedom.R
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityTarget
@@ -53,8 +54,17 @@ class HomePage(
         .target
         ?.packageName
         .orEmpty()
-    private var targetName = customPackage.ifEmpty { "陌陌" }
-    private var previewStopped = false
+    private var targetName = if (customPackage.isEmpty() || customPackage == "com.immomo.momo") "陌陌" else customPackage
+    private val runtime get() = (context.applicationContext as FreedomApplication).runtime
+    private var runControl: ImageView? = null
+
+    fun refreshRunState() {
+        val running = runtime.isRunning()
+        runControl?.apply {
+            setImageResource(if (running) R.drawable.ic_run_stop else R.drawable.ic_run_start)
+            contentDescription = if (running) "停止任务" else "开始任务"
+        }
+    }
     private var edgeTracking = false
     private var edgeDownX = 0f
     private var edgeDownY = 0f
@@ -270,15 +280,21 @@ class HomePage(
                 LayoutParams(0, context.dp(1), 1f)
             )
             val control = ImageView(context).apply {
-                setImageResource(if (previewStopped) R.drawable.ic_run_stop else R.drawable.ic_run_start)
-                contentDescription = if (previewStopped) "停止图标预览" else "开始图标预览"
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setOnClickListener {
-                    previewStopped = !previewStopped
-                    build()
-                    Toast.makeText(context, "仅切换界面展示，没有启动或停止任务", Toast.LENGTH_SHORT).show()
+                    if (runtime.isRunning()) {
+                        runtime.stop()
+                    } else {
+                        if (accessibility.status().target == null) {
+                            accessibility.setTarget(AccessibilityTarget("com.immomo.momo"))
+                        }
+                        runtime.start()
+                    }
+                    refreshRunState()
                 }
             }
+            runControl = control
+            refreshRunState()
             addView(control, LayoutParams(context.dp(68), context.dp(68)).apply { marginStart = context.dp(8) })
         }
 
@@ -293,7 +309,8 @@ class HomePage(
                 addView(row, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
                 row.setOnClickListener {
                     if (item == "陌陌") {
-                        accessibility.setTarget(null)
+                        accessibility.setTarget(AccessibilityTarget("com.immomo.momo"))
+                        customPackage = "com.immomo.momo"
                         targetName = "陌陌"
                         build()
                         windowDialog?.dismiss()

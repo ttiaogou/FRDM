@@ -160,14 +160,11 @@ class FreedomApplication : Application() {
         request: MessageRequest
     ): ConversationTransaction = ConversationTransaction(runtime, entry, request, ::messageTransaction)
 
-    /** PM-04 owns registration and start/stop; no login identity supplier is needed. */
-    fun createPrivateMessagesBusiness(): PrivateMessagesBusiness =
-        PrivateMessagesBusiness(runtime, conversationData, ::conversationTransaction)
-
     override fun onCreate() {
         super.onCreate()
         val runtimeImpl = PublicRuntimeImpl(AccessibilityAccess.client(this))
         runtime = runtimeImpl
+        check(runtime.register(PrivateMessagesBusiness(runtime, conversationData, ::conversationTransaction)))
         AccessibilityAccess.installGestureHost { service, connectionGeneration ->
             val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
             runtimeImpl.bindGestureHost(connectionGeneration, engine)

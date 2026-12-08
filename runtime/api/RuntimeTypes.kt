@@ -59,6 +59,13 @@ interface RuntimeTransaction {
 /** Only registered main businesses participate in admission. */
 interface RuntimeBusiness : RuntimeTransaction {
     fun canAdmit(page: PageSnapshot): Boolean
+
+    /** Opt-in to the existing runtime worker. Passive observers keep their original contract. */
+    val automatic: Boolean get() = false
+
+    /** One bounded step under the issued root lease. True means progress;
+     * false requests the existing recheck backoff. A child retains its own leaf write authority. */
+    fun runStep(lease: OperationLease): Boolean = false
 }
 
 sealed interface Admission {

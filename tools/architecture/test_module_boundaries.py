@@ -360,6 +360,17 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.transaction_boundary(self.root)
             candidate.write_text("package com.freedom.transactions", encoding="utf-8")
 
+    def test_private_messages_retirement_rejects_remaining_process_reference(self):
+        (self.root / "settings.gradle.kts").write_text("", encoding="utf-8")
+        host = self.root / verify.RUNTIME_HOST
+        host.parent.mkdir(parents=True)
+        (self.root / "app/build.gradle").write_text("", encoding="utf-8")
+        host.write_text("import com.freedom.business.privatemessages.PrivateMessagesBusiness", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "removal leaves production references"):
+            verify.private_messages_boundary(self.root)
+        host.write_text("package com.freedom", encoding="utf-8")
+        verify.private_messages_boundary(self.root)
+
     def test_private_messages_rejects_reverse_or_implementation_dependencies(self):
         module = self.root / "business/private-messages"
         for name in ("main/Inbox.kt", "main/PrivateMessagesBusiness.kt", "test/PrivateMessagesBusinessTest.kt"):

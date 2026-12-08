@@ -185,7 +185,8 @@
         "editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch",
         "screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture",
         "explicitFaultSceneUsesOnlyCurrentAuthorizedTargetAndRejectsChangedRevision",
-        "coordinatesComeFromCurrentBoundHostAndRejectStaleOrCopiedEvidence"
+        "coordinatesComeFromCurrentBoundHostAndRejectStaleOrCopiedEvidence",
+        "automaticDriverAdmitsOnlyOnMatchingPageResumesChildAndStopsWithRoot"
       ]
     },
     {
@@ -510,7 +511,8 @@
         "test_ai_rejects_reverse_dependency_and_network_bypass",
         "test_conversation_rejects_reverse_dependency_and_storage_bypass",
         "test_message_transaction_cannot_create_parallel_authority_or_module_owners",
-        "test_private_messages_rejects_reverse_or_implementation_dependencies"
+        "test_private_messages_rejects_reverse_or_implementation_dependencies",
+        "test_private_messages_retirement_rejects_remaining_process_reference"
       ]
     },
     {

@@ -38,6 +38,48 @@ class RuntimeAuthorizationTest {
         assertTrue("Expected page delivery", condition())
     }
 
+    @Test fun automaticDriverAdmitsOnlyOnMatchingPageResumesChildAndStopsWithRoot() {
+        val source = RuntimePageObservationTest.Source()
+        val steps = CopyOnWriteArrayList<OperationLease>()
+        val child = Transaction("child")
+        val eligible = java.util.concurrent.atomic.AtomicBoolean(false)
+        PublicRuntimeImpl(source).use { runtime ->
+            val business = object : Transaction("automatic"), RuntimeBusiness {
+                override val automatic = true
+                override fun canAdmit(page: PageSnapshot) = eligible.get()
+                override fun runStep(lease: OperationLease): Boolean {
+                    steps += lease
+                    if (steps.size == 1) {
+                        val page = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+                        checkNotNull(runtime.authorizeChild(lease, page.version, child) { _, _ -> })
+                    }
+                    return true
+                }
+            }
+            assertTrue(runtime.register(business))
+            assertTrue(steps.isEmpty())
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            assertTrue(steps.isEmpty())
+            eligible.set(true)
+            source.event()
+            await { steps.size >= 2 && child.pages.isNotEmpty() }
+            val root = steps.first()
+            assertTrue(steps.all { it === root })
+            assertFalse(runtime.isCurrent(root))
+            runtime.stop()
+            Thread.sleep(100)
+            val count = steps.size
+            Thread.sleep(800)
+            assertEquals(count, steps.size)
+            assertFalse(runtime.isCurrent(root))
+            runtime.start()
+            await { steps.size > count }
+            assertNotSame(root, steps.last())
+            assertNotEquals(root.generation, steps.last().generation)
+        }
+    }
+
     @Test fun conflictingAdmissionsAndChangedEvidenceNeverGrantOwnership() {
         val source = RuntimePageObservationTest.Source()
         PublicRuntimeImpl(source).use { runtime ->

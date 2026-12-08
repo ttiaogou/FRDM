@@ -607,9 +607,21 @@ def private_messages_boundary(root):
     module = root / "business/private-messages"
     settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
     app = (root / "app/build.gradle").read_text(encoding="utf-8")
+    host = root / RUNTIME_HOST
+    marker = "com.freedom.business.privatemessages"
+    app_sources = list((root / "app/src/main").rglob("*.kt"))
+    references = [path for path in app_sources
+                  if marker in code_without_comments(path.read_text(encoding="utf-8")) or
+                  re.search(r"\bPrivateMessagesBusiness\b", code_without_comments(path.read_text(encoding="utf-8")))]
     if not module.exists():
         assert '":private-messages"' not in settings and "project(':private-messages')" not in app, "Private messages removal leaves build registration"
+        assert not references, "Private messages removal leaves production references"
         return
+    if host.exists():
+        assert references == [host], "Private messages registration must belong to the process host alone"
+        code = code_without_comments(host.read_text(encoding="utf-8"))
+        assert len(re.findall(r"\bPrivateMessagesBusiness\s*\(", code)) == 1, "Private messages must have one process registration"
+        assert re.search(r"runtime\.register\(\s*PrivateMessagesBusiness\s*\(", code), "Private messages not registered"
     assert '":private-messages"' in settings and 'file("business/private-messages")' in settings, "Private messages module not registered"
     assert "implementation project(':private-messages')" in app, "Private messages not packaged"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")

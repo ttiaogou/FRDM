@@ -433,7 +433,7 @@ class PublicRuntimeImpl(
                     is AccessibilityReadResult.Partial -> result.reason
                     is AccessibilityReadResult.Rejected -> result.reason
                 }
-            } else null // healthy: inspect status only, never poll the entire tree
+            } else null // healthy passive runtime: inspect status only
         } catch (_: RuntimeException) {
             synchronized(lock) {
                 if (!currentRun(expected)) return
@@ -445,16 +445,55 @@ class PublicRuntimeImpl(
             reportUnavailable(expected, ReadRejection.PLATFORM_ERROR)
             ReadRejection.PLATFORM_ERROR
         }
+        val progress = if (reason == null) driveAutomatic(expected) else false
         synchronized(lock) {
             if (!currentRun(expected)) return
-            if (reason == null) {
+            if (reason == null && progress != false) {
                 retry = 0
-                scheduleLocked(1000)
+                scheduleLocked(if (progress == true) 500 else 1000)
             } else {
                 val delay = retryDelays[retry]
                 if (retry < retryDelays.lastIndex) retry++
                 scheduleLocked(delay)
             }
+        }
+    }
+
+    /** Uses only the existing tick worker, outside the authority lock and page publication.
+     * The same root is driven even while its child holds the leaf operation slot. */
+    private fun driveAutomatic(expected: RuntimeGeneration): Boolean? {
+        val candidates = synchronized(lock) {
+            if (!currentRun(expected)) return null
+            businesses.values.filter { it.automatic }
+        }
+        if (candidates.isEmpty()) return null
+        val evidence = synchronized(lock) {
+            if (!currentRun(expected)) return false
+            page
+        } ?: return false
+        val root = synchronized(lock) { lease }
+        val issued = root ?: run {
+            val selected = candidates.filter { candidate ->
+                runCatching { candidate.canAdmit(evidence) }.getOrDefault(false)
+            }.singleOrNull() ?: return false
+            (requestAdmission(selected.id) as? Admission.Granted)?.lease ?: return false
+        }
+        val business = synchronized(lock) {
+            if (!currentRun(expected) || lease !== issued) return false
+            businesses[issued.businessId]?.takeIf { it.automatic }
+        } ?: return null
+        return try {
+            business.runStep(issued)
+        } catch (_: RuntimeException) {
+            synchronized(lock) {
+                if (currentRun(expected) && lease === issued) {
+                    factLocked(
+                        RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                        "BUSINESS_STEP_FAILED", owner = issued
+                    )
+                }
+            }
+            false
         }
     }
 

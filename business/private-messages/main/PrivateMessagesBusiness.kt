@@ -296,6 +296,20 @@ class PrivateMessagesBusiness(
 ) : RuntimeBusiness {
     override val id = "private-messages"
     override val needsPageText = true
+    override val automatic = true
+
+    override fun runStep(lease: OperationLease): Boolean =
+        when (val step = drive(lease)) {
+            PrivateMessagesStep.RoundComplete -> {
+                // A completed scan is not proof that every send succeeded.
+                // A new root resets only traversal; unfinished visits stay durable.
+                runtime.release(lease)
+                false
+            }
+            is PrivateMessagesStep.Scrolling, is PrivateMessagesStep.ChildReturned -> true
+            is PrivateMessagesStep.Waiting -> step.reason == "DETAIL_STARTED"
+            is PrivateMessagesStep.Selected -> false
+        }
 
     override fun canAdmit(page: PageSnapshot) = Inbox.read(page)?.admits == true
 

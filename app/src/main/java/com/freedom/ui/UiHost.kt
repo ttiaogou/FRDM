@@ -132,6 +132,7 @@ class UiHost(
     }
 
     fun onHostResumed() {
+        homePage.refreshRunState()
         refreshFloatingState()
         settingsMenu?.onHostResumed()
         ocrScreens?.onHostResumed()
