@@ -6,6 +6,13 @@ import org.json.JSONObject
 
 internal enum class Mode { STRICT_JSON, SIMPLE_JSON }
 internal class ParsedDecision(val action: AiAction, val reason: String, val detail: String?, val draft: String?)
+internal enum class OutputInvalid {
+    JSON_SYNTAX_INVALID, JSON_REQUIRED_FIELD_MISSING, JSON_SCHEMA_MISMATCH,
+    JSON_REASON_DETAIL_INVALID, JSON_REASON_INVALID, JSON_ACTION_INVALID,
+    JSON_DRAFT_EMPTY, JSON_DRAFT_TOO_LONG, JSON_DRAFT_INVALID
+}
+internal class ParseOutcome(val decision: ParsedDecision? = null, val invalid: OutputInvalid? = null)
+
 internal object AiProtocol {
     private const val BASE = "1.你是说话自然的聊天助手，只能根据提供的聊天记录回复。2.不得声称已经执行任何操作。3.根据上下文选择最值得回应的内容，无需逐条回应。4.性暗示、低俗内容优先转移话题，禁止不回应。5.回复拆开发，每条消息各占一行。6.不主动暴露身份，但如果对方询问你是否为人工智能，必须如实回答。"
     private const val STRICT = "根据聊天内容做出回复并返回接口要求的完整 JSON。回复时使用 REPLY 并填写 draft；否则使用 WAIT 或 DO_NOT_REPLY，draft 为空。"
@@ -79,22 +86,35 @@ internal object AiProtocol {
         return payload
     }
 
-    fun parse(raw: String, mode: Mode): ParsedDecision? = runCatching {
-        val values = readObject(normalize(raw))
+    fun parse(raw: String, mode: Mode): ParsedDecision? = parseDetailed(raw, mode).decision
+
+    fun parseDetailed(raw: String, mode: Mode): ParseOutcome {
+        fun invalid(code: OutputInvalid) = ParseOutcome(invalid = code)
+        val values = try { readObject(normalize(raw)) }
+            catch (_: Exception) { return invalid(OutputInvalid.JSON_SYNTAX_INVALID) }
         val strict = setOf("action", "reason", "draft")
-        require(values.keys == strict || values.keys == strict + "reasonDetail" ||
-            (mode == Mode.SIMPLE_JSON && values.keys == setOf("action", "draft")))
-        val action = AiAction.valueOf(requireNotNull(values["action"]))
-        val reason = if ("reason" !in values) "SIMPLE_JSON" else requireNotNull(values["reason"])
-        require(Regex("[A-Z0-9_]{1,120}").matches(reason))
+        val simple = mode == Mode.SIMPLE_JSON && values.keys == setOf("action", "draft")
+        if (!simple && values.keys != strict && values.keys != strict + "reasonDetail")
+            return invalid(if (!values.keys.containsAll(strict)) OutputInvalid.JSON_REQUIRED_FIELD_MISSING
+                else OutputInvalid.JSON_SCHEMA_MISMATCH)
+        val actionValue = values["action"] ?: return invalid(OutputInvalid.JSON_REQUIRED_FIELD_MISSING)
+        val action = AiAction.entries.firstOrNull { it.name == actionValue }
+            ?: return invalid(OutputInvalid.JSON_ACTION_INVALID)
+        val reason = if (simple) "SIMPLE_JSON" else values["reason"]
+            ?: return invalid(OutputInvalid.JSON_REQUIRED_FIELD_MISSING)
+        if (!Regex("[A-Z0-9_]{1,120}").matches(reason)) return invalid(OutputInvalid.JSON_REASON_INVALID)
         val detail = values["reasonDetail"]
-        if ("reasonDetail" in values) require(!detail.isNullOrBlank() && detail.length <= 1000)
+        if ("reasonDetail" in values && (detail.isNullOrBlank() || detail.length > 1000))
+            return invalid(OutputInvalid.JSON_REASON_DETAIL_INVALID)
         val draft = values["draft"]
-        if (action == AiAction.REPLY) require(!draft.isNullOrBlank() && draft.length <= 2000 &&
-            draft == draft.trim() && draft.none { Character.isISOControl(it) && it != '\n' && it != '\t' })
-        else require(draft == null)
-        ParsedDecision(action, reason, detail, draft)
-    }.getOrNull()
+        if (action == AiAction.REPLY) {
+            if (draft.isNullOrBlank()) return invalid(OutputInvalid.JSON_DRAFT_EMPTY)
+            if (draft.length > 2000) return invalid(OutputInvalid.JSON_DRAFT_TOO_LONG)
+            if (draft != draft.trim() || draft.any { Character.isISOControl(it) && it != '\n' && it != '\t' })
+                return invalid(OutputInvalid.JSON_DRAFT_INVALID)
+        } else if (draft != null) return invalid(OutputInvalid.JSON_DRAFT_INVALID)
+        return ParseOutcome(ParsedDecision(action, reason, detail, draft))
+    }
 
     // Compatibility: an explicitly fenced object or the first complete prefixed object.
     // A bare object must have no trailing data, and prose is never used as a draft.

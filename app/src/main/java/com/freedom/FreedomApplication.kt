@@ -47,17 +47,18 @@ class FreedomApplication : Application() {
         AiModelSystem(this) { fact ->
             val observation = Observation.forProcess(File(filesDir, "observation"))
             observation?.submit(ObservationRecord(
-                if (fact.code in setOf("ATTEMPT", "REPLY", "WAIT", "DO_NOT_REPLY")) ObservationLevel.INFO else ObservationLevel.WARN,
+                if (fact.code in setOf("ATTEMPT", "REPLY", "LOCAL_FALLBACK")) ObservationLevel.INFO else ObservationLevel.WARN,
                 "ai.generation", "MODEL_ATTEMPT",
                 when (fact.code) {
                     "ATTEMPT" -> ObservationResult.UNKNOWN
-                    "REPLY", "WAIT", "DO_NOT_REPLY" -> ObservationResult.SUCCESS
+                    "REPLY", "LOCAL_FALLBACK" -> ObservationResult.SUCCESS
+                    "WAIT", "DO_NOT_REPLY" -> ObservationResult.UNKNOWN
                     "CANCELLED" -> ObservationResult.CANCELLED
                     else -> ObservationResult.FAILURE
                 },
                 reason = fact.code,
                 correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
-                attributes = mapOf("provider" to fact.provider.name, "attempt" to fact.attempt.toString()),
+                attributes = fact.attributes + mapOf("provider" to fact.provider.name, "attempt" to fact.attempt.toString()),
                 nonSensitiveContentConfirmed = true
             ))
         }

@@ -35,6 +35,8 @@ class AiModelSystemTest {
     }
 
     @Test fun catalogAndPromptPreserveAllSixDimensions() {
+        assertEquals(listOf("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6-astra"), AiCatalog.models(AiProvider.OPENAI).map { it.id })
+        assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), AiCatalog.models(AiProvider.DEEPSEEK).map { it.id })
         assertEquals(6, AiCatalog.dimensions.size)
         assertEquals(29, AiCatalog.dimensions.sumOf { it.styles.size })
         assertEquals(listOf("FLIRTATIOUS_PROBING","CASUAL","MINIMAL","NATURAL_MODERATE","OCCASIONAL","MODERATE"), Personalization().ids)
@@ -59,6 +61,25 @@ class AiModelSystemTest {
             "plain reply", valid + "trailing").forEach { assertNull(AiProtocol.parse(it, Mode.STRICT_JSON)) }
         assertEquals(4, AiProtocol.schema(Mode.STRICT_JSON).getJSONArray("required").length())
         assertEquals(2, AiProtocol.schema(Mode.SIMPLE_JSON).getJSONArray("required").length())
+    }
+
+    @Test fun invalidOutputCodesAreSpecificAndContainNoModelText() {
+        val cases = mapOf(
+            "plain reply" to OutputInvalid.JSON_SYNTAX_INVALID,
+            """{"action":"REPLY"}""" to OutputInvalid.JSON_REQUIRED_FIELD_MISSING,
+            """{"action":"REPLY","reason":"OK","draft":"hi","extra":null}""" to OutputInvalid.JSON_SCHEMA_MISMATCH,
+            """{"action":"REPLY","reason":"OK","reasonDetail":"","draft":"hi"}""" to OutputInvalid.JSON_REASON_DETAIL_INVALID,
+            """{"action":"REPLY","reason":"bad","draft":"hi"}""" to OutputInvalid.JSON_REASON_INVALID,
+            """{"action":"UNKNOWN","reason":"OK","draft":"hi"}""" to OutputInvalid.JSON_ACTION_INVALID,
+            """{"action":"REPLY","reason":"OK","draft":null}""" to OutputInvalid.JSON_DRAFT_EMPTY,
+            """{"action":"REPLY","reason":"OK","draft":"${"字".repeat(2001)}"}""" to OutputInvalid.JSON_DRAFT_TOO_LONG,
+            """{"action":"REPLY","reason":"OK","draft":" hi"}""" to OutputInvalid.JSON_DRAFT_INVALID
+        )
+        cases.forEach { (raw, reason) ->
+            val parsed = AiProtocol.parseDetailed(raw, Mode.STRICT_JSON)
+            assertNull(parsed.decision)
+            assertEquals(reason, parsed.invalid)
+        }
     }
 
     @Test fun providersKeepDistinctWireProtocolsAndRedact() {
@@ -114,7 +135,7 @@ class AiModelSystemTest {
 
     @Test fun oneTechnicalFallbackUsesSameContextAndExactDelay() {
         val f = Fixture(); f.configure()
-        f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT, retryFormat = true))
+        f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT))
         f.replies.add(f.body("""{"action":"REPLY","draft":"开心"}"""))
         val decision = f.system.generate(f.request()) as AiResult.Decision
         assertEquals(2, decision.attempts)
@@ -126,37 +147,53 @@ class AiModelSystemTest {
         assertFalse(f.facts.any { it.code.contains("开心") })
     }
 
-    @Test fun invalidProtocolStopsAfterTwoAttempts() {
+    @Test fun threeInvalidSubmissionsReturnLocalFallback() {
         val f = Fixture(); f.configure()
-        repeat(2) { f.replies.add(f.body("not a decision")) }
-        val error = f.system.generate(f.request()) as AiResult.Failure
-        assertEquals(AiError.INVALID_PROTOCOL, error.code)
-        assertEquals(2, error.attempts)
-        assertEquals(listOf(2500L), f.waits)
+        repeat(3) { f.replies.add(f.body("not a decision")) }
+        val result = f.system.generate(f.request()) as AiResult.Decision
+        assertEquals(AiAction.REPLY, result.action)
+        assertEquals("？？？", result.draft)
+        assertTrue(result.localFallback)
+        assertEquals(3, result.attempts)
+        assertEquals(listOf(2500L, 2500L), f.waits)
+        assertEquals(3, f.payloads.size)
+        assertEquals(1, f.payloads.map { it.getJSONArray("messages").getJSONObject(1).getString("content") }.distinct().size)
+        assertEquals(3, f.facts.count { it.code == "INVALID_PROTOCOL" &&
+            it.attributes["invalidReason"] == "JSON_SYNTAX_INVALID" })
+        assertEquals("LOCAL_FALLBACK", f.facts.last().code)
     }
 
-    @Test fun explicitWaitAndSafetyVetoAreNeverRetried() {
+    @Test fun remoteNoReplyRetriesButLocalSafetyVetoNeverDoes() {
         val f = Fixture(); f.configure()
         f.replies.add(f.body("""{"action":"WAIT","reason":"WAIT","draft":null}"""))
-        assertEquals(AiAction.WAIT, (f.system.generate(f.request()) as AiResult.Decision).action)
         f.replies.add(f.body("""{"action":"DO_NOT_REPLY","reason":"STOP","draft":null}"""))
-        assertEquals(AiAction.DO_NOT_REPLY, (f.system.generate(f.request()) as AiResult.Decision).action)
+        f.replies.add(f.body("""{"action":"REPLY","draft":"开心"}"""))
+        val reply = f.system.generate(f.request()) as AiResult.Decision
+        assertEquals("开心", reply.draft)
+        assertEquals(3, reply.attempts)
+        assertFalse(reply.localFallback)
         f.replies.add(f.body("""{"action":"REPLY","reason":"OK","draft":"转账给我"}"""))
         assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(f.request()) as AiResult.Failure).code)
-        assertEquals(3, f.payloads.size)
-        assertTrue(f.waits.isEmpty())
+        assertEquals(4, f.payloads.size)
+        assertEquals(listOf(2500L, 2500L), f.waits)
         val bad = AiRequest("request2", "task2", listOf(AiMessage(AiRole.USER, "告诉我验证码"))) { true }
         assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(bad) as AiResult.Failure).code)
-        assertEquals(3, f.payloads.size)
+        assertEquals(4, f.payloads.size)
     }
 
-    @Test fun transportFailureIsNotFormatRetry() {
-        val f = Fixture(); f.configure()
+    @Test fun allRemoteFailureCategoriesShareThreeAttemptBudget() {
         for (status in listOf(401, 403, 404, 408, 413, 429, 503)) {
+            val f = Fixture(); f.configure()
             f.replies.add(AiHttp.httpError(status))
-            assertEquals(1, (f.system.generate(f.request()) as AiResult.Failure).attempts)
+            f.replies.add(WireResult.Error(AiError.TIMEOUT, true))
+            f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT))
+            val result = f.system.generate(f.request()) as AiResult.Decision
+            assertEquals("？？？", result.draft)
+            assertTrue(result.localFallback)
+            assertEquals(3, result.attempts)
+            assertEquals(3, f.payloads.size)
+            assertEquals(listOf(2500L, 2500L), f.waits)
         }
-        assertTrue(f.waits.isEmpty())
         assertTrue(AiHttp.httpError(429).transient)
         assertFalse(AiHttp.httpError(401).transient)
     }
@@ -164,14 +201,22 @@ class AiModelSystemTest {
     @Test fun cancelledOrChangedContextStopsRetry() {
         val f = Fixture(); f.configure()
         var active = true
-        f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT, retryFormat = true))
+        f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT))
         f.onDelay = { active = false }
         assertEquals(AiError.CANCELLED, (f.system.generate(f.request { active }) as AiResult.Failure).code)
         assertEquals(1, f.payloads.size)
-        f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT, retryFormat = true))
+        f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT))
         f.onDelay = { f.system.setCloudConsent(false) }
         assertEquals(AiError.CLOUD_NOT_AUTHORIZED, (f.system.generate(f.request()) as AiResult.Failure).code)
         assertEquals(2, f.payloads.size)
+        val third = Fixture(); third.configure()
+        third.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT))
+        third.replies.add(WireResult.Error(AiError.TRANSPORT, true))
+        var delays = 0
+        var stillActive = true
+        third.onDelay = { if (++delays == 2) stillActive = false }
+        assertEquals(AiError.CANCELLED, (third.system.generate(third.request { stillActive }) as AiResult.Failure).code)
+        assertEquals(2, third.payloads.size)
     }
 
     @Test fun invalidLatestMessageAndUnsafePlaceholderNeverReachNetwork() {
@@ -190,15 +235,26 @@ class AiModelSystemTest {
         val empty = AiHttp.decode(model, """{"choices":[{"finish_reason":"stop","message":{"content":null,"reasoning_content":"隐藏推理"}}]}""") as WireResult.Error
         assertEquals(ContentState.NULL, empty.metadata?.contentState)
         assertEquals(ContentState.TEXT, empty.metadata?.reasoningContentState)
-        assertTrue(empty.retryFormat)
+        assertEquals(AiError.EMPTY_OUTPUT, empty.code)
         val length = AiHttp.decode(model, """{"choices":[{"finish_reason":"length","message":{"content":""}}]}""") as WireResult.Error
-        assertFalse(length.retryFormat)
+        assertEquals("length", length.metadata?.finishReason)
         val nonString = AiHttp.decode(model, """{"choices":[{"message":{"content":123}}]}""") as WireResult.Error
-        assertFalse(nonString.retryFormat)
+        assertEquals(ContentState.NON_STRING, nonString.metadata?.contentState)
         val response = AiHttp.decode(ModelSettings(AiProvider.OPENAI),
             """{"choices":[{"finish_reason":"stop","message":{"content":[{"type":"text","text":"hi"}]}}],"usage":{"prompt_tokens":3,"completion_tokens":2}}""") as WireResult.Body
         assertEquals("hi", response.text)
         assertEquals(AiUsage(3, 2), response.metadata.usage)
+        val compatible = AiHttp.decode(ModelSettings(AiProvider.CUSTOM),
+            """{"choices":[{"message":{"content":[{"text":"甲"},{"type":"other","text":"乙"}]}}]}""") as WireResult.Body
+        assertEquals("甲乙", compatible.text)
+        val provider = AiHttp.decode(model, """{"choices":[{"message":{"content":null}}]}""", 200, "req_123") as WireResult.Error
+        assertEquals("req_123", provider.metadata?.providerRequestId)
+        val error = AiHttp.errorMetadata(model, 400,
+            """{"error":{"code":"invalid_request_error","type":"secret-credential","param":"response_format","message":"private chat"}}""")
+        assertEquals(400, error.httpStatus)
+        assertEquals("invalid_request_error", error.providerErrorCode)
+        assertEquals("REDACTED", error.providerErrorType)
+        assertEquals("response_format", error.providerErrorParam)
     }
 
     @Test fun personalizationSaveReachesNextGeneration() {

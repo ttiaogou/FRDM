@@ -83,36 +83,76 @@ class AiModelSystem internal constructor(private val repository: AiSettingsRepos
             return null
         }
         val requestDigest = digest(request.requestId); val taskDigest = digest(request.taskId)
-        fun fact(attempt: Int, code: String) {
-            runCatching { observation(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code)) }
+        fun fact(attempt: Int, code: String, attributes: Map<String, String> = emptyMap()) {
+            runCatching { observation(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code, attributes)) }
         }
-        for (attempt in 1..2) {
+        for (attempt in 1..3) {
             validity()?.let { return AiResult.Failure(it, attempt - 1) }
+            // Retain the proven strict-to-simple protocol; the third submission uses
+            // the same simple contract, never treats unvalidated prose as a draft.
             val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.SIMPLE_JSON
             val payload = AiProtocol.payload(snapshot.model, snapshot.personalization, safeContext, mode)
-            fact(attempt, "ATTEMPT")
+            fact(attempt, "ATTEMPT", mapOf("mode" to mode.name,
+                "wireDigest" to digest(payload.toString()), "contextCount" to safeContext.size.toString(),
+                "wireMessageCount" to payload.getJSONArray("messages").length().toString()))
+            val started = now()
             val response = try { transport.call(snapshot, payload) { validity() == null } }
-                catch (_: Exception) { WireResult.Error(AiError.TRANSPORT, true) }
+                catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return AiResult.Failure(AiError.CANCELLED, attempt)
+                } catch (_: Exception) { WireResult.Error(AiError.TRANSPORT, true) }
             validity()?.let { fact(attempt, it.name); return AiResult.Failure(it, attempt) }
-            val failure = when (response) {
-                is WireResult.Error -> response
-                is WireResult.Body -> {
-                    val decision = AiProtocol.parse(response.text, mode)
-                    if (decision != null) {
-                        if (decision.draft != null && AiProtocol.blockedDraft(decision.draft)) {
-                            fact(attempt, "SAFETY_BLOCKED")
-                            return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt, metadata = response.metadata)
-                        }
-                        fact(attempt, decision.action.name)
-                        return AiResult.Decision(decision.action, decision.reason, decision.detail,
-                            decision.draft, response.metadata, attempt)
-                    }
-                    WireResult.Error(AiError.INVALID_PROTOCOL, retryFormat = true, metadata = response.metadata)
+            val metadata = when (response) {
+                is WireResult.Body -> response.metadata
+                is WireResult.Error -> response.metadata
+            }
+            val fields = buildMap {
+                put("mode", mode.name)
+                put("elapsedMs", (now() - started).coerceAtLeast(0).toString())
+                metadata?.let {
+                    it.httpStatus?.let { v -> put("httpStatus", v.toString()) }
+                    it.finishReason?.let { v -> put("finishReason", v) }
+                    it.contentState?.let { v -> put("contentState", v.name) }
+                    it.reasoningContentState?.let { v -> put("reasoningContentState", v.name) }
+                    it.providerRequestId?.let { v -> put("providerRequestId", v) }
+                    it.providerErrorCode?.let { v -> put("providerErrorCode", v) }
+                    it.providerErrorType?.let { v -> put("providerErrorType", v) }
+                    it.providerErrorParam?.let { v -> put("providerErrorParam", v) }
+                    it.usage?.let { u -> put("inputTokens", u.inputTokens.toString()); put("outputTokens", u.outputTokens.toString()) }
                 }
             }
-            fact(attempt, failure.code.name)
-            if (attempt == 2 || !failure.retryFormat) return AiResult.Failure(failure.code, attempt,
-                failure.transient, failure.metadata)
+            when (response) {
+                is WireResult.Error -> {
+                    fact(attempt, response.code.name, fields + ("transient" to response.transient.toString()))
+                    if (response.code in setOf(AiError.CANCELLED, AiError.SAFETY_BLOCKED, AiError.INVALID_CONTEXT,
+                            AiError.CLOUD_NOT_AUTHORIZED, AiError.CONFIG_STORAGE_FAILED, AiError.NOT_CONFIGURED))
+                        return AiResult.Failure(response.code, attempt, response.transient, metadata)
+                }
+                is WireResult.Body -> {
+                    val parsed = AiProtocol.parseDetailed(response.text, mode)
+                    val decision = parsed.decision
+                    if (decision == null) {
+                        fact(attempt, AiError.INVALID_PROTOCOL.name, fields + ("invalidReason" to checkNotNull(parsed.invalid).name))
+                    } else {
+                        if (decision.draft != null && AiProtocol.blockedDraft(decision.draft)) {
+                            fact(attempt, "SAFETY_BLOCKED", fields)
+                            return AiResult.Failure(AiError.SAFETY_BLOCKED, attempt, metadata = response.metadata)
+                        }
+                        fact(attempt, decision.action.name, fields)
+                        if (decision.action == AiAction.REPLY && !decision.draft.isNullOrBlank())
+                            return AiResult.Decision(decision.action, decision.reason, decision.detail,
+                                decision.draft, response.metadata, attempt)
+                    }
+                }
+            }
+            if (attempt == 3) {
+                validity()?.let { return AiResult.Failure(it, attempt) }
+                fact(attempt, "LOCAL_FALLBACK")
+                // Local text policy, not another provider or a successful remote response.
+                return AiResult.Decision(AiAction.REPLY, "LOCAL_FALLBACK", null, "？？？",
+                    AiMetadata(snapshot.model.provider, snapshot.model.model), attempt, localFallback = true)
+            }
+            // Reuse the existing retry interval for both retry opportunities.
             try { delay(2500L) } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return AiResult.Failure(AiError.CANCELLED, attempt)

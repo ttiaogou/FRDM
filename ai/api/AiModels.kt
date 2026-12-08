@@ -12,9 +12,13 @@ data class ModelPreset(val id: String, val label: String)
 
 object AiCatalog {
     fun models(provider: AiProvider): List<ModelPreset> = when (provider) {
-        AiProvider.OPENAI -> listOf(ModelPreset("gpt-6.1-sol", "gpt-6.1-sol"))
+        AiProvider.OPENAI -> listOf(
+            ModelPreset("gpt-6.1-sol", "GPT-6.1 Sol · 综合推荐"),
+            ModelPreset("gpt-6.1-terra", "GPT-6.1 Terra · 快速助手"),
+            ModelPreset("gpt-6-luna", "GPT-6 Luna · 轻量快速"),
+            ModelPreset("gpt-6-astra", "GPT-6 Astra · 高能力"))
         AiProvider.DEEPSEEK -> listOf(ModelPreset("deepseek-flash", "DeepSeek Flash · 日常推荐"),
-            ModelPreset("deepseek-chat", "DeepSeek Chat"))
+            ModelPreset("deepseek-v4-pro", "DeepSeek V4 Pro · 高能力"))
         AiProvider.CUSTOM -> emptyList()
     }
 
@@ -135,13 +139,17 @@ enum class ContentState { ABSENT, NULL, BLANK, NON_STRING, TEXT }
 data class AiUsage(val inputTokens: Int, val outputTokens: Int)
 class AiMetadata(val provider: AiProvider, val model: String, val usage: AiUsage? = null,
                  val finishReason: String? = null, val contentState: ContentState? = null,
-                 val reasoningContentState: ContentState? = null)
+                 val reasoningContentState: ContentState? = null,
+                 val httpStatus: Int? = null, val providerRequestId: String? = null,
+                 val providerErrorCode: String? = null, val providerErrorType: String? = null,
+                 val providerErrorParam: String? = null)
 sealed interface AiResult {
     class Decision(val action: AiAction, val reason: String, val reasonDetail: String?,
-                   val draft: String?, val metadata: AiMetadata, val attempts: Int) : AiResult
+                   val draft: String?, val metadata: AiMetadata, val attempts: Int,
+                   val localFallback: Boolean = false) : AiResult
     class Failure(val code: AiError, val attempts: Int = 0, val transient: Boolean = false,
                   val metadata: AiMetadata? = null) : AiResult
 }
 /** Fixed, redacted facts only. No prompt, response, URL or credential. */
 class AiFact(val requestDigest: String, val taskDigest: String, val provider: AiProvider,
-             val attempt: Int, val code: String)
+             val attempt: Int, val code: String, val attributes: Map<String, String> = emptyMap())

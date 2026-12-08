@@ -1,5 +1,12 @@
 # Main 检查点
 
+## MSG-R2 AI 成熟技术继承与三次提交（CI_PENDING）
+
+- Main 基线 `0811358d46f04ba6cc91f2851fc6b77ad382a84a`，MSG-R1 CI 48049766785 success。PP-DEV b61a5b7 仅为技术事实依据；不迁移类文件。恢复原四个 OpenAI、两个 DeepSeek 预设，退役新增 deepseek-chat 预设（已保存自定义配置不强制改写）。保留加密、授权、角色、提示词、参数与供应商请求协议。
+- 原 AI 唯一生成入口三次有界调用，严格 JSON→简化 JSON→简化 JSON；两次均沿用 Main 已有 2500ms 间隔，不引入未启用的旧纯文本降级。远端空/错误/无回复决策统一继续，第三次无可用正文返回全角 ？？？ 且 localFallback=true，不伪造远端成功；本地安全、授权、配置、取消不兜底。退役 retryFormat 重试裁决及前两次 WAIT/DO_NOT_REPLY 直接返回路径。公共事务现有 REPLY 入口自然消费结果，不另写重试。
+- 恢复兼容数组 text 提取、九项固定解析原因、HTTP 状态及固定供应商错误字段词表、DeepSeek x-request-id 安全筛选、内容/推理状态、finish reason、Token、耗时；现有统一观测入口交付。请求记录为实际脱敏 payload 摘要及条数，不保留可识别会话正文/凭据；旧分支明文脱敏上下文归档不照搬。
+- 三项已授权退役行为测试改为三次上限、远端 WAIT/DO_NOT_REPLY 与本地安全区分、各 HTTP 失败同一预算；新增九项解析原因测试，原有授权/取消/安全/协议/隐私检查保留并扩展。真实 API、设备 Keystore、实际发送 NOT_RUN；本地完整 Android 测试未运行，待现有 CI。上下文源头过滤与消息发送/恢复留 MSG-R3，不修改 input/、事务、数据或规范。
+
 ## MSG-R1 消息识别与解析技术纠正（CI_PENDING）
 
 - 用户授权仅 main；初始 HEAD `9fb45532ec2e4b002a42efb187598e441e02e208`，基线 CI 48039546249 success。PP-DEV `b61a5b7eed16bdbefa381ceb5146ae64a2ac4412` 仅读取其正向消息归属、正式正文、OCR 候选及头像 ID 技术依据，不搬运源码。

@@ -12,10 +12,10 @@
 
 | MSG-01 | Main 独立文本输入首次建设；IN01–04，唯一授权编辑器读写、输入安全与回读 | CI 47978453216 已通过（架构、登记测试、Freedom debug APK）；真实 Android/陌陌输入设备 NOT_RUN，不核销 |
 
-| MSG-02 | Main 独立消息解析；OCR 真实接口补齐 | 工程 CI 47986681061 success（含配对 OCR APK）；原节点源码 82995457 的 CI 47981464077 通过；目标截图/MP09–12 识别及像素分离、投影、附加识别、动态互动类型补齐；API26–29 无平台截图能力明确失败，API30+ 真机坐标/安全窗口/实际陌陌 OCR NOT_RUN；MP-R1 CI 47997214584 success；MP-R2 CI 47998389430 success；MP-R3 CI 48036976276 success；高亮背景和有语义彩色文字独立复认修复已由基线 CI 48039546249 验证；MSG-R1 正向归属/唯一方向及 OCR 尾部优先施工，CI_PENDING，实际设备和置信度校准 NOT_RUN；不核销。 |
+| MSG-02 | Main 独立消息解析；OCR 真实接口补齐 | 工程 CI 47986681061 success（含配对 OCR APK）；原节点源码 82995457 的 CI 47981464077 通过；目标截图/MP09–12 识别及像素分离、投影、附加识别、动态互动类型补齐；API26–29 无平台截图能力明确失败，API30+ 真机坐标/安全窗口/实际陌陌 OCR NOT_RUN；MP-R1 CI 47997214584 success；MP-R2 CI 47998389430 success；MP-R3 CI 48036976276 success；高亮背景和有语义彩色文字独立复认修复已由基线 CI 48039546249 验证；MSG-R1 正向归属/唯一方向及 OCR 尾部优先施工，CI 48049766785 success，实际设备和置信度校准 NOT_RUN；不核销。 |
 | MAIN-OCR-01 | Main 独立 OCR 插件、宿主及现有 UI/观测接线 | OCR_BLOCKED；原施工 `1784dea7` CI 47984390230 success。OCR-R1 唯一宿主、请求隔离/禁用；OCR-R2 进程观测、结构化结果及性能数据；OCR-R3 可信旧协议安装卸载、禁止降级、300 MiB 有界下载、发行目录候选及 CI 参数接线。新增 10 项回归，集中 CI PENDING。真实 HTTPS catalog/APK 地址未提供，正式发行未进行；固定签名及独立升级待新证据，D01–D11 NOT_RUN，主 APK minSdk 26 与任务 API 23–25 冲突，CodeQL 现行禁用；保留不核销。 |
 
-| MSG-03 | Main 独立 AI 模块及现有页面接入 | CI_PASS（修复后）；原 CI 47988366025 在 :app:compileDebugKotlin 失败，AI 模块测试已执行且无失败；修复 FreedomApplication 的可空 Observation 接线，修复后 CI 47989539780 完整 success。真实服务商请求、真机密钥与页面保存/重启 NOT_RUN；不核销 |
+| MSG-03 | Main 独立 AI 模块及现有页面接入 | CI_PASS（修复后）；原 CI 47988366025 在 :app:compileDebugKotlin 失败，AI 模块测试已执行且无失败；修复 FreedomApplication 的可空 Observation 接线，修复后 CI 47989539780 完整 success。MSG-R2 恢复原模型预设、兼容正文、九项解析错误及统一三次提交/本地兜底，CI_PENDING；真实服务商请求、真机密钥与页面保存/重启 NOT_RUN；不核销 |
 
 | MSG-04 | Main 独立会话数据模块 CD01–04 | CI 47991186588 完整 success；独立会话历史/任务/回执已施工，设备 Keystore/重启/真实会话身份供给未验证；不核销。 |
 
