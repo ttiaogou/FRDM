@@ -43,10 +43,11 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 未完成：D 批次统一架构检测/CI 注册、全回归、APK、删除模拟及最终治理验收。
 
 
-## OBS-01 D 批次（集成验收待补记）
+## OBS-01 D 批次（远端集成验收待补记）
 
 - 唯一检测入口 `tools/architecture/verify.py` 同时保留 Main 的 gesture 与 accessibility 架构检查，并新增 observation 目录归属、反向依赖禁止、宿主接入集中度、唯一 `submit` 写入方法与权限门禁。
 - 现有工作流保留 ACC 已启用的架构、测试与 Main APK Job，增加 observation 编译、单测、报告上传及 CodeQL 编译任务；CodeQL 和 OCR Job 继续按主线条件禁用。
-- D 变更前本地完整验证：Gradle 命令通过；gesture 6/6、observation 22/22、app 6/6，无失败/错误/跳过。Python 架构交付测试 5/5，唯一检测器及 Gradle 报告核验通过。APK：`app/build/outputs/apk/debug/app-debug.apk`，1,097,472 bytes。
-- T14 删除隔离模拟已在原 main 基线上通过；远端主线集成后的复验、最终 CI 及设备验收仍待补记。实体设备/模拟器不可用，真机授权、SAF 选择器与进程强杀均 NOT_RUN。
-- 最终状态未核销：须在远端 ACC 集成后重跑回归、检测、构建、T14 删除模拟与 CI；设备验证缺失时按 `OBS_BLOCKED`。
+- D 整合前本地验证：Gradle 完整回归成功；gesture 6/6、observation 22/22、app 6/6，无失败/错误/跳过。Python 架构交付测试 5/5，唯一检测器及 Gradle 报告核验通过。APK：`app/build/outputs/apk/debug/app-debug.apk`，1,097,472 bytes。
+- T14 删除隔离模拟已通过：在独立 worktree 删除 `observation/`（含测试）、移除模块注册、app 依赖、宿主/导出接线、检测及 CI 接入后，原 gesture 6/6、app 6/6、APK、5 项 Python 架构测试、`verify.py` 与 `--gradle-results` 均通过；临时 worktree 已清理，模拟删除未提交。此模拟针对远端 ACC 合入前基线，需在集成后复验。
+- 尚待：远端 ACC 集成后的完整回归、T14 复验、推送及 CI。设备不可用：没有 emulator，adb daemon 因只读 `/home/agent/.android` 无法启动；真机授权、SAF 文件选择器和进程强杀均 NOT_RUN。
+- 最终按任务书定义：设备验证缺失时为 `OBS_BLOCKED`，不得核销。
