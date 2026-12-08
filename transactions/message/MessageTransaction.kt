@@ -14,8 +14,8 @@ import com.freedom.ocr.OcrManager
 import com.freedom.runtime.api.*
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
+import com.freedom.transactions.navigation.ActionStep
+import com.freedom.transactions.navigation.Navigation
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
@@ -30,10 +30,13 @@ class ConversationProof(
 interface MessageTarget {
     val scope: ConversationScope
 
-    /** Read-only verification of the same selected conversation on the supplied page. */
+    /** The selected conversation as a safe message target, not just page structure. */
     fun matches(page: PageSnapshot): Boolean
 
-    /** Verified contact, direct conversation and latest position; no message-row bindings. */
+    /** Return the slot on the actual parent page even when message/identity evidence is incomplete. */
+    fun parentMatches(page: PageSnapshot): Boolean = matches(page)
+
+    /** Implies matches(page); verified contact, direct conversation and latest position. */
     fun prove(page: PageSnapshot): ConversationProof?
 }
 
@@ -241,6 +244,26 @@ internal fun sameVisibleProjection(
                 (a.qualifiedText() == null || a.projectionCoverage == b.projectionCoverage)
         }
 
+/** Reuse a current snapshot, or rebind to fresh evidence of the same authorized conversation.
+ * A draft still needs the existing exact message/projection checks before any input/send. */
+internal fun currentConversationEvidence(
+    initial: PageSnapshot,
+    active: () -> Boolean,
+    current: (PageSnapshot) -> Boolean,
+    refresh: () -> PageSnapshot?,
+    matches: (PageSnapshot) -> Boolean
+): () -> Boolean {
+    var evidence = initial
+    return check@{
+        if (!active()) return@check false
+        if (current(evidence)) return@check true
+        val fresh = refresh() ?: return@check false
+        if (!matches(fresh) || !current(fresh) || !active()) return@check false
+        evidence = fresh
+        true
+    }
+}
+
 /** Shared, same-page child transaction. No list navigation, main admission, scheduler or new
  * authorization. A parent creates this instance and authorizes it through PublicRuntime. */
 class MessageTransaction(
@@ -260,15 +283,7 @@ class MessageTransaction(
 
     private val running = AtomicBoolean(false)
 
-    private class ActionWait(
-        val auth: ChildAuthorization,
-        val page: Long,
-        val action: String
-    ) {
-        val result = CompletableFuture<GestureStatus>()
-    }
-
-    @Volatile private var waiting: ActionWait? = null
+    private val nav = Navigation(runtime)
 
     private class Handoff(
         val auth: ChildAuthorization,
@@ -277,11 +292,7 @@ class MessageTransaction(
 
     @Volatile private var handoff: Handoff? = null
 
-    override fun onActionResult(receipt: RuntimeActionReceipt) {
-        val wait = waiting ?: return
-        if (receipt.authorization === wait.auth && receipt.pageVersion == wait.page && receipt.result.id == wait.action)
-            wait.result.complete(receipt.result.status)
-    }
+    override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
 
     private class Frame(
         val page: PageSnapshot,
@@ -313,6 +324,13 @@ class MessageTransaction(
         Thread.sleep(Random.nextLong(500, 701))
     }
 
+    private fun aiPageValidity(auth: ChildAuthorization, initial: PageSnapshot): () -> Boolean =
+        currentConversationEvidence(
+            initial, { active(auth) }, { runtime.isPageCurrent(auth, it) },
+            { (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value },
+            target::matches
+        )
+
     private fun frame(
         auth: ChildAuthorization,
         unreadCount: Int? = null
@@ -320,16 +338,14 @@ class MessageTransaction(
         repeat(3) { attempt ->
             if (!active(auth)) return null
             val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
-            if (page != null && target.matches(page) && runtime.isPageCurrent(auth, page)) {
+            val proof = page?.let(target::prove)
+            if (page != null && proof != null && runtime.isPageCurrent(auth, page)) {
                 val observed = MessageParser.parse(page, runtime, auth, ocr) { active(auth) }
                 if (runtime.isPageCurrent(auth, page)) {
-                    val proof = target.prove(page)
-                    val raw = proof?.let {
-                        bindObservation(
-                            observed, it, scope,
-                            UUID.randomUUID().toString(), System.currentTimeMillis()
-                        )
-                    }
+                    val raw = bindObservation(
+                        observed, proof, scope,
+                        UUID.randomUUID().toString(), System.currentTimeMillis()
+                    )
                     val actualCount = observed.rows.count { it.status != RowStatus.AUXILIARY && it.kind != MessageKind.SYSTEM }
                     val effectiveUnread = unreadCount?.takeIf { it in 1..actualCount }?.let { count ->
                         raw?.size?.let { minOf(count, it) }?.takeIf { it > 0 }
@@ -491,8 +507,9 @@ class MessageTransaction(
                                             it.text
                                         )
                                     },
-                                    diagnosticScope = auth.diagnosticScope
-                                ) { active(auth) && runtime.isPageCurrent(auth, initial.page) }
+                                    diagnosticScope = auth.diagnosticScope,
+                                    isCurrent = aiPageValidity(auth, initial.page)
+                                )
                             )
                             if (decision is AiResult.Failure)
                                 return@execution failKnown("AI_" + decision.code.name, MessageOutcome.FAILED)
@@ -568,30 +585,14 @@ class MessageTransaction(
                         claim = null
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "FINAL_EVIDENCE_STALE", confirmedCount)
                     }
-                    val wait = ActionWait(auth, ready.page.version, action)
-                    waiting = wait
-                    val submission = runtime.submitAction(auth, ready.page.version, intent)
-                    if (submission is ActionResult.Rejected && submission.reason != ActionResult.Reason.ACTION_PENDING) {
-                        waiting = null;
-                        data.confirmNotDispatched(ticket);
-                        dispatched = false;
-                        claim = null
-                        return@execution MessageResult(MessageOutcome.RETRYABLE, "SUBMISSION_" + submission.reason.name, confirmedCount)
-                    }
-                    val gesture = try {
-                        wait.result.get(8, TimeUnit.SECONDS)
-                    } catch (
-                        _: java.util.concurrent.TimeoutException
-                    ) {
-                        GestureStatus.UNKNOWN
-                    } finally {
-                        waiting = null
-                    }
+                    val step = ActionStep()
+                    val gesture = nav.submit(auth, ready.page, intent, step)
                     if (gesture == GestureStatus.NOT_DISPATCHED) {
-                        data.confirmNotDispatched(ticket);
-                        dispatched = false;
+                        data.confirmNotDispatched(ticket)
+                        dispatched = false
                         claim = null
-                        return@execution MessageResult(MessageOutcome.RETRYABLE, "NOT_DISPATCHED", confirmedCount)
+                        val reason = step.rejection?.let { "SUBMISSION_" + it.name } ?: "NOT_DISPATCHED"
+                        return@execution MessageResult(MessageOutcome.RETRYABLE, reason, confirmedCount)
                     }
                     val verified = verifySend(auth, ticket)
                         ?: return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_NOT_CONFIRMED", confirmedCount)
@@ -631,8 +632,6 @@ class MessageTransaction(
             ) {
                 MessageResult(MessageOutcome.RETRYABLE, "STORAGE_UNCONFIRMED")
             }
-        } finally {
-            waiting = null
         }
         try {
             // Explicit page-related outcomes only; storage, AI and normal cancellations never capture.
@@ -759,7 +758,7 @@ class MessageTransaction(
         } catch (_: Exception) {
             null
         } ?: return result
-        if (!target.matches(page) || !MessageParser.parse(page).chatCandidate || !runtime.isPageCurrent(auth, page)) return result
+        if (!target.parentMatches(page) || !runtime.isPageCurrent(auth, page)) return result
         val status = when (result.outcome) {
             MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED -> ChildResult.Status.COMPLETED
             MessageOutcome.SEND_UNKNOWN -> ChildResult.Status.UNKNOWN
