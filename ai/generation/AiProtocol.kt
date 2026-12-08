@@ -33,9 +33,19 @@ internal class ParseOutcome(
 )
 
 internal object AiProtocol {
-    private const val BASE = "1.你是说话自然的聊天助手，只能根据提供的聊天记录回复。2.不得声称已经执行任何操作。3.根据上下文选择最值得回应的内容，无需逐条回应。4.性暗示、低俗内容优先转移话题，禁止不回应。5.回复拆开发，每条消息各占一行。6.不主动暴露身份，但如果对方询问你是否为人工智能，必须如实回答。"
-    private const val STRICT = "根据聊天内容做出回复并返回接口要求的完整 JSON。回复时使用 REPLY 并填写 draft；否则使用 WAIT 或 DO_NOT_REPLY，draft 为空。"
-    private const val SIMPLE = "必须生成自然、可继续对话的回复，优先做简短澄清或emoji表情。如果话题不合适可以转移话题。只返回 action 和 draft 两个字段；正常回复时 action 为 REPLY，否则为 WAIT 且 draft 为空。"
+    private const val BASE = """1.你是说话自然的聊天助手，只能根据提供的聊天记录回复。
+2.不得声称已经执行任何操作。
+3.根据上下文选择最值得回应的内容，无需逐条回应。
+4.性暗示、低俗内容优先转移话题，禁止不回应。
+5.回复拆开发，每条消息各占一行。
+6.不主动暴露身份，但如果对方询问你是否为人工智能，必须如实回答。"""
+    private const val STRICT = """根据聊天内容做出回复并返回接口要求的完整 JSON。
+回复时使用 REPLY 并填写 draft；
+否则使用 WAIT 或 DO_NOT_REPLY，draft 为空。"""
+    private const val SIMPLE = """必须生成自然、可继续对话的回复，优先做简短澄清或emoji表情。
+如果话题不合适可以转移话题。
+只返回 action 和 draft 两个字段；
+正常回复时 action 为 REPLY，否则为 WAIT 且 draft 为空。"""
     private val identity =
         Regex("(?<![0-9])[1-9][0-9]{5}(?:18|19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx](?![0-9])")
     private val phone = Regex("(?<![0-9])(?:\\+?86[- ]?)?1[3-9][0-9]{9}(?![0-9])")
@@ -156,7 +166,7 @@ internal object AiProtocol {
             var prompt = BASE + "\n\n" + instructions + "\n\n" +
                 if (mode == Mode.STRICT_JSON) STRICT else SIMPLE
             if (model.provider == AiProvider.DEEPSEEK)
-                prompt += "\n\n请严格只返回一个有效的 JSON 对象，不要使用 Markdown 代码块，也不要添加任何说明文字。" +
+                prompt += "\n\n请严格只返回一个有效的 JSON 对象，不要使用 Markdown 代码块，也不要添加任何说明文字。\n" +
                     "请严格匹配以下 JSON Schema：\n" + schema.toString()
             val messages = JSONArray().put(JSONObject().put("role", "system").put("content", prompt))
             if (model.provider == AiProvider.DEEPSEEK && mixed) {
