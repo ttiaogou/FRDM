@@ -9,6 +9,7 @@ import com.freedom.transactions.conversation.matchesMessageTarget
 import com.freedom.gesture.api.*
 import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.runtime.control.PublicRuntimeImpl
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
@@ -161,7 +162,8 @@ class PublicTransactionTest {
             val api = object : GestureApi {
                 override fun coordinates() = GestureCoordinateContext(0, 400, 800, 1f, 0)
                 override fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean {
-                    if (!runtime.gestureGuard(1).dispatchIfAllowed(request) { true }) return false
+                    val target = (request.intent as GestureIntent.Tap).targetBounds
+                    if (!runtime.gestureGuard(1).dispatchIfAllowed(request, target) { true }) return false
                     requests += request
                     if (requests.size == 2) {
                         source.shown = destination.nodes

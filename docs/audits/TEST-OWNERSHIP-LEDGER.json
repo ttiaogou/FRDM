@@ -32,7 +32,8 @@
         "verticalSwipeKeepsDirectionAndContinuousPointer",
         "boundedWaitsRejectInvalidProfiles",
         "queuedCancellationAndPlatformReceiptKeepExecutionSerial",
-        "unknownReceiptKeepsPhysicalSlotUntilLateTerminalDrain"
+        "unknownReceiptKeepsPhysicalSlotUntilLateTerminalDrain",
+        "trajectoryBoundsIncludeControlPointsAndEveryStroke"
       ]
     },
     {
@@ -205,7 +206,8 @@
         "blockedBusinessDoesNotDelayPlatformRevocationOrPermitOverlappingSteps",
         "persistentAutomaticRejectionCapturesReadOnlySceneBeforeAnyLease",
         "newBudgetRejectionsRequestFaultEvidenceBeforeAdmission",
-        "differentMainPageRevokesRootAndChildButUnknownPageDoesNot"
+        "differentMainPageRevokesRootAndChildButUnknownPageDoesNot",
+        "undispatchedAutomaticActionsUseBoundedRetryDespiteWindowEvents"
       ]
     },
     {
