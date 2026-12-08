@@ -267,6 +267,7 @@ def architecture(root):
     transaction_boundary(root)
     private_messages_boundary(root)
     reading_boundary(root)
+    dynamic_browsing_boundary(root)
     independent_capability_boundary(root, tracked_paths(root))
 
 
@@ -856,6 +857,40 @@ def independent_capability_boundary(root, paths):
             if path in observation_hosts:
                 assert not re.search(r"\bobservation\s*\??\.\s*close\s*\(", source), f"Observation process lifetime bypass: {path}"
             assert not re.search(r"\b(?:ObservationPipeline|ObservationStore|ObservationExporter|ObservationEvent)\b", source), f"Observation internal implementation bypass: {path}"
+
+
+def dynamic_browsing_boundary(root):
+    module = root / "business/dynamic-browsing"
+    settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
+    if not module.exists():
+        assert '":dynamic-browsing"' not in settings, "Dynamic browsing removal leaves build registration"
+        return
+    assert '":dynamic-browsing"' in settings and 'file("business/dynamic-browsing")' in settings, "Dynamic browsing module not registered"
+    build = (module / "build.gradle.kts").read_text(encoding="utf-8")
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture"}, "Dynamic browsing dependency boundary"
+    required = {module / "main/DynamicFeed.kt", module / "main/DynamicBrowsingBusiness.kt"}
+    sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
+    assert required <= sources, "Missing dynamic browsing list implementation"
+    for path in sources:
+        assert path.relative_to(module).parts[0] == "main", "Dynamic browsing source ownership"
+        code = code_without_comments(path.read_text(encoding="utf-8"))
+        for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", code, re.M):
+            assert imp.startswith(("com.freedom.business.dynamicbrowsing.", "com.freedom.runtime.api.",
+                "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
+                "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.")), f"Dynamic browsing implementation dependency: {imp}"
+        assert not re.search(r"^\s*import\s+android\.|\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|capturePage|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code, re.M), "Dynamic browsing cannot own platform, storage or scheduler"
+    assert (module / "test/DynamicFeedTest.kt").is_file(), "Missing B03 dynamic list protection"
+    for name in ("feed.tsv", "mixed-ad.tsv", "mixed-room.tsv"):
+        assert (module / "test/fixtures" / name).is_file(), f"Missing anonymized feed sample: {name}"
+    # DB-04 owns real host wiring. DB-02 must not start an incomplete read transaction.
+    host = root / RUNTIME_HOST
+    if host.is_file():
+        assert "DynamicBrowsingBusiness" not in code_without_comments(host.read_text(encoding="utf-8")), "DB-02 must not register an incomplete business"
+    for other in ("accessibility", "gesture", "runtime", "transactions", "message", "input", "ai", "conversation", "ocr", "observation", "reading", "business/private-messages"):
+        for path in (root / other).rglob("*.kt"):
+            if "build" in path.relative_to(root / other).parts or test_source(path.relative_to(root).as_posix()):
+                continue
+            assert "com.freedom.business.dynamicbrowsing" not in code_without_comments(path.read_text(encoding="utf-8")), f"Reverse dynamic browsing dependency: {path}"
 
 
 def main():

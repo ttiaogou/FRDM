@@ -519,6 +519,21 @@
         "verticalBudgetAndRandomTiming",
         "imageBoundsAndUniqueReadingCount"
       ]
+    },
+    {
+      "path": "business/dynamic-browsing/test/DynamicFeedTest.kt",
+      "owner": "B03",
+      "report": "business/dynamic-browsing/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.business.dynamicbrowsing.DynamicFeedTest",
+      "cases": [
+        "realFeedAndMixedRowsUsePositiveStructure",
+        "admissionDoesNotRequireTextCardsOrScrollability",
+        "positiveRegionsExcludeIndependentControlsAndScaleWithEvidence",
+        "cursorAdvancesOnlyAfterReturnAndDoesNotDeduplicateNewViewport",
+        "endRequiresFreshStableForwardEvidenceAndNonemptyList",
+        "authorizedScrollWaitsForReceiptAndFreshViewport",
+        "completedVisitDoesNotImmediatelyReadmit"
+      ]
     }
   ],
   "python": [
@@ -566,7 +581,8 @@
         "test_base_execution_rejects_cross_role_platform_and_gesture_access",
         "test_base_execution_rejects_reexposed_internal_types",
         "test_independent_capability_rejects_owner_and_cross_role_access",
-        "test_independent_capability_rejects_reexposure"
+        "test_independent_capability_rejects_reexposure",
+        "test_dynamic_browsing_rejects_private_implementation_and_platform_ownership"
       ]
     },
     {
