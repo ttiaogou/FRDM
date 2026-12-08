@@ -32,7 +32,7 @@ class SessionSelection internal constructor(
     internal val newVisit = visit == null
 }
 
-sealed interface PrivateMessagesStep {
+private sealed interface PrivateMessagesStep {
     data class Waiting(
         val reason: String
     ) : PrivateMessagesStep
@@ -49,7 +49,9 @@ sealed interface PrivateMessagesStep {
         val outcome: ConversationOutcome
     ) : PrivateMessagesStep
 
-    data object RoundComplete : PrivateMessagesStep
+    data object DetailStarted : PrivateMessagesStep
+
+    data class RoundComplete(val inbox: Inbox) : PrivateMessagesStep
 }
 
 internal sealed interface Decision {
@@ -75,6 +77,12 @@ internal sealed interface Decision {
     data object Done : Decision
 }
 
+private fun scope(inbox: Inbox): List<Any> =
+    listOf(
+        inbox.page.generation, inbox.page.connectionGeneration,
+        inbox.page.configurationGeneration, inbox.page.window
+    )
+
 internal class Traversal {
     private enum class Phase { SEEK_READ_BOUNDARY, SCAN_UP, HISTORY_DOWN, DONE }
 
@@ -99,12 +107,6 @@ internal class Traversal {
     private val historyObserved = HashSet<RowHint>()
     private val incompleteHistoryRows = HashSet<RowHint>()
     private var historyCoverageLost = false
-
-    private fun scope(inbox: Inbox): List<Any> =
-        listOf(
-            inbox.page.generation,
-            inbox.page.connectionGeneration, inbox.page.configurationGeneration, inbox.page.window
-        )
 
     private fun stable(
         inbox: Inbox,
@@ -287,7 +289,19 @@ internal class Traversal {
     }
 }
 
-/** Admission is solely the verified inbox page. The host invokes the worker step;
+/** Read-only evidence of a completed round. Changed visible rows or a new platform scope
+ * wake immediately; a bounded periodic check covers unread rows outside the viewport. */
+internal class CompletedInbox(inbox: Inbox) {
+    private val scope = scope(inbox)
+    private val signature = inbox.signature
+    private val completedAt = inbox.page.capturedAtMillis
+
+    fun shouldRescan(inbox: Inbox): Boolean =
+        scope != scope(inbox) ||
+            signature != inbox.signature || inbox.page.capturedAtMillis - completedAt >= 30_000L
+}
+
+/** Admission is solely the verified inbox page. The runtime invokes the worker step;
  * this business owns neither account management nor a scheduler. */
 class PrivateMessagesBusiness(
     private val runtime: PublicRuntime,
@@ -298,20 +312,26 @@ class PrivateMessagesBusiness(
     override val needsPageText = true
     override val automatic = true
 
+    @Volatile private var completed: CompletedInbox? = null
+
     override fun runStep(lease: OperationLease): Boolean =
         when (val step = drive(lease)) {
-            PrivateMessagesStep.RoundComplete -> {
-                // A completed scan is not proof that every send succeeded.
-                // A new root resets only traversal; unfinished visits stay durable.
+            is PrivateMessagesStep.RoundComplete -> {
+                // Publish the completed observation before release wakes the scheduler.
+                // A scan's end never confirms an unfinished send.
+                completed = CompletedInbox(step.inbox)
                 runtime.release(lease)
                 false
             }
-            is PrivateMessagesStep.Scrolling, is PrivateMessagesStep.ChildReturned -> true
-            is PrivateMessagesStep.Waiting -> step.reason == "DETAIL_STARTED"
-            is PrivateMessagesStep.Selected -> false
+            is PrivateMessagesStep.Scrolling, is PrivateMessagesStep.ChildReturned,
+            PrivateMessagesStep.DetailStarted -> true
+            is PrivateMessagesStep.Waiting, is PrivateMessagesStep.Selected -> false
         }
 
-    override fun canAdmit(page: PageSnapshot) = Inbox.read(page)?.admits == true
+    override fun canAdmit(page: PageSnapshot): Boolean {
+        val inbox = Inbox.read(page)?.takeIf { it.admits } ?: return false
+        return completed?.shouldRescan(inbox) != false
+    }
 
     override fun onPage(snapshot: PageSnapshot) = Unit
 
@@ -458,14 +478,14 @@ class PrivateMessagesBusiness(
                         return PrivateMessagesStep.Waiting("HISTORY_ABSENCE_NOT_COMMITTED")
                     }
                 }
-                PrivateMessagesStep.RoundComplete
+                PrivateMessagesStep.RoundComplete(inbox)
             }
-            Decision.Done -> PrivateMessagesStep.RoundComplete
+            Decision.Done -> PrivateMessagesStep.RoundComplete(inbox)
         }
     }
 
     /** Relocate the selected row from new evidence; do not retain its old node/coordinates. */
-    @Synchronized fun locateSelectedRow(
+    @Synchronized private fun locateSelectedRow(
         current: SessionSelection,
         page: PageSnapshot
     ): NodeSnapshot? {
@@ -499,7 +519,7 @@ class PrivateMessagesBusiness(
 
     /** Actual PM-03 entry: list operation -> write-ahead visit -> child authorization -> same
      * public detail transaction -> confirmed parent return. Call serially on the host worker. */
-    fun drive(auth: OperationLease): PrivateMessagesStep {
+    private fun drive(auth: OperationLease): PrivateMessagesStep {
         if (Looper.myLooper() == Looper.getMainLooper() || !driving.compareAndSet(false, true))
             return PrivateMessagesStep.Waiting("WORKER_OR_INVOCATION_BUSY")
         try {
@@ -598,7 +618,7 @@ class PrivateMessagesBusiness(
             holder = started
             flight = started
             child.execute(childAuth)
-            return PrivateMessagesStep.Waiting("DETAIL_STARTED")
+            return PrivateMessagesStep.DetailStarted
         } catch (_: RuntimeException) {
             return PrivateMessagesStep.Waiting("VISIT_OR_DETAIL_RECHECK")
         } finally {
@@ -606,15 +626,4 @@ class PrivateMessagesBusiness(
         }
     }
 
-    @Synchronized fun newRound(auth: OperationLease): Boolean {
-        if (driving.get() ||
-            lease !== auth ||
-            pending != null ||
-            selection != null ||
-            flight != null ||
-            !runtime.isCurrent(auth)
-        ) return false
-        traversal = Traversal()
-        return true
-    }
 }

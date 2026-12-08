@@ -76,6 +76,17 @@ class PrivateMessagesBusinessTest {
         assertEquals(Badge(Unread.UNKNOWN), state(row(200, count = "异常")))
         assertEquals(Badge(Unread.UNKNOWN), state(row(200, count = "1", badgeVisible = false)))
     }
+    @Test fun completedRoundWaitsForChangedRowsOrBoundedRecheck() {
+        val read = row(200, count = null)
+        val completed = CompletedInbox(inbox(read, time = 1000))
+        assertFalse(completed.shouldRescan(inbox(read, version = 2, time = 1600)))
+        assertFalse(completed.shouldRescan(inbox(read, version = 3, time = 30_999)))
+        assertTrue(completed.shouldRescan(inbox(read, version = 4, time = 31_000)))
+        assertTrue(completed.shouldRescan(inbox(row(200, count = "1"), version = 2, time = 1600)))
+        val newRun = page(read, time = 1600).copy(generation = RuntimeGeneration(2))
+        assertTrue(completed.shouldRescan(checkNotNull(Inbox.read(newRun))))
+    }
+
     @Test fun boundaryNeedsTwoIndependentStableReadObservations() {
         val t = Traversal()
         val read = row(200, count = null)

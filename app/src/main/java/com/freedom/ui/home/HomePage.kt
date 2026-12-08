@@ -49,12 +49,9 @@ class HomePage(
 
     private val values = Field.entries.associateWith { 0 }.toMutableMap()
     private val accessibility = AccessibilityAccess.client(context)
-    private var customPackage = accessibility
-        .status()
-        .target
-        ?.packageName
-        .orEmpty()
-    private var targetName = if (customPackage.isEmpty() || customPackage == "com.immomo.momo") "陌陌" else customPackage
+    private val defaultTarget = "com.immomo.momo"
+    private val selectedPackage get() = accessibility.status().target?.packageName ?: defaultTarget
+    private val targetName get() = if (selectedPackage == defaultTarget) "陌陌" else selectedPackage
     private val runtime get() = (context.applicationContext as FreedomApplication).runtime
     private var runControl: ImageView? = null
 
@@ -286,7 +283,7 @@ class HomePage(
                         runtime.stop()
                     } else {
                         if (accessibility.status().target == null) {
-                            accessibility.setTarget(AccessibilityTarget("com.immomo.momo"))
+                            accessibility.setTarget(AccessibilityTarget(defaultTarget))
                         }
                         runtime.start()
                     }
@@ -309,9 +306,7 @@ class HomePage(
                 addView(row, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
                 row.setOnClickListener {
                     if (item == "陌陌") {
-                        accessibility.setTarget(AccessibilityTarget("com.immomo.momo"))
-                        customPackage = "com.immomo.momo"
-                        targetName = "陌陌"
+                        accessibility.setTarget(AccessibilityTarget(defaultTarget))
                         build()
                         windowDialog?.dismiss()
                     } else {
@@ -334,7 +329,7 @@ class HomePage(
             LayoutParams(-1, context.dp(34))
         )
         val input = editField("例如 com.immomo.momo", 16f, false).apply {
-            setText(customPackage)
+            setText(selectedPackage)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_DONE
         }
@@ -347,8 +342,6 @@ class HomePage(
                 error.text = "请输入有效的 Android 应用包名"
             } else {
                 accessibility.setTarget(AccessibilityTarget(candidate))
-                customPackage = candidate
-                targetName = candidate
                 windowDialog?.dismiss()
                 build()
                 Toast.makeText(context, "已设置本次进程的监控目标，没有启动应用", Toast.LENGTH_SHORT).show()

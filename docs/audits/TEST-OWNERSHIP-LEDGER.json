@@ -186,7 +186,9 @@
         "screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture",
         "explicitFaultSceneUsesOnlyCurrentAuthorizedTargetAndRejectsChangedRevision",
         "coordinatesComeFromCurrentBoundHostAndRejectStaleOrCopiedEvidence",
-        "automaticDriverAdmitsOnlyOnMatchingPageResumesChildAndStopsWithRoot"
+        "automaticDriverAdmitsOnlyOnMatchingPageResumesChildAndStopsWithRoot",
+        "automaticAdmissionEvaluatesEachBusinessOnlyOnce",
+        "blockedBusinessDoesNotDelayPlatformRevocationOrPermitOverlappingSteps"
       ]
     },
     {
@@ -470,7 +472,8 @@
         "topRequiresIndependentEvidenceAndUnresolvedRowsBlockCompletion",
         "listScrollRegionExcludesLiveFloatingControl",
         "historyStartsOnlyAfterOrdinaryTopAndCanSelectAnAlreadyReadVisit",
-        "completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords"
+        "completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords",
+        "completedRoundWaitsForChangedRowsOrBoundedRecheck"
       ]
     }
   ],

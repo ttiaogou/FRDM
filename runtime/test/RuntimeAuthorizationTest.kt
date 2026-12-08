@@ -80,6 +80,72 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun automaticAdmissionEvaluatesEachBusinessOnlyOnce() {
+        val source = RuntimePageObservationTest.Source()
+        val checks = java.util.concurrent.atomic.AtomicInteger()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        PublicRuntimeImpl(source).use { runtime ->
+            val business = object : Transaction("automatic"), RuntimeBusiness {
+                override val automatic = true
+                override fun canAdmit(page: PageSnapshot): Boolean {
+                    checks.incrementAndGet()
+                    return true
+                }
+                override fun runStep(lease: OperationLease): Boolean {
+                    calls.incrementAndGet()
+                    return false
+                }
+            }
+            assertTrue(runtime.register(business))
+            runtime.start()
+            await { calls.get() > 0 }
+            assertEquals(1, checks.get())
+        }
+    }
+
+    @Test fun blockedBusinessDoesNotDelayPlatformRevocationOrPermitOverlappingSteps() {
+        val source = RuntimePageObservationTest.Source()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val interrupted = java.util.concurrent.CountDownLatch(1)
+        val exit = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        PublicRuntimeImpl(source).use { runtime ->
+            val business = object : Transaction("automatic"), RuntimeBusiness {
+                override val automatic = true
+                override fun canAdmit(page: PageSnapshot) = true
+                override fun runStep(lease: OperationLease): Boolean {
+                    if (calls.incrementAndGet() == 1) {
+                        entered.countDown()
+                        try {
+                            exit.await()
+                        } catch (_: InterruptedException) {
+                            interrupted.countDown()
+                            exit.await()
+                        }
+                    }
+                    return false
+                }
+            }
+            runtime.register(business)
+            runtime.start()
+            try {
+                assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                source.state = source.state.copy(bound = false)
+                source.event()
+                assertTrue(interrupted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                await { source.closedSubscriptions.get() > 0 }
+                runtime.stop()
+                source.state = source.state.copy(bound = true)
+                runtime.start()
+                Thread.sleep(700)
+                assertEquals(1, calls.get())
+            } finally {
+                exit.countDown()
+            }
+            await { calls.get() > 1 }
+        }
+    }
+
     @Test fun conflictingAdmissionsAndChangedEvidenceNeverGrantOwnership() {
         val source = RuntimePageObservationTest.Source()
         PublicRuntimeImpl(source).use { runtime ->

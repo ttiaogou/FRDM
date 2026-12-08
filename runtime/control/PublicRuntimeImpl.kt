@@ -8,6 +8,7 @@ import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.runtime.api.*
 import java.util.UUID
 import java.security.MessageDigest
+import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -25,6 +26,11 @@ class PublicRuntimeImpl(
         removeOnCancelPolicy = true
         setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
     }
+    // Only the tick worker schedules work. Blocking transaction calls must not occupy
+    // that worker, which also reconciles service changes and cancels physical actions.
+    private val execution = Executors.newSingleThreadExecutor()
+    private var executing: OperationLease? = null
+    private var executionThread: Thread? = null
     private val capturing = AtomicBoolean()
     private var generation = 0L
     private var running = false
@@ -335,6 +341,9 @@ class PublicRuntimeImpl(
             RuntimeFactKind.OWNERSHIP_RELEASED, reason = reason,
             owner = currentAuthorizationLocked() ?: lease
         )
+        if (executing === lease && executionThread !== Thread.currentThread()) {
+            executionThread?.interrupt()
+        }
         lease = null
         children.clear()
         returning = null
@@ -427,7 +436,11 @@ class PublicRuntimeImpl(
             if (unavailable != null) {
                 reportUnavailable(expected, unavailable)
                 unavailable
-            } else if (synchronized(lock) { currentRun(expected) && page == null }) {
+            } else if (synchronized(lock) {
+                currentRun(expected) && executing == null &&
+                    (page == null || (lease == null && businesses.values.any { it.automatic } &&
+                        System.nanoTime() / 1_000_000L - checkNotNull(page).capturedAtMillis >= retryDelays.last()))
+            }) {
                 when (val result = refreshPage(expected)) {
                     is AccessibilityReadResult.Success -> null
                     is AccessibilityReadResult.Partial -> result.reason
@@ -445,56 +458,87 @@ class PublicRuntimeImpl(
             reportUnavailable(expected, ReadRejection.PLATFORM_ERROR)
             ReadRejection.PLATFORM_ERROR
         }
-        val progress = if (reason == null) driveAutomatic(expected) else false
+        val automatic = if (reason == null) driveAutomatic(expected) else false
         synchronized(lock) {
-            if (!currentRun(expected)) return
-            if (reason == null && progress != false) {
+            if (!currentRun(expected) || automatic == true) return
+            if (automatic == null) {
                 retry = 0
-                scheduleLocked(if (progress == true) 500 else 1000)
+                scheduleLocked(1000)
             } else {
-                val delay = retryDelays[retry]
-                if (retry < retryDelays.lastIndex) retry++
-                scheduleLocked(delay)
+                scheduleRetryLocked()
             }
         }
     }
 
-    /** Uses only the existing tick worker, outside the authority lock and page publication.
-     * The same root is driven even while its child holds the leaf operation slot. */
+    private fun scheduleRetryLocked() {
+        val delay = retryDelays[retry]
+        if (retry < retryDelays.lastIndex) retry++
+        val remaining = page?.takeIf { lease == null && businesses.values.any { it.automatic } }
+            ?.let { (retryDelays.last() - (System.nanoTime() / 1_000_000L - it.capturedAtMillis)).coerceAtLeast(0L) }
+        scheduleLocked(if (remaining == null) delay else minOf(delay, remaining))
+    }
+
+    /** One scheduler, one in-flight blocking step. Admission is evaluated only by admit(). */
     private fun driveAutomatic(expected: RuntimeGeneration): Boolean? {
-        val candidates = synchronized(lock) {
+        val root = synchronized(lock) {
             if (!currentRun(expected)) return null
-            businesses.values.filter { it.automatic }
+            if (executing != null) {
+                scheduleLocked(1000)
+                return true
+            }
+            if (businesses.values.none { it.automatic }) return null
+            if (page == null) return false
+            lease
         }
-        if (candidates.isEmpty()) return null
-        val evidence = synchronized(lock) {
-            if (!currentRun(expected)) return false
-            page
-        } ?: return false
-        val root = synchronized(lock) { lease }
-        val issued = root ?: run {
-            val selected = candidates.filter { candidate ->
-                runCatching { candidate.canAdmit(evidence) }.getOrDefault(false)
-            }.singleOrNull() ?: return false
-            (requestAdmission(selected.id) as? Admission.Granted)?.lease ?: return false
-        }
-        val business = synchronized(lock) {
-            if (!currentRun(expected) || lease !== issued) return false
-            businesses[issued.businessId]?.takeIf { it.automatic }
-        } ?: return null
-        return try {
-            business.runStep(issued)
-        } catch (_: RuntimeException) {
-            synchronized(lock) {
-                if (currentRun(expected) && lease === issued) {
-                    factLocked(
-                        RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
-                        "BUSINESS_STEP_FAILED", owner = issued
-                    )
+        val issued = root ?: (admit(null) as? Admission.Granted)?.lease ?: return false
+        synchronized(lock) {
+            if (!currentRun(expected) || lease !== issued || executing != null) return false
+            val business = businesses[issued.businessId]?.takeIf { it.automatic } ?: return null
+            executing = issued
+            scheduleLocked(1000)
+            execution.execute {
+                var progress = false
+                try {
+                    val active = synchronized(lock) {
+                        executionThread = Thread.currentThread()
+                        currentRun(expected) && lease === issued
+                    }
+                    if (active) progress = business.runStep(issued)
+                } catch (_: RuntimeException) {
+                    synchronized(lock) {
+                        if (currentRun(expected) && lease === issued) {
+                            factLocked(
+                                RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                                "BUSINESS_STEP_FAILED", owner = issued
+                            )
+                        }
+                    }
+                } finally {
+                    synchronized(lock) {
+                        executionThread = null
+                        executing = null
+                        if (currentRun(expected)) {
+                            // A fresh page means no outstanding page-change wakeup is needed.
+                            // Replace the in-flight heartbeat with the normal step cadence.
+                            if (page != null) {
+                                pending?.cancel(false)
+                                pending = null
+                                scheduleEpoch++
+                            }
+                            if (progress) {
+                                retry = 0
+                                scheduleLocked(500)
+                            } else {
+                                scheduleRetryLocked()
+                            }
+                        } else if (running) {
+                            scheduleLocked(0)
+                        }
+                    }
                 }
             }
-            false
         }
+        return true
     }
 
     private fun ensureSubscription(
@@ -663,7 +707,9 @@ class PublicRuntimeImpl(
     }
 
     /** Evaluate every registered main business against the same evidence. No first-wins priority. */
-    override fun requestAdmission(id: String): Admission {
+    override fun requestAdmission(id: String): Admission = admit(id)
+
+    private fun admit(id: String?): Admission {
         if (!admissionEvaluating.compareAndSet(false, true))
             return rejectAdmission(Admission.Reason.CONFLICT)
         try {
@@ -676,7 +722,7 @@ class PublicRuntimeImpl(
                     return rejectAdmission(Admission.Reason.NO_PAGE)
                 }
                 if (lease != null || pendingAction != null) return rejectAdmission(Admission.Reason.CONFLICT)
-                if (businesses[id] == null) return rejectAdmission(Admission.Reason.BUSINESS_REJECTED)
+                if (id != null && businesses[id] == null) return rejectAdmission(Admission.Reason.BUSINESS_REJECTED)
                 currentPage to businesses.values.toList()
             }
             // User business code never runs under the authority lock.
@@ -700,9 +746,15 @@ class PublicRuntimeImpl(
                 }
                 if (lease != null || pendingAction != null || matching.size > 1)
                     return rejectAdmission(Admission.Reason.CONFLICT, currentPage)
-                if (matching.singleOrNull()?.id != id)
+                val selected = matching.singleOrNull()
+                if (id == null && selected?.automatic != true) {
+                    // No matching automatic business is ordinary read-only observation,
+                    // not an admission fault. Explicit requests still report rejection.
+                    return Admission.Rejected(Admission.Reason.BUSINESS_REJECTED)
+                }
+                if (selected == null || (id != null && selected.id != id))
                     return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
-                val next = OperationLease(id, currentPage.generation, UUID.randomUUID().toString())
+                val next = OperationLease(selected.id, currentPage.generation, UUID.randomUUID().toString())
                 lease = next
                 factLocked(RuntimeFactKind.ADMISSION, owner = next, evidence = currentPage)
                 Admission.Granted(next)
@@ -1200,6 +1252,7 @@ class PublicRuntimeImpl(
             observers.clear()
             businesses.clear()
             worker.shutdownNow()
+            execution.shutdownNow()
             gestureHost.also { gestureHost = null }
         }
         host?.api?.close()
