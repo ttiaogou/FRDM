@@ -393,6 +393,57 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.transaction_boundary(self.root)
             candidate.write_text("package com.freedom.transactions", encoding="utf-8")
 
+    def test_independent_capability_rejects_owner_and_cross_role_access(self):
+        for path, source in (
+            ("transactions/message/MessageTransaction.kt", "val ai: AiConfiguration"),
+            ("app/src/main/Other.kt", "val ai = AiModelSystem.forProcess(context)"),
+            ("business/example/Example.kt", "val data: ConversationReplies"),
+            ("transactions/message/MessageTransaction.kt", "val data: ConversationVisits"),
+            ("business/example/Example.kt", "val ocr: OcrManagement"),
+            ("message/api/MessageParser.kt", "val ocr = OcrManager.shared(context, 1)"),
+            ("app/src/main/Other.kt", "val host: OcrPluginHost"),
+            ("business/example/Example.kt", "val observation = Observation(root)"),
+            ("app/src/main/java/com/freedom/MainActivity.kt", "observation?.close()"),
+        ):
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(source, encoding="utf-8")
+            with self.subTest(path=path, source=source), self.assertRaises(AssertionError):
+                verify.independent_capability_boundary(self.root, [path])
+        allowed = {
+            "transactions/message/MessageTransaction.kt": "val ai: AiReplyGenerator; val data: ConversationReplies; val ocr: OcrRecognition",
+            "business/example/Example.kt": "val visits: ConversationVisits",
+            "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt": "val manager: OcrManagement",
+        }
+        for path, source in allowed.items():
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(source, encoding="utf-8")
+        verify.independent_capability_boundary(self.root, list(allowed))
+        diagnostic = self.root / "runtime/control/PublicRuntimeImpl.kt"
+        diagnostic.parent.mkdir(parents=True, exist_ok=True)
+        diagnostic.write_text('check(ready) { "Observation sink must be installed once before start" }', encoding="utf-8")
+        verify.independent_capability_boundary(self.root, ["runtime/control/PublicRuntimeImpl.kt"])
+        diagnostic.write_text("val owner = Observation.forProcess(root)", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Observation host bypass"):
+            verify.independent_capability_boundary(self.root, ["runtime/control/PublicRuntimeImpl.kt"])
+
+    def test_independent_capability_rejects_reexposure(self):
+        path = "ai/config/Store.kt"
+        candidate = self.root / path
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        candidate.write_text("internal class Store {}", encoding="utf-8")
+        verify.independent_capability_boundary(self.root, [path])
+        candidate.write_text("class Store {}", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Unexpected public execution implementation"):
+            verify.independent_capability_boundary(self.root, [path])
+        path = "ocr/src/main/java/com/freedom/ocr/settings/OcrPluginSettingsStore.kt"
+        candidate = self.root / path
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        candidate.write_text("class OcrPluginSettingsStore {}", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Internal implementation exposed"):
+            verify.independent_capability_boundary(self.root, [path])
+
     def test_runtime_capability_rejects_host_and_cross_role_access(self):
         api = self.root / "runtime/api/RuntimeTypes.kt"
         api.parent.mkdir(parents=True, exist_ok=True)

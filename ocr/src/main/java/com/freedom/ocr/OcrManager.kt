@@ -303,10 +303,48 @@ internal fun shouldRetireOcrBindingOnDisable(
 /**
  * Freedom's sole OCR entry point and owner of the process-wide plugin Binder connection.
  */
+/** Recognition callers never obtain plugin discovery, configuration or binding control. */
+interface OcrRecognition {
+    fun recognize(
+        bitmap: Bitmap,
+        requestedOptions: OcrOptions? = null,
+        correlationId: String? = null,
+        requestDeadlineElapsedMs: Long? = null,
+        allowActivityWake: () -> Boolean = { false },
+        cancellation: OcrRequestCancellation? = null,
+        diagnosticScope: String? = null,
+        isRequestCurrent: () -> Boolean = { true },
+    ): List<OcrLineResult>
+}
+
+/** User-directed plugin management and preview; no access to the connection owner. */
+interface OcrManagement : OcrRecognition {
+    fun cancelRequest(cancellation: OcrRequestCancellation)
+
+    fun preflight(
+        allowActivityWake: () -> Boolean = { false },
+        correlationId: String? = null,
+    ): InstalledOcrPlugin
+
+    fun discoverInstalledPluginsWithDiagnostics(
+        allowActivityWake: () -> Boolean = { false },
+        correlationId: String? = null,
+    ): OcrPluginDiscoveryReport
+
+    fun setPluginEnabled(
+        packageName: String,
+        enabled: Boolean
+    )
+
+    fun installedPluginVersionCode(packageName: String): Long?
+
+    fun canUninstallPlugin(packageName: String): Boolean
+}
+
 class OcrManager private constructor(
     context: android.content.Context,
     hostVersionCode: Long
-) : Closeable {
+) : Closeable, OcrManagement {
     private val host = OcrPluginHost(context.applicationContext, hostVersionCode)
     private val lock = Any()
 
@@ -367,9 +405,9 @@ class OcrManager private constructor(
      * Must be called from a worker thread; the Android ServiceConnection callback is delivered on
      * the main thread and this method waits for it.
      */
-    fun preflight(
-        allowActivityWake: () -> Boolean = { false },
-        correlationId: String? = null,
+    override fun preflight(
+        allowActivityWake: () -> Boolean,
+        correlationId: String?,
     ): InstalledOcrPlugin =
         operationLock.withLock {
             val requestId = "preflight-${requestSequence.incrementAndGet()}"
@@ -422,15 +460,15 @@ class OcrManager private constructor(
      * through [cancelRequest] using its own single-use [cancellation] token. Interruption and
      * request/binding generation checks also prevent publication of late results.
      */
-    fun recognize(
+    override fun recognize(
         bitmap: Bitmap,
-        requestedOptions: OcrOptions? = null,
-        correlationId: String? = null,
-        requestDeadlineElapsedMs: Long? = null,
-        allowActivityWake: () -> Boolean = { false },
-        cancellation: OcrRequestCancellation? = null,
-        diagnosticScope: String? = null,
-        isRequestCurrent: () -> Boolean = { true },
+        requestedOptions: OcrOptions?,
+        correlationId: String?,
+        requestDeadlineElapsedMs: Long?,
+        allowActivityWake: () -> Boolean,
+        cancellation: OcrRequestCancellation?,
+        diagnosticScope: String?,
+        isRequestCurrent: () -> Boolean,
     ): List<OcrLineResult> =
         operationLock.withLock {
             cancellation?.claim()
@@ -887,7 +925,7 @@ class OcrManager private constructor(
      * Cancel only this recognition identity. A queued or completed request cannot retire another
      * caller's Binder. The existing operation lock and native call lease remain held until exit.
      */
-    fun cancelRequest(cancellation: OcrRequestCancellation) {
+    override fun cancelRequest(cancellation: OcrRequestCancellation) {
         val retired = synchronized(activeRequestLock) {
             if (!cancellation.cancelAgainst(activeCancellation)) return
             activeRequestGeneration++
@@ -902,9 +940,9 @@ class OcrManager private constructor(
 
     fun discoverInstalledPlugins(): List<InstalledOcrPlugin> = discoverInstalledPluginsWithDiagnostics().plugins
 
-    fun discoverInstalledPluginsWithDiagnostics(
-        allowActivityWake: () -> Boolean = { false },
-        correlationId: String? = null,
+    override fun discoverInstalledPluginsWithDiagnostics(
+        allowActivityWake: () -> Boolean,
+        correlationId: String?,
     ): OcrPluginDiscoveryReport {
         val requestId = "scan-${requestSequence.incrementAndGet()}"
         rememberCorrelation(requestId, correlationId)
@@ -943,7 +981,7 @@ class OcrManager private constructor(
         }
     }
 
-    fun setPluginEnabled(
+    override fun setPluginEnabled(
         packageName: String,
         enabled: Boolean
     ) {
@@ -962,9 +1000,9 @@ class OcrManager private constructor(
         runCatching { retired?.close() }
     }
 
-    fun installedPluginVersionCode(packageName: String): Long? = host.installedVersionCode(packageName)
+    override fun installedPluginVersionCode(packageName: String): Long? = host.installedVersionCode(packageName)
 
-    fun canUninstallPlugin(packageName: String): Boolean = host.canUninstall(packageName)
+    override fun canUninstallPlugin(packageName: String): Boolean = host.canUninstall(packageName)
 
     override fun close() {
         synchronized(activeRequestLock) { activeRequestGeneration++ }

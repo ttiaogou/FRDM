@@ -71,7 +71,7 @@ class OcrPreviewScreensContractTest {
         assertEquals(fields["recInputShapes"], attributes.filterKeys { it.startsWith("rec_input_shapes_part_") }
             .entries.sortedBy { it.key.substringAfterLast('_').toInt() }.joinToString("") { it.value })
         val root = Files.createTempDirectory("ocr-performance-observation").toFile()
-        val observation = Observation(root)
+        val observation = isolatedObservation(root)
         try {
             records.forEach { record ->
                 assertTrue(record.attributes.size <= 16)
@@ -152,7 +152,7 @@ class OcrPreviewScreensContractTest {
     @Test
     fun structuredOcrDiagnosticIsVisibleThroughExistingObservationExport() {
         val root = Files.createTempDirectory("ocr-observation-export").toFile()
-        val producer = Observation(root)
+        val producer = isolatedObservation(root)
         val record = ocrObservationRecord(event(
             result = "FAILURE",
             code = "OCR_CLIENT_BINDER_CALL_FAILED",
@@ -194,7 +194,7 @@ class OcrPreviewScreensContractTest {
     @Test
     fun managementBindFactsAreAcceptedByExistingObservation() {
         val root = Files.createTempDirectory("ocr-management-facts").toFile()
-        val observation = Observation(root)
+        val observation = isolatedObservation(root)
         try {
             val source = event("FAILURE", "OCR_BIND_RESULT", OcrPluginFailureKind.BIND_REJECTED)
                 .copy(requestId = "scan-1", hostFacts = mapOf("bind_accepted" to "false"))
@@ -212,7 +212,7 @@ class OcrPreviewScreensContractTest {
     @Test
     fun ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy() {
         val root = Files.createTempDirectory("ocr-relative-timing").toFile()
-        val observation = Observation(root)
+        val observation = isolatedObservation(root)
         try {
             val plugin = ocrObservationRecord(
                 event("INFO", "OCR_ENGINE_STAGE").copy(elapsedMs = 4L, pluginRequestOffsetMs = 7L)
@@ -245,6 +245,14 @@ class OcrPreviewScreensContractTest {
             root.deleteRecursively()
         }
     }
+
+    /** Test-only isolation: execute the real observation implementation without creating
+     * or closing the production process singleton. No new production construction API. */
+    private fun isolatedObservation(root: java.io.File): Observation =
+        Observation::class.java.getDeclaredConstructor(java.io.File::class.java).let {
+            it.isAccessible = true
+            it.newInstance(root)
+        }
 
     /** Observe persisted evidence only through the public AI archive contract. */
     private fun exportPersistedEvents(observation: Observation, expectedCount: Int): Pair<List<String>, String> {

@@ -17,7 +17,7 @@ import android.widget.TextView
 import android.widget.ScrollView
 import android.widget.Toast
 import com.freedom.ocr.OcrLineResult
-import com.freedom.ocr.OcrManager
+import com.freedom.ocr.OcrManagement
 import com.freedom.ocr.OcrRequestCancellation
 import com.freedom.ocr.OcrPluginCatalogEntry
 import com.freedom.ocr.OcrPluginDiscoveryReport
@@ -46,7 +46,7 @@ import java.util.concurrent.TimeUnit
 /** OCR UI uses the process-owned Manager for both management and foreground image tests. */
 class OcrPreviewScreens(
     private val context: Context,
-    private val manager: OcrManager,
+    private val manager: OcrManagement,
     private val installer: OcrPluginInstaller,
     private val onImagePicker: () -> Boolean,
     private val allowActivityWake: () -> Boolean,

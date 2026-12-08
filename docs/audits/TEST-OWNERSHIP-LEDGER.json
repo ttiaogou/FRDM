@@ -121,12 +121,12 @@
         "exportIncludesVerifiedAttachmentPayloadAndMarksDamagedReference",
         "snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure",
         "independentFaultArchivesUseFirstOccurrenceTimeAndSurviveProcessRestart",
-        "transientQueryFactsRemainInNormalPoolWithoutCreatingIncidents",
-        "guardCauseAndUndispatchedResultAggregateWithinExactFaultScope",
-        "identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences",
         "sceneFailureAllowsRecaptureAndRoundEndLinksWithoutClaimingRecovery",
         "fullSizeSceneAttachmentsSurviveQueueStorageRestartAndExport",
-        "confirmedExportRemovesOnlySavedPrefixAndItsPayloads"
+        "confirmedExportRemovesOnlySavedPrefixAndItsPayloads",
+        "transientQueryFactsRemainInNormalPoolWithoutCreatingIncidents",
+        "guardCauseAndUndispatchedResultAggregateWithinExactFaultScope",
+        "identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences"
       ]
     },
     {
@@ -564,7 +564,9 @@
         "test_reading_rejects_platform_or_project_dependencies",
         "test_runtime_capability_rejects_host_and_cross_role_access",
         "test_base_execution_rejects_cross_role_platform_and_gesture_access",
-        "test_base_execution_rejects_reexposed_internal_types"
+        "test_base_execution_rejects_reexposed_internal_types",
+        "test_independent_capability_rejects_owner_and_cross_role_access",
+        "test_independent_capability_rejects_reexposure"
       ]
     },
     {
