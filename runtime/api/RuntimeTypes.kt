@@ -4,7 +4,7 @@ import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NormalizedAccessibilityEvent
 import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.gesture.api.GestureResult
-import com.freedom.gesture.api.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
 
 data class RuntimeGeneration(val value: Long) { init { require(value > 0) } }
 
