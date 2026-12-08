@@ -30,10 +30,12 @@ class UiHost(
     private var settingsMenu: SettingsMenu? = null
 
     init {
-        homePage = HomePage(context,
+        homePage = HomePage(
+            context,
             onOpenMenu = { openMenu() },
             onOpenPersonalization = { openPersonalization() },
-            onOpenExport = { showExport() })
+            onOpenExport = { showExport() }
+        )
         display(homePage)
     }
 
@@ -64,7 +66,9 @@ class UiHost(
         }
     }
 
-    fun refreshFloatingState() { settingsMenu?.refreshFloatingState(isFloatingEnabled()) }
+    fun refreshFloatingState() {
+        settingsMenu?.refreshFloatingState(isFloatingEnabled())
+    }
 
     private fun openPersonalization() {
         display(PersonalizationPage(context, (context.applicationContext as com.freedom.FreedomApplication).aiModel) { display(homePage) })
@@ -83,7 +87,8 @@ class UiHost(
     private fun openMenu(animate: Boolean = true) {
         if (settingsMenu != null) return
         val panelWidth = ((width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels) * 0.86f).toInt()
-        val menu = SettingsMenu(context, isFloatingEnabled(), panelWidth,
+        val menu = SettingsMenu(
+            context, isFloatingEnabled(), panelWidth,
             onUiEvent = onUiEvent,
             onClosed = { closed ->
                 removeView(closed)
@@ -92,7 +97,13 @@ class UiHost(
             onFloatingChanged = onFloatingChanged,
             onDestination = { destination ->
                 when (destination) {
-                    MenuDestination.AI_MODEL -> display(AiModelPage(context, (context.applicationContext as com.freedom.FreedomApplication).aiModel) { display(homePage) })
+                    MenuDestination.AI_MODEL -> display(
+                        AiModelPage(
+                            context,
+                            (context.applicationContext as com.freedom.FreedomApplication)
+                                .aiModel
+                        ) { display(homePage) }
+                    )
                     MenuDestination.CALIBRATION -> CalibrationPreview.show(context)
                     MenuDestination.OCR -> {
                         ocrScreens?.dispose()
@@ -112,9 +123,13 @@ class UiHost(
         menu.open(animate)
     }
 
-    private fun showExport() { ExportPreview(context, onExport = onExport).show() }
+    private fun showExport() {
+        ExportPreview(context, onExport = onExport).show()
+    }
 
-    fun onOcrImageSelected(uri: Uri?) { ocrScreens?.onImageSelected(uri) }
+    fun onOcrImageSelected(uri: Uri?) {
+        ocrScreens?.onImageSelected(uri)
+    }
 
     fun onHostResumed() {
         refreshFloatingState()

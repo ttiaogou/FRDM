@@ -18,6 +18,7 @@ object HorizontalSwipePolicy {
         if (!config.isValid()) return null
 
         fun safeX(x: Float) = x.coerceIn(config.minX, config.maxX)
+
         fun safeY(y: Float) = y.coerceIn(config.minY, config.maxY)
 
         val startY = safeY(
@@ -76,9 +77,12 @@ object HorizontalSwipePolicy {
             val c1 = elevate(start, control)
             val c2 = elevate(end, control)
             if (listOf(start, control, c1, c2, end).any {
-                    !it.x.isFinite() || !it.y.isFinite() ||
-                        it.x !in config.minX..config.maxX || it.y !in config.minY..config.maxY
-                }) return null
+                    !it.x.isFinite() ||
+                        !it.y.isFinite() ||
+                        it.x !in config.minX..config.maxX ||
+                        it.y !in config.minY..config.maxY
+                }
+            ) return null
             commands += GesturePathCommand.CubicTo(c1, c2, end)
             totalLength += quadraticLength(start.asDouble(), control.asDouble(), end.asDouble())
         }
@@ -95,21 +99,34 @@ object HorizontalSwipePolicy {
         )
     }
 
-    private fun lerp(start: Float, end: Float, t: Float): Float =
-        start + (end - start) * t
+    private fun lerp(
+        start: Float,
+        end: Float,
+        t: Float
+    ): Float = start + (end - start) * t
 
-    private fun Random.range(min: Float, max: Float): Float =
+    private fun Random.range(
+        min: Float,
+        max: Float
+    ): Float =
         if (max <= min) min
         else (min.toDouble() + nextFloat().toDouble() * (max.toDouble() - min.toDouble())).toFloat()
 
-    private fun elevate(endpoint: GesturePoint, control: GesturePoint): GesturePoint =
+    private fun elevate(
+        endpoint: GesturePoint,
+        control: GesturePoint
+    ): GesturePoint =
         GesturePoint(
             (endpoint.x.toDouble() + (control.x.toDouble() - endpoint.x.toDouble()) * (2.0 / 3.0)).toFloat(),
             (endpoint.y.toDouble() + (control.y.toDouble() - endpoint.y.toDouble()) * (2.0 / 3.0)).toFloat()
         )
 
-    private data class PointD(val x: Double, val y: Double) {
+    private data class PointD(
+        val x: Double,
+        val y: Double
+    ) {
         fun midpoint(other: PointD) = PointD((x + other.x) * 0.5, (y + other.y) * 0.5)
+
         fun distance(other: PointD) = hypot(other.x - x, other.y - y)
     }
 

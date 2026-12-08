@@ -24,7 +24,8 @@ object OpenCVUtils {
         val appContext = context.applicationContext
         val nativeLibraryDir = appContext.applicationInfo.nativeLibraryDir
         val nativeDirectory = File(nativeLibraryDir)
-        val packagedOpenCvLibraries = nativeDirectory.listFiles()
+        val packagedOpenCvLibraries = nativeDirectory
+            .listFiles()
             ?.filter { it.name.contains("opencv", ignoreCase = true) }
             ?.joinToString(",") { it.name }
             .orEmpty()

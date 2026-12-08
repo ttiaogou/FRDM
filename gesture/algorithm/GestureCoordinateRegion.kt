@@ -15,6 +15,10 @@ data class GestureCoordinateRegion(
     }
 
     fun contains(point: GesturePoint): Boolean =
-        point.x.isFinite() && point.y.isFinite() &&
-            point.x >= left && point.x <= right && point.y >= top && point.y <= bottom
+        point.x.isFinite() &&
+            point.y.isFinite() &&
+            point.x >= left &&
+            point.x <= right &&
+            point.y >= top &&
+            point.y <= bottom
 }

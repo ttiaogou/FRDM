@@ -7,7 +7,9 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
 
-internal enum class OcrInferenceTimeoutKind(val signal: String) {
+internal enum class OcrInferenceTimeoutKind(
+    val signal: String
+) {
     TOTAL_BUDGET(OcrPluginContract.INFERENCE_TOTAL_TIMEOUT_SIGNAL),
     NO_PROGRESS(OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL),
     HOST_REQUEST(OcrPluginContract.HOST_REQUEST_TIMEOUT_SIGNAL),
@@ -18,10 +20,15 @@ internal class OcrInferenceTimeout(
 ) : IllegalStateException(kind.signal)
 
 /** A Native resource with unknown cleanup state must not be used by a subsequent request. */
-internal class OcrNativeCleanupFailure(val resource: String, cause: Throwable) :
-    IllegalStateException("OCR Native cleanup failed: $resource", cause)
+internal class OcrNativeCleanupFailure(
+    val resource: String,
+    cause: Throwable
+) : IllegalStateException("OCR Native cleanup failed: $resource", cause)
 
-internal fun closeOcrNativeResource(resource: String, close: () -> Unit) {
+internal fun closeOcrNativeResource(
+    resource: String,
+    close: () -> Unit
+) {
     try {
         close()
     } catch (failure: Throwable) {
@@ -90,18 +97,23 @@ internal class OcrInferenceDeadline(
     private var lastProgressAtMs = startedAtMs
     private var lastProgressSequence = 0L
     private var softDeadlineAtMs = min(totalDeadlineAtMs, saturatedAdd(startedAtMs, noProgressBudgetMs))
+
     // Keep the existing elapsed-time guard shape while allowing completed stages to advance it.
     private var budgetMs = (softDeadlineAtMs - startedAtMs).coerceAtLeast(0L)
     private var frozenSoftDeadlineAtMs: Long? = null
     private val terminationExited = CountDownLatch(1)
 
-    fun setTerminationHandler(handler: () -> Unit) = synchronized(this) {
-        check(!terminationClaimed && !retired) { "OCR deadline termination handler is already retired" }
-        terminate = handler
-    }
+    fun setTerminationHandler(handler: () -> Unit) =
+        synchronized(this) {
+            check(!terminationClaimed && !retired) { "OCR deadline termination handler is already retired" }
+            terminate = handler
+        }
 
     /** Returns false for duplicate or regressing progress; neither refreshes the deadline. */
-    fun recordCompletedProgress(sequence: Long, stage: String): Boolean {
+    fun recordCompletedProgress(
+        sequence: Long,
+        stage: String
+    ): Boolean {
         checkActive()
         require(stage.isNotBlank())
         return synchronized(this) {
@@ -127,7 +139,11 @@ internal class OcrInferenceDeadline(
             true
         }
         if (!claimed) return false
-        try { terminate() } finally { terminationExited.countDown() }
+        try {
+            terminate()
+        } finally {
+            terminationExited.countDown()
+        }
         return true
     }
 
@@ -154,25 +170,27 @@ internal class OcrInferenceDeadline(
     }
 
     /** Current dynamic hard deadline; freezes the soft deadline if it has elapsed. */
-    fun hardDeadlineAtMs(): Long? = synchronized(this) {
-        if (status == Status.ACTIVE && nowMs() - startedAtMs >= budgetMs) freezeTimeoutLocked()
-        when (status) {
-            Status.ACTIVE -> saturatedAdd(softDeadlineAtMs, exitGraceMs)
-            Status.TIMED_OUT -> frozenSoftDeadlineAtMs?.let { saturatedAdd(it, exitGraceMs) }
-            // Completion retires soft cancellation, not the service-owned cleanup guard.
-            Status.COMPLETED -> saturatedAdd(softDeadlineAtMs, exitGraceMs)
+    fun hardDeadlineAtMs(): Long? =
+        synchronized(this) {
+            if (status == Status.ACTIVE && nowMs() - startedAtMs >= budgetMs) freezeTimeoutLocked()
+            when (status) {
+                Status.ACTIVE -> saturatedAdd(softDeadlineAtMs, exitGraceMs)
+                Status.TIMED_OUT -> frozenSoftDeadlineAtMs?.let { saturatedAdd(it, exitGraceMs) }
+                // Completion retires soft cancellation, not the service-owned cleanup guard.
+                Status.COMPLETED -> saturatedAdd(softDeadlineAtMs, exitGraceMs)
+            }
         }
-    }
 
     /** Whether the independently scheduled hard guard must isolate the plugin process now. */
-    fun isHardExitDue(): Boolean = synchronized(this) {
-        if (status == Status.ACTIVE && nowMs() - startedAtMs >= budgetMs) freezeTimeoutLocked()
-        if (status == Status.ACTIVE) return@synchronized false
-        // The guard stays live until the service finishes native cleanup, even
-        // after the inference owner has retired the soft termination signal.
-        val hardDeadline = saturatedAdd(frozenSoftDeadlineAtMs ?: softDeadlineAtMs, exitGraceMs)
-        nowMs() >= hardDeadline
-    }
+    fun isHardExitDue(): Boolean =
+        synchronized(this) {
+            if (status == Status.ACTIVE && nowMs() - startedAtMs >= budgetMs) freezeTimeoutLocked()
+            if (status == Status.ACTIVE) return@synchronized false
+            // The guard stays live until the service finishes native cleanup, even
+            // after the inference owner has retired the soft termination signal.
+            val hardDeadline = saturatedAdd(frozenSoftDeadlineAtMs ?: softDeadlineAtMs, exitGraceMs)
+            nowMs() >= hardDeadline
+        }
 
     @Synchronized
     fun snapshot(): Snapshot {
@@ -222,8 +240,7 @@ internal class OcrInferenceDeadline(
         status = Status.TIMED_OUT
     }
 
-    private fun timeoutExceptionLocked(): OcrInferenceTimeout =
-        OcrInferenceTimeout(timeoutKind ?: OcrInferenceTimeoutKind.NO_PROGRESS)
+    private fun timeoutExceptionLocked(): OcrInferenceTimeout = OcrInferenceTimeout(timeoutKind ?: OcrInferenceTimeoutKind.NO_PROGRESS)
 
     companion object {
         const val TOTAL_BUDGET_MS = 30_000L
@@ -233,8 +250,10 @@ internal class OcrInferenceDeadline(
     }
 }
 
-private fun saturatedAdd(left: Long, right: Long): Long =
-    if (right > 0L && left > Long.MAX_VALUE - right) Long.MAX_VALUE else left + right
+private fun saturatedAdd(
+    left: Long,
+    right: Long
+): Long = if (right > 0L && left > Long.MAX_VALUE - right) Long.MAX_VALUE else left + right
 
 /**
  * Recheck an absolute elapsed deadline on the existing executor. This cannot wake

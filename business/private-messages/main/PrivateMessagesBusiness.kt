@@ -19,34 +19,75 @@ import com.freedom.runtime.api.*
 import java.util.UUID
 
 /** The list badge is not the number of proven formal incoming chat messages. */
-class SessionSelection internal constructor(internal val hint: RowHint, val unreadCount: Int?,
-                                            val fire: Boolean, internal val badge: Badge,
-                                            internal var visit: VisitCheckpoint?, internal val historical: Boolean) {
+class SessionSelection internal constructor(
+    internal val hint: RowHint,
+    val unreadCount: Int?,
+    val fire: Boolean,
+    internal val badge: Badge,
+    internal var visit: VisitCheckpoint?,
+    internal val historical: Boolean
+) {
     val peerName get() = hint.name
     internal val taskId = visit?.taskId ?: UUID.randomUUID().toString()
     internal val newVisit = visit == null
 }
+
 sealed interface PrivateMessagesStep {
-    data class Waiting(val reason: String) : PrivateMessagesStep
-    data class Scrolling(val direction: VerticalSwipeDirection) : PrivateMessagesStep
-    data class Selected(val selection: SessionSelection) : PrivateMessagesStep
-    data class ChildReturned(val outcome: ConversationOutcome) : PrivateMessagesStep
+    data class Waiting(
+        val reason: String
+    ) : PrivateMessagesStep
+
+    data class Scrolling(
+        val direction: VerticalSwipeDirection
+    ) : PrivateMessagesStep
+
+    data class Selected(
+        val selection: SessionSelection
+    ) : PrivateMessagesStep
+
+    data class ChildReturned(
+        val outcome: ConversationOutcome
+    ) : PrivateMessagesStep
+
     data object RoundComplete : PrivateMessagesStep
 }
+
 internal sealed interface Decision {
-    data class Wait(val reason: String) : Decision
-    data class Scroll(val direction: VerticalSwipeDirection, val bounds: ScreenBounds) : Decision
-    data class Select(val row: InboxRow, val visit: VisitCheckpoint? = null,
-                      val historical: Boolean = false) : Decision
-    data class HistoryExhausted(val absent: List<VisitCheckpoint>) : Decision
+    data class Wait(
+        val reason: String
+    ) : Decision
+
+    data class Scroll(
+        val direction: VerticalSwipeDirection,
+        val bounds: ScreenBounds
+    ) : Decision
+
+    data class Select(
+        val row: InboxRow,
+        val visit: VisitCheckpoint? = null,
+        val historical: Boolean = false
+    ) : Decision
+
+    data class HistoryExhausted(
+        val absent: List<VisitCheckpoint>
+    ) : Decision
+
     data object Done : Decision
 }
 
 internal class Traversal {
     private enum class Phase { SEEK_READ_BOUNDARY, SCAN_UP, HISTORY_DOWN, DONE }
+
     private var phase = Phase.SEEK_READ_BOUNDARY
-    private class Mark(val kind: String, val scope: List<Any>, val signature: List<Any?>,
-                       val version: Long, val millis: Long)
+
+    private class Mark(
+        val kind: String,
+        val scope: List<Any>,
+        val signature: List<Any?>,
+        val version: Long,
+        val millis: Long
+    )
+
     private var mark: Mark? = null
     private val observed = HashSet<RowHint>()
     private val unresolved = HashSet<RowHint>()
@@ -58,9 +99,17 @@ internal class Traversal {
     private val historyObserved = HashSet<RowHint>()
     private val incompleteHistoryRows = HashSet<RowHint>()
     private var historyCoverageLost = false
-    private fun scope(inbox: Inbox): List<Any> = listOf(inbox.page.generation,
-        inbox.page.connectionGeneration, inbox.page.configurationGeneration, inbox.page.window)
-    private fun stable(inbox: Inbox, kind: String): Boolean {
+
+    private fun scope(inbox: Inbox): List<Any> =
+        listOf(
+            inbox.page.generation,
+            inbox.page.connectionGeneration, inbox.page.configurationGeneration, inbox.page.window
+        )
+
+    private fun stable(
+        inbox: Inbox,
+        kind: String
+    ): Boolean {
         val old = mark
         val page = inbox.page
         if (old == null || old.kind != kind || old.scope != scope(inbox) || old.signature != inbox.signature) {
@@ -71,11 +120,18 @@ internal class Traversal {
         mark = null
         return true
     }
+
     fun reposition() {
         phase = Phase.SEEK_READ_BOUNDARY
-        observed.clear(); unresolved.clear(); mark = null
-        seenNames.clear(); historyObserved.clear(); incompleteHistoryRows.clear(); historyCoverageLost = false
+        observed.clear();
+        unresolved.clear();
+        mark = null
+        seenNames.clear();
+        historyObserved.clear();
+        incompleteHistoryRows.clear();
+        historyCoverageLost = false
     }
+
     fun returned(hint: RowHint): Boolean {
         if (selected != hint) return false
         attempted += hint
@@ -85,7 +141,11 @@ internal class Traversal {
         mark = null
         return true
     }
-    fun next(inbox: Inbox, history: List<VisitCheckpoint> = emptyList()): Decision {
+
+    fun next(
+        inbox: Inbox,
+        history: List<VisitCheckpoint> = emptyList()
+    ): Decision {
         if (selected != null) return Decision.Wait("CHILD_RETURN_PENDING")
         if (phase == Phase.DONE) return Decision.Done
         if (!inbox.admits) return Decision.Wait("LIST_USER_EVIDENCE_UNAVAILABLE")
@@ -118,14 +178,20 @@ internal class Traversal {
             }
         }
         val candidate = inbox.rows.asReversed().firstOrNull {
-            it.full && it.target != null && it.badge.status == Unread.UNREAD &&
-                it.hint !in duplicates && it.hint !in attempted
+            it.full &&
+                it.target != null &&
+                it.badge.status == Unread.UNREAD &&
+                it.hint !in duplicates &&
+                it.hint !in attempted
         }
         if (candidate != null) {
             mark = null
             selected = candidate.hint
-            val old = history.filter { it.rowKey == candidate.hint.rowKey && it.nameKey == candidate.hint.nameKey &&
-                it.unreadCount == candidate.badge.count }
+            val old = history.filter {
+                it.rowKey == candidate.hint.rowKey &&
+                    it.nameKey == candidate.hint.nameKey &&
+                    it.unreadCount == candidate.badge.count
+            }
             if (old.size > 1) {
                 attempted += candidate.hint
                 selected = null
@@ -141,7 +207,10 @@ internal class Traversal {
             if (!stable(inbox, "PHYSICAL_TOP")) return Decision.Wait("TOP_CONFIRMATION_PENDING")
             if (history.isNotEmpty()) {
                 phase = Phase.HISTORY_DOWN
-                seenNames.clear(); historyObserved.clear(); incompleteHistoryRows.clear(); historyCoverageLost = false
+                seenNames.clear();
+                historyObserved.clear();
+                incompleteHistoryRows.clear();
+                historyCoverageLost = false
                 return historical(inbox, history)
             }
             phase = Phase.DONE
@@ -153,9 +222,15 @@ internal class Traversal {
 
     /** Runs only after ordinary unread traversal has independently reached the top.
      * No nickname or row digest is ever promoted to a platform ID. */
-    private fun historical(inbox: Inbox, history: List<VisitCheckpoint>): Decision {
+    private fun historical(
+        inbox: Inbox,
+        history: List<VisitCheckpoint>
+    ): Decision {
         val remaining = history.filter { it.taskId !in attemptedHistory }
-        if (remaining.isEmpty()) { phase = Phase.DONE; return Decision.Done }
+        if (remaining.isEmpty()) {
+            phase = Phase.DONE;
+            return Decision.Done
+        }
         if (seenNames.size + historyObserved.size + incompleteHistoryRows.size >= 4096)
             return Decision.Wait("HISTORY_EVIDENCE_LIMIT")
         if (inbox.anonymous) historyCoverageLost = true
@@ -169,13 +244,17 @@ internal class Traversal {
         }
         for (row in inbox.rows) {
             if (!row.full || row.target == null || row.badge.status == Unread.UNKNOWN || row.hint in duplicates) continue
-            val matches = remaining.filter { v -> v.nameKey == row.hint.nameKey &&
-                (v.rowKey == row.hint.rowKey || v.contactId != null) }
+            val matches = remaining.filter { v ->
+                v.nameKey == row.hint.nameKey &&
+                    (v.rowKey == row.hint.rowKey || v.contactId != null)
+            }
             val v = matches.singleOrNull() ?: continue
             // Same-name fallback is allowed only for an already verified contact. The
             // detail transaction must independently recapture and compare that contact ID.
-            val candidates = inbox.rows.filter { r -> r.hint.nameKey == v.nameKey &&
-                (r.hint.rowKey == v.rowKey || v.contactId != null) }
+            val candidates = inbox.rows.filter { r ->
+                r.hint.nameKey == v.nameKey &&
+                    (r.hint.rowKey == v.rowKey || v.contactId != null)
+            }
             if (candidates.size != 1) continue
             selected = row.hint
             selectedVisit = v.taskId
@@ -196,12 +275,15 @@ internal class Traversal {
         return scroll(inbox, VerticalSwipeDirection.UP)
     }
 
-    private fun scroll(inbox: Inbox, direction: VerticalSwipeDirection): Decision {
+    private fun scroll(
+        inbox: Inbox,
+        direction: VerticalSwipeDirection
+    ): Decision {
         val available = if (direction == VerticalSwipeDirection.UP) inbox.list.canScrollForward
-            else inbox.list.canScrollBackward
+        else inbox.list.canScrollBackward
         val b = inbox.scrollRegion ?: return Decision.Wait("SCROLL_REGION_UNAVAILABLE")
         return if (available == true || available == null && inbox.list.scrollable) Decision.Scroll(direction, b)
-            else Decision.Wait("SCROLL_CAPABILITY_UNCONFIRMED")
+        else Decision.Wait("SCROLL_CAPABILITY_UNCONFIRMED")
     }
 }
 
@@ -214,51 +296,82 @@ class PrivateMessagesBusiness(
 ) : RuntimeBusiness {
     override val id = "private-messages"
     override val needsPageText = true
+
     override fun canAdmit(page: PageSnapshot) = Inbox.read(page)?.admits == true
+
     override fun onPage(snapshot: PageSnapshot) = Unit
 
     private var lease: OperationLease? = null
     private var traversal = Traversal()
     private var selection: SessionSelection? = null
     private val driving = AtomicBoolean(false)
-    private class Flight(val root: OperationLease, val owner: ChildAuthorization,
-                         val selection: SessionSelection, val visit: VisitCheckpoint,
-                         val child: ConversationTransaction, val origin: List<RowHint>) {
+
+    private class Flight(
+        val root: OperationLease,
+        val owner: ChildAuthorization,
+        val selection: SessionSelection,
+        val visit: VisitCheckpoint,
+        val child: ConversationTransaction,
+        val origin: List<RowHint>
+    ) {
         @Volatile var receipt: ChildResult? = null
     }
+
     @Volatile private var flight: Flight? = null
+
     private fun list(page: PageSnapshot) = Inbox.read(page)?.takeIf { it.admits }
+
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
+
     private fun fresh() = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
-    private class Pending(val lease: OperationLease, val pageVersion: Long, val actionId: String,
-                          val position: List<Pair<RowHint, ScreenBounds>>, val direction: VerticalSwipeDirection) {
+
+    private class Pending(
+        val lease: OperationLease,
+        val pageVersion: Long,
+        val actionId: String,
+        val position: List<Pair<RowHint, ScreenBounds>>,
+        val direction: VerticalSwipeDirection
+    ) {
         var status: GestureStatus? = null
         var drained = false
         var unchangedVersion: Long? = null
         var unchangedAt = 0L
     }
+
     private var pending: Pending? = null
 
     @Synchronized override fun onActionResult(receipt: RuntimeActionReceipt) {
         val p = pending ?: return
-        if (receipt.authorization === p.lease && receipt.pageVersion == p.pageVersion &&
-            receipt.result.id == p.actionId) {
+        if (receipt.authorization === p.lease &&
+            receipt.pageVersion == p.pageVersion &&
+            receipt.result.id == p.actionId
+        ) {
             p.status = receipt.result.status
             if (receipt.result.status != GestureStatus.UNKNOWN) p.drained = true
         }
     }
+
     @Synchronized override fun onActionChannelReleased(actionId: String) {
         pending?.takeIf { it.actionId == actionId }?.drained = true
     }
 
     /** Called on the process worker with the runtime's current immutable page evidence. */
-    @Synchronized private fun advance(auth: OperationLease, page: PageSnapshot,
-                                      history: List<VisitCheckpoint>): PrivateMessagesStep {
-        if (auth.businessId != id || auth.generation != page.generation ||
-            !runtime.isCurrent(auth) || !runtime.isPageCurrent(auth, page))
+    @Synchronized private fun advance(
+        auth: OperationLease,
+        page: PageSnapshot,
+        history: List<VisitCheckpoint>
+    ): PrivateMessagesStep {
+        if (auth.businessId != id ||
+            auth.generation != page.generation ||
+            !runtime.isCurrent(auth) ||
+            !runtime.isPageCurrent(auth, page)
+        )
             return PrivateMessagesStep.Waiting("CURRENT_AUTHORIZATION_REQUIRED")
         if (lease !== auth) {
-            lease = auth; traversal = Traversal(); pending = null; selection = null
+            lease = auth;
+            traversal = Traversal();
+            pending = null;
+            selection = null
         }
         val inbox = Inbox.read(page)?.takeIf { it.admits }
             ?: return PrivateMessagesStep.Waiting("LIST_UNCONFIRMED")
@@ -270,18 +383,22 @@ class PrivateMessagesBusiness(
                 if (p.status != GestureStatus.COMPLETED)
                     return PrivateMessagesStep.Waiting("SCROLL_NO_PROGRESS_RECHECK")
                 if (p.unchangedVersion == null) {
-                    p.unchangedVersion = page.version; p.unchangedAt = page.capturedAtMillis
+                    p.unchangedVersion = page.version;
+                    p.unchangedAt = page.capturedAtMillis
                     return PrivateMessagesStep.Waiting("SCROLL_SETTLING")
                 }
                 if (page.version <= checkNotNull(p.unchangedVersion) ||
-                    page.capturedAtMillis - p.unchangedAt < 500L)
+                    page.capturedAtMillis - p.unchangedAt < 500L
+                )
                     return PrivateMessagesStep.Waiting("SCROLL_SETTLING")
                 // A terminal physical completion plus stable, unchanged viewport permits a
                 // fresh authorized scroll. Unknown dispatches are never blindly replayed.
             }
             pending = null
-            if (p.status != GestureStatus.NOT_DISPATCHED && p.position != inbox.position &&
-                p.position.none { old -> inbox.position.any { it.first == old.first } }) {
+            if (p.status != GestureStatus.NOT_DISPATCHED &&
+                p.position != inbox.position &&
+                p.position.none { old -> inbox.position.any { it.first == old.first } }
+            ) {
                 traversal.reposition()
                 return PrivateMessagesStep.Waiting("VIEWPORT_CONTINUITY_LOST")
             }
@@ -290,9 +407,11 @@ class PrivateMessagesBusiness(
         return when (val next = traversal.next(inbox, history)) {
             is Decision.Wait -> PrivateMessagesStep.Waiting(next.reason)
             is Decision.Select -> {
-                val result = SessionSelection(next.row.hint,
+                val result = SessionSelection(
+                    next.row.hint,
                     if (next.historical) next.visit?.unreadCount else next.row.badge.count,
-                    next.row.fire, next.row.badge, next.visit, next.historical)
+                    next.row.fire, next.row.badge, next.visit, next.historical
+                )
                 selection = result
                 PrivateMessagesStep.Selected(result)
             }
@@ -302,9 +421,11 @@ class PrivateMessagesBusiness(
                 val b = next.bounds
                 val action = UUID.randomUUID().toString()
                 pending = Pending(auth, page.version, action, inbox.position, next.direction)
-                val request = GestureIntentRequest(action,
+                val request = GestureIntentRequest(
+                    action,
                     GestureIntent.VerticalSwipe(ScreenRect(b.left, b.top, b.right, b.bottom), next.direction, 520L),
-                    GestureExecutionContext(coordinates), "private-list-scroll")
+                    GestureExecutionContext(coordinates), "private-list-scroll"
+                )
                 when (runtime.submitAction(auth, page.version, request)) {
                     is ActionResult.Submitted -> PrivateMessagesStep.Scrolling(next.direction)
                     is ActionResult.Rejected -> {
@@ -315,8 +436,10 @@ class PrivateMessagesBusiness(
             }
             is Decision.HistoryExhausted -> {
                 for (visit in next.absent) {
-                    if (!runtime.isCurrent(auth) || !runtime.isPageCurrent(auth, page) ||
-                        !runCatching { data.clearVisit(visit) }.getOrDefault(false)) {
+                    if (!runtime.isCurrent(auth) ||
+                        !runtime.isPageCurrent(auth, page) ||
+                        !runCatching { data.clearVisit(visit) }.getOrDefault(false)
+                    ) {
                         traversal.reposition()
                         return PrivateMessagesStep.Waiting("HISTORY_ABSENCE_NOT_COMMITTED")
                     }
@@ -328,18 +451,33 @@ class PrivateMessagesBusiness(
     }
 
     /** Relocate the selected row from new evidence; do not retain its old node/coordinates. */
-    @Synchronized fun locateSelectedRow(current: SessionSelection, page: PageSnapshot): NodeSnapshot? {
+    @Synchronized fun locateSelectedRow(
+        current: SessionSelection,
+        page: PageSnapshot
+    ): NodeSnapshot? {
         if (selection !== current) return null
         val inbox = Inbox.read(page)?.takeIf { it.admits } ?: return null
-        return inbox.rows.singleOrNull { it.hint == current.hint }?.takeIf { it.full &&
-            it.badge == current.badge &&
-            (current.historical || it.badge.status == Unread.UNREAD) }?.target
+        return inbox.rows
+            .singleOrNull { it.hint == current.hint }
+            ?.takeIf {
+                it.full &&
+                    it.badge == current.badge &&
+                    (current.historical || it.badge.status == Unread.UNREAD)
+            }?.target
     }
 
     /** Only the direct child's confirmed return can advance the selected row. */
-    @Synchronized private fun returned(auth: OperationLease, current: SessionSelection, page: PageSnapshot): Boolean {
-        if (lease !== auth || selection !== current || !runtime.isCurrent(auth) ||
-            !runtime.isPageCurrent(auth, page) || Inbox.read(page)?.admits != true) return false
+    @Synchronized private fun returned(
+        auth: OperationLease,
+        current: SessionSelection,
+        page: PageSnapshot
+    ): Boolean {
+        if (lease !== auth ||
+            selection !== current ||
+            !runtime.isCurrent(auth) ||
+            !runtime.isPageCurrent(auth, page) ||
+            Inbox.read(page)?.admits != true
+        ) return false
         if (!traversal.returned(current.hint)) return false
         selection = null
         return true
@@ -370,7 +508,8 @@ class PrivateMessagesBusiness(
                     val outcome = active.child.resultFor(active.owner)?.outcome
                         ?: return PrivateMessagesStep.Waiting("DETAIL_RESULT_UNAVAILABLE")
                     if (receipt.status == ChildResult.Status.COMPLETED &&
-                        outcome in setOf(ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED)) {
+                        outcome in setOf(ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED)
+                    ) {
                         val actual = visits().singleOrNull { it.taskId == active.visit.taskId }
                         if (actual != null && !data.clearVisit(actual))
                             return PrivateMessagesStep.Waiting("VISIT_COMPLETION_NOT_COMMITTED")
@@ -403,11 +542,18 @@ class PrivateMessagesBusiness(
                     if (saved != null && saved.contactId == null && !data.clearVisit(saved))
                         return PrivateMessagesStep.Waiting("VISIT_RETRACTION_PENDING")
                 }
-                traversal.returned(selected.hint); selection = null; traversal.reposition()
+                traversal.returned(selected.hint);
+                selection = null;
+                traversal.reposition()
                 return PrivateMessagesStep.Waiting("SELECTED_ROW_CHANGED")
             }
-            val visit = selected.visit ?: data.rememberVisit(VisitCheckpoint(id, "com.immomo.momo",
-                selected.taskId, selected.hint.nameKey, selected.hint.rowKey, count)).also { selected.visit = it }
+            val visit = selected.visit ?: data
+                .rememberVisit(
+                    VisitCheckpoint(
+                        id, "com.immomo.momo",
+                        selected.taskId, selected.hint.nameKey, selected.hint.rowKey, count
+                    )
+                ).also { selected.visit = it }
             if (!runtime.isPageCurrent(auth, page))
                 return PrivateMessagesStep.Waiting("SELECTED_ROW_RECHECK")
             // The original exact row hint and saved unread count can recover a visit that
@@ -415,10 +561,15 @@ class PrivateMessagesBusiness(
             // Changed row evidence only authorizes recovery of an existing durable task.
             val resumeOnly = selected.historical && visit.rowKey != selected.hint.rowKey
             val request = MessageRequest(visit.replyTaskId ?: visit.taskId, MessageMode.Generated(count, true), resumeOnly)
-            val entry = ConversationEntry(selected.peerName, visit.contactId,
+            val entry = ConversationEntry(
+                selected.peerName, visit.contactId,
                 { list(it) != null },
                 { locateSelectedRow(selected, it) },
-                { contact -> data.bindVisit(visit, contact); Unit })
+                { contact ->
+                    data.bindVisit(visit, contact);
+                    Unit
+                }
+            )
             val child = createConversation(entry, request)
             var holder: Flight? = null
             val childAuth = runtime.authorizeChild(auth, page.version, child) { owner, result ->
@@ -426,20 +577,29 @@ class PrivateMessagesBusiness(
                 check(owner === current.owner && result.returnedToParent)
                 current.receipt = result
             } ?: return PrivateMessagesStep.Waiting("DETAIL_AUTHORIZATION_PENDING")
-            val started = Flight(auth, childAuth, selected, visit, child,
-                checkNotNull(list(page)).rows.map { it.hint })
+            val started = Flight(
+                auth, childAuth, selected, visit, child,
+                checkNotNull(list(page)).rows.map { it.hint }
+            )
             holder = started
             flight = started
             child.execute(childAuth)
             return PrivateMessagesStep.Waiting("DETAIL_STARTED")
         } catch (_: RuntimeException) {
             return PrivateMessagesStep.Waiting("VISIT_OR_DETAIL_RECHECK")
-        } finally { driving.set(false) }
+        } finally {
+            driving.set(false)
+        }
     }
 
     @Synchronized fun newRound(auth: OperationLease): Boolean {
-        if (driving.get() || lease !== auth || pending != null ||
-            selection != null || flight != null || !runtime.isCurrent(auth)) return false
+        if (driving.get() ||
+            lease !== auth ||
+            pending != null ||
+            selection != null ||
+            flight != null ||
+            !runtime.isCurrent(auth)
+        ) return false
         traversal = Traversal()
         return true
     }

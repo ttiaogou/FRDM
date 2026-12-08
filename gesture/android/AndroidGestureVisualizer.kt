@@ -9,20 +9,22 @@ internal class AndroidGestureVisualizer(
     private val serviceContext: Context
 ) : GestureVisualizationPort {
     private val overlay = GestureTrailOverlay()
-    override fun show(command: GestureCommand): Boolean =
-        overlay.showGesture(serviceContext, command)
 
-    override fun onCompleted(command: GestureCommand) =
-        overlay.completeGesture(command.id)
+    override fun show(command: GestureCommand): Boolean = overlay.showGesture(serviceContext, command)
 
-    override fun onCancelled(command: GestureCommand) =
-        overlay.cancelGesture(command.id)
+    override fun onCompleted(command: GestureCommand) = overlay.completeGesture(command.id)
 
-    override fun onRejected(command: GestureCommand, reason: String) =
-        overlay.rejectGesture(command.id, reason)
+    override fun onCancelled(command: GestureCommand) = overlay.cancelGesture(command.id)
 
-    override fun onFailed(command: GestureCommand, reason: String) =
-        overlay.failGesture(command.id, reason)
+    override fun onRejected(
+        command: GestureCommand,
+        reason: String
+    ) = overlay.rejectGesture(command.id, reason)
+
+    override fun onFailed(
+        command: GestureCommand,
+        reason: String
+    ) = overlay.failGesture(command.id, reason)
 
     override fun clear() = overlay.clear()
 }

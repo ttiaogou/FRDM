@@ -71,17 +71,23 @@ class SettingsMenu(
         }
         body.addView(toggleRow, LinearLayout.LayoutParams(-1, context.dp(60)))
         body.addView(line(context))
-        body.addView(actionRow(context, "AI 模型配置", "管理模型 API、密钥与云端处理授权", "管理  ›") {
-            close(MenuDestination.AI_MODEL)
-        })
+        body.addView(
+            actionRow(context, "AI 模型配置", "管理模型 API、密钥与云端处理授权", "管理  ›") {
+                close(MenuDestination.AI_MODEL)
+            }
+        )
         body.addView(line(context))
-        body.addView(actionRow(context, "自动采样路径偏移频率", "未采样说明使用保守估算", "采样  ›") {
-            close(MenuDestination.CALIBRATION)
-        })
+        body.addView(
+            actionRow(context, "自动采样路径偏移频率", "未采样说明使用保守估算", "采样  ›") {
+                close(MenuDestination.CALIBRATION)
+            }
+        )
         body.addView(line(context))
-        body.addView(actionRow(context, "OCR插件", "管理已安装及可获取的 OCR 插件", "管理  ›") {
-            close(MenuDestination.OCR)
-        })
+        body.addView(
+            actionRow(context, "OCR插件", "管理已安装及可获取的 OCR 插件", "管理  ›") {
+                close(MenuDestination.OCR)
+            }
+        )
         body.addView(groupTitle(context, "权限", context.dp(24)))
         body.addView(statusRow(context, "Root授权", "暂未接入"))
         body.addView(line(context))
@@ -100,10 +106,18 @@ class SettingsMenu(
         onUiEvent("settings.open", true, if (animate) "Side panel opening" else "Side panel restored")
         refreshAuthorization()
         if (animate) {
-            scrim.animate().alpha(0.24f).setDuration(220L).start()
-            root.animate().translationX(0f).setDuration(220L).withEndAction {
-                onUiEvent("settings.opened", true, "Side panel animation completed")
-            }.start()
+            scrim
+                .animate()
+                .alpha(0.24f)
+                .setDuration(220L)
+                .start()
+            root
+                .animate()
+                .translationX(0f)
+                .setDuration(220L)
+                .withEndAction {
+                    onUiEvent("settings.opened", true, "Side panel animation completed")
+                }.start()
         } else {
             root.translationX = 0f
             scrim.alpha = 0.24f
@@ -111,7 +125,9 @@ class SettingsMenu(
         }
     }
 
-    fun refreshFloatingState(enabled: Boolean) { floatingToggle.isChecked = enabled }
+    fun refreshFloatingState(enabled: Boolean) {
+        floatingToggle.isChecked = enabled
+    }
 
     fun onHostResumed() {
         if (!isClosing) refreshAuthorization()
@@ -123,12 +139,20 @@ class SettingsMenu(
         onUiEvent("settings.close", true, if (destination == null) "User closed side panel" else "User selected destination")
         root.animate().cancel()
         scrim.animate().cancel()
-        scrim.animate().alpha(0f).setDuration(220L).start()
-        root.animate().translationX(-panelWidth.toFloat()).setDuration(220L).withEndAction {
-            onClosed(this)
-            onUiEvent("settings.closed", true, "Side panel removed")
-            destination?.let(onDestination)
-        }.start()
+        scrim
+            .animate()
+            .alpha(0f)
+            .setDuration(220L)
+            .start()
+        root
+            .animate()
+            .translationX(-panelWidth.toFloat())
+            .setDuration(220L)
+            .withEndAction {
+                onClosed(this)
+                onUiEvent("settings.closed", true, "Side panel removed")
+                destination?.let(onDestination)
+            }.start()
     }
 
     override fun onDetachedFromWindow() {
@@ -146,45 +170,75 @@ class SettingsMenu(
         }
         accessibilityToggle.isChecked = authorization == AccessibilityAuthorization.GRANTED
         accessibilityToggle.contentDescription = "无障碍服务：$state，打开系统设置"
-        onUiEvent("settings.accessibility.status", authorization != AccessibilityAuthorization.UNKNOWN,
-            "Accessibility state ${authorization.name}")
+        onUiEvent(
+            "settings.accessibility.status", authorization != AccessibilityAuthorization.UNKNOWN,
+            "Accessibility state ${authorization.name}"
+        )
     }
 
-    private fun header(context: Context): View = FrameLayout(context).apply {
-        val title = horizontal(context).apply {
-            addView(View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
-                LinearLayout.LayoutParams(context.dp(3), context.dp(30)))
-            addView(label(context, "配置菜单", 21f, UiColors.forest, true),
-                LinearLayout.LayoutParams(-1, -1).apply { marginStart = context.dp(12) })
+    private fun header(context: Context): View =
+        FrameLayout(context).apply {
+            val title = horizontal(context).apply {
+                addView(
+                    View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
+                    LinearLayout.LayoutParams(context.dp(3), context.dp(30))
+                )
+                addView(
+                    label(context, "配置菜单", 21f, UiColors.forest, true),
+                    LinearLayout.LayoutParams(-1, -1).apply { marginStart = context.dp(12) }
+                )
+            }
+            addView(title, FrameLayout.LayoutParams(-1, -1))
+            val close = label(context, "×", 30f, UiColors.forest, gravity = Gravity.CENTER)
+            addView(close, FrameLayout.LayoutParams(context.dp(42), context.dp(42), Gravity.END or Gravity.CENTER_VERTICAL))
+            close.setOnClickListener { this@SettingsMenu.close() }
+            setPadding(context.dp(22), 0, context.dp(18), 0)
         }
-        addView(title, FrameLayout.LayoutParams(-1, -1))
-        val close = label(context, "×", 30f, UiColors.forest, gravity = Gravity.CENTER)
-        addView(close, FrameLayout.LayoutParams(context.dp(42), context.dp(42), Gravity.END or Gravity.CENTER_VERTICAL))
-        close.setOnClickListener { this@SettingsMenu.close() }
-        setPadding(context.dp(22), 0, context.dp(18), 0)
-    }
 
-    private fun groupTitle(context: Context, text: String, top: Int = 0) = horizontal(context).apply {
-        if (top > 0) setPadding(0, top, 0, 0)
-        addView(View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
-            LinearLayout.LayoutParams(context.dp(3), context.dp(21)))
-        addView(label(context, text, 15f, UiColors.accentDark, true),
-            LinearLayout.LayoutParams(-1, context.dp(34)).apply { marginStart = context.dp(10) })
-    }.also { it.minimumHeight = context.dp(34) }
+    private fun groupTitle(
+        context: Context,
+        text: String,
+        top: Int = 0
+    ) = horizontal(context)
+        .apply {
+            if (top > 0) setPadding(0, top, 0, 0)
+            addView(
+                View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
+                LinearLayout.LayoutParams(context.dp(3), context.dp(21))
+            )
+            addView(
+                label(context, text, 15f, UiColors.accentDark, true),
+                LinearLayout.LayoutParams(-1, context.dp(34)).apply { marginStart = context.dp(10) }
+            )
+        }.also { it.minimumHeight = context.dp(34) }
 
-    private fun actionRow(context: Context, title: String, subtitle: String, trailing: String, onClick: () -> Unit) = vertical(context).apply {
-        setPadding(0, context.dp(8), 0, context.dp(8))
-        addView(horizontal(context).apply {
-            addView(label(context, title, 14f, UiColors.forest, true), LinearLayout.LayoutParams(0, -1, 1f))
-            addView(label(context, trailing, 13f, UiColors.accentDark), LinearLayout.LayoutParams(-2, -1))
-        }, LinearLayout.LayoutParams(-1, context.dp(30)))
-        addView(label(context, subtitle, 11f, UiColors.muted), LinearLayout.LayoutParams(-1, context.dp(24)))
-        minimumHeight = context.dp(66)
-        isClickable = true
-        setOnClickListener { onClick() }
-    }
+    private fun actionRow(
+        context: Context,
+        title: String,
+        subtitle: String,
+        trailing: String,
+        onClick: () -> Unit
+    ) = vertical(context)
+        .apply {
+            setPadding(0, context.dp(8), 0, context.dp(8))
+            addView(
+                horizontal(context).apply {
+                    addView(label(context, title, 14f, UiColors.forest, true), LinearLayout.LayoutParams(0, -1, 1f))
+                    addView(label(context, trailing, 13f, UiColors.accentDark), LinearLayout.LayoutParams(-2, -1))
+                },
+                LinearLayout.LayoutParams(-1, context.dp(30))
+            )
+            addView(label(context, subtitle, 11f, UiColors.muted), LinearLayout.LayoutParams(-1, context.dp(24)))
+            minimumHeight = context.dp(66)
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
 
-    private fun menuSwitch(context: Context, checked: Boolean, onChanged: ((Boolean) -> Unit)? = null) = Switch(context).apply {
+    private fun menuSwitch(
+        context: Context,
+        checked: Boolean,
+        onChanged: ((Boolean) -> Unit)? = null
+    ) = Switch(context).apply {
         isChecked = checked
         minWidth = context.dp(52)
         showText = false
@@ -205,52 +259,66 @@ class SettingsMenu(
         }
     }
 
-    private fun accessibilityPermissionRow(context: Context) = horizontal(context).apply {
-        minimumHeight = context.dp(58)
-        addView(label(context, "无障碍服务", 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
-        fun openSettings() {
-            // A switch click must display the actual authorization, not its tentative checked state.
-            refreshAuthorization()
-            try {
-                context.startActivity(accessibility.accessibilitySettingsIntent())
-                onUiEvent("settings.accessibility.open", true, "System accessibility settings launched")
-            } catch (_: android.content.ActivityNotFoundException) {
-                onUiEvent("settings.accessibility.open", false, "System accessibility settings unavailable")
-                Toast.makeText(context, "无法打开系统无障碍设置", Toast.LENGTH_SHORT).show()
-            }
-        }
-        addView(accessibilityToggle.apply {
-            isEnabled = true
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { openSettings() }
-        })
-        contentDescription = "无障碍服务，打开系统设置"
-        setOnClickListener { openSettings() }
-    }
+    private fun accessibilityPermissionRow(context: Context) =
+        horizontal(context).apply {
+            minimumHeight = context.dp(58)
+            addView(label(context, "无障碍服务", 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
 
-    private fun permissionRow(context: Context, title: String) = horizontal(context).apply {
+            fun openSettings() {
+                // A switch click must display the actual authorization, not its tentative checked state.
+                refreshAuthorization()
+                try {
+                    context.startActivity(accessibility.accessibilitySettingsIntent())
+                    onUiEvent("settings.accessibility.open", true, "System accessibility settings launched")
+                } catch (_: android.content.ActivityNotFoundException) {
+                    onUiEvent("settings.accessibility.open", false, "System accessibility settings unavailable")
+                    Toast.makeText(context, "无法打开系统无障碍设置", Toast.LENGTH_SHORT).show()
+                }
+            }
+            addView(
+                accessibilityToggle.apply {
+                    isEnabled = true
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { openSettings() }
+                }
+            )
+            contentDescription = "无障碍服务，打开系统设置"
+            setOnClickListener { openSettings() }
+        }
+
+    private fun permissionRow(
+        context: Context,
+        title: String
+    ) = horizontal(context).apply {
         minimumHeight = context.dp(58)
         addView(label(context, title, 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
-        addView(menuSwitch(context, false).apply {
-            contentDescription = "$title：状态未接入，开关仅为界面示意"
-        })
+        addView(
+            menuSwitch(context, false).apply {
+                contentDescription = "$title：状态未接入，开关仅为界面示意"
+            }
+        )
         contentDescription = "$title：系统状态未接入"
         setOnClickListener {
             Toast.makeText(context, "权限开关仅为界面示意，未读取或申请系统权限", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun statusRow(context: Context, title: String, state: String) = horizontal(context).apply {
+    private fun statusRow(
+        context: Context,
+        title: String,
+        state: String
+    ) = horizontal(context).apply {
         minimumHeight = context.dp(56)
         addView(label(context, title, 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
         addView(label(context, state, 12f, UiColors.muted, gravity = Gravity.END), LinearLayout.LayoutParams(-2, -1))
     }
 
-    private fun panelBackground(context: Context) = GradientDrawable().apply {
-        setColor(context.color(UiColors.background))
-        val radius = context.dp(22).toFloat()
-        setCornerRadii(floatArrayOf(0f, 0f, radius, radius, radius, radius, 0f, 0f))
-        setStroke(context.dp(1), context.color(UiColors.divider))
-    }
+    private fun panelBackground(context: Context) =
+        GradientDrawable().apply {
+            setColor(context.color(UiColors.background))
+            val radius = context.dp(22).toFloat()
+            setCornerRadii(floatArrayOf(0f, 0f, radius, radius, radius, radius, 0f, 0f))
+            setStroke(context.dp(1), context.color(UiColors.divider))
+        }
 }

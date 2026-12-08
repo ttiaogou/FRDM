@@ -16,16 +16,31 @@ internal class AccessibilityEventDispatcher(
     private val maxSubscribers: Int = 8,
     private val duplicateWindowMillis: Long = 100L
 ) {
-    init { require(capacity > 0 && maxSubscribers > 0 && duplicateWindowMillis >= 0) }
+    init {
+        require(capacity > 0 && maxSubscribers > 0 && duplicateWindowMillis >= 0)
+    }
 
-    private data class Pending(val event: NormalizedAccessibilityEvent, val isCurrent: () -> Boolean)
-    private class Slot(val observer: AccessibilityObserver) {
+    private data class Pending(
+        val event: NormalizedAccessibilityEvent,
+        val isCurrent: () -> Boolean
+    )
+
+    private class Slot(
+        val observer: AccessibilityObserver
+    ) {
         val queue = ArrayDeque<Pending>()
         var closed = false
         lateinit var worker: Thread
     }
-    private data class EventKey(val type: Int, val packageName: String?, val windowId: Int,
-        val changes: Int, val connectionGeneration: Long, val configurationGeneration: Long)
+
+    private data class EventKey(
+        val type: Int,
+        val packageName: String?,
+        val windowId: Int,
+        val changes: Int,
+        val connectionGeneration: Long,
+        val configurationGeneration: Long
+    )
 
     private val lock = java.lang.Object()
     private val slots = ArrayList<Slot>()
@@ -38,24 +53,26 @@ internal class AccessibilityEventDispatcher(
     private var staleDiscarded = 0L
     private var observerFailures = 0L
 
-    fun open() = synchronized(lock) {
-        accepting = true
-        lastKey = null
-    }
-
-    fun subscribe(observer: AccessibilityObserver): AutoCloseable? = synchronized(lock) {
-        if (!accepting || slots.size >= maxSubscribers) return@synchronized null
-        val slot = Slot(observer)
-        slot.worker = Thread({ drain(slot) }, "freedom-accessibility-subscriber").apply { isDaemon = true }
-        slots.add(slot)
-        try {
-            slot.worker.start()
-        } catch (error: RuntimeException) {
-            slots.remove(slot)
-            throw error
+    fun open() =
+        synchronized(lock) {
+            accepting = true
+            lastKey = null
         }
-        AutoCloseable { cancel(slot) }
-    }
+
+    fun subscribe(observer: AccessibilityObserver): AutoCloseable? =
+        synchronized(lock) {
+            if (!accepting || slots.size >= maxSubscribers) return@synchronized null
+            val slot = Slot(observer)
+            slot.worker = Thread({ drain(slot) }, "freedom-accessibility-subscriber").apply { isDaemon = true }
+            slots.add(slot)
+            try {
+                slot.worker.start()
+            } catch (error: RuntimeException) {
+                slots.remove(slot)
+                throw error
+            }
+            AutoCloseable { cancel(slot) }
+        }
 
     private fun cancel(slot: Slot) {
         synchronized(lock) {
@@ -68,29 +85,36 @@ internal class AccessibilityEventDispatcher(
         }
     }
 
-    fun close() = synchronized(lock) {
-        accepting = false
-        lastKey = null
-        slots.toList().forEach { cancel(it) }
-    }
-
-    fun discardPending() = synchronized(lock) {
-        lastKey = null
-        for (slot in slots) {
-            staleDiscarded += slot.queue.size.toLong()
-            slot.queue.clear()
+    fun close() =
+        synchronized(lock) {
+            accepting = false
+            lastKey = null
+            slots.toList().forEach { cancel(it) }
         }
-    }
+
+    fun discardPending() =
+        synchronized(lock) {
+            lastKey = null
+            for (slot in slots) {
+                staleDiscarded += slot.queue.size.toLong()
+                slot.queue.clear()
+            }
+        }
 
     private fun isContent(event: NormalizedAccessibilityEvent) =
         event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && !event.invalidationOnly
 
     /** Nonblocking bounded offer; window events displace content noise before critical overflow. */
-    fun dispatch(event: NormalizedAccessibilityEvent, isCurrent: () -> Boolean = { true }): EventDeliveryStats? {
+    fun dispatch(
+        event: NormalizedAccessibilityEvent,
+        isCurrent: () -> Boolean = { true }
+    ): EventDeliveryStats? {
         synchronized(lock) {
             if (!accepting || slots.none { !it.closed }) return null
-            val key = EventKey(event.eventType, event.sourcePackage, event.windowId, event.contentChangeTypes,
-                event.connectionGeneration, event.configurationGeneration)
+            val key = EventKey(
+                event.eventType, event.sourcePackage, event.windowId, event.contentChangeTypes,
+                event.connectionGeneration, event.configurationGeneration
+            )
             val content = isContent(event)
             if (content && key == lastKey && event.eventTimeMillis - lastTime in 0..duplicateWindowMillis) {
                 coalesced++
@@ -102,7 +126,10 @@ internal class AccessibilityEventDispatcher(
             for (slot in slots) {
                 if (slot.closed) continue
                 if (slot.queue.size == capacity) {
-                    if (content) { overflowContent++; continue }
+                    if (content) {
+                        overflowContent++;
+                        continue
+                    }
                     val iterator = slot.queue.iterator()
                     var evicted = false
                     while (iterator.hasNext()) {
@@ -115,7 +142,10 @@ internal class AccessibilityEventDispatcher(
                     }
                     // A finite mailbox cannot retain unlimited critical events. Count the gap
                     // explicitly; surviving events keep FIFO order and sequence numbers.
-                    if (!evicted) { overflowWindow++; continue }
+                    if (!evicted) {
+                        overflowWindow++;
+                        continue
+                    }
                 }
                 slot.queue.addLast(Pending(event, isCurrent))
             }
@@ -154,8 +184,11 @@ internal class AccessibilityEventDispatcher(
         }
     }
 
-    fun stats(): EventDeliveryStats = synchronized(lock) {
-        EventDeliveryStats(slots.count { !it.closed }, slots.sumOf { it.queue.size },
-            coalesced, overflowContent, overflowWindow, staleDiscarded, observerFailures)
-    }
+    fun stats(): EventDeliveryStats =
+        synchronized(lock) {
+            EventDeliveryStats(
+                slots.count { !it.closed }, slots.sumOf { it.queue.size },
+                coalesced, overflowContent, overflowWindow, staleDiscarded, observerFailures
+            )
+        }
 }

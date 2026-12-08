@@ -8,7 +8,9 @@ import android.content.Intent
 import android.graphics.Bitmap
 import java.util.Collections
 
-data class AccessibilityTarget(val packageName: String) {
+data class AccessibilityTarget(
+    val packageName: String
+) {
     init {
         require(packageName.isNotBlank() && packageName == packageName.trim())
         require(packageName.matches(Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+")))
@@ -43,7 +45,12 @@ data class NormalizedAccessibilityEvent(
 )
 
 /** Detached screen coordinates; unlike IntArray, cannot be modified by callers. */
-data class ScreenBounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
+data class ScreenBounds(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int
+)
 
 data class WindowSnapshot(
     val windowId: Int,
@@ -92,9 +99,18 @@ data class EventDeliveryStats(
 )
 
 sealed interface AccessibilityReadResult<out T> {
-    data class Success<T>(val value: T) : AccessibilityReadResult<T>
-    data class Partial<T>(val value: T, val reason: ReadRejection) : AccessibilityReadResult<T>
-    data class Rejected(val reason: ReadRejection) : AccessibilityReadResult<Nothing>
+    data class Success<T>(
+        val value: T
+    ) : AccessibilityReadResult<T>
+
+    data class Partial<T>(
+        val value: T,
+        val reason: ReadRejection
+    ) : AccessibilityReadResult<T>
+
+    data class Rejected(
+        val reason: ReadRejection
+    ) : AccessibilityReadResult<Nothing>
 }
 
 enum class ReadRejection { NOT_AUTHORIZED, AUTHORIZATION_UNKNOWN, NOT_CONFIGURED, INITIALIZING, CONFIGURATION_PENDING, NOT_TARGET, NO_WINDOW, DISCONNECTED, STALE, BUDGET_EXCEEDED, PLATFORM_ERROR, BUSY, CALLER_THREAD, SUBSCRIBER_LIMIT, WINDOW_PACKAGE_UNKNOWN, NODE_UNAVAILABLE }
@@ -104,18 +120,34 @@ interface AccessibilityObserver {
 }
 
 /** Detached target selected from a fresh authorized page; no live node is retained. */
-data class EditorTarget(val viewId: String, val className: String, val bounds: ScreenBounds)
+data class EditorTarget(
+    val viewId: String,
+    val className: String,
+    val bounds: ScreenBounds
+)
 
 sealed interface EditorOperation {
     data object Read : EditorOperation
-    class Replace(val expected: String, val replacement: String) : EditorOperation
+
+    class Replace(
+        val expected: String,
+        val replacement: String
+    ) : EditorOperation
 }
 
 sealed interface EditorOutcome {
-    class Text(val value: String) : EditorOutcome
+    class Text(
+        val value: String
+    ) : EditorOutcome
+
     data object Accepted : EditorOutcome
+
     data object Unknown : EditorOutcome
-    data class Rejected(val reason: Reason) : EditorOutcome
+
+    data class Rejected(
+        val reason: Reason
+    ) : EditorOutcome
+
     enum class Reason { TARGET_LOST, CONTENT_CONFLICT, NOT_WRITTEN, CANCELLED, BUSY, UNAVAILABLE }
 }
 
@@ -126,40 +158,76 @@ fun interface EditorDispatchGuard {
 }
 
 /** Caller owns the detached image and must close it. Coordinates are screen-space. */
-class WindowImage internal constructor(val bitmap: Bitmap, val bounds: ScreenBounds,
-                                       val sourceBounds: ScreenBounds, val sourceWidth: Int, val sourceHeight: Int,
-                                       val pixelLeft: Int, val pixelTop: Int) : AutoCloseable {
-    override fun close() { if (!bitmap.isRecycled) bitmap.recycle() }
+class WindowImage internal constructor(
+    val bitmap: Bitmap,
+    val bounds: ScreenBounds,
+    val sourceBounds: ScreenBounds,
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+    val pixelLeft: Int,
+    val pixelTop: Int
+) : AutoCloseable {
+    override fun close() {
+        if (!bitmap.isRecycled) bitmap.recycle()
+    }
 }
 
 interface AccessibilityClient {
     fun status(): AccessibilityStatus
+
     fun setTarget(target: AccessibilityTarget?): AccessibilityStatus
+
     fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable>
+
     fun eventStats(): AccessibilityReadResult<EventDeliveryStats>
+
     /** Synchronous platform reads: call off the Android main thread. Only one read can be in flight. */
     fun activeWindow(): AccessibilityReadResult<WindowSnapshot>
+
     fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>>
-    fun nodeSnapshot(windowId: Int, includeText: Boolean = false): AccessibilityReadResult<NodeSnapshot>
+
+    fun nodeSnapshot(
+        windowId: Int,
+        includeText: Boolean = false
+    ): AccessibilityReadResult<NodeSnapshot>
+
     /** Bounded off-main check of current action-window topology. */
-    fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
-        AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+    fun validateActionWindow(
+        expected: WindowSnapshot,
+        area: ScreenBounds
+    ): AccessibilityReadResult<Unit> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+
     /** Internal platform access for the runtime's authorized editor operation only. */
-    fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
-                     guard: EditorDispatchGuard): EditorOutcome =
-        EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
+    fun accessEditor(
+        window: WindowSnapshot,
+        target: EditorTarget,
+        operation: EditorOperation,
+        guard: EditorDispatchGuard
+    ): EditorOutcome = EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
+
     /** Only the current runtime may request a bounded target-window image. */
-    fun captureWindow(expected: WindowSnapshot, expectedStatus: AccessibilityStatus, region: ScreenBounds,
-                      isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> =
-        AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+    fun captureWindow(
+        expected: WindowSnapshot,
+        expectedStatus: AccessibilityStatus,
+        region: ScreenBounds,
+        isCurrent: () -> Boolean
+    ): AccessibilityReadResult<WindowImage> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+
     fun accessibilitySettingsComponent(): ComponentName
+
     fun accessibilitySettingsIntent(): Intent
 }
 
 /** Platform-only diagnostic metadata. No package names, node data, or business state. */
 enum class AccessibilityDiagnosticKind {
-    CONNECTED, CONFIGURATION_APPLIED, CONFIGURATION_FAILED, INTERRUPTED, DISCONNECTED,
-    EVENT_OVERFLOW, QUERY_REJECTED, QUERY_PARTIAL
+    CONNECTED,
+    CONFIGURATION_APPLIED,
+    CONFIGURATION_FAILED,
+    INTERRUPTED,
+    DISCONNECTED,
+    EVENT_OVERFLOW,
+    QUERY_REJECTED,
+    QUERY_PARTIAL
 }
 
 data class AccessibilityDiagnostic(
@@ -174,13 +242,10 @@ data class AccessibilityDiagnostic(
 /** Obtain the single platform contract even before the system connects the service. */
 object AccessibilityAccess {
     /** The process host installs the existing nonblocking observation submission adapter once. */
-    fun installDiagnosticSink(sink: (AccessibilityDiagnostic) -> Unit) =
-        FreedomAccessibilityService.installDiagnosticSink(sink)
+    fun installDiagnosticSink(sink: (AccessibilityDiagnostic) -> Unit) = FreedomAccessibilityService.installDiagnosticSink(sink)
 
     /** Composition-only resource hook, separate from the business client. */
-    fun installGestureHost(factory: (AccessibilityService, Long) -> AutoCloseable) =
-        FreedomAccessibilityService.installGestureHost(factory)
+    fun installGestureHost(factory: (AccessibilityService, Long) -> AutoCloseable) = FreedomAccessibilityService.installGestureHost(factory)
 
-    fun client(context: Context): AccessibilityClient =
-        FreedomAccessibilityService.createClient(context.applicationContext)
+    fun client(context: Context): AccessibilityClient = FreedomAccessibilityService.createClient(context.applicationContext)
 }

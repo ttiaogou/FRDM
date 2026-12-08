@@ -30,7 +30,6 @@ class PaddleOCR private constructor(
     val coldLoadTimeMs: Long get() = engine.coldLoadTimeMs
 
     companion object {
-
         suspend fun create(context: Context): PaddleOCR {
             val appContext = context.applicationContext
             return withContext(Dispatchers.IO) {
@@ -73,8 +72,12 @@ class PaddleOCR private constructor(
     }
 
     // Freedom adaptation: per-image resize limit, without rebuilding the ONNX sessions.
-    suspend fun recognize(bitmap: Bitmap, detMaxSideLimit: Int? = null, requestId: String = "sdk-bitmap",
-        inferenceStartedAtMs: Long? = null): OCRRunResult {
+    suspend fun recognize(
+        bitmap: Bitmap,
+        detMaxSideLimit: Int? = null,
+        requestId: String = "sdk-bitmap",
+        inferenceStartedAtMs: Long? = null
+    ): OCRRunResult {
         if (bitmap.width == 0 || bitmap.height == 0) {
             throw OCRError.InvalidImage()
         }

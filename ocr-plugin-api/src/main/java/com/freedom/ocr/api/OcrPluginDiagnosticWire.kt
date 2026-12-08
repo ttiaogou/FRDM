@@ -6,12 +6,23 @@ object OcrPluginDiagnosticWire {
     const val MAX_RECORDS = 256
     const val MAX_NORMAL_RECORDS = 192
 
-    data class Record(val level: String, val elapsedMs: Long, val message: String)
+    data class Record(
+        val level: String,
+        val elapsedMs: Long,
+        val message: String
+    )
 
-    fun encode(level: String, elapsedMs: Long, message: String): ByteArray? {
+    fun encode(
+        level: String,
+        elapsedMs: Long,
+        message: String
+    ): ByteArray? {
         // Never transport exception messages, native paths or stack traces from the plugin.
-        val safe = message.substringBefore(";message=").substringBefore(";nativeLibraryDir=")
-            .replace('\r', ' ').replace('\n', ' ')
+        val safe = message
+            .substringBefore(";message=")
+            .substringBefore(";nativeLibraryDir=")
+            .replace('\r', ' ')
+            .replace('\n', ' ')
         val line = "$level|$elapsedMs|$safe"
         if (decode(line) == null) return null
         return (line + "\n").toByteArray(Charsets.UTF_8)

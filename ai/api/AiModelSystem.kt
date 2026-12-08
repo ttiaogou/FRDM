@@ -6,62 +6,95 @@ import com.freedom.ai.generation.*
 import java.security.MessageDigest
 
 /** Independent AI boundary. Configuration calls and generation run on the caller's worker. */
-class AiModelSystem internal constructor(private val repository: AiSettingsRepository,
-    private val transport: AiTransport, private val delay: (Long) -> Unit,
-    private val now: () -> Long, private val observation: (AiFact) -> Unit) {
-
+class AiModelSystem internal constructor(
+    private val repository: AiSettingsRepository,
+    private val transport: AiTransport,
+    private val delay: (Long) -> Unit,
+    private val now: () -> Long,
+    private val observation: (AiFact) -> Unit
+) {
     constructor(context: Context, observation: (AiFact) -> Unit = {}) :
         this(AiSettingsStore(context.applicationContext), AiHttp(), { Thread.sleep(it) }, System::currentTimeMillis, observation)
 
     private val lock = Any()
+
     fun settings(): AiSettings = synchronized(lock) { repository.load().publicSettings() }
 
-    fun saveModel(model: ModelSettings, keyChange: KeyChange = KeyChange.Keep): AiSettings = synchronized(lock) {
-        repository.update { previous ->
-            val next = model.normalized()
-            val sameEndpoint = previous.model.sameEndpoint(next)
-            val key = when (keyChange) {
-                KeyChange.Keep -> if (sameEndpoint) previous.key else ""
-                KeyChange.Clear -> ""
-                is KeyChange.Replace -> keyChange.value.also {
-                    require(it.length <= 8192 && it.none { c -> Character.isISOControl(c) }) { "INVALID_KEY" }
-                }.trim()
-            }
-            val retainConsent = previous.granted && sameEndpoint && key == previous.key
-            StoredSettings(next, key, previous.personalization,
-                if (retainConsent) previous.consentVersion else 0, if (retainConsent) previous.consentAt else 0,
-                previous.revision + 1)
-        }.publicSettings()
-    }
+    fun saveModel(
+        model: ModelSettings,
+        keyChange: KeyChange = KeyChange.Keep
+    ): AiSettings =
+        synchronized(lock) {
+            repository
+                .update { previous ->
+                    val next = model.normalized()
+                    val sameEndpoint = previous.model.sameEndpoint(next)
+                    val key = when (keyChange) {
+                        KeyChange.Keep -> if (sameEndpoint) previous.key else ""
+                        KeyChange.Clear -> ""
+                        is KeyChange.Replace ->
+                            keyChange.value
+                                .also {
+                                    require(it.length <= 8192 && it.none { c -> Character.isISOControl(c) }) { "INVALID_KEY" }
+                                }.trim()
+                    }
+                    val retainConsent = previous.granted && sameEndpoint && key == previous.key
+                    StoredSettings(
+                        next, key, previous.personalization,
+                        if (retainConsent) previous.consentVersion else 0, if (retainConsent) previous.consentAt else 0,
+                        previous.revision + 1
+                    )
+                }.publicSettings()
+        }
 
-    fun savePersonalization(value: Personalization): AiSettings = synchronized(lock) {
-        repository.update { previous ->
-            StoredSettings(previous.model, previous.key, value, previous.consentVersion,
-                previous.consentAt, previous.revision + 1)
-        }.publicSettings()
-    }
+    fun savePersonalization(value: Personalization): AiSettings =
+        synchronized(lock) {
+            repository
+                .update { previous ->
+                    StoredSettings(
+                        previous.model, previous.key, value, previous.consentVersion,
+                        previous.consentAt, previous.revision + 1
+                    )
+                }.publicSettings()
+        }
 
-    fun setCloudConsent(granted: Boolean): AiSettings = synchronized(lock) {
-        repository.update { previous ->
-            require(!granted || ready(previous)) { "NOT_CONFIGURED" }
-            StoredSettings(previous.model, previous.key, previous.personalization,
-                if (granted) CONSENT_VERSION else 0, if (granted) now().coerceAtLeast(1) else 0,
-                previous.revision + 1)
-        }.publicSettings()
-    }
+    fun setCloudConsent(granted: Boolean): AiSettings =
+        synchronized(lock) {
+            repository
+                .update { previous ->
+                    require(!granted || ready(previous)) { "NOT_CONFIGURED" }
+                    StoredSettings(
+                        previous.model, previous.key, previous.personalization,
+                        if (granted) CONSENT_VERSION else 0, if (granted) now().coerceAtLeast(1) else 0,
+                        previous.revision + 1
+                    )
+                }.publicSettings()
+        }
 
-    private fun ready(value: StoredSettings) = value.key.isNotBlank() &&
-        value.model.address.isNotBlank() && value.model.model.isNotBlank()
-    private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    private fun ready(value: StoredSettings) =
+        value.key.isNotBlank() &&
+            value.model.address.isNotBlank() &&
+            value.model.model.isNotBlank()
+
+    private fun digest(value: String): String =
+        MessageDigest
+            .getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     fun generate(request: AiRequest): AiResult {
         val messages = request.messages
+
         fun active() = !Thread.currentThread().isInterrupted && runCatching(request.isCurrent).getOrDefault(false)
         if (!active()) return AiResult.Failure(AiError.CANCELLED)
-        if (request.requestId.isBlank() || request.requestId.length > 256 || request.taskId.isBlank() ||
-            request.taskId.length > 256 || messages.isEmpty() || messages.size > 30 ||
-            messages.last().role != AiRole.USER)
+        if (request.requestId.isBlank() ||
+            request.requestId.length > 256 ||
+            request.taskId.isBlank() ||
+            request.taskId.length > 256 ||
+            messages.isEmpty() ||
+            messages.size > 30 ||
+            messages.last().role != AiRole.USER
+        )
             return AiResult.Failure(AiError.INVALID_CONTEXT)
         val validated = messages.map { message ->
             val text = AiProtocol.safeText(message.text) ?: return AiResult.Failure(AiError.INVALID_CONTEXT)
@@ -74,23 +107,38 @@ class AiModelSystem internal constructor(private val repository: AiSettingsRepos
         // Historical risks are omitted locally; never block a safe current message merely
         // because an unrelated historical row contains a credential or unsafe request.
         val safeContext = validated.filterIndexed { index, _ -> !blocked[index] }
-        val snapshot = try { synchronized(lock) { repository.load() } }
-            catch (_: Exception) { return AiResult.Failure(AiError.CONFIG_STORAGE_FAILED) }
+        val snapshot = try {
+            synchronized(lock) { repository.load() }
+        } catch (
+            _: Exception
+        ) {
+            return AiResult.Failure(AiError.CONFIG_STORAGE_FAILED)
+        }
         if (!ready(snapshot)) return AiResult.Failure(AiError.NOT_CONFIGURED)
         if (!snapshot.granted) return AiResult.Failure(AiError.CLOUD_NOT_AUTHORIZED)
         if (AiProtocol.blockedIncoming(snapshot.personalization.custom))
             return AiResult.Failure(AiError.SAFETY_BLOCKED)
+
         fun validity(): AiError? {
             if (!active()) return AiError.CANCELLED
-            val live = try { synchronized(lock) { repository.load() } }
-                catch (_: Exception) { return AiError.CONFIG_STORAGE_FAILED }
+            val live = try {
+                synchronized(lock) { repository.load() }
+            } catch (_: Exception) {
+                return AiError.CONFIG_STORAGE_FAILED
+            }
             if (!live.granted || live.consentAt != snapshot.consentAt) return AiError.CLOUD_NOT_AUTHORIZED
             if (!live.model.same(snapshot.model) || live.key != snapshot.key || live.revision != snapshot.revision)
                 return AiError.CANCELLED
             return null
         }
-        val requestDigest = digest(request.requestId); val taskDigest = digest(request.taskId)
-        fun fact(attempt: Int, code: String, attributes: Map<String, String> = emptyMap()) {
+        val requestDigest = digest(request.requestId);
+        val taskDigest = digest(request.taskId)
+
+        fun fact(
+            attempt: Int,
+            code: String,
+            attributes: Map<String, String> = emptyMap()
+        ) {
             runCatching { observation(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code, attributes)) }
         }
         val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext)
@@ -100,16 +148,27 @@ class AiModelSystem internal constructor(private val repository: AiSettingsRepos
             // the same simple contract, never treats unvalidated prose as a draft.
             val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.SIMPLE_JSON
             val payload = payloadFor(mode)
-            fact(attempt, "ATTEMPT", mapOf("mode" to mode.name,
-                "wireDigest" to digest(payload.toString()), "contextCount" to safeContext.size.toString(),
-                "wireMessageCount" to payload.getJSONArray("messages").length().toString()))
+            fact(
+                attempt, "ATTEMPT",
+                mapOf(
+                    "mode" to mode.name,
+                    "wireDigest" to digest(payload.toString()), "contextCount" to safeContext.size.toString(),
+                    "wireMessageCount" to payload.getJSONArray("messages").length().toString()
+                )
+            )
             val started = now()
-            val response = try { transport.call(snapshot, payload) { validity() == null } }
-                catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return AiResult.Failure(AiError.CANCELLED, attempt)
-                } catch (_: Exception) { WireResult.Error(AiError.TRANSPORT, true) }
-            validity()?.let { fact(attempt, it.name); return AiResult.Failure(it, attempt) }
+            val response = try {
+                transport.call(snapshot, payload) { validity() == null }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return AiResult.Failure(AiError.CANCELLED, attempt)
+            } catch (_: Exception) {
+                WireResult.Error(AiError.TRANSPORT, true)
+            }
+            validity()?.let {
+                fact(attempt, it.name);
+                return AiResult.Failure(it, attempt)
+            }
             val metadata = when (response) {
                 is WireResult.Body -> response.metadata
                 is WireResult.Error -> response.metadata
@@ -126,14 +185,20 @@ class AiModelSystem internal constructor(private val repository: AiSettingsRepos
                     it.providerErrorCode?.let { v -> put("providerErrorCode", v) }
                     it.providerErrorType?.let { v -> put("providerErrorType", v) }
                     it.providerErrorParam?.let { v -> put("providerErrorParam", v) }
-                    it.usage?.let { u -> put("inputTokens", u.inputTokens.toString()); put("outputTokens", u.outputTokens.toString()) }
+                    it.usage?.let { u ->
+                        put("inputTokens", u.inputTokens.toString());
+                        put("outputTokens", u.outputTokens.toString())
+                    }
                 }
             }
             when (response) {
                 is WireResult.Error -> {
                     fact(attempt, response.code.name, fields + ("transient" to response.transient.toString()))
-                    if (response.code in setOf(AiError.CANCELLED, AiError.SAFETY_BLOCKED, AiError.INVALID_CONTEXT,
-                            AiError.CLOUD_NOT_AUTHORIZED, AiError.CONFIG_STORAGE_FAILED, AiError.NOT_CONFIGURED))
+                    if (response.code in setOf(
+                            AiError.CANCELLED, AiError.SAFETY_BLOCKED, AiError.INVALID_CONTEXT,
+                            AiError.CLOUD_NOT_AUTHORIZED, AiError.CONFIG_STORAGE_FAILED, AiError.NOT_CONFIGURED
+                        )
+                    )
                         return AiResult.Failure(response.code, attempt, response.transient, metadata)
                 }
                 is WireResult.Body -> {
@@ -148,8 +213,10 @@ class AiModelSystem internal constructor(private val repository: AiSettingsRepos
                         }
                         fact(attempt, decision.action.name, fields)
                         if (decision.action == AiAction.REPLY && !decision.draft.isNullOrBlank())
-                            return AiResult.Decision(decision.reason, decision.detail,
-                                decision.draft, response.metadata, attempt)
+                            return AiResult.Decision(
+                                decision.reason, decision.detail,
+                                decision.draft, response.metadata, attempt
+                            )
                     }
                 }
             }
@@ -157,11 +224,15 @@ class AiModelSystem internal constructor(private val repository: AiSettingsRepos
                 validity()?.let { return AiResult.Failure(it, attempt) }
                 fact(attempt, "LOCAL_FALLBACK")
                 // Local text policy, not another provider or a successful remote response.
-                return AiResult.Decision("LOCAL_FALLBACK", null, "？？？",
-                    AiMetadata(snapshot.model.provider, snapshot.model.model), attempt, localFallback = true)
+                return AiResult.Decision(
+                    "LOCAL_FALLBACK", null, "？？？",
+                    AiMetadata(snapshot.model.provider, snapshot.model.model), attempt, localFallback = true
+                )
             }
             // Reuse the existing retry interval for both retry opportunities.
-            try { delay(2500L) } catch (_: InterruptedException) {
+            try {
+                delay(2500L)
+            } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return AiResult.Failure(AiError.CANCELLED, attempt)
             }

@@ -16,7 +16,10 @@ import java.util.UUID
 
 /** Incident aggregation is evidence bookkeeping only; it never represents business recovery. */
 internal class ObservationIncidents {
-    data class Prepared(val snapshot: ObservationIncident?, private val commitAction: () -> Unit) {
+    data class Prepared(
+        val snapshot: ObservationIncident?,
+        private val commitAction: () -> Unit
+    ) {
         fun commit() = commitAction()
     }
 
@@ -38,45 +41,70 @@ internal class ObservationIncidents {
 
     private val active = LinkedHashMap<String, Active>()
 
-    fun prepare(record: ObservationRecord, eventId: String, sequence: Long, prior: List<ObservationEvent>): Prepared {
+    fun prepare(
+        record: ObservationRecord,
+        eventId: String,
+        sequence: Long,
+        prior: List<ObservationEvent>
+    ): Prepared {
         val failure = record.exception?.takeUnless { it.failureClass == ObservationFailureClass.CANCELLED }
         val correlation = correlationKey(record.correlation)
         if (failure == null) {
             val candidates = active.values.filter {
                 if (record.incidentEndId != null) it.incidentId == record.incidentEndId &&
                     (correlation == null || correlationKey(it.correlation) == correlation)
-                else correlation != null && correlationKey(it.correlation) == correlation &&
+                else correlation != null &&
+                    correlationKey(it.correlation) == correlation &&
                     (record.correlation.parentEventId == null || record.correlation.parentEventId in it.evidence)
             }
             val item = candidates.singleOrNull() ?: return Prepared(null) {}
             val evidence = ArrayDeque(item.evidence)
             appendEvidence(evidence, eventId, item.triggerId)
             val ending = record.incidentEndId != null
-            return Prepared(snapshot(item, evidence, lastSequence = sequence, hasFollowup = true,
-                state = if (ending) ObservationIncidentState.ENDED else ObservationIncidentState.OPEN,
-                finishReason = record.incidentEndReason)) {
-                item.evidence.clear(); item.evidence.addAll(evidence); item.lastSequence = sequence; item.hasFollowup = true
+            return Prepared(
+                snapshot(
+                    item, evidence, lastSequence = sequence, hasFollowup = true,
+                    state = if (ending) ObservationIncidentState.ENDED else ObservationIncidentState.OPEN,
+                    finishReason = record.incidentEndReason
+                )
+            ) {
+                item.evidence.clear();
+                item.evidence.addAll(evidence);
+                item.lastSequence = sequence;
+                item.hasFollowup = true
                 if (ending) active.remove(item.key)
             }
         }
         val signature = ObservationException.stableSignature(failure)
-        val key = correlation?.let { "$it|${record.component}|${record.eventType}|$signature|${failure.stage}|${failure.failureClass.name}" } ?: "unique:$eventId"
+        val key =
+            correlation?.let { "$it|${record.component}|${record.eventType}|$signature|${failure.stage}|${failure.failureClass.name}" }
+                ?: "unique:$eventId"
         val existing = active[key]
         val evidence = ArrayDeque(existing?.evidence.orEmpty())
         if (existing == null && correlation != null) {
             val base = correlationKey(record.correlation.copy(requestId = null))
-            prior.asSequence().filter { previous ->
-                correlationKey(previous.correlation) == correlation ||
-                    (record.correlation.requestId != null && previous.correlation.requestId == null &&
-                        base != null && correlationKey(previous.correlation) == base)
-            }
-                .distinctBy { it.eventId }.sortedBy { it.sequence }.toList().takeLast(MAX_EVIDENCE - 1)
+            prior
+                .asSequence()
+                .filter { previous ->
+                    correlationKey(previous.correlation) == correlation ||
+                        (
+                            record.correlation.requestId != null &&
+                                previous.correlation.requestId == null &&
+                                base != null &&
+                                correlationKey(previous.correlation) == base
+                        )
+                }.distinctBy { it.eventId }
+                .sortedBy { it.sequence }
+                .toList()
+                .takeLast(MAX_EVIDENCE - 1)
                 .forEach { appendEvidence(evidence, it.eventId) }
         }
         val hasPrior = evidence.isNotEmpty()
         appendEvidence(evidence, eventId, existing?.triggerId)
-        val item = existing ?: Active(key, UUID.randomUUID().toString(), signature, failure.failureClass,
-            failure.stage, record.correlation, sequence, eventId, hasPrior, false, sequence, 0, ArrayDeque())
+        val item = existing ?: Active(
+            key, UUID.randomUUID().toString(), signature, failure.failureClass,
+            failure.stage, record.correlation, sequence, eventId, hasPrior, false, sequence, 0, ArrayDeque()
+        )
         val count = (item.count + 1).coerceAtMost(1_000_000)
         val result = if (existing == null && active.size >= MAX_ACTIVE)
             snapshot(item, evidence, count, sequence, ObservationIncidentState.INTERRUPTED, "INCIDENT_CAPACITY_LIMIT")
@@ -84,16 +112,24 @@ internal class ObservationIncidents {
         return Prepared(result) {
             item.count = count
             item.lastSequence = sequence
-            item.evidence.clear(); item.evidence.addAll(evidence)
+            item.evidence.clear();
+            item.evidence.addAll(evidence)
             if (existing == null && active.size < MAX_ACTIVE) active[key] = item
         }
     }
 
-    fun interruptOpen(sessionId: String, firstSequence: Long, wallTimeMillis: Long, elapsedNanos: Long): List<ObservationEvent> {
+    fun interruptOpen(
+        sessionId: String,
+        firstSequence: Long,
+        wallTimeMillis: Long,
+        elapsedNanos: Long
+    ): List<ObservationEvent> {
         val result = active.values.filter { it.count > 0 }.take(MAX_ACTIVE).mapIndexed { index, item ->
             val sequence = firstSequence + index
-            val incident = snapshot(item, item.evidence, state = ObservationIncidentState.INTERRUPTED,
-                finishReason = "OBSERVATION_SESSION_CLOSED")
+            val incident = snapshot(
+                item, item.evidence, state = ObservationIncidentState.INTERRUPTED,
+                finishReason = "OBSERVATION_SESSION_CLOSED"
+            )
             ObservationEvent(
                 1, UUID.randomUUID().toString(), sessionId, sequence, wallTimeMillis, elapsedNanos,
                 ObservationLevel.WARN, "observation.incident", "incident.interrupted", ObservationResult.UNKNOWN,
@@ -121,14 +157,19 @@ internal class ObservationIncidents {
             evidence.size > 1 -> ObservationCaptureState.PARTIAL
             else -> ObservationCaptureState.NOT_AVAILABLE
         },
-        finishReason, when {
+        finishReason,
+        when {
             !item.hasPrior -> "NO_PRIOR_EVENTS"
             !hasFollowup -> if (state == ObservationIncidentState.OPEN) "POST_EVIDENCE_PENDING" else "NO_POST_EVENTS"
             else -> null
         }
     )
 
-    private fun appendEvidence(evidence: ArrayDeque<String>, eventId: String, triggerId: String? = null) {
+    private fun appendEvidence(
+        evidence: ArrayDeque<String>,
+        eventId: String,
+        triggerId: String? = null
+    ) {
         if (evidence.lastOrNull() == eventId) return
         evidence.addLast(eventId)
         // Preserve first evidence and the most recent observations, with a hard bound.
@@ -140,8 +181,12 @@ internal class ObservationIncidents {
 
     private fun correlationKey(c: ObservationCorrelation): String? {
         // A page/window alone is not an operation identity. Navigation and parent links may change.
-        if (c.transactionId == null && c.actionId == null && c.traceId == null && c.requestId == null &&
-            (c.runId == null || c.taskId == null)) return null
+        if (c.transactionId == null &&
+            c.actionId == null &&
+            c.traceId == null &&
+            c.requestId == null &&
+            (c.runId == null || c.taskId == null)
+        ) return null
         val values = listOf(c.runId, c.taskId, c.transactionId, c.actionId, c.traceId, c.requestId, c.generation?.toString())
         return values.joinToString("|") { it ?: "?" }
     }

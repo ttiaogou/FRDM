@@ -34,24 +34,37 @@ internal class GestureCommand(
         require(preDispatchDelayMs in 0L..10_000L)
         require(releaseVelocityPxPerSecond.isFinite() && releaseVelocityPxPerSecond >= 0f)
     }
+
     val gesture: GestureSpec = gesture.toImmutableSnapshot()
 
-    private fun GestureSpec.toImmutableSnapshot(): GestureSpec = copy(
-        commands = Collections.unmodifiableList(ArrayList(commands)),
-        additionalStrokes = Collections.unmodifiableList(
-            additionalStrokes.map { stroke ->
-                stroke.copy(commands = Collections.unmodifiableList(ArrayList(stroke.commands)))
-            }
+    private fun GestureSpec.toImmutableSnapshot(): GestureSpec =
+        copy(
+            commands = Collections.unmodifiableList(ArrayList(commands)),
+            additionalStrokes = Collections.unmodifiableList(
+                additionalStrokes.map { stroke ->
+                    stroke.copy(commands = Collections.unmodifiableList(ArrayList(stroke.commands)))
+                }
+            )
         )
-    )
 }
 
 /** Visual feedback is mandatory: show() must return false when it cannot display the command. */
 internal interface GestureVisualizationPort {
     fun show(command: GestureCommand): Boolean
+
     fun onCompleted(command: GestureCommand)
+
     fun onCancelled(command: GestureCommand)
-    fun onRejected(command: GestureCommand, reason: String)
-    fun onFailed(command: GestureCommand, reason: String)
+
+    fun onRejected(
+        command: GestureCommand,
+        reason: String
+    )
+
+    fun onFailed(
+        command: GestureCommand,
+        reason: String
+    )
+
     fun clear()
 }

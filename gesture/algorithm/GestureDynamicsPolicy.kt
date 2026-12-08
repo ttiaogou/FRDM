@@ -86,15 +86,26 @@ object GestureDynamicsPolicy {
             return null
         }
 
-        if (bounds.isEmpty || durationMs < MIN_DURATION_MS || sampleCount !in MIN_SAMPLES..MAX_SAMPLES ||
-            !baseAngleDegrees.isFinite() || !direction.isValid() || !motion.isValid() || !pause.isValid() ||
+        if (bounds.isEmpty ||
+            durationMs < MIN_DURATION_MS ||
+            sampleCount !in MIN_SAMPLES..MAX_SAMPLES ||
+            !baseAngleDegrees.isFinite() ||
+            !direction.isValid() ||
+            !motion.isValid() ||
+            !pause.isValid() ||
             !randomization.isValid() ||
-            !tremorFrequencyHz.isFinite() || tremorFrequencyHz !in 0f..20f ||
-            !tremorAmplitudePx.isFinite() || tremorAmplitudePx !in 0f..12f ||
-            !quadraticTremorFrequencyHz.isFinite() || quadraticTremorFrequencyHz !in 0f..20f ||
-            !quadraticTremorAmplitudePx.isFinite() || quadraticTremorAmplitudePx !in 0f..12f ||
-            !randomPhaseTremorFrequencyHz.isFinite() || randomPhaseTremorFrequencyHz !in 0f..20f ||
-            !randomPhaseTremorAmplitudePx.isFinite() || randomPhaseTremorAmplitudePx !in 0f..12f
+            !tremorFrequencyHz.isFinite() ||
+            tremorFrequencyHz !in 0f..20f ||
+            !tremorAmplitudePx.isFinite() ||
+            tremorAmplitudePx !in 0f..12f ||
+            !quadraticTremorFrequencyHz.isFinite() ||
+            quadraticTremorFrequencyHz !in 0f..20f ||
+            !quadraticTremorAmplitudePx.isFinite() ||
+            quadraticTremorAmplitudePx !in 0f..12f ||
+            !randomPhaseTremorFrequencyHz.isFinite() ||
+            randomPhaseTremorFrequencyHz !in 0f..20f ||
+            !randomPhaseTremorAmplitudePx.isFinite() ||
+            randomPhaseTremorAmplitudePx !in 0f..12f
         ) return reject("swipe_input_or_profile_invalid")
 
         val insetX = max(2, ceil(bounds.width * DEFAULT_EDGE_INSET_RATIO).toInt())
@@ -123,7 +134,8 @@ object GestureDynamicsPolicy {
                 sampleScale(randomization.decelerationVariationRatio, random)
         )
         val effectiveDurationMs = if (randomization.enabled) {
-            (durationMs * sampleScale(randomization.durationVariationRatio, random)).toLong()
+            (durationMs * sampleScale(randomization.durationVariationRatio, random))
+                .toLong()
                 .coerceAtLeast(MIN_DURATION_MS)
         } else durationMs
         val selectedAngle = effectiveDirection.baseAngleDegrees ?: baseAngleDegrees
@@ -240,11 +252,15 @@ object GestureDynamicsPolicy {
         )
     }
 
-    private fun sampleScale(variationRatio: Float, random: Random): Float =
-        1f + sampleSymmetric(variationRatio, random)
+    private fun sampleScale(
+        variationRatio: Float,
+        random: Random
+    ): Float = 1f + sampleSymmetric(variationRatio, random)
 
-    private fun sampleSymmetric(maximumMagnitude: Float, random: Random): Float =
-        if (maximumMagnitude <= 0f) 0f else (random.nextFloat() * 2f - 1f) * maximumMagnitude
+    private fun sampleSymmetric(
+        maximumMagnitude: Float,
+        random: Random
+    ): Float = if (maximumMagnitude <= 0f) 0f else (random.nextFloat() * 2f - 1f) * maximumMagnitude
 
     /** Gaussian offsets are bounded and rejected if they would leave the inset viewport. */
     private fun sampleGaussianPoint(
@@ -275,8 +291,10 @@ object GestureDynamicsPolicy {
         releaseVelocityPxPerSecond: Float,
         decelerationPxPerSecondSquared: Float
     ): GestureInertiaEstimate? {
-        if (!releaseVelocityPxPerSecond.isFinite() || releaseVelocityPxPerSecond < 0f ||
-            !decelerationPxPerSecondSquared.isFinite() || decelerationPxPerSecondSquared <= 0f
+        if (!releaseVelocityPxPerSecond.isFinite() ||
+            releaseVelocityPxPerSecond < 0f ||
+            !decelerationPxPerSecondSquared.isFinite() ||
+            decelerationPxPerSecondSquared <= 0f
         ) return null
         if (releaseVelocityPxPerSecond == 0f) return null
         val velocity = releaseVelocityPxPerSecond.toDouble()
@@ -293,7 +311,10 @@ object GestureDynamicsPolicy {
     }
 
     /** Box–Muller log-normal delay from supplied example 10. */
-    fun sampleLogNormalDelay(settings: GesturePreDispatchDelayProfile, random: Random = Random.Default): Long? {
+    fun sampleLogNormalDelay(
+        settings: GesturePreDispatchDelayProfile,
+        random: Random = Random.Default
+    ): Long? {
         if (!settings.isValid()) return null
         if (!settings.enabled) return 0L
         return GestureTimeDistributionPolicy.sampleLogNormalMillis(
@@ -343,10 +364,14 @@ object GestureDynamicsPolicy {
                 )
             }
             GestureTrajectoryKind.RANDOMIZED_CUBIC_BEZIER ->
-                GesturePoint(start.x + dx * 0.30f + random.nextFloat() * 80f - 40f,
-                    start.y + dy * 0.30f + random.nextFloat() * 80f - 40f) to
-                    GesturePoint(start.x + dx * 0.70f + random.nextFloat() * 80f - 40f,
-                        start.y + dy * 0.70f + random.nextFloat() * 80f - 40f)
+                GesturePoint(
+                    start.x + dx * 0.30f + random.nextFloat() * 80f - 40f,
+                    start.y + dy * 0.30f + random.nextFloat() * 80f - 40f
+                ) to
+                    GesturePoint(
+                        start.x + dx * 0.70f + random.nextFloat() * 80f - 40f,
+                        start.y + dy * 0.70f + random.nextFloat() * 80f - 40f
+                    )
             GestureTrajectoryKind.QUADRATIC_BEZIER_2D_TREMOR ->
                 GesturePoint((start.x + end.x) / 2f + 30f, (start.y + end.y) / 2f - 20f) to c2
             else -> c1 to c2
@@ -385,8 +410,10 @@ object GestureDynamicsPolicy {
                     val seconds = durationMs * t / 1000.0
                     val wave = sin(2.0 * PI * frequencyHz * seconds) * amplitudePx * envelope
                     val base = cubic(start, control1, control2, end, t)
-                    GesturePoint(base.x + normalX * wave.toFloat(),
-                        base.y + normalY * wave.toFloat())
+                    GesturePoint(
+                        base.x + normalX * wave.toFloat(),
+                        base.y + normalY * wave.toFloat()
+                    )
                 }
                 GestureTrajectoryKind.QUADRATIC_BEZIER_2D_TREMOR -> {
                     val x = inverse * inverse * start.x + 2f * inverse * t * control1.x + t * t * end.x
@@ -414,7 +441,11 @@ object GestureDynamicsPolicy {
         val progressAt: (Double) -> Double
     )
 
-    private fun resolveMotion(distance: Float, durationMs: Long, profile: GestureMotionProfile): MotionResolution? {
+    private fun resolveMotion(
+        distance: Float,
+        durationMs: Long,
+        profile: GestureMotionProfile
+    ): MotionResolution? {
         val seconds = durationMs / 1000.0
         if (seconds <= 0.0) return null
         return when (profile.mode) {
@@ -429,8 +460,10 @@ object GestureDynamicsPolicy {
                     peak > profile.maximumVelocityPxPerSecond + 0.5f
                 ) return null
                 MotionResolution(
-                    ResolvedGestureMotion(durationMs, distance, initial.toFloat(), peak.toFloat(),
-                        release.toFloat(), acceleration.toFloat(), acceleration.toFloat())
+                    ResolvedGestureMotion(
+                        durationMs, distance, initial.toFloat(), peak.toFloat(),
+                        release.toFloat(), acceleration.toFloat(), acceleration.toFloat()
+                    )
                 ) { time -> easingProgress(profile.velocityCurve, time.coerceIn(0.0, 1.0)) }
             }
             GestureMotionMode.KINEMATIC_LIMITED -> {
@@ -440,6 +473,7 @@ object GestureDynamicsPolicy {
                 val accel = profile.accelerationPxPerSecondSquared.toDouble()
                 val decel = profile.decelerationPxPerSecondSquared.toDouble()
                 if (v0 > vmax || vf > vmax || accel <= 0.0 || decel <= 0.0) return null
+
                 fun distanceForPeak(peak: Double): Double =
                     peak * seconds - (peak - v0).coerceAtLeast(0.0).let { it * it / (2.0 * accel) } -
                         (peak - vf).coerceAtLeast(0.0).let { it * it / (2.0 * decel) }
@@ -476,8 +510,10 @@ object GestureDynamicsPolicy {
                 val decelerationDistance = (peak + vf) * 0.5 * tDecel
                 val actualDistance = accelerationDistance + cruiseDistance + decelerationDistance
                 if (!actualDistance.isFinite() || abs(actualDistance - distance) > max(2.0, distance * 0.005)) return null
-                val summary = ResolvedGestureMotion(durationMs, distance, v0.toFloat(), peak.toFloat(), vf.toFloat(),
-                    accel.toFloat(), decel.toFloat())
+                val summary = ResolvedGestureMotion(
+                    durationMs, distance, v0.toFloat(), peak.toFloat(), vf.toFloat(),
+                    accel.toFloat(), decel.toFloat()
+                )
                 MotionResolution(summary) { normalizedTime ->
                     val time = normalizedTime.coerceIn(0.0, 1.0) * seconds
                     val travelled = when {
@@ -557,7 +593,7 @@ object GestureDynamicsPolicy {
             }
             val startTimeMs = (ordered[index] * duration).toLong()
             val endTimeMs = if (ordered[index + 1] >= 1.0) duration
-                else (ordered[index + 1] * duration).toLong()
+            else (ordered[index + 1] * duration).toLong()
             val movementDuration = (endTimeMs - startTimeMs).coerceAtLeast(1L)
             val commands = sampledToBezier(points, bounds, startIndex, endIndex)
                 ?: return reject(
@@ -595,7 +631,10 @@ object GestureDynamicsPolicy {
         return result
     }
 
-    private fun findTimeForProgress(motion: MotionResolution, target: Double): Double? {
+    private fun findTimeForProgress(
+        motion: MotionResolution,
+        target: Double
+    ): Double? {
         if (!target.isFinite() || target !in 0.0..1.0) return null
         var low = 0.0
         var high = 1.0
@@ -607,7 +646,10 @@ object GestureDynamicsPolicy {
     }
 
     private fun sampledToBezier(
-        points: List<GesturePoint>, bounds: ScreenRect, startIndex: Int, endIndex: Int
+        points: List<GesturePoint>,
+        bounds: ScreenRect,
+        startIndex: Int,
+        endIndex: Int
     ): List<GesturePathCommand>? {
         if (endIndex <= startIndex) return null
         val left = bounds.left.toFloat()
@@ -642,18 +684,32 @@ object GestureDynamicsPolicy {
         return result
     }
 
-    private fun nearestArcIndex(cumulative: DoubleArray, target: Double, minimum: Int, maximum: Int): Int? {
+    private fun nearestArcIndex(
+        cumulative: DoubleArray,
+        target: Double,
+        minimum: Int,
+        maximum: Int
+    ): Int? {
         if (minimum > maximum) return null
         var selected = -1
         var best = Double.POSITIVE_INFINITY
         for (index in minimum..maximum) {
             val delta = abs(cumulative[index] - target)
-            if (delta < best) { best = delta; selected = index }
+            if (delta < best) {
+                best = delta;
+                selected = index
+            }
         }
         return selected.takeIf { it >= minimum }
     }
 
-    private fun cubic(a: GesturePoint, c1: GesturePoint, c2: GesturePoint, b: GesturePoint, t: Float): GesturePoint {
+    private fun cubic(
+        a: GesturePoint,
+        c1: GesturePoint,
+        c2: GesturePoint,
+        b: GesturePoint,
+        t: Float
+    ): GesturePoint {
         val u = 1f - t
         val u2 = u * u
         val t2 = t * t
@@ -663,45 +719,73 @@ object GestureDynamicsPolicy {
         )
     }
 
-    private fun easingProgress(curve: GestureVelocityCurve, t: Double): Double = when (curve) {
-        GestureVelocityCurve.COSINE_EASE_IN_OUT -> (1.0 - cos(PI * t)) / 2.0
-        GestureVelocityCurve.CUBIC_EASE_OUT -> 1.0 - (1.0 - t).let { it * it * it }
-        GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> if (t < 0.5) 2.0 * t * t
-            else 1.0 - (2.0 - 2.0 * t).let { it * it } / 2.0
-    }
+    private fun easingProgress(
+        curve: GestureVelocityCurve,
+        t: Double
+    ): Double =
+        when (curve) {
+            GestureVelocityCurve.COSINE_EASE_IN_OUT -> (1.0 - cos(PI * t)) / 2.0
+            GestureVelocityCurve.CUBIC_EASE_OUT -> 1.0 - (1.0 - t).let { it * it * it }
+            GestureVelocityCurve.QUADRATIC_EASE_IN_OUT ->
+                if (t < 0.5) 2.0 * t * t
+                else 1.0 - (2.0 - 2.0 * t).let { it * it } / 2.0
+        }
 
-    private fun velocityDerivative(curve: GestureVelocityCurve, t: Double): Double = when (curve) {
-        GestureVelocityCurve.COSINE_EASE_IN_OUT -> PI / 2.0 * sin(PI * t)
-        GestureVelocityCurve.CUBIC_EASE_OUT -> 3.0 * (1.0 - t) * (1.0 - t)
-        GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> if (t < 0.5) 4.0 * t else 4.0 * (1.0 - t)
-    }
+    private fun velocityDerivative(
+        curve: GestureVelocityCurve,
+        t: Double
+    ): Double =
+        when (curve) {
+            GestureVelocityCurve.COSINE_EASE_IN_OUT -> PI / 2.0 * sin(PI * t)
+            GestureVelocityCurve.CUBIC_EASE_OUT -> 3.0 * (1.0 - t) * (1.0 - t)
+            GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> if (t < 0.5) 4.0 * t else 4.0 * (1.0 - t)
+        }
 
-    private fun velocitySecondDerivative(curve: GestureVelocityCurve, t: Double): Double = when (curve) {
-        GestureVelocityCurve.COSINE_EASE_IN_OUT -> PI * PI / 2.0 * cos(PI * t)
-        GestureVelocityCurve.CUBIC_EASE_OUT -> -6.0 * (1.0 - t)
-        GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> if (t < 0.5) 4.0 else -4.0
-    }
+    private fun velocitySecondDerivative(
+        curve: GestureVelocityCurve,
+        t: Double
+    ): Double =
+        when (curve) {
+            GestureVelocityCurve.COSINE_EASE_IN_OUT -> PI * PI / 2.0 * cos(PI * t)
+            GestureVelocityCurve.CUBIC_EASE_OUT -> -6.0 * (1.0 - t)
+            GestureVelocityCurve.QUADRATIC_EASE_IN_OUT -> if (t < 0.5) 4.0 else -4.0
+        }
 
     private fun normalizeDegrees(angle: Float): Float {
         val normalized = angle % 360f
         return if (normalized > 180f) normalized - 360f else if (normalized < -180f) normalized + 360f else normalized
     }
 
-    private fun clampPoint(point: GesturePoint, bounds: ScreenRect): GesturePoint =
-        clampPoint(point, bounds.left.toFloat(), bounds.top.toFloat(),
-            (bounds.right - 1).toFloat(), (bounds.bottom - 1).toFloat())
+    private fun clampPoint(
+        point: GesturePoint,
+        bounds: ScreenRect
+    ): GesturePoint =
+        clampPoint(
+            point, bounds.left.toFloat(), bounds.top.toFloat(),
+            (bounds.right - 1).toFloat(), (bounds.bottom - 1).toFloat()
+        )
 
-    private fun clampPoint(point: GesturePoint, left: Float, top: Float, right: Float, bottom: Float) =
-        GesturePoint(point.x.coerceIn(left, right), point.y.coerceIn(top, bottom))
+    private fun clampPoint(
+        point: GesturePoint,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float
+    ) = GesturePoint(point.x.coerceIn(left, right), point.y.coerceIn(top, bottom))
 
     private fun GestureDirectionProfile.isValid(): Boolean {
         val angle = baseAngleDegrees
         return (angle == null || angle.isFinite()) &&
-            directionOffsetDegrees.isFinite() && abs(directionOffsetDegrees) <= 90f &&
-            pathRotationDegrees.isFinite() && abs(pathRotationDegrees) <= 90f &&
-            horizontalBias.isFinite() && abs(horizontalBias) <= 0.25f &&
-            verticalBias.isFinite() && abs(verticalBias) <= 0.25f &&
-            curveAmplitudePx.isFinite() && curveAmplitudePx in 0f..180f
+            directionOffsetDegrees.isFinite() &&
+            abs(directionOffsetDegrees) <= 90f &&
+            pathRotationDegrees.isFinite() &&
+            abs(pathRotationDegrees) <= 90f &&
+            horizontalBias.isFinite() &&
+            abs(horizontalBias) <= 0.25f &&
+            verticalBias.isFinite() &&
+            abs(verticalBias) <= 0.25f &&
+            curveAmplitudePx.isFinite() &&
+            curveAmplitudePx in 0f..180f
     }
 
     /** Axis profiles constrain the main travel vector while still allowing a modest direction offset. */
@@ -716,23 +800,41 @@ object GestureDynamicsPolicy {
     }
 
     private fun GestureMotionProfile.isValid(): Boolean =
-        maximumVelocityPxPerSecond.isFinite() && maximumVelocityPxPerSecond in 1f..20_000f &&
-            initialVelocityPxPerSecond.isFinite() && initialVelocityPxPerSecond >= 0f &&
-            releaseVelocityPxPerSecond.isFinite() && releaseVelocityPxPerSecond >= 0f &&
-            accelerationPxPerSecondSquared.isFinite() && accelerationPxPerSecondSquared in 1f..100_000f &&
-            decelerationPxPerSecondSquared.isFinite() && decelerationPxPerSecondSquared in 1f..100_000f
+        maximumVelocityPxPerSecond.isFinite() &&
+            maximumVelocityPxPerSecond in 1f..20_000f &&
+            initialVelocityPxPerSecond.isFinite() &&
+            initialVelocityPxPerSecond >= 0f &&
+            releaseVelocityPxPerSecond.isFinite() &&
+            releaseVelocityPxPerSecond >= 0f &&
+            accelerationPxPerSecondSquared.isFinite() &&
+            accelerationPxPerSecondSquared in 1f..100_000f &&
+            decelerationPxPerSecondSquared.isFinite() &&
+            decelerationPxPerSecondSquared in 1f..100_000f
 
     private fun GesturePauseProfile.isValid(): Boolean =
-        probability.isFinite() && probability in 0f..1f && progress.isFinite() && progress in 0.05f..0.95f &&
-            durationMs in 1L..5_000L && (durationDistribution?.isValid() != false)
+        probability.isFinite() &&
+            probability in 0f..1f &&
+            progress.isFinite() &&
+            progress in 0.05f..0.95f &&
+            durationMs in 1L..5_000L &&
+            (durationDistribution?.isValid() != false)
 
     private fun GesturePreDispatchDelayProfile.isValid(): Boolean =
-        medianMs.isFinite() && medianMs > 0.0 && sigma.isFinite() && sigma >= 0.0 &&
-            minimumMs >= 0L && maximumMs >= minimumMs && maximumMs <= 10_000L
+        medianMs.isFinite() &&
+            medianMs > 0.0 &&
+            sigma.isFinite() &&
+            sigma >= 0.0 &&
+            minimumMs >= 0L &&
+            maximumMs >= minimumMs &&
+            maximumMs <= 10_000L
 
     private fun GesturePoint.isInside(bounds: ScreenRect): Boolean =
         isInside(bounds.left.toFloat(), bounds.top.toFloat(), (bounds.right - 1).toFloat(), (bounds.bottom - 1).toFloat())
 
-    private fun GesturePoint.isInside(left: Float, top: Float, right: Float, bottom: Float): Boolean =
-        x.isFinite() && y.isFinite() && x in left..right && y in top..bottom
+    private fun GesturePoint.isInside(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float
+    ): Boolean = x.isFinite() && y.isFinite() && x in left..right && y in top..bottom
 }

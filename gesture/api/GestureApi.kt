@@ -4,24 +4,40 @@ import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 
 enum class GestureStatus { COMPLETED, NOT_DISPATCHED, CANCELLED, FAILED, UNKNOWN }
-data class GestureResult(val id: String, val status: GestureStatus, val reason: String = "")
+
+data class GestureResult(
+    val id: String,
+    val status: GestureStatus,
+    val reason: String = ""
+)
+
 fun interface GestureListener {
     fun onResult(result: GestureResult)
+
     /** The physical slot actually drained, including a late terminal receipt or host disposal. */
     fun onDrained(id: String) = Unit
 }
 
 /** Host authorization of the exact queued request, checked at each actual dispatch. */
 fun interface GestureRequestGuard {
-    fun dispatchIfAllowed(request: GestureIntentRequest, action: () -> Boolean): Boolean
+    fun dispatchIfAllowed(
+        request: GestureIntentRequest,
+        action: () -> Boolean
+    ): Boolean
 }
 
 /** A passive physical gesture capability. No business or page lifecycle ownership. */
 interface GestureApi : AutoCloseable {
     /** Current coordinates from the bound physical host, not a cached business display. */
     fun coordinates(): GestureCoordinateContext? = null
-    fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean
+
+    fun submit(
+        request: GestureIntentRequest,
+        listener: GestureListener
+    ): Boolean
+
     fun cancel(id: String): Boolean
+
     override fun close()
 }
 

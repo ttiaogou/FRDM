@@ -22,7 +22,10 @@ import java.nio.ByteBuffer
  * process and accepts both encoded images and the raw ARGB_8888 transport defined by its AIDL API.
  */
 internal object OcrImageFdDecoder {
-    fun decode(imageFd: ParcelFileDescriptor, extras: Bundle?): Bitmap {
+    fun decode(
+        imageFd: ParcelFileDescriptor,
+        extras: Bundle?
+    ): Bitmap {
         var decoded: Bitmap? = null
         try {
             ParcelFileDescriptor.AutoCloseInputStream(imageFd).use { source ->
@@ -41,7 +44,10 @@ internal object OcrImageFdDecoder {
         }
     }
 
-    private class DeadlineInput(source: InputStream, private val descriptor: FileDescriptor) : FilterInputStream(source) {
+    private class DeadlineInput(
+        source: InputStream,
+        private val descriptor: FileDescriptor
+    ) : FilterInputStream(source) {
         private val deadline = SystemClock.elapsedRealtime() + OcrPluginContract.MAX_IMAGE_READ_MS
 
         private fun awaitReadable() {
@@ -62,7 +68,11 @@ internal object OcrImageFdDecoder {
             return super.read()
         }
 
-        override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+        override fun read(
+            bytes: ByteArray,
+            offset: Int,
+            length: Int
+        ): Int {
             if (length == 0) return 0
             awaitReadable()
             return super.read(bytes, offset, length)
@@ -70,8 +80,7 @@ internal object OcrImageFdDecoder {
     }
 
     private class EncodedBuffer : ByteArrayOutputStream() {
-        fun decode(options: BitmapFactory.Options): Bitmap? =
-            BitmapFactory.decodeByteArray(buf, 0, count, options)
+        fun decode(options: BitmapFactory.Options): Bitmap? = BitmapFactory.decodeByteArray(buf, 0, count, options)
     }
 
     private fun decodeEncoded(input: InputStream): Bitmap {
@@ -107,7 +116,10 @@ internal object OcrImageFdDecoder {
         return bitmap
     }
 
-    private fun decodeRaw(input: InputStream, extras: Bundle): Bitmap {
+    private fun decodeRaw(
+        input: InputStream,
+        extras: Bundle
+    ): Bitmap {
         val width = extras.getInt(PaddleOcrOptionExtraKeys.RAW_WIDTH, -1)
         val height = extras.getInt(PaddleOcrOptionExtraKeys.RAW_HEIGHT, -1)
         val stride = extras.getInt(PaddleOcrOptionExtraKeys.RAW_STRIDE, width * 4)

@@ -20,17 +20,30 @@ class ExportPreview(
         val root = vertical(context).apply {
             setPadding(context.dp(18), context.dp(10), context.dp(18), context.dp(14))
         }
-        root.addView(horizontal(context).apply {
-            addView(label(context, "采集与导出", 19f, UiColors.forest, true), LinearLayout.LayoutParams(0, context.dp(46), 1f))
-            addView(label(context, "×", 28f, UiColors.forest, gravity = Gravity.CENTER).apply {
-                minWidth = context.dp(42); minHeight = context.dp(44); setOnClickListener { dialog?.dismiss() }
-            })
-        }, LinearLayout.LayoutParams(-1, context.dp(46)))
-        root.addView(label(context,
-            "仅导出本应用已持久化且通过隐私校验的观测记录。取消或保存失败时，观测数据保持不变。",
-            13f, UiColors.muted), LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = context.dp(8); bottomMargin = context.dp(12)
-        })
+        root.addView(
+            horizontal(context).apply {
+                addView(label(context, "采集与导出", 19f, UiColors.forest, true), LinearLayout.LayoutParams(0, context.dp(46), 1f))
+                addView(
+                    label(context, "×", 28f, UiColors.forest, gravity = Gravity.CENTER).apply {
+                        minWidth = context.dp(42);
+                        minHeight = context.dp(44);
+                        setOnClickListener { dialog?.dismiss() }
+                    }
+                )
+            },
+            LinearLayout.LayoutParams(-1, context.dp(46))
+        )
+        root.addView(
+            label(
+                context,
+                "仅导出本应用已持久化且通过隐私校验的观测记录。取消或保存失败时，观测数据保持不变。",
+                13f, UiColors.muted
+            ),
+            LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = context.dp(8);
+                bottomMargin = context.dp(12)
+            }
+        )
         val export = label(context, "综合导出 ZIP", 12f, android.R.color.white, true, Gravity.CENTER)
         export.background = gradientBackground(context, UiColors.limeDark, UiColors.forest, 11f)
         root.addView(export, LinearLayout.LayoutParams(-1, context.dp(44)))
@@ -38,17 +51,30 @@ class ExportPreview(
             dialog?.dismiss()
             onExport()
         }
-        root.addView(label(context,
-            "导出有界留存范围内的结构化观测事件、异常证据、指标及已授权并校验的附件；未采集或不可用的证据标记缺失",
-            12f, UiColors.muted), LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = context.dp(8); bottomMargin = context.dp(6)
-        })
-        root.addView(horizontal(context).apply {
-            gravity = Gravity.END
-            addView(label(context, "关闭", 14f, UiColors.accentDark, gravity = Gravity.CENTER).apply {
-                minWidth = context.dp(64); minHeight = context.dp(44); setOnClickListener { dialog?.dismiss() }
-            })
-        }, LinearLayout.LayoutParams(-1, context.dp(44)))
+        root.addView(
+            label(
+                context,
+                "导出有界留存范围内的结构化观测事件、异常证据、指标及已授权并校验的附件；未采集或不可用的证据标记缺失",
+                12f, UiColors.muted
+            ),
+            LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = context.dp(8);
+                bottomMargin = context.dp(6)
+            }
+        )
+        root.addView(
+            horizontal(context).apply {
+                gravity = Gravity.END
+                addView(
+                    label(context, "关闭", 14f, UiColors.accentDark, gravity = Gravity.CENTER).apply {
+                        minWidth = context.dp(64);
+                        minHeight = context.dp(44);
+                        setOnClickListener { dialog?.dismiss() }
+                    }
+                )
+            },
+            LinearLayout.LayoutParams(-1, context.dp(44))
+        )
         dialog = showUiDialog(context, root, 0.92f)
     }
 }

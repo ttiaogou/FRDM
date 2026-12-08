@@ -83,7 +83,11 @@ class FloatingWindowService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int
+    ): Int {
         if (intent?.action == ACTION_STOP) {
             stopSelf()
             return START_NOT_STICKY
@@ -113,9 +117,12 @@ class FloatingWindowService : Service() {
     private fun notification(): Notification {
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Freedom 悬浮窗", NotificationManager.IMPORTANCE_LOW))
-        val stop = PendingIntent.getService(this, 0, Intent(this, FloatingWindowService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL)
+        val stop = PendingIntent.getService(
+            this, 0, Intent(this, FloatingWindowService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification
+            .Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_freedom)
             .setContentTitle("Freedom 悬浮窗")
             .setContentText("悬浮快捷按钮正在运行")
@@ -126,26 +133,40 @@ class FloatingWindowService : Service() {
 
     private fun readScreen(): Point = Point().also { windows.defaultDisplay.getRealSize(it) }
 
-    private fun windowParams(width: Int, height: Int, x: Int, y: Int) =
-        WindowManager.LayoutParams(width, height, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+    private fun windowParams(
+        width: Int,
+        height: Int,
+        x: Int,
+        y: Int
+    ) = WindowManager
+        .LayoutParams(
+            width, height, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply {
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
             gravity = Gravity.TOP or Gravity.LEFT
             this.x = x
             this.y = y
         }
 
-    private fun circle(icon: Int, description: String, start: Int, end: Int, diameter: Int, padding: Int) =
-        ImageView(this).apply {
-            setImageResource(icon)
-            contentDescription = description
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(padding, padding, padding, padding)
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(color(start), color(end))).apply {
-                shape = GradientDrawable.OVAL
-                setStroke(dp(1), color(UiColors.floatingOutline))
-            }
+    private fun circle(
+        icon: Int,
+        description: String,
+        start: Int,
+        end: Int,
+        diameter: Int,
+        padding: Int
+    ) = ImageView(this).apply {
+        setImageResource(icon)
+        contentDescription = description
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(padding, padding, padding, padding)
+        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(color(start), color(end))).apply {
+            shape = GradientDrawable.OVAL
+            setStroke(dp(1), color(UiColors.floatingOutline))
         }
+    }
 
     private fun attachLauncher() {
         screen = readScreen()
@@ -154,12 +175,16 @@ class FloatingWindowService : Service() {
             contentDescription = "Freedom 悬浮快捷按钮"
             isClickable = true
         }
-        val icon = circle(R.drawable.ic_floating_launcher, "Freedom 悬浮快捷按钮",
-            UiColors.background, UiColors.floatingSurfaceEnd, size, dp(4))
+        val icon = circle(
+            R.drawable.ic_floating_launcher, "Freedom 悬浮快捷按钮",
+            UiColors.background, UiColors.floatingSurfaceEnd, size, dp(4)
+        )
         icon.alpha = RESTING_ALPHA
         holder.addView(icon, FrameLayout.LayoutParams(size, size, Gravity.LEFT or Gravity.TOP))
-        val layout = windowParams(size, size, floatingEdgeX(screen.x, size, 0, true),
-            clampY((screen.y * 0.42f).roundToInt()))
+        val layout = windowParams(
+            size, size, floatingEdgeX(screen.x, size, 0, true),
+            clampY((screen.y * 0.42f).roundToInt())
+        )
         holder.setOnClickListener {
             if (tucked) {
                 tucked = false
@@ -182,7 +207,10 @@ class FloatingWindowService : Service() {
 
     private fun clampY(y: Int): Int = floatingClampY(y, screen.y, size, dp(28), dp(36))
 
-    private fun handleTouch(view: View, event: MotionEvent): Boolean {
+    private fun handleTouch(
+        view: View,
+        event: MotionEvent
+    ): Boolean {
         val p = params ?: return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -212,8 +240,10 @@ class FloatingWindowService : Service() {
                     closeMenu(false)
                 }
                 if (dragged) {
-                    applyPosition((originX + dx).roundToInt().coerceIn(0, (screen.x - size).coerceAtLeast(0)),
-                        clampY((originY + dy).roundToInt()), size)
+                    applyPosition(
+                        (originX + dx).roundToInt().coerceIn(0, (screen.x - size).coerceAtLeast(0)),
+                        clampY((originY + dy).roundToInt()), size
+                    )
                 }
                 return true
             }
@@ -234,7 +264,11 @@ class FloatingWindowService : Service() {
         return true
     }
 
-    private fun applyPosition(x: Int, y: Int, width: Int) {
+    private fun applyPosition(
+        x: Int,
+        y: Int,
+        width: Int
+    ) {
         val view = launcher ?: return
         val p = params ?: return
         p.x = x
@@ -262,16 +296,24 @@ class FloatingWindowService : Service() {
             duration = SNAP_MS
             addUpdateListener { frame ->
                 val f = frame.animatedValue as Float
-                applyPosition((startX + (endX - startX) * f).roundToInt(), p.y,
-                    (startWidth + (endWidth - startWidth) * f).roundToInt())
+                applyPosition(
+                    (startX + (endX - startX) * f).roundToInt(), p.y,
+                    (startWidth + (endWidth - startWidth) * f).roundToInt()
+                )
             }
             addListener(object : AnimatorListenerAdapter() {
                 private var cancelled = false
-                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+
                 override fun onAnimationEnd(animation: Animator) {
                     if (cancelled) return
-                    report(if (hide) "button.tucked" else "button.docked", true,
-                        if (hide) "IDLE_TIMEOUT" else if (right) "RIGHT_EDGE" else "LEFT_EDGE")
+                    report(
+                        if (hide) "button.tucked" else "button.docked", true,
+                        if (hide) "IDLE_TIMEOUT" else if (right) "RIGHT_EDGE" else "LEFT_EDGE"
+                    )
                 }
             })
             start()
@@ -291,10 +333,14 @@ class FloatingWindowService : Service() {
         right = p.x + size / 2 >= screen.x / 2
         applyPosition(floatingEdgeX(screen.x, size, 0, right), p.y, size)
         try {
-            addAction(R.drawable.ic_floating_visualizer, "节点检查预览", UiColors.floatingGreenStart,
-                UiColors.floatingGreenEnd, -1, ACTION_INSPECT)
-            addAction(R.drawable.ic_floating_export, "采集与导出", UiColors.floatingExportStart,
-                UiColors.floatingExportEnd, 1, ACTION_EXPORT)
+            addAction(
+                R.drawable.ic_floating_visualizer, "节点检查预览", UiColors.floatingGreenStart,
+                UiColors.floatingGreenEnd, -1, ACTION_INSPECT
+            )
+            addAction(
+                R.drawable.ic_floating_export, "采集与导出", UiColors.floatingExportStart,
+                UiColors.floatingExportEnd, 1, ACTION_EXPORT
+            )
             image?.alpha = 1f
             report("menu.opened", true, "USER_TOUCH")
         } catch (e: RuntimeException) {
@@ -303,7 +349,14 @@ class FloatingWindowService : Service() {
         }
     }
 
-    private fun addAction(icon: Int, title: String, start: Int, end: Int, direction: Int, action: String) {
+    private fun addAction(
+        icon: Int,
+        title: String,
+        start: Int,
+        end: Int,
+        direction: Int,
+        action: String
+    ) {
         val p = requireNotNull(params)
         val offset = (radius * 0.7071068f).roundToInt()
         val x = (p.x + size / 2 + if (right) -offset else offset) - actionSize / 2
@@ -312,17 +365,25 @@ class FloatingWindowService : Service() {
         item.setOnClickListener {
             closeMenu()
             try {
-                startActivity(Intent(this, MainActivity::class.java).setAction(action)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .setAction(action)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                )
                 report("menu.action", true, if (action == ACTION_EXPORT) "EXPORT" else "INSPECT_PREVIEW")
             } catch (e: RuntimeException) {
                 report("menu.failed", false, e.javaClass.simpleName)
                 Toast.makeText(this, "无法打开 Freedom 功能界面", Toast.LENGTH_SHORT).show()
             }
         }
-        windows.addView(item, windowParams(actionSize, actionSize,
-            x.coerceIn(0, (screen.x - actionSize).coerceAtLeast(0)),
-            floatingClampY(y, screen.y, actionSize, dp(28), dp(36))))
+        windows.addView(
+            item,
+            windowParams(
+                actionSize, actionSize,
+                x.coerceIn(0, (screen.x - actionSize).coerceAtLeast(0)),
+                floatingClampY(y, screen.y, actionSize, dp(28), dp(36))
+            )
+        )
         actions.add(item)
     }
 
@@ -371,7 +432,11 @@ class FloatingWindowService : Service() {
         super.onDestroy()
     }
 
-    private fun report(event: String, success: Boolean, reason: String) {
+    private fun report(
+        event: String,
+        success: Boolean,
+        reason: String
+    ) {
         (application as FreedomApplication).reportFloating(event, success, reason)
     }
 
@@ -386,15 +451,28 @@ class FloatingWindowService : Service() {
         private const val RESTING_ALPHA = 0.34f
         private var active: FloatingWindowService? = null
         internal var stateChanged: (() -> Unit)? = null
+
         fun isShowing(context: Context): Boolean = active?.launcher != null && Settings.canDrawOverlays(context)
     }
 }
 
 /** Only the visible part of the button owns touchable window area. */
 internal fun floatingHiddenWidth(size: Int): Int = (size * 0.25f).toInt()
-internal fun floatingEdgeX(screenWidth: Int, size: Int, hiddenWidth: Int, right: Boolean): Int =
-    if (right) (screenWidth - (size - hiddenWidth)).coerceAtLeast(0) else 0
-internal fun floatingClampY(y: Int, screenHeight: Int, size: Int, topInset: Int, bottomInset: Int): Int {
+
+internal fun floatingEdgeX(
+    screenWidth: Int,
+    size: Int,
+    hiddenWidth: Int,
+    right: Boolean
+): Int = if (right) (screenWidth - (size - hiddenWidth)).coerceAtLeast(0) else 0
+
+internal fun floatingClampY(
+    y: Int,
+    screenHeight: Int,
+    size: Int,
+    topInset: Int,
+    bottomInset: Int
+): Int {
     val last = (screenHeight - size).coerceAtLeast(0)
     val top = topInset.coerceIn(0, last)
     val bottom = (last - bottomInset).coerceIn(top, last)

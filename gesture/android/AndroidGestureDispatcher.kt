@@ -14,11 +14,16 @@ import com.freedom.core.accessibility.api.GestureStrokeSpec
 import com.freedom.core.accessibility.api.GestureSubmission
 
 /** Only physical Android dispatch and continuation management. */
-internal class AndroidGestureDispatcher(private val service: AccessibilityService) : GestureExecutionPort {
+internal class AndroidGestureDispatcher(
+    private val service: AccessibilityService
+) : GestureExecutionPort {
     // Continuations also run off main: target validation can require a bounded platform read.
     private val callbacks = HandlerThread("freedom-gesture-receipts").apply { start() }
     private val callbackHandler = Handler(callbacks.looper)
-    override fun close() { callbacks.quitSafely() }
+
+    override fun close() {
+        callbacks.quitSafely()
+    }
 
     override fun dispatchGesture(
         spec: GestureSpec,
@@ -28,6 +33,7 @@ internal class AndroidGestureDispatcher(private val service: AccessibilityServic
         onPlatformDispatch: () -> Unit
     ): GestureSubmission {
         var dispatchTimestampReported = false
+
         fun reportPlatformDispatch() {
             if (!dispatchTimestampReported) {
                 dispatchTimestampReported = true
@@ -55,11 +61,16 @@ internal class AndroidGestureDispatcher(private val service: AccessibilityServic
             AndroidGesturePathFactory.create(stroke.commands) ?: return GestureSubmission.DEFERRED_NOT_READY
         }
         val hasContinuation = strokes.drop(1).any { it.continuationOfPrevious }
-        if (hasContinuation && (!strokes.first().willContinue ||
-                strokes.drop(1).any { !it.continuationOfPrevious } || strokes.last().willContinue)
+        if (hasContinuation &&
+            (
+                !strokes.first().willContinue ||
+                    strokes.drop(1).any { !it.continuationOfPrevious } ||
+                    strokes.last().willContinue
+            )
         ) return GestureSubmission.DEFERRED_NOT_READY
 
         var terminalDelivered = false
+
         fun finish(completed: Boolean) {
             if (terminalDelivered) return
             terminalDelivered = true
@@ -89,10 +100,15 @@ internal class AndroidGestureDispatcher(private val service: AccessibilityServic
             val accepted = runCatching {
                 guard.dispatchIfAllowed {
                     reportPlatformDispatch()
-                    service.dispatchGesture(description, object : AccessibilityService.GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) = finish(true)
-                    override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
-                }, callbackHandler)
+                    service.dispatchGesture(
+                        description,
+                        object : AccessibilityService.GestureResultCallback() {
+                            override fun onCompleted(gestureDescription: GestureDescription?) = finish(true)
+
+                            override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
+                        },
+                        callbackHandler
+                    )
                 }
             }.getOrDefault(false)
             return if (accepted) GestureSubmission.ACCEPTED else if (dispatchTimestampReported)
@@ -127,16 +143,24 @@ internal class AndroidGestureDispatcher(private val service: AccessibilityServic
             val releaseAccepted = runCatching {
                 val releaseStroke = previousStroke.continueStroke(releasePath, 0L, 1L, false)
                 val releaseDescription = GestureDescription.Builder().addStroke(releaseStroke).build()
-                service.dispatchGesture(releaseDescription, object : AccessibilityService.GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) = finish(false)
-                    override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
-                }, callbackHandler)
+                service.dispatchGesture(
+                    releaseDescription,
+                    object : AccessibilityService.GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) = finish(false)
+
+                        override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
+                    },
+                    callbackHandler
+                )
             }.getOrDefault(false)
             // A refused release does not establish pointer termination; engine timeout remains UNKNOWN.
             if (!releaseAccepted) return
         }
 
-        fun dispatchSegment(index: Int, previousStroke: GestureDescription.StrokeDescription?): Boolean {
+        fun dispatchSegment(
+            index: Int,
+            previousStroke: GestureDescription.StrokeDescription?
+        ): Boolean {
             val stroke = strokes[index]
             val androidStroke = runCatching {
                 if (index == 0) {
@@ -170,17 +194,21 @@ internal class AndroidGestureDispatcher(private val service: AccessibilityServic
             val accepted = runCatching {
                 guard.dispatchIfAllowed {
                     if (index == 0) reportPlatformDispatch()
-                    service.dispatchGesture(description, object : AccessibilityService.GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) {
-                        if (index == strokes.lastIndex) {
-                            finish(true)
-                        } else {
-                            dispatchSegment(index + 1, androidStroke)
-                        }
-                    }
+                    service.dispatchGesture(
+                        description,
+                        object : AccessibilityService.GestureResultCallback() {
+                            override fun onCompleted(gestureDescription: GestureDescription?) {
+                                if (index == strokes.lastIndex) {
+                                    finish(true)
+                                } else {
+                                    dispatchSegment(index + 1, androidStroke)
+                                }
+                            }
 
-                    override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
-                }, callbackHandler)
+                            override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
+                        },
+                        callbackHandler
+                    )
                 }
             }.getOrDefault(false)
             if (!accepted && previousStroke != null) {

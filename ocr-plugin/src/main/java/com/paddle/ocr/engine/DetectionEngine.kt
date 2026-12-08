@@ -48,7 +48,10 @@ class DetectionEngine(
     }
 
     // Freedom adaptation: retain the upstream preprocessing algorithm and pass the request limit.
-    fun detect(src: Mat, detMaxSideLimit: Int = config.detMaxSideLimit): DetectionResult {
+    fun detect(
+        src: Mat,
+        detMaxSideLimit: Int = config.detMaxSideLimit
+    ): DetectionResult {
         return detect {
             DetPreprocessor.preprocess(
                 src,

@@ -6,43 +6,68 @@ import java.util.UUID
 
 /** Process-owned data boundary, synchronous worker-thread calls.
  * No autonomous scheduler, page access, model request, or authorization of sending. */
-class ConversationData internal constructor(private val storage: ConversationStorage,
-    private val clock: () -> Long, private val observation: (DataFact) -> Unit = {}) {
-
+class ConversationData internal constructor(
+    private val storage: ConversationStorage,
+    private val clock: () -> Long,
+    private val observation: (DataFact) -> Unit = {}
+) {
     constructor(context: Context, observation: (DataFact) -> Unit = {}) :
         this(EncryptedConversationStorage(context.applicationContext), System::currentTimeMillis, observation)
 
-    companion object { const val HISTORY_RETENTION_DAYS = RETENTION_DAYS }
+    companion object {
+        const val HISTORY_RETENTION_DAYS = RETENTION_DAYS
+    }
+
     private val lock = Any()
     private var loaded: State? = null
 
-    private fun fact(value: DataFactKind, task: ReplyTask? = null) {
+    private fun fact(
+        value: DataFactKind,
+        task: ReplyTask? = null
+    ) {
         runCatching { observation(DataFact(value, task?.request?.taskId?.let(::hashText))) }
     }
+
     private fun fail(code: DataError): Nothing = throw ConversationDataException(code)
+
     private fun now() = clock().also { require(it > 0) }
-    private fun elapsed(now: Long, then: Long) = now >= then && now - then >= RETENTION_MS
+
+    private fun elapsed(
+        now: Long,
+        then: Long
+    ) = now >= then && now - then >= RETENTION_MS
 
     private fun persist(next: State) {
-        if (next.histories.size > MAX_CONVERSATIONS || next.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
-            next.tasks.size > MAX_TASKS || next.visits.size > MAX_VISITS) {
-            fact(DataFactKind.CAPACITY_REACHED); fail(DataError.CAPACITY)
+        if (next.histories.size > MAX_CONVERSATIONS ||
+            next.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
+            next.tasks.size > MAX_TASKS ||
+            next.visits.size > MAX_VISITS
+        ) {
+            fact(DataFactKind.CAPACITY_REACHED);
+            fail(DataError.CAPACITY)
         }
-        try { storage.save(next) }
-        catch (e: ConversationDataException) {
+        try {
+            storage.save(next)
+        } catch (e: ConversationDataException) {
             loaded = null
             fact(if (e.code == DataError.CAPACITY) DataFactKind.CAPACITY_REACHED else DataFactKind.STORAGE_FAILED)
             throw e
         } catch (_: Exception) {
             loaded = null // outcome may be unknown; reload actual disk on next access
-            fact(DataFactKind.STORAGE_FAILED); fail(DataError.STORAGE_FAILED)
+            fact(DataFactKind.STORAGE_FAILED);
+            fail(DataError.STORAGE_FAILED)
         }
         loaded = next
     }
+
     private fun state(at: Long): State {
         val existing = loaded ?: run {
-            val restored = try { storage.load() }
-            catch (_: Exception) { fact(DataFactKind.STORAGE_FAILED); fail(DataError.STORAGE_FAILED) }
+            val restored = try {
+                storage.load()
+            } catch (_: Exception) {
+                fact(DataFactKind.STORAGE_FAILED);
+                fail(DataError.STORAGE_FAILED)
+            }
             // A crash after a write-ahead reservation leaves SEND_UNKNOWN intact. Only proven
             // non-dispatched executing tasks become FAILED; there is no automatic replay.
             val recovered = restored.tasks.map { t ->
@@ -56,227 +81,347 @@ class ConversationData internal constructor(private val storage: ConversationSto
         val histories = existing.histories.filterNot { elapsed(at, it.firstRecordedAtMillis) }
         // Unresolved sends and unfinished partially sent tasks must outlive history expiry.
         val tasks = existing.tasks.filterNot { t ->
-            (t.state == TaskState.COMPLETED || t.state == TaskState.PENDING || t.state == TaskState.FAILED &&
-                t.segments.none { it.state == SegmentState.CONFIRMED }) && elapsed(at, t.updatedAtMillis)
+            (
+                t.state == TaskState.COMPLETED ||
+                    t.state == TaskState.PENDING ||
+                    t.state == TaskState.FAILED &&
+                    t.segments.none { it.state == SegmentState.CONFIRMED }
+            ) &&
+                elapsed(at, t.updatedAtMillis)
         }
         if (histories.size != existing.histories.size || tasks.size != existing.tasks.size) {
-            persist(State(histories, tasks, existing.visits)); fact(DataFactKind.HISTORY_EXPIRED)
+            persist(State(histories, tasks, existing.visits));
+            fact(DataFactKind.HISTORY_EXPIRED)
         }
         return checkNotNull(loaded)
     }
 
     /** The data owner stores opaque visit evidence; the caller alone decides traversal/recovery.
      * No visit expires merely because the program restarts or history is cleaned. */
-    fun pendingVisits(owner: String, platform: String): List<VisitCheckpoint> = synchronized(lock) {
-        listOf(owner, platform).forEach(::requireId)
-        immutable(state(now()).visits.filter { it.owner == owner && it.platform == platform })
-    }
+    fun pendingVisits(
+        owner: String,
+        platform: String
+    ): List<VisitCheckpoint> =
+        synchronized(lock) {
+            listOf(owner, platform).forEach(::requireId)
+            immutable(state(now()).visits.filter { it.owner == owner && it.platform == platform })
+        }
 
     /** Commit the intent before a caller authorizes navigation. Idempotent on the exact checkpoint. */
-    fun rememberVisit(visit: VisitCheckpoint): VisitCheckpoint = synchronized(lock) {
-        val s = state(now())
-        val old = s.visits.singleOrNull { it.sameKey(visit) }
-        if (old != null) {
-            if (old != visit) fail(DataError.CONFLICT)
-            return@synchronized old
+    fun rememberVisit(visit: VisitCheckpoint): VisitCheckpoint =
+        synchronized(lock) {
+            val s = state(now())
+            val old = s.visits.singleOrNull { it.sameKey(visit) }
+            if (old != null) {
+                if (old != visit) fail(DataError.CONFLICT)
+                return@synchronized old
+            }
+            if (visit.contactId != null || visit.replyTaskId != null) fail(DataError.INVALID_EVIDENCE)
+            persist(State(s.histories, s.tasks, s.visits + visit))
+            visit
         }
-        if (visit.contactId != null || visit.replyTaskId != null) fail(DataError.INVALID_EVIDENCE)
-        persist(State(s.histories, s.tasks, s.visits + visit))
-        visit
-    }
 
     /** A previously verified binding cannot be replaced by another person's profile. */
-    fun bindVisit(visit: VisitCheckpoint, contactId: String): VisitCheckpoint = synchronized(lock) {
-        requireId(contactId)
-        val s = state(now())
-        val old = s.visits.singleOrNull { it.sameKey(visit) } ?: fail(DataError.NOT_FOUND)
-        if (old.copy(contactId = visit.contactId, replyTaskId = visit.replyTaskId) != visit ||
-            old.contactId != null && old.contactId != contactId) fail(DataError.CONFLICT)
-        if (old.contactId == contactId) return@synchronized old
-        val next = old.copy(contactId = contactId)
-        persist(State(s.histories, s.tasks, s.visits.map { if (it === old) next else it }))
-        next
-    }
+    fun bindVisit(
+        visit: VisitCheckpoint,
+        contactId: String
+    ): VisitCheckpoint =
+        synchronized(lock) {
+            requireId(contactId)
+            val s = state(now())
+            val old = s.visits.singleOrNull { it.sameKey(visit) } ?: fail(DataError.NOT_FOUND)
+            if (old.copy(contactId = visit.contactId, replyTaskId = visit.replyTaskId) != visit ||
+                old.contactId != null &&
+                old.contactId != contactId
+            ) fail(DataError.CONFLICT)
+            if (old.contactId == contactId) return@synchronized old
+            val next = old.copy(contactId = contactId)
+            persist(State(s.histories, s.tasks, s.visits.map { if (it === old) next else it }))
+            next
+        }
 
     /** Removes only the visit obligation, not history, reply tasks or their receipts. */
-    fun clearVisit(visit: VisitCheckpoint): Boolean = synchronized(lock) {
-        val s = state(now())
-        val old = s.visits.singleOrNull { it.sameKey(visit) } ?: return@synchronized true
-        if (old != visit) return@synchronized false
-        persist(State(s.histories, s.tasks, s.visits.filterNot { it === old }))
-        true
-    }
+    fun clearVisit(visit: VisitCheckpoint): Boolean =
+        synchronized(lock) {
+            val s = state(now())
+            val old = s.visits.singleOrNull { it.sameKey(visit) } ?: return@synchronized true
+            if (old != visit) return@synchronized false
+            persist(State(s.histories, s.tasks, s.visits.filterNot { it === old }))
+            true
+        }
 
     /** Sole message intake. Match only within the verified latest conversation;
      * caller supplies observed rows, never permanent message IDs or guessed time order. */
-    fun reconcileLatest(scope: ConversationScope, evidence: List<MessageEvidence>,
-                        unreadCount: Int? = null): LatestObservation? = synchronized(lock) {
-        val at = now(); val s = state(at)
-        if (evidence.size > 48 || evidence.map { it.observationId }.distinct().size > 1 ||
-            evidence.map { it.rowIndex }.distinct().size != evidence.size) fail(DataError.INVALID_EVIDENCE)
-        if (evidence.any { it.stableMessageId != null || it.direction == Direction.UNKNOWN } ||
-            unreadCount != null && unreadCount !in 1..evidence.size) return@synchronized null
-        val current = evidence.sortedBy { it.rowIndex }
-        val saved = s.histories.singleOrNull { it.scope == scope }
-        val history = saved?.rows.orEmpty()
-        if (current.isEmpty()) return@synchronized if (history.isEmpty())
-            LatestObservation(emptyList(), emptyList(), false) else null
+    fun reconcileLatest(
+        scope: ConversationScope,
+        evidence: List<MessageEvidence>,
+        unreadCount: Int? = null
+    ): LatestObservation? =
+        synchronized(lock) {
+            val at = now();
+            val s = state(at)
+            if (evidence.size > 48 ||
+                evidence.map { it.observationId }.distinct().size > 1 ||
+                evidence.map { it.rowIndex }.distinct().size != evidence.size
+            ) fail(DataError.INVALID_EVIDENCE)
+            if (evidence.any { it.stableMessageId != null || it.direction == Direction.UNKNOWN } ||
+                unreadCount != null &&
+                unreadCount !in 1..evidence.size
+            ) return@synchronized null
+            val current = evidence.sortedBy { it.rowIndex }
+            val saved = s.histories.singleOrNull { it.scope == scope }
+            val history = saved?.rows.orEmpty()
+            if (current.isEmpty()) return@synchronized if (history.isEmpty())
+                LatestObservation(emptyList(), emptyList(), false) else null
 
-        val chain = saved?.latestChainStart?.let { id ->
-            history.drop(history.indexOfFirst { it.stableMessageId == id }.also { check(it >= 0) })
-        }.orEmpty()
-        // Legacy snapshots have no chain: only the latest independently ordered batch is usable.
-        // Observation time selects a legacy batch, never a message's send order.
-        val batch = chain.lastOrNull()?.observationId ?: history.maxOfOrNull { it.observedAtMillis }?.let { newest ->
-            history.filter { it.observedAtMillis == newest }.map { it.observationId }.distinct().singleOrNull()
-        }
-        val previous = (chain.ifEmpty { history }).filter { it.observationId == batch && it.stableMessageId != null }
-            .sortedBy { it.rowIndex }
-        val orderedHistory = chain.ifEmpty { previous }
-        val previousAt = previous.maxOfOrNull { it.observedAtMillis } ?: 0L
-        if (current.any { it.observedAtMillis < previousAt }) return@synchronized null
-        fun exact(a: MessageEvidence, b: MessageEvidence) =
-            a.direction == b.direction && a.kind == b.kind && a.contentRevision == b.contentRevision
-        fun anchor(a: MessageEvidence, b: MessageEvidence) = exact(a, b) &&
-            a.rawText?.isNotBlank() == true && a.kind in setOf(Kind.TEXT, Kind.EMOJI) &&
-            (a.quality == Quality.VERIFIED && b.quality == Quality.VERIFIED ||
-                a.qualifiedText()?.let { it == b.qualifiedText() } == true)
+            val chain = saved
+                ?.latestChainStart
+                ?.let { id ->
+                    history.drop(history.indexOfFirst { it.stableMessageId == id }.also { check(it >= 0) })
+                }.orEmpty()
+            // Legacy snapshots have no chain: only the latest independently ordered batch is usable.
+            // Observation time selects a legacy batch, never a message's send order.
+            val batch = chain.lastOrNull()?.observationId ?: history.maxOfOrNull { it.observedAtMillis }?.let { newest ->
+                history
+                    .filter { it.observedAtMillis == newest }
+                    .map { it.observationId }
+                    .distinct()
+                    .singleOrNull()
+            }
+            val previous = (chain.ifEmpty { history })
+                .filter { it.observationId == batch && it.stableMessageId != null }
+                .sortedBy { it.rowIndex }
+            val orderedHistory = chain.ifEmpty { previous }
+            val previousAt = previous.maxOfOrNull { it.observedAtMillis } ?: 0L
+            if (current.any { it.observedAtMillis < previousAt }) return@synchronized null
 
-        val unreadStart = current.size - (unreadCount ?: 0)
-        if (unreadCount != null && current.drop(unreadStart).any { it.direction != Direction.INCOMING })
-            return@synchronized null
-        // Each offset represents one alignment, not a separate match per pair of rows.
-        // The previous latest tail must be present in the fresh latest view.
-        val matches = mutableListOf<Triple<Int, Int, Int>>()
-        for (offset in -previous.lastIndex..current.lastIndex) {
-            val old = maxOf(0, -offset); val fresh = maxOf(0, offset)
-            val count = previous.size - old
-            if (count <= 0 || count > current.size - fresh) continue
-            fun anchored(i: Int) = anchor(previous[old + i], current[fresh + i])
-            if ((0 until count).any(::anchored) && (0 until count).all { i ->
-                val a = previous[old + i]; val b = current[fresh + i]
-                exact(a, b) || i > 0 && i + 1 < count && a.direction == b.direction &&
-                    a.kind == Kind.TEXT && b.kind == Kind.TEXT && anchored(i - 1) && anchored(i + 1)
-            }) matches += Triple(old, fresh, count)
-        }
-        val overlap = matches.filter { (_, fresh, _) -> fresh <= unreadStart }.singleOrNull()
-        val mapped = when {
-            overlap != null -> {
-                val (old, fresh, count) = overlap
-                current.drop(fresh).mapIndexed { i, row ->
-                    row.withLocalIdentity(if (i < count) checkNotNull(previous[old + i].stableMessageId)
-                        else "local-" + UUID.randomUUID())
+            fun exact(
+                a: MessageEvidence,
+                b: MessageEvidence
+            ) = a.direction == b.direction && a.kind == b.kind && a.contentRevision == b.contentRevision
+
+            fun anchor(
+                a: MessageEvidence,
+                b: MessageEvidence
+            ) = exact(a, b) &&
+                a.rawText?.isNotBlank() == true &&
+                a.kind in setOf(Kind.TEXT, Kind.EMOJI) &&
+                (
+                    a.quality == Quality.VERIFIED &&
+                        b.quality == Quality.VERIFIED ||
+                        a.qualifiedText()?.let { it == b.qualifiedText() } == true
+                )
+
+            val unreadStart = current.size - (unreadCount ?: 0)
+            if (unreadCount != null && current.drop(unreadStart).any { it.direction != Direction.INCOMING })
+                return@synchronized null
+            // Each offset represents one alignment, not a separate match per pair of rows.
+            // The previous latest tail must be present in the fresh latest view.
+            val matches = mutableListOf<Triple<Int, Int, Int>>()
+            for (offset in -previous.lastIndex..current.lastIndex) {
+                val old = maxOf(0, -offset);
+                val fresh = maxOf(0, offset)
+                val count = previous.size - old
+                if (count <= 0 || count > current.size - fresh) continue
+
+                fun anchored(i: Int) = anchor(previous[old + i], current[fresh + i])
+                if ((0 until count).any(::anchored) &&
+                    (0 until count).all { i ->
+                        val a = previous[old + i];
+                        val b = current[fresh + i]
+                        exact(a, b) ||
+                            i > 0 &&
+                            i + 1 < count &&
+                            a.direction == b.direction &&
+                            a.kind == Kind.TEXT &&
+                            b.kind == Kind.TEXT &&
+                            anchored(i - 1) &&
+                            anchored(i + 1)
+                    }
+                ) matches += Triple(old, fresh, count)
+            }
+            val overlap = matches.filter { (_, fresh, _) -> fresh <= unreadStart }.singleOrNull()
+            val mapped = when {
+                overlap != null -> {
+                    val (old, fresh, count) = overlap
+                    current.drop(fresh).mapIndexed { i, row ->
+                        row.withLocalIdentity(
+                            if (i < count) checkNotNull(previous[old + i].stableMessageId)
+                            else "local-" + UUID.randomUUID()
+                        )
+                    }
                 }
+                history.isEmpty() -> current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
+                unreadCount != null && matches.all { (_, fresh, count) -> fresh + count <= unreadStart } -> {
+                    // Competing older alignments need not block an independently proven new suffix.
+                    // Never allocate a new ID if any saved row could already be that message.
+                    val unread = current.drop(unreadStart)
+                    if (unread.any { row -> history.any { exact(it, row) } }) return@synchronized null
+                    unread.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
+                }
+                else -> return@synchronized null
             }
-            history.isEmpty() -> current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-            unreadCount != null && matches.all { (_, fresh, count) -> fresh + count <= unreadStart } -> {
-                // Competing older alignments need not block an independently proven new suffix.
-                // Never allocate a new ID if any saved row could already be that message.
-                val unread = current.drop(unreadStart)
-                if (unread.any { row -> history.any { exact(it, row) } }) return@synchronized null
-                unread.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-            }
-            else -> return@synchronized null
-        }
-        val past = if (overlap != null) orderedHistory.takeWhile { it.stableMessageId != mapped.first().stableMessageId }
+            val past = if (overlap != null) orderedHistory.takeWhile { it.stableMessageId != mapped.first().stableMessageId }
             else emptyList()
-        val linked = past + mapped
-        val context = linked.mapIndexedNotNull { i, row ->
-            row.qualifiedText()?.let { ContextMessage(row.direction, it, row.stableMessageId,
-                row.contentRevision, i >= past.size) }
-        }.takeLast(30)
+            val linked = past + mapped
+            val context = linked
+                .mapIndexedNotNull { i, row ->
+                    row.qualifiedText()?.let {
+                        ContextMessage(
+                            row.direction, it, row.stableMessageId,
+                            row.contentRevision, i >= past.size
+                        )
+                    }
+                }.takeLast(30)
 
-        val unchanged = chain.isNotEmpty() && previous.size == mapped.size && previous.zip(mapped).all { (a, b) ->
-            a.stableMessageId == b.stableMessageId && a.contentRevision == b.contentRevision &&
-                a.qualifiedText() == b.qualifiedText() && a.projectionCoverage == b.projectionCoverage &&
-                a.projectionConfidence == b.projectionConfidence && a.quality == b.quality
+            val unchanged = chain.isNotEmpty() &&
+                previous.size == mapped.size &&
+                previous.zip(mapped).all { (a, b) ->
+                    a.stableMessageId == b.stableMessageId &&
+                        a.contentRevision == b.contentRevision &&
+                        a.qualifiedText() == b.qualifiedText() &&
+                        a.projectionCoverage == b.projectionCoverage &&
+                        a.projectionConfidence == b.projectionConfidence &&
+                        a.quality == b.quality
+                }
+            if (!unchanged) {
+                // Preserve disconnected historical records, but never include them in the model context.
+                val linkedIds = linked.mapNotNull { it.stableMessageId }.toSet()
+                val rows = history.filterNot { it.stableMessageId in linkedIds } + linked
+                val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId)
+                persist(State(s.histories.filterNot { it.scope == scope } + next, s.tasks, s.visits))
+                fact(DataFactKind.OBSERVATION_SAVED)
+            }
+            LatestObservation(mapped, context, history.isNotEmpty())
         }
-        if (!unchanged) {
-            // Preserve disconnected historical records, but never include them in the model context.
-            val linkedIds = linked.mapNotNull { it.stableMessageId }.toSet()
-            val rows = history.filterNot { it.stableMessageId in linkedIds } + linked
-            val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId)
-            persist(State(s.histories.filterNot { it.scope == scope } + next, s.tasks, s.visits))
-            fact(DataFactKind.OBSERVATION_SAVED)
-        }
-        LatestObservation(mapped, context, history.isNotEmpty())
-    }
 
     /** New task and trigger uniqueness are persisted together. A new task ID cannot bypass an
      * existing claim for the same message, including an OCR content revision. */
-    fun enqueue(request: ReplyRequest): ReplyTask = synchronized(lock) {
-        val at = now(); val s = state(at)
-        val matches = s.tasks.filter { t -> t.request.scope == request.scope &&
-            (t.request.taskId == request.taskId || request.triggerMessageId != null &&
-                t.request.triggerMessageId == request.triggerMessageId) }
-        if (matches.size > 1) fail(DataError.CONFLICT)
-        matches.singleOrNull()?.let { existing ->
-            if (existing.request.taskId == request.taskId &&
-                existing.request.triggerMessageId != request.triggerMessageId) fail(DataError.CONFLICT)
-            // The existing trigger may resolve to an earlier task ID. Keep that exact
-            // association with the write-ahead visit; never create a second reply task.
-            if (existing.request.taskId != request.taskId) {
-                val scope = request.scope
-                val pending = s.visits.filter { scope.accountId == ConversationScope.LOCAL_PARTITION &&
-                    it.platform == scope.platform && it.contactId == scope.contactId && it.taskId == request.taskId }
-                if (pending.size > 1) fail(DataError.CONFLICT)
-                pending.singleOrNull()?.let { visit ->
-                    if (visit.replyTaskId != null && visit.replyTaskId != existing.request.taskId)
-                        fail(DataError.CONFLICT)
-                    if (visit.replyTaskId == null) persist(State(s.histories, s.tasks,
-                        s.visits.map { if (it === visit) it.copy(replyTaskId = existing.request.taskId) else it }))
-                }
+    fun enqueue(request: ReplyRequest): ReplyTask =
+        synchronized(lock) {
+            val at = now();
+            val s = state(at)
+            val matches = s.tasks.filter { t ->
+                t.request.scope == request.scope &&
+                    (
+                        t.request.taskId == request.taskId ||
+                            request.triggerMessageId != null &&
+                            t.request.triggerMessageId == request.triggerMessageId
+                    )
             }
-            return@synchronized existing
+            if (matches.size > 1) fail(DataError.CONFLICT)
+            matches.singleOrNull()?.let { existing ->
+                if (existing.request.taskId == request.taskId &&
+                    existing.request.triggerMessageId != request.triggerMessageId
+                ) fail(DataError.CONFLICT)
+                // The existing trigger may resolve to an earlier task ID. Keep that exact
+                // association with the write-ahead visit; never create a second reply task.
+                if (existing.request.taskId != request.taskId) {
+                    val scope = request.scope
+                    val pending = s.visits.filter {
+                        scope.accountId == ConversationScope.LOCAL_PARTITION &&
+                            it.platform == scope.platform &&
+                            it.contactId == scope.contactId &&
+                            it.taskId == request.taskId
+                    }
+                    if (pending.size > 1) fail(DataError.CONFLICT)
+                    pending.singleOrNull()?.let { visit ->
+                        if (visit.replyTaskId != null && visit.replyTaskId != existing.request.taskId)
+                            fail(DataError.CONFLICT)
+                        if (visit.replyTaskId == null) persist(
+                            State(
+                                s.histories, s.tasks,
+                                s.visits.map { if (it === visit) it.copy(replyTaskId = existing.request.taskId) else it }
+                            )
+                        )
+                    }
+                }
+                return@synchronized existing
+            }
+            verifyTrigger(s, request)
+            val task = ReplyTask(request, TaskState.PENDING, null, 0, at, at, 0, emptyList())
+            persist(State(s.histories, s.tasks + task, s.visits));
+            task
         }
-        verifyTrigger(s, request)
-        val task = ReplyTask(request, TaskState.PENDING, null, 0, at, at, 0, emptyList())
-        persist(State(s.histories, s.tasks + task, s.visits)); task
-    }
 
-    fun task(scope: ConversationScope, taskId: String): ReplyTask? = synchronized(lock) {
-        state(now()).tasks.singleOrNull { it.request.scope == scope && it.request.taskId == taskId }
-    }
+    fun task(
+        scope: ConversationScope,
+        taskId: String
+    ): ReplyTask? =
+        synchronized(lock) {
+            state(now()).tasks.singleOrNull { it.request.scope == scope && it.request.taskId == taskId }
+        }
 
     /** Same-conversation unresolved reservations, not a scheduler or replay queue. */
-    fun unknownTasks(scope: ConversationScope): List<ReplyTask> = synchronized(lock) {
-        immutable(state(now()).tasks.filter { it.request.scope == scope && it.state == TaskState.SEND_UNKNOWN })
-    }
+    fun unknownTasks(scope: ConversationScope): List<ReplyTask> =
+        synchronized(lock) {
+            immutable(state(now()).tasks.filter { it.request.scope == scope && it.state == TaskState.SEND_UNKNOWN })
+        }
 
     /** Only one caller wins the durable claim. An explicit resume is separate; no timed retry. */
-    fun claim(scope: ConversationScope, taskId: String): ClaimResult = synchronized(lock) {
-        val at = now(); val s = state(at); val t = find(s, scope, taskId)
-        if (t.state != TaskState.PENDING) return@synchronized ClaimResult(t, false)
-        acquire(s, t, at)
-    }
+    fun claim(
+        scope: ConversationScope,
+        taskId: String
+    ): ClaimResult =
+        synchronized(lock) {
+            val at = now();
+            val s = state(at);
+            val t = find(s, scope, taskId)
+            if (t.state != TaskState.PENDING) return@synchronized ClaimResult(t, false)
+            acquire(s, t, at)
+        }
 
     /** Only an explicitly revalidated, known-not-dispatched failure can be resumed. The caller
      * must not use this to repeat a model failure. Existing confirmed segments are never reset. */
-    fun resumeKnownFailure(scope: ConversationScope, taskId: String, previousClaimId: String): ClaimResult =
+    fun resumeKnownFailure(
+        scope: ConversationScope,
+        taskId: String,
+        previousClaimId: String
+    ): ClaimResult =
         synchronized(lock) {
-            val at = now(); val s = state(at); val t = find(s, scope, taskId)
-            if (t.state != TaskState.FAILED || t.claimId != previousClaimId || t.segments.isEmpty() ||
+            val at = now();
+            val s = state(at);
+            val t = find(s, scope, taskId)
+            if (t.state != TaskState.FAILED ||
+                t.claimId != previousClaimId ||
+                t.segments.isEmpty() ||
                 t.segments.none { it.state == SegmentState.PREPARED } ||
                 t.segments.any { it.state == SegmentState.PREPARED && it.originalText == null } ||
-                t.attempt == Int.MAX_VALUE)
+                t.attempt == Int.MAX_VALUE
+            )
                 return@synchronized ClaimResult(t, false)
             acquire(s, t, at)
         }
 
-    private fun acquire(s: State, t: ReplyTask, at: Long): ClaimResult {
+    private fun acquire(
+        s: State,
+        t: ReplyTask,
+        at: Long
+    ): ClaimResult {
         if (at < t.cooldownUntilMillis) fail(DataError.COOLDOWN)
         verifyTrigger(s, t.request)
         val next = change(t, TaskState.EXECUTING, at, UUID.randomUUID().toString(), t.attempt + 1)
-        replace(s, t, next); fact(DataFactKind.TASK_CLAIMED, next)
+        replace(s, t, next);
+        fact(DataFactKind.TASK_CLAIMED, next)
         return ClaimResult(next, true)
     }
 
-    fun prepare(scope: ConversationScope, taskId: String, claimId: String, segments: List<String>,
-                baseline: SendBaseline? = null, projection: String? = null): ReplyTask =
+    fun prepare(
+        scope: ConversationScope,
+        taskId: String,
+        claimId: String,
+        segments: List<String>,
+        baseline: SendBaseline? = null,
+        projection: String? = null
+    ): ReplyTask =
         synchronized(lock) {
-            val at = now(); val s = state(at); val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
-            if (segments.isEmpty() || segments.size > MAX_SEGMENTS ||
-                segments.any { it.isBlank() || it.length > 2000 }) fail(DataError.INVALID_EVIDENCE)
+            val at = now();
+            val s = state(at);
+            val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
+            if (segments.isEmpty() ||
+                segments.size > MAX_SEGMENTS ||
+                segments.any { it.isBlank() || it.length > 2000 }
+            ) fail(DataError.INVALID_EVIDENCE)
             require((baseline == null) == (projection == null))
             projection?.let(::requireHash)
             val hashes = segments.map(::hashText)
@@ -284,144 +429,267 @@ class ConversationData internal constructor(private val storage: ConversationSto
                 if (t.segments.map { it.textHash } != hashes) fail(DataError.CONFLICT)
                 return@synchronized t
             }
-            val next = change(t, t.state, at, segments = hashes.mapIndexed { i, h ->
-                ReplySegment(i, h, SegmentState.PREPARED, originalText = segments[i],
-                    inputSeed = kotlin.random.Random.nextLong())
-            }, baseline = baseline, projection = projection)
-            replace(s, t, next); next
+            val next = change(
+                t, t.state, at,
+                segments = hashes.mapIndexed { i, h ->
+                    ReplySegment(
+                        i, h, SegmentState.PREPARED, originalText = segments[i],
+                        inputSeed = kotlin.random.Random.nextLong()
+                    )
+                },
+                baseline = baseline, projection = projection
+            )
+            replace(s, t, next);
+            next
         }
 
     /** Records only historical input readback; the transaction must recheck the exact editor
      * and continuation checkpoint before using this prefix. Never a write authorization. */
-    fun recordInputProgress(scope: ConversationScope, taskId: String, claimId: String,
-                            index: Int, confirmedPrefix: Int): ReplyTask = synchronized(lock) {
-        val at = now(); val s = state(at); val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
-        val segment = t.segments.firstOrNull { it.state != SegmentState.CONFIRMED } ?: fail(DataError.INVALID_STATE)
-        val original = segment.originalText ?: fail(DataError.INVALID_EVIDENCE)
-        if (segment.index != index || segment.state != SegmentState.PREPARED || confirmedPrefix !in 0..original.length)
-            fail(DataError.INVALID_EVIDENCE)
-        if (segment.verifiedInputPrefix == confirmedPrefix) return@synchronized t
-        val next = change(t, t.state, at, segments = t.segments.map {
-            if (it.index == index) ReplySegment(index, it.textHash, SegmentState.PREPARED,
-                originalText = original, inputSeed = it.inputSeed, verifiedInputPrefix = confirmedPrefix) else it
-        })
-        replace(s, t, next); next
-    }
+    fun recordInputProgress(
+        scope: ConversationScope,
+        taskId: String,
+        claimId: String,
+        index: Int,
+        confirmedPrefix: Int
+    ): ReplyTask =
+        synchronized(lock) {
+            val at = now();
+            val s = state(at);
+            val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
+            val segment = t.segments.firstOrNull { it.state != SegmentState.CONFIRMED } ?: fail(DataError.INVALID_STATE)
+            val original = segment.originalText ?: fail(DataError.INVALID_EVIDENCE)
+            if (segment.index != index || segment.state != SegmentState.PREPARED || confirmedPrefix !in 0..original.length)
+                fail(DataError.INVALID_EVIDENCE)
+            if (segment.verifiedInputPrefix == confirmedPrefix) return@synchronized t
+            val next = change(
+                t, t.state, at,
+                segments = t.segments.map {
+                    if (it.index == index) ReplySegment(
+                        index, it.textHash, SegmentState.PREPARED,
+                        originalText = original, inputSeed = it.inputSeed, verifiedInputPrefix = confirmedPrefix
+                    ) else it
+                }
+            )
+            replace(s, t, next);
+            next
+        }
 
     /** Persist SEND_UNKNOWN BEFORE any possible platform dispatch. The returned ticket is only
      * data evidence; caller still needs actual runtime authorization and fresh page checks. */
-    fun reserveDispatch(scope: ConversationScope, taskId: String, claimId: String,
-                        index: Int, text: String, dispatchId: String, baseline: SendBaseline? = null): DispatchTicket = synchronized(lock) {
-        requireId(dispatchId)
-        val at = now(); val s = state(at); val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
-        val segment = t.segments.firstOrNull { it.state != SegmentState.CONFIRMED } ?: fail(DataError.INVALID_STATE)
-        if (segment.index != index || segment.state != SegmentState.PREPARED || segment.textHash != hashText(text))
-            fail(DataError.INVALID_EVIDENCE)
-        if (s.tasks.any { it.request.scope == scope && it.segments.any { x -> x.dispatchId == dispatchId } })
-            fail(DataError.CONFLICT)
-        val next = change(t, TaskState.SEND_UNKNOWN, at, segments = t.segments.map {
-            if (it.index == index) ReplySegment(index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId, baseline = baseline,
-                originalText = it.originalText, inputSeed = it.inputSeed,
-                verifiedInputPrefix = it.originalText?.length ?: 0) else it
-        })
-        replace(s, t, next); fact(DataFactKind.DISPATCH_RESERVED, next)
-        DispatchTicket(scope, taskId, claimId, index, segment.textHash, dispatchId, baseline)
-    }
+    fun reserveDispatch(
+        scope: ConversationScope,
+        taskId: String,
+        claimId: String,
+        index: Int,
+        text: String,
+        dispatchId: String,
+        baseline: SendBaseline? = null
+    ): DispatchTicket =
+        synchronized(lock) {
+            requireId(dispatchId)
+            val at = now();
+            val s = state(at);
+            val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
+            val segment = t.segments.firstOrNull { it.state != SegmentState.CONFIRMED } ?: fail(DataError.INVALID_STATE)
+            if (segment.index != index || segment.state != SegmentState.PREPARED || segment.textHash != hashText(text))
+                fail(DataError.INVALID_EVIDENCE)
+            if (s.tasks.any { it.request.scope == scope && it.segments.any { x -> x.dispatchId == dispatchId } })
+                fail(DataError.CONFLICT)
+            val next = change(
+                t, TaskState.SEND_UNKNOWN, at,
+                segments = t.segments.map {
+                    if (it.index == index) ReplySegment(
+                        index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId, baseline = baseline,
+                        originalText = it.originalText, inputSeed = it.inputSeed,
+                        verifiedInputPrefix = it.originalText?.length ?: 0
+                    ) else it
+                }
+            )
+            replace(s, t, next);
+            fact(DataFactKind.DISPATCH_RESERVED, next)
+            DispatchTicket(scope, taskId, claimId, index, segment.textHash, dispatchId, baseline)
+        }
 
     /** Only a fresh, independently confirmed receipt supplied by the transaction can resolve
      * an unknown send; gesture completion alone is not a receipt. Exact repeat is idempotent. */
-    fun confirm(ticket: DispatchTicket, receipt: SendReceipt,
-                continuation: SendBaseline? = null, projection: String? = null): ReplyTask = synchronized(lock) {
-        val at = now(); val s = state(at); val t = find(s, ticket.scope, ticket.taskId)
-        val segment = ticketSegment(t, ticket)
-        require((continuation == null) == (projection == null))
-        projection?.let(::requireHash)
-        if (continuation != null && continuation.rows.lastOrNull() !=
-                BaselineRow(receipt.observedMessageId, receipt.observedRevision)) fail(DataError.INVALID_EVIDENCE)
-        if (hashText(receipt.confirmedText) != ticket.textHash ||
-            segment.baseline?.rows?.any { it.messageId == receipt.observedMessageId } == true)
-            fail(DataError.INVALID_EVIDENCE)
-        if (segment.state == SegmentState.CONFIRMED && segment.receiptId == receipt.receiptId &&
-            segment.confirmedMessageId == receipt.observedMessageId &&
-            segment.confirmedRevision == receipt.observedRevision) return@synchronized t
-        if (s.tasks.any { it.request.scope == ticket.scope && it.segments.any { x ->
-                x.receiptId == receipt.receiptId || x.confirmedMessageId == receipt.observedMessageId
-            } }) fail(DataError.CONFLICT)
-        if (t.state != TaskState.SEND_UNKNOWN || segment.state != SegmentState.SEND_UNKNOWN)
-            fail(DataError.INVALID_STATE)
-        val updated = t.segments.map { if (it.index == ticket.index)
-            ReplySegment(it.index, it.textHash, SegmentState.CONFIRMED, it.dispatchId, receipt.receiptId,
-                receipt.observedMessageId, receipt.observedRevision, it.baseline) else it }
-        val status = if (updated.all { it.state == SegmentState.CONFIRMED }) TaskState.COMPLETED else TaskState.EXECUTING
-        val next = change(t, status, at, segments = updated,
-            baseline = if (status == TaskState.COMPLETED) null else continuation,
-            projection = if (status == TaskState.COMPLETED) null else projection)
-        replace(s, t, next); fact(DataFactKind.SEND_CONFIRMED, next)
-        if (status == TaskState.COMPLETED) fact(DataFactKind.TASK_COMPLETED, next)
-        next
-    }
+    fun confirm(
+        ticket: DispatchTicket,
+        receipt: SendReceipt,
+        continuation: SendBaseline? = null,
+        projection: String? = null
+    ): ReplyTask =
+        synchronized(lock) {
+            val at = now();
+            val s = state(at);
+            val t = find(s, ticket.scope, ticket.taskId)
+            val segment = ticketSegment(t, ticket)
+            require((continuation == null) == (projection == null))
+            projection?.let(::requireHash)
+            if (continuation != null &&
+                continuation.rows.lastOrNull() !=
+                BaselineRow(receipt.observedMessageId, receipt.observedRevision)
+            ) fail(DataError.INVALID_EVIDENCE)
+            if (hashText(receipt.confirmedText) != ticket.textHash ||
+                segment.baseline?.rows?.any { it.messageId == receipt.observedMessageId } == true
+            )
+                fail(DataError.INVALID_EVIDENCE)
+            if (segment.state == SegmentState.CONFIRMED &&
+                segment.receiptId == receipt.receiptId &&
+                segment.confirmedMessageId == receipt.observedMessageId &&
+                segment.confirmedRevision == receipt.observedRevision
+            ) return@synchronized t
+            if (s.tasks.any {
+                    it.request.scope == ticket.scope &&
+                        it.segments.any { x ->
+                            x.receiptId == receipt.receiptId || x.confirmedMessageId == receipt.observedMessageId
+                        }
+                }
+            ) fail(DataError.CONFLICT)
+            if (t.state != TaskState.SEND_UNKNOWN || segment.state != SegmentState.SEND_UNKNOWN)
+                fail(DataError.INVALID_STATE)
+            val updated = t.segments.map {
+                if (it.index == ticket.index)
+                    ReplySegment(
+                        it.index, it.textHash, SegmentState.CONFIRMED, it.dispatchId, receipt.receiptId,
+                        receipt.observedMessageId, receipt.observedRevision, it.baseline
+                    ) else it
+            }
+            val status = if (updated.all { it.state == SegmentState.CONFIRMED }) TaskState.COMPLETED else TaskState.EXECUTING
+            val next = change(
+                t, status, at, segments = updated,
+                baseline = if (status == TaskState.COMPLETED) null else continuation,
+                projection = if (status == TaskState.COMPLETED) null else projection
+            )
+            replace(s, t, next);
+            fact(DataFactKind.SEND_CONFIRMED, next)
+            if (status == TaskState.COMPLETED) fact(DataFactKind.TASK_COMPLETED, next)
+            next
+        }
 
     /** Recovery can retrieve the unresolved reservation for read-only confirmation, never
      * use it as permission to repeat the action. */
-    fun unresolvedDispatch(scope: ConversationScope, taskId: String): DispatchTicket? = synchronized(lock) {
-        val t = find(state(now()), scope, taskId)
-        val seg = t.segments.singleOrNull { it.state == SegmentState.SEND_UNKNOWN } ?: return@synchronized null
-        DispatchTicket(scope, taskId, checkNotNull(t.claimId), seg.index, seg.textHash, checkNotNull(seg.dispatchId), seg.baseline)
-    }
+    fun unresolvedDispatch(
+        scope: ConversationScope,
+        taskId: String
+    ): DispatchTicket? =
+        synchronized(lock) {
+            val t = find(state(now()), scope, taskId)
+            val seg = t.segments.singleOrNull { it.state == SegmentState.SEND_UNKNOWN } ?: return@synchronized null
+            DispatchTicket(scope, taskId, checkNotNull(t.claimId), seg.index, seg.textHash, checkNotNull(seg.dispatchId), seg.baseline)
+        }
 
     /** Only explicit platform evidence proving no dispatch is allowed here. An exception,
      * timeout, missing message or absent callback is not such proof. */
-    fun confirmNotDispatched(ticket: DispatchTicket, cooldownUntilMillis: Long = 0): ReplyTask = synchronized(lock) {
-        val at = now(); val s = state(at); val t = owned(s, ticket.scope, ticket.taskId, ticket.claimId, TaskState.SEND_UNKNOWN)
-        val seg = ticketSegment(t, ticket)
-        if (seg.state != SegmentState.SEND_UNKNOWN) fail(DataError.INVALID_STATE)
-        markFailed(s, t, at, cooldownUntilMillis, t.segments.map {
-            if (it.index == ticket.index) ReplySegment(it.index, it.textHash, SegmentState.PREPARED, originalText = it.originalText,
-                inputSeed = it.inputSeed, verifiedInputPrefix = it.verifiedInputPrefix) else it
-        })
-    }
+    fun confirmNotDispatched(
+        ticket: DispatchTicket,
+        cooldownUntilMillis: Long = 0
+    ): ReplyTask =
+        synchronized(lock) {
+            val at = now();
+            val s = state(at);
+            val t = owned(s, ticket.scope, ticket.taskId, ticket.claimId, TaskState.SEND_UNKNOWN)
+            val seg = ticketSegment(t, ticket)
+            if (seg.state != SegmentState.SEND_UNKNOWN) fail(DataError.INVALID_STATE)
+            markFailed(
+                s, t, at, cooldownUntilMillis,
+                t.segments.map {
+                    if (it.index == ticket.index) ReplySegment(
+                        it.index, it.textHash, SegmentState.PREPARED, originalText = it.originalText,
+                        inputSeed = it.inputSeed, verifiedInputPrefix = it.verifiedInputPrefix
+                    ) else it
+                }
+            )
+        }
 
-    fun failBeforeDispatch(scope: ConversationScope, taskId: String, claimId: String,
-                           cooldownUntilMillis: Long = 0): ReplyTask = synchronized(lock) {
-        val at = now(); val s = state(at); val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
-        markFailed(s, t, at, cooldownUntilMillis)
-    }
+    fun failBeforeDispatch(
+        scope: ConversationScope,
+        taskId: String,
+        claimId: String,
+        cooldownUntilMillis: Long = 0
+    ): ReplyTask =
+        synchronized(lock) {
+            val at = now();
+            val s = state(at);
+            val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
+            markFailed(s, t, at, cooldownUntilMillis)
+        }
 
-    private fun markFailed(s: State, t: ReplyTask, at: Long, cooldown: Long,
-                           segments: List<ReplySegment> = t.segments): ReplyTask {
+    private fun markFailed(
+        s: State,
+        t: ReplyTask,
+        at: Long,
+        cooldown: Long,
+        segments: List<ReplySegment> = t.segments
+    ): ReplyTask {
         val next = change(t, TaskState.FAILED, at, cooldown = cooldown, segments = segments)
-        replace(s, t, next); fact(DataFactKind.TASK_FAILED, next)
+        replace(s, t, next);
+        fact(DataFactKind.TASK_FAILED, next)
         return next
     }
 
-    private fun verifyTrigger(s: State, request: ReplyRequest) {
+    private fun verifyTrigger(
+        s: State,
+        request: ReplyRequest
+    ) {
         if (request.triggerMessageId == null) return
         val trigger = s.histories.singleOrNull { it.scope == request.scope }?.rows?.singleOrNull {
             it.stableMessageId == request.triggerMessageId
         } ?: fail(DataError.INVALID_EVIDENCE)
-        if (trigger.direction != Direction.INCOMING || trigger.qualifiedText() == null ||
-            trigger.contentRevision != request.triggerRevision) fail(DataError.INVALID_EVIDENCE)
+        if (trigger.direction != Direction.INCOMING ||
+            trigger.qualifiedText() == null ||
+            trigger.contentRevision != request.triggerRevision
+        ) fail(DataError.INVALID_EVIDENCE)
     }
-    private fun find(s: State, scope: ConversationScope, id: String) =
-        s.tasks.singleOrNull { it.request.scope == scope && it.request.taskId == id } ?: fail(DataError.NOT_FOUND)
-    private fun owned(s: State, scope: ConversationScope, id: String, claim: String, status: TaskState): ReplyTask =
-        find(s, scope, id).also { if (it.claimId != claim || it.state != status) fail(DataError.INVALID_STATE) }
-    private fun ticketSegment(t: ReplyTask, ticket: DispatchTicket): ReplySegment {
+
+    private fun find(
+        s: State,
+        scope: ConversationScope,
+        id: String
+    ) = s.tasks.singleOrNull { it.request.scope == scope && it.request.taskId == id } ?: fail(DataError.NOT_FOUND)
+
+    private fun owned(
+        s: State,
+        scope: ConversationScope,
+        id: String,
+        claim: String,
+        status: TaskState
+    ): ReplyTask = find(s, scope, id).also { if (it.claimId != claim || it.state != status) fail(DataError.INVALID_STATE) }
+
+    private fun ticketSegment(
+        t: ReplyTask,
+        ticket: DispatchTicket
+    ): ReplySegment {
         val seg = t.segments.getOrNull(ticket.index) ?: fail(DataError.INVALID_EVIDENCE)
-        if (t.claimId != ticket.claimId || seg.dispatchId != ticket.dispatchId || seg.textHash != ticket.textHash ||
-            seg.baseline?.rows != ticket.baseline?.rows)
+        if (t.claimId != ticket.claimId ||
+            seg.dispatchId != ticket.dispatchId ||
+            seg.textHash != ticket.textHash ||
+            seg.baseline?.rows != ticket.baseline?.rows
+        )
             fail(DataError.INVALID_EVIDENCE)
         return seg
     }
-    private fun change(t: ReplyTask, status: TaskState, at: Long, claim: String? = t.claimId,
-                       attempt: Int = t.attempt, cooldown: Long = t.cooldownUntilMillis,
-                       segments: List<ReplySegment> = t.segments,
-                       baseline: SendBaseline? = t.continuationBaseline,
-                       projection: String? = t.continuationProjection): ReplyTask {
+
+    private fun change(
+        t: ReplyTask,
+        status: TaskState,
+        at: Long,
+        claim: String? = t.claimId,
+        attempt: Int = t.attempt,
+        cooldown: Long = t.cooldownUntilMillis,
+        segments: List<ReplySegment> = t.segments,
+        baseline: SendBaseline? = t.continuationBaseline,
+        projection: String? = t.continuationProjection
+    ): ReplyTask {
         require(cooldown >= 0)
-        return ReplyTask(t.request, status, claim, attempt, t.createdAtMillis, maxOf(at, t.updatedAtMillis), cooldown,
-            segments, baseline, projection)
+        return ReplyTask(
+            t.request, status, claim, attempt, t.createdAtMillis, maxOf(at, t.updatedAtMillis), cooldown,
+            segments, baseline, projection
+        )
     }
-    private fun replace(s: State, old: ReplyTask, next: ReplyTask) =
-        persist(State(s.histories, s.tasks.map { if (it === old) next else it }, s.visits))
+
+    private fun replace(
+        s: State,
+        old: ReplyTask,
+        next: ReplyTask
+    ) = persist(State(s.histories, s.tasks.map { if (it === old) next else it }, s.visits))
 }

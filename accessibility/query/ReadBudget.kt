@@ -7,9 +7,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** No waiting queue: one platform query for the entire process, including reconnects. */
 internal class QueryAdmission {
     private val busy = AtomicBoolean(false)
+
     fun <T> run(block: () -> AccessibilityReadResult<T>): AccessibilityReadResult<T> {
         if (!busy.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
-        return try { block() } finally { busy.set(false) }
+        return try {
+            block()
+        } finally {
+            busy.set(false)
+        }
     }
 }
 
@@ -20,7 +25,10 @@ internal class ReadBudget(
     private val maxNanos: Long = 50_000_000L,
     private val clock: () -> Long = System::nanoTime
 ) {
-    init { require(maxNodes > 0 && maxDepth > 0 && maxNanos > 0) }
+    init {
+        require(maxNodes > 0 && maxDepth > 0 && maxNanos > 0)
+    }
+
     private val start = clock()
     private var attempts = 0
     var reason: ReadRejection? = null

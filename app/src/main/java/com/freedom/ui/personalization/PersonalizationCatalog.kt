@@ -2,7 +2,12 @@ package com.freedom.ui.personalization
 
 import com.freedom.ai.api.AiCatalog
 
-internal data class ChoiceGroup(val label: String, val choices: List<String>, val defaultIndex: Int, val ids: List<String>)
+internal data class ChoiceGroup(
+    val label: String,
+    val choices: List<String>,
+    val defaultIndex: Int,
+    val ids: List<String>
+)
 
 internal object PersonalizationCatalog {
     val groups = AiCatalog.dimensions.map { group ->

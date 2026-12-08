@@ -37,35 +37,48 @@ object OcrPerformanceDiagnostics {
     fun formatShape(shape: List<Int>): String =
         if (shape.isEmpty()) "UNAVAILABLE" else bounded(shape, MAX_SHAPE_DIMENSIONS) { it.toString() }
 
-    fun formatShapes(shapes: List<List<Int>>): String =
-        if (shapes.isEmpty()) "UNAVAILABLE" else bounded(shapes, MAX_SAMPLES, ::formatShape)
+    fun formatShapes(shapes: List<List<Int>>): String = if (shapes.isEmpty()) "UNAVAILABLE" else bounded(shapes, MAX_SAMPLES, ::formatShape)
 
-    fun formatLineTimes(times: List<Long>): String =
-        if (times.isEmpty()) "UNAVAILABLE" else bounded(times, MAX_SAMPLES) { it.toString() }
+    fun formatLineTimes(times: List<Long>): String = if (times.isEmpty()) "UNAVAILABLE" else bounded(times, MAX_SAMPLES) { it.toString() }
 
-    private fun <T> bounded(values: List<T>, limit: Int, render: (T) -> String): String {
+    private fun <T> bounded(
+        values: List<T>,
+        limit: Int,
+        render: (T) -> String
+    ): String {
         val shown = values.take(limit).joinToString(",", "[", "]", transform = render)
         return if (values.size > limit) "$shown(+${values.size - limit})" else shown
     }
 
     /** Older plugins and empty-result AIDL responses must not be interpreted as zero. */
-    fun fields(number: (String) -> Long?, series: (String) -> String?): Map<String, String> = buildMap {
-        numericFields.forEach { (label, key) ->
-            put(label, number(key)?.takeIf { it >= 0 }?.toString() ?: "UNAVAILABLE")
+    fun fields(
+        number: (String) -> Long?,
+        series: (String) -> String?
+    ): Map<String, String> =
+        buildMap {
+            numericFields.forEach { (label, key) ->
+                put(label, number(key)?.takeIf { it >= 0 }?.toString() ?: "UNAVAILABLE")
+            }
+            seriesFields.forEach { (label, key) ->
+                put(
+                    label,
+                    series(key)?.takeIf { value ->
+                        value.isNotEmpty() && value.length <= 2048 && value.all { it in '0'..'9' || it in "[],()+-" }
+                    } ?: "UNAVAILABLE"
+                )
+            }
         }
-        seriesFields.forEach { (label, key) ->
-            put(label, series(key)?.takeIf { value ->
-                value.isNotEmpty() && value.length <= 2048 && value.all { it in '0'..'9' || it in "[],()+-" }
-            } ?: "UNAVAILABLE")
-        }
-    }
 
-    fun formatFields(number: (String) -> Long?, series: (String) -> String?): String =
-        fields(number, series).entries.joinToString(";") { (label, value) -> "$label=$value" }
+    fun formatFields(
+        number: (String) -> Long?,
+        series: (String) -> String?
+    ): String = fields(number, series).entries.joinToString(";") { (label, value) -> "$label=$value" }
 }
 
 /** A per-attempt observation token. Late callbacks cannot report a completed call as running. */
-class OcrSlowCallObservation(private val startedAtMs: Long) {
+class OcrSlowCallObservation(
+    private val startedAtMs: Long
+) {
     private var finished = false
     private var reported = false
 

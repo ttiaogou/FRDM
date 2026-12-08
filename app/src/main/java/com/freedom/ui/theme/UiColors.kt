@@ -44,10 +44,14 @@ object UiColors {
 
 fun Context.color(resource: Int): Int = getColor(resource)
 
-fun Context.roundedBackground(color: Int, radiusDp: Float, strokeColor: Int? = null, strokeDp: Float = 1f) =
-    GradientDrawable().apply {
-        setColor(color)
-        val density = resources.displayMetrics.density
-        cornerRadius = radiusDp * density
-        if (strokeColor != null) setStroke((strokeDp * density).toInt().coerceAtLeast(1), strokeColor)
-    }
+fun Context.roundedBackground(
+    color: Int,
+    radiusDp: Float,
+    strokeColor: Int? = null,
+    strokeDp: Float = 1f
+) = GradientDrawable().apply {
+    setColor(color)
+    val density = resources.displayMetrics.density
+    cornerRadius = radiusDp * density
+    if (strokeColor != null) setStroke((strokeDp * density).toInt().coerceAtLeast(1), strokeColor)
+}

@@ -52,16 +52,17 @@ internal class GesturePolicyValidator(
         if (request.description.isBlank()) return "request_description_is_blank"
         val context = request.executionContext
         val coordinates = context.coordinateContext
-        if (coordinates.widthPixels <= 0 || coordinates.heightPixels <= 0 ||
-            !coordinates.density.isFinite() || coordinates.density <= 0f ||
-            coordinates.displayId < 0 || coordinates.rotationDegrees !in setOf(0, 90, 180, 270)
+        if (coordinates.widthPixels <= 0 ||
+            coordinates.heightPixels <= 0 ||
+            !coordinates.density.isFinite() ||
+            coordinates.density <= 0f ||
+            coordinates.displayId < 0 ||
+            coordinates.rotationDegrees !in setOf(0, 90, 180, 270)
         ) return "request_coordinate_context_invalid"
 
-        fun validDuration(durationMs: Long): Boolean =
-            durationMs in MIN_STROKE_DURATION_MS..MAX_STROKE_DURATION_MS
+        fun validDuration(durationMs: Long): Boolean = durationMs in MIN_STROKE_DURATION_MS..MAX_STROKE_DURATION_MS
 
-        fun validBounds(bounds: com.freedom.core.accessibility.api.ScreenRect): Boolean =
-            !bounds.isEmpty
+        fun validBounds(bounds: com.freedom.core.accessibility.api.ScreenRect): Boolean = !bounds.isEmpty
 
         return when (val intent = request.intent) {
             is GestureIntent.Tap -> when {
@@ -119,12 +120,15 @@ internal class GesturePolicyValidator(
     fun validate(command: GestureCommand): String? {
         if (command.id.isBlank()) return "command_id_is_blank"
         val metrics = runCatching(displayMetrics).getOrNull() ?: return "display_metrics_unavailable"
-        if (runCatching { metrics.toGestureCoordinateContext() }.getOrNull() != command.executionContext.coordinateContext) return "coordinate_context_changed"
+        if (runCatching { metrics.toGestureCoordinateContext() }.getOrNull() !=
+            command.executionContext.coordinateContext
+        ) return "coordinate_context_changed"
         if (metrics.widthPixels <= 0 || metrics.heightPixels <= 0) return "invalid_display_size"
         if (!metrics.density.isFinite() || metrics.density <= 0f) return "invalid_display_density"
 
         val region = command.validationRegion
-        if (region.left < 0f || region.top < 0f ||
+        if (region.left < 0f ||
+            region.top < 0f ||
             region.right >= metrics.widthPixels.toFloat() ||
             region.bottom >= metrics.heightPixels.toFloat()
         ) return "validation_region_outside_display"
@@ -190,7 +194,8 @@ internal class GesturePolicyValidator(
                 }
                 for (point in points) {
                     if (!point.x.isFinite() || !point.y.isFinite()) return "non_finite_coordinate_$index"
-                    if (point.x < 0f || point.y < 0f ||
+                    if (point.x < 0f ||
+                        point.y < 0f ||
                         point.x >= metrics.widthPixels.toFloat() ||
                         point.y >= metrics.heightPixels.toFloat()
                     ) return "coordinate_outside_display_$index"
@@ -309,10 +314,15 @@ internal class GesturePolicyValidator(
         return total
     }
 
-    private fun distance(first: GesturePoint, second: GesturePoint): Double =
-        hypot((second.x - first.x).toDouble(), (second.y - first.y).toDouble())
+    private fun distance(
+        first: GesturePoint,
+        second: GesturePoint
+    ): Double = hypot((second.x - first.x).toDouble(), (second.y - first.y).toDouble())
 
-    private fun validateTiming(stroke: GestureStrokeSpec, index: Int): String? {
+    private fun validateTiming(
+        stroke: GestureStrokeSpec,
+        index: Int
+    ): String? {
         if (stroke.durationMs <= 0L || stroke.startDelayMs < 0L) return "invalid_stroke_timing_$index"
         if (stroke.durationMs > MAX_STROKE_DURATION_MS || stroke.startDelayMs > MAX_STROKE_DELAY_MS) {
             return "stroke_timing_out_of_range_$index"
@@ -325,25 +335,31 @@ internal class GesturePolicyValidator(
         return null
     }
 
-    private fun GesturePathCommand?.asStartPoint(): GesturePoint? = when (this) {
-        is GesturePathCommand.MoveTo -> point
-        else -> null
-    }
+    private fun GesturePathCommand?.asStartPoint(): GesturePoint? =
+        when (this) {
+            is GesturePathCommand.MoveTo -> point
+            else -> null
+        }
 
-    private fun GesturePathCommand?.asEndPoint(): GesturePoint? = when (this) {
-        is GesturePathCommand.MoveTo -> point
-        is GesturePathCommand.LineTo -> point
-        is GesturePathCommand.CubicTo -> end
-        null -> null
-    }
+    private fun GesturePathCommand?.asEndPoint(): GesturePoint? =
+        when (this) {
+            is GesturePathCommand.MoveTo -> point
+            is GesturePathCommand.LineTo -> point
+            is GesturePathCommand.CubicTo -> end
+            null -> null
+        }
 
-    private fun GesturePathCommand.geometryPoints(): List<GesturePoint> = when (this) {
-        is GesturePathCommand.MoveTo -> listOf(point)
-        is GesturePathCommand.LineTo -> listOf(point)
-        is GesturePathCommand.CubicTo -> listOf(control1, control2, end)
-    }
+    private fun GesturePathCommand.geometryPoints(): List<GesturePoint> =
+        when (this) {
+            is GesturePathCommand.MoveTo -> listOf(point)
+            is GesturePathCommand.LineTo -> listOf(point)
+            is GesturePathCommand.CubicTo -> listOf(control1, control2, end)
+        }
 
-    private fun samePoint(first: GesturePoint, second: GesturePoint): Boolean =
+    private fun samePoint(
+        first: GesturePoint,
+        second: GesturePoint
+    ): Boolean =
         abs(first.x - second.x) <= CONTINUATION_JOIN_TOLERANCE_PX &&
             abs(first.y - second.y) <= CONTINUATION_JOIN_TOLERANCE_PX
 

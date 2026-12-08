@@ -12,14 +12,18 @@ internal class ValidatedGestureRequest private constructor(
 ) {
     internal companion object {
         /** Call only after GesturePolicyValidator.validateRequestFields has succeeded. */
-        internal fun issueAfterValidation(request: GestureIntentRequest): ValidatedGestureRequest =
-            ValidatedGestureRequest(request)
+        internal fun issueAfterValidation(request: GestureIntentRequest): ValidatedGestureRequest = ValidatedGestureRequest(request)
     }
 }
 
 internal sealed interface GestureRequestValidationResult {
-    data class Accepted(val request: ValidatedGestureRequest) : GestureRequestValidationResult
-    data class Rejected(val reason: String) : GestureRequestValidationResult
+    data class Accepted(
+        val request: ValidatedGestureRequest
+    ) : GestureRequestValidationResult
+
+    data class Rejected(
+        val reason: String
+    ) : GestureRequestValidationResult
 }
 
 /**
@@ -31,13 +35,16 @@ internal class ApprovedGestureCommand private constructor(
 ) {
     internal companion object {
         /** Production call site is restricted to GesturePolicyValidator.validateAndApprove. */
-        internal fun issueAfterValidation(command: GestureCommand): ApprovedGestureCommand =
-            ApprovedGestureCommand(command)
+        internal fun issueAfterValidation(command: GestureCommand): ApprovedGestureCommand = ApprovedGestureCommand(command)
     }
 }
 
 internal sealed interface GestureCommandValidationResult {
-    data class Approved(val command: ApprovedGestureCommand) : GestureCommandValidationResult
-    data class Rejected(val reason: String) : GestureCommandValidationResult
-}
+    data class Approved(
+        val command: ApprovedGestureCommand
+    ) : GestureCommandValidationResult
 
+    data class Rejected(
+        val reason: String
+    ) : GestureCommandValidationResult
+}

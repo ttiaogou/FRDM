@@ -21,12 +21,21 @@ data class ScreenRect(
     val isEmpty: Boolean get() = width == 0 || height == 0
 }
 
-data class GesturePoint(val x: Float, val y: Float)
+data class GesturePoint(
+    val x: Float,
+    val y: Float
+)
 
 /** Commands retain the original path shape without exposing android.graphics.Path. */
 sealed interface GesturePathCommand {
-    data class MoveTo(val point: GesturePoint) : GesturePathCommand
-    data class LineTo(val point: GesturePoint) : GesturePathCommand
+    data class MoveTo(
+        val point: GesturePoint
+    ) : GesturePathCommand
+
+    data class LineTo(
+        val point: GesturePoint
+    ) : GesturePathCommand
+
     data class CubicTo(
         val control1: GesturePoint,
         val control2: GesturePoint,
@@ -52,12 +61,21 @@ data class GestureStrokeSpec(
 }
 
 internal data class GestureSpec(
-    val commands: List<GesturePathCommand>, val durationMs: Long,
-    val startDelayMs: Long = 0L, val willContinue: Boolean = false,
+    val commands: List<GesturePathCommand>,
+    val durationMs: Long,
+    val startDelayMs: Long = 0L,
+    val willContinue: Boolean = false,
     val additionalStrokes: List<GestureStrokeSpec> = emptyList()
 ) {
-    init { require(commands.isNotEmpty() && durationMs > 0 && startDelayMs >= 0) }
+    init {
+        require(commands.isNotEmpty() && durationMs > 0 && startDelayMs >= 0)
+    }
 }
+
 internal enum class GestureCompletion { COMPLETED, CANCELLED }
-internal fun interface GestureResultListener { fun onResult(result: GestureCompletion) }
+
+internal fun interface GestureResultListener {
+    fun onResult(result: GestureCompletion)
+}
+
 internal enum class GestureSubmission { ACCEPTED, DEFERRED_NOT_READY, REJECTED }

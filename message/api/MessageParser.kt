@@ -9,56 +9,101 @@ import com.freedom.runtime.api.OperationAuthorization
 import com.freedom.runtime.api.PageSnapshot
 
 enum class MessageDirection { INCOMING, OUTGOING, UNKNOWN }
+
 enum class DirectionEvidence { SAME_ROOT_AVATAR, AMBIGUOUS }
+
 enum class MessageKind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, SYSTEM, UNKNOWN }
+
 enum class ContentQuality { VERIFIED, UNEXPOSED, AMBIGUOUS, NOT_TEXT }
+
 enum class TokenKind { TEXT, EMOJI, PLACEHOLDER }
+
 enum class TokenSource { NODE, OCR_LINE, OCR_REGION }
+
 /** Coverage of the original content, not an accuracy guarantee. PARTIAL can contain
  * independently verified text even when graphics or other lines remain unresolved. */
 enum class ProjectionStatus { COMPLETE, PARTIAL, NONE }
+
 enum class OcrBatchStatus { NOT_REQUESTED, COMPLETE, PARTIAL, FAILED, STALE }
+
 enum class OcrFailure {
-    CAPTURE_UNAVAILABLE, STALE, BUDGET, RECOGNITION_FAILED, INVALID_RESULT,
-    NO_TEXT, AMBIGUOUS, LOW_CONFIDENCE, NON_TEXT
+    CAPTURE_UNAVAILABLE,
+    STALE,
+    BUDGET,
+    RECOGNITION_FAILED,
+    INVALID_RESULT,
+    NO_TEXT,
+    AMBIGUOUS,
+    LOW_CONFIDENCE,
+    NON_TEXT
 }
+
 /** AUXILIARY is a fully observed row with no positive message payload; never a message. */
 enum class RowStatus { CONFIRMED, UNKNOWN_DIRECTION, UNRESOLVED, OCR_REQUIRED, AUXILIARY }
+
 enum class ObservationStatus { COMPLETE, PARTIAL, OCR_REQUIRED, NOT_CHAT, NO_UNIQUE_LIST, TRUNCATED, STALE }
 
 /** Scope identifies one detached observation, not a permanent conversation identity. */
 data class MessageObservationId(
-    val generation: Long, val version: Long, val connection: Long,
-    val configuration: Long, val windowId: Int, val revision: Long, val capturedAtMillis: Long
+    val generation: Long,
+    val version: Long,
+    val connection: Long,
+    val configuration: Long,
+    val windowId: Int,
+    val revision: Long,
+    val capturedAtMillis: Long
 )
 
 /** Deliberately not a data class: ordinary diagnostic formatting must not dump message text. */
-class MessageToken(val kind: TokenKind, val value: String,
-                   val lineIndex: Int? = null, val lineBounds: ScreenBounds? = null,
-                   val source: TokenSource = TokenSource.NODE,
-                   val verified: Boolean = kind == TokenKind.TEXT,
-                   val visualRegions: List<ScreenBounds> = emptyList())
+class MessageToken(
+    val kind: TokenKind,
+    val value: String,
+    val lineIndex: Int? = null,
+    val lineBounds: ScreenBounds? = null,
+    val source: TokenSource = TokenSource.NODE,
+    val verified: Boolean = kind == TokenKind.TEXT,
+    val visualRegions: List<ScreenBounds> = emptyList()
+)
 
 /** Crop-local line/region evidence; no diagnostic formatting of raw chat data. */
-class OcrRegionRead(val area: ScreenBounds, val observed: ScreenBounds, val confidence: Float,
-                    val text: String)
-class OcrLineEvidence(val index: Int, val bounds: ScreenBounds, val confidence: Float,
-                      val visualRegions: List<ScreenBounds>, val projectionStatus: ProjectionStatus,
-                      val regionReads: List<OcrRegionRead>,
-                      /** Only text admitted from this line or independently verified regions. */
-                      val projectedText: String? = null,
-                      /** Minimum supporting OCR score, not the mean and not a probability of correctness. */
-                      val projectionConfidence: Float? = null,
-                      val failure: OcrFailure? = null)
-class MessageOcrEvidence(val lines: List<OcrLineEvidence>, val visualRegions: List<ScreenBounds>,
-                         val failure: OcrFailure?) {
+class OcrRegionRead(
+    val area: ScreenBounds,
+    val observed: ScreenBounds,
+    val confidence: Float,
+    val text: String
+)
+
+class OcrLineEvidence(
+    val index: Int,
+    val bounds: ScreenBounds,
+    val confidence: Float,
+    val visualRegions: List<ScreenBounds>,
+    val projectionStatus: ProjectionStatus,
+    val regionReads: List<OcrRegionRead>,
+    /** Only text admitted from this line or independently verified regions. */
+    val projectedText: String? = null,
+    /** Minimum supporting OCR score, not the mean and not a probability of correctness. */
+    val projectionConfidence: Float? = null,
+    val failure: OcrFailure? = null
+)
+
+class MessageOcrEvidence(
+    val lines: List<OcrLineEvidence>,
+    val visualRegions: List<ScreenBounds>,
+    val failure: OcrFailure?
+) {
     val includedLineIndices: List<Int> get() = lines.filter { it.projectedText != null }.map { it.index }
     val excludedLineIndices: List<Int> get() = lines.filter { it.projectedText == null }.map { it.index }
     val projectionConfidence: Float? get() = lines.mapNotNull { it.projectionConfidence }.minOrNull()
+
     /** Empty, ambiguous and low-confidence content are not OCR execution failures. */
     val executionFailure: OcrFailure? get() = (listOfNotNull(failure) + lines.mapNotNull { it.failure })
-        .firstOrNull { it in setOf(OcrFailure.CAPTURE_UNAVAILABLE, OcrFailure.STALE, OcrFailure.BUDGET,
-            OcrFailure.RECOGNITION_FAILED, OcrFailure.INVALID_RESULT) }
+        .firstOrNull {
+            it in setOf(
+                OcrFailure.CAPTURE_UNAVAILABLE, OcrFailure.STALE, OcrFailure.BUDGET,
+                OcrFailure.RECOGNITION_FAILED, OcrFailure.INVALID_RESULT
+            )
+        }
 }
 
 class MessageRow internal constructor(
@@ -100,9 +145,11 @@ class MessageObservation internal constructor(
 ) {
     /** Content uncertainty alone does not invalidate the structural observation.
      * Truncated, stale, foreign or ambiguous rows cannot enter the transaction. */
-    val structureComplete: Boolean get() = chatCandidate && listBounds != null &&
+    val structureComplete: Boolean get() = chatCandidate &&
+        listBounds != null &&
         status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED) &&
-        ocrStatus != OcrBatchStatus.STALE && rows.all { it.structureConfirmed }
+        ocrStatus != OcrBatchStatus.STALE &&
+        rows.all { it.structureConfirmed }
 }
 
 /** Read-only shared entry for the current Momo implementation.
@@ -114,7 +161,11 @@ object MessageParser {
 
     /** Worker-thread read using the existing process OcrManager. Caller confirms the conversation;
      * capture is requested only for rows with proven body geometry. */
-    fun parse(page: PageSnapshot, runtime: PublicRuntime, authorization: OperationAuthorization,
-              ocr: OcrManager, isRequestCurrent: () -> Boolean): MessageObservation =
-        MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, isRequestCurrent)
+    fun parse(
+        page: PageSnapshot,
+        runtime: PublicRuntime,
+        authorization: OperationAuthorization,
+        ocr: OcrManager,
+        isRequestCurrent: () -> Boolean
+    ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, isRequestCurrent)
 }

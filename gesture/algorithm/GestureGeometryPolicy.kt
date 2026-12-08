@@ -47,8 +47,11 @@ object GestureGeometryPolicy {
         density: Float,
         edgeGuardDp: Float = DEFAULT_SYSTEM_EDGE_GUARD_DP
     ): ScreenRect? {
-        if (displayBounds.isEmpty || !density.isFinite() || density <= 0f ||
-            !edgeGuardDp.isFinite() || edgeGuardDp < 0f
+        if (displayBounds.isEmpty ||
+            !density.isFinite() ||
+            density <= 0f ||
+            !edgeGuardDp.isFinite() ||
+            edgeGuardDp < 0f
         ) return null
         val guardPx = ceil(density * edgeGuardDp).toInt()
         if (displayBounds.width <= guardPx * 2 + 2 ||
@@ -137,8 +140,10 @@ object GestureGeometryPolicy {
         random: Random = Random.Default,
         durationMs: Long = DEFAULT_MOVEMENT_DURATION_MS
     ): BezierSwipePlan? {
-        if (bounds.isEmpty || bounds.width < MIN_SWIPE_WIDTH_PX ||
-            bounds.height < MIN_SWIPE_HEIGHT_PX || durationMs < MIN_CONTINUOUS_STROKE_DURATION_MS
+        if (bounds.isEmpty ||
+            bounds.width < MIN_SWIPE_WIDTH_PX ||
+            bounds.height < MIN_SWIPE_HEIGHT_PX ||
+            durationMs < MIN_CONTINUOUS_STROKE_DURATION_MS
         ) return null
 
         val safeBounds = insetBounds(
@@ -211,11 +216,18 @@ object GestureGeometryPolicy {
         microPerturbationPathSteps: Int = 100,
         random: Random = Random.Default
     ): BezierSwipePlan? {
-        if (bounds.isEmpty || durationMs <= 0L || !density.isFinite() || density <= 0f ||
-            !curveOffsetRatio.isFinite() || curveOffsetRatio < 0f ||
-            !microPerturbationFrequencyHz.isFinite() || microPerturbationFrequencyHz < 0f ||
-            !maxCurveOffsetRatio.isFinite() || maxCurveOffsetRatio <= 0f ||
-            !microPerturbationAmplitudePx.isFinite() || microPerturbationAmplitudePx < 0f
+        if (bounds.isEmpty ||
+            durationMs <= 0L ||
+            !density.isFinite() ||
+            density <= 0f ||
+            !curveOffsetRatio.isFinite() ||
+            curveOffsetRatio < 0f ||
+            !microPerturbationFrequencyHz.isFinite() ||
+            microPerturbationFrequencyHz < 0f ||
+            !maxCurveOffsetRatio.isFinite() ||
+            maxCurveOffsetRatio <= 0f ||
+            !microPerturbationAmplitudePx.isFinite() ||
+            microPerturbationAmplitudePx < 0f
         ) return null
 
         val horizontalInset = maxOf(ceil(8f * density).toInt(), ceil(bounds.width * 0.04f).toInt())
@@ -330,12 +342,13 @@ object GestureGeometryPolicy {
     fun sampledCurveToBezierCommands(
         points: List<GesturePoint>,
         bounds: ScreenRect
-    ): List<GesturePathCommand>? = sampledCurveToBezierCommandsRange(
-        points = points,
-        bounds = bounds,
-        startIndex = 0,
-        endIndex = points.lastIndex
-    )
+    ): List<GesturePathCommand>? =
+        sampledCurveToBezierCommandsRange(
+            points = points,
+            bounds = bounds,
+            startIndex = 0,
+            endIndex = points.lastIndex
+        )
 
     /**
      * Creates five contiguous path phases whose arc-length fractions are approximately
@@ -393,7 +406,8 @@ object GestureGeometryPolicy {
         val durations = LongArray(SPEED_PHASE_DURATION_FRACTIONS.size)
         var allocatedDuration = 0L
         for (index in 0 until durations.lastIndex) {
-            durations[index] = (durationMs * SPEED_PHASE_DURATION_FRACTIONS[index]).roundToLong()
+            durations[index] = (durationMs * SPEED_PHASE_DURATION_FRACTIONS[index])
+                .roundToLong()
                 .coerceAtLeast(1L)
             allocatedDuration += durations[index]
         }
@@ -446,8 +460,13 @@ object GestureGeometryPolicy {
         startIndex: Int,
         endIndex: Int
     ): List<GesturePathCommand>? {
-        if (points.size < 2 || bounds.isEmpty || bounds.width < 2 || bounds.height < 2 ||
-            startIndex < 0 || endIndex > points.lastIndex || endIndex - startIndex < 1
+        if (points.size < 2 ||
+            bounds.isEmpty ||
+            bounds.width < 2 ||
+            bounds.height < 2 ||
+            startIndex < 0 ||
+            endIndex > points.lastIndex ||
+            endIndex - startIndex < 1
         ) return null
         if (points.any { !it.isInside(bounds) }) return null
         val minX = bounds.left.toFloat()
@@ -494,8 +513,10 @@ object GestureGeometryPolicy {
         maxAbsOffsetPx: Float,
         random: Random = Random.Default
     ): Float? {
-        if (!sigmaPx.isFinite() || sigmaPx <= 0f ||
-            !maxAbsOffsetPx.isFinite() || maxAbsOffsetPx <= 0f
+        if (!sigmaPx.isFinite() ||
+            sigmaPx <= 0f ||
+            !maxAbsOffsetPx.isFinite() ||
+            maxAbsOffsetPx <= 0f
         ) return null
         repeat(MAX_GAUSSIAN_REJECTION_ATTEMPTS) {
             val first = random.nextDouble().coerceAtLeast(MIN_BOX_MULLER_U1)
@@ -579,8 +600,11 @@ object GestureGeometryPolicy {
         horizontalInsetPx: Float,
         verticalInsetPx: Float
     ): ScreenRect? {
-        if (bounds.isEmpty || !horizontalInsetPx.isFinite() || !verticalInsetPx.isFinite() ||
-            horizontalInsetPx < 0f || verticalInsetPx < 0f
+        if (bounds.isEmpty ||
+            !horizontalInsetPx.isFinite() ||
+            !verticalInsetPx.isFinite() ||
+            horizontalInsetPx < 0f ||
+            verticalInsetPx < 0f
         ) return null
         val left = ceil(bounds.left + horizontalInsetPx).toInt()
         val top = ceil(bounds.top + verticalInsetPx).toInt()
@@ -596,27 +620,31 @@ object GestureGeometryPolicy {
         control2: GesturePoint,
         end: GesturePoint,
         steps: Int
-    ): List<GesturePoint> = (0..steps).map { step ->
-        val progress = step.toFloat() / steps.toFloat()
-        val inverse = 1f - progress
-        val inverseSquared = inverse * inverse
-        val progressSquared = progress * progress
-        GesturePoint(
-            x = inverseSquared * inverse * start.x +
-                3f * inverseSquared * progress * control1.x +
-                3f * inverse * progressSquared * control2.x +
-                progressSquared * progress * end.x,
-            y = inverseSquared * inverse * start.y +
-                3f * inverseSquared * progress * control1.y +
-                3f * inverse * progressSquared * control2.y +
-                progressSquared * progress * end.y
-        )
-    }
+    ): List<GesturePoint> =
+        (0..steps).map { step ->
+            val progress = step.toFloat() / steps.toFloat()
+            val inverse = 1f - progress
+            val inverseSquared = inverse * inverse
+            val progressSquared = progress * progress
+            GesturePoint(
+                x = inverseSquared * inverse * start.x +
+                    3f * inverseSquared * progress * control1.x +
+                    3f * inverse * progressSquared * control2.x +
+                    progressSquared * progress * end.x,
+                y = inverseSquared * inverse * start.y +
+                    3f * inverseSquared * progress * control1.y +
+                    3f * inverse * progressSquared * control2.y +
+                    progressSquared * progress * end.y
+            )
+        }
 
-    private fun easeInOut(progress: Float): Float =
-        0.5f - cos(PI * progress.toDouble()).toFloat() / 2f
+    private fun easeInOut(progress: Float): Float = 0.5f - cos(PI * progress.toDouble()).toFloat() / 2f
 
-    private fun randomBetween(minimum: Float, maximum: Float, random: Random): Float {
+    private fun randomBetween(
+        minimum: Float,
+        maximum: Float,
+        random: Random
+    ): Float {
         require(minimum <= maximum)
         return if (minimum == maximum) minimum else minimum + random.nextFloat() * (maximum - minimum)
     }
@@ -630,10 +658,18 @@ object GestureGeometryPolicy {
     private fun GesturePoint.isInside(bounds: ScreenRect): Boolean =
         isInside(bounds.left.toFloat(), bounds.top.toFloat(), (bounds.right - 1).toFloat(), (bounds.bottom - 1).toFloat())
 
-    private fun GesturePoint.isInside(left: Float, top: Float, right: Float, bottom: Float): Boolean =
-        x.isFinite() && y.isFinite() && x >= left && x <= right && y >= top && y <= bottom
+    private fun GesturePoint.isInside(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float
+    ): Boolean = x.isFinite() && y.isFinite() && x >= left && x <= right && y >= top && y <= bottom
 
-    private fun intersect(first: ScreenRect, second: ScreenRect, third: ScreenRect): ScreenRect? {
+    private fun intersect(
+        first: ScreenRect,
+        second: ScreenRect,
+        third: ScreenRect
+    ): ScreenRect? {
         val bounds = ScreenRect(
             left = maxOf(first.left, second.left, third.left),
             top = maxOf(first.top, second.top, third.top),
@@ -657,6 +693,7 @@ object GestureGeometryPolicy {
     private const val MIN_PROFILE_PATH_LENGTH_PX = 1.0
     private const val MIN_CONTINUOUS_STROKE_DURATION_MS = 5L
     private const val DEFAULT_MOVEMENT_DURATION_MS = 500L
+
     // The 8/17/50/17/8 distance and 15/20/30/20/15 time profiles create
     // increasing speed through the first three phases and matching deceleration.
     val SPEED_PHASE_DISTANCE_FRACTIONS = listOf(0.08, 0.17, 0.50, 0.17, 0.08)

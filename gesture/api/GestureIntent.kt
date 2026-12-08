@@ -96,7 +96,9 @@ fun DisplayMetricsSnapshot.toGestureCoordinateContext(): GestureCoordinateContex
         rotationDegrees = rotationDegrees
     )
 
-data class GestureExecutionContext(val coordinateContext: GestureCoordinateContext)
+data class GestureExecutionContext(
+    val coordinateContext: GestureCoordinateContext
+)
 
 data class GestureIntentRequest(
     val id: String,
@@ -104,4 +106,5 @@ data class GestureIntentRequest(
     val executionContext: GestureExecutionContext,
     val description: String = "gesture"
 )
+
 enum class GestureKind { TAP, DOUBLE_TAP, LONG_PRESS, SWIPE, DRAG, CUSTOM }

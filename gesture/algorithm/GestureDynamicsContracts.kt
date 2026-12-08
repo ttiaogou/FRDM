@@ -20,12 +20,15 @@ enum class GestureVelocityCurve {
 enum class GestureMotionMode {
     /** Fixed duration; easing curve determines normalized distance over time. */
     DURATION_DRIVEN,
+
     /** Fixed duration and distance; solve the peak velocity from speed/acceleration constraints. */
     KINEMATIC_LIMITED
 }
 
 enum class GestureAxis { HORIZONTAL, VERTICAL, FREE_ANGLE }
+
 enum class GestureCurveBend { POSITIVE_NORMAL, NEGATIVE_NORMAL, RANDOM }
+
 enum class GestureToolType { FINGER, STYLUS, MOUSE, UNKNOWN }
 
 data class GesturePlatformCapabilityReport(
@@ -89,19 +92,30 @@ data class GestureSwipeRandomizationProfile(
     val accelerationVariationRatio: Float = 0.10f,
     val decelerationVariationRatio: Float = 0.10f
 ) {
-    fun isValid(): Boolean = listOf(
-        startJitterSigmaPx, startJitterMaxAbsPx, endJitterSigmaPx, endJitterMaxAbsPx
-    ).all { it.isFinite() && it in 0f..100f } &&
-        distanceVariationRatio.isFinite() && distanceVariationRatio in 0f..0.10f &&
-        directionOffsetVariationDegrees.isFinite() && directionOffsetVariationDegrees in 0f..8f &&
-        pathRotationVariationDegrees.isFinite() && pathRotationVariationDegrees in 0f..5f &&
-        curveAmplitudeVariationRatio.isFinite() && curveAmplitudeVariationRatio in 0f..0.50f &&
-        durationVariationRatio.isFinite() && durationVariationRatio in 0f..0.20f &&
-        initialVelocityVariationRatio.isFinite() && initialVelocityVariationRatio in 0f..0.30f &&
-        maximumVelocityVariationRatio.isFinite() && maximumVelocityVariationRatio in 0f..0.30f &&
-        releaseVelocityVariationRatio.isFinite() && releaseVelocityVariationRatio in 0f..0.30f &&
-        accelerationVariationRatio.isFinite() && accelerationVariationRatio in 0f..0.30f &&
-        decelerationVariationRatio.isFinite() && decelerationVariationRatio in 0f..0.30f
+    fun isValid(): Boolean =
+        listOf(
+            startJitterSigmaPx, startJitterMaxAbsPx, endJitterSigmaPx, endJitterMaxAbsPx
+        ).all { it.isFinite() && it in 0f..100f } &&
+            distanceVariationRatio.isFinite() &&
+            distanceVariationRatio in 0f..0.10f &&
+            directionOffsetVariationDegrees.isFinite() &&
+            directionOffsetVariationDegrees in 0f..8f &&
+            pathRotationVariationDegrees.isFinite() &&
+            pathRotationVariationDegrees in 0f..5f &&
+            curveAmplitudeVariationRatio.isFinite() &&
+            curveAmplitudeVariationRatio in 0f..0.50f &&
+            durationVariationRatio.isFinite() &&
+            durationVariationRatio in 0f..0.20f &&
+            initialVelocityVariationRatio.isFinite() &&
+            initialVelocityVariationRatio in 0f..0.30f &&
+            maximumVelocityVariationRatio.isFinite() &&
+            maximumVelocityVariationRatio in 0f..0.30f &&
+            releaseVelocityVariationRatio.isFinite() &&
+            releaseVelocityVariationRatio in 0f..0.30f &&
+            accelerationVariationRatio.isFinite() &&
+            accelerationVariationRatio in 0f..0.30f &&
+            decelerationVariationRatio.isFinite() &&
+            decelerationVariationRatio in 0f..0.30f
 
     companion object {
         val DETERMINISTIC = GestureSwipeRandomizationProfile(
@@ -139,9 +153,13 @@ data class GestureTouchProfile(
     val contactHeightPx: Float = 8f,
     val toolType: GestureToolType = GestureToolType.FINGER
 ) {
-    fun isValid(): Boolean = pressure.isFinite() && pressure in 0f..1f &&
-        contactWidthPx.isFinite() && contactWidthPx in 0f..256f &&
-        contactHeightPx.isFinite() && contactHeightPx in 0f..256f
+    fun isValid(): Boolean =
+        pressure.isFinite() &&
+            pressure in 0f..1f &&
+            contactWidthPx.isFinite() &&
+            contactWidthPx in 0f..256f &&
+            contactHeightPx.isFinite() &&
+            contactHeightPx in 0f..256f
 }
 
 data class GestureDynamicsSettings(

@@ -20,7 +20,11 @@ import java.net.URL
 import java.security.MessageDigest
 
 sealed interface OcrPluginInstallAction {
-    data class InstallerOpened(val packageName: String, val versionName: String) : OcrPluginInstallAction
+    data class InstallerOpened(
+        val packageName: String,
+        val versionName: String
+    ) : OcrPluginInstallAction
+
     data object UnknownSourcesPermissionRequired : OcrPluginInstallAction
 }
 
@@ -64,7 +68,10 @@ data class OcrPluginCatalogEntry(
  * the host app's private files directory
  * and passed to Android's normal package installer (install/uninstall are never silent).
  */
-class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
+class OcrPluginInstaller(
+    context: Context,
+    private val catalogUrl: String
+) {
     private val appContext = context.applicationContext
     private val catalogCache = File(appContext.filesDir, CATALOG_CACHE_NAME)
     val catalogConfigured: Boolean get() = catalogUrl.isNotBlank()
@@ -138,7 +145,10 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
     }
 
     /** Starts Android's package installer. Invoke from an Activity's main thread. */
-    fun requestSystemInstall(activity: Activity, downloaded: DownloadedOcrPluginApk): OcrPluginInstallAction {
+    fun requestSystemInstall(
+        activity: Activity,
+        downloaded: DownloadedOcrPluginApk
+    ): OcrPluginInstallAction {
         require(Build.VERSION.SDK_INT >= 26) { "OCR 插件要求 Android API 26 或更高版本" }
         requireInstallableVersion(downloaded.packageName, downloaded.versionCode)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
@@ -161,7 +171,10 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
         return OcrPluginInstallAction.InstallerOpened(downloaded.packageName, downloaded.versionName)
     }
 
-    private fun requireInstallableVersion(packageName: String, versionCode: Long) {
+    private fun requireInstallableVersion(
+        packageName: String,
+        versionCode: Long
+    ) {
         require(isFreedomOcrPackage(packageName) && packageName != appContext.packageName) { "仅允许安装 Freedom OCR 专属插件" }
         val installed = readOcrPackageRevision(appContext, packageName)
         require(isOcrPluginVersionInstallable(installed?.versionCode, versionCode)) { "拒绝插件版本降级" }
@@ -229,39 +242,51 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
     }
 
     @Suppress("DEPRECATION")
-    private fun signingFlags(): Int = if (Build.VERSION.SDK_INT >= 28) {
-        PackageManager.GET_SIGNING_CERTIFICATES
-    } else PackageManager.GET_SIGNATURES
+    private fun signingFlags(): Int =
+        if (Build.VERSION.SDK_INT >= 28) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else PackageManager.GET_SIGNATURES
 
-    private fun hostSigningInfo(): PackageInfo = if (Build.VERSION.SDK_INT >= 33) {
-        appContext.packageManager.getPackageInfo(appContext.packageName,
-            PackageManager.PackageInfoFlags.of(signingFlags().toLong()))
-    } else {
-        @Suppress("DEPRECATION")
-        appContext.packageManager.getPackageInfo(appContext.packageName, signingFlags())
-    }
+    private fun hostSigningInfo(): PackageInfo =
+        if (Build.VERSION.SDK_INT >= 33) {
+            appContext.packageManager.getPackageInfo(
+                appContext.packageName,
+                PackageManager.PackageInfoFlags.of(signingFlags().toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appContext.packageManager.getPackageInfo(appContext.packageName, signingFlags())
+        }
 
-    private fun packageInfoFromArchive(apkFile: File) = if (Build.VERSION.SDK_INT >= 33) {
-        appContext.packageManager.getPackageArchiveInfo(
-            apkFile.absolutePath,
-            PackageManager.PackageInfoFlags.of(signingFlags().toLong()),
-        ) ?: throw OcrPluginException("无法读取已下载的 OCR 插件 APK")
-    } else {
-        @Suppress("DEPRECATION")
-        appContext.packageManager.getPackageArchiveInfo(apkFile.absolutePath, signingFlags())
-            ?: throw OcrPluginException("无法读取已下载的 OCR 插件 APK")
-    }
+    private fun packageInfoFromArchive(apkFile: File) =
+        if (Build.VERSION.SDK_INT >= 33) {
+            appContext.packageManager.getPackageArchiveInfo(
+                apkFile.absolutePath,
+                PackageManager.PackageInfoFlags.of(signingFlags().toLong()),
+            ) ?: throw OcrPluginException("无法读取已下载的 OCR 插件 APK")
+        } else {
+            @Suppress("DEPRECATION")
+            appContext.packageManager.getPackageArchiveInfo(apkFile.absolutePath, signingFlags())
+                ?: throw OcrPluginException("无法读取已下载的 OCR 插件 APK")
+        }
 
     @Suppress("DEPRECATION")
     private fun currentSignerDigests(info: PackageInfo): Set<String> {
         val signers = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
-        return signers.orEmpty().map { signature ->
-            MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
-                .joinToString("") { "%02x".format(it) }
-        }.toSet()
+        return signers
+            .orEmpty()
+            .map { signature ->
+                MessageDigest
+                    .getInstance("SHA-256")
+                    .digest(signature.toByteArray())
+                    .joinToString("") { "%02x".format(it) }
+            }.toSet()
     }
 
-    private fun downloadText(rawUrl: String, maxBytes: Int): String {
+    private fun downloadText(
+        rawUrl: String,
+        maxBytes: Int
+    ): String {
         val connection = openConnection(rawUrl)
         try {
             val length = connection.contentLengthLong
@@ -286,7 +311,11 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
         }
     }
 
-    private fun downloadFile(rawUrl: String, destination: File, maxBytes: Long) {
+    private fun downloadFile(
+        rawUrl: String,
+        destination: File,
+        maxBytes: Long
+    ) {
         val temporary = File(destination.parentFile, destination.name + ".part")
         temporary.delete()
         val connection = openConnection(rawUrl)
@@ -367,35 +396,50 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
     }
 }
 
-
 /** Empty or partially matching signer sets do not establish a companion identity. */
-internal fun sameOcrSignerSet(host: Set<String>, candidate: Set<String>): Boolean =
-    host.isNotEmpty() && host == candidate
+internal fun sameOcrSignerSet(
+    host: Set<String>,
+    candidate: Set<String>
+): Boolean = host.isNotEmpty() && host == candidate
 
-internal fun ocrPluginPackageNameMatches(expected: String, actual: String?): Boolean =
-    expected == actual
+internal fun ocrPluginPackageNameMatches(
+    expected: String,
+    actual: String?
+): Boolean = expected == actual
 
-internal fun ocrPluginVersionNameMatches(expected: String, actual: String?): Boolean =
-    expected == actual
+internal fun ocrPluginVersionNameMatches(
+    expected: String,
+    actual: String?
+): Boolean = expected == actual
 
-internal fun ocrPluginVersionCodeMatches(expected: Long, actual: Long): Boolean =
-    expected > 0L && expected == actual
+internal fun ocrPluginVersionCodeMatches(
+    expected: Long,
+    actual: Long
+): Boolean = expected > 0L && expected == actual
 
-internal fun isValidOcrPluginSha256(value: String): Boolean =
-    value.matches(Regex("[0-9a-fA-F]{64}"))
+internal fun isValidOcrPluginSha256(value: String): Boolean = value.matches(Regex("[0-9a-fA-F]{64}"))
 
-internal fun matchesOcrPluginSha256(actual: String, expected: String): Boolean =
-    isValidOcrPluginSha256(actual) && isValidOcrPluginSha256(expected) && actual.equals(expected, ignoreCase = true)
+internal fun matchesOcrPluginSha256(
+    actual: String,
+    expected: String
+): Boolean = isValidOcrPluginSha256(actual) && isValidOcrPluginSha256(expected) && actual.equals(expected, ignoreCase = true)
 
 // The existing universal OCR APK is approximately 235 MB. Keep a finite limit above it.
 internal const val MAX_PLUGIN_APK_BYTES = 300L * 1024L * 1024L
 
-internal fun isOcrPluginDownloadSizeAllowed(length: Long, limit: Long = MAX_PLUGIN_APK_BYTES): Boolean =
-    length > 0L && length <= limit
+internal fun isOcrPluginDownloadSizeAllowed(
+    length: Long,
+    limit: Long = MAX_PLUGIN_APK_BYTES
+): Boolean = length > 0L && length <= limit
 
-internal fun isOcrPluginVersionInstallable(installedVersion: Long?, releaseVersion: Long): Boolean =
-    releaseVersion > 0L && (installedVersion == null || releaseVersion >= installedVersion)
+internal fun isOcrPluginVersionInstallable(
+    installedVersion: Long?,
+    releaseVersion: Long
+): Boolean = releaseVersion > 0L && (installedVersion == null || releaseVersion >= installedVersion)
 
 internal fun canManageOcrUninstall(
-    packageName: String, hostPackage: String, installed: Boolean, trusted: Boolean,
+    packageName: String,
+    hostPackage: String,
+    installed: Boolean,
+    trusted: Boolean,
 ): Boolean = isFreedomOcrPackage(packageName) && packageName != hostPackage && installed && trusted

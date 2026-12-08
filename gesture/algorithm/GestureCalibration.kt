@@ -5,10 +5,16 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 data class GestureCalibrationResult(
-    val valid: Boolean, val message: String, val recommendedFrequencyHz: Float,
-    val medianIntervalMs: Int, val p85IntervalMs: Int, val jitterPercent: Int,
-    val intervalCount: Int, val completedTrialCount: Int
+    val valid: Boolean,
+    val message: String,
+    val recommendedFrequencyHz: Float,
+    val medianIntervalMs: Int,
+    val p85IntervalMs: Int,
+    val jitterPercent: Int,
+    val intervalCount: Int,
+    val completedTrialCount: Int
 )
+
 object GestureCalibration {
     private const val MIN_VALID_TRIALS = 3
     private const val MIN_INTERVAL_COUNT = 12
@@ -19,8 +25,10 @@ object GestureCalibration {
 
     fun estimateFrequencyHz(sampleIntervalMs: Float): Float? {
         if (!sampleIntervalMs.isFinite() || sampleIntervalMs <= 0f) return null
-        return min((1000f / (sampleIntervalMs * SAMPLES_PER_OFFSET_CYCLE)) * SAFETY_FACTOR,
-            MAX_RECOMMENDED_FREQUENCY_HZ).coerceIn(MIN_RECOMMENDED_FREQUENCY_HZ, MAX_RECOMMENDED_FREQUENCY_HZ)
+        return min(
+            (1000f / (sampleIntervalMs * SAMPLES_PER_OFFSET_CYCLE)) * SAFETY_FACTOR,
+            MAX_RECOMMENDED_FREQUENCY_HZ
+        ).coerceIn(MIN_RECOMMENDED_FREQUENCY_HZ, MAX_RECOMMENDED_FREQUENCY_HZ)
     }
 
     fun evaluateSamples(trials: List<List<Long>>): GestureCalibrationResult {
@@ -35,9 +43,12 @@ object GestureCalibration {
             )
         }
 
-        val intervals = usableTrials.flatMap { times ->
-            times.zipWithNext { first, second -> second - first }
-        }.filter { it in 1L..250L }.map { it.toInt() }.sorted()
+        val intervals = usableTrials
+            .flatMap { times ->
+                times.zipWithNext { first, second -> second - first }
+            }.filter { it in 1L..250L }
+            .map { it.toInt() }
+            .sorted()
 
         if (intervals.size < MIN_INTERVAL_COUNT) {
             return invalidResult(
@@ -74,21 +85,26 @@ object GestureCalibration {
         )
     }
 
-    private fun percentile(sortedValues: List<Int>, fraction: Double): Int {
+    private fun percentile(
+        sortedValues: List<Int>,
+        fraction: Double
+    ): Int {
         if (sortedValues.isEmpty()) return 0
-        val index = ceil((sortedValues.size - 1) * fraction).toInt()
+        val index = ceil((sortedValues.size - 1) * fraction)
+            .toInt()
             .coerceIn(0, sortedValues.lastIndex)
         return sortedValues[index]
     }
 
-    private fun invalidResult(message: String) = GestureCalibrationResult(
-        valid = false,
-        message = message,
-        recommendedFrequencyHz = 0f,
-        medianIntervalMs = 0,
-        p85IntervalMs = 0,
-        jitterPercent = 0,
-        intervalCount = 0,
-        completedTrialCount = 0
-    )
+    private fun invalidResult(message: String) =
+        GestureCalibrationResult(
+            valid = false,
+            message = message,
+            recommendedFrequencyHz = 0f,
+            medianIntervalMs = 0,
+            p85IntervalMs = 0,
+            jitterPercent = 0,
+            intervalCount = 0,
+            completedTrialCount = 0
+        )
 }

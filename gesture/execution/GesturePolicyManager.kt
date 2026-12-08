@@ -32,14 +32,16 @@ data class CurvedSwipePolicySettings(
 /** Application composition boundary. Implementations can reload all settings for each request. */
 fun interface GesturePolicySettingsProvider {
     fun loadCurvedSwipeSettings(): CurvedSwipePolicySettings
+
     fun loadDynamicsSettings(): GestureDynamicsSettings = GestureDynamicsSettings()
 }
 
 object DefaultGesturePolicySettingsProvider : GesturePolicySettingsProvider {
-    override fun loadCurvedSwipeSettings() = CurvedSwipePolicySettings(
-        curveOffsetRatio = 0.012f,
-        microPerturbationFrequencyHz = 10f
-    )
+    override fun loadCurvedSwipeSettings() =
+        CurvedSwipePolicySettings(
+            curveOffsetRatio = 0.012f,
+            microPerturbationFrequencyHz = 10f
+        )
 }
 
 internal enum class GestureAlgorithmId {
@@ -81,29 +83,31 @@ internal class GesturePolicyManager(
     private val settingsProvider: GesturePolicySettingsProvider,
     private val random: Random
 ) {
-    fun select(request: GestureIntentRequest): GesturePolicyDecision? = when (val intent = request.intent) {
-        is GestureIntent.Tap,
-        is GestureIntent.DoubleTap -> selectTap()
-        is GestureIntent.VerticalSwipe -> selectMotion(
-            GestureAlgorithmId.VERTICAL_CUBIC_BEZIER,
-            baseAngle = if (intent.direction == VerticalSwipeDirection.UP) -90f else 90f,
-            axis = GestureAxis.VERTICAL
-        )
-        is GestureIntent.CurvedSwipe -> selectCurvedSwipe()
-        is GestureIntent.DirectionalSwipe -> selectMotion(
-            GestureAlgorithmId.DIRECTIONAL_MOTION_PROFILE,
-            baseAngle = intent.angleDegrees, axis = when (intent.axis) {
-                GestureIntentAxis.HORIZONTAL -> GestureAxis.HORIZONTAL
-                GestureIntentAxis.VERTICAL -> GestureAxis.VERTICAL
-                GestureIntentAxis.FREE_ANGLE -> GestureAxis.FREE_ANGLE
-            }
-        )
-        is GestureIntent.HorizontalPagingSwipe -> selectHorizontalPaging()
-        is GestureIntent.CalibrationSwipe -> selectMotion(
-            GestureAlgorithmId.CALIBRATION_CUBIC_BEZIER,
-            baseAngle = -90f, axis = GestureAxis.VERTICAL
-        )
-    }
+    fun select(request: GestureIntentRequest): GesturePolicyDecision? =
+        when (val intent = request.intent) {
+            is GestureIntent.Tap,
+            is GestureIntent.DoubleTap -> selectTap()
+            is GestureIntent.VerticalSwipe -> selectMotion(
+                GestureAlgorithmId.VERTICAL_CUBIC_BEZIER,
+                baseAngle = if (intent.direction == VerticalSwipeDirection.UP) -90f else 90f,
+                axis = GestureAxis.VERTICAL
+            )
+            is GestureIntent.CurvedSwipe -> selectCurvedSwipe()
+            is GestureIntent.DirectionalSwipe -> selectMotion(
+                GestureAlgorithmId.DIRECTIONAL_MOTION_PROFILE,
+                baseAngle = intent.angleDegrees,
+                axis = when (intent.axis) {
+                    GestureIntentAxis.HORIZONTAL -> GestureAxis.HORIZONTAL
+                    GestureIntentAxis.VERTICAL -> GestureAxis.VERTICAL
+                    GestureIntentAxis.FREE_ANGLE -> GestureAxis.FREE_ANGLE
+                }
+            )
+            is GestureIntent.HorizontalPagingSwipe -> selectHorizontalPaging()
+            is GestureIntent.CalibrationSwipe -> selectMotion(
+                GestureAlgorithmId.CALIBRATION_CUBIC_BEZIER,
+                baseAngle = -90f, axis = GestureAxis.VERTICAL
+            )
+        }
 
     private fun selectHorizontalPaging(): GesturePolicyDecision? {
         val settings = runCatching(settingsProvider::loadDynamicsSettings).getOrNull() ?: return null
@@ -211,7 +215,7 @@ internal class GesturePolicyManager(
             motion = motion,
             pause = if (calibration) GesturePauseProfile() else settings.pause,
             swipeRandomization = if (calibration) GestureSwipeRandomizationProfile.DETERMINISTIC
-                else settings.swipeRandomization,
+            else settings.swipeRandomization,
             preDispatchDelay = if (calibration) GesturePreDispatchDelayProfile() else settings.preDispatchDelay,
             touch = settings.touch,
             sampleCount = if (trajectory.isTremor() && curveSettings != null) {
@@ -229,51 +233,88 @@ internal class GesturePolicyManager(
         )
     }
 
-    private fun GestureTrajectoryKind.isTremor(): Boolean = when (this) {
-        GestureTrajectoryKind.NORMAL_DIRECTION_TREMOR,
-        GestureTrajectoryKind.QUADRATIC_BEZIER_2D_TREMOR,
-        GestureTrajectoryKind.RANDOM_PHASE_2D_TREMOR -> true
-        else -> false
-    }
+    private fun GestureTrajectoryKind.isTremor(): Boolean =
+        when (this) {
+            GestureTrajectoryKind.NORMAL_DIRECTION_TREMOR,
+            GestureTrajectoryKind.QUADRATIC_BEZIER_2D_TREMOR,
+            GestureTrajectoryKind.RANDOM_PHASE_2D_TREMOR -> true
+            else -> false
+        }
 
     private fun GestureDynamicsSettings.isValid(): Boolean =
-        trajectoryCandidates.isNotEmpty() && velocityCurveCandidates.isNotEmpty() &&
+        trajectoryCandidates.isNotEmpty() &&
+            velocityCurveCandidates.isNotEmpty() &&
             motionModeCandidates.distinct().size == motionModeCandidates.size &&
-            sampleCount in 24..256 && tremorFrequencyHz.isFinite() && tremorFrequencyHz in 0f..20f &&
-            tremorAmplitudePx.isFinite() && tremorAmplitudePx in 0f..12f &&
-            quadraticTremorFrequencyHz.isFinite() && quadraticTremorFrequencyHz in 0f..20f &&
-            quadraticTremorAmplitudePx.isFinite() && quadraticTremorAmplitudePx in 0f..12f &&
-            randomPhaseTremorFrequencyHz.isFinite() && randomPhaseTremorFrequencyHz in 0f..20f &&
-            randomPhaseTremorAmplitudePx.isFinite() && randomPhaseTremorAmplitudePx in 0f..12f &&
-            maximumVelocityPxPerSecond.isFinite() && maximumVelocityPxPerSecond in 1f..20_000f &&
-            initialVelocityPxPerSecond.isFinite() && initialVelocityPxPerSecond >= 0f &&
-            releaseVelocityPxPerSecond.isFinite() && releaseVelocityPxPerSecond >= 0f &&
-            accelerationPxPerSecondSquared.isFinite() && accelerationPxPerSecondSquared in 1f..100_000f &&
-            decelerationPxPerSecondSquared.isFinite() && decelerationPxPerSecondSquared in 1f..100_000f &&
-            direction.isValid() && pause.isValid() && swipeRandomization.isValid() &&
-            preDispatchDelay.isValid() && touch.isValid()
+            sampleCount in 24..256 &&
+            tremorFrequencyHz.isFinite() &&
+            tremorFrequencyHz in 0f..20f &&
+            tremorAmplitudePx.isFinite() &&
+            tremorAmplitudePx in 0f..12f &&
+            quadraticTremorFrequencyHz.isFinite() &&
+            quadraticTremorFrequencyHz in 0f..20f &&
+            quadraticTremorAmplitudePx.isFinite() &&
+            quadraticTremorAmplitudePx in 0f..12f &&
+            randomPhaseTremorFrequencyHz.isFinite() &&
+            randomPhaseTremorFrequencyHz in 0f..20f &&
+            randomPhaseTremorAmplitudePx.isFinite() &&
+            randomPhaseTremorAmplitudePx in 0f..12f &&
+            maximumVelocityPxPerSecond.isFinite() &&
+            maximumVelocityPxPerSecond in 1f..20_000f &&
+            initialVelocityPxPerSecond.isFinite() &&
+            initialVelocityPxPerSecond >= 0f &&
+            releaseVelocityPxPerSecond.isFinite() &&
+            releaseVelocityPxPerSecond >= 0f &&
+            accelerationPxPerSecondSquared.isFinite() &&
+            accelerationPxPerSecondSquared in 1f..100_000f &&
+            decelerationPxPerSecondSquared.isFinite() &&
+            decelerationPxPerSecondSquared in 1f..100_000f &&
+            direction.isValid() &&
+            pause.isValid() &&
+            swipeRandomization.isValid() &&
+            preDispatchDelay.isValid() &&
+            touch.isValid()
 
     private fun GestureDirectionProfile.isValid(): Boolean =
         (baseAngleDegrees?.isFinite() ?: true) &&
-            directionOffsetDegrees.isFinite() && kotlin.math.abs(directionOffsetDegrees) <= 90f &&
-            pathRotationDegrees.isFinite() && kotlin.math.abs(pathRotationDegrees) <= 90f &&
-            horizontalBias.isFinite() && kotlin.math.abs(horizontalBias) <= 0.25f &&
-            verticalBias.isFinite() && kotlin.math.abs(verticalBias) <= 0.25f &&
-            curveAmplitudePx.isFinite() && curveAmplitudePx in 0f..180f
+            directionOffsetDegrees.isFinite() &&
+            kotlin.math.abs(directionOffsetDegrees) <= 90f &&
+            pathRotationDegrees.isFinite() &&
+            kotlin.math.abs(pathRotationDegrees) <= 90f &&
+            horizontalBias.isFinite() &&
+            kotlin.math.abs(horizontalBias) <= 0.25f &&
+            verticalBias.isFinite() &&
+            kotlin.math.abs(verticalBias) <= 0.25f &&
+            curveAmplitudePx.isFinite() &&
+            curveAmplitudePx in 0f..180f
 
     private fun GesturePauseProfile.isValid(): Boolean =
-        probability.isFinite() && probability in 0f..1f && progress.isFinite() && progress in 0.05f..0.95f &&
-            durationMs in 1L..5_000L && (durationDistribution?.isValid() != false)
+        probability.isFinite() &&
+            probability in 0f..1f &&
+            progress.isFinite() &&
+            progress in 0.05f..0.95f &&
+            durationMs in 1L..5_000L &&
+            (durationDistribution?.isValid() != false)
 
     private fun GesturePreDispatchDelayProfile.isValid(): Boolean =
-        medianMs.isFinite() && medianMs > 0.0 && sigma.isFinite() && sigma >= 0.0 &&
-            minimumMs >= 0L && maximumMs >= minimumMs && maximumMs <= 10_000L
+        medianMs.isFinite() &&
+            medianMs > 0.0 &&
+            sigma.isFinite() &&
+            sigma >= 0.0 &&
+            minimumMs >= 0L &&
+            maximumMs >= minimumMs &&
+            maximumMs <= 10_000L
 
     private fun CurvedSwipePolicySettings.isValid(): Boolean =
-        maxCurveOffsetRatio.isFinite() && maxCurveOffsetRatio > 0f && maxCurveOffsetRatio <= MAX_CURVE_OFFSET_RATIO &&
-            curveOffsetRatio.isFinite() && curveOffsetRatio >= 0f && curveOffsetRatio <= maxCurveOffsetRatio &&
-            microPerturbationFrequencyHz.isFinite() && microPerturbationFrequencyHz in 0f..MAX_FREQUENCY_HZ &&
-            microPerturbationAmplitudePx.isFinite() && microPerturbationAmplitudePx >= 0f &&
+        maxCurveOffsetRatio.isFinite() &&
+            maxCurveOffsetRatio > 0f &&
+            maxCurveOffsetRatio <= MAX_CURVE_OFFSET_RATIO &&
+            curveOffsetRatio.isFinite() &&
+            curveOffsetRatio >= 0f &&
+            curveOffsetRatio <= maxCurveOffsetRatio &&
+            microPerturbationFrequencyHz.isFinite() &&
+            microPerturbationFrequencyHz in 0f..MAX_FREQUENCY_HZ &&
+            microPerturbationAmplitudePx.isFinite() &&
+            microPerturbationAmplitudePx >= 0f &&
             gesturePathSteps in MIN_PATH_STEPS..MAX_PATH_STEPS &&
             microPerturbationPathSteps in MIN_PATH_STEPS..MAX_PATH_STEPS
 

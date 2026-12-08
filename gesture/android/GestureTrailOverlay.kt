@@ -38,13 +38,17 @@ internal class GestureTrailOverlay {
     private var attached = false
     private val removeRunnable = Runnable { removeOnMainThread() }
 
-    fun showGesture(context: Context, command: GestureCommand): Boolean = runOnMainSync(false) {
-        val renderedStrokes = commandStrokes(command) ?: return@runOnMainSync false
-        val view = ensureAttached(context) ?: return@runOnMainSync false
-        mainHandler.removeCallbacks(removeRunnable)
-        view.showCommand(command, renderedStrokes)
-        true
-    }
+    fun showGesture(
+        context: Context,
+        command: GestureCommand
+    ): Boolean =
+        runOnMainSync(false) {
+            val renderedStrokes = commandStrokes(command) ?: return@runOnMainSync false
+            val view = ensureAttached(context) ?: return@runOnMainSync false
+            mainHandler.removeCallbacks(removeRunnable)
+            view.showCommand(command, renderedStrokes)
+            true
+        }
 
     fun completeGesture(commandId: String) {
         runOnMain {
@@ -64,15 +68,25 @@ internal class GestureTrailOverlay {
         }
     }
 
-    fun rejectGesture(commandId: String, reason: String) {
+    fun rejectGesture(
+        commandId: String,
+        reason: String
+    ) {
         showCommandResult(commandId, "未执行：${reason.take(36)}", CANCEL_HOLD_MS)
     }
 
-    fun failGesture(commandId: String, reason: String) {
+    fun failGesture(
+        commandId: String,
+        reason: String
+    ) {
         showCommandResult(commandId, "执行失败：${reason.take(36)}", CANCEL_HOLD_MS)
     }
 
-    private fun showCommandResult(commandId: String, label: String, holdMs: Long) {
+    private fun showCommandResult(
+        commandId: String,
+        label: String,
+        holdMs: Long
+    ) {
         runOnMain {
             val view = trailView ?: return@runOnMain
             if (!view.showCommandResult(commandId, label)) return@runOnMain
@@ -101,7 +115,8 @@ internal class GestureTrailOverlay {
                 path = path,
                 startDelayMs = timing.first,
                 durationMs = timing.second,
-                startPoint = commands.firstOrNull { it is GesturePathCommand.MoveTo }
+                startPoint = commands
+                    .firstOrNull { it is GesturePathCommand.MoveTo }
                     ?.let { (it as GesturePathCommand.MoveTo).point },
                 endPoint = commands.lastOrNull()?.let(::endPointOf)
             )
@@ -109,33 +124,35 @@ internal class GestureTrailOverlay {
         return rendered.takeIf { it.isNotEmpty() }
     }
 
-    private fun endPointOf(command: GesturePathCommand): GesturePoint = when (command) {
-        is GesturePathCommand.MoveTo -> command.point
-        is GesturePathCommand.LineTo -> command.point
-        is GesturePathCommand.CubicTo -> command.end
-    }
+    private fun endPointOf(command: GesturePathCommand): GesturePoint =
+        when (command) {
+            is GesturePathCommand.MoveTo -> command.point
+            is GesturePathCommand.LineTo -> command.point
+            is GesturePathCommand.CubicTo -> command.end
+        }
 
     private fun ensureAttached(context: Context): TrailView? {
         if (attached && trailView?.isAttachedToWindow == true) return trailView
         if (attached) removeOnMainThread()
         val manager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return null
         val view = TrailView(context)
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            setTitle("FRDM physical gesture visualization")
-            gravity = Gravity.TOP or Gravity.START
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        val params = WindowManager
+            .LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                setTitle("FRDM physical gesture visualization")
+                gravity = Gravity.TOP or Gravity.START
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
             }
-        }
 
         return try {
             manager.addView(view, params)
@@ -176,7 +193,10 @@ internal class GestureTrailOverlay {
         if (Looper.myLooper() == Looper.getMainLooper()) action() else mainHandler.post { action() }
     }
 
-    private fun <T> runOnMainSync(defaultValue: T, action: () -> T): T {
+    private fun <T> runOnMainSync(
+        defaultValue: T,
+        action: () -> T
+    ): T {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             return runCatching(action).getOrDefault(defaultValue)
         }
@@ -210,10 +230,13 @@ internal class GestureTrailOverlay {
         val endPoint: GesturePoint?
     )
 
-    private class TrailView(context: Context) : View(context) {
+    private class TrailView(
+        context: Context
+    ) : View(context) {
         private enum class Mode { NONE, COMMAND }
 
-        private val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        private val density = context.resources.displayMetrics.density
+            .coerceAtLeast(1f)
         private val fullPathPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0x6652B8FF
             style = Paint.Style.STROKE
@@ -268,7 +291,10 @@ internal class GestureTrailOverlay {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
-        fun showCommand(command: GestureCommand, strokes: List<RenderedStroke>) {
+        fun showCommand(
+            command: GestureCommand,
+            strokes: List<RenderedStroke>
+        ) {
             stopAnimation()
             mode = Mode.COMMAND
             commandId = command.id
@@ -319,7 +345,10 @@ internal class GestureTrailOverlay {
             return true
         }
 
-        fun showCommandResult(id: String, label: String): Boolean {
+        fun showCommandResult(
+            id: String,
+            label: String
+        ): Boolean {
             if (commandId != id || mode != Mode.COMMAND) return false
             commandAnimator?.cancel()
             commandAnimator = null
@@ -358,7 +387,8 @@ internal class GestureTrailOverlay {
                 val active = elapsedFromStart >= 0L && elapsedFromStart <= stroke.durationMs
                 val localElapsed = elapsedFromStart.coerceIn(0L, stroke.durationMs)
                 val fraction = (localElapsed.toFloat() / stroke.durationMs.toFloat()).coerceIn(0f, 1f)
-                if (commandKind == GestureKind.TAP || commandKind == GestureKind.DOUBLE_TAP ||
+                if (commandKind == GestureKind.TAP ||
+                    commandKind == GestureKind.DOUBLE_TAP ||
                     commandKind == GestureKind.LONG_PRESS
                 ) {
                     drawCommandTap(canvas, stroke, fraction, active)
@@ -420,7 +450,11 @@ internal class GestureTrailOverlay {
             }
         }
 
-        private fun drawDirectionArrow(canvas: Canvas, point: FloatArray, tangent: FloatArray) {
+        private fun drawDirectionArrow(
+            canvas: Canvas,
+            point: FloatArray,
+            tangent: FloatArray
+        ) {
             val magnitude = kotlin.math.sqrt(tangent[0] * tangent[0] + tangent[1] * tangent[1])
             if (magnitude <= 0.001f) return
             val ux = tangent[0] / magnitude
@@ -437,7 +471,11 @@ internal class GestureTrailOverlay {
             canvas.drawLine(point[0], point[1], rightX, rightY, progressPaint)
         }
 
-        private fun drawCrosshair(canvas: Canvas, x: Float, y: Float) {
+        private fun drawCrosshair(
+            canvas: Canvas,
+            x: Float,
+            y: Float
+        ) {
             val cross = 13f * density
             clickRingPaint.alpha = 255
             canvas.drawLine(x - cross, y, x - 6f * density, y, clickRingPaint)
@@ -446,7 +484,10 @@ internal class GestureTrailOverlay {
             canvas.drawLine(x, y + 6f * density, x, y + cross, clickRingPaint)
         }
 
-        private fun drawStatus(canvas: Canvas, label: String) {
+        private fun drawStatus(
+            canvas: Canvas,
+            label: String
+        ) {
             val paddingX = 12f * density
             val paddingY = 8f * density
             val maxWidth = (width - 24f * density).coerceAtLeast(80f * density)
@@ -461,7 +502,10 @@ internal class GestureTrailOverlay {
             canvas.drawText(text, left + paddingX, top + paddingY + statusTextPaint.textSize * 0.82f, statusTextPaint)
         }
 
-        private fun ellipsize(text: String, maxWidth: Float): String {
+        private fun ellipsize(
+            text: String,
+            maxWidth: Float
+        ): String {
             if (statusTextPaint.measureText(text) <= maxWidth) return text
             var result = text
             while (result.isNotEmpty() && statusTextPaint.measureText("$result…") > maxWidth) {
@@ -470,13 +514,14 @@ internal class GestureTrailOverlay {
             return "$result…"
         }
 
-        private fun kindLabel(kind: GestureKind): String = when (kind) {
-            GestureKind.TAP -> "点击"
-            GestureKind.DOUBLE_TAP -> "双击"
-            GestureKind.LONG_PRESS -> "长按"
-            GestureKind.SWIPE -> "滑动"
-            GestureKind.DRAG -> "拖动"
-            GestureKind.CUSTOM -> "手势"
-        }
+        private fun kindLabel(kind: GestureKind): String =
+            when (kind) {
+                GestureKind.TAP -> "点击"
+                GestureKind.DOUBLE_TAP -> "双击"
+                GestureKind.LONG_PRESS -> "长按"
+                GestureKind.SWIPE -> "滑动"
+                GestureKind.DRAG -> "拖动"
+                GestureKind.CUSTOM -> "手势"
+            }
     }
 }

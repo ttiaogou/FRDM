@@ -14,12 +14,24 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 
 enum class ObservationRejectReason {
-    CLOSED, INVALID_INPUT, SENSITIVE_INPUT, QUEUE_FULL, SUBSCRIBER_LIMIT, INTERNAL_FAILURE
+    CLOSED,
+    INVALID_INPUT,
+    SENSITIVE_INPUT,
+    QUEUE_FULL,
+    SUBSCRIBER_LIMIT,
+    INTERNAL_FAILURE
 }
 
 sealed class ObservationSubmission {
-    data class Accepted(val eventId: String, val sequence: Long, val incidentId: String? = null) : ObservationSubmission()
-    data class Rejected(val reason: ObservationRejectReason) : ObservationSubmission()
+    data class Accepted(
+        val eventId: String,
+        val sequence: Long,
+        val incidentId: String? = null
+    ) : ObservationSubmission()
+
+    data class Rejected(
+        val reason: ObservationRejectReason
+    ) : ObservationSubmission()
 }
 
 data class ObservationStats(
@@ -41,6 +53,7 @@ data class ObservationStats(
 )
 
 enum class ObservationExitState { NORMAL, CRASH, UNKNOWN_EXIT, CORRUPT_TAIL, EMPTY, EVENT_FILE_MISSING, UNREADABLE }
+
 data class ObservationRecovery(
     val sessionId: String,
     val state: ObservationExitState,
@@ -50,8 +63,16 @@ data class ObservationRecovery(
 )
 
 enum class ObservationExportStatus { SUCCESS, CANCELLED, FAILED, BUSY }
-data class ObservationExportResult(val status: ObservationExportStatus, val file: File? = null, val reason: String? = null)
-class ObservationExportHandle internal constructor(private val cancelAction: () -> Unit) : Closeable {
+
+data class ObservationExportResult(
+    val status: ObservationExportStatus,
+    val file: File? = null,
+    val reason: String? = null
+)
+
+class ObservationExportHandle internal constructor(
+    private val cancelAction: () -> Unit
+) : Closeable {
     override fun close() = cancelAction()
 }
 
@@ -65,16 +86,24 @@ class ObservationSubscription internal constructor(
 ) : Closeable {
     @Volatile private var cancelled = !initiallyActive
     val isActive: Boolean get() = !cancelled
+
     @Volatile var droppedEvents: Long = 0
         private set
 
-    init { initialEvents.forEach(::offerHistory) }
+    init {
+        initialEvents.forEach(::offerHistory)
+    }
 
     fun poll(): ObservationEvent? = if (cancelled) null else queue.poll()?.detached()
 
-    fun poll(timeout: Long, unit: TimeUnit): ObservationEvent? =
-        if (cancelled) null else queue.poll(unit.toMillis(timeout).coerceIn(0, 5_000), TimeUnit.MILLISECONDS)
-            ?.takeUnless { cancelled }?.detached()
+    fun poll(
+        timeout: Long,
+        unit: TimeUnit
+    ): ObservationEvent? =
+        if (cancelled) null else queue
+            .poll(unit.toMillis(timeout).coerceIn(0, 5_000), TimeUnit.MILLISECONDS)
+            ?.takeUnless { cancelled }
+            ?.detached()
 
     fun drain(): List<ObservationEvent> {
         if (cancelled) return emptyList()
@@ -102,11 +131,17 @@ class ObservationSubscription internal constructor(
         }
     }
 
-    @Synchronized internal fun finish() { cancelled = true; queue.clear() }
+    @Synchronized internal fun finish() {
+        cancelled = true;
+        queue.clear()
+    }
 
     override fun close() {
         val wasActive = synchronized(this) {
-            if (cancelled) false else { finish(); true }
+            if (cancelled) false else {
+                finish();
+                true
+            }
         }
         if (wasActive) cancelAction(this)
     }
@@ -126,11 +161,15 @@ class Observation internal constructor(
 
     fun submit(record: ObservationRecord): ObservationSubmission = pipeline.submit(record)
 
-    fun recent(afterSequence: Long = 0L, limit: Int = 256): List<ObservationEvent> =
-        pipeline.recent(afterSequence, limit)
+    fun recent(
+        afterSequence: Long = 0L,
+        limit: Int = 256
+    ): List<ObservationEvent> = pipeline.recent(afterSequence, limit)
 
-    fun subscribe(afterSequence: Long = 0L, capacity: Int = 256): ObservationSubscription =
-        pipeline.subscribe(afterSequence, capacity)
+    fun subscribe(
+        afterSequence: Long = 0L,
+        capacity: Int = 256
+    ): ObservationSubscription = pipeline.subscribe(afterSequence, capacity)
 
     fun stats(): ObservationStats = pipeline.stats()
 
@@ -148,9 +187,13 @@ class Observation internal constructor(
 
     internal fun recordUncaught(error: Throwable) {
         try {
-            submit(ObservationRecord(ObservationLevel.FATAL, "app.uncaught", "thread.uncaught",
-                ObservationResult.FAILURE, reason = "UNCAUGHT_EXCEPTION", message = "Uncaught exception captured",
-                exception = ObservationException.capture(error, "uncaught", uncaught = true), nonSensitiveContentConfirmed = true))
+            submit(
+                ObservationRecord(
+                    ObservationLevel.FATAL, "app.uncaught", "thread.uncaught",
+                    ObservationResult.FAILURE, reason = "UNCAUGHT_EXCEPTION", message = "Uncaught exception captured",
+                    exception = ObservationException.capture(error, "uncaught", uncaught = true), nonSensitiveContentConfirmed = true
+                )
+            )
         } finally {
             pipeline.closeAfterCrash()
         }
@@ -163,7 +206,11 @@ class Observation internal constructor(
         /** One observation session per Android process, never owned by an Activity. */
         @Synchronized fun forProcess(rootDirectory: File): Observation? {
             processObservation?.let { return it }
-            val observation = try { Observation(rootDirectory) } catch (_: Exception) { return null }
+            val observation = try {
+                Observation(rootDirectory)
+            } catch (_: Exception) {
+                return null
+            }
             processObservation = observation
             try {
                 val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -178,7 +225,9 @@ class Observation internal constructor(
                         previous.uncaughtException(thread, error)
                     }
                 }
-            } catch (_: Exception) { /* Handler installation is optional; ordinary events remain usable. */ }
+            } catch (_: Exception) {
+                /* Handler installation is optional; ordinary events remain usable. */
+            }
             return observation
         }
     }

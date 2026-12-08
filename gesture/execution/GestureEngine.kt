@@ -18,7 +18,10 @@ internal class GestureEngine(
     settings: GesturePolicySettingsProvider,
     random: Random = Random.Default
 ) : GestureApi {
-    private class Entry(val request: GestureIntentRequest, val listener: GestureListener) {
+    private class Entry(
+        val request: GestureIntentRequest,
+        val listener: GestureListener
+    ) {
         var command: GestureCommand? = null
         var cancelled = false
         var attempted = false
@@ -39,10 +42,17 @@ internal class GestureEngine(
     private var active: Entry? = null
     private var closed = false
 
-    override fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean =
+    override fun submit(
+        request: GestureIntentRequest,
+        listener: GestureListener
+    ): Boolean =
         synchronized(lock) {
-            if (closed || request.id.isBlank() || active?.request?.id == request.id ||
-                pending.any { it.request.id == request.id } || pending.size >= 32) return false
+            if (closed ||
+                request.id.isBlank() ||
+                active?.request?.id == request.id ||
+                pending.any { it.request.id == request.id } ||
+                pending.size >= 32
+            ) return false
             pending.addLast(Entry(request, listener))
             worker.execute(::pump)
             true
@@ -71,16 +81,22 @@ internal class GestureEngine(
             return
         }
         synchronized(lock) {
-            if (!closed) entry.scheduled = worker.schedule({ dispatch(entry, command) },
-                command.preDispatchDelayMs, TimeUnit.MILLISECONDS)
+            if (!closed) entry.scheduled = worker.schedule(
+                { dispatch(entry, command) },
+                command.preDispatchDelayMs, TimeUnit.MILLISECONDS
+            )
         }
     }
 
-    private fun current(entry: Entry): Boolean = synchronized(lock) {
-        !closed && active === entry && !entry.cancelled && !entry.settled
-    }
+    private fun current(entry: Entry): Boolean =
+        synchronized(lock) {
+            !closed && active === entry && !entry.cancelled && !entry.settled
+        }
 
-    private fun dispatch(entry: Entry, command: GestureCommand) {
+    private fun dispatch(
+        entry: Entry,
+        command: GestureCommand
+    ) {
         if (!current(entry) || validator.validate(command) != null) {
             finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_or_stale_coordinates")
             return
@@ -104,17 +120,23 @@ internal class GestureEngine(
             }
         }
         val submission = runCatching {
-            platform.dispatchGesture(command.gesture, GestureResultListener { result ->
-                synchronized(lock) {
-                    if (!closed) worker.execute {
-                        val cancelled = synchronized(lock) { entry.cancelled }
-                        finish(entry,
-                            if (cancelled || result == GestureCompletion.CANCELLED) GestureStatus.CANCELLED
-                            else GestureStatus.COMPLETED,
-                            if (cancelled) "caller_cancelled;platform=${result.name}" else result.name)
+            platform.dispatchGesture(
+                command.gesture,
+                GestureResultListener { result ->
+                    synchronized(lock) {
+                        if (!closed) worker.execute {
+                            val cancelled = synchronized(lock) { entry.cancelled }
+                            finish(
+                                entry,
+                                if (cancelled || result == GestureCompletion.CANCELLED) GestureStatus.CANCELLED
+                                else GestureStatus.COMPLETED,
+                                if (cancelled) "caller_cancelled;platform=${result.name}" else result.name
+                            )
+                        }
                     }
-                }
-            }, command.id, guard) {
+                },
+                command.id, guard
+            ) {
                 synchronized(lock) { entry.attempted = true }
             }
         }.getOrElse {
@@ -124,10 +146,14 @@ internal class GestureEngine(
         when (submission) {
             GestureSubmission.ACCEPTED -> synchronized(lock) {
                 if (!closed && active === entry) {
-                    val duration = (listOf(command.gesture.startDelayMs + command.gesture.durationMs) +
-                        command.gesture.additionalStrokes.map { it.startDelayMs + it.durationMs }).max()
-                    entry.timeout = worker.schedule({ unknown(entry, "platform_callback_timeout") },
-                        duration + 3000L, TimeUnit.MILLISECONDS)
+                    val duration = (
+                        listOf(command.gesture.startDelayMs + command.gesture.durationMs) +
+                            command.gesture.additionalStrokes.map { it.startDelayMs + it.durationMs }
+                    ).max()
+                    entry.timeout = worker.schedule(
+                        { unknown(entry, "platform_callback_timeout") },
+                        duration + 3000L, TimeUnit.MILLISECONDS
+                    )
                 }
             }
             GestureSubmission.DEFERRED_NOT_READY -> finish(entry, GestureStatus.NOT_DISPATCHED, "platform_guard_denied")
@@ -137,10 +163,16 @@ internal class GestureEngine(
         }
     }
 
-    private fun unknown(entry: Entry, reason: String) {
+    private fun unknown(
+        entry: Entry,
+        reason: String
+    ) {
         val notify = synchronized(lock) {
             if (active !== entry || entry.settled) false
-            else { entry.settled = true; true }
+            else {
+                entry.settled = true;
+                true
+            }
         }
         if (notify) {
             entry.command?.let { runCatching { visualizer.onFailed(it, reason) } }
@@ -149,7 +181,11 @@ internal class GestureEngine(
         // Do not free the active slot until a real platform terminal callback or host disposal.
     }
 
-    private fun finish(entry: Entry, status: GestureStatus, reason: String) {
+    private fun finish(
+        entry: Entry,
+        status: GestureStatus,
+        reason: String
+    ) {
         val notify = synchronized(lock) {
             if (active !== entry) return
             entry.scheduled?.cancel(false)
@@ -174,28 +210,38 @@ internal class GestureEngine(
         pump()
     }
 
-    private fun drained(entry: Entry) { runCatching { entry.listener.onDrained(entry.request.id) } }
+    private fun drained(entry: Entry) {
+        runCatching { entry.listener.onDrained(entry.request.id) }
+    }
 
-    private fun notify(entry: Entry, status: GestureStatus, reason: String) {
+    private fun notify(
+        entry: Entry,
+        status: GestureStatus,
+        reason: String
+    ) {
         runCatching { entry.listener.onResult(GestureResult(entry.request.id, status, reason)) }
     }
 
-    override fun cancel(id: String): Boolean = synchronized(lock) {
-        if (closed) return false
-        val queued = pending.firstOrNull { it.request.id == id }
-        if (queued != null) {
-            pending.remove(queued)
-            worker.execute { notify(queued, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch"); drained(queued) }
-            return true
+    override fun cancel(id: String): Boolean =
+        synchronized(lock) {
+            if (closed) return false
+            val queued = pending.firstOrNull { it.request.id == id }
+            if (queued != null) {
+                pending.remove(queued)
+                worker.execute {
+                    notify(queued, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch");
+                    drained(queued)
+                }
+                return true
+            }
+            val entry = active?.takeIf { it.request.id == id && !it.settled } ?: return false
+            entry.cancelled = true
+            worker.execute {
+                if (!synchronized(lock) { entry.attempted })
+                    finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
+            }
+            true
         }
-        val entry = active?.takeIf { it.request.id == id && !it.settled } ?: return false
-        entry.cancelled = true
-        worker.execute {
-            if (!synchronized(lock) { entry.attempted })
-                finish(entry, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch")
-        }
-        true
-    }
 
     override fun close() {
         val discarded = synchronized(lock) {

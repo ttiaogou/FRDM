@@ -20,10 +20,13 @@ class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         private val connection = AccessibilityConnection<FreedomAccessibilityService>()
         private val queryAdmission = QueryAdmission()
+
         // Process-wide capacity also covers retiring callbacks from a replaced service.
         private val dispatcher = AccessibilityEventDispatcher()
         private val diagnostics = AccessibilityDiagnostics()
+
         @Volatile private var gestureHostFactory: ((AccessibilityService, Long) -> AutoCloseable)? = null
+
         // Main-thread connection lifecycle owns this resource handle, not operation rights.
         private var gestureHost: AutoCloseable? = null
 
@@ -33,6 +36,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
 
         internal fun installDiagnosticSink(sink: (AccessibilityDiagnostic) -> Unit) = diagnostics.install(sink)
+
         private const val EVENT_TYPES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOWS_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
 
@@ -40,15 +44,18 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         private fun component(context: Context) = ComponentName(context, FreedomAccessibilityService::class.java)
 
-        private fun authorization(context: Context): AccessibilityAuthorization = try {
-            val enabled = Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
-            val entries = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-            if (enabled && entries.orEmpty().split(':').any {
-                    ComponentName.unflattenFromString(it) == component(context)
-                }) AccessibilityAuthorization.GRANTED else AccessibilityAuthorization.NOT_GRANTED
-        } catch (_: RuntimeException) {
-            AccessibilityAuthorization.UNKNOWN
-        }
+        private fun authorization(context: Context): AccessibilityAuthorization =
+            try {
+                val enabled = Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
+                val entries = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                if (enabled &&
+                    entries.orEmpty().split(':').any {
+                        ComponentName.unflattenFromString(it) == component(context)
+                    }
+                ) AccessibilityAuthorization.GRANTED else AccessibilityAuthorization.NOT_GRANTED
+            } catch (_: RuntimeException) {
+                AccessibilityAuthorization.UNKNOWN
+            }
     }
 
     private val sequence = AtomicLong(0)
@@ -71,8 +78,9 @@ class FreedomAccessibilityService : AccessibilityService() {
         gestureHost = null
         val scope = connection.snapshot()
         if (scope.owner === this) {
-            gestureHost = try { gestureHostFactory?.invoke(this, scope.connectionGeneration) }
-            catch (_: RuntimeException) {
+            gestureHost = try {
+                gestureHostFactory?.invoke(this, scope.connectionGeneration)
+            } catch (_: RuntimeException) {
                 report(AccessibilityDiagnosticKind.CONFIGURATION_FAILED, ReadRejection.PLATFORM_ERROR)
                 null
             }
@@ -119,11 +127,15 @@ class FreedomAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val scope = connection.snapshot()
         val type = event.eventType
-        if (scope.owner !== this || !connection.isCurrent(scope, authorization(this)) ||
-            (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-                type != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
-                type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) ||
-            event.eventTime < scope.appliedSince) return
+        if (scope.owner !== this ||
+            !connection.isCurrent(scope, authorization(this)) ||
+            (
+                type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                    type != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+                    type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            ) ||
+            event.eventTime < scope.appliedSince
+        ) return
 
         val source = event.packageName?.toString()
         // A package-less window-topology signal carries no foreign app data and only requests
@@ -132,7 +144,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         val invalidationOnly = classification == AccessibilityConnection.EventScope.INVALIDATION_ONLY
         if (classification == AccessibilityConnection.EventScope.REJECTED) {
             if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
-                type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) windowRevision.incrementAndGet()
+                type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            ) windowRevision.incrementAndGet()
             return
         }
 
@@ -174,29 +187,45 @@ class FreedomAccessibilityService : AccessibilityService() {
             gestureHost = null
             val stats = dispatcher.stats()
             dispatcher.close()
-            diagnostics.emit(AccessibilityDiagnostic(AccessibilityDiagnosticKind.DISCONNECTED,
-                ending.connectionGeneration, ending.configurationGeneration, eventStats = stats))
+            diagnostics.emit(
+                AccessibilityDiagnostic(
+                    AccessibilityDiagnosticKind.DISCONNECTED,
+                    ending.connectionGeneration, ending.configurationGeneration, eventStats = stats
+                )
+            )
         }
     }
 
-    private fun report(kind: AccessibilityDiagnosticKind, reason: ReadRejection? = null, stats: EventDeliveryStats? = null) {
+    private fun report(
+        kind: AccessibilityDiagnosticKind,
+        reason: ReadRejection? = null,
+        stats: EventDeliveryStats? = null
+    ) {
         val scope = connection.snapshot()
-        diagnostics.emit(AccessibilityDiagnostic(kind, scope.connectionGeneration, scope.configurationGeneration,
-            reason = reason, eventStats = stats))
+        diagnostics.emit(
+            AccessibilityDiagnostic(
+                kind, scope.connectionGeneration, scope.configurationGeneration,
+                reason = reason, eventStats = stats
+            )
+        )
     }
 
-    private class Client(private val context: Context) : AccessibilityClient {
+    private class Client(
+        private val context: Context
+    ) : AccessibilityClient {
         override fun status(): AccessibilityStatus {
             val scope = connection.snapshot()
             return scope.status(authorization(context)).copy(
-                windowRevision = scope.owner?.windowRevision?.get() ?: -1L)
+                windowRevision = scope.owner?.windowRevision?.get() ?: -1L
+            )
         }
 
         override fun setTarget(target: AccessibilityTarget?): AccessibilityStatus {
             val before = connection.snapshot()
             val after = connection.setTarget(target)
             if (before.configurationGeneration != after.configurationGeneration ||
-                after.appliedGeneration != after.configurationGeneration) after.owner?.scheduleConfiguration()
+                after.appliedGeneration != after.configurationGeneration
+            ) after.owner?.scheduleConfiguration()
             return status()
         }
 
@@ -209,8 +238,10 @@ class FreedomAccessibilityService : AccessibilityService() {
             val subscription = dispatcher.subscribe(observer)
                 ?: return AccessibilityReadResult.Rejected(ReadRejection.SUBSCRIBER_LIMIT)
             val now = connection.snapshot()
-            if (now.owner !== service || now.connectionGeneration != scope.connectionGeneration ||
-                authorization(context) != AccessibilityAuthorization.GRANTED) {
+            if (now.owner !== service ||
+                now.connectionGeneration != scope.connectionGeneration ||
+                authorization(context) != AccessibilityAuthorization.GRANTED
+            ) {
                 subscription.close()
                 return AccessibilityReadResult.Rejected(ReadRejection.STALE)
             }
@@ -222,32 +253,43 @@ class FreedomAccessibilityService : AccessibilityService() {
             val auth = authorization(context)
             if (auth != AccessibilityAuthorization.GRANTED) return AccessibilityReadResult.Rejected(
                 if (auth == AccessibilityAuthorization.UNKNOWN) ReadRejection.AUTHORIZATION_UNKNOWN
-                else ReadRejection.NOT_AUTHORIZED)
+                else ReadRejection.NOT_AUTHORIZED
+            )
             val service = scope.owner ?: return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
             val stats = dispatcher.stats()
             val now = connection.snapshot()
-            return if (now.owner === service && now.connectionGeneration == scope.connectionGeneration &&
-                authorization(context) == AccessibilityAuthorization.GRANTED) AccessibilityReadResult.Success(stats)
-                else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            return if (now.owner === service &&
+                now.connectionGeneration == scope.connectionGeneration &&
+                authorization(context) == AccessibilityAuthorization.GRANTED
+            ) AccessibilityReadResult.Success(stats)
+            else AccessibilityReadResult.Rejected(ReadRejection.STALE)
         }
 
         private fun <T> read(block: (WindowQuery) -> AccessibilityReadResult<T>): AccessibilityReadResult<T> {
             val scope = connection.snapshot()
             val result = readCurrent(scope, block)
             when (result) {
-                is AccessibilityReadResult.Rejected -> diagnostics.readOutcome(AccessibilityDiagnostic(
-                    AccessibilityDiagnosticKind.QUERY_REJECTED, scope.connectionGeneration,
-                    scope.configurationGeneration, reason = result.reason))
-                is AccessibilityReadResult.Partial -> diagnostics.readOutcome(AccessibilityDiagnostic(
-                    AccessibilityDiagnosticKind.QUERY_PARTIAL, scope.connectionGeneration,
-                    scope.configurationGeneration, reason = result.reason))
+                is AccessibilityReadResult.Rejected -> diagnostics.readOutcome(
+                    AccessibilityDiagnostic(
+                        AccessibilityDiagnosticKind.QUERY_REJECTED, scope.connectionGeneration,
+                        scope.configurationGeneration, reason = result.reason
+                    )
+                )
+                is AccessibilityReadResult.Partial -> diagnostics.readOutcome(
+                    AccessibilityDiagnostic(
+                        AccessibilityDiagnosticKind.QUERY_PARTIAL, scope.connectionGeneration,
+                        scope.configurationGeneration, reason = result.reason
+                    )
+                )
                 is AccessibilityReadResult.Success -> Unit
             }
             return result
         }
 
-        private fun <T> readCurrent(scope: AccessibilityConnection.Snapshot<FreedomAccessibilityService>,
-                                    block: (WindowQuery) -> AccessibilityReadResult<T>): AccessibilityReadResult<T> {
+        private fun <T> readCurrent(
+            scope: AccessibilityConnection.Snapshot<FreedomAccessibilityService>,
+            block: (WindowQuery) -> AccessibilityReadResult<T>
+        ): AccessibilityReadResult<T> {
             scope.rejection(authorization(context))?.let { return AccessibilityReadResult.Rejected(it) }
             if (Looper.myLooper() == Looper.getMainLooper())
                 return AccessibilityReadResult.Rejected(ReadRejection.CALLER_THREAD)
@@ -271,20 +313,26 @@ class FreedomAccessibilityService : AccessibilityService() {
             }
         }
 
-        override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
-            read { it.activeWindow() }
+        override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> = read { it.activeWindow() }
 
-        override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
-            read { it.validateActionWindow(expected, area) }
+        override fun validateActionWindow(
+            expected: WindowSnapshot,
+            area: ScreenBounds
+        ): AccessibilityReadResult<Unit> = read { it.validateActionWindow(expected, area) }
 
-        override fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> =
-            read { it.targetWindows() }
+        override fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> = read { it.targetWindows() }
 
-        override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> =
-            read { it.nodeSnapshot(windowId, includeText) }
+        override fun nodeSnapshot(
+            windowId: Int,
+            includeText: Boolean
+        ): AccessibilityReadResult<NodeSnapshot> = read { it.nodeSnapshot(windowId, includeText) }
 
-        override fun captureWindow(expected: WindowSnapshot, expectedStatus: AccessibilityStatus, region: ScreenBounds,
-                                   isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> {
+        override fun captureWindow(
+            expected: WindowSnapshot,
+            expectedStatus: AccessibilityStatus,
+            region: ScreenBounds,
+            isCurrent: () -> Boolean
+        ): AccessibilityReadResult<WindowImage> {
             if (status() != expectedStatus || !isCurrent())
                 return AccessibilityReadResult.Rejected(ReadRejection.STALE)
             var image: WindowImage? = null
@@ -298,30 +346,40 @@ class FreedomAccessibilityService : AccessibilityService() {
             if (result is AccessibilityReadResult.Success && status() == expectedStatus && isCurrent()) return result
             image?.close()
             return if (result is AccessibilityReadResult.Rejected) result
-                else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            else AccessibilityReadResult.Rejected(ReadRejection.STALE)
         }
 
-        override fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
-                                  guard: EditorDispatchGuard): EditorOutcome {
+        override fun accessEditor(
+            window: WindowSnapshot,
+            target: EditorTarget,
+            operation: EditorOperation,
+            guard: EditorDispatchGuard
+        ): EditorOutcome {
             var dispatched: EditorOutcome? = null
             val result = read { query ->
-                val value = query.accessEditor(window, target, operation, EditorDispatchGuard { platform ->
-                    guard.execute {
-                        if (authorization(context) != AccessibilityAuthorization.GRANTED)
-                            EditorOutcome.Rejected(EditorOutcome.Reason.CANCELLED)
-                        else {
-                            val receipt = try { platform() } catch (_: RuntimeException) {
-                                if (operation is EditorOperation.Replace) EditorOutcome.Unknown
-                                else EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
+                val value = query.accessEditor(
+                    window, target, operation,
+                    EditorDispatchGuard { platform ->
+                        guard.execute {
+                            if (authorization(context) != AccessibilityAuthorization.GRANTED)
+                                EditorOutcome.Rejected(EditorOutcome.Reason.CANCELLED)
+                            else {
+                                val receipt = try {
+                                    platform()
+                                } catch (_: RuntimeException) {
+                                    if (operation is EditorOperation.Replace) EditorOutcome.Unknown
+                                    else EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
+                                }
+                                // Capture before any node/window recycling or authority-lock cleanup.
+                                if (operation is EditorOperation.Replace &&
+                                    (receipt == EditorOutcome.Accepted || receipt == EditorOutcome.Unknown)
+                                )
+                                    dispatched = receipt
+                                receipt
                             }
-                            // Capture before any node/window recycling or authority-lock cleanup.
-                            if (operation is EditorOperation.Replace &&
-                                (receipt == EditorOutcome.Accepted || receipt == EditorOutcome.Unknown))
-                                dispatched = receipt
-                            receipt
                         }
                     }
-                })
+                )
                 AccessibilityReadResult.Success(value)
             }
             // Our own write can invalidate the revision. Preserve its receipt, never confirm text.
@@ -329,18 +387,21 @@ class FreedomAccessibilityService : AccessibilityService() {
             return when (result) {
                 is AccessibilityReadResult.Success -> result.value
                 is AccessibilityReadResult.Partial -> EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
-                is AccessibilityReadResult.Rejected -> EditorOutcome.Rejected(when (result.reason) {
-                    ReadRejection.BUSY -> EditorOutcome.Reason.BUSY
-                    ReadRejection.STALE, ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW,
-                    ReadRejection.NODE_UNAVAILABLE -> EditorOutcome.Reason.TARGET_LOST
-                    ReadRejection.NOT_AUTHORIZED, ReadRejection.DISCONNECTED,
-                    ReadRejection.AUTHORIZATION_UNKNOWN -> EditorOutcome.Reason.CANCELLED
-                    else -> EditorOutcome.Reason.UNAVAILABLE
-                })
+                is AccessibilityReadResult.Rejected -> EditorOutcome.Rejected(
+                    when (result.reason) {
+                        ReadRejection.BUSY -> EditorOutcome.Reason.BUSY
+                        ReadRejection.STALE, ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW,
+                        ReadRejection.NODE_UNAVAILABLE -> EditorOutcome.Reason.TARGET_LOST
+                        ReadRejection.NOT_AUTHORIZED, ReadRejection.DISCONNECTED,
+                        ReadRejection.AUTHORIZATION_UNKNOWN -> EditorOutcome.Reason.CANCELLED
+                        else -> EditorOutcome.Reason.UNAVAILABLE
+                    }
+                )
             }
         }
 
         override fun accessibilitySettingsComponent() = component(context)
+
         override fun accessibilitySettingsIntent() = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
     }
 }

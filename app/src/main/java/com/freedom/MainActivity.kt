@@ -28,7 +28,9 @@ class MainActivity : Activity() {
     private var exportDestination: Uri? = null
     private var exportHandle: ObservationExportHandle? = null
     private var saving = false
+
     @Volatile private var destroyed = false
+
     @Volatile private var foregroundResumed = false
     private var uiHost: UiHost? = null
     private var awaitingOverlayPermission = false
@@ -36,7 +38,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        observation = try { Observation.forProcess(File(filesDir, "observation")) } catch (_: Exception) { null }
+        observation = try {
+            Observation.forProcess(File(filesDir, "observation"))
+        } catch (_: Exception) {
+            null
+        }
         choosingExportPath = savedInstanceState?.getBoolean("choosing_export_path") == true
         awaitingOverlayPermission = savedInstanceState?.getBoolean("awaiting_overlay_permission") == true
         acceptOverlayAction(intent)
@@ -70,6 +76,7 @@ class MainActivity : Activity() {
         lifecycleEvent("started")
         FloatingWindowService.stateChanged = { uiHost?.refreshFloatingState() }
     }
+
     override fun onResume() {
         super.onResume()
         foregroundResumed = true
@@ -85,7 +92,13 @@ class MainActivity : Activity() {
             uiHost?.openFloatingAction(action)
         }
     }
-    override fun onPause() { foregroundResumed = false; lifecycleEvent("paused"); super.onPause() }
+
+    override fun onPause() {
+        foregroundResumed = false;
+        lifecycleEvent("paused");
+        super.onPause()
+    }
+
     override fun onStop() {
         FloatingWindowService.stateChanged = null
         lifecycleEvent("stopped")
@@ -154,8 +167,12 @@ class MainActivity : Activity() {
     }
 
     private fun lifecycleEvent(name: String) {
-        observation?.submit(ObservationRecord(ObservationLevel.INFO, "app.lifecycle", name,
-            ObservationResult.SUCCESS, message = "Main host lifecycle: $name", nonSensitiveContentConfirmed = true))
+        observation?.submit(
+            ObservationRecord(
+                ObservationLevel.INFO, "app.lifecycle", name,
+                ObservationResult.SUCCESS, message = "Main host lifecycle: $name", nonSensitiveContentConfirmed = true
+            )
+        )
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -170,10 +187,17 @@ class MainActivity : Activity() {
         if (uiHost?.closeSettings() != true) super.onBackPressed()
     }
 
-    private fun uiEvent(event: String, result: ObservationResult, detail: String) {
-        observation?.submit(ObservationRecord(
-            if (result == ObservationResult.FAILURE) ObservationLevel.WARN else ObservationLevel.INFO,
-            "app.ui", event, result, message = detail, nonSensitiveContentConfirmed = true))
+    private fun uiEvent(
+        event: String,
+        result: ObservationResult,
+        detail: String
+    ) {
+        observation?.submit(
+            ObservationRecord(
+                if (result == ObservationResult.FAILURE) ObservationLevel.WARN else ObservationLevel.INFO,
+                "app.ui", event, result, message = detail, nonSensitiveContentConfirmed = true
+            )
+        )
     }
 
     private fun exportObservation() {
@@ -185,11 +209,14 @@ class MainActivity : Activity() {
         }
         choosingExportPath = true
         try {
-            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/zip"
-                putExtra(Intent.EXTRA_TITLE, "freedom-observation.zip")
-            }, EXPORT_REQUEST)
+            startActivityForResult(
+                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_TITLE, "freedom-observation.zip")
+                },
+                EXPORT_REQUEST
+            )
             uiEvent("export.picker", ObservationResult.SUCCESS, "System save picker launched")
         } catch (_: Exception) {
             choosingExportPath = false
@@ -218,18 +245,26 @@ class MainActivity : Activity() {
     }
 
     private fun discardAsync(file: File?) {
-        if (file != null) Thread({ file.delete() }, "Freedom-Observation-Cleanup").apply { isDaemon = true; start() }
+        if (file != null) Thread({ file.delete() }, "Freedom-Observation-Cleanup").apply {
+            isDaemon = true;
+            start()
+        }
     }
 
     private fun deleteIncompleteDestination(uri: Uri): Boolean {
         val cleaned = runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false)
-        uiEvent("export.cleanup", if (cleaned) ObservationResult.SUCCESS else ObservationResult.FAILURE,
-            if (cleaned) "Incomplete destination removed" else "Incomplete destination may remain")
+        uiEvent(
+            "export.cleanup", if (cleaned) ObservationResult.SUCCESS else ObservationResult.FAILURE,
+            if (cleaned) "Incomplete destination removed" else "Incomplete destination may remain"
+        )
         return cleaned
     }
 
     private fun discardDocumentAsync(uri: Uri) {
-        Thread({ deleteIncompleteDestination(uri) }, "Freedom-Observation-Cleanup").apply { isDaemon = true; start() }
+        Thread({ deleteIncompleteDestination(uri) }, "Freedom-Observation-Cleanup").apply {
+            isDaemon = true;
+            start()
+        }
     }
 
     private fun onExportReady(result: ObservationExportResult) {
@@ -244,13 +279,20 @@ class MainActivity : Activity() {
             uiEvent("export.generated", ObservationResult.SUCCESS, "Verified archive generated")
             saveExport(archive, uri)
         } else {
-            failExport(uri, archive,
+            failExport(
+                uri, archive,
                 if (result.status == ObservationExportStatus.CANCELLED) ObservationResult.CANCELLED else ObservationResult.FAILURE,
-                "Archive generation result: ${result.status.name}")
+                "Archive generation result: ${result.status.name}"
+            )
         }
     }
 
-    private fun failExport(uri: Uri, archive: File?, result: ObservationResult, detail: String) {
+    private fun failExport(
+        uri: Uri,
+        archive: File?,
+        result: ObservationResult,
+        detail: String
+    ) {
         uiEvent("export.generated", result, detail)
         saving = true
         Thread({
@@ -258,15 +300,26 @@ class MainActivity : Activity() {
             val cleaned = deleteIncompleteDestination(uri)
             runOnUiThread {
                 saving = false
-                if (!destroyed) Toast.makeText(this,
-                    if (cleaned) "导出未完成，原始观测数据已保留"
-                    else "导出未完成，可能留有空文件；原始观测数据已保留", Toast.LENGTH_LONG).show()
+                if (!destroyed) Toast
+                    .makeText(
+                        this,
+                        if (cleaned) "导出未完成，原始观测数据已保留"
+                        else "导出未完成，可能留有空文件；原始观测数据已保留",
+                        Toast.LENGTH_LONG
+                    ).show()
             }
-        }, "Freedom-Observation-Cleanup").apply { isDaemon = true; start() }
+        }, "Freedom-Observation-Cleanup").apply {
+            isDaemon = true;
+            start()
+        }
     }
 
     @Deprecated("Activity result is used for the existing SAF host integration")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: android.content.Intent?
+    ) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == OCR_IMAGE_REQUEST) {
             uiHost?.onOcrImageSelected(if (resultCode == RESULT_OK) data?.data else null)
@@ -284,76 +337,99 @@ class MainActivity : Activity() {
         generateExport(uri)
     }
 
-    private fun saveExport(archive: File, uri: Uri) {
+    private fun saveExport(
+        archive: File,
+        uri: Uri
+    ) {
         saving = true
         Thread({
             val succeeded = copyAndVerifyExport(archive, uri)
             // ACTION_CREATE_DOCUMENT creates a new user-selected document; remove incomplete output if possible.
             val cleaned = succeeded || deleteIncompleteDestination(uri)
             archive.delete()
-            uiEvent("export.saved", if (succeeded) ObservationResult.SUCCESS else ObservationResult.FAILURE,
+            uiEvent(
+                "export.saved", if (succeeded) ObservationResult.SUCCESS else ObservationResult.FAILURE,
                 when {
                     succeeded -> "ZIP saved and read-back verified"
                     cleaned -> "Save or verification failed; incomplete destination removed"
                     else -> "Save or verification failed; incomplete destination may remain"
-                })
+                }
+            )
             runOnUiThread {
                 saving = false
-                if (!destroyed) Toast.makeText(this, when {
-                    succeeded -> "观测 ZIP 已保存并校验"
-                    cleaned -> "保存或回读校验失败，已清理不完整文件，原始观测数据已保留"
-                    else -> "保存或回读校验失败，可能留有不完整文件；原始观测数据已保留"
-                }, Toast.LENGTH_LONG).show()
+                if (!destroyed) Toast
+                    .makeText(
+                        this,
+                        when {
+                            succeeded -> "观测 ZIP 已保存并校验"
+                            cleaned -> "保存或回读校验失败，已清理不完整文件，原始观测数据已保留"
+                            else -> "保存或回读校验失败，可能留有不完整文件；原始观测数据已保留"
+                        },
+                        Toast.LENGTH_LONG
+                    ).show()
             }
-        }, "Freedom-Observation-SAF").apply { isDaemon = true; start() }
+        }, "Freedom-Observation-SAF").apply {
+            isDaemon = true;
+            start()
+        }
     }
 
-    private fun launchOcrImagePicker(): Boolean = try {
-        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "image/*"
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, OCR_IMAGE_REQUEST)
-        true
-    } catch (_: Exception) {
-        false
-    }
+    private fun launchOcrImagePicker(): Boolean =
+        try {
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                },
+                OCR_IMAGE_REQUEST
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
 
-    private fun copyAndVerifyExport(file: File, uri: Uri): Boolean = try {
-        val directory = File(filesDir, "observation/export").canonicalFile
-        require(file.canonicalFile.parentFile == directory && EXPORT_NAME.matches(file.name) && file.isFile)
-        val expectedSize = file.length()
-        require(expectedSize in 1..(64L * 1024 * 1024))
-        val expected = digest(file)
-        contentResolver.openOutputStream(uri, "w")!!.use { output ->
-            FileInputStream(file).use { input ->
+    private fun copyAndVerifyExport(
+        file: File,
+        uri: Uri
+    ): Boolean =
+        try {
+            val directory = File(filesDir, "observation/export").canonicalFile
+            require(file.canonicalFile.parentFile == directory && EXPORT_NAME.matches(file.name) && file.isFile)
+            val expectedSize = file.length()
+            require(expectedSize in 1..(64L * 1024 * 1024))
+            val expected = digest(file)
+            contentResolver.openOutputStream(uri, "w")!!.use { output ->
+                FileInputStream(file).use { input ->
+                    val buffer = ByteArray(8192)
+                    var copied = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        copied += read
+                        require(copied <= expectedSize)
+                        output.write(buffer, 0, read)
+                    }
+                    output.flush()
+                    require(copied == expectedSize)
+                }
+            }
+            val actual = MessageDigest.getInstance("SHA-256")
+            var readBack = 0L
+            contentResolver.openInputStream(uri)!!.use { input ->
                 val buffer = ByteArray(8192)
-                var copied = 0L
                 while (true) {
                     val read = input.read(buffer)
                     if (read < 0) break
-                    copied += read
-                    require(copied <= expectedSize)
-                    output.write(buffer, 0, read)
+                    readBack += read
+                    require(readBack <= expectedSize)
+                    actual.update(buffer, 0, read)
                 }
-                output.flush()
-                require(copied == expectedSize)
             }
+            readBack == expectedSize && actual.digest().contentEquals(expected)
+        } catch (_: Exception) {
+            false
         }
-        val actual = MessageDigest.getInstance("SHA-256")
-        var readBack = 0L
-        contentResolver.openInputStream(uri)!!.use { input ->
-            val buffer = ByteArray(8192)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                readBack += read
-                require(readBack <= expectedSize)
-                actual.update(buffer, 0, read)
-            }
-        }
-        readBack == expectedSize && actual.digest().contentEquals(expected)
-    } catch (_: Exception) { false }
 
     private fun digest(file: File): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")

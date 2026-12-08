@@ -17,15 +17,24 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.freedom.accessibility.api.*
 import java.util.Collections
 
-internal fun matchesTargetNode(packageName: String?, windowId: Int, targetPackage: String, targetWindowId: Int): Boolean =
-    packageName != null && packageName == targetPackage && windowId == targetWindowId
+internal fun matchesTargetNode(
+    packageName: String?,
+    windowId: Int,
+    targetPackage: String,
+    targetWindowId: Int
+): Boolean = packageName != null && packageName == targetPackage && windowId == targetWindowId
 
-internal fun nodeTextAllowed(requested: Boolean, password: Boolean, editable: Boolean): Boolean =
-    requested && !password && !editable
+internal fun nodeTextAllowed(
+    requested: Boolean,
+    password: Boolean,
+    editable: Boolean
+): Boolean = requested && !password && !editable
 
 /** A missing actual value is not guessed empty; a platform-confirmed hint is not a draft. */
-internal fun editorActualText(showingHint: Boolean, text: CharSequence?): String? =
-    if (showingHint) "" else text?.toString()?.takeIf { it.length <= 2000 }
+internal fun editorActualText(
+    showingHint: Boolean,
+    text: CharSequence?
+): String? = if (showingHint) "" else text?.toString()?.takeIf { it.length <= 2000 }
 
 /** Only this directory reads platform windows/nodes. Each invocation uses a fresh bounded read. */
 internal class WindowQuery(
@@ -39,8 +48,12 @@ internal class WindowQuery(
     }
 
     private data class WindowStamp(
-        val id: Int, val type: Int, val layer: Int, val bounds: ScreenBounds,
-        val active: Boolean, val focused: Boolean
+        val id: Int,
+        val type: Int,
+        val layer: Int,
+        val bounds: ScreenBounds,
+        val active: Boolean,
+        val focused: Boolean
     )
 
     private fun bounds(rect: Rect) = ScreenBounds(rect.left, rect.top, rect.right, rect.bottom)
@@ -55,12 +68,20 @@ internal class WindowQuery(
 
     private fun packageOf(window: AccessibilityWindowInfo): String? {
         val root = window.root ?: return null
-        return try { root.packageName?.toString() } finally { root.recycle() }
+        return try {
+            root.packageName?.toString()
+        } finally {
+            root.recycle()
+        }
     }
 
     private inline fun <T> withWindows(block: (List<AccessibilityWindowInfo>) -> T): T {
         val values = service.windows
-        return try { block(values) } finally { values.forEach { it.recycle() } }
+        return try {
+            block(values)
+        } finally {
+            values.forEach { it.recycle() }
+        }
     }
 
     /**
@@ -68,14 +89,22 @@ internal class WindowQuery(
      * packages again, in addition to the caller's connection/configuration/window revision.
      * This single bounded recheck is allowed after the soft traversal time budget expires.
      */
-    private fun verify(before: List<WindowStamp>, total: Int, selected: List<Int>): Boolean {
+    private fun verify(
+        before: List<WindowStamp>,
+        total: Int,
+        selected: List<Int>
+    ): Boolean {
         if (!isCurrent()) return false
         return withWindows { list ->
             if (list.size != total || list.take(MAX_WINDOWS).map(::stamp) != before) return@withWindows false
             selected.all { id ->
-                isCurrent() && list.take(MAX_WINDOWS).firstOrNull { it.id == id }
-                    ?.let { packageOf(it) == targetPackage } == true
-            } && isCurrent()
+                isCurrent() &&
+                    list
+                        .take(MAX_WINDOWS)
+                        .firstOrNull { it.id == id }
+                        ?.let { packageOf(it) == targetPackage } == true
+            } &&
+                isCurrent()
         }
     }
 
@@ -86,7 +115,8 @@ internal class WindowQuery(
             val before = prefix.map(::stamp)
             val window = prefix.firstOrNull { it.isActive }
                 ?: return@withWindows AccessibilityReadResult.Rejected(
-                    if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW)
+                    if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW
+                )
             if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             val pkg = packageOf(window)
             if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN)
@@ -99,21 +129,38 @@ internal class WindowQuery(
     }
 
     /** Verify actual window topology and action region, never business page identity. */
-    fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds, allowVisualization: Boolean = true): AccessibilityReadResult<Unit> {
+    fun validateActionWindow(
+        expected: WindowSnapshot,
+        area: ScreenBounds,
+        allowVisualization: Boolean = true
+    ): AccessibilityReadResult<Unit> {
         val budget = ReadBudget()
-        fun contains(outer: ScreenBounds, inner: ScreenBounds) =
-            inner.left < inner.right && inner.top < inner.bottom && inner.left >= outer.left &&
-                inner.top >= outer.top && inner.right <= outer.right && inner.bottom <= outer.bottom
-        fun intersects(a: ScreenBounds, b: ScreenBounds) =
-            a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+        fun contains(
+            outer: ScreenBounds,
+            inner: ScreenBounds
+        ) = inner.left < inner.right &&
+            inner.top < inner.bottom &&
+            inner.left >= outer.left &&
+            inner.top >= outer.top &&
+            inner.right <= outer.right &&
+            inner.bottom <= outer.bottom
+
+        fun intersects(
+            a: ScreenBounds,
+            b: ScreenBounds
+        ) = a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
         return withWindows { list ->
             if (list.size > MAX_WINDOWS) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.BUDGET_EXCEEDED)
             val before = list.map(::stamp)
             val target = list.firstOrNull { it.id == expected.windowId && it.isActive }
                 ?: return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             val current = stamp(target)
-            if (!isCurrent() || packageOf(target) != targetPackage || snapshot(current) != expected ||
-                !contains(current.bounds, area))
+            if (!isCurrent() ||
+                packageOf(target) != targetPackage ||
+                snapshot(current) != expected ||
+                !contains(current.bounds, area)
+            )
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             for (other in list) {
                 if (!budget.timeAvailable() || !isCurrent())
@@ -135,9 +182,13 @@ internal class WindowQuery(
 
     /** The only platform screenshot site. No persistence and no display image escapes on API 30–33.
      * A caller supplies the requested screen region and a current runtime evidence guard. */
-    fun captureWindow(expected: WindowSnapshot, region: ScreenBounds,
-                      stillOwned: () -> Boolean): AccessibilityReadResult<WindowImage> {
+    fun captureWindow(
+        expected: WindowSnapshot,
+        region: ScreenBounds,
+        stillOwned: () -> Boolean
+    ): AccessibilityReadResult<WindowImage> {
         fun fail(reason: ReadRejection) = AccessibilityReadResult.Rejected(reason)
+
         fun current() = isCurrent() && stillOwned()
         if (Build.VERSION.SDK_INT < 30) return fail(ReadRejection.PLATFORM_ERROR)
         if (!current()) return fail(ReadRejection.STALE)
@@ -155,6 +206,7 @@ internal class WindowQuery(
             override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                 if (!future.complete(result)) result.hardwareBuffer.close()
             }
+
             override fun onFailure(errorCode: Int) {
                 future.completeExceptionally(IllegalStateException("screenshot unavailable"))
             }
@@ -187,16 +239,32 @@ internal class WindowQuery(
                     return fail(ReadRejection.STALE)
                 ScreenBounds(0, 0, w, h)
             }
-            if (region.left < sourceBounds.left || region.top < sourceBounds.top ||
-                region.right > sourceBounds.right || region.bottom > sourceBounds.bottom ||
-                sourceBounds.left >= sourceBounds.right || sourceBounds.top >= sourceBounds.bottom)
+            if (region.left < sourceBounds.left ||
+                region.top < sourceBounds.top ||
+                region.right > sourceBounds.right ||
+                region.bottom > sourceBounds.bottom ||
+                sourceBounds.left >= sourceBounds.right ||
+                sourceBounds.top >= sourceBounds.bottom
+            )
                 return fail(ReadRejection.STALE)
             val sx = w.toDouble() / (sourceBounds.right.toLong() - sourceBounds.left)
             val sy = h.toDouble() / (sourceBounds.bottom.toLong() - sourceBounds.top)
-            val x = kotlin.math.floor((region.left.toLong() - sourceBounds.left) * sx).toInt().coerceIn(0, w)
-            val y = kotlin.math.floor((region.top.toLong() - sourceBounds.top) * sy).toInt().coerceIn(0, h)
-            val right = kotlin.math.ceil((region.right.toLong() - sourceBounds.left) * sx).toInt().coerceIn(0, w)
-            val bottom = kotlin.math.ceil((region.bottom.toLong() - sourceBounds.top) * sy).toInt().coerceIn(0, h)
+            val x = kotlin.math
+                .floor((region.left.toLong() - sourceBounds.left) * sx)
+                .toInt()
+                .coerceIn(0, w)
+            val y = kotlin.math
+                .floor((region.top.toLong() - sourceBounds.top) * sy)
+                .toInt()
+                .coerceIn(0, h)
+            val right = kotlin.math
+                .ceil((region.right.toLong() - sourceBounds.left) * sx)
+                .toInt()
+                .coerceIn(0, w)
+            val bottom = kotlin.math
+                .ceil((region.bottom.toLong() - sourceBounds.top) * sy)
+                .toInt()
+                .coerceIn(0, h)
             if (right - x < 8 || bottom - y < 8) return fail(ReadRejection.STALE)
             val hardware = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace) ?: return fail(ReadRejection.PLATFORM_ERROR)
             try {
@@ -207,16 +275,27 @@ internal class WindowQuery(
                         ?: return fail(ReadRejection.PLATFORM_ERROR)
                     var published = false
                     try {
-                        if (!current() || validateActionWindow(expected, region, allowVisualization = false)
-                            !is AccessibilityReadResult.Success || !current())
+                        if (!current() ||
+                            validateActionWindow(expected, region, allowVisualization = false)
+                                !is AccessibilityReadResult.Success ||
+                            !current()
+                        )
                             return fail(ReadRejection.STALE)
                         val result = AccessibilityReadResult.Success(WindowImage(detached, region, sourceBounds, w, h, x, y))
                         published = true
                         return result
-                    } finally { if (!published) detached.recycle() }
-                } finally { if (crop !== hardware) crop.recycle() }
-            } finally { hardware.recycle() }
-        } finally { buffer.close() }
+                    } finally {
+                        if (!published) detached.recycle()
+                    }
+                } finally {
+                    if (crop !== hardware) crop.recycle()
+                }
+            } finally {
+                hardware.recycle()
+            }
+        } finally {
+            buffer.close()
+        }
     }
 
     fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> {
@@ -239,14 +318,18 @@ internal class WindowQuery(
         }
     }
 
-    fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> {
+    fun nodeSnapshot(
+        windowId: Int,
+        includeText: Boolean
+    ): AccessibilityReadResult<NodeSnapshot> {
         val budget = ReadBudget()
         return withWindows { list ->
             val prefix = list.take(MAX_WINDOWS)
             val before = prefix.map(::stamp)
             val window = prefix.firstOrNull { it.id == windowId }
                 ?: return@withWindows AccessibilityReadResult.Rejected(
-                    if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW)
+                    if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW
+                )
             if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             val root = window.root ?: return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NODE_UNAVAILABLE)
             val value = try {
@@ -257,7 +340,9 @@ internal class WindowQuery(
                     return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 if (!budget.visit(0)) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.BUDGET_EXCEEDED)
                 copyNode(root, windowId, includeText, 0, budget)
-            } finally { root.recycle() }
+            } finally {
+                root.recycle()
+            }
             if (!verify(before, list.size, listOf(windowId)))
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             budget.result(value)
@@ -265,14 +350,22 @@ internal class WindowQuery(
     }
 
     /** Only the explicitly selected editor is read; ordinary snapshots never expose editable text. */
-    fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
-                     guard: EditorDispatchGuard): EditorOutcome {
+    fun accessEditor(
+        window: WindowSnapshot,
+        target: EditorTarget,
+        operation: EditorOperation,
+        guard: EditorDispatchGuard
+    ): EditorOutcome {
         fun reject(reason: EditorOutcome.Reason) = EditorOutcome.Rejected(reason)
         if (Build.VERSION.SDK_INT < 26 || target.viewId.isBlank() || target.className.isBlank())
             return reject(EditorOutcome.Reason.UNAVAILABLE)
         if (operation is EditorOperation.Replace &&
-            (operation.replacement.length > 2000 || operation.expected.length >= operation.replacement.length ||
-                !operation.replacement.startsWith(operation.expected)))
+            (
+                operation.replacement.length > 2000 ||
+                    operation.expected.length >= operation.replacement.length ||
+                    !operation.replacement.startsWith(operation.expected)
+            )
+        )
             return reject(EditorOutcome.Reason.NOT_WRITTEN)
         if (validateActionWindow(window, target.bounds) !is AccessibilityReadResult.Success)
             return reject(EditorOutcome.Reason.TARGET_LOST)
@@ -294,13 +387,19 @@ internal class WindowQuery(
                     if (matches.size != 1 || !budget.timeAvailable() || !isCurrent())
                         return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
                     val node = matches.single()
+
                     fun valid(): Boolean {
                         val rect = Rect().also { node.getBoundsInScreen(it) }
                         return matchesTargetNode(node.packageName?.toString(), node.windowId, targetPackage, window.windowId) &&
-                            node.viewIdResourceName == target.viewId && node.className?.toString() == target.className &&
-                            bounds(rect) == target.bounds && node.isVisibleToUser && node.isEnabled &&
-                            node.isEditable && !node.isPassword
+                            node.viewIdResourceName == target.viewId &&
+                            node.className?.toString() == target.className &&
+                            bounds(rect) == target.bounds &&
+                            node.isVisibleToUser &&
+                            node.isEnabled &&
+                            node.isEditable &&
+                            !node.isPassword
                     }
+
                     fun safeAncestors(): Boolean {
                         // Reject foreign, password, or nested editable ancestry; fail closed on a broken chain.
                         var parent = node.parent
@@ -308,27 +407,47 @@ internal class WindowQuery(
                         while (parent != null) {
                             val current = parent
                             try {
-                                if (++depth > 32 || !budget.timeAvailable() || !isCurrent() ||
-                                    !matchesTargetNode(current.packageName?.toString(), current.windowId,
-                                        targetPackage, window.windowId) || current.isPassword || current.isEditable)
+                                if (++depth > 32 ||
+                                    !budget.timeAvailable() ||
+                                    !isCurrent() ||
+                                    !matchesTargetNode(
+                                        current.packageName?.toString(), current.windowId,
+                                        targetPackage, window.windowId
+                                    ) ||
+                                    current.isPassword ||
+                                    current.isEditable
+                                )
                                     return false
                                 if (current == root) return true
                                 parent = current.parent
-                            } finally { current.recycle() }
+                            } finally {
+                                current.recycle()
+                            }
                         }
                         return node == root
                     }
-                    if (!valid() || !safeAncestors() || !verify(before, windows.size, listOf(window.windowId)) ||
-                        !budget.timeAvailable() || !isCurrent())
+                    if (!valid() ||
+                        !safeAncestors() ||
+                        !verify(before, windows.size, listOf(window.windowId)) ||
+                        !budget.timeAvailable() ||
+                        !isCurrent()
+                    )
                         return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
                     // Final refresh, exact compare, and platform action execute inside runtime's authority lock.
                     guard.execute {
-                        if (!isCurrent() || !node.refresh() || !valid() || !safeAncestors() ||
-                            !budget.timeAvailable() || !isCurrent())
+                        if (!isCurrent() ||
+                            !node.refresh() ||
+                            !valid() ||
+                            !safeAncestors() ||
+                            !budget.timeAvailable() ||
+                            !isCurrent()
+                        )
                             reject(EditorOutcome.Reason.TARGET_LOST)
                         else {
-                            val actual = editorActualText(node.isShowingHintText,
-                                if (node.isShowingHintText) null else node.text)
+                            val actual = editorActualText(
+                                node.isShowingHintText,
+                                if (node.isShowingHintText) null else node.text
+                            )
                             if (actual == null)
                                 reject(EditorOutcome.Reason.UNAVAILABLE)
                             else when (operation) {
@@ -344,25 +463,38 @@ internal class WindowQuery(
                                         try {
                                             if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments))
                                                 EditorOutcome.Accepted else EditorOutcome.Unknown
-                                        } catch (_: RuntimeException) { EditorOutcome.Unknown }
+                                        } catch (_: RuntimeException) {
+                                            EditorOutcome.Unknown
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                } finally { matches.forEach { it.recycle() } }
-            } finally { root.recycle() }
+                } finally {
+                    matches.forEach { it.recycle() }
+                }
+            } finally {
+                root.recycle()
+            }
         }
     }
 
-    private fun boundedField(value: CharSequence?, budget: ReadBudget): String? {
+    private fun boundedField(
+        value: CharSequence?,
+        budget: ReadBudget
+    ): String? {
         if (value == null) return null
         if (value.length > MAX_FIELD_CHARS) budget.mark(ReadRejection.BUDGET_EXCEEDED)
         return value.subSequence(0, minOf(value.length, MAX_FIELD_CHARS)).toString()
     }
 
     private fun copyNode(
-        node: AccessibilityNodeInfo, windowId: Int, includeText: Boolean, depth: Int, budget: ReadBudget
+        node: AccessibilityNodeInfo,
+        windowId: Int,
+        includeText: Boolean,
+        depth: Int,
+        budget: ReadBudget
     ): NodeSnapshot {
         val rect = Rect().also { node.getBoundsInScreen(it) }
         // Never read password or editable input text; the restriction also flows to descendants.
@@ -388,15 +520,19 @@ internal class WindowQuery(
                 } else if (isCurrent()) {
                     children += copyNode(child, windowId, textAllowed, depth + 1, budget)
                 }
-            } finally { child.recycle() }
+            } finally {
+                child.recycle()
+            }
         }
         budget.timeAvailable()
-        return NodeSnapshot(name, viewId, text, description, bounds(rect), visible, clickable,
+        return NodeSnapshot(
+            name, viewId, text, description, bounds(rect), visible, clickable,
             children, budget.reason != null, node.isEditable, node.isEnabled, node.isPassword,
             node.isLongClickable, node.isScrollable, node.isSelected,
             node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id },
             node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id },
             node.isFocusable,
-            node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK.id })
+            node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK.id }
+        )
     }
 }

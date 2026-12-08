@@ -29,10 +29,15 @@ data class GestureTimeDistributionProfile(
     val maximumMs: Long = 1_000L
 ) {
     fun isValid(): Boolean {
-        if (!centerMs.isFinite() || centerMs < 0.0 ||
-            !standardDeviationMs.isFinite() || standardDeviationMs < 0.0 ||
-            !logNormalSigma.isFinite() || logNormalSigma < 0.0 ||
-            minimumMs < 0L || maximumMs < minimumMs || maximumMs > MAX_WAIT_MS
+        if (!centerMs.isFinite() ||
+            centerMs < 0.0 ||
+            !standardDeviationMs.isFinite() ||
+            standardDeviationMs < 0.0 ||
+            !logNormalSigma.isFinite() ||
+            logNormalSigma < 0.0 ||
+            minimumMs < 0L ||
+            maximumMs < minimumMs ||
+            maximumMs > MAX_WAIT_MS
         ) return false
         return when (kind) {
             GestureTimeDistributionKind.UNIFORM -> true
@@ -90,17 +95,18 @@ object GestureTimeDistributionPolicy {
         minimumMs: Long,
         maximumMs: Long,
         random: Random = Random.Default
-    ): Long? = sampleMillis(
-        GestureTimeDistributionProfile(
-            enabled = true,
-            kind = GestureTimeDistributionKind.TRUNCATED_LOG_NORMAL,
-            centerMs = medianMs,
-            logNormalSigma = sigma,
-            minimumMs = minimumMs,
-            maximumMs = maximumMs
-        ),
-        random
-    )
+    ): Long? =
+        sampleMillis(
+            GestureTimeDistributionProfile(
+                enabled = true,
+                kind = GestureTimeDistributionKind.TRUNCATED_LOG_NORMAL,
+                centerMs = medianMs,
+                logNormalSigma = sigma,
+                minimumMs = minimumMs,
+                maximumMs = maximumMs
+            ),
+            random
+        )
 
     private fun standardNormal(random: Random): Double {
         val u1 = random.nextDouble().coerceAtLeast(MIN_UNIFORM)

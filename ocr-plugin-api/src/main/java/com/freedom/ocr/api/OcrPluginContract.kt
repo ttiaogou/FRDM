@@ -6,11 +6,13 @@ object OcrPluginContract {
     const val CATEGORY_OCR = "paddle-ocr"
     const val ACTION_WAKE = "com.freedom.ocr.plugin.action.WAKE"
     const val HOST_PERMISSION = "com.freedom.permission.BIND_OCR_PLUGIN"
+
     // Wire protocol, independent of either APK version. Keep v1 AIDL/Parcelable layout stable.
     const val CAPABILITY_PROTOCOL_VERSION = "com.freedom.ocr.capability.PROTOCOL_VERSION"
     const val PROTOCOL_VERSION = 1
     const val MIN_SUPPORTED_PROTOCOL_VERSION = 1
     const val MAX_SUPPORTED_PROTOCOL_VERSION = 1
+
     // Existing decoder size limits shared with the producer; independent of model parameters.
     const val MAX_IMAGE_DIMENSION = 12_000
     const val MAX_IMAGE_BYTES = 128 * 1024 * 1024
@@ -41,6 +43,7 @@ object OcrPluginContract {
     const val EXTRA_DET_INPUT_SHAPE = "freedomDetInputShape"
     const val EXTRA_REC_INPUT_SHAPES = "freedomRecInputShapes"
     const val EXTRA_PER_LINE_REC_MS = "freedomPerLineRecMs"
+
     // Stable runtime exception signals keep the existing synchronous AIDL/Parcelable layout unchanged.
     const val INFERENCE_TIMEOUT_SIGNAL = "FREEDOM_OCR_INFERENCE_TIMEOUT" // Legacy v1 plugin
     const val INFERENCE_TOTAL_TIMEOUT_SIGNAL = "FREEDOM_OCR_TOTAL_BUDGET_EXHAUSTED"

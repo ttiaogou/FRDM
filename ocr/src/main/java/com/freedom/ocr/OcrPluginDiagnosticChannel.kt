@@ -33,36 +33,45 @@ internal class OcrPluginDiagnosticChannel private constructor(
         } finally {
             if (reader.isAlive) {
                 runCatching { readEnd.close() }
-                record(ocrDiagnosticEventFromMessage(
-                    "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE received=${drain.received}",
-                    levelOverride = "WARN",
-                    receivedRecordsOverride = drain.received,
-                ))
+                record(
+                    ocrDiagnosticEventFromMessage(
+                        "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE received=${drain.received}",
+                        levelOverride = "WARN",
+                        receivedRecordsOverride = drain.received,
+                    )
+                )
             }
         }
     }
 
     companion object {
-        fun open(supported: Boolean, record: (OcrDiagnosticEvent) -> Unit): OcrPluginDiagnosticChannel? {
+        fun open(
+            supported: Boolean,
+            record: (OcrDiagnosticEvent) -> Unit
+        ): OcrPluginDiagnosticChannel? {
             if (!supported) {
                 record(ocrDiagnosticEventFromMessage("OCR_PLUGIN_DIAGNOSTIC_CHANNEL_UNSUPPORTED"))
                 return null
             }
             val pipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrElse {
-                record(ocrDiagnosticEventFromMessage(
-                    "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_OPEN_FAILED",
-                    levelOverride = "WARN",
-                ))
+                record(
+                    ocrDiagnosticEventFromMessage(
+                        "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_OPEN_FAILED",
+                        levelOverride = "WARN",
+                    )
+                )
                 return null
             }
             return try {
                 OcrPluginDiagnosticChannel(pipe[0], pipe[1], record)
             } catch (_: Exception) {
                 pipe.forEach { runCatching { it.close() } }
-                record(ocrDiagnosticEventFromMessage(
-                    "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_OPEN_FAILED",
-                    levelOverride = "WARN",
-                ))
+                record(
+                    ocrDiagnosticEventFromMessage(
+                        "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_OPEN_FAILED",
+                        levelOverride = "WARN",
+                    )
+                )
                 null
             }
         }
@@ -70,7 +79,9 @@ internal class OcrPluginDiagnosticChannel private constructor(
 }
 
 /** A valid terminal frame ends the stream even when a Binder FD copy delays EOF. */
-internal class OcrPluginDiagnosticDrain(private val record: (OcrDiagnosticEvent) -> Unit) {
+internal class OcrPluginDiagnosticDrain(
+    private val record: (OcrDiagnosticEvent) -> Unit
+) {
     private val count = AtomicInteger()
     val received: Int get() = count.get()
     private var rejected = 0
@@ -87,19 +98,24 @@ internal class OcrPluginDiagnosticDrain(private val record: (OcrDiagnosticEvent)
             count.incrementAndGet()
             val endPrefix = "OCR_PLUGIN_DIAGNOSTIC_END dropped="
             val endDropped = if (wire.message.startsWith(endPrefix)) {
-                wire.message.substring(endPrefix.length).toIntOrNull()?.takeIf { it >= 0 }
+                wire.message
+                    .substring(endPrefix.length)
+                    .toIntOrNull()
+                    ?.takeIf { it >= 0 }
             } else null
             val terminal = endDropped != null
             if (endDropped != null) {
                 pluginEndSeen = true
                 pluginDropped = endDropped
             }
-            record(ocrDiagnosticEventFromMessage(
-                wire.message,
-                levelOverride = wire.level,
-                elapsedMsOverride = wire.elapsedMs,
-                receivedRecordsOverride = if (terminal) received else null,
-            ))
+            record(
+                ocrDiagnosticEventFromMessage(
+                    wire.message,
+                    levelOverride = wire.level,
+                    elapsedMsOverride = wire.elapsedMs,
+                    receivedRecordsOverride = if (terminal) received else null,
+                )
+            )
             if (terminal) return
         }
     }
@@ -111,11 +127,13 @@ internal class OcrPluginDiagnosticDrain(private val record: (OcrDiagnosticEvent)
             else -> "EOF_WITHOUT_PLUGIN_END"
         }
         val totalDropped = (rejected.toLong() + pluginDropped).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        record(ocrDiagnosticEventFromMessage(
-            "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END status=$status;received=$received;rejected=$rejected;pluginEndSeen=$pluginEndSeen",
-            levelOverride = if (status == "PLUGIN_END" && received > 0 && totalDropped == 0) "INFO" else "WARN",
-            receivedRecordsOverride = received,
-            droppedRecordsOverride = totalDropped,
-        ))
+        record(
+            ocrDiagnosticEventFromMessage(
+                "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END status=$status;received=$received;rejected=$rejected;pluginEndSeen=$pluginEndSeen",
+                levelOverride = if (status == "PLUGIN_END" && received > 0 && totalDropped == 0) "INFO" else "WARN",
+                receivedRecordsOverride = received,
+                droppedRecordsOverride = totalDropped,
+            )
+        )
     }
 }

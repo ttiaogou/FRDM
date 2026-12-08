@@ -11,8 +11,16 @@ import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
 
 enum class InputStatus {
-    COMPLETE, INVALID_REQUEST, BUSY, NOT_WRITTEN, PARTIAL, TARGET_LOST,
-    CONTENT_CONFLICT, CANCELLED, UNKNOWN, READ_UNAVAILABLE
+    COMPLETE,
+    INVALID_REQUEST,
+    BUSY,
+    NOT_WRITTEN,
+    PARTIAL,
+    TARGET_LOST,
+    CONTENT_CONFLICT,
+    CANCELLED,
+    UNKNOWN,
+    READ_UNAVAILABLE
 }
 
 /** Last verified prefix length is historical evidence, not proof that it is still visible. */
@@ -25,12 +33,16 @@ data class InputResult(
 
 /** Independent text input. Caller supplies current conversation identity and an editor selector;
  * it never supplies a platform writer, lease factory, raw node, or a sending action. */
-class TextInput(private val runtime: PublicRuntime) {
+class TextInput(
+    private val runtime: PublicRuntime
+) {
     private val execution = InputExecution<Request>(::access)
 
-    private class Request(val authorization: OperationAuthorization,
-                          val select: (PageSnapshot) -> EditorTarget?,
-                          val cancelled: () -> Boolean) {
+    private class Request(
+        val authorization: OperationAuthorization,
+        val select: (PageSnapshot) -> EditorTarget?,
+        val cancelled: () -> Boolean
+    ) {
         var binding: Triple<String, Int, Pair<String, String>>? = null
     }
 
@@ -39,31 +51,45 @@ class TextInput(private val runtime: PublicRuntime) {
      * when the calling transaction has established that this exact prefix belongs to its own input.
      * A focused editor can be prepared by the caller
      * through existing authorized physical gestures if required by the target app. */
-    fun enter(authorization: OperationAuthorization, text: String, expectedPrefix: String = "",
-              seed: Long? = null, isCancelled: () -> Boolean = { false },
-              selectEditor: (PageSnapshot) -> EditorTarget?): InputResult {
+    fun enter(
+        authorization: OperationAuthorization,
+        text: String,
+        expectedPrefix: String = "",
+        seed: Long? = null,
+        isCancelled: () -> Boolean = { false },
+        selectEditor: (PageSnapshot) -> EditorTarget?
+    ): InputResult {
         return execution.enter(Request(authorization, selectEditor, isCancelled), expectedPrefix, text, seed, isCancelled)
     }
 
     /** Final comparison on the exact supplied current page, with no write or refresh. */
-    fun matches(authorization: OperationAuthorization, page: PageSnapshot, target: EditorTarget,
-                expected: String): Boolean =
+    fun matches(
+        authorization: OperationAuthorization,
+        page: PageSnapshot,
+        target: EditorTarget,
+        expected: String
+    ): Boolean =
         (runtime.operateEditor(authorization, page, target, EditorOperation.Read) as? EditorOutcome.Text)?.value == expected &&
             runtime.isPageCurrent(authorization, page)
 
-    private fun access(request: Request, operation: EditorOperation): EditorOutcome {
+    private fun access(
+        request: Request,
+        operation: EditorOperation
+    ): EditorOutcome {
         fun reject(reason: EditorOutcome.Reason) = EditorOutcome.Rejected(reason)
         if (request.cancelled() || !runtime.isCurrent(request.authorization))
             return reject(EditorOutcome.Reason.CANCELLED)
         val page = when (val fresh = runtime.refreshPage()) {
             is AccessibilityReadResult.Success -> fresh.value
             is AccessibilityReadResult.Partial -> return reject(EditorOutcome.Reason.TARGET_LOST)
-            is AccessibilityReadResult.Rejected -> return reject(when (fresh.reason) {
-                ReadRejection.BUSY -> EditorOutcome.Reason.BUSY
-                ReadRejection.STALE, ReadRejection.NO_WINDOW, ReadRejection.NOT_TARGET -> EditorOutcome.Reason.TARGET_LOST
-                ReadRejection.NOT_AUTHORIZED, ReadRejection.DISCONNECTED -> EditorOutcome.Reason.CANCELLED
-                else -> EditorOutcome.Reason.UNAVAILABLE
-            })
+            is AccessibilityReadResult.Rejected -> return reject(
+                when (fresh.reason) {
+                    ReadRejection.BUSY -> EditorOutcome.Reason.BUSY
+                    ReadRejection.STALE, ReadRejection.NO_WINDOW, ReadRejection.NOT_TARGET -> EditorOutcome.Reason.TARGET_LOST
+                    ReadRejection.NOT_AUTHORIZED, ReadRejection.DISCONNECTED -> EditorOutcome.Reason.CANCELLED
+                    else -> EditorOutcome.Reason.UNAVAILABLE
+                }
+            )
         }
         if (page.generation != request.authorization.generation || page.partialReason != null)
             return reject(EditorOutcome.Reason.TARGET_LOST)

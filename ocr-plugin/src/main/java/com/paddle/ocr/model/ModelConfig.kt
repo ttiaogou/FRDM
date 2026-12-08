@@ -11,11 +11,17 @@ data class ModelConfig(
     val characterList: List<String>,
 ) {
     companion object {
-        fun parse(context: Context, assetPath: String): ModelConfig {
+        fun parse(
+            context: Context,
+            assetPath: String
+        ): ModelConfig {
             val content = try {
                 val file = File(assetPath)
                 if (file.isAbsolute && file.isFile) file.readText()
-                else context.assets.open(assetPath).bufferedReader().use { it.readText() }
+                else context.assets
+                    .open(assetPath)
+                    .bufferedReader()
+                    .use { it.readText() }
             } catch (t: Throwable) {
                 throw OCRError.ConfigParseFailed(assetPath, t)
             }
@@ -32,7 +38,10 @@ data class ModelConfig(
             return ModelConfig(characterList = charListWithSpace)
         }
 
-        private fun extractCharacterDict(content: String, assetPath: String): List<String> {
+        private fun extractCharacterDict(
+            content: String,
+            assetPath: String
+        ): List<String> {
             val lines = content.replace("\r\n", "\n").replace('\r', '\n').lines()
             val postProcessLine = lines.indexOfFirst { it.trim() == "PostProcess:" }
             if (postProcessLine < 0) {
@@ -96,7 +105,8 @@ data class ModelConfig(
                 return value.substring(1, value.length - 1).replace("''", "'")
             }
             if (value.length >= 2 && value.first() == '"' && value.last() == '"') {
-                return value.substring(1, value.length - 1)
+                return value
+                    .substring(1, value.length - 1)
                     .replace("\\\"", "\"")
                     .replace("\\\\", "\\")
                     .replace("\\n", "\n")

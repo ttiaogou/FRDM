@@ -25,11 +25,18 @@ import kotlin.random.Random
 
 /** 将已验证的业务意图和策略决策转换为不可变手势命令的结果。 */
 internal sealed interface GestureCommandCompilationResult {
-    data class Compiled(val command: GestureCommand) : GestureCommandCompilationResult
-    data class Rejected(val reason: String) : GestureCommandCompilationResult
+    data class Compiled(
+        val command: GestureCommand
+    ) : GestureCommandCompilationResult
+
+    data class Rejected(
+        val reason: String
+    ) : GestureCommandCompilationResult
 }
 
-private class GestureCommandCompilationRejected(val reason: String) : RuntimeException(reason)
+private class GestureCommandCompilationRejected(
+    val reason: String
+) : RuntimeException(reason)
 
 /**
  * Runtime 内部的手势命令编译器。生产代码中只有该组件可以构造 GestureCommand 和 GestureSpec。
@@ -49,8 +56,10 @@ internal class GestureCommandCompiler(
         }
         val metrics = runCatching(displayMetrics).getOrNull()
             ?: return GestureCommandCompilationResult.Rejected("display_metrics_unavailable")
-        if (metrics.widthPixels <= 0 || metrics.heightPixels <= 0 ||
-            !metrics.density.isFinite() || metrics.density <= 0f
+        if (metrics.widthPixels <= 0 ||
+            metrics.heightPixels <= 0 ||
+            !metrics.density.isFinite() ||
+            metrics.density <= 0f
         ) return GestureCommandCompilationResult.Rejected("display_metrics_invalid")
         if (metrics.toGestureCoordinateContext() != request.executionContext.coordinateContext) {
             return GestureCommandCompilationResult.Rejected("coordinate_context_changed_before_compile")
@@ -67,24 +76,40 @@ internal class GestureCommandCompiler(
         return GestureCommandCompilationResult.Compiled(command)
     }
 
-    private fun policyMatchesIntent(intent: GestureIntent, decision: GesturePolicyDecision): Boolean =
+    private fun policyMatchesIntent(
+        intent: GestureIntent,
+        decision: GesturePolicyDecision
+    ): Boolean =
         when (intent) {
             is GestureIntent.Tap,
             is GestureIntent.DoubleTap -> decision.algorithmId == GestureAlgorithmId.SAFE_UNIFORM_TAP
-            is GestureIntent.VerticalSwipe -> decision.algorithmId == GestureAlgorithmId.VERTICAL_CUBIC_BEZIER &&
-                decision.trajectory != null && decision.motion != null && decision.direction != null
-            is GestureIntent.CurvedSwipe -> decision.curvedSwipeSettings != null && decision.trajectory != null &&
-                decision.motion != null && decision.direction != null && when (decision.algorithmId) {
-                    GestureAlgorithmId.CURVED_CUBIC_BEZIER -> decision.trajectory !in TREMOR_TRAJECTORIES
-                    GestureAlgorithmId.CURVED_CUBIC_BEZIER_WITH_MICRO_PERTURBATION ->
-                        decision.curvedSwipeSettings.microPerturbationEnabled && decision.trajectory in TREMOR_TRAJECTORIES
-                    else -> false
-                }
-            is GestureIntent.DirectionalSwipe -> decision.algorithmId == GestureAlgorithmId.DIRECTIONAL_MOTION_PROFILE &&
-                decision.trajectory != null && decision.motion != null && decision.direction != null
+            is GestureIntent.VerticalSwipe ->
+                decision.algorithmId == GestureAlgorithmId.VERTICAL_CUBIC_BEZIER &&
+                    decision.trajectory != null &&
+                    decision.motion != null &&
+                    decision.direction != null
+            is GestureIntent.CurvedSwipe ->
+                decision.curvedSwipeSettings != null &&
+                    decision.trajectory != null &&
+                    decision.motion != null &&
+                    decision.direction != null &&
+                    when (decision.algorithmId) {
+                        GestureAlgorithmId.CURVED_CUBIC_BEZIER -> decision.trajectory !in TREMOR_TRAJECTORIES
+                        GestureAlgorithmId.CURVED_CUBIC_BEZIER_WITH_MICRO_PERTURBATION ->
+                            decision.curvedSwipeSettings.microPerturbationEnabled && decision.trajectory in TREMOR_TRAJECTORIES
+                        else -> false
+                    }
+            is GestureIntent.DirectionalSwipe ->
+                decision.algorithmId == GestureAlgorithmId.DIRECTIONAL_MOTION_PROFILE &&
+                    decision.trajectory != null &&
+                    decision.motion != null &&
+                    decision.direction != null
             is GestureIntent.HorizontalPagingSwipe -> decision.algorithmId == GestureAlgorithmId.HORIZONTAL_PAGING_HORIZONTAL
-            is GestureIntent.CalibrationSwipe -> decision.algorithmId == GestureAlgorithmId.CALIBRATION_CUBIC_BEZIER &&
-                decision.trajectory != null && decision.motion != null && decision.direction != null
+            is GestureIntent.CalibrationSwipe ->
+                decision.algorithmId == GestureAlgorithmId.CALIBRATION_CUBIC_BEZIER &&
+                    decision.trajectory != null &&
+                    decision.motion != null &&
+                    decision.direction != null
         }
 
     private fun compileCommand(
@@ -174,7 +199,8 @@ internal class GestureCommandCompiler(
                 )
             }
             is GestureIntent.DirectionalSwipe -> {
-                if (!isValidDuration(intent.durationMs) || !intent.angleDegrees.isFinite() ||
+                if (!isValidDuration(intent.durationMs) ||
+                    !intent.angleDegrees.isFinite() ||
                     intent.angleDegrees !in -180f..180f
                 ) return null
                 val viewport = intersect(intent.viewport, systemGestureSafeBounds, systemGestureSafeBounds) ?: return null
@@ -190,8 +216,10 @@ internal class GestureCommandCompiler(
             }
             is GestureIntent.HorizontalPagingSwipe -> {
                 val viewport = intersect(intent.viewport, systemGestureSafeBounds, systemGestureSafeBounds) ?: return null
-                compileHorizontalPagingSwipe(request.id, request.description, viewport, intent.direction,
-                    policyDecision, request.executionContext)
+                compileHorizontalPagingSwipe(
+                    request.id, request.description, viewport, intent.direction,
+                    policyDecision, request.executionContext
+                )
             }
             is GestureIntent.CalibrationSwipe -> {
                 if (!isValidDuration(intent.durationMs)) return null
@@ -208,7 +236,6 @@ internal class GestureCommandCompiler(
             }
         }
     }
-
 
     /** Preserve the independent algorithm's cubic geometry and nominal total duration.
      *  Adapt only the wire representation into the existing continuous-pointer chain.
@@ -234,7 +261,8 @@ internal class GestureCommandCompiler(
         val stroke = HorizontalSwipePolicy.createSwipe(
             config.copy(
                 minSwipeDistance = maxOf(config.minSwipeDistance, (region.right - region.left) * 0.80f)
-            ), random
+            ),
+            random
         ) ?: return null
         val strokes = adaptHorizontalStroke(stroke) ?: return null
         val primary = strokes.first()
@@ -271,7 +299,7 @@ internal class GestureCommandCompiler(
         return curves.indices.map { index ->
             distance += lengths[index]
             val endTime = if (index == curves.lastIndex) stroke.durationMs
-                else (stroke.durationMs * distance / total).roundToLong()
+            else (stroke.durationMs * distance / total).roundToLong()
             if (endTime <= elapsed) return null
             GestureStrokeSpec(
                 commands = listOf(GesturePathCommand.MoveTo(starts[index]), curves[index]),
@@ -283,7 +311,10 @@ internal class GestureCommandCompiler(
         }
     }
 
-    private fun cubicArcLength(start: GesturePoint, curve: GesturePathCommand.CubicTo): Double {
+    private fun cubicArcLength(
+        start: GesturePoint,
+        curve: GesturePathCommand.CubicTo
+    ): Double {
         var previousX = start.x.toDouble()
         var previousY = start.y.toDouble()
         var length = 0.0
@@ -400,13 +431,19 @@ internal class GestureCommandCompiler(
         return CompiledTap(commands, validationRegion)
     }
 
-    private fun isValidDuration(durationMs: Long): Boolean =
-        durationMs in MIN_STROKE_DURATION_MS..MAX_STROKE_DURATION_MS
+    private fun isValidDuration(durationMs: Long): Boolean = durationMs in MIN_STROKE_DURATION_MS..MAX_STROKE_DURATION_MS
 
-    private fun intersectDisplay(currentSafeDisplay: ScreenRect, requestedDisplay: ScreenRect?): ScreenRect? =
+    private fun intersectDisplay(
+        currentSafeDisplay: ScreenRect,
+        requestedDisplay: ScreenRect?
+    ): ScreenRect? =
         if (requestedDisplay == null) currentSafeDisplay else intersect(currentSafeDisplay, requestedDisplay, currentSafeDisplay)
 
-    private fun intersect(first: ScreenRect, second: ScreenRect, third: ScreenRect): ScreenRect? {
+    private fun intersect(
+        first: ScreenRect,
+        second: ScreenRect,
+        third: ScreenRect
+    ): ScreenRect? {
         val bounds = ScreenRect(
             left = maxOf(first.left, second.left, third.left),
             top = maxOf(first.top, second.top, third.top),

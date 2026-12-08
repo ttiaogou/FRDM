@@ -10,7 +10,9 @@ import java.io.InputStream
 import java.security.MessageDigest
 
 /** The signed plugin APK is the only model source. Private files are extracted, never downloaded. */
-internal class OcrModelManager(context: Context) {
+internal class OcrModelManager(
+    context: Context
+) {
     private val appContext = context.applicationContext
     private val modelDirectory = File(appContext.noBackupFilesDir, "ocr/models/$MODEL_ID")
     private var validated: ModelFiles? = null
@@ -33,13 +35,19 @@ internal class OcrModelManager(context: Context) {
                 return it
             }
             // Never consult the retired on-disk remote catalog or selected-model preferences.
-            val catalog = appContext.assets.open("ocr-model-catalog.json").bufferedReader().use { JSONObject(it.readText()) }
+            val catalog = appContext.assets
+                .open("ocr-model-catalog.json")
+                .bufferedReader()
+                .use { JSONObject(it.readText()) }
             require(catalog.getInt("schemaVersion") == 1) { "不支持的内置 OCR 模型清单格式" }
             val models = catalog.getJSONArray("models")
             require(models.length() == 1) { "OCR 插件必须内置且仅内置一个模型" }
             val model = models.getJSONObject(0)
-            require(model.getString("modelId") == MODEL_ID &&
-                model.getString("engineId") == "paddle-onnx" && model.getInt("engineApiVersion") == 1) {
+            require(
+                model.getString("modelId") == MODEL_ID &&
+                    model.getString("engineId") == "paddle-onnx" &&
+                    model.getInt("engineApiVersion") == 1
+            ) {
                 "内置 OCR 模型与当前引擎不兼容"
             }
             val version = model.getString("version")
@@ -57,20 +65,25 @@ internal class OcrModelManager(context: Context) {
             }
             if (prepared) logModel("MODEL_INSTALL_SUCCESS", "source=apk_assets;modelId=$MODEL_ID;version=$version")
             logModel("MODEL_VALIDATE_END", "modelId=$MODEL_ID;valid=true;extracted=$prepared")
-            return ModelFiles(MODEL_ID, version,
+            return ModelFiles(
+                MODEL_ID, version,
                 File(modelDirectory, specs[0].path), File(modelDirectory, specs[1].path),
-                File(modelDirectory, specs[2].path)).also {
+                File(modelDirectory, specs[2].path)
+            ).also {
                 validated = it
                 logModel("MODEL_PREPARE_SUCCESS", "modelId=$MODEL_ID;version=$version;durationMs=${SystemClock.elapsedRealtime() - startedAt}")
             }
         } catch (failure: Throwable) {
-            Log.e(LOG_TAG, "OCR_MODEL_STAGE stage=MODEL_PREPARE_FAILED;modelId=$MODEL_ID;durationMs=${SystemClock.elapsedRealtime() - startedAt};type=${failure.javaClass.simpleName};message=${failure.message}", failure)
+            Log
+                .e(LOG_TAG, "OCR_MODEL_STAGE stage=MODEL_PREPARE_FAILED;modelId=$MODEL_ID;durationMs=${SystemClock.elapsedRealtime() - startedAt};type=${failure.javaClass.simpleName};message=${failure.message}", failure)
             throw failure
         }
     }
 
-    private fun logModel(stage: String, details: String) =
-        Log.i(LOG_TAG, "OCR_MODEL_STAGE stage=$stage;pid=${android.os.Process.myPid()};thread=${Thread.currentThread().name};$details")
+    private fun logModel(
+        stage: String,
+        details: String
+    ) = Log.i(LOG_TAG, "OCR_MODEL_STAGE stage=$stage;pid=${android.os.Process.myPid()};thread=${Thread.currentThread().name};$details")
 
     companion object {
         private const val LOG_TAG = "FreedomOcrModel"
@@ -80,7 +93,11 @@ internal class OcrModelManager(context: Context) {
 
 private const val MAX_MODEL_FILE_BYTES = 100L * 1024L * 1024L
 
-internal data class BundledModelFile(val path: String, val minimumBytes: Long, val sha256: String) {
+internal data class BundledModelFile(
+    val path: String,
+    val minimumBytes: Long,
+    val sha256: String
+) {
     init {
         require(minimumBytes in 1L..MAX_MODEL_FILE_BYTES && sha256.matches(Regex("[0-9a-fA-F]{64}"))) {
             "内置 OCR 模型校验配置不合法"

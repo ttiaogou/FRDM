@@ -13,7 +13,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** One authenticated snapshot for history, claims and receipts. No separate success ledger. */
-internal class EncryptedConversationStorage(context: Context) : ConversationStorage {
+internal class EncryptedConversationStorage(
+    context: Context
+) : ConversationStorage {
     private val file = AtomicFile(File(context.noBackupFilesDir, "conversation.v1"))
     private val alias = "freedom.conversation.v1"
     private val aad = "com.freedom.conversation/v1".toByteArray(Charsets.UTF_8)
@@ -22,18 +24,30 @@ internal class EncryptedConversationStorage(context: Context) : ConversationStor
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         store.getKey(alias, null)?.let { return it as SecretKey }
         check(create) { "MISSING_CONVERSATION_KEY" }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setRandomizedEncryptionRequired(true).build())
-        }.generateKey()
+        return KeyGenerator
+            .getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            .apply {
+                init(
+                    KeyGenParameterSpec
+                        .Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                        .setKeySize(256)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setRandomizedEncryptionRequired(true)
+                        .build()
+                )
+            }.generateKey()
     }
 
     private fun exists() = file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()
+
     override fun load(): State {
         val plain = readPlain() ?: return State()
-        return try { ConversationCodec.decode(plain) } finally { plain.fill(0) }
+        return try {
+            ConversationCodec.decode(plain)
+        } finally {
+            plain.fill(0)
+        }
     }
 
     private fun readPlain(): ByteArray? {
@@ -67,14 +81,27 @@ internal class EncryptedConversationStorage(context: Context) : ConversationStor
             cipher.updateAAD(aad)
             val encoded = byteArrayOf(1) + cipher.iv + cipher.doFinal(plain)
             val output = file.startWrite()
-            try { output.write(encoded); output.fd.sync(); file.finishWrite(output) }
-            catch (e: Exception) { file.failWrite(output); throw e }
+            try {
+                output.write(encoded);
+                output.fd.sync();
+                file.finishWrite(output)
+            } catch (
+                e: Exception
+            ) {
+                file.failWrite(output);
+                throw e
+            }
             // The original encoded bytes have already passed codec validation.
             // Authenticate and compare actual persisted plaintext; no redundant re-encoding.
             val actual = checkNotNull(readPlain())
-            try { check(plain.contentEquals(actual)) { "CONVERSATION_READBACK_FAILED" } }
-            finally { actual.fill(0) }
-        } finally { plain.fill(0) }
+            try {
+                check(plain.contentEquals(actual)) { "CONVERSATION_READBACK_FAILED" }
+            } finally {
+                actual.fill(0)
+            }
+        } finally {
+            plain.fill(0)
+        }
     }
 }
 
@@ -86,22 +113,37 @@ internal object ConversationCodec {
                 if (size() >= MAX_BYTES) throw ConversationDataException(DataError.CAPACITY)
                 super.write(b)
             }
-            override fun write(b: ByteArray, off: Int, len: Int) {
+
+            override fun write(
+                b: ByteArray,
+                off: Int,
+                len: Int
+            ) {
                 if (len > MAX_BYTES - size()) throw ConversationDataException(DataError.CAPACITY)
                 super.write(b, off, len)
             }
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(6); d.writeInt(state.histories.size)
+            d.writeInt(6);
+            d.writeInt(state.histories.size)
             state.histories.forEach { h ->
-                d.scope(h.scope); d.writeLong(h.firstRecordedAtMillis); d.writeInt(h.rows.size)
+                d.scope(h.scope);
+                d.writeLong(h.firstRecordedAtMillis);
+                d.writeInt(h.rows.size)
                 h.rows.forEach { m ->
-                    d.writeUTF(m.observationId); d.writeInt(m.rowIndex); d.writeUTF(m.visualIdentity)
-                    d.writeUTF(m.contentRevision); d.nullable(m.stableMessageId)
-                    d.writeUTF(m.direction.name); d.writeUTF(m.directionEvidence)
-                    d.writeUTF(m.kind.name); d.writeUTF(m.quality.name)
-                    d.nullable(m.rawText); d.nullable(m.textProjection); d.writeLong(m.observedAtMillis)
+                    d.writeUTF(m.observationId);
+                    d.writeInt(m.rowIndex);
+                    d.writeUTF(m.visualIdentity)
+                    d.writeUTF(m.contentRevision);
+                    d.nullable(m.stableMessageId)
+                    d.writeUTF(m.direction.name);
+                    d.writeUTF(m.directionEvidence)
+                    d.writeUTF(m.kind.name);
+                    d.writeUTF(m.quality.name)
+                    d.nullable(m.rawText);
+                    d.nullable(m.textProjection);
+                    d.writeLong(m.observedAtMillis)
                     d.writeLong(m.messageAtMillis ?: 0)
                     d.writeUTF(m.projectionCoverage.name)
                     d.writeBoolean(m.projectionConfidence != null)
@@ -112,34 +154,58 @@ internal object ConversationCodec {
             d.writeInt(state.tasks.size)
             state.tasks.forEach { t ->
                 val r = t.request
-                d.scope(r.scope); d.writeUTF(r.taskId); d.nullable(r.triggerMessageId); d.nullable(r.triggerRevision)
-                d.writeUTF(t.state.name); d.nullable(t.claimId); d.writeInt(t.attempt)
-                d.writeLong(t.createdAtMillis); d.writeLong(t.updatedAtMillis); d.writeLong(t.cooldownUntilMillis)
+                d.scope(r.scope);
+                d.writeUTF(r.taskId);
+                d.nullable(r.triggerMessageId);
+                d.nullable(r.triggerRevision)
+                d.writeUTF(t.state.name);
+                d.nullable(t.claimId);
+                d.writeInt(t.attempt)
+                d.writeLong(t.createdAtMillis);
+                d.writeLong(t.updatedAtMillis);
+                d.writeLong(t.cooldownUntilMillis)
                 d.writeInt(t.segments.size)
                 t.segments.forEach { s ->
-                    d.writeInt(s.index); d.writeUTF(s.textHash); d.writeUTF(s.state.name)
-                    d.nullable(s.dispatchId); d.nullable(s.receiptId)
-                    d.nullable(s.confirmedMessageId); d.nullable(s.confirmedRevision)
+                    d.writeInt(s.index);
+                    d.writeUTF(s.textHash);
+                    d.writeUTF(s.state.name)
+                    d.nullable(s.dispatchId);
+                    d.nullable(s.receiptId)
+                    d.nullable(s.confirmedMessageId);
+                    d.nullable(s.confirmedRevision)
                     d.writeBoolean(s.baseline != null)
                     s.baseline?.let { baseline ->
                         d.writeInt(baseline.rows.size)
-                        baseline.rows.forEach { row -> d.writeUTF(row.messageId); d.writeUTF(row.revision) }
+                        baseline.rows.forEach { row ->
+                            d.writeUTF(row.messageId);
+                            d.writeUTF(row.revision)
+                        }
                     }
                     d.nullable(s.originalText)
-                    d.writeBoolean(s.inputSeed != null); s.inputSeed?.let(d::writeLong)
+                    d.writeBoolean(s.inputSeed != null);
+                    s.inputSeed?.let(d::writeLong)
                     d.writeInt(s.verifiedInputPrefix)
                 }
                 d.writeBoolean(t.continuationBaseline != null)
                 t.continuationBaseline?.let { baseline ->
                     d.writeInt(baseline.rows.size)
-                    baseline.rows.forEach { row -> d.writeUTF(row.messageId); d.writeUTF(row.revision) }
+                    baseline.rows.forEach { row ->
+                        d.writeUTF(row.messageId);
+                        d.writeUTF(row.revision)
+                    }
                 }
                 d.nullable(t.continuationProjection)
             }
             d.writeInt(state.visits.size)
             state.visits.forEach { v ->
-                d.writeUTF(v.owner); d.writeUTF(v.platform); d.writeUTF(v.taskId)
-                d.writeUTF(v.nameKey); d.writeUTF(v.rowKey); d.writeInt(v.unreadCount); d.nullable(v.contactId); d.nullable(v.replyTaskId)
+                d.writeUTF(v.owner);
+                d.writeUTF(v.platform);
+                d.writeUTF(v.taskId)
+                d.writeUTF(v.nameKey);
+                d.writeUTF(v.rowKey);
+                d.writeInt(v.unreadCount);
+                d.nullable(v.contactId);
+                d.nullable(v.replyTaskId)
             }
         }
         return out.toByteArray()
@@ -152,46 +218,72 @@ internal object ConversationCodec {
             check(version in 1..6)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
-                val scope = d.scope(); val first = d.readLong()
+                val scope = d.scope();
+                val first = d.readLong()
                 val messages = List(d.count(MAX_MESSAGES - rows).also { rows += it }) {
-                    val observation = d.readUTF(); val index = d.readInt(); val visual = d.readUTF()
-                    val revision = d.readUTF(); val stable = d.nullable(); val direction = Direction.valueOf(d.readUTF())
-                    val directionEvidence = d.readUTF(); val kind = Kind.valueOf(d.readUTF())
-                    val quality = Quality.valueOf(d.readUTF()); val raw = d.nullable(); val text = d.nullable()
-                    val observed = d.readLong(); val message = d.readLong().let { if (it == 0L) null else it }
+                    val observation = d.readUTF();
+                    val index = d.readInt();
+                    val visual = d.readUTF()
+                    val revision = d.readUTF();
+                    val stable = d.nullable();
+                    val direction = Direction.valueOf(d.readUTF())
+                    val directionEvidence = d.readUTF();
+                    val kind = Kind.valueOf(d.readUTF())
+                    val quality = Quality.valueOf(d.readUTF());
+                    val raw = d.nullable();
+                    val text = d.nullable()
+                    val observed = d.readLong();
+                    val message = d.readLong().let { if (it == 0L) null else it }
                     // Old rows retain their original evidence but lack current projection admission.
                     val coverage = if (version >= 3) ProjectionCoverage.valueOf(d.readUTF()) else ProjectionCoverage.NONE
                     val confidence = if (version >= 3 && d.readBoolean()) d.readFloat() else null
-                    MessageEvidence(observation, index, visual, revision, stable, direction, directionEvidence,
-                        kind, quality, raw, text, observed, message, coverage, confidence)
+                    MessageEvidence(
+                        observation, index, visual, revision, stable, direction, directionEvidence,
+                        kind, quality, raw, text, observed, message, coverage, confidence
+                    )
                 }
                 val chainStart = if (version >= 5) d.nullable() else null
                 History(scope, first, messages, chainStart)
             }
             val tasks = List(d.count(MAX_TASKS)) {
                 val request = ReplyRequest(d.scope(), d.readUTF(), d.nullable(), d.nullable())
-                val state = TaskState.valueOf(d.readUTF()); val claim = d.nullable(); val attempt = d.readInt()
-                val created = d.readLong(); val updated = d.readLong(); val cooldown = d.readLong()
+                val state = TaskState.valueOf(d.readUTF());
+                val claim = d.nullable();
+                val attempt = d.readInt()
+                val created = d.readLong();
+                val updated = d.readLong();
+                val cooldown = d.readLong()
                 val segments = List(d.count(MAX_SEGMENTS)) {
-                    val index = d.readInt(); val hash = d.readUTF(); val status = SegmentState.valueOf(d.readUTF())
-                    val dispatch = d.nullable(); val receipt = d.nullable(); val message = d.nullable(); val revision = d.nullable()
-                    val baseline = if (version >= 2 && d.readBoolean()) SendBaseline(List(d.count(48)) {
-                        BaselineRow(d.readUTF(), d.readUTF())
-                    }) else null
+                    val index = d.readInt();
+                    val hash = d.readUTF();
+                    val status = SegmentState.valueOf(d.readUTF())
+                    val dispatch = d.nullable();
+                    val receipt = d.nullable();
+                    val message = d.nullable();
+                    val revision = d.nullable()
+                    val baseline = if (version >= 2 && d.readBoolean()) SendBaseline(
+                        List(d.count(48)) {
+                            BaselineRow(d.readUTF(), d.readUTF())
+                        }
+                    ) else null
                     val original = if (version >= 4) d.nullable() else null
                     val seed = if (version >= 4 && d.readBoolean()) d.readLong() else null
                     val prefix = if (version >= 4) d.readInt() else 0
                     ReplySegment(index, hash, status, dispatch, receipt, message, revision, baseline, original, seed, prefix)
                 }
-                val continuation = if (version >= 4 && d.readBoolean()) SendBaseline(List(d.count(48)) {
-                    BaselineRow(d.readUTF(), d.readUTF())
-                }) else null
+                val continuation = if (version >= 4 && d.readBoolean()) SendBaseline(
+                    List(d.count(48)) {
+                        BaselineRow(d.readUTF(), d.readUTF())
+                    }
+                ) else null
                 val projection = if (version >= 4) d.nullable() else null
                 ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments, continuation, projection)
             }
             val visits = if (version >= 6) List(d.count(MAX_VISITS)) {
-                VisitCheckpoint(d.readUTF(), d.readUTF(), d.readUTF(),
-                    d.readUTF(), d.readUTF(), d.readInt(), d.nullable(), d.nullable())
+                VisitCheckpoint(
+                    d.readUTF(), d.readUTF(), d.readUTF(),
+                    d.readUTF(), d.readUTF(), d.readInt(), d.nullable(), d.nullable()
+                )
             } else emptyList()
             check(d.read() == -1)
             State(histories, tasks, visits).also(::validate)
@@ -200,17 +292,45 @@ internal object ConversationCodec {
 
     private fun validate(s: State) {
         check(s.visits.size <= MAX_VISITS)
-        check(s.visits.map { listOf(it.owner, it.platform, it.taskId) }.distinct().size == s.visits.size)
-        check(s.histories.size <= MAX_CONVERSATIONS && s.tasks.size <= MAX_TASKS &&
-            s.histories.sumOf { it.rows.size } <= MAX_MESSAGES)
-        check(s.histories.map { it.scope }.distinct().size == s.histories.size)
-        check(s.tasks.map { it.request.scope to it.request.taskId }.distinct().size == s.tasks.size)
-        check(s.tasks.filter { it.request.triggerMessageId != null }.map {
-            it.request.scope to it.request.triggerMessageId
-        }.distinct().size == s.tasks.count { it.request.triggerMessageId != null })
+        check(
+            s.visits
+                .map { listOf(it.owner, it.platform, it.taskId) }
+                .distinct()
+                .size == s.visits.size
+        )
+        check(
+            s.histories.size <= MAX_CONVERSATIONS &&
+                s.tasks.size <= MAX_TASKS &&
+                s.histories.sumOf { it.rows.size } <= MAX_MESSAGES
+        )
+        check(
+            s.histories
+                .map { it.scope }
+                .distinct()
+                .size == s.histories.size
+        )
+        check(
+            s.tasks
+                .map { it.request.scope to it.request.taskId }
+                .distinct()
+                .size == s.tasks.size
+        )
+        check(
+            s.tasks
+                .filter { it.request.triggerMessageId != null }
+                .map {
+                    it.request.scope to it.request.triggerMessageId
+                }.distinct()
+                .size == s.tasks.count { it.request.triggerMessageId != null }
+        )
         s.histories.forEach { h ->
             check(h.firstRecordedAtMillis > 0)
-            check(h.rows.map { it.observationId to it.rowIndex }.distinct().size == h.rows.size)
+            check(
+                h.rows
+                    .map { it.observationId to it.rowIndex }
+                    .distinct()
+                    .size == h.rows.size
+            )
             val stable = h.rows.mapNotNull { it.stableMessageId }
             check(stable.distinct().size == stable.size)
             h.latestChainStart?.let { start ->
@@ -219,8 +339,13 @@ internal object ConversationCodec {
             }
         }
         s.tasks.forEach { t ->
-            check(t.attempt >= 0 && t.createdAtMillis > 0 && t.updatedAtMillis >= t.createdAtMillis &&
-                t.cooldownUntilMillis >= 0 && t.segments.size <= MAX_SEGMENTS)
+            check(
+                t.attempt >= 0 &&
+                    t.createdAtMillis > 0 &&
+                    t.updatedAtMillis >= t.createdAtMillis &&
+                    t.cooldownUntilMillis >= 0 &&
+                    t.segments.size <= MAX_SEGMENTS
+            )
             check((t.continuationBaseline == null) == (t.continuationProjection == null))
             t.continuationProjection?.let(::requireHash)
             t.claimId?.let(::requireId)
@@ -229,12 +354,18 @@ internal object ConversationCodec {
             check(t.segments.map { it.index } == t.segments.indices.toList())
             var unconfirmed = false
             t.segments.forEach { seg ->
-                requireHash(seg.textHash); seg.dispatchId?.let(::requireId); seg.receiptId?.let(::requireId)
+                requireHash(seg.textHash);
+                seg.dispatchId?.let(::requireId);
+                seg.receiptId?.let(::requireId)
                 check((seg.originalText == null) == (seg.inputSeed == null))
                 check(seg.verifiedInputPrefix in 0..(seg.originalText?.length ?: 0))
                 seg.originalText?.let { text ->
-                    check(seg.state != SegmentState.CONFIRMED && text.isNotBlank() && text.length <= 2000 &&
-                        hashText(text) == seg.textHash)
+                    check(
+                        seg.state != SegmentState.CONFIRMED &&
+                            text.isNotBlank() &&
+                            text.length <= 2000 &&
+                            hashText(text) == seg.textHash
+                    )
                 }
                 check(!unconfirmed || seg.state == SegmentState.PREPARED)
                 when (seg.state) {
@@ -252,11 +383,22 @@ internal object ConversationCodec {
             check(t.state != TaskState.COMPLETED || t.segments.all { it.state == SegmentState.CONFIRMED })
         }
     }
+
     private fun DataOutputStream.scope(s: ConversationScope) {
-        writeUTF(s.platform); writeUTF(s.accountId); writeUTF(s.contactId); writeUTF(s.conversationId)
+        writeUTF(s.platform);
+        writeUTF(s.accountId);
+        writeUTF(s.contactId);
+        writeUTF(s.conversationId)
     }
+
     private fun DataInputStream.scope() = ConversationScope(readUTF(), readUTF(), readUTF(), readUTF())
-    private fun DataOutputStream.nullable(s: String?) { writeBoolean(s != null); if (s != null) writeUTF(s) }
+
+    private fun DataOutputStream.nullable(s: String?) {
+        writeBoolean(s != null);
+        if (s != null) writeUTF(s)
+    }
+
     private fun DataInputStream.nullable(): String? = if (readBoolean()) readUTF() else null
+
     private fun DataInputStream.count(max: Int): Int = readInt().also { check(it in 0..max) }
 }

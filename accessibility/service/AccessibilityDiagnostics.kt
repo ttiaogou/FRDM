@@ -15,7 +15,9 @@ internal class AccessibilityDiagnostics {
     }
 
     fun emit(fact: AccessibilityDiagnostic) {
-        try { sink?.invoke(fact) } catch (_: Exception) {
+        try {
+            sink?.invoke(fact)
+        } catch (_: Exception) {
             // Observation failure must not alter platform operation or query results.
         }
     }

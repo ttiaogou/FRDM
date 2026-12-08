@@ -19,33 +19,55 @@ internal class InputExecution<T>(
 ) {
     private val busy = AtomicBoolean(false)
 
-    fun enter(target: T, expectedPrefix: String, text: String, seed: Long? = null,
-              isCancelled: () -> Boolean = { false }): InputResult {
+    fun enter(
+        target: T,
+        expectedPrefix: String,
+        text: String,
+        seed: Long? = null,
+        isCancelled: () -> Boolean = { false }
+    ): InputResult {
         if (!busy.compareAndSet(false, true)) return InputResult(InputStatus.BUSY)
         try {
-            val segments = (if (seed == null) InputSegments.remaining(text, expectedPrefix, chooseChunk)
-                else InputSegments.seededRemaining(text, expectedPrefix, seed))
+            val segments = (
+                if (seed == null) InputSegments.remaining(text, expectedPrefix, chooseChunk)
+                else InputSegments.seededRemaining(text, expectedPrefix, seed)
+            )
                 ?: return InputResult(InputStatus.INVALID_REQUEST)
             var confirmed = 0
             var attempted = 0
             var unverified = false
             var expected = expectedPrefix
+
             fun result(status: InputStatus) = InputResult(status, confirmed, attempted, unverified)
-            fun cancelled() = Thread.currentThread().isInterrupted || try { isCancelled() }
-                catch (_: RuntimeException) { true }
-            fun rejection(reason: EditorOutcome.Reason): InputStatus = when (reason) {
-                EditorOutcome.Reason.CANCELLED -> InputStatus.CANCELLED
-                EditorOutcome.Reason.TARGET_LOST -> InputStatus.TARGET_LOST
-                EditorOutcome.Reason.CONTENT_CONFLICT -> InputStatus.CONTENT_CONFLICT
-                EditorOutcome.Reason.BUSY -> if (unverified) InputStatus.UNKNOWN else InputStatus.BUSY
-                EditorOutcome.Reason.UNAVAILABLE -> if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE
-                EditorOutcome.Reason.NOT_WRITTEN -> if (unverified) InputStatus.UNKNOWN
+
+            fun cancelled() =
+                Thread.currentThread().isInterrupted ||
+                    try {
+                        isCancelled()
+                    } catch (_: RuntimeException) {
+                        true
+                    }
+
+            fun rejection(reason: EditorOutcome.Reason): InputStatus =
+                when (reason) {
+                    EditorOutcome.Reason.CANCELLED -> InputStatus.CANCELLED
+                    EditorOutcome.Reason.TARGET_LOST -> InputStatus.TARGET_LOST
+                    EditorOutcome.Reason.CONTENT_CONFLICT -> InputStatus.CONTENT_CONFLICT
+                    EditorOutcome.Reason.BUSY -> if (unverified) InputStatus.UNKNOWN else InputStatus.BUSY
+                    EditorOutcome.Reason.UNAVAILABLE -> if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE
+                    EditorOutcome.Reason.NOT_WRITTEN -> if (unverified) InputStatus.UNKNOWN
                     else if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN
-            }
+                }
+
             fun verify(value: String): InputStatus? {
                 if (cancelled()) return InputStatus.CANCELLED
-                val observed = try { access(target, EditorOperation.Read) }
-                    catch (_: RuntimeException) { return if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE }
+                val observed = try {
+                    access(target, EditorOperation.Read)
+                } catch (
+                    _: RuntimeException
+                ) {
+                    return if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE
+                }
                 if (cancelled()) return InputStatus.CANCELLED
                 return when (observed) {
                     is EditorOutcome.Text -> if (observed.value == value) {
@@ -62,7 +84,9 @@ internal class InputExecution<T>(
                 if (cancelled()) return result(InputStatus.CANCELLED)
                 if (index > 0) verify(expected)?.let { return result(it) }
                 val next = expected + segment
-                val delay = try { dwellMillis() } catch (_: RuntimeException) {
+                val delay = try {
+                    dwellMillis()
+                } catch (_: RuntimeException) {
                     return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
                 }
                 if (delay !in 500L..900L)
@@ -70,8 +94,13 @@ internal class InputExecution<T>(
                 if (cancelled()) return result(InputStatus.CANCELLED)
                 attempted++
                 unverified = true
-                val write = try { access(target, EditorOperation.Replace(expected, next)) }
-                    catch (_: RuntimeException) { return result(InputStatus.UNKNOWN) }
+                val write = try {
+                    access(target, EditorOperation.Replace(expected, next))
+                } catch (
+                    _: RuntimeException
+                ) {
+                    return result(InputStatus.UNKNOWN)
+                }
                 when (write) {
                     EditorOutcome.Accepted -> Unit
                     EditorOutcome.Unknown -> return result(InputStatus.UNKNOWN)
@@ -81,16 +110,21 @@ internal class InputExecution<T>(
                     }
                     is EditorOutcome.Text -> return result(InputStatus.UNKNOWN)
                 }
-                try { pause(delay) }
-                catch (_: InterruptedException) {
+                try {
+                    pause(delay)
+                } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return result(InputStatus.CANCELLED)
-                } catch (_: RuntimeException) { return result(InputStatus.UNKNOWN) }
+                } catch (_: RuntimeException) {
+                    return result(InputStatus.UNKNOWN)
+                }
                 verify(next)?.let { return result(it) }
                 expected = next
             }
             return result(if (cancelled()) InputStatus.CANCELLED else InputStatus.COMPLETE)
-        } finally { busy.set(false) }
+        } finally {
+            busy.set(false)
+        }
     }
 }
 
@@ -99,7 +133,11 @@ internal object InputSegments {
     private val grapheme = Pattern.compile("\\X")
     private const val MAX_UTF16 = 2_000
 
-    fun remaining(text: String, prefix: String, choose: (List<Int>) -> Int = { it.random() }): List<String>? {
+    fun remaining(
+        text: String,
+        prefix: String,
+        choose: (List<Int>) -> Int = { it.random() }
+    ): List<String>? {
         if (text.isBlank() || text.length > MAX_UTF16 || !text.startsWith(prefix) || !validUtf16(text)) return null
         val matcher = grapheme.matcher(text)
         val boundaries = mutableListOf(0)
@@ -119,8 +157,10 @@ internal object InputSegments {
             val wordsAtBoundary = candidates.filter {
                 val end = boundaries[index + it]
                 val cp = text.codePointBefore(end)
-                Character.isWhitespace(cp) || Character.isSpaceChar(cp) ||
-                    end < text.length && words.isBoundary(end)
+                Character.isWhitespace(cp) ||
+                    Character.isSpaceChar(cp) ||
+                    end < text.length &&
+                    words.isBoundary(end)
             }
             val choices = marks.ifEmpty { wordsAtBoundary.ifEmpty { candidates } }
             val take = if (choices.size == 1) choices.single() else choose(choices)
@@ -132,7 +172,11 @@ internal object InputSegments {
     }
 
     /** The same saved random seed reconstructs the original plan, not a new suffix plan. */
-    fun seededRemaining(text: String, prefix: String, seed: Long): List<String>? {
+    fun seededRemaining(
+        text: String,
+        prefix: String,
+        seed: Long
+    ): List<String>? {
         if (!text.startsWith(prefix)) return null
         val random = Random(seed)
         val plan = remaining(text, "") { choices -> choices[random.nextInt(choices.size)] } ?: return null
@@ -151,8 +195,10 @@ internal object InputSegments {
         return true
     }
 
-    private val punctuation = setOf(Character.CONNECTOR_PUNCTUATION.toInt(),
+    private val punctuation = setOf(
+        Character.CONNECTOR_PUNCTUATION.toInt(),
         Character.DASH_PUNCTUATION.toInt(), Character.START_PUNCTUATION.toInt(),
         Character.END_PUNCTUATION.toInt(), Character.INITIAL_QUOTE_PUNCTUATION.toInt(),
-        Character.FINAL_QUOTE_PUNCTUATION.toInt(), Character.OTHER_PUNCTUATION.toInt())
+        Character.FINAL_QUOTE_PUNCTUATION.toInt(), Character.OTHER_PUNCTUATION.toInt()
+    )
 }

@@ -21,27 +21,45 @@ import kotlin.math.floor
 internal object MessageVisualOcr {
     private const val MAX_TARGETS = 20
     private const val BATCH_MS = 60_000L
+
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
 
-    fun complete(native: MessageObservation, page: PageSnapshot, runtime: PublicRuntime,
-                 authorization: OperationAuthorization, ocr: OcrManager,
-                 callerCurrent: () -> Boolean): MessageObservation {
+    fun complete(
+        native: MessageObservation,
+        page: PageSnapshot,
+        runtime: PublicRuntime,
+        authorization: OperationAuthorization,
+        ocr: OcrManager,
+        callerCurrent: () -> Boolean
+    ): MessageObservation {
         val candidates = native.rows.filter { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null }
         val deadline = SystemClock.elapsedRealtime() + BATCH_MS
-        fun current() = try { callerCurrent() && runtime.isPageCurrent(authorization, page) }
-            catch (_: RuntimeException) { false }
-        fun failedBatch(reason: OcrFailure, batch: OcrBatchStatus) =
-            MessageObservation(native.id, native.chatCandidate,
-                if (batch == OcrBatchStatus.STALE) ObservationStatus.STALE else ObservationStatus.PARTIAL,
-                native.listBounds, if (batch == OcrBatchStatus.STALE) emptyList() else
-                    frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }), batch)
+
+        fun current() =
+            try {
+                callerCurrent() && runtime.isPageCurrent(authorization, page)
+            } catch (_: RuntimeException) {
+                false
+            }
+
+        fun failedBatch(
+            reason: OcrFailure,
+            batch: OcrBatchStatus
+        ) = MessageObservation(
+            native.id, native.chatCandidate,
+            if (batch == OcrBatchStatus.STALE) ObservationStatus.STALE else ObservationStatus.PARTIAL,
+            native.listBounds,
+            if (batch == OcrBatchStatus.STALE) emptyList() else
+                frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
+            batch
+        )
         if (!current()) return failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
         if (candidates.isEmpty()) return native
         val list = native.listBounds ?: return failedBatch(OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
         val frame = when (val captured = runtime.capturePage(authorization, page, list)) {
             is AccessibilityReadResult.Success -> captured.value
             else -> return if (current()) failedBatch(OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
-                else failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
+            else failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
         }
         frame.use {
             val completed = ArrayList<MessageRow>()
@@ -50,31 +68,49 @@ internal object MessageVisualOcr {
             // Keep the original ordered slots, including older unattempted rows, in the result.
             for (row in native.rows.asReversed()) {
                 val area = row.ocrRegion
-                if (row !in candidates || area == null) { completed += row; continue }
+                if (row !in candidates || area == null) {
+                    completed += row;
+                    continue
+                }
                 if (!current()) return failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
                 if (attempted++ >= MAX_TARGETS || SystemClock.elapsedRealtime() >= deadline) {
-                    completed += update(row, ContentSeparation.failed(OcrFailure.BUDGET)); continue
+                    completed += update(row, ContentSeparation.failed(OcrFailure.BUDGET));
+                    continue
                 }
                 val mapped = if (contains(frame.bounds, area))
                     pixelRegion(frame.sourceBounds, frame.sourceWidth, frame.sourceHeight, area) else null
-                val box = mapped?.let {
-                    ScreenBounds(it.left - frame.pixelLeft, it.top - frame.pixelTop,
-                        it.right - frame.pixelLeft, it.bottom - frame.pixelTop)
-                }?.takeIf { contains(ScreenBounds(0, 0, frame.bitmap.width, frame.bitmap.height), it) }
+                val box = mapped
+                    ?.let {
+                        ScreenBounds(
+                            it.left - frame.pixelLeft, it.top - frame.pixelTop,
+                            it.right - frame.pixelLeft, it.bottom - frame.pixelTop
+                        )
+                    }?.takeIf { contains(ScreenBounds(0, 0, frame.bitmap.width, frame.bitmap.height), it) }
                 if (box == null || (box.right.toLong() - box.left) * (box.bottom.toLong() - box.top) > ContentSeparation.MAX_PIXELS) {
-                    completed += update(row, ContentSeparation.failed(OcrFailure.BUDGET)); continue
+                    completed += update(row, ContentSeparation.failed(OcrFailure.BUDGET));
+                    continue
                 }
-                val crop = try { Bitmap.createBitmap(frame.bitmap, box.left, box.top, box.right - box.left, box.bottom - box.top) }
-                    catch (_: RuntimeException) { completed += update(row, ContentSeparation.failed(OcrFailure.INVALID_RESULT)); continue }
+                val crop = try {
+                    Bitmap.createBitmap(frame.bitmap, box.left, box.top, box.right - box.left, box.bottom - box.top)
+                } catch (
+                    _: RuntimeException
+                ) {
+                    completed += update(row, ContentSeparation.failed(OcrFailure.INVALID_RESULT));
+                    continue
+                }
                 val projection = try {
                     fun recognize(rect: ScreenBounds): List<OcrLineResult> {
                         check(current() && SystemClock.elapsedRealtime() < deadline)
                         val image = Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
                         try {
                             val correlation = listOf("message", native.id.generation, native.id.version, row.rowIndex).joinToString("-")
-                            return ocr.recognize(image, correlationId = correlation,
-                                requestDeadlineElapsedMs = deadline, isRequestCurrent = ::current)
-                        } finally { if (image !== crop) image.recycle() }
+                            return ocr.recognize(
+                                image, correlationId = correlation,
+                                requestDeadlineElapsedMs = deadline, isRequestCurrent = ::current
+                            )
+                        } finally {
+                            if (image !== crop) image.recycle()
+                        }
                     }
                     val values = IntArray(crop.width * crop.height)
                     crop.getPixels(values, 0, crop.width, 0, 0, crop.width, crop.height)
@@ -82,48 +118,79 @@ internal object MessageVisualOcr {
                     ContentSeparation.project(pixels, recognize(ScreenBounds(0, 0, crop.width, crop.height))) { rect ->
                         recognize(rect)
                     }
-                } catch (_: Exception) { ContentSeparation.failed(OcrFailure.RECOGNITION_FAILED) }
-                finally { if (crop !== frame.bitmap) crop.recycle() }
+                } catch (
+                    _: Exception
+                ) {
+                    ContentSeparation.failed(OcrFailure.RECOGNITION_FAILED)
+                } finally {
+                    if (crop !== frame.bitmap) crop.recycle()
+                }
                 if (!current()) return failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
                 completed += update(row, projection)
             }
             if (!current()) return failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
             completed.reverse()
-            val allResolved = completed.none { it.status in setOf(RowStatus.OCR_REQUIRED, RowStatus.UNRESOLVED, RowStatus.UNKNOWN_DIRECTION) }
+            val allResolved = completed.none {
+                it.status in setOf(RowStatus.OCR_REQUIRED, RowStatus.UNRESOLVED, RowStatus.UNKNOWN_DIRECTION)
+            }
             val evidence = completed.mapNotNull { it.ocrEvidence }
             val batch = when {
                 evidence.all { it.executionFailure == null } -> OcrBatchStatus.COMPLETE
                 evidence.any { it.executionFailure == null || it.lines.isNotEmpty() } -> OcrBatchStatus.PARTIAL
                 else -> OcrBatchStatus.FAILED
             }
-            return MessageObservation(native.id, native.chatCandidate,
+            return MessageObservation(
+                native.id, native.chatCandidate,
                 if (allResolved && batch == OcrBatchStatus.COMPLETE) ObservationStatus.COMPLETE else ObservationStatus.PARTIAL,
-                native.listBounds, frozen(completed), batch)
+                native.listBounds, frozen(completed), batch
+            )
         }
     }
 
-    internal fun update(row: MessageRow, p: Projection): MessageRow {
+    internal fun update(
+        row: MessageRow,
+        p: Projection
+    ): MessageRow {
         val resolved = p.quality == ContentQuality.VERIFIED && p.status == ProjectionStatus.COMPLETE
-        return MessageRow(row.rowIndex, row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
+        return MessageRow(
+            row.rowIndex, row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
             row.directionEvidence, p.kind, if (resolved) RowStatus.CONFIRMED else RowStatus.UNRESOLVED,
             if (p.raw == null && row.rawText != null) ContentQuality.AMBIGUOUS else p.quality,
             p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.timeLabel, row.visualIdentity,
-            p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed)
+            p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed
+        )
     }
 
-    internal fun pixelRegion(frame: ScreenBounds, width: Int, height: Int, area: ScreenBounds): ScreenBounds? {
+    internal fun pixelRegion(
+        frame: ScreenBounds,
+        width: Int,
+        height: Int,
+        area: ScreenBounds
+    ): ScreenBounds? {
         if (width <= 0 || height <= 0 || !contains(frame, area)) return null
         val sx = width.toDouble() / (frame.right.toLong() - frame.left)
         val sy = height.toDouble() / (frame.bottom.toLong() - frame.top)
-        return ScreenBounds(floor((area.left.toLong() - frame.left) * sx).toInt().coerceIn(0, width),
+        return ScreenBounds(
+            floor((area.left.toLong() - frame.left) * sx).toInt().coerceIn(0, width),
             floor((area.top.toLong() - frame.top) * sy).toInt().coerceIn(0, height),
             ceil((area.right.toLong() - frame.left) * sx).toInt().coerceIn(0, width),
-            ceil((area.bottom.toLong() - frame.top) * sy).toInt().coerceIn(0, height))
-            .takeIf { it.right - it.left >= 8 && it.bottom - it.top >= 8 }
+            ceil((area.bottom.toLong() - frame.top) * sy).toInt().coerceIn(0, height)
+        ).takeIf { it.right - it.left >= 8 && it.bottom - it.top >= 8 }
     }
-    private fun contains(outer: ScreenBounds, inner: ScreenBounds) = inner.left < inner.right &&
-        inner.top < inner.bottom && inner.left >= outer.left && inner.top >= outer.top &&
-        inner.right <= outer.right && inner.bottom <= outer.bottom
-    private fun digest(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it) }
+
+    private fun contains(
+        outer: ScreenBounds,
+        inner: ScreenBounds
+    ) = inner.left < inner.right &&
+        inner.top < inner.bottom &&
+        inner.left >= outer.left &&
+        inner.top >= outer.top &&
+        inner.right <= outer.right &&
+        inner.bottom <= outer.bottom
+
+    private fun digest(text: String) =
+        MessageDigest
+            .getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 }

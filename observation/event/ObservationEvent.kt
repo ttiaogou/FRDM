@@ -5,8 +5,11 @@ import java.util.concurrent.CancellationException
 import java.security.MessageDigest
 
 enum class ObservationLevel { DEBUG, INFO, WARN, ERROR, FATAL }
+
 enum class ObservationResult { SUCCESS, FAILURE, CANCELLED, UNKNOWN }
+
 enum class ObservationFailureClass { NONE, CANCELLED, TRANSIENT, PERMANENT, UNKNOWN, SEVERE, CRASH }
+
 enum class AttachmentAvailability { AVAILABLE, NOT_AVAILABLE, NOT_AUTHORIZED, REJECTED, CORRUPT }
 
 data class ObservationCorrelation(
@@ -32,7 +35,11 @@ data class ObservationException(
 ) {
     companion object {
         /** Captures only stable class/method facts; throwable messages and source paths are omitted. */
-        fun capture(error: Throwable, stage: String, uncaught: Boolean = false): ObservationException {
+        fun capture(
+            error: Throwable,
+            stage: String,
+            uncaught: Boolean = false
+        ): ObservationException {
             fun code(value: String) = value.replace(Regex("[^A-Za-z0-9_.:/-]"), "_").take(96).ifBlank { "unknown" }
             val simple = error.javaClass.simpleName.ifBlank { "UnknownException" }
             val failure = when {
@@ -45,21 +52,27 @@ data class ObservationException(
             }
             return ObservationException(
                 code(error.javaClass.name), code(simple), failure, code(stage),
-                error.cause?.javaClass?.name?.let(::code),
+                error.cause
+                    ?.javaClass
+                    ?.name
+                    ?.let(::code),
                 error.stackTrace.take(32).map { code("${it.className}.${it.methodName}") }
             )
         }
 
         fun stableSignature(exception: ObservationException): String {
             val source = listOf(exception.type, exception.errorCode, exception.failureClass.name, exception.stage)
-                .joinToString("|").toByteArray(Charsets.UTF_8)
+                .joinToString("|")
+                .toByteArray(Charsets.UTF_8)
             return MessageDigest.getInstance("SHA-256").digest(source).joinToString("") { "%02x".format(it) }
         }
     }
 }
 
 enum class ObservationIncidentState { OPEN, ENDED, INTERRUPTED }
+
 enum class ObservationCaptureState { COMPLETE, PARTIAL, NOT_AVAILABLE }
+
 data class ObservationIncident(
     val incidentId: String,
     val signature: String,
@@ -75,7 +88,11 @@ data class ObservationIncident(
     val missingReason: String? = null
 )
 
-data class ObservationMetric(val name: String, val value: Double, val unit: String)
+data class ObservationMetric(
+    val name: String,
+    val value: Double,
+    val unit: String
+)
 
 data class ObservationAttachment(
     val attachmentId: String,
@@ -90,7 +107,11 @@ data class ObservationAttachment(
 enum class ObservationCyclePhase { START, STEP, COMPLETE, ABORT, DEFERRED }
 
 /** An explicit producer-confirmed retention boundary, not a business state machine. */
-data class ObservationCycle(val kind: String, val id: String, val phase: ObservationCyclePhase)
+data class ObservationCycle(
+    val kind: String,
+    val id: String,
+    val phase: ObservationCyclePhase
+)
 
 /** Caller-supplied facts only. Free text is a short, non-sensitive diagnostic summary. */
 data class ObservationRecord(
@@ -114,14 +135,25 @@ data class ObservationRecord(
     val cycle: ObservationCycle? = null
 ) {
     companion object {
-        fun elapsedMetric(component: String, eventType: String, startedAtNanos: Long): ObservationRecord =
-            ObservationRecord(ObservationLevel.INFO, component, eventType, ObservationResult.SUCCESS,
-                metric = ObservationMetric("duration", (System.nanoTime() - startedAtNanos).coerceAtLeast(0).toDouble(), "ns"))
+        fun elapsedMetric(
+            component: String,
+            eventType: String,
+            startedAtNanos: Long
+        ): ObservationRecord =
+            ObservationRecord(
+                ObservationLevel.INFO, component, eventType, ObservationResult.SUCCESS,
+                metric = ObservationMetric("duration", (System.nanoTime() - startedAtNanos).coerceAtLeast(0).toDouble(), "ns")
+            )
 
-        fun managedHeapMetric(component: String, eventType: String): ObservationRecord {
+        fun managedHeapMetric(
+            component: String,
+            eventType: String
+        ): ObservationRecord {
             val runtime = Runtime.getRuntime()
-            return ObservationRecord(ObservationLevel.INFO, component, eventType, ObservationResult.SUCCESS,
-                metric = ObservationMetric("managed_heap_used", (runtime.totalMemory() - runtime.freeMemory()).toDouble(), "bytes_heap_used"))
+            return ObservationRecord(
+                ObservationLevel.INFO, component, eventType, ObservationResult.SUCCESS,
+                metric = ObservationMetric("managed_heap_used", (runtime.totalMemory() - runtime.freeMemory()).toDouble(), "bytes_heap_used")
+            )
         }
     }
 }
@@ -148,10 +180,11 @@ data class ObservationEvent(
     val attachments: List<ObservationAttachment>
 )
 
-internal fun ObservationEvent.detached() = copy(
-    correlation = correlation.copy(),
-    attributes = attributes.toMap(),
-    exception = exception?.copy(frames = exception.frames.toList()),
-    incident = incident?.copy(evidenceEventIds = incident.evidenceEventIds.toList()),
-    attachments = attachments.toList()
-)
+internal fun ObservationEvent.detached() =
+    copy(
+        correlation = correlation.copy(),
+        attributes = attributes.toMap(),
+        exception = exception?.copy(frames = exception.frames.toList()),
+        incident = incident?.copy(evidenceEventIds = incident.evidenceEventIds.toList()),
+        attachments = attachments.toList()
+    )

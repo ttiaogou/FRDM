@@ -17,98 +17,164 @@ internal object ObservationCodec {
     private const val MAX_ATTACHMENT_BYTES = 2L * 1024 * 1024
     private val code = Regex("[A-Za-z0-9][A-Za-z0-9_.:/-]{0,95}")
     private val fieldKey = Regex("[a-z][a-z0-9_]{0,47}")
-    private val forbiddenFieldParts = setOf("password", "passwd", "token", "secret", "credential", "body", "phone", "email", "contact", "account", "username", "raw", "api_key")
-    private val secret = Regex("(?i)(?:\\b(?:password|passwd|token|secret|api[_ -]?key|authorization|bearer)\\b\\s*[:=]\\s*\\S+|\\bsk-[A-Za-z0-9_-]{12,}\\b|\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b)")
+    private val forbiddenFieldParts =
+        setOf("password", "passwd", "token", "secret", "credential", "body", "phone", "email", "contact", "account", "username", "raw", "api_key")
+    private val secret =
+        Regex("(?i)(?:\\b(?:password|passwd|token|secret|api[_ -]?key|authorization|bearer)\\b\\s*[:=]\\s*\\S+|\\bsk-[A-Za-z0-9_-]{12,}\\b|\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b)")
     private val control = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]")
 
-    fun validate(record: ObservationRecord, submitting: Boolean = false): ObservationRejectReason? {
-        if (submitting && ((record.message.isNotEmpty() || record.attributes.isNotEmpty() || record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty()) && !record.nonSensitiveContentConfirmed))
+    fun validate(
+        record: ObservationRecord,
+        submitting: Boolean = false
+    ): ObservationRejectReason? {
+        if (submitting &&
+            (
+                (
+                    record.message.isNotEmpty() ||
+                        record.attributes.isNotEmpty() ||
+                        record.attachments.isNotEmpty() ||
+                        record.attachmentContents.isNotEmpty()
+                ) &&
+                    !record.nonSensitiveContentConfirmed
+            )
+        )
             return ObservationRejectReason.SENSITIVE_INPUT
         if (submitting && record.attributes.keys.any { it.startsWith("obs_cycle_") }) return ObservationRejectReason.INVALID_INPUT
-        if (submitting && record.attributes.keys.any { key -> key in forbiddenFieldParts || key.split('_').any { it in forbiddenFieldParts } })
+        if (submitting &&
+            record.attributes.keys.any { key -> key in forbiddenFieldParts || key.split('_').any { it in forbiddenFieldParts } }
+        )
             return ObservationRejectReason.SENSITIVE_INPUT
         record.cycle?.let {
-            if (!isCode(it.kind) || !isCode(it.id) || record.attributes.size > MAX_ATTRIBUTES - 5 ||
-                (it.phase == ObservationCyclePhase.COMPLETE && record.result != ObservationResult.SUCCESS)) return ObservationRejectReason.INVALID_INPUT
+            if (!isCode(it.kind) ||
+                !isCode(it.id) ||
+                record.attributes.size > MAX_ATTRIBUTES - 5 ||
+                (it.phase == ObservationCyclePhase.COMPLETE && record.result != ObservationResult.SUCCESS)
+            ) return ObservationRejectReason.INVALID_INPUT
         }
         if (submitting && record.incident != null) return ObservationRejectReason.INVALID_INPUT // generated snapshots are observation-owned
         if ((record.incidentEndId == null) != (record.incidentEndReason == null) ||
-            record.incidentEndId?.let { !isCode(it) } == true || record.incidentEndReason?.let { !isCode(it) } == true ||
-            (record.incidentEndId != null && record.exception != null)) return ObservationRejectReason.INVALID_INPUT
-        if (!isCode(record.component) || !isCode(record.eventType) ||
+            record.incidentEndId?.let { !isCode(it) } == true ||
+            record.incidentEndReason?.let { !isCode(it) } == true ||
+            (record.incidentEndId != null && record.exception != null)
+        ) return ObservationRejectReason.INVALID_INPUT
+        if (!isCode(record.component) ||
+            !isCode(record.eventType) ||
             (record.reason != null && !isCode(record.reason)) ||
-            (record.stage != null && !isCode(record.stage))) return ObservationRejectReason.INVALID_INPUT
+            (record.stage != null && !isCode(record.stage))
+        ) return ObservationRejectReason.INVALID_INPUT
         if (!safeText(record.message, 2048)) return textRejectReason(record.message, 2048)
         val c = record.correlation
         if (listOf(c.runId, c.taskId, c.transactionId, c.actionId, c.pageIdentity, c.windowIdentity, c.traceId, c.requestId, c.parentEventId)
-                .any { it != null && !isCode(it) } || (c.generation != null && c.generation < 0)) {
+                .any { it != null && !isCode(it) } ||
+            (c.generation != null && c.generation < 0)
+        ) {
             return ObservationRejectReason.INVALID_INPUT
         }
-        if (record.attributes.size > MAX_ATTRIBUTES || record.attributes.any { (key, value) ->
+        if (record.attributes.size > MAX_ATTRIBUTES ||
+            record.attributes.any { (key, value) ->
                 !fieldKey.matches(key) || !safeText(value, 128)
-            }) return if (record.attributes.values.any { secret.containsMatchIn(it) || phone.containsMatchIn(it) })
+            }
+        ) return if (record.attributes.values.any { secret.containsMatchIn(it) || phone.containsMatchIn(it) })
             ObservationRejectReason.SENSITIVE_INPUT else ObservationRejectReason.INVALID_INPUT
         record.exception?.let { e ->
-            if (!isCode(e.type) || !isCode(e.errorCode) || !isCode(e.stage) ||
-                (e.causeType != null && !isCode(e.causeType)) || e.frames.size > 32 ||
-                e.frames.any { !safeText(it, 192) || it.contains('/') || it.contains('\\') }) {
+            if (!isCode(e.type) ||
+                !isCode(e.errorCode) ||
+                !isCode(e.stage) ||
+                (e.causeType != null && !isCode(e.causeType)) ||
+                e.frames.size > 32 ||
+                e.frames.any { !safeText(it, 192) || it.contains('/') || it.contains('\\') }
+            ) {
                 return ObservationRejectReason.INVALID_INPUT
             }
         }
         record.incident?.let { i ->
-            if (!isCode(i.incidentId) || !Regex("[a-f0-9]{64}").matches(i.signature) || !isCode(i.stage) ||
-                i.occurrenceCount !in 1..1_000_000 || i.evidenceEventIds.size > 32 ||
+            if (!isCode(i.incidentId) ||
+                !Regex("[a-f0-9]{64}").matches(i.signature) ||
+                !isCode(i.stage) ||
+                i.occurrenceCount !in 1..1_000_000 ||
+                i.evidenceEventIds.size > 32 ||
                 i.evidenceEventIds.any { !isCode(it) } ||
                 (i.firstSequence != null && i.firstSequence <= 0) ||
                 (i.lastSequence != null && i.lastSequence <= 0) ||
                 (i.finishReason != null && !isCode(i.finishReason)) ||
-                (i.missingReason != null && !isCode(i.missingReason))) return ObservationRejectReason.INVALID_INPUT
+                (i.missingReason != null && !isCode(i.missingReason))
+            ) return ObservationRejectReason.INVALID_INPUT
         }
         record.metric?.let { m ->
             if (!isCode(m.name) || !isCode(m.unit) || !m.value.isFinite()) return ObservationRejectReason.INVALID_INPUT
         }
-        if (record.attachments.size > MAX_ATTACHMENTS || record.attachments.any { a ->
-                !isCode(a.attachmentId) || !safeText(a.name, 128) || a.name.isBlank() ||
-                    a.name.contains('/') || a.name.contains('\\') || a.name == "." || a.name == ".." ||
-                    !isMediaType(a.mediaType) || a.sizeBytes < 0 || a.sizeBytes > MAX_ATTACHMENT_BYTES ||
+        if (record.attachments.size > MAX_ATTACHMENTS ||
+            record.attachments.any { a ->
+                !isCode(a.attachmentId) ||
+                    !safeText(a.name, 128) ||
+                    a.name.isBlank() ||
+                    a.name.contains('/') ||
+                    a.name.contains('\\') ||
+                    a.name == "." ||
+                    a.name == ".." ||
+                    !isMediaType(a.mediaType) ||
+                    a.sizeBytes < 0 ||
+                    a.sizeBytes > MAX_ATTACHMENT_BYTES ||
                     (a.sha256 != null && !Regex("[a-fA-F0-9]{64}").matches(a.sha256)) ||
                     (a.availability == AttachmentAvailability.AVAILABLE && a.sha256 == null) ||
                     (a.availability != AttachmentAvailability.AVAILABLE && (a.missingReason == null || !isCode(a.missingReason)))
-            }) return ObservationRejectReason.INVALID_INPUT
+            }
+        ) return ObservationRejectReason.INVALID_INPUT
         if (submitting) {
-            if (record.attachments.map { it.attachmentId }.distinct().size != record.attachments.size ||
+            if (record.attachments
+                    .map { it.attachmentId }
+                    .distinct()
+                    .size != record.attachments.size ||
                 record.attachmentContents.size > MAX_ATTACHMENTS ||
                 record.attachmentContents.values.sumOf { it.size.toLong() } > MAX_ATTACHMENT_BYTES ||
                 record.attachmentContents.any { (id, bytes) ->
-                    record.attachments.none { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE && it.sizeBytes == bytes.size.toLong() }
-                } || record.attachments.any { it.availability == AttachmentAvailability.AVAILABLE && it.attachmentId !in record.attachmentContents })
+                    record.attachments.none {
+                        it.attachmentId == id &&
+                            it.availability == AttachmentAvailability.AVAILABLE &&
+                            it.sizeBytes == bytes.size.toLong()
+                    }
+                } ||
+                record.attachments.any {
+                    it.availability == AttachmentAvailability.AVAILABLE &&
+                        it.attachmentId !in record.attachmentContents
+                }
+            )
                 return ObservationRejectReason.INVALID_INPUT
             // Reject unstructured attachment payloads unless their source explicitly confirms non-sensitive content.
             // Raw text supplied as a file must still pass the common secret/control screening.
             if (record.attachments.any { a ->
                     val bytes = record.attachmentContents[a.attachmentId]
-                    bytes != null && a.mediaType.startsWith("text/") &&
+                    bytes != null &&
+                        a.mediaType.startsWith("text/") &&
                         (bytes.size > 64 * 1024 || !safeText(String(bytes, Charsets.UTF_8), 64 * 1024))
-                }) return ObservationRejectReason.SENSITIVE_INPUT
+                }
+            ) return ObservationRejectReason.SENSITIVE_INPUT
         }
         return null
     }
 
-    private val json = GsonBuilder().serializeNulls().disableHtmlEscaping()
-        .setStrictness(Strictness.STRICT).create()
+    private val json = GsonBuilder()
+        .serializeNulls()
+        .disableHtmlEscaping()
+        .setStrictness(Strictness.STRICT)
+        .create()
 
     internal fun encodeJson(value: Any?): String = json.toJson(value)
-    fun encode(event: ObservationEvent): String = encodeJson(linkedMapOf(
-        "schemaVersion" to event.schemaVersion, "eventId" to event.eventId,
-        "processSessionId" to event.processSessionId, "sequence" to event.sequence,
-        "wallTimeMillis" to event.wallTimeMillis, "elapsedTimeNanos" to event.elapsedTimeNanos,
-        "level" to event.level.name, "component" to event.component, "eventType" to event.eventType,
-        "result" to event.result.name, "reason" to event.reason, "message" to event.message,
-        "correlation" to encodeCorrelation(event.correlation), "stage" to event.stage,
-        "attributes" to event.attributes.toSortedMap(), "exception" to event.exception?.let(::encodeException),
-        "incident" to event.incident?.let(::encodeIncident), "metric" to event.metric?.let(::encodeMetric),
-        "attachments" to event.attachments.map(::encodeAttachment)
-    ))
+
+    fun encode(event: ObservationEvent): String =
+        encodeJson(
+            linkedMapOf(
+                "schemaVersion" to event.schemaVersion, "eventId" to event.eventId,
+                "processSessionId" to event.processSessionId, "sequence" to event.sequence,
+                "wallTimeMillis" to event.wallTimeMillis, "elapsedTimeNanos" to event.elapsedTimeNanos,
+                "level" to event.level.name, "component" to event.component, "eventType" to event.eventType,
+                "result" to event.result.name, "reason" to event.reason, "message" to event.message,
+                "correlation" to encodeCorrelation(event.correlation), "stage" to event.stage,
+                "attributes" to event.attributes.toSortedMap(), "exception" to event.exception?.let(::encodeException),
+                "incident" to event.incident?.let(::encodeIncident), "metric" to event.metric?.let(::encodeMetric),
+                "attachments" to event.attachments.map(::encodeAttachment)
+            )
+        )
 
     fun encodeLine(event: ObservationEvent): ByteArray = (encode(event) + "\n").toByteArray(StandardCharsets.UTF_8)
 
@@ -129,98 +195,146 @@ internal object ObservationCodec {
         val exception = root.optionalObj("exception")?.let { map ->
             ObservationException(
                 map.string("type"), map.string("errorCode"), ObservationFailureClass.valueOf(map.string("failureClass")),
-                map.string("stage"), map.optionalString("causeType"), map.array("frames").map { it as? String ?: error("frame is not text") }
+                map.string("stage"), map.optionalString("causeType"),
+                map.array("frames").map {
+                    it as? String ?: error("frame is not text")
+                }
             )
         }
         val incident = root.optionalObj("incident")?.let { map ->
-            ObservationIncident(map.string("incidentId"), map.string("signature"),
+            ObservationIncident(
+                map.string("incidentId"), map.string("signature"),
                 ObservationFailureClass.valueOf(map.string("failureClass")), map.string("stage"),
                 ObservationIncidentState.valueOf(map.string("state")), map.int("occurrenceCount"),
                 map.optionalLong("firstSequence"), map.optionalLong("lastSequence"),
                 map.array("evidenceEventIds").map { it as? String ?: error("evidence id is not text") },
                 ObservationCaptureState.valueOf(map.string("captureState")), map.optionalString("finishReason"),
-                map.optionalString("missingReason"))
+                map.optionalString("missingReason")
+            )
         }
         val metric = root.optionalObj("metric")?.let { map ->
             ObservationMetric(map.string("name"), map.number("value"), map.string("unit"))
         }
         val attachments = root.array("attachments").map { raw ->
             val map = raw as? Map<*, *> ?: error("attachment is not an object")
-            ObservationAttachment(map.string("attachmentId"), map.string("name"), map.string("mediaType"),
+            ObservationAttachment(
+                map.string("attachmentId"), map.string("name"), map.string("mediaType"),
                 map.long("sizeBytes"), map.optionalString("sha256"), AttachmentAvailability.valueOf(map.string("availability")),
-                map.optionalString("missingReason"))
+                map.optionalString("missingReason")
+            )
         }
         return ObservationEvent(
             root.int("schemaVersion"), root.string("eventId"), root.string("processSessionId"), root.long("sequence"),
             root.long("wallTimeMillis"), root.long("elapsedTimeNanos"), ObservationLevel.valueOf(root.string("level")),
             root.string("component"), root.string("eventType"), ObservationResult.valueOf(root.string("result")),
-            root.optionalString("reason"), root.string("message"), ObservationCorrelation(
+            root.optionalString("reason"), root.string("message"),
+            ObservationCorrelation(
                 c.optionalString("runId"), c.optionalString("taskId"), c.optionalString("transactionId"), c.optionalString("actionId"),
                 c.optionalString("pageIdentity"), c.optionalString("windowIdentity"), c.optionalLong("generation"),
                 c.optionalString("traceId"), c.optionalString("requestId"), c.optionalString("parentEventId")
-            ), root.optionalString("stage"), attributes, exception, incident, metric, attachments
+            ),
+            root.optionalString("stage"), attributes, exception, incident, metric, attachments
         ).also { event ->
             require(event.sequence > 0 && isCode(event.eventId) && isCode(event.processSessionId))
             require(validate(event.asRecord()) == null) { "event contains invalid fields" }
         }
     }
 
-    private fun encodeCorrelation(c: ObservationCorrelation) = linkedMapOf(
-        "runId" to c.runId, "taskId" to c.taskId, "transactionId" to c.transactionId, "actionId" to c.actionId,
-        "pageIdentity" to c.pageIdentity, "windowIdentity" to c.windowIdentity, "generation" to c.generation,
-        "traceId" to c.traceId, "requestId" to c.requestId, "parentEventId" to c.parentEventId
-    )
-    private fun encodeException(e: ObservationException) = linkedMapOf(
-        "type" to e.type, "errorCode" to e.errorCode, "failureClass" to e.failureClass.name,
-        "stage" to e.stage, "causeType" to e.causeType, "frames" to e.frames
-    )
-    private fun encodeIncident(i: ObservationIncident) = linkedMapOf(
-        "incidentId" to i.incidentId, "signature" to i.signature, "failureClass" to i.failureClass.name,
-        "stage" to i.stage, "state" to i.state.name, "occurrenceCount" to i.occurrenceCount,
-        "firstSequence" to i.firstSequence, "lastSequence" to i.lastSequence, "evidenceEventIds" to i.evidenceEventIds,
-        "captureState" to i.captureState.name, "finishReason" to i.finishReason, "missingReason" to i.missingReason
-    )
+    private fun encodeCorrelation(c: ObservationCorrelation) =
+        linkedMapOf(
+            "runId" to c.runId, "taskId" to c.taskId, "transactionId" to c.transactionId, "actionId" to c.actionId,
+            "pageIdentity" to c.pageIdentity, "windowIdentity" to c.windowIdentity, "generation" to c.generation,
+            "traceId" to c.traceId, "requestId" to c.requestId, "parentEventId" to c.parentEventId
+        )
+
+    private fun encodeException(e: ObservationException) =
+        linkedMapOf(
+            "type" to e.type, "errorCode" to e.errorCode, "failureClass" to e.failureClass.name,
+            "stage" to e.stage, "causeType" to e.causeType, "frames" to e.frames
+        )
+
+    private fun encodeIncident(i: ObservationIncident) =
+        linkedMapOf(
+            "incidentId" to i.incidentId, "signature" to i.signature, "failureClass" to i.failureClass.name,
+            "stage" to i.stage, "state" to i.state.name, "occurrenceCount" to i.occurrenceCount,
+            "firstSequence" to i.firstSequence, "lastSequence" to i.lastSequence, "evidenceEventIds" to i.evidenceEventIds,
+            "captureState" to i.captureState.name, "finishReason" to i.finishReason, "missingReason" to i.missingReason
+        )
+
     private fun encodeMetric(m: ObservationMetric) = linkedMapOf("name" to m.name, "value" to m.value, "unit" to m.unit)
-    private fun encodeAttachment(a: ObservationAttachment) = linkedMapOf(
-        "attachmentId" to a.attachmentId, "name" to a.name, "mediaType" to a.mediaType, "sizeBytes" to a.sizeBytes,
-        "sha256" to a.sha256, "availability" to a.availability.name, "missingReason" to a.missingReason
-    )
+
+    private fun encodeAttachment(a: ObservationAttachment) =
+        linkedMapOf(
+            "attachmentId" to a.attachmentId, "name" to a.name, "mediaType" to a.mediaType, "sizeBytes" to a.sizeBytes,
+            "sha256" to a.sha256, "availability" to a.availability.name, "missingReason" to a.missingReason
+        )
 
     private fun isCode(value: String) = value.length <= 96 && code.matches(value) && !secret.containsMatchIn(value)
+
     private fun isMediaType(value: String) = value.length <= 96 && Regex("[a-z0-9.+-]+/[a-z0-9.+-]+").matches(value)
+
     private val phone = Regex("(?<![A-Za-z0-9])(?:\\+?[0-9][0-9 ()-]{7,}[0-9])(?![A-Za-z0-9])")
-    private fun safeText(value: String, max: Int) = value.length <= max && !control.containsMatchIn(value) && !secret.containsMatchIn(value) && !phone.containsMatchIn(value)
-    private fun textRejectReason(value: String, max: Int) = if (value.length <= max && !control.containsMatchIn(value) && (secret.containsMatchIn(value) || phone.containsMatchIn(value)))
+
+    private fun safeText(
+        value: String,
+        max: Int
+    ) = value.length <= max && !control.containsMatchIn(value) && !secret.containsMatchIn(value) && !phone.containsMatchIn(value)
+
+    private fun textRejectReason(
+        value: String,
+        max: Int
+    ) = if (value.length <= max &&
+        !control.containsMatchIn(value) &&
+        (secret.containsMatchIn(value) || phone.containsMatchIn(value))
+    )
         ObservationRejectReason.SENSITIVE_INPUT else ObservationRejectReason.INVALID_INPUT
 
-    private val EVENT_KEYS = setOf("schemaVersion", "eventId", "processSessionId", "sequence", "wallTimeMillis", "elapsedTimeNanos",
+    private val EVENT_KEYS = setOf(
+        "schemaVersion", "eventId", "processSessionId", "sequence", "wallTimeMillis", "elapsedTimeNanos",
         "level", "component", "eventType", "result", "reason", "message", "correlation", "stage", "attributes",
-        "exception", "incident", "metric", "attachments")
+        "exception", "incident", "metric", "attachments"
+    )
 
-    private fun ObservationEvent.asRecord() = ObservationRecord(level, component, eventType, result, reason, message, correlation,
-        stage, attributes, exception, incident, metric, attachments)
+    private fun ObservationEvent.asRecord() =
+        ObservationRecord(
+            level, component, eventType, result, reason, message, correlation,
+            stage, attributes, exception, incident, metric, attachments
+        )
 
     private fun Map<*, *>.string(key: String) = this[key] as? String ?: error("$key is not text")
-    private fun Map<*, *>.optionalString(key: String) = when (val value = this[key]) {
-        null -> null
-        is String -> value
-        else -> error("$key is not optional text")
-    }
+
+    private fun Map<*, *>.optionalString(key: String) =
+        when (val value = this[key]) {
+            null -> null
+            is String -> value
+            else -> error("$key is not optional text")
+        }
+
     private fun Map<*, *>.long(key: String) = this[key] as? Long ?: error("$key is not an integer")
+
     private fun Map<*, *>.optionalLong(key: String) = this[key]?.let { it as? Long ?: error("$key is not an integer") }
+
     private fun Map<*, *>.int(key: String) = long(key).also { require(it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) }.toInt()
+
     private fun Map<*, *>.number(key: String) = (this[key] as? Number)?.toDouble() ?: error("$key is not a number")
+
     private fun Map<*, *>.obj(key: String) = this[key] as? Map<*, *> ?: error("$key is not an object")
-    private fun Map<*, *>.optionalObj(key: String) = when (val value = this[key]) {
-        null -> null
-        is Map<*, *> -> value
-        else -> error("$key is not an optional object")
-    }
+
+    private fun Map<*, *>.optionalObj(key: String) =
+        when (val value = this[key]) {
+            null -> null
+            is Map<*, *> -> value
+            else -> error("$key is not an optional object")
+        }
+
     private fun Map<*, *>.array(key: String) = this[key] as? List<*> ?: error("$key is not an array")
 
     // Gson owns JSON grammar, escapes and tokenization. The event contract owns duplicate keys,
     // exact integer types and bounded nesting (the schema itself is shallow).
-    private fun readValue(reader: JsonReader, depth: Int): Any? {
+    private fun readValue(
+        reader: JsonReader,
+        depth: Int
+    ): Any? {
         require(depth <= 8) { "JSON nesting limit" }
         return when (reader.peek()) {
             JsonToken.BEGIN_OBJECT -> linkedMapOf<String, Any?>().apply {
@@ -242,7 +356,10 @@ internal object ObservationCodec {
                 if (raw.any { it == '.' || it == 'e' || it == 'E' }) BigDecimal(raw) else raw.toLong()
             }
             JsonToken.BOOLEAN -> reader.nextBoolean()
-            JsonToken.NULL -> { reader.nextNull(); null }
+            JsonToken.NULL -> {
+                reader.nextNull();
+                null
+            }
             else -> error("unexpected JSON token")
         }
     }

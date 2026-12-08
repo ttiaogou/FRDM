@@ -28,13 +28,18 @@ data class HorizontalSwipeConfig(
             minSwipeDistance, minSpeedPxPerMs, maxSpeedPxPerMs,
             minCurveOffset, maxCurveOffset, microJitterPx
         ).all { it.isFinite() } &&
-            minX >= 0f && minY >= 0f &&
-            maxX > minX && maxY > minY &&
+            minX >= 0f &&
+            minY >= 0f &&
+            maxX > minX &&
+            maxY > minY &&
             baseY in minY..maxY &&
-            minSwipeDistance > 0f && maxX - minX >= minSwipeDistance &&
+            minSwipeDistance > 0f &&
+            maxX - minX >= minSwipeDistance &&
             verticalJitterRange >= 0f &&
-            minSpeedPxPerMs > 0f && maxSpeedPxPerMs >= minSpeedPxPerMs &&
-            minCurveOffset >= 0f && maxCurveOffset >= minCurveOffset &&
+            minSpeedPxPerMs > 0f &&
+            maxSpeedPxPerMs >= minSpeedPxPerMs &&
+            minCurveOffset >= 0f &&
+            maxCurveOffset >= minCurveOffset &&
             microJitterPx in 0f..(Float.MAX_VALUE / 4f) &&
             segments in 1..128
 }

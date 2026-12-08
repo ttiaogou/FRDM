@@ -11,13 +11,22 @@ internal const val MAX_VISITS = 512
 internal const val MAX_SEGMENTS = 30
 internal const val MAX_BYTES = 8 * 1024 * 1024
 
-internal class History(val scope: ConversationScope, val firstRecordedAtMillis: Long,
-                       val rows: List<MessageEvidence>,
-                       // First row of the most recent sequence connected by proven overlap.
-                       val latestChainStart: String? = null)
-internal class State(val histories: List<History> = emptyList(), val tasks: List<ReplyTask> = emptyList(),
-                     val visits: List<VisitCheckpoint> = emptyList())
+internal class History(
+    val scope: ConversationScope,
+    val firstRecordedAtMillis: Long,
+    val rows: List<MessageEvidence>,
+    // First row of the most recent sequence connected by proven overlap.
+    val latestChainStart: String? = null
+)
+
+internal class State(
+    val histories: List<History> = emptyList(),
+    val tasks: List<ReplyTask> = emptyList(),
+    val visits: List<VisitCheckpoint> = emptyList()
+)
+
 internal interface ConversationStorage {
     fun load(): State
+
     fun save(state: State)
 }

@@ -23,17 +23,21 @@ internal class OcrEngineRecoveryGuard(
     fun escalateIfDue(): Boolean {
         val reason = synchronized(lock) {
             if (finished || escalated) return false
-            dueReasonLocked()?.also { escalated = true; escalationReason = it }
+            dueReasonLocked()?.also {
+                escalated = true;
+                escalationReason = it
+            }
         } ?: return false
         // Process isolation is an external side effect: never run it under the guard lock.
         escalate(reason)
         return true
     }
 
-    fun observeInferenceDeadline(deadline: OcrInferenceDeadline) = synchronized(lock) {
-        check(phase == Phase.INFERENCE && inferenceDeadline == null)
-        inferenceDeadline = deadline
-    }
+    fun observeInferenceDeadline(deadline: OcrInferenceDeadline) =
+        synchronized(lock) {
+            check(phase == Phase.INFERENCE && inferenceDeadline == null)
+            inferenceDeadline = deadline
+        }
 
     fun escalateReleaseFailure(): Boolean = escalateOnce("ENGINE_RELEASE_FAILED")
 
