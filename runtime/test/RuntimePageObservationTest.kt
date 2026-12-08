@@ -14,6 +14,7 @@ class RuntimePageObservationTest {
     internal class Source : AccessibilityClient {
         @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
             AccessibilityTarget("com.example.target"), 1, 1, true, 1)
+        @Volatile var rootId = "root-id"
         @Volatile var failure: ReadRejection? = null
         @Volatile var actionWindowAllowed = true
         @Volatile var editorNode: NodeSnapshot? = null
@@ -45,7 +46,7 @@ class RuntimePageObservationTest {
         override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> {
             reads.incrementAndGet()
             assertEquals(window.windowId, windowId)
-            return AccessibilityReadResult.Success(NodeSnapshot("root", "root-id", if (includeText) "label" else null,
+            return AccessibilityReadResult.Success(NodeSnapshot("root", rootId, if (includeText) "label" else null,
                 null, window.bounds, true, false, listOfNotNull(editorNode), false))
         }
         override fun accessibilitySettingsComponent(): ComponentName = error("not used")
@@ -59,7 +60,10 @@ class RuntimePageObservationTest {
     private class Consumer(override val id: String, override val needsPageText: Boolean = false,
                            private val eligible: Boolean = true) : RuntimeBusiness {
         val pages = CopyOnWriteArrayList<PageSnapshot>()
-        override fun canAdmit(page: PageSnapshot) = eligible && page.nodes.viewId == "root-id"
+        override val automatic = false
+        override fun execute(lease: OperationLease): Long? = null
+        override fun admissionRejection(page: PageSnapshot): String? =
+            if (eligible && page.nodes.viewId == "root-id") null else "BUSINESS_REJECTED"
         override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
     }
 

@@ -8,7 +8,7 @@ import com.freedom.accessibility.api.ReadRejection
 import com.freedom.input.execution.InputExecution
 import com.freedom.runtime.api.OperationAuthorization
 import com.freedom.runtime.api.PageSnapshot
-import com.freedom.runtime.api.PublicRuntime
+import com.freedom.runtime.api.EditorRuntime
 
 enum class InputStatus {
     COMPLETE,
@@ -34,7 +34,7 @@ data class InputResult(
 /** Independent text input. Caller supplies current conversation identity and an editor selector;
  * it never supplies a platform writer, lease factory, raw node, or a sending action. */
 class TextInput(
-    private val runtime: PublicRuntime
+    private val runtime: EditorRuntime
 ) {
     private val execution = InputExecution<Request>(::access)
 

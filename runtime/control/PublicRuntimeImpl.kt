@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** One runtime page supply, independent of business identity. */
 class PublicRuntimeImpl(
     private val accessibility: AccessibilityClient
-) : PublicRuntime {
+) : RuntimeControl, PublicRuntime, EditorRuntime, CaptureRuntime, AutoCloseable {
     private val lock = Any()
     private var observationSink: ((RuntimeFact) -> Unit)? = null
     private val businesses = LinkedHashMap<String, RuntimeBusiness>()
@@ -302,7 +302,7 @@ class PublicRuntimeImpl(
 
     override fun isRunning() = synchronized(lock) { running }
 
-    override fun register(business: RuntimeBusiness): Boolean =
+    fun register(business: RuntimeBusiness): Boolean =
         synchronized(lock) {
             if (closed || business.id.isBlank() || businesses.containsKey(business.id) || businesses.size >= 32) false
             else {
@@ -313,7 +313,7 @@ class PublicRuntimeImpl(
             }
         }
 
-    override fun unregister(id: String): Boolean =
+    internal fun unregister(id: String): Boolean =
         synchronized(lock) {
             val removed = businesses.remove(id) != null
             if (lease?.businessId == id) clearOwnershipLocked("BUSINESS_UNREGISTERED")
@@ -324,7 +324,7 @@ class PublicRuntimeImpl(
             removed
         }
 
-    override fun subscribe(observer: PageObserver): AutoCloseable =
+    internal fun subscribe(observer: PageObserver): AutoCloseable =
         synchronized(lock) {
             check(!closed && (observer in observers || observers.size < 32)) { "Page observer unavailable" }
             observers += observer
@@ -438,9 +438,10 @@ class PublicRuntimeImpl(
                 reportUnavailable(expected, unavailable)
                 unavailable
             } else if (synchronized(lock) {
-                currentRun(expected) && executing == null &&
-                    (page == null || (lease == null && businesses.values.any { it.automatic } &&
-                        System.nanoTime() / 1_000_000L - checkNotNull(page).capturedAtMillis >= retryDelays.last()))
+                currentRun(expected) &&
+                    ((page == null && (executing == null || businesses.size > 1)) ||
+                        (executing == null && lease == null && businesses.values.any { it.automatic } &&
+                            page != null && System.nanoTime() / 1_000_000L - checkNotNull(page).capturedAtMillis >= retryDelays.last()))
             }) {
                 when (val result = refreshPage(expected)) {
                     is AccessibilityReadResult.Success -> null
@@ -479,7 +480,7 @@ class PublicRuntimeImpl(
         scheduleLocked(if (remaining == null) delay else minOf(delay, remaining))
     }
 
-    /** One scheduler, one in-flight blocking step. Admission is evaluated only by admit(). */
+    /** One common wakeup resource and one in-flight invocation; the business chooses its normal cadence. */
     private fun driveAutomatic(expected: RuntimeGeneration): Boolean? {
         val root = synchronized(lock) {
             if (!currentRun(expected)) return null
@@ -498,13 +499,13 @@ class PublicRuntimeImpl(
             executing = issued
             scheduleLocked(1000)
             execution.execute {
-                var progress = false
+                var nextDelay: Long? = null
                 try {
                     val active = synchronized(lock) {
                         executionThread = Thread.currentThread()
                         currentRun(expected) && lease === issued
                     }
-                    if (active) progress = business.runStep(issued)
+                    if (active) nextDelay = business.execute(issued)
                 } catch (_: RuntimeException) {
                     synchronized(lock) {
                         if (currentRun(expected) && lease === issued) {
@@ -526,9 +527,13 @@ class PublicRuntimeImpl(
                                 pending = null
                                 scheduleEpoch++
                             }
-                            if (progress) {
+                            val delay = nextDelay
+                            if (lease !== issued) {
                                 retry = 0
-                                scheduleLocked(500)
+                                scheduleLocked(0)
+                            } else if (delay != null) {
+                                retry = 0
+                                scheduleLocked(delay.coerceIn(0L, retryDelays.last()))
                             } else {
                                 scheduleRetryLocked()
                             }
@@ -600,7 +605,7 @@ class PublicRuntimeImpl(
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 reconcileLocked(before)
                 invalidateLocked()
-                Triple(evidenceEpoch, recipientsLocked().any { it.needsPageText }, subscription != null)
+                Triple(evidenceEpoch, businesses.values.any { it.needsPageText } || recipientsLocked().any { it.needsPageText }, subscription != null)
             }
 
             fun reject(reason: ReadRejection): AccessibilityReadResult.Rejected {
@@ -648,6 +653,7 @@ class PublicRuntimeImpl(
                 reportUnavailable(expected, partial, capture.first)
                 return AccessibilityReadResult.Partial(next, partial)
             }
+            handoffOnPage(next)
             publish(next)
             return AccessibilityReadResult.Success(next)
         } catch (_: RuntimeException) {
@@ -656,6 +662,35 @@ class PublicRuntimeImpl(
             return AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
         } finally {
             capturing.set(false)
+        }
+    }
+
+    /** A different main-page fingerprint revokes the old root, even during a child transaction.
+     * Unknown/transition pages alone never revoke an authorized parent-child chain.
+     * No business-specific page rules or priority are held here. */
+    private fun handoffOnPage(evidence: PageSnapshot) {
+        val (owner, alternatives) = synchronized(lock) {
+            val current = lease ?: return
+            if (page !== evidence || businesses.size < 2) return
+            current to businesses.values.filter { it.id != current.businessId }
+        }
+        val matched = alternatives.any { business ->
+            runCatching { business.admissionRejection(evidence) }.let {
+                it.isSuccess && (it.getOrNull() == null || it.getOrNull() == "ADMISSION_IDLE")
+            }
+        }
+        if (!matched) return
+        val fresh = accessibility.status()
+        synchronized(lock) {
+            if (!currentRun(evidence.generation)) return
+            reconcileLocked(fresh)
+            if (page !== evidence || lease !== owner) return
+            if (alternatives.any { businesses[it.id] !== it }) return
+            clearOwnershipLocked("MAIN_PAGE_CHANGED")
+            admissionWait = null
+            lastUnavailable = null
+            retry = 0
+            scheduleLocked(0)
         }
     }
 
@@ -717,7 +752,7 @@ class PublicRuntimeImpl(
     }
 
     /** Evaluate every registered main business against the same evidence. No first-wins priority. */
-    override fun requestAdmission(id: String): Admission = admit(id)
+    internal fun requestAdmission(id: String): Admission = admit(id)
 
     private fun admit(id: String?): Admission {
         if (!admissionEvaluating.compareAndSet(false, true))
@@ -744,6 +779,7 @@ class PublicRuntimeImpl(
                 return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
             }
             val matching = evaluated.filter { it.second == null }.map { it.first }
+            val matchingPages = evaluated.count { it.second == null || it.second == "ADMISSION_IDLE" }
             val fresh = accessibility.status()
             return synchronized(lock) {
                 if (!currentRun(currentPage.generation)) return rejectAdmission(Admission.Reason.STALE, currentPage)
@@ -755,7 +791,7 @@ class PublicRuntimeImpl(
                     scheduleLocked(0)
                     return rejectAdmission(Admission.Reason.STALE, currentPage)
                 }
-                if (lease != null || pendingAction != null || matching.size > 1)
+                if (lease != null || pendingAction != null || matchingPages > 1)
                     return rejectAdmission(Admission.Reason.CONFLICT, currentPage)
                 val selected = matching.singleOrNull()
                 if (id == null && selected?.automatic != true) {

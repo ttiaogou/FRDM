@@ -291,14 +291,13 @@ class PrivateMessagesBusiness(
 ) : RuntimeBusiness {
     override val id = "private-messages"
     override val needsPageText = true
-    override val automatic = true
 
     @Volatile private var completed: CompletedInbox? = null
 
-    override fun runStep(lease: OperationLease): Boolean =
-        data.withDiagnosticScope(lease.diagnosticScope) { drive(lease) }
-
-    override fun canAdmit(page: PageSnapshot): Boolean = admissionRejection(page) == null
+    override fun execute(lease: OperationLease): Long? =
+        data.withDiagnosticScope(lease.diagnosticScope) {
+            if (drive(lease)) 500L else null
+        }
 
     override fun admissionRejection(page: PageSnapshot): String? {
         var reason = "INBOX_ANCHOR_STRUCTURE"
@@ -308,7 +307,6 @@ class PrivateMessagesBusiness(
         return if (previous.shouldRescan(inbox)) null else "ADMISSION_IDLE"
     }
 
-    override fun onPage(snapshot: PageSnapshot) = Unit
 
     private var lease: OperationLease? = null
     private var traversal = Traversal()

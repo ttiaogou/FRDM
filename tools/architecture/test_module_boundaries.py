@@ -360,6 +360,39 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.transaction_boundary(self.root)
             candidate.write_text("package com.freedom.transactions", encoding="utf-8")
 
+    def test_runtime_capability_rejects_host_and_cross_role_access(self):
+        api = self.root / "runtime/api/RuntimeTypes.kt"
+        api.parent.mkdir(parents=True, exist_ok=True)
+        api.write_text(
+            "interface RuntimeControl { fun start(); fun stop(); fun isRunning() }\n"
+            "interface PageEvidence { fun isPageCurrent() }\n"
+            "interface PageAccess : PageEvidence { fun refreshPage(); fun isCurrent() }\n"
+            "interface EditorRuntime : PageAccess { fun operateEditor() }\n"
+            "interface CaptureRuntime : PageEvidence { fun capturePage() }\n"
+            "interface PublicRuntime : PageAccess { fun authorizeChild(); fun completeChild(); "
+            "fun release(); fun submitAction(); fun reportPageFault(); fun gestureCoordinates() }",
+            encoding="utf-8",
+        )
+        verify.runtime_capability_boundary(self.root, [])
+        original = api.read_text(encoding="utf-8")
+        api.write_text(original.replace("fun operateEditor()", "fun operateEditor(); fun stop()"), encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Runtime capability expansion"):
+            verify.runtime_capability_boundary(self.root, [])
+        api.write_text(original, encoding="utf-8")
+        for name, code in (
+            ("input/api/Bypass.kt", "val runtime: PublicRuntimeImpl"),
+            ("message/api/Bypass.kt", "val runtime: EditorRuntime"),
+            ("business/example/Bypass.kt", "val runtime: RuntimeControl"),
+            ("app/src/main/java/com/freedom/ui/Bypass.kt", "val runtime: PublicRuntime"),
+            ("input/api/Bypass.kt", "val runtime: CaptureRuntime"),
+        ):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(code, encoding="utf-8")
+            with self.subTest(name=name, code=code), self.assertRaises(AssertionError):
+                verify.runtime_capability_boundary(self.root, [name])
+            path.unlink()
+
     def test_private_messages_retirement_rejects_remaining_process_reference(self):
         (self.root / "settings.gradle.kts").write_text("", encoding="utf-8")
         host = self.root / verify.RUNTIME_HOST

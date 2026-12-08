@@ -43,7 +43,7 @@ import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrDiagnosticEvent
-import com.freedom.runtime.api.PublicRuntime
+import com.freedom.runtime.api.RuntimeControl
 import com.freedom.runtime.api.RuntimeFactOutcome
 import com.freedom.observation.event.ObservationAttachment
 import com.freedom.observation.event.AttachmentAvailability
@@ -69,8 +69,8 @@ class FreedomApplication : Application() {
         }
     }
 
-    lateinit var runtime: PublicRuntime
-        private set
+    private lateinit var runtimeImpl: PublicRuntimeImpl
+    val runtime: RuntimeControl get() = runtimeImpl
 
     /** Process-owned OCR manager and one diagnostic listener; no Activity lifetime coupling. */
     val ocrManager: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -131,11 +131,11 @@ class FreedomApplication : Application() {
     // A single in-flight diagnostic read; no backlog of screenshots or stale page requests.
     private val faultSceneBusy = AtomicBoolean(false)
 
-    private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TextInput(runtime) }
+    private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TextInput(runtimeImpl) }
 
     /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
-    fun messageTransaction(target: MessageTarget): MessageTransaction =
-        MessageTransaction(runtime, textInput, aiModel, conversationData, ocrManager, target) { fact ->
+    private fun messageTransaction(target: MessageTarget): MessageTransaction =
+        MessageTransaction(runtimeImpl, runtimeImpl, textInput, aiModel, conversationData, ocrManager, target) { fact ->
             val source = Observation.forProcess(File(filesDir, "observation"))
             val successful = fact.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)
             source?.submit(ObservationRecord(
@@ -162,16 +162,15 @@ class FreedomApplication : Application() {
         }
 
     /** Called only by an admitted main business, never starts a task by itself. */
-    fun conversationTransaction(
+    private fun conversationTransaction(
         entry: ConversationEntry,
         request: MessageRequest
-    ): ConversationTransaction = ConversationTransaction(runtime, entry, request, ::messageTransaction)
+    ): ConversationTransaction = ConversationTransaction(runtimeImpl, entry, request, ::messageTransaction)
 
     override fun onCreate() {
         super.onCreate()
-        val runtimeImpl = PublicRuntimeImpl(AccessibilityAccess.client(this))
-        runtime = runtimeImpl
-        check(runtime.register(PrivateMessagesBusiness(runtime, conversationData, ::conversationTransaction)))
+        runtimeImpl = PublicRuntimeImpl(AccessibilityAccess.client(this))
+        check(runtimeImpl.register(PrivateMessagesBusiness(runtimeImpl, conversationData, ::conversationTransaction)))
         AccessibilityAccess.installGestureHost { service, connectionGeneration ->
             val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
             runtimeImpl.bindGestureHost(connectionGeneration, engine)
