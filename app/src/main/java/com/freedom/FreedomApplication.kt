@@ -26,11 +26,13 @@ import com.freedom.conversation.api.DataFactKind
 import com.freedom.input.api.TextInput
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
+import com.freedom.transactions.message.createMessageTransaction
 import com.freedom.transactions.message.MessageOutcome
 import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationTransaction
-import com.freedom.business.privatemessages.PrivateMessagesBusiness
+import com.freedom.transactions.conversation.createConversationTransaction
+import com.freedom.business.privatemessages.createPrivateMessagesBusiness
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityDiagnosticKind
 import com.freedom.observation.api.Observation
@@ -72,10 +74,10 @@ class FreedomApplication : Application() {
     }
 
     private lateinit var runtimeImpl: PublicRuntimeImpl
-    val runtime: RuntimeControl get() = runtimeImpl
+    internal val runtime: RuntimeControl get() = runtimeImpl
 
     /** Process-owned OCR manager and one diagnostic listener; no Activity lifetime coupling. */
-    val ocrManager: OcrManagement get() = ocrOwner
+    internal val ocrManager: OcrManagement get() = ocrOwner
 
     private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
@@ -90,7 +92,7 @@ class FreedomApplication : Application() {
     }
 
     /** One process-owned AI boundary; neither UI nor future business constructs another store. */
-    val aiModel: AiConfiguration get() = aiOwner
+    internal val aiModel: AiConfiguration get() = aiOwner
 
     private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AiModelSystem.forProcess(this) { fact ->
@@ -141,7 +143,7 @@ class FreedomApplication : Application() {
 
     /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
     private fun messageTransaction(target: MessageTarget): MessageTransaction =
-        MessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->
+        createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->
             val source = Observation.forProcess(File(filesDir, "observation"))
             val successful = fact.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)
             source?.submit(ObservationRecord(
@@ -171,12 +173,12 @@ class FreedomApplication : Application() {
     private fun conversationTransaction(
         entry: ConversationEntry,
         request: MessageRequest
-    ): ConversationTransaction = ConversationTransaction(runtimeImpl, entry, request, ::messageTransaction)
+    ): ConversationTransaction = createConversationTransaction(runtimeImpl, entry, request, ::messageTransaction)
 
     override fun onCreate() {
         super.onCreate()
         runtimeImpl = PublicRuntimeImpl(AccessibilityAccess.client(this))
-        check(runtimeImpl.register(PrivateMessagesBusiness(runtimeImpl, conversationData, ::conversationTransaction)))
+        check(runtimeImpl.register(createPrivateMessagesBusiness(runtimeImpl, conversationData, ::conversationTransaction)))
         AccessibilityAccess.installGestureHost { service, connectionGeneration ->
             val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
             runtimeImpl.bindGestureHost(connectionGeneration, engine)

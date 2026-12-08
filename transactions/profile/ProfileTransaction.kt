@@ -141,9 +141,9 @@ internal fun profileViewport(surface: ProfileSurface): ScreenBounds? {
     }
 }
 
-enum class ProfileOutcome { CAPTURED, RETRYABLE, CONFLICT, MISSING, CANCELLED }
+internal enum class ProfileOutcome { CAPTURED, RETRYABLE, CONFLICT, MISSING, CANCELLED }
 
-class ProfileResult(
+internal class ProfileResult(
     val outcome: ProfileOutcome,
     val contactId: String? = null,
     val returnedToParent: Boolean = false
@@ -151,7 +151,7 @@ class ProfileResult(
 
 /** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
  * at most one dispatched upward swipe, and return to the same parent. No separate identity store. */
-class ProfileTransaction(
+internal class ProfileTransaction(
     private val runtime: PublicRuntime,
     private val origin: (PageSnapshot) -> Boolean,
     private val avatar: (PageSnapshot) -> ScreenBounds?,

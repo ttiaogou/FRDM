@@ -584,6 +584,7 @@
         "test_base_execution_rejects_reexposed_internal_types",
         "test_independent_capability_rejects_owner_and_cross_role_access",
         "test_independent_capability_rejects_reexposure",
+        "test_business_capability_rejects_implementation_and_host_bypass",
         "test_dynamic_browsing_rejects_private_implementation_and_platform_ownership"
       ]
     },

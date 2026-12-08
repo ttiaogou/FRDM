@@ -284,7 +284,13 @@ internal class CompletedInbox(inbox: Inbox) {
 
 /** Admission is solely the verified inbox page. The runtime invokes the worker step;
  * this business owns neither account management nor a scheduler. */
-class PrivateMessagesBusiness(
+fun createPrivateMessagesBusiness(
+    runtime: PublicRuntime,
+    data: ConversationVisits,
+    createConversation: (ConversationEntry, MessageRequest) -> ConversationTransaction
+): RuntimeBusiness = PrivateMessagesBusiness(runtime, data, createConversation)
+
+internal class PrivateMessagesBusiness(
     private val runtime: PublicRuntime,
     private val data: ConversationVisits,
     private val createConversation: (ConversationEntry, MessageRequest) -> ConversationTransaction

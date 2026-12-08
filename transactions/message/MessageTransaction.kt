@@ -266,7 +266,23 @@ internal fun currentConversationEvidence(
 
 /** Shared, same-page child transaction. No list navigation, main admission, scheduler or new
  * authorization. A parent creates this instance and authorizes it through PublicRuntime. */
-class MessageTransaction(
+interface MessageTransaction : RuntimeTransaction {
+    fun execute(auth: ChildAuthorization, request: MessageRequest): MessageResult
+    fun resultFor(auth: ChildAuthorization): MessageResult?
+}
+
+fun createMessageTransaction(
+    runtime: PublicRuntime,
+    capture: CaptureRuntime,
+    input: TextInput,
+    ai: AiReplyGenerator,
+    data: ConversationReplies,
+    ocr: OcrRecognition,
+    target: MessageTarget,
+    observe: (MessageFact) -> Unit = {}
+): MessageTransaction = MessageTransactionImpl(runtime, capture, input, ai, data, ocr, target, observe)
+
+internal class MessageTransactionImpl(
     private val runtime: PublicRuntime,
     private val capture: CaptureRuntime,
     private val input: TextInput,
@@ -275,7 +291,7 @@ class MessageTransaction(
     private val ocr: OcrRecognition,
     private val target: MessageTarget,
     private val observe: (MessageFact) -> Unit = {}
-) : RuntimeTransaction {
+) : MessageTransaction {
     override val id = "message-" + UUID.randomUUID()
     override val needsPageText = true
     private val scope = target.scope
@@ -379,7 +395,7 @@ class MessageTransaction(
 
     /** Worker-thread entry; only the exact current child capability is accepted.
      * An unknown reservation is resolved read-only before any known-undispatched remainder. */
-    fun execute(
+    override fun execute(
         auth: ChildAuthorization,
         request: MessageRequest
     ): MessageResult {
@@ -730,10 +746,10 @@ class MessageTransaction(
         }
 
     /** Read-only outcome for the direct parent's runtime completion callback. */
-    fun resultFor(auth: ChildAuthorization): MessageResult? = handoff?.takeIf { it.auth === auth }?.result
+    override fun resultFor(auth: ChildAuthorization): MessageResult? = handoff?.takeIf { it.auth === auth }?.result
 
     /** Repeat only the previously computed handoff, never a caller-supplied outcome or a send. */
-    fun retryHandoff(auth: ChildAuthorization): MessageResult {
+    private fun retryHandoff(auth: ChildAuthorization): MessageResult {
         if (Looper.myLooper() == Looper.getMainLooper())
             return MessageResult(MessageOutcome.FAILED, "WORKER_REQUIRED")
         val saved = handoff?.takeIf { it.auth === auth }
