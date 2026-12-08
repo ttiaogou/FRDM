@@ -519,4 +519,130 @@ class MessageParserTest {
             native.rows, OcrBatchStatus.STALE).structureComplete)
     }
 
+
+    @Test fun highlightedFlatAndGradientSurfacesExcludeMeasuredDarkAndLightAntialiasing() {
+        for (gradient in listOf(false, true)) for (ink in listOf(0, 255)) {
+            val w = 80; val h = 40
+            val values = IntArray(w * h) { i ->
+                val x = i % w; val y = i / w
+                val change = if (gradient) x * 40 / (w - 1) else 0
+                val bg = intArrayOf(25 + change, 120 + change, 205 + change)
+                val coverage = when {
+                    x in 12..27 && y in 12..24 -> 4
+                    x in 10..29 && y in 10..26 -> 1
+                    else -> 0
+                }
+                val channels = bg.map { (it * (4 - coverage) + ink * coverage + 2) / 4 }
+                0xff000000.toInt() or (channels[0] shl 16) or (channels[1] shl 8) or channels[2]
+            }
+            val p = ContentSeparation.Pixels(w, h, values)
+            val detected = ContentSeparation.detect(p)
+            assertFalse(detected.ambiguous)
+            assertTrue(detected.regions.isEmpty())
+            val read = listOf(line("你好", ScreenBounds(4, 4, 70, 30)))
+            var calls = 0
+            val result = ContentSeparation.project(p, read) { calls++; null }
+            assertEquals("你好", result.text)
+            assertEquals(ContentQuality.VERIFIED, result.quality)
+            assertEquals(0, calls)
+        }
+    }
+
+    @Test fun highlightSurfaceDoesNotHideIndependentColoredGraphicOrUnprovenPatch() {
+        val w = 80; val h = 40
+        val values = IntArray(w * h) { i ->
+            val x = i % w; val change = x * 30 / (w - 1)
+            0xff000000.toInt() or ((20 + change) shl 16) or ((120 + change) shl 8) or (210 + change)
+        }
+        for (y in 8..23) for (x in 4..15) values[y * w + x] = 0xffff9900.toInt()
+        val p = ContentSeparation.Pixels(w, h, values)
+        assertEquals(listOf(ScreenBounds(4, 8, 16, 24)), ContentSeparation.detect(p).regions)
+        assertFalse(ContentSeparation.detect(p).ambiguous)
+        val semantic = ContentSeparation.project(p, listOf(line("有吗", ScreenBounds(4, 6, 70, 30)))) { crop ->
+            if (crop.left == 18) listOf(line("吗", ScreenBounds(4, 7, 40, 28)))
+            else listOf(line("有", ScreenBounds(4, 8, 16, 24)))
+        }
+        assertEquals("有吗", semantic.text)
+        assertEquals("有吗", semantic.raw)
+        // An interior patch inconsistent with the measured surface is not silently masked.
+        val patch = IntArray(w * h) { 0xff1a9ef0.toInt() }
+        for (y in 6..33) for (x in 8..71) patch[y * w + x] = 0xfff9cb30.toInt()
+        val unproven = ContentSeparation.Pixels(w, h, patch)
+        assertTrue(ContentSeparation.detect(unproven).ambiguous ||
+            ContentSeparation.detect(unproven).regions.isNotEmpty())
+        assertNull(ContentSeparation.project(unproven, listOf(line("你好", ScreenBounds(4, 4, 74, 35)))).text)
+    }
+
+    @Test fun coloredWordsArePreservedByExactIndependentCompositionAtEitherEdge() {
+        for (leading in listOf(true, false)) for (score in listOf(0.60f, 0.95f)) {
+            val spot = if (leading) ScreenBounds(4, 8, 16, 24) else ScreenBounds(58, 8, 70, 24)
+            val raw = if (leading) "有 吗" else "吗 有"
+            val p = pixels(spots = listOf(spot))
+            val calls = mutableListOf<ScreenBounds>()
+            val result = ContentSeparation.project(p, listOf(line(raw, ScreenBounds(4, 6, 70, 30), score))) { crop ->
+                calls += crop
+                if (leading && crop.left == 18) listOf(line("吗", ScreenBounds(4, 7, 40, 28), 0.92f))
+                else if (!leading && crop.right == 56) listOf(line("吗", ScreenBounds(8, 7, 40, 28), 0.92f))
+                else if (leading) listOf(line("有", ScreenBounds(4, 8, 16, 24), 0.91f))
+                else listOf(line("有", ScreenBounds(2, 8, 14, 24), 0.91f))
+            }
+            assertEquals(raw, result.raw)
+            assertEquals(raw, result.text)
+            assertEquals(0.91f, result.evidence.projectionConfidence!!, 0f)
+            assertEquals(ContentQuality.AMBIGUOUS, result.quality)
+            assertEquals(ProjectionStatus.PARTIAL, result.status)
+            assertEquals(2, calls.size)
+        }
+    }
+
+    @Test fun coloredTextConflictOrMissingEvidenceCannotDeleteOrDuplicateOriginalWords() {
+        val p = pixels(spots = listOf(ScreenBounds(4, 8, 16, 24)))
+        fun read(plain: String, colored: String?, confidence: Float = 0.95f) =
+            ContentSeparation.project(p, listOf(line("有吗", ScreenBounds(4, 6, 70, 30)))) { crop ->
+                if (crop.left == 18) listOf(line(plain, ScreenBounds(4, 7, 40, 28)))
+                else colored?.let { listOf(line(it, ScreenBounds(4, 8, 16, 24), confidence)) }
+            }
+        assertEquals("有吗", read("吗", "有").text)
+        assertNull(read("吗", null).text)
+        assertNull(read("吗", "无").text)
+        assertNull(read("吗", "有", 0.79f).text)
+        assertNull(read("有吗", "有").text)
+        assertNull(read("吗", "口").text)
+        assertNull(read("呢", "有").text)
+        assertEquals("有吗", read("吗", "无").raw)
+        val encoded = ContentSeparation.project(p, listOf(line("🈶吗", ScreenBounds(4, 6, 70, 30)))) { crop ->
+            if (crop.left == 18) listOf(line("吗", ScreenBounds(4, 7, 40, 28)))
+            else listOf(line("😂", ScreenBounds(4, 8, 16, 24)))
+        }
+        assertNull(encoded.text)
+        assertEquals("🈶吗", encoded.raw)
+    }
+
+    @Test fun edgeCharacterRemovalRequiresPositiveNontextEvidenceAndFullGraphicCoverage() {
+        for (leading in listOf(true, false)) {
+            val p = pixels(spots = listOf(if (leading) ScreenBounds(4, 8, 16, 24) else ScreenBounds(58, 8, 70, 24)))
+            val raw = if (leading) "口你好" else "你好口"
+            fun run(label: String?, full: Boolean = true) = ContentSeparation.project(p,
+                listOf(line(raw, ScreenBounds(4, 6, 70, 30)))) { crop ->
+                if (leading && crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28)))
+                else if (!leading && crop.right == 56) listOf(line("你好", ScreenBounds(8, 7, 40, 28)))
+                else label?.let {
+                    listOf(line(it, if (leading) {
+                        if (full) ScreenBounds(4, 8, 16, 24) else ScreenBounds(4, 8, 8, 12)
+                    } else {
+                        if (full) ScreenBounds(2, 8, 14, 24) else ScreenBounds(2, 8, 6, 12)
+                    }, 0.96f))
+                }
+            }
+            val corrected = run("😂")
+            assertEquals("你好", corrected.text)
+            assertEquals(raw, corrected.raw)
+            assertEquals(ContentQuality.AMBIGUOUS, corrected.quality)
+            assertEquals(ProjectionStatus.PARTIAL, corrected.status)
+            assertTrue(corrected.tokens.none { it.verified })
+            assertNull(run(null).text)
+            assertNull(run("😂", false).text)
+            assertNull(run("？").text)
+        }
+    }
 }

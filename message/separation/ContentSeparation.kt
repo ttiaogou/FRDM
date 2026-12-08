@@ -118,45 +118,94 @@ internal object ContentSeparation {
         val hi = maxOf(r, g, b)
         return hi >= 125 && hi - minOf(r, g, b) >= 65
     }
-    private class Surface(val color: Int, val ink: Int?) {
-        private val shifts = intArrayOf(16, 8, 0)
-        private val major = shifts.maxByOrNull { channel(color, it) }!!
-        fun explains(pixel: Int): Boolean {
-            if (pixel == color) return true
-            val dark = ink ?: return false
+    // A flat or gently varying surface must be supported by the actual perimeter and interior.
+    // These tolerances describe RGB evidence, not a theme palette.
+    private const val SURFACE_TOLERANCE = 2
+    private const val MAX_SURFACE_CHANNEL_RANGE = 64
+    private val rgbShifts = intArrayOf(16, 8, 0)
+
+    private class Surface(val width: Int, val height: Int, val corners: IntArray) {
+        private val flat = corners.all { it == corners[0] }
+        private val denominator = (width - 1) * (height - 1)
+        var ink: Int? = null
+
+        fun colorAt(index: Int): Int {
+            if (flat) return corners[0]
+            val x = index % width; val y = index / width
+            val left = width - 1 - x; val top = height - 1 - y
+            val a = left * top; val b = x * top
+            val c = left * y; val d = x * y
+            var result = 0xff000000.toInt()
+            for (shift in rgbShifts) {
+                val value = (channel(corners[0], shift) * a + channel(corners[1], shift) * b +
+                    channel(corners[2], shift) * c + channel(corners[3], shift) * d + denominator / 2) / denominator
+                result = result or (value shl shift)
+            }
+            return result
+        }
+
+        fun matches(pixel: Int, background: Int): Boolean = pixel ushr 24 == 255 &&
+            rgbShifts.all { abs(channel(pixel, it) - channel(background, it)) <= SURFACE_TOLERANCE }
+
+        fun explains(index: Int, pixel: Int): Boolean {
+            val background = colorAt(index)
+            if (matches(pixel, background)) return true
+            val neutral = ink ?: return false
             if (pixel ushr 24 != 255) return false
-            val span = channel(color, major) - dark
-            val amount = channel(pixel, major) - dark
-            if (span <= 0 || amount !in 0..span) return false
-            return shifts.all { abs((channel(pixel, it) - dark) * span - amount * (channel(color, it) - dark)) <= span }
+            // Work from the measured neutral endpoint toward the background. Signed
+            // channel spans support white ink just as black ink, including antialiasing.
+            val major = rgbShifts.maxByOrNull { abs(channel(background, it) - neutral) }!!
+            val signed = channel(background, major) - neutral
+            if (signed == 0) return false
+            val sign = if (signed > 0) 1 else -1
+            val span = signed * sign
+            val amount = (channel(pixel, major) - neutral) * sign
+            if (amount !in 0..span) return false
+            return rgbShifts.all {
+                abs((channel(pixel, it) - neutral) * span -
+                    amount * (channel(background, it) - neutral)) <= span
+            }
         }
     }
 
     private fun surface(p: Pixels): Surface? {
-        val w = p.width; val h = p.height; val v = p.values; val base = v[0]
-        if (base ushr 24 != 255 || !saturated(base) || v[w - 1] != base ||
-            v[(h - 1) * w] != base || v.last() != base) return null
-        fun edge(length: Int, at: (Int) -> Int) = (0 until length).count { at(it) == base } * 100L >= length * 95L
-        if (!edge(w) { v[it] } || !edge(w) { v[(h - 1) * w + it] } ||
-            !edge(h) { v[it * w] } || !edge(h) { v[it * w + w - 1] }) return null
-        val hist = IntArray(256); val minimum = minOf(channel(base, 16), channel(base, 8), channel(base, 0))
+        val w = p.width; val h = p.height; val v = p.values
+        val corners = intArrayOf(v[0], v[w - 1], v[(h - 1) * w], v.last())
+        if (corners.any { it ushr 24 != 255 } || corners.none(::saturated) ||
+            rgbShifts.any { shift ->
+                corners.maxOf { channel(it, shift) } - corners.minOf { channel(it, shift) } > MAX_SURFACE_CHANNEL_RANGE
+            }) return null
+        val surface = Surface(w, h, corners)
+        fun edge(length: Int, index: (Int) -> Int) = (0 until length).count {
+            val i = index(it)
+            surface.matches(v[i], surface.colorAt(i))
+        } * 100L >= length * 95L
+        if (!edge(w) { it } || !edge(w) { (h - 1) * w + it } ||
+            !edge(h) { it * w } || !edge(h) { it * w + w - 1 }) return null
+        val hist = IntArray(256)
         var count = 0; var neutral = 0
-        for (pixel in v) {
-            if (pixel == base) count++ else if (pixel ushr 24 == 255) {
+        for (i in v.indices) {
+            val pixel = v[i]
+            val background = surface.colorAt(i)
+            if (surface.matches(pixel, background)) count++
+            else if (pixel ushr 24 == 255) {
                 val r = channel(pixel, 16); val g = channel(pixel, 8); val b = channel(pixel, 0)
-                if (r == g && g == b && r < minimum) { hist[r]++; neutral++ }
+                val lo = minOf(channel(background, 16), channel(background, 8), channel(background, 0))
+                val hi = maxOf(channel(background, 16), channel(background, 8), channel(background, 0))
+                if (r == g && g == b && (r <= lo || r >= hi) &&
+                    maxOf(abs(r - lo), abs(r - hi)) >= 24) { hist[r]++; neutral++ }
             }
         }
         if (count * 2L <= v.size) return null
-        val ink = hist.indices.maxByOrNull { hist[it] }?.takeIf { hist[it] >= 18 && hist[it] * 10L >= neutral * 9L }
-        return Surface(base, ink)
+        surface.ink = hist.indices.maxByOrNull { hist[it] }?.takeIf { hist[it] >= 18 && hist[it] * 10L >= neutral * 9L }
+        return surface
     }
 
     /** Measured background/ink exclusion followed by bounded eight-connected components. */
     internal fun detect(p: Pixels): Detected {
         val background = surface(p)
         val w = p.width; val h = p.height; val v = p.values
-        val marked = BooleanArray(v.size) { saturated(v[it]) && background?.explains(v[it]) != true }
+        val marked = BooleanArray(v.size) { saturated(v[it]) && background?.explains(it, v[it]) != true }
         val queue = IntArray(v.size)
         val regions = ArrayList<ScreenBounds>()
         var ambiguous = false
@@ -276,27 +325,67 @@ internal object ContentSeparation {
                         val plain = independent.firstOrNull()
                         if (plain != null) {
                             val visual = independent.getOrNull(1)
-                            val rawText = verifiedOcrText(original)
-                            val plainText = verifiedOcrText(tokenize(plain.text))
+                            val rawText = verifiedOcrText(original)?.trim()
+                            val plainText = verifiedOcrText(tokenize(plain.text))?.trim()
                             val leading = edge.leading
                             val explicitEmoji = if (leading) original.takeWhile { it.kind == TokenKind.EMOJI }
                                 else original.takeLastWhile { it.kind == TokenKind.EMOJI }
                             val emojiText = explicitEmoji.joinToString("") { it.value }
                             val visualTokens = visual?.let { tokenize(it.text) }.orEmpty()
-                            val visualLabel = verifiedOcrText(visualTokens)
-                            val visualIsText = visualLabel != null && rawText != null &&
-                                visualTokens.all { it.kind == TokenKind.TEXT } &&
-                                (if (leading) rawText.startsWith(visualLabel) else rawText.endsWith(visualLabel))
-                            val visualIsEmoji = emojiText.isNotEmpty() && visual != null && visual.text == emojiText
+                            val visualLabel = verifiedOcrText(visualTokens)?.trim()
+                                ?.takeIf { visualTokens.all { t -> t.kind == TokenKind.TEXT } }
+                            val visualIsEmoji = visualTokens.isNotEmpty() &&
+                                visualTokens.all { it.kind == TokenKind.EMOJI }
                             val noUnexpectedEmoji = original.filter { it.kind == TokenKind.EMOJI } == explicitEmoji
                             val plainMatches = plainText != null && rawText != null && noUnexpectedEmoji && plainText == rawText
-                            val combined = if (visualIsText && plainText != null && visualLabel != null &&
-                                original.all { it.kind == TokenKind.TEXT }) {
-                                if (leading) visualLabel + plainText else plainText + visualLabel
+
+                            // Compare the first OCR line to both independently read regions
+                            // in their actual spatial order. Preserve the initial whitespace
+                            // and wording if corroborated; do not invent an OCR character.
+                            val rawRemainder = if (rawText != null && visualLabel != null) {
+                                when {
+                                    leading && rawText.startsWith(visualLabel) -> rawText.removePrefix(visualLabel).trimStart()
+                                    !leading && rawText.endsWith(visualLabel) -> rawText.removeSuffix(visualLabel).trimEnd()
+                                    else -> null
+                                }
                             } else null
+                            val allOriginalText = original.all { it.kind == TokenKind.TEXT }
+                            val exactComposition = allOriginalText && rawRemainder != null && rawRemainder == plainText
+                            // Keep the established explicit Unicode label correction case:
+                            // only a real encoded label anchors correction of the other region.
+                            // A guessed OCR edge character is not that evidence.
+                            val encodedEdge = (if (leading) original.firstOrNull() else original.lastOrNull())
+                                ?.let { recognizedLabel(it.value) }
+                            val explicitCorrection = allOriginalText && !plainMatches && rawRemainder != null &&
+                                !rawRemainder.isBlank() && plainText != null && visualLabel != null &&
+                                encodedEdge == visualLabel && line.confidence >= TEXT_CONFIDENCE
+
+                            // Removing a character from the first read needs positive nontext
+                            // evidence, not an empty/failed read. With line-level boxes the only
+                            // allowed correction is one edge grapheme and one fully covered region.
+                            val omitted = if (rawText != null && plainText != null && !plainMatches && allOriginalText) {
+                                when {
+                                    leading && rawText.endsWith(plainText) -> rawText.removeSuffix(plainText).trimEnd()
+                                    !leading && rawText.startsWith(plainText) -> rawText.removePrefix(plainText).trimStart()
+                                    else -> null
+                                }
+                            } else null
+                            val removed = omitted?.let(::tokenize)?.singleOrNull()
+                            val graphicConfirmed = visual != null && visualIsEmoji && visualTokens.size == 1 && edge.components.size == 1 &&
+                                contains(ScreenBounds(visual.observed.left - 2, visual.observed.top - 2,
+                                    visual.observed.right + 2, visual.observed.bottom + 2), edge.bounds)
+                            val provenNontextCorrection = graphicConfirmed && encodedEdge == null && removed?.kind == TokenKind.TEXT &&
+                                line.confidence >= TEXT_CONFIDENCE
+
                             val confirmed = when {
-                                combined != null -> combined
-                                plainMatches -> plainText
+                                exactComposition -> rawText
+                                explicitCorrection -> if (leading) checkNotNull(visualLabel) + checkNotNull(plainText)
+                                    else checkNotNull(plainText) + checkNotNull(visualLabel)
+                                provenNontextCorrection -> plainText
+                                // The plain region accounts for the entire known text;
+                                // an additional successful text read that disagrees is a conflict.
+                                plainMatches && visualLabel == null &&
+                                    (!visualIsEmoji || emojiText.isEmpty() || visual?.text == emojiText) -> plainText
                                 else -> null
                             }
                             if (confirmed != null) {
@@ -304,17 +393,24 @@ internal object ContentSeparation {
                                     TokenSource.OCR_REGION, false, frozen(regions))
                                 // Raw graphemes keep their original order and value. When a new
                                 // regional read corrects the first read, do not certify its raw tokens.
-                                val certifyRaw = plainMatches && combined == null && line.confidence >= TEXT_CONFIDENCE
+                                val certifyRaw = plainMatches && visualLabel == null && line.confidence >= TEXT_CONFIDENCE
                                 val render = original.map { token ->
                                     MessageToken(token.kind, token.value, index, line.box,
                                         TokenSource.OCR_LINE, certifyRaw && token.kind == TokenKind.TEXT)
                                 }
-                                if (leading && !visualIsText && !visualIsEmoji) lineTokens += marker
+                                val knownVisual = exactComposition || explicitCorrection ||
+                                    visualIsEmoji && emojiText.isNotEmpty() && visual?.text == emojiText
+                                if (leading && !knownVisual) lineTokens += marker
                                 lineTokens += render
-                                if (!leading && !visualIsText && !visualIsEmoji) lineTokens += marker
+                                if (!leading && !knownVisual) lineTokens += marker
                                 projection = confirmed
-                                confidence = if (combined != null && visual != null)
-                                    minOf(line.confidence, plain.confidence, visual.confidence) else plain.confidence
+                                confidence = if (visual != null && (exactComposition || explicitCorrection || provenNontextCorrection)) {
+                                    // Exact independent agreement can support a lower first
+                                    // read; a correction needs all three high scores.
+                                    if (exactComposition && line.confidence < TEXT_CONFIDENCE)
+                                        minOf(plain.confidence, visual.confidence)
+                                    else minOf(line.confidence, plain.confidence, visual.confidence)
+                                } else plain.confidence
                                 status = ProjectionStatus.PARTIAL
                             }
                         }
@@ -411,7 +507,7 @@ internal object ContentSeparation {
             return OcrRegionRead(box, observed, recognized.confidence, recognized.text)
         }
         val plainRead = verified(plain, false) ?: return emptyList()
-        val visualRead = if (line.confidence >= TEXT_CONFIDENCE) verified(visual, true) else null
+        val visualRead = verified(visual, true)
         return listOfNotNull(plainRead, visualRead)
     }
 }

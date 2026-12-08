@@ -231,7 +231,12 @@
         "lowerWholeLineScoreCanOnlySupplyCorroborationForHighConfidenceIndependentText",
         "independentRegionalCorrectionUsesMinimumOfAllSupportingScores",
         "noTextAndContentUncertaintyRemainDistinctFromRegionalExecutionFailure",
-        "structuralObservationSurvivesContentUncertaintyButNotUnknownRowOwnership"
+        "structuralObservationSurvivesContentUncertaintyButNotUnknownRowOwnership",
+        "highlightedFlatAndGradientSurfacesExcludeMeasuredDarkAndLightAntialiasing",
+        "highlightSurfaceDoesNotHideIndependentColoredGraphicOrUnprovenPatch",
+        "coloredWordsArePreservedByExactIndependentCompositionAtEitherEdge",
+        "coloredTextConflictOrMissingEvidenceCannotDeleteOrDuplicateOriginalWords",
+        "edgeCharacterRemovalRequiresPositiveNontextEvidenceAndFullGraphicCoverage"
       ]
     },
     {
