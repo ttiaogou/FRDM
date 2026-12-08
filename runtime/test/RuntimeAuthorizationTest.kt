@@ -351,7 +351,7 @@ class RuntimeAuthorizationTest {
             val success = ChildResult(ChildResult.Status.COMPLETED, true)
             assertFalse(runtime.completeChild(authorization, child.version(), success))
             val before = child.version()
-            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request) { true })
+            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect) { true })
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
             listener!!.onDrained(request.id)
             await { child.version() > before && child.receipts.size == 1 }
@@ -373,7 +373,7 @@ class RuntimeAuthorizationTest {
             await { nextChild.version() > unknownVersion }
             assertFalse(runtime.completeChild(next, nextChild.version(), success))
             assertFalse(runtime.release(root))
-            assertFalse(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(unknownRequest) { true })
+            assertFalse(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(unknownRequest, rect) { true })
             listener!!.onDrained(unknownRequest.id)
             await { nextChild.drained.contains(unknownRequest.id) }
             assertTrue(runtime.isCurrent(next))
@@ -443,18 +443,72 @@ class RuntimeAuthorizationTest {
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
             assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, business.version(), request))
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
-            assertFalse(guard.dispatchIfAllowed(request.copy()) { error("forged request") })
+            assertFalse(guard.dispatchIfAllowed(request.copy(), rect) { error("forged request") })
             source.actionWindowAllowed = false
-            assertFalse(guard.dispatchIfAllowed(request) { error("obscured window") })
+            assertFalse(guard.dispatchIfAllowed(request, rect) { error("obscured window") })
             source.actionWindowAllowed = true
-            assertTrue(guard.dispatchIfAllowed(request) { true })
+            // A side obstruction overlaps the authorized target region, not the actual tap.
+            source.actionAreaAllowed = { it.right <= 25 }
+            assertFalse(guard.dispatchIfAllowed(request, rect) { error("actual path intersects obstruction") })
+            assertFalse(guard.dispatchIfAllowed(request, ScreenRect(9, 12, 20, 20)) { error("outside authorization") })
+            assertFalse(guard.dispatchIfAllowed(request, ScreenRect(20, 20, 20, 21)) { error("empty trajectory") })
+            assertTrue(guard.dispatchIfAllowed(request, ScreenRect(15, 15, 20, 20)) { true })
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-            assertFalse(guard.dispatchIfAllowed(request) { error("stale evidence") })
+            assertFalse(guard.dispatchIfAllowed(request, rect) { error("stale evidence") })
             runtime.stop()
-            assertFalse(guard.dispatchIfAllowed(request) { error("revoked authorization") })
+            assertFalse(guard.dispatchIfAllowed(request, rect) { error("revoked authorization") })
             listener!!.onResult(GestureResult(request.id, GestureStatus.CANCELLED))
             listener!!.onDrained(request.id)
             assertTrue(business.receipts.isEmpty())
+        }
+    }
+
+    @Test fun undispatchedAutomaticActionsUseBoundedRetryDespiteWindowEvents() {
+        val source = RuntimePageObservationTest.Source()
+        source.actionWindowAllowed = false
+        val submissions = CopyOnWriteArrayList<Long>()
+        val rect = ScreenRect(10, 10, 90, 90)
+        val trajectory = ScreenRect(40, 20, 50, 80)
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                override fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean {
+                    submissions += System.nanoTime()
+                    val dispatched = runtime.gestureGuard(source.state.connectionGeneration)
+                        .dispatchIfAllowed(request, trajectory) { true }
+                    listener.onResult(GestureResult(request.id,
+                        if (dispatched) GestureStatus.COMPLETED else GestureStatus.NOT_DISPATCHED))
+                    listener.onDrained(request.id)
+                    return true
+                }
+                override fun cancel(id: String) = true
+                override fun close() = Unit
+            })
+            val business = object : Transaction("retry"), RuntimeBusiness {
+                override val automatic = true
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? {
+                    if (receipts.any { it.result.status == GestureStatus.COMPLETED }) return null
+                    val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return null
+                    runtime.submitAction(lease, page.version, GestureIntentRequest(
+                        java.util.UUID.randomUUID().toString(),
+                        GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520),
+                        GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0))
+                    ))
+                    return 0L
+                }
+            }
+            runtime.register(business)
+            runtime.start()
+            await { business.receipts.size >= 1 }
+            repeat(6) { source.event() }
+            await { business.receipts.size >= 2 }
+            assertEquals(GestureStatus.NOT_DISPATCHED, business.receipts[1].result.status)
+            source.actionWindowAllowed = true
+            repeat(6) { source.event() }
+            await { business.receipts.any { it.result.status == GestureStatus.COMPLETED } }
+            assertEquals(3, submissions.size)
+            assertTrue(submissions[1] - submissions[0] >= 500_000_000L)
+            assertTrue(submissions[2] - submissions[1] >= 1_000_000_000L)
         }
     }
 

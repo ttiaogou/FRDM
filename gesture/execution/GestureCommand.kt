@@ -1,7 +1,11 @@
 package com.freedom.core.accessibility.gesture
 
 import com.freedom.core.accessibility.api.GestureSpec
+import com.freedom.core.accessibility.api.GesturePathCommand
+import com.freedom.core.accessibility.api.ScreenRect
 import java.util.Collections
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * Immutable command shared by the executor and visualizer.
@@ -46,6 +50,26 @@ internal class GestureCommand(
                 }
             )
         )
+}
+
+/** Conservative pixel envelope of the exact compiled command, including every continuation.
+ * A cubic Bezier stays within its control-point hull. Include all control points, not just
+ * endpoints or sampled positions. Stationary touches still occupy a nonempty pixel region.
+ * Called only after the existing command validator has checked every coordinate. */
+internal fun GestureSpec.trajectoryBounds(): ScreenRect {
+    val points = (listOf(commands) + additionalStrokes.map { it.commands }).flatten().flatMap {
+        when (it) {
+            is GesturePathCommand.MoveTo -> listOf(it.point)
+            is GesturePathCommand.LineTo -> listOf(it.point)
+            is GesturePathCommand.CubicTo -> listOf(it.control1, it.control2, it.end)
+        }
+    }
+    return ScreenRect(
+        floor(points.minOf { it.x }).toInt(),
+        floor(points.minOf { it.y }).toInt(),
+        ceil(points.maxOf { it.x }).toInt() + 1,
+        ceil(points.maxOf { it.y }).toInt() + 1
+    )
 }
 
 /** Visual feedback is mandatory: show() must return false when it cannot display the command. */

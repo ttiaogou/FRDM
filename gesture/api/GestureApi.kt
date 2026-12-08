@@ -1,6 +1,7 @@
 package com.freedom.gesture.api
 
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 
 enum class GestureStatus { COMPLETED, NOT_DISPATCHED, CANCELLED, FAILED, UNKNOWN }
@@ -22,6 +23,7 @@ fun interface GestureListener {
 fun interface GestureRequestGuard {
     fun dispatchIfAllowed(
         request: GestureIntentRequest,
+        trajectoryBounds: ScreenRect,
         action: () -> Boolean
     ): Boolean
 }
