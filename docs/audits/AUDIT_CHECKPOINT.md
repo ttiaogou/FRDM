@@ -141,12 +141,12 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 新增 6 项 B07 UI/观测契约测试并登记唯一所有权；本地 `:app:testDebugUnitTest :app:compileDebugKotlin` 通过。阶段 diff 已 `git diff --check`，无生产模块或规范越界。
 - 阶段提交 `eb70b547` 已完成；后续 OCR-04 执行了全量回归并覆盖此阶段代码。设备矩阵、在线 catalog、远端 CI 按 OCR-04 记录。
 
-## MAIN-OCR-01 OCR-04（本地施工和验证完成；push 后 CI 待核）
+## MAIN-OCR-01 OCR-04（本地施工和远端工程验收完成；业务设备条件阻塞正式 PASS）
 
 - 宿主保护测试 20 项、Main Observation 导出测试 1 项、插件运行保护 34 项均保留；OCR 用例迁移映射逐项登记 PP-DEV 固定源 `OcrProtectionTest.kt` 的全部 151 个 `@Test`，区分迁移/等效与明确范围外，不把业务识别实现迁入 OCR。单测所有权唯一，检查点及审计台账未核销未验证项。
 - CI 已启用 `build-ocr-plugin-apk`，依赖架构和完整测试；同一 runner 构建 app/plugin 配对 APK，核实签名证书一致性并上传候选工件和版本/哈希证据。app 独立任务图不触发插件 SDK/模型准备。CodeQL 仍由现行策略禁用，不能记作通过。
 - 对最新整合树执行架构 Python 26/26 与架构/源码准入 PASS；全模块 Gradle `--rerun-tasks --continue` 共 165/165 测试通过（accessibility 24、gesture 11、observation 31、runtime 9、input 11、message 12、OCR host 20、OCR plugin 34、app 13；失败/错误/跳过均为 0）；`verify.py --gradle-results` PASS。所有模块 debug APK 构建 PASS。workflow YAML 解析、所有内嵌 shell `bash -n` 和 `git diff --check` PASS。
 - 最新 app APK 为 3,304,510 bytes，SHA-256 `cd2837ede0066b9a4d96a13b0e03c12bedd33b5e5118f33ede71e042fbdbbcb3`；插件 APK 为 235,221,891 bytes，SHA-256 `992007a8b41eb02ace517b4d98d0ad1b6bd40260d5931d073de438ddc03e79b6`。两者 `apksigner` 均有效且证书 SHA-256 相同：`f4d5fbb5ab834f406859cf706ed0ca5dd7c5101bf866e601f44a44bd35efb53d`。app `com.freedom` minSdk 26/targetSdk 34；插件 `com.freedom.ocr.plugin` minSdk 26/targetSdk 35。主 APK 独立性检查及 `verify.py --apk` PASS：主 APK 无 OCR/Paddle/ONNX Runtime/OpenCV/plugin DEX 类与模型资源；插件包含两份 ONNX、一份识别配置及 OCR 原生运行库。
 - 最新基线隔离删除模拟在独立临时 worktree 实际撤除 OCR 三模块、app OCR 接线、CI、架构准入、登记及专属测试。Python 架构单测 19/19、架构准入 PASS；非 OCR Gradle 回归 104/104（accessibility 24、gesture 11、observation 31、runtime 9、input 11、message 12、app 6；失败/错误/跳过均为 0）；报告门禁、Main APK 构建及合并无障碍 Manifest 检查 PASS。退休 APK DEX 与 ZIP 不含 OCR/Paddle/ONNX/OpenCV 类、库或资源。模拟 worktree 已清理，未提交删除。
-- **未验证/阻塞**：任务要求主程序支持 API 23–25/minSdk 23，但实际主 APK minSdk 26，且现有 gesture 模块要求 26；没有绕过或降低既有最低版本约束，故 D09/API 23–25 BLOCKED。D01–D11 真机/模拟器矩阵 NOT_RUN（没有可用设备）；线上 catalog URL 未配置；固定跨次签名密钥是否在 GitHub secrets 配置待目标 CI 日志核实（本地只证明一组配对 APK）；CodeQL 依现行策略禁用。上述外部验收未核销，最终状态只能为 `OCR_BLOCKED`。
-- 最新远端整合基线 `e8f24259dd14035c5b9cdcf3266702162904ebb6` 保留 `69d500a8` 的 OBS-S2 全部源码成果及远端 MSG-02 `PARTIAL_DEFERRED` 记录。其后 OCR-01 至 OCR-04 安全 rebase，提交分别为 `65a3ccb9`、`56f8a6b8`、`eb70b547`、`427302a7`。在这一整合树上重新完成上述全部本地测试和构建。OCR-04 最终 commit、push、远端 HEAD 回读及对应 GitHub CI 尚待执行。
+- **未验证/阻塞**：任务要求主程序支持 API 23–25/minSdk 23，但实际主 APK minSdk 26，且现有 gesture 模块要求 26；没有绕过或降低既有最低版本约束，故 D09/API 23–25 BLOCKED。D01–D11 真机/模拟器矩阵 NOT_RUN（没有可用设备）；线上 catalog URL 未配置；GitHub CI 已确认固定开发签名 secret 已配置，配对签名校验通过；CodeQL 依现行策略禁用。上述外部验收未核销，最终状态只能为 `OCR_BLOCKED`。
+- 最新远端整合基线 `e8f24259dd14035c5b9cdcf3266702162904ebb6` 保留 `69d500a8` 的 OBS-S2 全部源码成果及远端 MSG-02 `PARTIAL_DEFERRED` 记录。其后 OCR-01 至 OCR-04 安全 rebase，提交分别为 `65a3ccb9`、`56f8a6b8`、`eb70b547`；OCR-04 为本阶段最终提交（SHA 在最终交付记录报告，避免自引用）。在这一整合树上重新完成上述全部本地测试和构建。实现提交 `1784dea7b572a780b98f6cde3fc86a42bc110e8b` 已正常推送至 `main`，fetch 回读本地/远端 HEAD 一致；GitHub Actions run `47984390230` 对应该 SHA 完整 success（架构、全量测试及准入、主 APK 构建、配对 OCR APK 构建/隔离/固定签名校验/工件上传）。CodeQL 依策略 skipped。
