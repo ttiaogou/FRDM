@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, audit/pm-s2-validation-69c8251]
   workflow_dispatch:
 
 permissions:
