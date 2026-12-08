@@ -8,20 +8,13 @@
 - 公共消息事务退役 RowIdentity、逐行父证明与父提交 triggerId/unreadIds；父业务只提供实际会话级归属、直聊、最新位置及未读数量证据，事务自己完成解析、有效未读尾部、调用数据匹配及消费上下文；新联系人只提交最新未读；已确认非文字尾部允许回看可信未读文本，不跨不确定尾部。原确认、续发、授权、回执不降级。
 - 统一恢复接线核实：RuntimeTransaction/PublicRuntime 的子授权、回执和结果归还仍是唯一通道；Main 当前没有实际 RuntimeBusiness 注册/恢复唤醒调用者，MessageTransaction 仅宿主工厂，不能冒充完整统一恢复。后续主业务通过真实授权启动或恢复原事务；本次不另建恢复机制。真机、实际联系人/最新位置/未读数量与运行恢复集成均 NOT_RUN；不核销。
 
-## OCR-S3 宿主生命周期、协议与诊断收敛（CI_PENDING）
-- 基线 `0d3e53e6c71607f44e39c888ee7c71a4b82e684d`，OCR-S2 CI 48063121084 success；仅 main。审计证明状态机超时阻断、请求代次与 Binder 代次承担不同职责，保留全部权威状态、取消、重连与原生恢复门禁。相同发现/绑定状态转移表共享，超时类型从唯一生命周期映射派生，原恢复语义不变。
-- 插件异常同义分支退役；v1 AIDL/Parcelable 原样保留（包括兼容 recognizeText、useSlim、useOpenCL 等旧字段），防止独立更新导致协议破坏。插件请求级性能只写入首条识别结果，空结果仍走原有诊断管道；旧插件 extras 备用读取和去重保留。共享 API 统一字段有界校验，保留统一观测入口与隐私过滤。
-- 修复未获取代理租约时提前分配诊断管道/慢调用定时器的泄漏风险，先获取租约；慢调用结束仅一个清理点，覆盖调用前拒绝与 Binder 正常/异常退出。既有图像 FD 和租约清理、结果发布复核不削弱。现有失败分类及诊断测试追加断言，不删测试、不新增文件；本地 Android 编译/回归未执行，CI_PENDING，真机及独立版本互操作 NOT_RUN，不核销。下一批 OCR-S4。
-
-## OCR-S2 内置模型管理收敛（CI 48063121084 success）
-- 基线 `0e1d6a57b7f4dc36eba993a840eb05bce5dbc061`，OCR-S1 CI 48061719908 success。整合基线 `7c0d0ca61cbbb1db62d0bfae8b00cad37043d9af`，保留并行 MSG-R3 成果；仅 main，方案 A：单一 APK 内置模型清单为唯一权威，运行时只提取并校验，取消远程目录、在线模型下载、多模型选择及插件 INTERNET 权限。宿主发行目录、APK 下载/安装、构建期 SDK 与固定三项模型下载及哈希校验保留。
-- 复用原私有模型目录，旧目录缓存/选择配置不再读取；文件大小和 SHA-256 校验、完整暂存、原子目录提升及失败恢复保留，进程成功验证后复用。引擎算法、模型 revision/哈希、IPC 与超时机制不改。旧私有缓存无新写入，随插件卸载清除；未新增迁移管理器。
-- 新增现有插件测试文件内3项回归：有效文件复用/同大小损坏重提取、缺失或错误资产不替换旧模型及正确更新、目录提升中断恢复。更新测试所有权及职责表；本地无完整 Android 构建条件，CI_PENDING，真机离线首用/升级卸载 NOT_RUN，不核销。下一批 OCR-S3。
-
-## OCR-S1 单插件管理收敛（CI 48061719908 success）
-- 基线 `552aa13e9e7f2ebf95be73d922ac9fff3af71f69`，仅 main。用户明确方案 A：单一 Freedom OCR 插件，模型随 APK 更新/卸载。退役多插件排序、引擎竞争、profile 匹配；管理扫描和识别共用专属包/服务发现、绑定、签名、协议核验，分别释放/移交连接。
-- 保留禁用撤销、代理/安装代次、重连、唤醒授权、IPC v1、APK 版本/ABI/签名/SHA 校验；可信不兼容旧 Freedom 插件仍可卸载，非专属包不得管理。识别算法、模型运行时管理及诊断协议不变。
-- 旧多插件排序/profile 用例按授权退役，替换固定包/服务准入及错误区分，保留安全断言；登记映射与所有权。当前无本地 Android 构建环境，CI_PENDING，真机及真实发行 NOT_RUN，不核销。下一批 OCR-S2 内置模型管理收敛。
+## OCR-S4 OCR 收敛终检（工程基线 CI PASS；最终描述纠正 CI_PENDING；设备验收 BLOCKED）
+- 初始基线 `552aa13e9e7f2ebf95be73d922ac9fff3af71f69`；S1 `0e1d6a57` CI 48061719908 success、S2 `0d3e53e6` CI 48063121084 success、S3/本批核验基线 `7b899308f32e649ee309b562ef8877faf69423a5` CI 48064093362 success。仅 main；本批生产差异只纠正 PluginInfo.description 中已退役的“按需下载”描述，不修改算法、模型清单、协议、测试或规范。
+- 逐模块源文件清单复核：ocr 7→6 文件，3223→2929 行；ocr-plugin 14→14 文件，2730→2396 行；ocr-plugin-api 11→11 文件，290→294 行（Kotlin/AIDL 含注释空行，不含构建期生成 SDK）；管理 UI 799→796 行；合计7042→6415行，净减627行、1个生产文件。成熟 PaddleOCR 七个自有算法源、构建期固定 SDK 和三个模型哈希不变。
+- 退役核查：OcrPluginSelection.kt 删除，OcrManager.bind 走 host.bindPlugin/probePlugin；queryOcrService 固定包及组件，管理查询与识别共享准入，installer 仅允许专属包。模型 ensureInstalled 只读取签名 APK 内置清单和资产，固定单模型，完整文件校验、私有目录、暂存/恢复保留，运行时目录刷新/在线下载及插件 Manifest INTERNET 退役；构建期下载、宿主 APK 下载不属于退役。原私有目录缓存仅停用不额外迁移清理。
+- 实际消费者：FreedomApplication 通过 OcrManager.shared 进程单例，OCR UI 的 preflight/recognize 与 message/momo/MessageVisualOcr.recognize 使用该入口；transactions/message 传入同一 OCR 能力，观测经既有进程监听接入。v1 AIDL/Parcelable 布局不变；recognizeText、raw 图像选项、旧能力键仍是兼容边界，不在未完成跨版本设备验证前删除。管理 UI 的列表外形、重复快照构造及宿主便捷查询是剩余小型精简候选，未证明全仓/外部消费者闭合，不为追求行数另造抽象。不能宣称每一行均必要。
+- 工程证据：CI 48064093362，架构 Python 30项通过；所有登记模块测试实际执行且报告准入通过（含 ocr 与 ocr-plugin），Main/OCR debug APK 构建、主 APK 任务图隔离、签名一致、产物哈希及上传成功。主 APK SHA-256 e8be228faab946e49b5d728f045fb31423ea7c5998c0fffae9373157bd3fb95d；插件 SHA-256 bc78abc10357fa02ba8fc2cda0d3d773468313cdb94b6306fb7ba3f505354ea2；配套开发证书 SHA-256 5869d5e5eddae03db76c682f9a5b516f6e6180676d3f83b3615cc69b295620d9。工件 Freedom-OCR-paired-candidate-48064093362-1 (16170126292)，Gradle-test-reports-48064093362-1 (16168802616)。CodeQL 按现行条件跳过；未下载工件独立解包、未做全模块删除模拟、未执行本地 Android 构建，不以 CI 代替实际 D01–D11 设备测试。实际 HTTPS 发行地址、正式签名/跨版本互操作、API23–25 原任务与 Main minSdk26 冲突仍保留不核销；最终描述纠正提交单独记录 CI_PENDING。
+- 当前停止扩张 OCR 结构；仅凭已验证新证据继续处置必要缺陷。MAIN-OCR-01 保留于审计台账，核销索引不增加条目。前三阶段历史明细可由固定提交和 CI 追溯。
 
 ## MSG-R3 公共消息事务技术纠正（CI_PENDING）
 
