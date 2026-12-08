@@ -144,7 +144,6 @@ class PublicTransactionTest {
             @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
                 AccessibilityTarget(MOMO), 1, 1, true, 1)
             override fun status() = state
-            override fun setTarget(target: AccessibilityTarget?): AccessibilityStatus = error("not used")
             override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                 AccessibilityReadResult.Success(AutoCloseable {})
             override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
@@ -155,8 +154,6 @@ class PublicTransactionTest {
                 AccessibilityReadResult.Success(shown)
             override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
                 AccessibilityReadResult.Success(Unit)
-            override fun accessibilitySettingsComponent(): android.content.ComponentName = error("not used")
-            override fun accessibilitySettingsIntent(): android.content.Intent = error("not used")
         }
         PublicRuntimeImpl(source).use { runtime ->
             val nav = Navigation(runtime)

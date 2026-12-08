@@ -43,6 +43,6 @@ interface GestureApi : AutoCloseable {
 
 /** The caller owns permission and current target evidence. Invoke the supplied action at most
  * once, synchronously, within the caller's authorization boundary. Never defer or retain it. */
-fun interface GestureDispatchGuard {
+internal fun interface GestureDispatchGuard {
     fun dispatchIfAllowed(action: () -> Boolean): Boolean
 }

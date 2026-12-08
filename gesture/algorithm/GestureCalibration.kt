@@ -4,7 +4,7 @@ import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-data class GestureCalibrationResult(
+internal data class GestureCalibrationResult(
     val valid: Boolean,
     val message: String,
     val recommendedFrequencyHz: Float,
@@ -15,7 +15,7 @@ data class GestureCalibrationResult(
     val completedTrialCount: Int
 )
 
-object GestureCalibration {
+internal object GestureCalibration {
     private const val MIN_VALID_TRIALS = 3
     private const val MIN_INTERVAL_COUNT = 12
     private const val MIN_RECOMMENDED_FREQUENCY_HZ = 0.5f

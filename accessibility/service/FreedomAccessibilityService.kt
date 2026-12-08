@@ -42,6 +42,8 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         internal fun createClient(context: Context): AccessibilityClient = Client(context)
 
+        internal fun createControls(context: Context): AccessibilityControl = Client(context)
+
         private fun component(context: Context) = ComponentName(context, FreedomAccessibilityService::class.java)
 
         private fun authorization(context: Context): AccessibilityAuthorization =
@@ -212,7 +214,7 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     private class Client(
         private val context: Context
-    ) : AccessibilityClient {
+    ) : AccessibilityClient, AccessibilityControl {
         override fun status(): AccessibilityStatus {
             val scope = connection.snapshot()
             return scope.status(authorization(context)).copy(

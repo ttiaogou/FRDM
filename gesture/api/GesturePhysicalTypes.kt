@@ -1,6 +1,6 @@
 package com.freedom.core.accessibility.api
 
-data class DisplayMetricsSnapshot(
+internal data class DisplayMetricsSnapshot(
     val widthPixels: Int,
     val heightPixels: Int,
     val density: Float,
@@ -21,13 +21,13 @@ data class ScreenRect(
     val isEmpty: Boolean get() = width == 0 || height == 0
 }
 
-data class GesturePoint(
+internal data class GesturePoint(
     val x: Float,
     val y: Float
 )
 
 /** Commands retain the original path shape without exposing android.graphics.Path. */
-sealed interface GesturePathCommand {
+internal sealed interface GesturePathCommand {
     data class MoveTo(
         val point: GesturePoint
     ) : GesturePathCommand
@@ -43,7 +43,7 @@ sealed interface GesturePathCommand {
     ) : GesturePathCommand
 }
 
-data class GestureStrokeSpec(
+internal data class GestureStrokeSpec(
     val commands: List<GesturePathCommand>,
     val durationMs: Long,
     /** Absolute start time from the overall gesture start. */

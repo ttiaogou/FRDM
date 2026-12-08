@@ -21,7 +21,7 @@ import kotlin.random.Random
  * The caller supplies fresh accessibility bounds and keeps the returned geometry immutable for
  * both visualization and dispatch.
  */
-object GestureGeometryPolicy {
+internal object GestureGeometryPolicy {
     enum class VerticalSwipeDirection { UP, DOWN }
 
     data class BezierSwipePlan(

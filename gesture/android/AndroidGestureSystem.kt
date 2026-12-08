@@ -15,7 +15,7 @@ object AndroidGestureSystem {
     private val bound = WeakHashMap<AccessibilityService, Boolean>()
 
     @Suppress("DEPRECATION")
-    fun displaySnapshot(service: AccessibilityService): GestureCoordinateContext {
+    private fun displaySnapshot(service: AccessibilityService): GestureCoordinateContext {
         val manager = service.getSystemService(android.content.Context.WINDOW_SERVICE) as WindowManager
         val display = manager.defaultDisplay
         val metrics = android.util.DisplayMetrics()
@@ -37,13 +37,13 @@ object AndroidGestureSystem {
     @Synchronized
     fun create(
         service: AccessibilityService,
-        guard: GestureRequestGuard,
-        settings: GestureDynamicsSettings = GestureDynamicsSettings(),
-        curveSettings: CurvedSwipePolicySettings = CurvedSwipePolicySettings(
-            curveOffsetRatio = 0.012f, microPerturbationFrequencyHz = 10f
-        )
+        guard: GestureRequestGuard
     ): GestureApi {
         check(!bound.containsKey(service)) { "one gesture engine per service lifetime" }
+        val settings = GestureDynamicsSettings()
+        val curveSettings = CurvedSwipePolicySettings(
+            curveOffsetRatio = 0.012f, microPerturbationFrequencyHz = 10f
+        )
         val provider = object : GesturePolicySettingsProvider {
             override fun loadCurvedSwipeSettings() = curveSettings
 

@@ -172,10 +172,20 @@ class WindowImage internal constructor(
     }
 }
 
-interface AccessibilityClient {
+/** User settings and target selection only; no platform reads, actions or subscriptions. */
+interface AccessibilityControl {
     fun status(): AccessibilityStatus
 
     fun setTarget(target: AccessibilityTarget?): AccessibilityStatus
+
+    fun accessibilitySettingsComponent(): ComponentName
+
+    fun accessibilitySettingsIntent(): Intent
+}
+
+/** Platform capability supplied only to the single runtime owner. */
+interface AccessibilityClient {
+    fun status(): AccessibilityStatus
 
     fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable>
 
@@ -213,9 +223,6 @@ interface AccessibilityClient {
         isCurrent: () -> Boolean
     ): AccessibilityReadResult<WindowImage> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
 
-    fun accessibilitySettingsComponent(): ComponentName
-
-    fun accessibilitySettingsIntent(): Intent
 }
 
 /** Platform-only diagnostic metadata. No package names, node data, or business state. */
@@ -248,4 +255,6 @@ object AccessibilityAccess {
     fun installGestureHost(factory: (AccessibilityService, Long) -> AutoCloseable) = FreedomAccessibilityService.installGestureHost(factory)
 
     fun client(context: Context): AccessibilityClient = FreedomAccessibilityService.createClient(context.applicationContext)
+
+    fun controls(context: Context): AccessibilityControl = FreedomAccessibilityService.createControls(context.applicationContext)
 }

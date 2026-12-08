@@ -10,13 +10,13 @@ import kotlin.random.Random
 
 /** Distribution families for bounded waits. The distribution is a scheduling model, not a promise
  * that a sampled value represents a human response time. */
-enum class GestureTimeDistributionKind {
+internal enum class GestureTimeDistributionKind {
     UNIFORM,
     TRUNCATED_NORMAL,
     TRUNCATED_LOG_NORMAL
 }
 
-data class GestureTimeDistributionProfile(
+internal data class GestureTimeDistributionProfile(
     val enabled: Boolean = true,
     val kind: GestureTimeDistributionKind = GestureTimeDistributionKind.TRUNCATED_LOG_NORMAL,
     /** Arithmetic mean for normal; median for log-normal; ignored for uniform. */
@@ -53,7 +53,7 @@ data class GestureTimeDistributionProfile(
 }
 
 /** Shared bounded sampler used for pre-dispatch, intra-gesture and inter-stage waits. */
-object GestureTimeDistributionPolicy {
+internal object GestureTimeDistributionPolicy {
     private const val MAX_REJECTION_ATTEMPTS = 64
     private const val MIN_UNIFORM = 1.0e-12
 

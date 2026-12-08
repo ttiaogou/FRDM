@@ -14,7 +14,7 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
-data class ResolvedGestureMotion(
+internal data class ResolvedGestureMotion(
     val durationMs: Long,
     val pathLengthPx: Float,
     val initialVelocityPxPerSecond: Float,
@@ -28,14 +28,14 @@ data class ResolvedGestureMotion(
  * Advisory estimate of a host application's inertial continuation after pointer release.
  * It is not a dispatched second gesture: the target app and Android own the actual fling.
  */
-data class GestureInertiaEstimate(
+internal data class GestureInertiaEstimate(
     val releaseVelocityPxPerSecond: Float,
     val estimatedDecelerationPxPerSecondSquared: Float,
     val estimatedDurationMs: Long,
     val estimatedDistancePx: Float
 )
 
-data class GestureDynamicsPlan(
+internal data class GestureDynamicsPlan(
     val strokes: List<GestureStrokeSpec>,
     val start: GesturePoint,
     val control1: GesturePoint,
@@ -54,7 +54,7 @@ data class GestureDynamicsPlan(
 }
 
 /** Platform-neutral trajectory and kinematic planner. Only the Android adapter creates Path objects. */
-object GestureDynamicsPolicy {
+internal object GestureDynamicsPolicy {
     private const val MIN_DURATION_MS = 20L
     private const val MIN_PATH_LENGTH_PX = 1.0
     private const val DEFAULT_EDGE_INSET_RATIO = 0.04f
