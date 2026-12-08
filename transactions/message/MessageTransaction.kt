@@ -82,7 +82,8 @@ class MessageFact(
     val reason: String,
     val taskDigest: String,
     val generation: Long,
-    val transactionId: String
+    val transactionId: String,
+    val diagnosticScope: String
 )
 
 internal fun messageHash(text: String) =
@@ -489,7 +490,8 @@ class MessageTransaction(
                                             ) AiRole.USER else AiRole.ASSISTANT,
                                             it.text
                                         )
-                                    }
+                                    },
+                                    diagnosticScope = auth.diagnosticScope
                                 ) { active(auth) && runtime.isPageCurrent(auth, initial.page) }
                             )
                             if (decision is AiResult.Failure)
@@ -654,7 +656,7 @@ class MessageTransaction(
             } catch (_: Exception) {
                 result
             }
-            runCatching { observe(MessageFact(returned.outcome, returned.reason, messageHash(taskId), auth.generation.value, id)) }
+            runCatching { observe(MessageFact(returned.outcome, returned.reason, messageHash(taskId), auth.generation.value, messageHash(auth.token), auth.diagnosticScope)) }
             return returned
         } finally {
             running.set(false)

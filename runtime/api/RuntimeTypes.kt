@@ -13,6 +13,7 @@ import com.freedom.accessibility.api.EditorOutcome
 import com.freedom.gesture.api.GestureResult
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.GestureCoordinateContext
+import java.security.MessageDigest
 
 data class RuntimeGeneration(
     val value: Long
@@ -85,20 +86,30 @@ sealed interface OperationAuthorization {
     val businessId: String
     val generation: RuntimeGeneration
     val token: String
+    val rootTaskId: String
+    val diagnosticScope: String get() = "$businessId/${generation.value}/$rootTaskId"
+}
+
+internal fun diagnosticId(value: String?): String? = value?.let {
+    MessageDigest.getInstance("SHA-256").digest(it.toByteArray(Charsets.UTF_8))
+        .joinToString("") { byte -> "%02x".format(byte) }
 }
 
 data class OperationLease internal constructor(
     override val businessId: String,
     override val generation: RuntimeGeneration,
     override val token: String
-) : OperationAuthorization
+) : OperationAuthorization {
+    override val rootTaskId = requireNotNull(diagnosticId(token))
+}
 
 data class ChildAuthorization internal constructor(
     val parentToken: String,
     val owner: String,
     override val generation: RuntimeGeneration,
     override val businessId: String,
-    override val token: String
+    override val token: String,
+    override val rootTaskId: String
 ) : OperationAuthorization
 
 /** Business-owned outcome. Runtime never infers that a child has returned or completed. */
@@ -164,6 +175,9 @@ enum class RuntimeFactKind {
 
 enum class RuntimeFactOutcome { SUCCESS, FAILURE, CANCELLED, UNKNOWN }
 
+/** The business reports its own round result; a plain release does not imply completion. */
+enum class RuntimeRoundOutcome { COMPLETE, DEFERRED }
+
 data class RuntimeFact(
     val kind: RuntimeFactKind,
     val outcome: RuntimeFactOutcome,
@@ -179,7 +193,9 @@ data class RuntimeFact(
     val windowRevision: Long?,
     val evidenceMissing: Boolean = false,
     /** Explicit page-fault request. The read capability is short-lived, never persisted. */
-    val faultScene: (() -> RuntimeFaultScene)? = null
+    val faultScene: (() -> RuntimeFaultScene)? = null,
+    val businessId: String? = null,
+    val roundOutcome: RuntimeRoundOutcome? = null
 )
 
 /** Detached, scoped diagnostic read. The consumer owns and closes any successful image. */
@@ -228,7 +244,7 @@ interface PublicRuntime : AutoCloseable {
     /** Ownership only, not permission to dispatch to an unconfirmed page. */
     fun isCurrent(authorization: OperationAuthorization): Boolean
 
-    fun release(lease: OperationLease): Boolean
+    fun release(lease: OperationLease, roundOutcome: RuntimeRoundOutcome? = null): Boolean
 
     fun submitAction(
         authorization: OperationAuthorization,

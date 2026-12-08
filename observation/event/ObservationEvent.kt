@@ -101,7 +101,8 @@ data class ObservationAttachment(
     val sizeBytes: Long,
     val sha256: String? = null,
     val availability: AttachmentAvailability,
-    val missingReason: String? = null
+    val missingReason: String? = null,
+    val path: String? = null
 )
 
 enum class ObservationCyclePhase { START, STEP, COMPLETE, ABORT, DEFERRED }
@@ -133,30 +134,7 @@ data class ObservationRecord(
     val nonSensitiveContentConfirmed: Boolean = false,
     val attachmentContents: Map<String, ByteArray> = emptyMap(),
     val cycle: ObservationCycle? = null
-) {
-    companion object {
-        fun elapsedMetric(
-            component: String,
-            eventType: String,
-            startedAtNanos: Long
-        ): ObservationRecord =
-            ObservationRecord(
-                ObservationLevel.INFO, component, eventType, ObservationResult.SUCCESS,
-                metric = ObservationMetric("duration", (System.nanoTime() - startedAtNanos).coerceAtLeast(0).toDouble(), "ns")
-            )
-
-        fun managedHeapMetric(
-            component: String,
-            eventType: String
-        ): ObservationRecord {
-            val runtime = Runtime.getRuntime()
-            return ObservationRecord(
-                ObservationLevel.INFO, component, eventType, ObservationResult.SUCCESS,
-                metric = ObservationMetric("managed_heap_used", (runtime.totalMemory() - runtime.freeMemory()).toDouble(), "bytes_heap_used")
-            )
-        }
-    }
-}
+)
 
 data class ObservationEvent(
     val schemaVersion: Int,

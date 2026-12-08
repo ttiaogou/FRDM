@@ -313,20 +313,25 @@ class PrivateMessagesBusiness(
     override val automatic = true
 
     @Volatile private var completed: CompletedInbox? = null
+    // The existing serial business worker records whether a completed traversal deferred any item.
+    private var roundDeferred = false
 
-    override fun runStep(lease: OperationLease): Boolean =
+    override fun runStep(lease: OperationLease): Boolean = data.withDiagnosticScope(lease.diagnosticScope) {
         when (val step = drive(lease)) {
             is PrivateMessagesStep.RoundComplete -> {
                 // Publish the completed observation before release wakes the scheduler.
                 // A scan's end never confirms an unfinished send.
                 completed = CompletedInbox(step.inbox)
-                runtime.release(lease)
+                val outcome = if (!roundDeferred && runCatching { visits().isEmpty() }.getOrDefault(false))
+                    RuntimeRoundOutcome.COMPLETE else RuntimeRoundOutcome.DEFERRED
+                runtime.release(lease, outcome)
                 false
             }
             is PrivateMessagesStep.Scrolling, is PrivateMessagesStep.ChildReturned,
             PrivateMessagesStep.DetailStarted -> true
             is PrivateMessagesStep.Waiting, is PrivateMessagesStep.Selected -> false
         }
+    }
 
     override fun canAdmit(page: PageSnapshot): Boolean {
         val inbox = Inbox.read(page)?.takeIf { it.admits } ?: return false
@@ -404,6 +409,7 @@ class PrivateMessagesBusiness(
         if (lease !== auth) {
             lease = auth;
             traversal = Traversal();
+            roundDeferred = false
             pending = null;
             selection = null
         }
@@ -439,7 +445,10 @@ class PrivateMessagesBusiness(
         }
         selection?.let { return PrivateMessagesStep.Selected(it) }
         return when (val next = traversal.next(inbox, history)) {
-            is Decision.Wait -> PrivateMessagesStep.Waiting(next.reason)
+            is Decision.Wait -> {
+                if (next.reason == "VISIT_HINT_AMBIGUOUS") roundDeferred = true
+                PrivateMessagesStep.Waiting(next.reason)
+            }
             is Decision.Select -> {
                 val result = SessionSelection(
                     next.row.hint,
@@ -547,7 +556,7 @@ class PrivateMessagesBusiness(
                         val actual = visits().singleOrNull { it.taskId == active.visit.taskId }
                         if (actual != null && !data.clearVisit(actual))
                             return PrivateMessagesStep.Waiting("VISIT_COMPLETION_NOT_COMMITTED")
-                    }
+                    } else roundDeferred = true
                     if (!returned(auth, active.selection, page))
                         return PrivateMessagesStep.Waiting("PARENT_LIST_RECHECK")
                     if (active.origin.none { hint -> parent.rows.any { it.hint == hint } })
@@ -566,6 +575,7 @@ class PrivateMessagesBusiness(
             if (count == null || count !in 1..48) {
                 // No guessed unread count; continue other rows and observe this row next round.
                 if (traversal.returned(selected.hint)) selection = null
+                roundDeferred = true
                 return PrivateMessagesStep.Waiting("UNREAD_COUNT_UNAVAILABLE")
             }
             if (locateSelectedRow(selected, page) == null) {
@@ -577,6 +587,7 @@ class PrivateMessagesBusiness(
                         return PrivateMessagesStep.Waiting("VISIT_RETRACTION_PENDING")
                 }
                 traversal.returned(selected.hint);
+                roundDeferred = true
                 selection = null;
                 traversal.reposition()
                 return PrivateMessagesStep.Waiting("SELECTED_ROW_CHANGED")

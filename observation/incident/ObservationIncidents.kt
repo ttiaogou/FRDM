@@ -1,6 +1,8 @@
 package com.freedom.observation.incident
 
 import com.freedom.observation.event.ObservationCaptureState
+import com.freedom.observation.event.AttachmentAvailability
+import com.freedom.observation.event.ObservationCyclePhase
 import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationException
@@ -18,6 +20,7 @@ import java.util.UUID
 internal class ObservationIncidents {
     data class Prepared(
         val snapshot: ObservationIncident?,
+        val captureScene: Boolean = false,
         private val commitAction: () -> Unit
     ) {
         fun commit() = commitAction()
@@ -33,6 +36,8 @@ internal class ObservationIncidents {
         val firstSequence: Long,
         val triggerId: String,
         val hasPrior: Boolean,
+        val sceneExpected: Boolean,
+        var sceneCaptured: Boolean,
         var hasFollowup: Boolean,
         var lastSequence: Long,
         var count: Int,
@@ -47,6 +52,8 @@ internal class ObservationIncidents {
         sequence: Long,
         prior: List<ObservationEvent>
     ): Prepared {
+        if (record.cycle?.phase in setOf(ObservationCyclePhase.COMPLETE, ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT))
+            return Prepared(null) {}
         val failure = record.exception?.takeUnless { it.failureClass == ObservationFailureClass.CANCELLED }
         val correlation = correlationKey(record.correlation)
         if (failure == null) {
@@ -54,7 +61,9 @@ internal class ObservationIncidents {
                 if (record.incidentEndId != null) it.incidentId == record.incidentEndId &&
                     (correlation == null || correlationKey(it.correlation) == correlation)
                 else correlation != null &&
-                    correlationKey(it.correlation) == correlation &&
+                    (correlationKey(it.correlation) == correlation ||
+                        (it.sceneExpected && record.correlation.requestId == null &&
+                            correlationKey(it.correlation.copy(requestId = null)) == correlation)) &&
                     (record.correlation.parentEventId == null || record.correlation.parentEventId in it.evidence)
             }
             val item = candidates.singleOrNull() ?: return Prepared(null) {}
@@ -87,6 +96,10 @@ internal class ObservationIncidents {
                 .asSequence()
                 .filter { previous ->
                     correlationKey(previous.correlation) == correlation ||
+                        (record.cycle != null && record.correlation.taskId != null &&
+                            previous.correlation.taskId == record.correlation.taskId &&
+                            previous.correlation.runId == record.correlation.runId &&
+                            previous.correlation.generation == record.correlation.generation) ||
                         (
                             record.correlation.requestId != null &&
                                 previous.correlation.requestId == null &&
@@ -103,18 +116,63 @@ internal class ObservationIncidents {
         appendEvidence(evidence, eventId, existing?.triggerId)
         val item = existing ?: Active(
             key, UUID.randomUUID().toString(), signature, failure.failureClass,
-            failure.stage, record.correlation, sequence, eventId, hasPrior, false, sequence, 0, ArrayDeque()
+            failure.stage, record.correlation, sequence, eventId, hasPrior,
+            record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY"), false, false, sequence, 0, ArrayDeque()
         )
         val count = (item.count + 1).coerceAtMost(1_000_000)
         val result = if (existing == null && active.size >= MAX_ACTIVE)
             snapshot(item, evidence, count, sequence, ObservationIncidentState.INTERRUPTED, "INCIDENT_CAPACITY_LIMIT")
         else snapshot(item, evidence, count, sequence)
-        return Prepared(result) {
+        // A failed/partial capture never prevents a later attempt. After successful persistence,
+        // sample a bounded representative recurrence instead of copying every scene.
+        val capture = item.sceneExpected && (!item.sceneCaptured || count % 16 == 0)
+        return Prepared(result, capture) {
             item.count = count
             item.lastSequence = sequence
             item.evidence.clear();
             item.evidence.addAll(evidence)
             if (existing == null && active.size < MAX_ACTIVE) active[key] = item
+        }
+    }
+
+    fun scenePersisted(event: ObservationEvent) {
+        if (!completeScene(event)) return
+        active.values.singleOrNull { it.incidentId == event.incident?.incidentId }?.sceneCaptured = true
+    }
+
+    fun completeScene(event: ObservationEvent): Boolean = event.eventType == "PAGE_FAULT_SCENE" &&
+        event.attributes["node_read"] == null &&
+        setOf("node-tree", "screenshot").all { id ->
+            event.attachments.any { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE }
+        }
+
+    /** Link each affected incident to the actual authority boundary, without inferring recovery. */
+    fun finishRound(boundary: ObservationEvent): List<ObservationEvent> {
+        val phase = boundary.attributes["obs_cycle_phase"] ?: return emptyList()
+        if (phase !in setOf("COMPLETE", "DEFERRED", "ABORT")) return emptyList()
+        val task = boundary.correlation.taskId ?: return emptyList()
+        val run = boundary.correlation.runId ?: return emptyList()
+        val generation = boundary.correlation.generation ?: return emptyList()
+        val items = active.values.filter {
+            it.correlation.taskId == task && it.correlation.runId == run && it.correlation.generation == generation
+        }
+        return items.mapIndexed { index, item ->
+            val id = UUID.randomUUID().toString()
+            val seq = boundary.sequence + index + 1
+            val evidence = ArrayDeque(item.evidence)
+            appendEvidence(evidence, boundary.eventId, item.triggerId)
+            appendEvidence(evidence, id, item.triggerId)
+            val result = boundary.copy(
+                eventId = id, sequence = seq, component = "observation.incident", eventType = "incident.round_ended",
+                level = ObservationLevel.INFO, reason = "ROUND_$phase", message = "",
+                correlation = item.correlation.copy(parentEventId = boundary.eventId), stage = item.stage,
+                attributes = mapOf("round_phase" to phase), exception = null, metric = null, attachments = emptyList(),
+                incident = snapshot(item, evidence, lastSequence = seq, hasFollowup = true,
+                    state = if (phase == "ABORT") ObservationIncidentState.INTERRUPTED else ObservationIncidentState.ENDED,
+                    finishReason = "ROUND_$phase")
+            )
+            active.remove(item.key)
+            result
         }
     }
 
@@ -153,7 +211,7 @@ internal class ObservationIncidents {
         item.incidentId, item.signature, item.failureClass, item.stage, state, count,
         item.firstSequence, lastSequence, evidence.toList(),
         when {
-            item.hasPrior && hasFollowup -> ObservationCaptureState.COMPLETE
+            item.hasPrior && hasFollowup && (!item.sceneExpected || item.sceneCaptured) -> ObservationCaptureState.COMPLETE
             evidence.size > 1 -> ObservationCaptureState.PARTIAL
             else -> ObservationCaptureState.NOT_AVAILABLE
         },
@@ -161,6 +219,7 @@ internal class ObservationIncidents {
         when {
             !item.hasPrior -> "NO_PRIOR_EVENTS"
             !hasFollowup -> if (state == ObservationIncidentState.OPEN) "POST_EVIDENCE_PENDING" else "NO_POST_EVENTS"
+            item.sceneExpected && !item.sceneCaptured -> "SCENE_EVIDENCE_PENDING_OR_MISSING"
             else -> null
         }
     )

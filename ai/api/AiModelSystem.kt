@@ -121,7 +121,7 @@ class AiModelSystem internal constructor(
             code: String,
             attributes: Map<String, String> = emptyMap()
         ) {
-            runCatching { observation(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code, attributes)) }
+            runCatching { observation(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code, attributes, request.diagnosticScope)) }
         }
         val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext)
         for (attempt in 1..3) {

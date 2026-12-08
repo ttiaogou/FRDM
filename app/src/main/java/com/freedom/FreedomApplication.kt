@@ -34,6 +34,10 @@ import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityDiagnosticKind
 import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationCorrelation
+import com.freedom.observation.event.ObservationCycle
+import com.freedom.observation.event.ObservationCyclePhase
+import com.freedom.runtime.api.RuntimeFactKind
+import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
@@ -68,7 +72,7 @@ class FreedomApplication : Application() {
     lateinit var runtime: PublicRuntime
         private set
 
-    /** Process-owned OCR manager and one observation subscription; no Activity lifetime coupling. */
+    /** Process-owned OCR manager and one diagnostic listener; no Activity lifetime coupling. */
     val ocrManager: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
         OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong()).also { manager ->
@@ -85,8 +89,7 @@ class FreedomApplication : Application() {
     val aiModel: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AiModelSystem(this) { fact ->
             val observation = Observation.forProcess(File(filesDir, "observation"))
-            observation?.submit(
-                ObservationRecord(
+            val record = ObservationRecord(
                     if (fact.code in setOf("ATTEMPT", "REPLY", "LOCAL_FALLBACK")) ObservationLevel.INFO else ObservationLevel.WARN,
                     "ai.generation", "MODEL_ATTEMPT",
                     when (fact.code) {
@@ -98,10 +101,11 @@ class FreedomApplication : Application() {
                     },
                     reason = fact.code,
                     correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
-                    attributes = fact.attributes + mapOf("provider" to fact.provider.name, "attempt" to fact.attempt.toString()),
+                    attributes = mapOf("provider" to fact.provider.name, "attempt" to fact.attempt.toString()),
                     nonSensitiveContentConfirmed = true
-                )
-            )
+                ).inRound(fact.diagnosticScope)
+            if (observation != null) groupedObservationFields(record, fact.attributes.entries.map { diagnosticKey(it.key) to it.value })
+                .forEach { observation.submit(it) }
         }
     }
 
@@ -119,14 +123,13 @@ class FreedomApplication : Application() {
                     else ObservationResult.SUCCESS,
                     correlation = ObservationCorrelation(taskId = fact.taskDigest),
                     nonSensitiveContentConfirmed = true
-                )
+                ).inRound(fact.diagnosticScope)
             )
         }
     }
 
     // A single in-flight diagnostic read; no backlog of screenshots or stale page requests.
     private val faultSceneBusy = AtomicBoolean(false)
-    private val faultScenesSeen = LinkedHashMap<String, Pair<String, Int>>()
 
     private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TextInput(runtime) }
 
@@ -136,21 +139,25 @@ class FreedomApplication : Application() {
             val source = Observation.forProcess(File(filesDir, "observation"))
             val successful = fact.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)
             source?.submit(ObservationRecord(
-                    if (successful) ObservationLevel.INFO else ObservationLevel.WARN,
+                    when {
+                        successful -> ObservationLevel.INFO
+                        fact.outcome == MessageOutcome.SEND_UNKNOWN -> ObservationLevel.ERROR
+                        else -> ObservationLevel.WARN
+                    },
                     "message.transaction", fact.outcome.name,
                     when {
                         successful -> ObservationResult.SUCCESS
-                        fact.outcome == MessageOutcome.SEND_UNKNOWN -> ObservationResult.UNKNOWN
                         fact.outcome == MessageOutcome.CANCELLED -> ObservationResult.CANCELLED
-                        else -> ObservationResult.FAILURE
+                        fact.outcome == MessageOutcome.FAILED -> ObservationResult.FAILURE
+                        else -> ObservationResult.UNKNOWN
                     },
                     reason = fact.reason,
                     correlation = ObservationCorrelation(
-                        generation = fact.generation, taskId = fact.taskDigest,
+                        runId = "run-${fact.generation}", generation = fact.generation, taskId = fact.taskDigest,
                         transactionId = fact.transactionId
                     ),
                     nonSensitiveContentConfirmed = true
-                )
+                ).inRound(fact.diagnosticScope)
             )
         }
 
@@ -181,15 +188,31 @@ class FreedomApplication : Application() {
             fact.connectionGeneration?.let { attributes["connection_generation"] = it.toString() }
             fact.configurationGeneration?.let { attributes["configuration_generation"] = it.toString() }
             fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
+            val cycle = if (fact.businessId != null && fact.taskId != null) {
+                val phase = when (fact.kind) {
+                    RuntimeFactKind.ADMISSION -> if (fact.outcome == RuntimeFactOutcome.SUCCESS) ObservationCyclePhase.START else ObservationCyclePhase.STEP
+                    RuntimeFactKind.OWNERSHIP_RELEASED -> when (fact.roundOutcome) {
+                        RuntimeRoundOutcome.COMPLETE -> ObservationCyclePhase.COMPLETE
+                        RuntimeRoundOutcome.DEFERRED -> ObservationCyclePhase.DEFERRED
+                        null -> ObservationCyclePhase.ABORT
+                    }
+                    else -> ObservationCyclePhase.STEP
+                }
+                ObservationCycle(requireNotNull(fact.businessId), requireNotNull(fact.taskId), phase)
+            } else null
             val record = ObservationRecord(
                 if (fact.outcome == RuntimeFactOutcome.FAILURE || fact.outcome == RuntimeFactOutcome.UNKNOWN)
                     ObservationLevel.WARN else ObservationLevel.INFO,
                 "runtime.foundation", fact.kind.name,
-                when (fact.outcome) {
-                    RuntimeFactOutcome.SUCCESS -> ObservationResult.SUCCESS
-                    RuntimeFactOutcome.FAILURE -> ObservationResult.FAILURE
-                    RuntimeFactOutcome.CANCELLED -> ObservationResult.CANCELLED
-                    RuntimeFactOutcome.UNKNOWN -> ObservationResult.UNKNOWN
+                when (cycle?.phase) {
+                    ObservationCyclePhase.ABORT -> ObservationResult.CANCELLED
+                    ObservationCyclePhase.DEFERRED -> ObservationResult.UNKNOWN
+                    else -> when (fact.outcome) {
+                        RuntimeFactOutcome.SUCCESS -> ObservationResult.SUCCESS
+                        RuntimeFactOutcome.FAILURE -> ObservationResult.FAILURE
+                        RuntimeFactOutcome.CANCELLED -> ObservationResult.CANCELLED
+                        RuntimeFactOutcome.UNKNOWN -> ObservationResult.UNKNOWN
+                    }
                 },
                 reason = fact.reason,
                 correlation = ObservationCorrelation(
@@ -199,7 +222,8 @@ class FreedomApplication : Application() {
                     windowIdentity = fact.windowId?.let { "window-$it" }
                 ),
                 attributes = attributes,
-                nonSensitiveContentConfirmed = true
+                nonSensitiveContentConfirmed = true,
+                cycle = cycle
             )
             if (fact.faultScene == null) source.submit(record)
             else observePageFault(source, fact, record)
@@ -250,23 +274,7 @@ class FreedomApplication : Application() {
                 fact.configurationGeneration, fact.windowRevision
             ).joinToString("|").toByteArray(Charsets.UTF_8)
         )
-        val previous = synchronized(faultScenesSeen) {
-            faultScenesSeen[key]?.let { old ->
-                (old.first to (old.second + 1).coerceAtMost(1_000_000))
-                    .also { faultScenesSeen[key] = it }
-            }
-        }
         val correlation = original.correlation.copy(requestId = key)
-        if (previous != null) {
-            source.submit(
-                original.copy(
-                    correlation = correlation.copy(parentEventId = previous.first),
-                    attributes =
-                        original.attributes + mapOf("scene_state" to "DUPLICATE", "scene_occurrences" to previous.second.toString())
-                )
-            )
-            return
-        }
         val claimed = faultSceneBusy.compareAndSet(false, true)
         val fault = original.copy(
             correlation = correlation,
@@ -277,8 +285,8 @@ class FreedomApplication : Application() {
             )
         )
         val accepted = source.submit(fault) as? ObservationSubmission.Accepted
-        if (accepted == null) {
-            if (claimed) faultSceneBusy.set(false);
+        if (accepted == null || !accepted.captureScene) {
+            if (claimed) faultSceneBusy.set(false)
             return
         }
 
@@ -289,6 +297,7 @@ class FreedomApplication : Application() {
             val contents = linkedMapOf<String, ByteArray>()
             val attachments = ArrayList<ObservationAttachment>()
             val attributes = mutableMapOf("scene_state" to "FINISHED")
+            accepted.incidentId?.let { attributes["scene_incident_id"] = it }
 
             fun add(
                 id: String,
@@ -360,7 +369,7 @@ class FreedomApplication : Application() {
                     ),
                     attributes = attributes,
                     attachments = attachments, attachmentContents = contents, nonSensitiveContentConfirmed = true,
-                    incidentEndId = accepted.incidentId, incidentEndReason = accepted.incidentId?.let { "SCENE_COLLECTION_ENDED" }
+                    cycle = original.cycle?.copy(phase = ObservationCyclePhase.STEP)
                 )
             )
         }
@@ -368,10 +377,6 @@ class FreedomApplication : Application() {
         if (!claimed) {
             finish(null, "CAPTURE_BUSY");
             return
-        }
-        synchronized(faultScenesSeen) {
-            faultScenesSeen[key] = accepted.eventId to 1
-            while (faultScenesSeen.size > 128) faultScenesSeen.remove(faultScenesSeen.keys.first())
         }
         try {
             Thread({
@@ -507,6 +512,36 @@ class FreedomApplication : Application() {
     }
 }
 
+/** Convert only a producer-supplied immutable root identity; no lookup of the currently running task. */
+internal fun ObservationRecord.inRound(scope: String?): ObservationRecord {
+    val parts = scope?.split('/') ?: return this
+    if (parts.size != 3 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
+        !parts[2].matches(Regex("[a-f0-9]{64}"))) return this
+    val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return this
+    if (correlation.generation != null && correlation.generation != generation) return this
+    return copy(
+        correlation = correlation.copy(runId = "run-$generation", generation = generation,
+            taskId = parts[2], traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != parts[2] }),
+        cycle = ObservationCycle(parts[0], parts[2], ObservationCyclePhase.STEP)
+    )
+}
+
+private fun diagnosticKey(label: String) =
+    label.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase(java.util.Locale.ROOT)
+
+/** Split only at the existing event attribute boundary; every group retains the same origin. */
+private fun groupedObservationFields(record: ObservationRecord, fields: List<Pair<String, String>>): List<ObservationRecord> {
+    val limit = if (record.cycle == null) 16 else 11
+    if (record.attributes.size + fields.size <= limit)
+        return listOf(record.copy(attributes = record.attributes + fields.toMap()))
+    val base = if (record.attributes.size <= limit - 2) record.attributes else
+        record.attributes.filterKeys { it in setOf("provider", "attempt", "ocr_result", "phase", "failure_kind") }
+    val remaining = (record.attributes - base.keys).toList() + fields
+    return remaining.chunked(minOf(8, limit - base.size - 1)).mapIndexed { index, group ->
+        record.copy(attributes = base + ("metric_group" to (index + 1).toString()) + group.toMap())
+    }
+}
+
 internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord {
     val result = when (event.result) {
         "SUCCESS", "EMPTY", "EMPTY_RESULT" -> ObservationResult.SUCCESS
@@ -515,7 +550,9 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
         "PLUGIN_END" -> if (event.droppedRecords == 0) ObservationResult.SUCCESS else ObservationResult.UNKNOWN
         else -> if (event.failureKind != null) ObservationResult.FAILURE else ObservationResult.UNKNOWN
     }
-    val level = when (event.level) {
+    val level = if (event.diagnosticScope != null && (event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
+        event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && result != ObservationResult.SUCCESS)) ObservationLevel.ERROR
+    else when (event.level) {
         "ERROR" -> ObservationLevel.ERROR
         "WARN" -> ObservationLevel.WARN
         "DEBUG" -> ObservationLevel.DEBUG
@@ -534,6 +571,11 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
         event.pluginRequestOffsetMs?.let { put("plugin_request_offset_ms", it.toString()) }
         putAll(event.hostFacts)
     }
+    // This token is emitted by MessageVisualOcr from the immutable observation ID, not a live page lookup.
+    val parts = event.correlationId?.split('-')
+    val generation = parts?.takeIf { it.size == 4 && it[0] == "message" && it[3].toIntOrNull()?.let { n -> n >= 0 } == true }
+        ?.get(1)?.toLongOrNull()?.takeIf { it >= 0 }
+    val page = if (generation != null) parts?.get(2)?.toLongOrNull()?.takeIf { it > 0 } else null
     return ObservationRecord(
         level = level,
         component = "ocr.host",
@@ -541,11 +583,15 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
         result = result,
         reason = event.failureKind?.name,
         message = event.code,
-        correlation = ObservationCorrelation(requestId = event.requestId, traceId = event.correlationId),
+        correlation = ObservationCorrelation(
+            requestId = event.requestId, traceId = event.correlationId,
+            generation = generation?.takeIf { page != null }, runId = generation?.takeIf { page != null }?.let { "run-$it" },
+            pageIdentity = page?.let { "page-$it" }
+        ),
         stage = event.phase,
         attributes = attributes,
         nonSensitiveContentConfirmed = true,
-    )
+    ).inRound(event.diagnosticScope)
 }
 
 /**
@@ -555,16 +601,11 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
  */
 internal fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationRecord> {
     val record = ocrObservationRecord(event)
-    if (event.performanceFields.isEmpty()) return listOf(record)
     val fields = event.performanceFields.flatMap { (label, value) ->
-        val key = label.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase(java.util.Locale.ROOT)
+        val key = diagnosticKey(label)
         val parts = value.chunked(112)
         if (parts.size <= 1) listOf(key to value)
         else parts.mapIndexed { index, part -> "${key}_part_${index + 1}" to part }
     }
-    // Reserve one slot for the group index; preserve all base attributes.
-    val groupSize = minOf(8, 16 - record.attributes.size - 1)
-    return fields.chunked(groupSize).mapIndexed { index, group ->
-        record.copy(attributes = record.attributes + ("metric_group" to (index + 1).toString()) + group.toMap())
-    }
+    return groupedObservationFields(record, fields)
 }

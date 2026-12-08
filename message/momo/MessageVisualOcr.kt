@@ -106,7 +106,7 @@ internal object MessageVisualOcr {
                             val correlation = listOf("message", native.id.generation, native.id.version, row.rowIndex).joinToString("-")
                             return ocr.recognize(
                                 image, correlationId = correlation,
-                                requestDeadlineElapsedMs = deadline, isRequestCurrent = ::current
+                                requestDeadlineElapsedMs = deadline, diagnosticScope = authorization.diagnosticScope, isRequestCurrent = ::current
                             )
                         } finally {
                             if (image !== crop) image.recycle()

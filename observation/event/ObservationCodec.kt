@@ -16,6 +16,10 @@ internal object ObservationCodec {
     private const val MAX_ATTACHMENTS = 8
     private const val MAX_ATTACHMENT_BYTES = 2L * 1024 * 1024
     private val code = Regex("[A-Za-z0-9][A-Za-z0-9_.:/-]{0,95}")
+    private val hash = Regex("[a-fA-F0-9]{64}")
+    private val lowerHash = Regex("[a-f0-9]{64}")
+    private val mediaType = Regex("[a-z0-9.+-]+/[a-z0-9.+-]+")
+    private val archivePath = Regex("attachments/[a-f0-9]{64}\\.bin")
     private val fieldKey = Regex("[a-z][a-z0-9_]{0,47}")
     private val forbiddenFieldParts =
         setOf("password", "passwd", "token", "secret", "credential", "body", "phone", "email", "contact", "account", "username", "raw", "api_key")
@@ -62,7 +66,7 @@ internal object ObservationCodec {
             (record.reason != null && !isCode(record.reason)) ||
             (record.stage != null && !isCode(record.stage))
         ) return ObservationRejectReason.INVALID_INPUT
-        if (!safeText(record.message, 2048)) return textRejectReason(record.message, 2048)
+        textRejectReason(record.message, 2048)?.let { return it }
         val c = record.correlation
         if (listOf(c.runId, c.taskId, c.transactionId, c.actionId, c.pageIdentity, c.windowIdentity, c.traceId, c.requestId, c.parentEventId)
                 .any { it != null && !isCode(it) } ||
@@ -70,12 +74,9 @@ internal object ObservationCodec {
         ) {
             return ObservationRejectReason.INVALID_INPUT
         }
-        if (record.attributes.size > MAX_ATTRIBUTES ||
-            record.attributes.any { (key, value) ->
-                !fieldKey.matches(key) || !safeText(value, 128)
-            }
-        ) return if (record.attributes.values.any { secret.containsMatchIn(it) || phone.containsMatchIn(it) })
-            ObservationRejectReason.SENSITIVE_INPUT else ObservationRejectReason.INVALID_INPUT
+        if (record.attributes.size > MAX_ATTRIBUTES || record.attributes.keys.any { !fieldKey.matches(it) })
+            return ObservationRejectReason.INVALID_INPUT
+        record.attributes.values.forEach { value -> textRejectReason(value, 128)?.let { return it } }
         record.exception?.let { e ->
             if (!isCode(e.type) ||
                 !isCode(e.errorCode) ||
@@ -89,7 +90,7 @@ internal object ObservationCodec {
         }
         record.incident?.let { i ->
             if (!isCode(i.incidentId) ||
-                !Regex("[a-f0-9]{64}").matches(i.signature) ||
+                !lowerHash.matches(i.signature) ||
                 !isCode(i.stage) ||
                 i.occurrenceCount !in 1..1_000_000 ||
                 i.evidenceEventIds.size > 32 ||
@@ -115,8 +116,9 @@ internal object ObservationCodec {
                     !isMediaType(a.mediaType) ||
                     a.sizeBytes < 0 ||
                     a.sizeBytes > MAX_ATTACHMENT_BYTES ||
-                    (a.sha256 != null && !Regex("[a-fA-F0-9]{64}").matches(a.sha256)) ||
+                    (a.sha256 != null && !hash.matches(a.sha256)) ||
                     (a.availability == AttachmentAvailability.AVAILABLE && a.sha256 == null) ||
+                    (a.path != null && (submitting || a.availability != AttachmentAvailability.AVAILABLE || !archivePath.matches(a.path))) ||
                     (a.availability != AttachmentAvailability.AVAILABLE && (a.missingReason == null || !isCode(a.missingReason)))
             }
         ) return ObservationRejectReason.INVALID_INPUT
@@ -220,7 +222,7 @@ internal object ObservationCodec {
             ObservationAttachment(
                 map.string("attachmentId"), map.string("name"), map.string("mediaType"),
                 map.long("sizeBytes"), map.optionalString("sha256"), AttachmentAvailability.valueOf(map.string("availability")),
-                map.optionalString("missingReason")
+                map.optionalString("missingReason"), map.optionalString("path")
             )
         }
         return ObservationEvent(
@@ -267,27 +269,21 @@ internal object ObservationCodec {
         linkedMapOf(
             "attachmentId" to a.attachmentId, "name" to a.name, "mediaType" to a.mediaType, "sizeBytes" to a.sizeBytes,
             "sha256" to a.sha256, "availability" to a.availability.name, "missingReason" to a.missingReason
-        )
+        ).apply { a.path?.let { put("path", it) } }
 
     private fun isCode(value: String) = value.length <= 96 && code.matches(value) && !secret.containsMatchIn(value)
 
-    private fun isMediaType(value: String) = value.length <= 96 && Regex("[a-z0-9.+-]+/[a-z0-9.+-]+").matches(value)
+    private fun isMediaType(value: String) = value.length <= 96 && mediaType.matches(value)
 
     private val phone = Regex("(?<![A-Za-z0-9])(?:\\+?[0-9][0-9 ()-]{7,}[0-9])(?![A-Za-z0-9])")
 
-    private fun safeText(
-        value: String,
-        max: Int
-    ) = value.length <= max && !control.containsMatchIn(value) && !secret.containsMatchIn(value) && !phone.containsMatchIn(value)
+    private fun safeText(value: String, max: Int) = textRejectReason(value, max) == null
 
-    private fun textRejectReason(
-        value: String,
-        max: Int
-    ) = if (value.length <= max &&
-        !control.containsMatchIn(value) &&
-        (secret.containsMatchIn(value) || phone.containsMatchIn(value))
-    )
-        ObservationRejectReason.SENSITIVE_INPUT else ObservationRejectReason.INVALID_INPUT
+    private fun textRejectReason(value: String, max: Int): ObservationRejectReason? = when {
+        value.length > max || control.containsMatchIn(value) -> ObservationRejectReason.INVALID_INPUT
+        secret.containsMatchIn(value) || phone.containsMatchIn(value) -> ObservationRejectReason.SENSITIVE_INPUT
+        else -> null
+    }
 
     private val EVENT_KEYS = setOf(
         "schemaVersion", "eventId", "processSessionId", "sequence", "wallTimeMillis", "elapsedTimeNanos",
