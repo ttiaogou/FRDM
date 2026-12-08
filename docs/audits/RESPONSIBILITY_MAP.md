@@ -13,7 +13,7 @@
 | app/FreedomApplication | 进程宿主组装唯一无障碍连接、手势引擎与运行层，并将无障碍/运行层事实转换到既有 Observation.submit；不拥有业务/运行/观测状态 |
 | observation/api, event, logging, incident, metrics, storage, export | 进程内唯一观测实例、独立的结构化事实记录、有限时间线、异常证据、基础指标、受限归档及导出；不得调用应用、手势或业务运行能力 |
 | ocr-plugin-api | OCR v1 AIDL/Parcelable、能力键、诊断 wire 合同；不拥有识别引擎、模型或插件状态，不依赖其他项目模块 |
-| ocr-plugin | 独立 Freedom OCR APK：Binder 服务、模型与 PaddleOCR 引擎、插件内部生命周期/恢复；只依赖 `ocr-plugin-api`，不依赖主程序及业务、手势、无障碍或 observation |
+| ocr-plugin | 独立 Freedom OCR APK：Binder 服务、APK 唯一内置模型（离线提取/完整性校验/原子替换，随 APK 更新卸载，无运行时联网）与 PaddleOCR 引擎、插件内部生命周期/恢复；只依赖 `ocr-plugin-api`，不依赖主程序及业务、手势、无障碍或 observation |
 | ocr | Main 专属 OCR 宿主 library：唯一进程 shared 工厂及 Binder/请求代次/失效与连接生命周期所有者（调用者一次性取消令牌，禁用原子撤销旧请求及绑定）、唯一 Freedom OCR 包/服务发现、绑定及信任校验（管理扫描与识别共享核验路径）、OCR 配置存储、限定专属 APK 安装管理和最小诊断事件；只依赖轻量 `ocr-plugin-api`，不依赖 app/业务/手势/无障碍 |
 | app/ui/ocr, UiHost, MainActivity | OCR 管理与用户发起单图测试界面、系统图片选择/安装结果回调；复用 app 进程的唯一 OcrManager，不持有诊断监听、识别、插件、请求或业务状态；OCR 观测由 FreedomApplication 进程宿主接入唯一 Observation |
 | runtime/api, control | 公共运行意图、运行代次、唯一页面证据采集/版本/失效/分发、连接重检、业务自主准入冲突协调、唯一根租约及逐级子事务当前执行权、直接父事务结果交接；业务规则仍归业务，持有真实动作预约、最终派发授权与原事务回执供给；文本读写及目标截图复用同一当前授权、页面版本与动作互斥边界；仅输出脱敏运行事实，不依赖观测实现 |

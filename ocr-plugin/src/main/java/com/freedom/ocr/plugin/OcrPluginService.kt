@@ -50,7 +50,6 @@ class OcrPluginService : Service() {
     // Limit live decoded images without holding the engine lifecycle lock during FD reads.
     private val imageRequestLock = Any()
     private val requestSequence = AtomicLong(0L)
-    private val preferences by lazy { getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE) }
 
     private val autoJsBinder = object : IOcrPlugin.Stub() {
         override fun getInfo(): PluginInfo = createPluginInfo()
@@ -236,10 +235,9 @@ class OcrPluginService : Service() {
                 timings?.put(OcrPluginContract.EXTRA_ENGINE_LOCK_WAIT_MS, lockWaitMs)
                 logStage(requestId, "ENGINE_LOCK_ACQUIRED", "waitMs=$lockWaitMs")
                 val acquisition = withColdLoadRecovery(requestId) {
-                    val modelId = selectedModelId() ?: DEFAULT_MODEL_ID
                     val modelStartedAt = SystemClock.elapsedRealtime()
-                    val files = traceStage(requestId, "MODEL_PREPARE", "modelId=$modelId") {
-                        modelManager.ensureInstalled(modelId)
+                    val files = traceStage(requestId, "MODEL_PREPARE", "modelId=${OcrModelManager.MODEL_ID}") {
+                        modelManager.ensureInstalled()
                     }
                     timings?.put(OcrPluginContract.EXTRA_MODEL_PREPARE_TIME_MS, SystemClock.elapsedRealtime() - modelStartedAt)
                     val engineStartedAt = SystemClock.elapsedRealtime()
@@ -469,8 +467,6 @@ class OcrPluginService : Service() {
         }
     }
 
-    private fun selectedModelId(): String? = preferences.getString(KEY_SELECTED_MODEL, null)
-
     companion object {
         private val PROCESS_QUARANTINED = AtomicBoolean(false)
         private val RECOVERY_WATCHDOG = ScheduledThreadPoolExecutor(1) { runnable ->
@@ -478,8 +474,5 @@ class OcrPluginService : Service() {
         }.apply { removeOnCancelPolicy = true }
         private const val LOG_TAG = "FreedomOcrPlugin"
         private const val PLUGIN_ID = "freedom-paddle-ocr-pp-ocrv6-small"
-        const val DEFAULT_MODEL_ID = "ppocrv6_small"
-        private const val PREFERENCES_NAME = "ocr_plugin_settings"
-        private const val KEY_SELECTED_MODEL = "selected_model_id"
     }
 }

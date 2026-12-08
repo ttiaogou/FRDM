@@ -1,6 +1,11 @@
 package com.freedom.ocr.plugin.runtime
 
 import org.junit.Test
+import com.freedom.ocr.plugin.model.BundledModelFile
+import com.freedom.ocr.plugin.model.prepareBundledModel
+import java.io.File
+import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -18,6 +23,75 @@ import com.paddle.ocr.engine.OcrInferenceTimeout
 
 /** Native OCR deadlines and cache lifetimes in the existing plugin module. */
 class OcrPluginRuntimeProtectionTest {
+
+    private fun bundledSpec(path: String, text: String) = BundledModelFile(
+        path, text.toByteArray().size.toLong(),
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) },
+    )
+
+    @Test
+    fun bundledModelReusesValidFilesAndRepairsSameSizeCorruption() {
+        val root = Files.createTempDirectory("ocr-bundled-model").toFile()
+        try {
+            val destination = File(root, "model")
+            val spec = bundledSpec("det/inference.onnx", "abc")
+            var reads = 0
+            val open: (String) -> java.io.InputStream = { reads++; "abc".byteInputStream() }
+            assertTrue(prepareBundledModel(destination, listOf(spec), open))
+            assertFalse(prepareBundledModel(destination, listOf(spec), open))
+            assertEquals(1, reads)
+            File(destination, spec.path).writeText("xyz")
+            assertTrue(prepareBundledModel(destination, listOf(spec), open))
+            assertEquals("abc", File(destination, spec.path).readText())
+            assertEquals(2, reads)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun incompleteOrWrongBundledUpdateDoesNotReplaceInstalledModel() {
+        val root = Files.createTempDirectory("ocr-model-update").toFile()
+        try {
+            val destination = File(root, "model")
+            val a = bundledSpec("det/inference.onnx", "old-det")
+            val b = bundledSpec("rec/inference.onnx", "old-rec")
+            prepareBundledModel(destination, listOf(a, b)) { if (it == a.path) "old-det".byteInputStream() else "old-rec".byteInputStream() }
+            val next = listOf(bundledSpec(a.path, "new-det"), bundledSpec(b.path, "new-rec"))
+            assertTrue(runCatching {
+                prepareBundledModel(destination, next) { if (it == a.path) "new-det".byteInputStream() else "bad-rec".byteInputStream() }
+            }.isFailure)
+            assertTrue(a.matches(destination) && b.matches(destination))
+            assertFalse(File(root, "model.staging").exists())
+            assertTrue(runCatching {
+                prepareBundledModel(destination, next) { throw java.io.FileNotFoundException(it) }
+            }.isFailure)
+            assertTrue(a.matches(destination) && b.matches(destination))
+            assertTrue(prepareBundledModel(destination, next) { if (it == a.path) "new-det".byteInputStream() else "new-rec".byteInputStream() })
+            assertTrue(next.all { it.matches(destination) })
+            assertFalse(File(root, "model.previous").exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun interruptedModelPromotionRestoresValidPreviousFiles() {
+        val root = Files.createTempDirectory("ocr-model-recovery").toFile()
+        try {
+            val destination = File(root, "model")
+            val spec = bundledSpec("rec/inference.yml", "dictionary")
+            prepareBundledModel(destination, listOf(spec)) { "dictionary".byteInputStream() }
+            assertTrue(destination.renameTo(File(root, "model.previous")))
+            File(root, "model.staging").mkdirs()
+            assertFalse(prepareBundledModel(destination, listOf(spec)) { error("valid previous files need no extraction") })
+            assertTrue(spec.matches(destination))
+            assertFalse(File(root, "model.previous").exists())
+            assertFalse(File(root, "model.staging").exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     // Behavior cases run through the production OCR guards and policy components.
     @Test

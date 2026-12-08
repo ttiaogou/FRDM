@@ -14,8 +14,6 @@ val releaseKeyPassword = providers.gradleProperty("releaseKeyPassword").orNull
 val releaseSigningConfigured = listOf(
     releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword
 ).all { !it.isNullOrBlank() }
-val modelCatalogUrl = providers.gradleProperty("ocrModelCatalogUrl").orNull.orEmpty()
-val escapedModelCatalogUrl = modelCatalogUrl.replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
     signingConfigs {
@@ -55,7 +53,6 @@ android {
         targetSdk = 35
         versionCode = providers.gradleProperty("ocrPluginVersionCode").orNull?.toIntOrNull() ?: 1
         versionName = providers.gradleProperty("ocrPluginVersionName").orNull ?: "1.0.0"
-        buildConfigField("String", "OCR_MODEL_CATALOG_URL", "\"$escapedModelCatalogUrl\"")
     }
 
     buildFeatures {
@@ -195,7 +192,9 @@ val prepareBundledOcrModels = tasks.register("prepareBundledOcrModels") {
     outputs.upToDateWhen { false }
     doLast {
         val catalog = groovy.json.JsonSlurper().parse(catalogFile.asFile) as Map<*, *>
+        require(catalog["schemaVersion"] == 1) { "Unsupported bundled OCR model catalog schema" }
         val models = catalog["models"] as? List<*> ?: error("OCR model catalog has no models")
+        require(models.size == 1) { "Freedom OCR APK must bundle exactly one model" }
         val outputRoot = bundledModelAssets.get().asFile
         outputRoot.mkdirs()
 
@@ -271,10 +270,11 @@ val prepareBundledOcrModels = tasks.register("prepareBundledOcrModels") {
             logger.lifecycle("Bundled OCR model: ${destination.relativeTo(outputRoot)} (${destination.length()} bytes; cache verified)")
         }
 
-        models.forEach { raw ->
-            val model = raw as? Map<*, *> ?: error("Invalid OCR model catalog entry")
+        run {
+            val model = models.single() as? Map<*, *> ?: error("Invalid OCR model catalog entry")
             val modelId = model["modelId"] as? String ?: error("OCR modelId missing")
-            require(modelId.matches(Regex("[a-z0-9_-]{2,64}"))) { "Invalid OCR modelId: $modelId" }
+            require(modelId == "ppocrv6_small") { "Unexpected bundled OCR modelId: $modelId" }
+            require(model["engineApiVersion"] == 1) { "Unsupported bundled OCR engine API version" }
             require(model["engineId"] == "paddle-onnx") { "Unsupported bundled OCR engine: ${model["engineId"]}" }
             val urls = listOf(
                 model["detUrl"] as? String ?: error("detUrl missing"),
@@ -282,6 +282,7 @@ val prepareBundledOcrModels = tasks.register("prepareBundledOcrModels") {
                 model["recConfigUrl"] as? String ?: error("recConfigUrl missing")
             )
             val sizes = model["minimumSizes"] as? List<*> ?: error("minimumSizes missing")
+            require(sizes.size == 3) { "Expected three bundled model file sizes" }
             val hashes = model["sha256"] as? Map<*, *> ?: error("sha256 missing")
             val expectedHashes = listOf("det", "rec", "recConfig").map {
                 hashes[it] as? String ?: error("sha256.$it missing")
@@ -290,6 +291,7 @@ val prepareBundledOcrModels = tasks.register("prepareBundledOcrModels") {
             urls.forEachIndexed { index, url ->
                 require(url.startsWith("https://")) { "OCR model URL must use HTTPS" }
                 val minimum = (sizes[index] as? Number)?.toLong() ?: error("Invalid minimum size")
+                require(minimum in 1L..(100L * 1024L * 1024L)) { "Invalid bundled model minimum size" }
                 val hash = expectedHashes[index]
                 require(hash.matches(Regex("[0-9a-fA-F]{64}"))) { "Invalid SHA-256 for $modelId" }
                 val relativePath = relativePaths[index]
