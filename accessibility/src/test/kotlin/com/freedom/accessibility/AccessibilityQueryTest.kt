@@ -120,6 +120,14 @@ class AccessibilityQueryTest {
         assertFalse(matchesTargetNode("target.app", 5, "target.app", 4))
     }
 
+    @Test fun isolatedWindowFaultCaptureDoesNotRequireActionObstructionGuard() {
+        for (sdk in listOf(29, 30, 31, 32, 33, 34, 35)) {
+            assertTrue(com.freedom.accessibility.query.requiresUnobstructedCapture(sdk, CapturePurpose.BUSINESS))
+            assertEquals(sdk < 34,
+                com.freedom.accessibility.query.requiresUnobstructedCapture(sdk, CapturePurpose.FAULT_EVIDENCE))
+        }
+    }
+
     @Test fun onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard() {
         val self = WindowObstruction.Owner.SELF
         val other = WindowObstruction.Owner.OTHER

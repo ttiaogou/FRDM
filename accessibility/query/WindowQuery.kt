@@ -56,6 +56,11 @@ internal fun verifiedGestureVisualization(
         rootOwner == WindowObstruction.Owner.SELF &&
         markerMatches && !rootInteractive
 
+/** Display capture may include foreign windows; only isolated window fault evidence
+ * can omit the action obstruction rule. Business captures retain their existing guard. */
+internal fun requiresUnobstructedCapture(sdk: Int, purpose: CapturePurpose): Boolean =
+    sdk < 34 || purpose != CapturePurpose.FAULT_EVIDENCE
+
 /** Only this directory reads platform windows/nodes. Each invocation uses a fresh bounded read. */
 internal class WindowQuery(
     private val service: AccessibilityService,
@@ -152,6 +157,14 @@ internal class WindowQuery(
         expected: WindowSnapshot,
         area: ScreenBounds,
         allowVisualization: Boolean = true
+    ): AccessibilityReadResult<Unit> =
+        validateWindow(expected, area, checkObstructions = true, allowVisualization = allowVisualization)
+
+    private fun validateWindow(
+        expected: WindowSnapshot,
+        area: ScreenBounds,
+        checkObstructions: Boolean,
+        allowVisualization: Boolean
     ): AccessibilityReadResult<Unit> {
         val budget = ReadBudget()
 
@@ -181,7 +194,7 @@ internal class WindowQuery(
                 !contains(current.bounds, area)
             )
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
-            for (other in list) {
+            for (other in if (checkObstructions) list else emptyList()) {
                 if (!budget.timeAvailable() || !isCurrent())
                     return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 val otherStamp = stamp(other)
@@ -228,24 +241,31 @@ internal class WindowQuery(
         }
     }
 
+    private class ScreenshotCallbackFailure(val code: Int) : RuntimeException()
+
     /** The only platform screenshot site. No persistence and no display image escapes on API 30–33.
      * A caller supplies the requested screen region and a current runtime evidence guard. */
     fun captureWindow(
         expected: WindowSnapshot,
         region: ScreenBounds,
+        purpose: CapturePurpose,
         stillOwned: () -> Boolean
     ): AccessibilityReadResult<WindowImage> {
-        fun fail(reason: ReadRejection) = AccessibilityReadResult.Rejected(reason)
+        fun fail(reason: ReadRejection, stage: CaptureStage, code: Int? = null) =
+            AccessibilityReadResult.Rejected(reason, captureStage = stage, screenshotErrorCode = code)
 
         fun current() = isCurrent() && stillOwned()
-        if (Build.VERSION.SDK_INT < 30) return fail(ReadRejection.PLATFORM_ERROR)
-        if (!current()) return fail(ReadRejection.STALE)
-        val validation = validateActionWindow(expected, region, allowVisualization = false)
+        if (Build.VERSION.SDK_INT < 30) return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.PLATFORM_UNSUPPORTED)
+        if (!current()) return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
+        val checkObstructions = requiresUnobstructedCapture(Build.VERSION.SDK_INT, purpose)
+        fun validate() = validateWindow(expected, region, checkObstructions, allowVisualization = false)
+        val validation = validate()
         if (validation !is AccessibilityReadResult.Success)
-            return fail((validation as? AccessibilityReadResult.Rejected)?.reason ?: ReadRejection.STALE)
+            return (validation as? AccessibilityReadResult.Rejected)?.copy(captureStage = CaptureStage.PRE_CAPTURE)
+                ?: fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
         val displayMetrics = if (Build.VERSION.SDK_INT < 34) {
             val display = service.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
-                ?: return fail(ReadRejection.NO_WINDOW)
+                ?: return fail(ReadRejection.NO_WINDOW, CaptureStage.PRE_CAPTURE)
             DisplayMetrics().also { display.getRealMetrics(it) }
         } else null
         val future = CompletableFuture<AccessibilityService.ScreenshotResult>()
@@ -256,35 +276,41 @@ internal class WindowQuery(
             }
 
             override fun onFailure(errorCode: Int) {
-                future.completeExceptionally(IllegalStateException("screenshot unavailable"))
+                future.completeExceptionally(ScreenshotCallbackFailure(errorCode))
             }
         }
         val requestedAt = SystemClock.uptimeMillis()
         val shot = try {
-            if (!current()) return fail(ReadRejection.STALE)
+            if (!current()) return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
             if (Build.VERSION.SDK_INT >= 34) service.takeScreenshotOfWindow(expected.windowId, executor, callback)
             else service.takeScreenshot(Display.DEFAULT_DISPLAY, executor, callback)
             future.get(2, TimeUnit.SECONDS)
         } catch (_: InterruptedException) {
             if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
             Thread.currentThread().interrupt()
-            return fail(ReadRejection.STALE)
-        } catch (_: Exception) {
+            return fail(ReadRejection.STALE, CaptureStage.PLATFORM_REQUEST)
+        } catch (error: Exception) {
             if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
-            return fail(ReadRejection.PLATFORM_ERROR)
+            val callbackFailure = (error as? java.util.concurrent.ExecutionException)?.cause as? ScreenshotCallbackFailure
+            val stage = when {
+                callbackFailure != null -> CaptureStage.PLATFORM_CALLBACK
+                error is java.util.concurrent.TimeoutException -> CaptureStage.PLATFORM_TIMEOUT
+                else -> CaptureStage.PLATFORM_REQUEST
+            }
+            return fail(ReadRejection.PLATFORM_ERROR, stage, callbackFailure?.code)
         }
         val buffer = shot.hardwareBuffer
         try {
             if (!current() || shot.timestamp < requestedAt || shot.timestamp > SystemClock.uptimeMillis())
-                return fail(ReadRejection.STALE)
+                return fail(ReadRejection.STALE, CaptureStage.FRAME_VALIDATION)
             val w = buffer.width
             val h = buffer.height
             if (w !in 8..12000 || h !in 8..12000 || w.toLong() * h > 16_777_216L)
-                return fail(ReadRejection.BUDGET_EXCEEDED)
+                return fail(ReadRejection.BUDGET_EXCEEDED, CaptureStage.FRAME_VALIDATION)
             val sourceBounds = if (displayMetrics == null) expected.bounds else {
                 // The display fallback is admitted only with exact default-display coordinates.
                 if (w != displayMetrics.widthPixels || h != displayMetrics.heightPixels)
-                    return fail(ReadRejection.STALE)
+                    return fail(ReadRejection.STALE, CaptureStage.FRAME_VALIDATION)
                 ScreenBounds(0, 0, w, h)
             }
             if (region.left < sourceBounds.left ||
@@ -294,7 +320,7 @@ internal class WindowQuery(
                 sourceBounds.left >= sourceBounds.right ||
                 sourceBounds.top >= sourceBounds.bottom
             )
-                return fail(ReadRejection.STALE)
+                return fail(ReadRejection.STALE, CaptureStage.FRAME_VALIDATION)
             val sx = w.toDouble() / (sourceBounds.right.toLong() - sourceBounds.left)
             val sy = h.toDouble() / (sourceBounds.bottom.toLong() - sourceBounds.top)
             val x = kotlin.math
@@ -313,22 +339,23 @@ internal class WindowQuery(
                 .ceil((region.bottom.toLong() - sourceBounds.top) * sy)
                 .toInt()
                 .coerceIn(0, h)
-            if (right - x < 8 || bottom - y < 8) return fail(ReadRejection.STALE)
-            val hardware = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace) ?: return fail(ReadRejection.PLATFORM_ERROR)
+            if (right - x < 8 || bottom - y < 8) return fail(ReadRejection.STALE, CaptureStage.FRAME_VALIDATION)
+            val hardware = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace) ?: return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.IMAGE_CONVERSION)
             try {
                 // Copy only the requested rectangle out of the platform buffer.
                 val crop = Bitmap.createBitmap(hardware, x, y, right - x, bottom - y)
                 try {
                     val detached = crop.copy(Bitmap.Config.ARGB_8888, false)
-                        ?: return fail(ReadRejection.PLATFORM_ERROR)
+                        ?: return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.IMAGE_CONVERSION)
                     var published = false
                     try {
-                        if (!current() ||
-                            validateActionWindow(expected, region, allowVisualization = false)
-                                !is AccessibilityReadResult.Success ||
-                            !current()
-                        )
-                            return fail(ReadRejection.STALE)
+                        if (!current()) return fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
+                        val post = validate()
+                        if (post !is AccessibilityReadResult.Success)
+                            return if (purpose == CapturePurpose.FAULT_EVIDENCE && post is AccessibilityReadResult.Rejected)
+                                post.copy(captureStage = CaptureStage.POST_CAPTURE)
+                            else fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
+                        if (!current()) return fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
                         val result = AccessibilityReadResult.Success(WindowImage(detached, region, sourceBounds, w, h, x, y))
                         published = true
                         return result
@@ -341,6 +368,8 @@ internal class WindowQuery(
             } finally {
                 hardware.recycle()
             }
+        } catch (_: RuntimeException) {
+            return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.IMAGE_CONVERSION)
         } finally {
             buffer.close()
         }

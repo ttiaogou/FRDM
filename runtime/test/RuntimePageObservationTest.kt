@@ -21,9 +21,12 @@ class RuntimePageObservationTest {
                                   guard: EditorDispatchGuard): EditorOutcome =
             editorCall?.invoke(operation, guard) ?: EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
         var captureCall: ((() -> Boolean) -> AccessibilityReadResult<WindowImage>)? = null
+        val capturePurposes = CopyOnWriteArrayList<CapturePurpose>()
         override fun captureWindow(expected: WindowSnapshot, expectedStatus: AccessibilityStatus, region: ScreenBounds,
-                                   isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> =
-            captureCall?.invoke(isCurrent) ?: AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+                                   purpose: CapturePurpose, isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> {
+            capturePurposes += purpose
+            return captureCall?.invoke(isCurrent) ?: AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+        }
         val reads = AtomicInteger()
         val subscriptions = CopyOnWriteArrayList<AccessibilityObserver>()
         val closedSubscriptions = AtomicInteger()
@@ -88,6 +91,33 @@ class RuntimePageObservationTest {
             source.event()
             await { first.pages.last().version > before }
             assertEquals(otherCount, second.pages.size)
+        }
+    }
+
+    @Test fun faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage() {
+        val source = Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val consumer = Consumer("reader")
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts += it }
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission("reader") as Admission.Granted).lease
+            source.captureCall = { guard ->
+                assertTrue(guard())
+                AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
+                    captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 6)
+            }
+            runtime.reportPageFault(lease, "TEST_FAULT")
+            val scene = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultScene).invoke()
+            assertTrue(scene.nodes is AccessibilityReadResult.Success)
+            val failure = scene.screenshot as AccessibilityReadResult.Rejected
+            assertEquals(CaptureStage.PLATFORM_CALLBACK, failure.captureStage)
+            assertEquals(6, failure.screenshotErrorCode)
+            assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE), source.capturePurposes)
+            runtime.capturePage(lease, consumer.pages.last(), source.window.bounds)
+            assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE, CapturePurpose.BUSINESS), source.capturePurposes)
         }
     }
 

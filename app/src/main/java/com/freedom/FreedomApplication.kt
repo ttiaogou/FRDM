@@ -194,9 +194,8 @@ class FreedomApplication : Application() {
                 attributes["blocked_window_bounds"] = with(blocked.bounds) { "$left,$top,$right,$bottom" }
                 attributes["action_area_bounds"] = with(blocked.actionArea) { "$left,$top,$right,$bottom" }
                 attributes["blocked_root_owner"] = blocked.rootOwner.name
-                attributes["blocked_visualization_title"] = blocked.visualizationTitle.toString()
-                attributes["blocked_visualization_marker"] = blocked.visualizationMarker.toString()
-                attributes["blocked_verified_visualization"] = blocked.verifiedVisualization.toString()
+                attributes["blocked_visualization"] =
+                    "title=${blocked.visualizationTitle};marker=${blocked.visualizationMarker};verified=${blocked.verifiedVisualization}"
             }
             val cycle = if (fact.businessId != null && fact.taskId != null) {
                 val phase = when (fact.kind) {
@@ -241,8 +240,10 @@ class FreedomApplication : Application() {
         AccessibilityAccess.installDiagnosticSink { fact ->
             val source = observation ?: return@installDiagnosticSink
             val failure = fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED ||
-                fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED
-            val warning = failure ||
+                fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED && fact.reason?.name in setOf(
+                    "PLATFORM_ERROR", "CALLER_THREAD", "SUBSCRIBER_LIMIT"
+                )
+            val warning = failure || fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED ||
                 fact.kind == AccessibilityDiagnosticKind.QUERY_PARTIAL ||
                 fact.kind == AccessibilityDiagnosticKind.EVENT_OVERFLOW
             val attributes = mutableMapOf(
@@ -353,7 +354,14 @@ class FreedomApplication : Application() {
                     else (scene?.screenshot as? AccessibilityReadResult.Rejected)?.reason?.name
                         ?: if (image != null) "PRIVACY_OR_ENCODING_UNAVAILABLE" else missing
                 )
-                if (screenshot != null) attributes["screenshot_redacted"] = "true"
+                val rejected = scene?.screenshot as? AccessibilityReadResult.Rejected
+                rejected?.captureStage?.let { attributes["screenshot_stage"] = it.name }
+                rejected?.screenshotErrorCode?.let { attributes["screenshot_error_code"] = it.toString() }
+                if (screenshot != null) {
+                    attributes["screenshot_redacted"] = "true"
+                    attributes["screenshot_stage"] = if (attachments.last().availability == AttachmentAvailability.AVAILABLE)
+                        "ENCODED" else "ATTACHMENT_BUDGET"
+                } else if (image != null) attributes["screenshot_stage"] = "PRIVACY_ENCODING"
             } finally {
                 image?.close();
                 partialImage?.close()

@@ -152,10 +152,11 @@ class PublicRuntimeImpl(
         }
     }
 
-    private fun missingScene(reason: ReadRejection) =
+    private fun missingScene(reason: ReadRejection, stage: CaptureStage = CaptureStage.FAULT_SCOPE) =
         RuntimeFaultScene(
             null,
-            AccessibilityReadResult.Rejected(reason), AccessibilityReadResult.Rejected(reason)
+            AccessibilityReadResult.Rejected(reason),
+            AccessibilityReadResult.Rejected(reason, captureStage = stage)
         )
 
     /** Reuse the one platform client, never block the runtime lock or follow a changed page. */
@@ -182,26 +183,26 @@ class PublicRuntimeImpl(
         if (!current()) return missingScene(ReadRejection.STALE)
         val window = when (val read = accessibility.activeWindow()) {
             is AccessibilityReadResult.Success -> read.value
-            is AccessibilityReadResult.Partial -> return missingScene(read.reason)
-            is AccessibilityReadResult.Rejected -> return missingScene(read.reason)
+            is AccessibilityReadResult.Partial -> return missingScene(read.reason, CaptureStage.TARGET_WINDOW)
+            is AccessibilityReadResult.Rejected -> return missingScene(read.reason, CaptureStage.TARGET_WINDOW)
         }
         if (!window.isActive ||
             window.packageName != scope.target?.packageName ||
             expected != null &&
             expected.windowId != window.windowId ||
             !current()
-        ) return missingScene(ReadRejection.STALE)
+        ) return missingScene(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
         val nodes = accessibility.nodeSnapshot(window.windowId, includeText = false)
         if (!current()) return missingScene(ReadRejection.STALE)
         // A partial tree cannot establish a trustworthy screenshot redaction scope.
         val image = if (nodes is AccessibilityReadResult.Success && !nodes.value.truncated)
-            accessibility.captureWindow(window, scope, window.bounds, ::current)
-        else AccessibilityReadResult.Rejected(ReadRejection.NODE_UNAVAILABLE)
+            accessibility.captureWindow(window, scope, window.bounds, CapturePurpose.FAULT_EVIDENCE, ::current)
+        else AccessibilityReadResult.Rejected(ReadRejection.NODE_UNAVAILABLE, captureStage = CaptureStage.NODE_TREE)
         var published = false
         try {
             val fresh = accessibility.activeWindow()
             if (!current() || fresh !is AccessibilityReadResult.Success || fresh.value != window)
-                return missingScene(ReadRejection.STALE)
+                return missingScene(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
             published = true
             return RuntimeFaultScene(window, nodes, image, pageVersion?.takeIf { window == expected })
         } finally {

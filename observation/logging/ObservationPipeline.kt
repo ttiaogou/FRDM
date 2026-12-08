@@ -130,7 +130,7 @@ internal class ObservationPipeline(
                     record.eventType, record.result, record.reason, record.message, record.correlation, record.stage,
                     (
                         (if (record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY") &&
-                            !preparedIncident.captureScene) record.attributes + ("scene_state" to "REPRESENTATIVE_CAPTURED")
+                            !preparedIncident.captureScene) record.attributes + ("scene_state" to "NOT_REQUESTED")
                         else record.attributes) + (
                             record.cycle?.let {
                                 mapOf(

@@ -333,13 +333,14 @@ class FreedomAccessibilityService : AccessibilityService() {
             expected: WindowSnapshot,
             expectedStatus: AccessibilityStatus,
             region: ScreenBounds,
+            purpose: CapturePurpose,
             isCurrent: () -> Boolean
         ): AccessibilityReadResult<WindowImage> {
             if (status() != expectedStatus || !isCurrent())
-                return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)
             var image: WindowImage? = null
             val result = read { query ->
-                val value = query.captureWindow(expected, region) {
+                val value = query.captureWindow(expected, region, purpose) {
                     status() == expectedStatus && isCurrent()
                 }
                 if (value is AccessibilityReadResult.Success) image = value.value
@@ -347,8 +348,9 @@ class FreedomAccessibilityService : AccessibilityService() {
             }
             if (result is AccessibilityReadResult.Success && status() == expectedStatus && isCurrent()) return result
             image?.close()
-            return if (result is AccessibilityReadResult.Rejected) result
-            else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            return if (result is AccessibilityReadResult.Rejected)
+                if (result.captureStage != null) result else result.copy(captureStage = CaptureStage.READ_ADMISSION)
+            else AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.POST_CAPTURE)
         }
 
         override fun accessEditor(
