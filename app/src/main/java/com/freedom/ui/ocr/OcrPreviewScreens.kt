@@ -59,7 +59,6 @@ class OcrPreviewScreens(
     }
 
     @Volatile private var disposed = false
-    private var managerVisible = false
     private var managerGeneration = 0L
     private var managerScanGeneration: Long? = null
 
@@ -81,7 +80,7 @@ class OcrPreviewScreens(
     private var recognitionCancellation: OcrRequestCancellation? = null
     private var pendingRecognitionBitmap: AtomicReference<Bitmap?>? = null
     private var operation: Future<*>? = null
-    private var managerDialog: android.app.Dialog? = null
+    private var managerView: View? = null
     private var reviewDialog: android.app.Dialog? = null
     private var detailDialog: android.app.Dialog? = null
     private var testDialog: Dialog? = null
@@ -96,17 +95,11 @@ class OcrPreviewScreens(
         val uninstallablePackages: Set<String>,
     )
 
-    private fun dismissManager() {
-        managerVisible = false
-        managerDialog?.dismiss()
-        managerDialog = null
-    }
-
     private fun refreshManager(
         loadCatalog: Boolean,
         allowWake: Boolean = false
     ) {
-        if (disposed || !managerVisible) return
+        if (disposed || managerView?.isAttachedToWindow != true) return
         val token = ++managerGeneration
         managerScanGeneration = token
         val cached = managerSnapshot
@@ -115,8 +108,8 @@ class OcrPreviewScreens(
             val report = runCatching {
                 manager.discoverInstalledPluginsWithDiagnostics(allowActivityWake = {
                     allowWake &&
-                        canWakeFromDialog {
-                            isManagerCurrent(token) && managerDialog?.window?.decorView?.hasWindowFocus() == true
+                        canWakeFromFocusedWindow {
+                            isManagerCurrent(token) && managerView?.hasWindowFocus() == true
                         }
                 }, correlationId = newOcrUiCorrelation())
             }.getOrElse { failure ->
@@ -149,13 +142,13 @@ class OcrPreviewScreens(
     }
 
     private fun isManagerCurrent(token: Long): Boolean =
-        !disposed && managerVisible && token == managerGeneration && managerDialog?.isShowing == true
+        !disposed && token == managerGeneration && managerView?.isAttachedToWindow == true
 
-    // The host probes on a worker; the actual foreground Dialog and its generation are UI-owned.
-    // A stalled/dismissed/background window must not authorize an Activity launch.
-    private fun canWakeFromDialog(isCurrentFocusedDialog: () -> Boolean): Boolean {
+    // The host probes on a worker; the actual foreground view and its generation are UI-owned.
+    // A stalled/detached/background window must not authorize an Activity launch.
+    private fun canWakeFromFocusedWindow(isCurrentFocusedWindow: () -> Boolean): Boolean {
         val check = FutureTask<Boolean> {
-            !disposed && allowActivityWake() && isCurrentFocusedDialog()
+            !disposed && allowActivityWake() && isCurrentFocusedWindow()
         }
         if (!mainHandler.post(check)) return false
         return try {
@@ -246,7 +239,6 @@ class OcrPreviewScreens(
             )
             setOnClickListener {
                 selectedPackage = packageName
-                dismissManager()
                 showPluginActions()
             }
             isClickable = true
@@ -273,17 +265,10 @@ class OcrPreviewScreens(
         }
     }
 
-    fun showManager(allowWake: Boolean = false) {
-        if (disposed) return
-        testDialog?.dismiss()
-        pluginActionsDialog?.dismiss()
-        managerVisible = true
+    fun managerContent(allowWake: Boolean): View {
         val root = vertical(context).apply {
             setPadding(context.dp(18), context.dp(12), context.dp(18), context.dp(14))
-            minimumHeight = context.dp(420)
         }
-        root.addView(header("OCR 插件管理") { managerDialog?.dismiss() }, LinearLayout.LayoutParams(-1, context.dp(48)))
-        root.addView(line(context))
         val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false }
         val body = vertical(context).apply {
             val card = vertical(context).apply {
@@ -302,7 +287,6 @@ class OcrPreviewScreens(
                     LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
                 )
                 setOnClickListener {
-                    managerDialog?.dismiss();
                     showReview()
                 }
                 isClickable = true
@@ -320,29 +304,26 @@ class OcrPreviewScreens(
         root.addView(
             horizontal(context).apply {
                 val test = actionButton("测试 OCR", pale = true) {
-                    managerVisible = false
-                    managerDialog?.dismiss()
                     showTest()
                 }
                 val refresh = actionButton("刷新", pale = true) {
                     refreshManager(loadCatalog = true, allowWake = true)
                 }
-                val close = actionButton("关闭", pale = false) { dismissManager() }
                 addView(test, LinearLayout.LayoutParams(0, context.dp(44), 1f))
                 addView(refresh, LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) })
-                addView(close, LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) })
             },
             LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(10) }
         )
-        managerDialog = showUiDialog(context, root, 0.92f)
-        val displayed = managerDialog
-        displayed?.setOnDismissListener {
-            if (managerDialog === displayed) {
-                managerVisible = false
-                managerScanGeneration = null
+        managerView = root
+        root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {
+                view.removeOnAttachStateChangeListener(this)
+                refreshManager(loadCatalog = true, allowWake = allowWake)
             }
-        }
-        refreshManager(loadCatalog = true, allowWake = allowWake)
+
+            override fun onViewDetachedFromWindow(view: View) = Unit
+        })
+        return root
     }
 
     private fun showReview() {
@@ -350,7 +331,7 @@ class OcrPreviewScreens(
         root.addView(
             header("OCR 人工核验") {
                 reviewDialog?.dismiss();
-                showManager()
+                refreshManager(loadCatalog = true)
             },
             LinearLayout.LayoutParams(-1, context.dp(48))
         )
@@ -395,7 +376,7 @@ class OcrPreviewScreens(
                 addView(
                     actionButton("关闭", pale = false) {
                         reviewDialog?.dismiss();
-                        showManager()
+                        refreshManager(loadCatalog = true)
                     },
                     LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) }
                 )
@@ -572,7 +553,7 @@ class OcrPreviewScreens(
         operation = worker.submit {
             val result = runCatching {
                 manager.preflight(allowActivityWake = {
-                    canWakeFromDialog {
+                    canWakeFromFocusedWindow {
                         isTestCurrent(token) && operationBusy && testDialog?.window?.decorView?.hasWindowFocus() == true
                     }
                 }, correlationId = correlation)
@@ -612,7 +593,7 @@ class OcrPreviewScreens(
                         OcrOptions(),
                         correlationId = correlation,
                         allowActivityWake = {
-                            canWakeFromDialog {
+                            canWakeFromFocusedWindow {
                                 isTestCurrent(token) && recognizing && testDialog?.window?.decorView?.hasWindowFocus() == true
                             }
                         },
@@ -678,7 +659,7 @@ class OcrPreviewScreens(
         selectedBitmap = null
         testDialog?.dismiss()
         dialog.dismiss()
-        if (openManager && !disposed) showManager()
+        if (openManager && !disposed) refreshManager(loadCatalog = true)
     }
 
     private fun isTestCurrent(token: Long): Boolean =
@@ -802,7 +783,7 @@ class OcrPreviewScreens(
         pluginActionsDialog?.dismiss()
         pluginActionsDialog = null
         pluginActionStatus = null
-        if (showManager && !disposed) showManager()
+        if (showManager && !disposed) refreshManager(loadCatalog = true)
     }
 
     private fun startPluginInstall(packageName: String) {
@@ -875,7 +856,6 @@ class OcrPreviewScreens(
     fun onHostResumed() {
         if (disposed) return
         when {
-            managerVisible -> if (managerScanGeneration == null) refreshManager(loadCatalog = false)
             pluginActionsDialog?.isShowing == true -> {
                 val previous = pluginActionsDialog
                 val packageName = selectedPackage
@@ -894,26 +874,28 @@ class OcrPreviewScreens(
                     mainHandler.post {
                         if (disposed || previous !== pluginActionsDialog || previous?.isShowing != true) return@post
                         managerSnapshot = snapshot
+                        renderManager(snapshot)
                         showPluginActions()
                     }
                 }
             }
+            managerView?.isAttachedToWindow == true && managerScanGeneration == null &&
+                testDialog?.isShowing != true && reviewDialog?.isShowing != true &&
+                detailDialog?.isShowing != true -> refreshManager(loadCatalog = false)
         }
     }
 
     fun dispose() {
         if (disposed) return
         disposed = true
-        managerVisible = false
         managerGeneration++
         closeTest(openManager = false)
         pluginActionsDialog?.setOnCancelListener(null)
         pluginActionsDialog?.dismiss()
-        managerDialog?.dismiss()
         reviewDialog?.dismiss()
         detailDialog?.dismiss()
         pluginActionsDialog = null
-        managerDialog = null
+        managerView = null
         reviewDialog = null
         detailDialog = null
         worker.shutdownNow()

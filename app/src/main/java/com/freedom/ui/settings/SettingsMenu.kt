@@ -5,6 +5,8 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.animation.DecelerateInterpolator
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -21,7 +23,11 @@ import com.freedom.ui.components.vertical
 import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
 
-enum class MenuDestination { AI_MODEL, CALIBRATION, OCR }
+enum class MenuDestination(val title: String) {
+    AI_MODEL("AI 模型配置"),
+    CALIBRATION("自动采样路径偏移频率"),
+    OCR("OCR 插件管理")
+}
 
 class SettingsMenu(
     context: Context,
@@ -30,9 +36,15 @@ class SettingsMenu(
     private val onUiEvent: (String, Boolean, String) -> Unit,
     private val onClosed: (SettingsMenu) -> Unit,
     private val onFloatingChanged: (Boolean) -> Unit,
-    private val onDestination: (MenuDestination) -> Unit
+    private val onDestination: (MenuDestination, Boolean) -> View,
+    private val onLeaveDestination: () -> Unit,
 ) : FrameLayout(context) {
-    private val root = vertical(context)
+    private val root = FrameLayout(context)
+    private val primary = vertical(context)
+    private var secondary: View? = null
+    var destination: MenuDestination? = null
+        private set
+    private var switching = false
     private val scrim = View(context)
     var isClosing = false
         private set
@@ -57,8 +69,9 @@ class SettingsMenu(
         root.background = panelBackground(context)
         root.elevation = context.dp(12).toFloat()
         root.clipToOutline = true
-        root.addView(header(context), LinearLayout.LayoutParams(-1, context.dp(72)))
-        root.addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)))
+        root.addView(primary, LayoutParams(-1, -1))
+        primary.addView(header(context), LinearLayout.LayoutParams(-1, context.dp(72)))
+        primary.addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)))
         val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false }
         val body = vertical(context).apply {
             setPadding(context.dp(22), context.dp(14), context.dp(22), context.dp(28))
@@ -72,20 +85,20 @@ class SettingsMenu(
         body.addView(toggleRow, LinearLayout.LayoutParams(-1, context.dp(60)))
         body.addView(line(context))
         body.addView(
-            actionRow(context, "AI 模型配置", "管理模型 API、密钥与云端处理授权", "管理  ›") {
-                close(MenuDestination.AI_MODEL)
+            actionRow(context, "AI 模型配置", "管理模型 API 与密钥", "管理  ›") {
+                openDestination(MenuDestination.AI_MODEL)
             }
         )
         body.addView(line(context))
         body.addView(
             actionRow(context, "自动采样路径偏移频率", "未采样说明使用保守估算", "采样  ›") {
-                close(MenuDestination.CALIBRATION)
+                openDestination(MenuDestination.CALIBRATION)
             }
         )
         body.addView(line(context))
         body.addView(
             actionRow(context, "OCR插件", "管理已安装及可获取的 OCR 插件", "管理  ›") {
-                close(MenuDestination.OCR)
+                openDestination(MenuDestination.OCR)
             }
         )
         body.addView(groupTitle(context, "权限", context.dp(24)))
@@ -97,7 +110,7 @@ class SettingsMenu(
         body.addView(line(context))
         body.addView(permissionRow(context, "通知发布"))
         scroll.addView(body, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        primary.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         addView(root, LayoutParams(panelWidth, -1, Gravity.LEFT or Gravity.TOP))
     }
@@ -133,10 +146,72 @@ class SettingsMenu(
         if (!isClosing) refreshAuthorization()
     }
 
-    fun close(destination: MenuDestination? = null) {
+    /** Only the content moves; the outer panel, background and scrim stay in place. */
+    fun openDestination(next: MenuDestination, animate: Boolean = true) {
+        if (isClosing || switching || secondary != null) return
+        val page = vertical(context).apply {
+            addView(header(context, next), LinearLayout.LayoutParams(-1, context.dp(72)))
+            addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)))
+            addView(onDestination(next, animate), LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        destination = next
+        secondary = page
+        switching = animate
+        page.translationX = if (animate) panelWidth.toFloat() else 0f
+        root.addView(page, LayoutParams(-1, -1))
+        onUiEvent("settings.destination.open", true, next.name)
+        if (animate) {
+            primary.animate().translationX(-panelWidth.toFloat()).setDuration(220L)
+                .setInterpolator(DecelerateInterpolator()).start()
+            page.animate().translationX(0f).setDuration(220L)
+                .setInterpolator(DecelerateInterpolator()).withEndAction {
+                    primary.visibility = View.INVISIBLE
+                    switching = false
+                    onUiEvent("settings.destination.opened", true, next.name)
+                }.start()
+        } else {
+            primary.translationX = -panelWidth.toFloat()
+            primary.visibility = View.INVISIBLE
+            onUiEvent("settings.destination.opened", true, next.name)
+        }
+    }
+
+    fun back() {
+        if (isClosing || switching) return
+        val page = secondary
+        if (page == null) {
+            close()
+            return
+        }
+        switching = true
+        val previous = requireNotNull(destination)
+        destination = null
+        onUiEvent("settings.destination.back", true, previous.name)
+        onLeaveDestination()
+        primary.visibility = View.VISIBLE
+        primary.animate().translationX(0f).setDuration(220L)
+            .setInterpolator(DecelerateInterpolator()).start()
+        page.animate().translationX(panelWidth.toFloat()).setDuration(220L)
+            .setInterpolator(DecelerateInterpolator()).withEndAction {
+                root.removeView(page)
+                secondary = null
+                switching = false
+                refreshAuthorization()
+                onUiEvent("settings.destination.returned", true, previous.name)
+            }.start()
+    }
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
+        switching || isClosing || super.onInterceptTouchEvent(event)
+
+    fun close() {
         if (isClosing) return
         isClosing = true
-        onUiEvent("settings.close", true, if (destination == null) "User closed side panel" else "User selected destination")
+        if (destination != null) onLeaveDestination()
+        destination = null
+        primary.animate().cancel()
+        secondary?.animate()?.cancel()
+        onUiEvent("settings.close", true, "User closed side panel")
         root.animate().cancel()
         scrim.animate().cancel()
         scrim
@@ -151,11 +226,12 @@ class SettingsMenu(
             .withEndAction {
                 onClosed(this)
                 onUiEvent("settings.closed", true, "Side panel removed")
-                destination?.let(onDestination)
             }.start()
     }
 
     override fun onDetachedFromWindow() {
+        primary.animate().cancel()
+        secondary?.animate()?.cancel()
         root.animate().cancel()
         scrim.animate().cancel()
         super.onDetachedFromWindow()
@@ -176,21 +252,32 @@ class SettingsMenu(
         )
     }
 
-    private fun header(context: Context): View =
+    private fun header(context: Context, destination: MenuDestination? = null): View =
         FrameLayout(context).apply {
             val title = horizontal(context).apply {
+                if (destination == null) {
+                    addView(
+                        View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
+                        LinearLayout.LayoutParams(context.dp(3), context.dp(30))
+                    )
+                } else {
+                    addView(
+                        label(context, "‹", 30f, UiColors.forest, gravity = Gravity.CENTER).apply {
+                            contentDescription = "返回配置菜单"
+                            setOnClickListener { back() }
+                        },
+                        LinearLayout.LayoutParams(context.dp(36), context.dp(48))
+                    )
+                }
                 addView(
-                    View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
-                    LinearLayout.LayoutParams(context.dp(3), context.dp(30))
-                )
-                addView(
-                    label(context, "配置菜单", 21f, UiColors.forest, true),
-                    LinearLayout.LayoutParams(-1, -1).apply { marginStart = context.dp(12) }
+                    label(context, destination?.title ?: "配置菜单", if (destination == null) 21f else 18f, UiColors.forest, true),
+                    LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = context.dp(if (destination == null) 12 else 8) }
                 )
             }
-            addView(title, FrameLayout.LayoutParams(-1, -1))
+            addView(title, FrameLayout.LayoutParams(-1, -1).apply { marginEnd = context.dp(44) })
             val close = label(context, "×", 30f, UiColors.forest, gravity = Gravity.CENTER)
             addView(close, FrameLayout.LayoutParams(context.dp(42), context.dp(42), Gravity.END or Gravity.CENTER_VERTICAL))
+            close.contentDescription = "关闭配置菜单"
             close.setOnClickListener { this@SettingsMenu.close() }
             setPadding(context.dp(22), 0, context.dp(18), 0)
         }

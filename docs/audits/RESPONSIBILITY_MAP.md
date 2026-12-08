@@ -16,7 +16,8 @@
 | ocr-plugin-api | OCR v1 AIDL/Parcelable、能力键、诊断 wire 合同；不拥有识别引擎、模型或插件状态，不依赖其他项目模块 |
 | ocr-plugin | 独立 Freedom OCR APK：Binder 服务、APK 唯一内置模型（离线提取/完整性校验/原子替换，随 APK 更新卸载，无运行时联网）与 PaddleOCR 引擎、插件内部生命周期/恢复；只依赖 `ocr-plugin-api`，不依赖主程序及业务、手势、无障碍或 observation |
 | ocr | Main 专属 OCR 宿主 library：唯一进程 shared 工厂及 Binder/请求代次/失效与连接生命周期所有者（调用者一次性取消令牌，禁用原子撤销旧请求及绑定）、唯一 Freedom OCR 包/服务发现、绑定及信任校验（管理扫描与识别共享核验路径）、OCR 配置存储、限定专属 APK 安装管理和最小诊断事件；只依赖轻量 `ocr-plugin-api`，不依赖 app/业务/手势/无障碍 |
-| app/ui/ocr, UiHost, MainActivity | OCR 管理与用户发起单图测试界面、系统图片选择/安装结果回调；复用 app 进程的唯一 OcrManager，不持有诊断监听、识别、插件、请求或业务状态；OCR 观测由 FreedomApplication 进程宿主接入唯一 Observation |
+| app/ui/settings, UiHost, MainActivity | 配置唯一 86% 侧滑容器及一级/二级内容切换、返回关系与实际权限状态展示；UiHost 提供现有 AI/OCR/校准内容并释放离开页面的 UI 资源；Activity 仅分派系统返回及系统结果回调，不持有业务状态 |
+| app/ui/ocr | OCR 管理与用户发起单图测试界面、当前实际窗口焦点及 UI 代次；系统图片选择/安装结果回调复用 Activity；复用 app 进程的唯一 OcrManager，不持有诊断监听、识别、插件或业务权威状态；OCR 观测由 FreedomApplication 进程宿主接入唯一 Observation |
 | runtime/api, control | 公共运行意图、运行代次、唯一页面证据采集/版本/失效/分发、连接重检、唯一 tick 调度与退避，单在途串行阻塞事务执行与调度隔离，统一准入一次匹配及冲突协调、唯一根租约及逐级子事务当前执行权、直接父事务结果交接；业务规则仍归业务，持有真实动作预约、最终派发授权与原事务回执供给；文本读写及目标截图复用同一当前授权、页面版本与动作互斥边界；仅输出脱敏运行事实，明确页面故障提供短时、只读、原授权与窗口修订复核的取证能力；不依赖观测实现 |
 | input/api, execution | 独立文字输入：调用者确认同一页面与目标，内部1–3扩展字素分段、停留、精确比较写入、逐段回读和真实结果；只消费 runtime 公开授权合同，无发送/业务状态/独立写权 |
 | message/api, momo, separation | 基于真实不可变页面观察的陌陌正式载荷正向归属、完整非消息行排除、同根唯一头像容器 ID 方向、正文/媒体/临时身份，统一 separation 负责 Unicode、OCR 视觉区域及图文分离证据、逐行置信度与独立文字投影、内容质量/覆盖及执行失败裁决、结构确认与正文可读性分离、边缘独立复认规则；momo 只负责页面行结构及实际 OCR 接线；通过现有 runtime 授权截图及进程唯一 OcrManager 识别，不持业务或操作状态、不决定发送、不留存图像。 |

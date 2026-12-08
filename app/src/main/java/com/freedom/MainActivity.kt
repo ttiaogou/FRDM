@@ -68,7 +68,9 @@ class MainActivity : Activity() {
             allowOcrActivityWake = { foregroundResumed && !isFinishing && !isDestroyed },
         )
         setContentView(requireNotNull(uiHost))
-        if (savedInstanceState?.getBoolean("settings_open") == true) uiHost?.restoreSettings()
+        if (savedInstanceState?.getBoolean("settings_open") == true) {
+            uiHost?.restoreSettings(savedInstanceState.getString("settings_destination"))
+        }
     }
 
     override fun onStart() {
@@ -178,13 +180,14 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("choosing_export_path", choosingExportPath)
         outState.putBoolean("settings_open", uiHost?.isSettingsOpen == true)
+        outState.putString("settings_destination", uiHost?.settingsDestination)
         outState.putBoolean("awaiting_overlay_permission", awaitingOverlayPermission)
         super.onSaveInstanceState(outState)
     }
 
     @Deprecated("Platform Activity back handling")
     override fun onBackPressed() {
-        if (uiHost?.closeSettings() != true) super.onBackPressed()
+        if (uiHost?.back() != true) super.onBackPressed()
     }
 
     private fun uiEvent(

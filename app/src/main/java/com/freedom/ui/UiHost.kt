@@ -58,8 +58,7 @@ class UiHost(
     }
 
     fun openFloatingAction(action: String) {
-        settingsMenu?.let { removeView(it) }
-        settingsMenu = null
+        discardSettings()
         when (action) {
             FloatingWindowService.ACTION_EXPORT -> showExport()
             FloatingWindowService.ACTION_INSPECT -> openInspector()
@@ -76,12 +75,30 @@ class UiHost(
 
     val isSettingsOpen: Boolean get() = settingsMenu?.isClosing == false
 
-    fun restoreSettings() = openMenu(false)
+    val settingsDestination: String? get() = settingsMenu?.destination?.name
 
-    fun closeSettings(): Boolean {
+    fun restoreSettings(destination: String?) {
+        openMenu(false)
+        MenuDestination.entries.firstOrNull { it.name == destination }?.let {
+            settingsMenu?.openDestination(it, animate = false)
+        }
+    }
+
+    fun back(): Boolean {
         val menu = settingsMenu ?: return false
-        menu.close()
+        menu.back()
         return true
+    }
+
+    private fun disposeOcr() {
+        ocrScreens?.dispose()
+        ocrScreens = null
+    }
+
+    private fun discardSettings() {
+        disposeOcr()
+        settingsMenu?.let { removeView(it) }
+        settingsMenu = null
     }
 
     private fun openMenu(animate: Boolean = true) {
@@ -95,28 +112,28 @@ class UiHost(
                 if (settingsMenu === closed) settingsMenu = null
             },
             onFloatingChanged = onFloatingChanged,
-            onDestination = { destination ->
+            onDestination = { destination, userInitiated ->
                 when (destination) {
-                    MenuDestination.AI_MODEL -> display(
-                        AiModelPage(
-                            context,
-                            (context.applicationContext as com.freedom.FreedomApplication)
-                                .aiModel
-                        ) { display(homePage) }
+                    MenuDestination.AI_MODEL -> AiModelPage(
+                        context,
+                        (context.applicationContext as com.freedom.FreedomApplication).aiModel
                     )
-                    MenuDestination.CALIBRATION -> CalibrationPreview.show(context)
+                    MenuDestination.CALIBRATION -> CalibrationPreview.content(context)
                     MenuDestination.OCR -> {
-                        ocrScreens?.dispose()
-                        ocrScreens = OcrPreviewScreens(
+                        disposeOcr()
+                        val screens = OcrPreviewScreens(
                             context,
                             (context.applicationContext as com.freedom.FreedomApplication).ocrManager,
                             com.freedom.ocr.OcrPluginInstaller(context, com.freedom.BuildConfig.OCR_PLUGIN_CATALOG_URL),
                             onOcrImagePicker,
                             allowOcrActivityWake,
-                        ).also { it.showManager(allowWake = true) }
+                        )
+                        ocrScreens = screens
+                        screens.managerContent(allowWake = userInitiated)
                     }
                 }
-            }
+            },
+            onLeaveDestination = ::disposeOcr,
         )
         settingsMenu = menu
         addView(menu, LayoutParams(-1, -1))
@@ -139,9 +156,6 @@ class UiHost(
     }
 
     fun dispose() {
-        settingsMenu?.let { removeView(it) }
-        settingsMenu = null
-        ocrScreens?.dispose()
-        ocrScreens = null
+        discardSettings()
     }
 }

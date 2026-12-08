@@ -36,7 +36,6 @@ import com.freedom.ui.theme.roundedBackground
 class AiModelPage(
     context: Context,
     private val ai: AiModelSystem,
-    private val onBack: () -> Unit
 ) : LinearLayout(context) {
     private val main = Handler(Looper.getMainLooper())
     private var busy = false
@@ -44,8 +43,6 @@ class AiModelPage(
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(context.color(UiColors.background))
-        addView(header(), LayoutParams(-1, context.dp(58)))
         replaceContent(label(context, "正在读取配置…", 13f, UiColors.secondary))
     }
 
@@ -61,7 +58,7 @@ class AiModelPage(
     }
 
     private fun replaceContent(view: View) {
-        if (childCount > 1) removeViewAt(1)
+        removeAllViews()
         addView(view, LayoutParams(-1, 0, 1f))
     }
 
@@ -93,17 +90,6 @@ class AiModelPage(
             }
         }.start()
     }
-
-    private fun header(): View =
-        FrameLayout(context).apply {
-            val back = label(context, "‹", 34f, UiColors.forest, gravity = Gravity.CENTER)
-            addView(back, FrameLayout.LayoutParams(context.dp(48), context.dp(54), Gravity.START or Gravity.CENTER_VERTICAL))
-            back.setOnClickListener { onBack() }
-            addView(
-                label(context, "AI 模型配置", 19f, UiColors.forest, true, Gravity.CENTER),
-                FrameLayout.LayoutParams(-1, context.dp(58))
-            )
-        }
 
     private fun fields(settings: AiSettings): View =
         ScrollView(context).apply {
