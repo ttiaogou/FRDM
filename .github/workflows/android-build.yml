@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'audit/obs-s7-validation-20261208']
   workflow_dispatch:
 
 permissions:
