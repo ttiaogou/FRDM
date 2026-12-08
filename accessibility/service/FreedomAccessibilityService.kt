@@ -105,8 +105,9 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     private inner class Client : AccessibilityClient {
         override fun status(): AccessibilityStatus {
+            val serviceComponent = ComponentName(this@FreedomAccessibilityService, FreedomAccessibilityService::class.java)
             val authorized = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-                ?.split(':')?.contains(componentName.flattenToString()) == true
+                ?.split(':')?.contains(serviceComponent.flattenToString()) == true
             val state = when { !authorized -> AccessibilityAvailability.NOT_AUTHORIZED; !initialized -> AccessibilityAvailability.DISCONNECTED; else -> AccessibilityAvailability.READY }
             return AccessibilityStatus(state, target, connectionGeneration.get())
         }
