@@ -420,6 +420,13 @@ class ModuleBoundariesTest(unittest.TestCase):
             candidate.parent.mkdir(parents=True, exist_ok=True)
             candidate.write_text(source, encoding="utf-8")
         verify.independent_capability_boundary(self.root, list(allowed))
+        diagnostic = self.root / "runtime/control/PublicRuntimeImpl.kt"
+        diagnostic.parent.mkdir(parents=True, exist_ok=True)
+        diagnostic.write_text('check(ready) { "Observation sink must be installed once before start" }', encoding="utf-8")
+        verify.independent_capability_boundary(self.root, ["runtime/control/PublicRuntimeImpl.kt"])
+        diagnostic.write_text("val owner = Observation.forProcess(root)", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Observation host bypass"):
+            verify.independent_capability_boundary(self.root, ["runtime/control/PublicRuntimeImpl.kt"])
 
     def test_independent_capability_rejects_reexposure(self):
         path = "ai/config/Store.kt"

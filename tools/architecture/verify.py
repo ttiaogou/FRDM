@@ -852,7 +852,7 @@ def independent_capability_boundary(root, paths):
         if not path.startswith("observation/"):
             assert not re.search(r"\bObservation\s*\(", source), f"Duplicate observation owner: {path}"
             if path not in observation_hosts:
-                assert not re.search(r"\bObservation\b|com\.freedom\.observation\.", source), f"Observation host bypass: {path}"
+                assert not re.search(r"\bObservation\s*(?:[.(]|::)|(?:\b(?:as|is)\s+|:\s*)Observation\b|com\.freedom\.observation\.", source), f"Observation host bypass: {path}"
             if path in observation_hosts:
                 assert not re.search(r"\bobservation\s*\??\.\s*close\s*\(", source), f"Observation process lifetime bypass: {path}"
             assert not re.search(r"\b(?:ObservationPipeline|ObservationStore|ObservationExporter|ObservationEvent)\b", source), f"Observation internal implementation bypass: {path}"
