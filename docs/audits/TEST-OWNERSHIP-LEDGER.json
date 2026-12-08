@@ -277,7 +277,17 @@
         "diagnosticDrainKeepsElapsedTimeAndStopsAtTerminalFrame",
         "diagnosticDrainReportsMissingTerminalAndRejectedFrames",
         "onlyExactPluginSignalsReceiveTypedFailureKinds",
-        "profileNormalizationRetainsSelectionContract"
+        "profileNormalizationRetainsSelectionContract",
+        "packageRevisionRejectsSameVersionReinstallAndRemovedPlugin",
+        "failedAndSuccessfulBindingRegistrationsUnbindExactlyOnce",
+        "compatibilityRequiresSupportedEngineHostVersionAndBothRecognitionCapabilities",
+        "packageVersionHashAndSignerIdentityChecksRejectMismatches",
+        "imageAndRecognitionInputBudgetsRejectMalformedOrOversizedValues",
+        "lifecyclePublishesOrderedOutcomesAndRejectsLateSuccessAfterTimeout",
+        "failureRecoverySeparatesRetryFreshInputCancellationAndDeferral",
+        "selectionAndDiscoveryRemainDeterministicAndReportDistinctFailureBoundaries",
+        "diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics",
+        "fixedPluginSignalsMapToTheirExactFailureKinds"
       ]
     },
     {
@@ -291,7 +301,8 @@
         "lateImageOrRecognitionResultCannotCrossUiGeneration",
         "successfulEmptyOcrResultRemainsDistinctFromFailure",
         "renderedResultsIncludeTextConfidenceAndCoordinates",
-        "observationReceivesOnlyStructuredOcrFactsAndNoBusinessContext"
+        "observationReceivesOnlyStructuredOcrFactsAndNoBusinessContext",
+        "structuredOcrDiagnosticIsVisibleThroughExistingObservationExport"
       ]
     }
   ],

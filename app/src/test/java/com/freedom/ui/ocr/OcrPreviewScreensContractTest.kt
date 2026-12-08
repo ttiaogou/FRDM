@@ -1,11 +1,18 @@
 package com.freedom.ui.ocr
 
+import com.freedom.observation.api.Observation
+import com.freedom.observation.api.ObservationExportStatus
 import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.ocr.OcrPluginFailureKind
 import com.freedom.ocr.OcrLineResult
 import com.freedom.ocr.api.OcrPluginContract
 import com.freedom.ocrObservationRecord
+import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -72,6 +79,42 @@ class OcrPreviewScreensContractTest {
         assertEquals("BIND", record.stage)
         assertEquals("57", record.attributes["elapsed_ms"])
         assertTrue(record.nonSensitiveContentConfirmed)
+    }
+
+    @Test
+    fun structuredOcrDiagnosticIsVisibleThroughExistingObservationExport() {
+        val root = Files.createTempDirectory("ocr-observation-export").toFile()
+        val producer = Observation(root)
+        val record = ocrObservationRecord(event(
+            result = "FAILURE",
+            code = "OCR_CLIENT_BINDER_CALL_FAILED",
+            failureKind = OcrPluginFailureKind.BINDER_DIED,
+        ))
+        assertTrue(producer.submit(record) is com.freedom.observation.api.ObservationSubmission.Accepted)
+        val processedDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (producer.stats().processed < 1L && System.nanoTime() < processedDeadline) Thread.sleep(5)
+        assertEquals(1L, producer.stats().processed)
+
+        assertEquals(1, producer.recent().count { it.eventType == "OCR_CLIENT_BINDER_CALL_FAILED" })
+        val done = CountDownLatch(1)
+        val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+        producer.export { result.set(it); done.countDown() }
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertEquals(ObservationExportStatus.SUCCESS, result.get().status)
+        ZipFile(result.get().file!!).use { zip ->
+            val exported = zip.getInputStream(zip.getEntry("events.jsonl")).bufferedReader().readText()
+            assertTrue(exported.contains("\"eventType\":\"OCR_CLIENT_BINDER_CALL_FAILED\""))
+            assertTrue(exported.contains("\"component\":\"ocr.host\""))
+            assertTrue(exported.contains("\"requestId\":\"ocr-request-7\""))
+            assertTrue(exported.contains("\"reason\":\"BINDER_DIED\""))
+            assertFalse(exported.contains("\"runId\":\""))
+            assertFalse(exported.contains("\"taskId\":\""))
+            assertFalse(exported.contains("private"))
+            assertFalse(exported.contains("sample text"))
+        }
+        result.get().file?.delete()
+        producer.close()
+        root.deleteRecursively()
     }
 
     private fun event(

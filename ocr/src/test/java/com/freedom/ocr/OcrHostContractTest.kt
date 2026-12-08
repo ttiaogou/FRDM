@@ -3,7 +3,11 @@ package com.freedom.ocr
 import android.content.pm.PackageManager
 import com.freedom.ocr.api.OcrPluginContract
 import com.freedom.ocr.api.OcrPluginDiagnosticWire
+import com.freedom.ocr.api.OcrPerformanceDiagnostics
+import com.freedom.ocr.api.OcrSlowCallObservation
 import com.freedom.ocr.api.PaddleOcrPluginCapabilityKeys
+import com.freedom.ocr.api.common.PluginCapabilityKeys
+import com.freedom.ocr.api.common.PluginInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -111,6 +115,14 @@ class OcrHostContractTest {
         drain.finish(interrupted = false)
         assertEquals("EOF_WITHOUT_PLUGIN_END", events.last().result)
         assertEquals(1, events.last().droppedRecords)
+
+        val interruptedEvents = mutableListOf<OcrDiagnosticEvent>()
+        val interruptedDrain = OcrPluginDiagnosticDrain(interruptedEvents::add)
+        interruptedDrain.read(sequenceOf(frame))
+        interruptedDrain.finish(interrupted = true)
+        assertEquals("OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END", interruptedEvents.last().code)
+        assertEquals("WARN", interruptedEvents.last().level)
+        assertEquals(1, interruptedEvents.last().receivedRecords)
     }
 
     @Test
@@ -123,8 +135,230 @@ class OcrHostContractTest {
     }
 
     @Test
+    fun fixedPluginSignalsMapToTheirExactFailureKinds() {
+        val cases = listOf(
+            OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_TIMEOUT,
+            OcrPluginContract.INFERENCE_TOTAL_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
+            OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL to OcrPluginFailureKind.OCR_NO_PROGRESS,
+            OcrPluginContract.HOST_REQUEST_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT,
+            OcrPluginContract.NATIVE_EXIT_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
+            OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL to OcrPluginFailureKind.OCR_CLEANUP_FAILED,
+            OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
+            OcrPluginContract.WATCHDOG_FAILURE_SIGNAL to OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
+            OcrPluginContract.INPUT_INVALID_SIGNAL to OcrPluginFailureKind.OCR_INPUT_INVALID,
+        )
+        cases.forEach { (signal, expected) ->
+            assertEquals(signal, expected, ocrPluginFailureKindFromSignal(IllegalStateException(signal)))
+        }
+        assertNull(ocrPluginFailureKindFromSignal(IllegalStateException("unregistered plugin error")))
+    }
+
+    @Test
     fun profileNormalizationRetainsSelectionContract() {
         assertEquals("v6-small", OcrPluginSelection.normalizeProfile(" V6_small "))
         assertNull(OcrPluginSelection.normalizeProfile("   "))
+    }
+
+    @Test
+    fun packageRevisionRejectsSameVersionReinstallAndRemovedPlugin() {
+        val original = OcrPackageRevision(versionCode = 7, lastUpdateTime = 100)
+        assertTrue(ocrPackageRevisionMatches(original, OcrPackageRevision(7, 100)))
+        assertFalse(ocrPackageRevisionMatches(original, OcrPackageRevision(7, 101)))
+        assertFalse(ocrPackageRevisionMatches(original, OcrPackageRevision(8, 100)))
+        assertFalse(ocrPackageRevisionMatches(original, null))
+    }
+
+    @Test
+    fun failedAndSuccessfulBindingRegistrationsUnbindExactlyOnce() {
+        var failedUnbinds = 0
+        var failureCleanup = 0
+        val failed = OcrBindingRegistration { failedUnbinds++ }
+        try {
+            failed.initialize({ failed.close(); failureCleanup++ }) { error("bind rejected") }
+        } catch (expected: IllegalStateException) {
+            assertEquals("bind rejected", expected.message)
+        }
+        failed.close()
+        assertEquals(1, failureCleanup)
+        assertEquals(1, failedUnbinds)
+
+        var successfulUnbinds = 0
+        val successful = OcrBindingRegistration { successfulUnbinds++ }
+        val result = successful.initialize(successful::close) { "bound" }
+        assertEquals("bound", result)
+        successful.close()
+        successful.close()
+        assertEquals(1, successfulUnbinds)
+    }
+
+    @Test
+    fun compatibilityRequiresSupportedEngineHostVersionAndBothRecognitionCapabilities() {
+        val base = mapOf(
+            OcrPluginContract.CAPABILITY_PROTOCOL_VERSION to 1,
+            PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION to true,
+            PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_RECOGNITION to true,
+        )
+        assertNull(evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE, 3,
+            base + (PluginCapabilityKeys.REQUIRES_HOST_VERSION to 3)))
+        assertEquals(OcrCompatibilityIssue.HOST_VERSION, evaluateOcrCompatibility(
+            OcrPluginContract.ENGINE_PADDLE, 3, base + (PluginCapabilityKeys.REQUIRES_HOST_VERSION to 4)))
+        assertEquals(OcrCompatibilityIssue.UNSUPPORTED_ENGINE,
+            evaluateOcrCompatibility("unknown", 3, base))
+        assertEquals(OcrCompatibilityIssue.MISSING_TEXT_DETECTION,
+            evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE, 3,
+                base - PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION))
+        assertEquals(OcrCompatibilityIssue.MISSING_TEXT_RECOGNITION,
+            evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE, 3,
+                base - PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_RECOGNITION))
+    }
+
+    @Test
+    fun packageVersionHashAndSignerIdentityChecksRejectMismatches() {
+        assertTrue(ocrPluginPackageNameMatches("com.freedom.ocr.plugin", "com.freedom.ocr.plugin"))
+        assertFalse(ocrPluginPackageNameMatches("com.freedom.ocr.plugin", "com.attacker.plugin"))
+        assertTrue(ocrPluginVersionNameMatches("1.2.3", "1.2.3"))
+        assertFalse(ocrPluginVersionNameMatches("1.2.3", "1.2.4"))
+        assertTrue(ocrPluginVersionCodeMatches(12, 12))
+        assertFalse(ocrPluginVersionCodeMatches(12, 13))
+        assertFalse(ocrPluginVersionCodeMatches(0, 0))
+        val valid = "a".repeat(64)
+        assertTrue(isValidOcrPluginSha256(valid))
+        assertTrue(matchesOcrPluginSha256(valid, "A".repeat(64)))
+        assertFalse(matchesOcrPluginSha256(valid, "b".repeat(64)))
+        assertFalse(isValidOcrPluginSha256("abcd"))
+        assertTrue(sameOcrSignerSet(setOf("a", "b"), setOf("b", "a")))
+        assertFalse(sameOcrSignerSet(emptySet(), emptySet()))
+        assertFalse(sameOcrSignerSet(setOf("a", "b"), setOf("a")))
+        assertFalse(sameOcrSignerSet(setOf("a"), setOf("c")))
+    }
+
+    @Test
+    fun imageAndRecognitionInputBudgetsRejectMalformedOrOversizedValues() {
+        assertTrue(isOcrImageWithinBudget(100, 100, 40_000, isRecycled = false))
+        assertFalse(isOcrImageWithinBudget(0, 100, 0, isRecycled = false))
+        assertFalse(isOcrImageWithinBudget(Int.MAX_VALUE, 100, 400, isRecycled = false))
+        assertFalse(isOcrImageWithinBudget(100, 100, Int.MAX_VALUE, isRecycled = false))
+        assertFalse(isOcrImageWithinBudget(100, 100, 40_000, isRecycled = true))
+        assertTrue(isOcrRecognitionOptionsSupported(2, 4096, .5f))
+        assertFalse(isOcrRecognitionOptionsSupported(0, 4096, .5f))
+        assertFalse(isOcrRecognitionOptionsSupported(2, Int.MAX_VALUE, .5f))
+        assertFalse(isOcrRecognitionOptionsSupported(2, 4096, Float.NaN))
+        assertFalse(isOcrRecognitionOptionsSupported(2, 4096, 1.01f))
+    }
+
+    @Test
+    fun lifecyclePublishesOrderedOutcomesAndRejectsLateSuccessAfterTimeout() {
+        var clock = 10L
+        val transitions = mutableListOf<OcrLifecycleTransition>()
+        val state = OcrLifecycleStateMachine({ clock++ }, transitions::add)
+        assertTrue(state.transition(OcrLifecycleState.DISCOVERING, "r1", reason = "start"))
+        assertTrue(state.transition(OcrLifecycleState.SERVICE_READY, "r1", packageName = "p", reason = "verified"))
+        assertTrue(state.transition(OcrLifecycleState.OCR_RUNNING, "r1", packageName = "p", reason = "recognize"))
+        assertTrue(state.transition(OcrLifecycleState.OCR_SUCCESS, "r1", packageName = "p", reason = "done"))
+        assertTrue(state.transition(OcrLifecycleState.SERVICE_READY, "r1", packageName = "p", reason = "retain"))
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), transitions.map { it.sequence })
+        assertEquals(listOf(10L, 11L, 12L, 13L, 14L), transitions.map { it.atElapsedRealtimeMs })
+
+        assertTrue(state.transition(OcrLifecycleState.OCR_RUNNING, "r2", packageName = "p", reason = "recognize"))
+        assertTrue(state.transition(OcrLifecycleState.OCR_TIMEOUT, "r2", packageName = "p", reason = "deadline"))
+        assertFalse(state.transition(OcrLifecycleState.OCR_SUCCESS, "r2", packageName = "p", reason = "late"))
+        assertEquals(OcrLifecycleState.OCR_TIMEOUT, state.current())
+
+        val bindingTimeout = OcrLifecycleStateMachine()
+        assertTrue(bindingTimeout.transition(OcrLifecycleState.DISCOVERING, "r3", reason = "start"))
+        assertTrue(bindingTimeout.transition(OcrLifecycleState.BINDING, "r3", reason = "bind"))
+        assertTrue(bindingTimeout.transition(OcrLifecycleState.OCR_TIMEOUT, "r3", reason = "deadline"))
+        assertFalse(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY, "r3", reason = "late bind"))
+        assertTrue(bindingTimeout.transition(OcrLifecycleState.DISCOVERING, "r4", reason = "new request"))
+        assertTrue(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY, "r4", reason = "rediscovered"))
+    }
+
+    @Test
+    fun failureRecoverySeparatesRetryFreshInputCancellationAndDeferral() {
+        assertEquals(OcrRecoveryAction.RETRY_CURRENT_REQUEST,
+            OcrPluginFailureKind.REMOTE_CALL_FAILED.recoveryAction())
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+            OcrPluginFailureKind.BINDER_DIED.recoveryAction())
+        assertEquals(OcrRecoveryAction.FAIL_CURRENT_INPUT,
+            OcrPluginFailureKind.OCR_INPUT_INVALID.recoveryAction())
+        assertEquals(OcrRecoveryAction.CANCELLED,
+            OcrPluginFailureKind.REQUEST_CANCELLED.recoveryAction())
+        assertEquals(OcrRecoveryAction.INVALIDATED,
+            OcrPluginFailureKind.REQUEST_INVALIDATED.recoveryAction())
+        assertEquals(OcrRecoveryAction.DEFER_BUSY,
+            OcrPluginFailureKind.BUSY_DEFERRED.recoveryAction())
+        assertEquals(OcrLifecycleState.OCR_TIMEOUT, OcrPluginFailureKind.OCR_TIMEOUT.toLifecycleState())
+        assertEquals(OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED,
+            OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.toLifecycleState())
+        assertTrue(OcrPluginFailureKind.OCR_TIMEOUT.isOcrTimeoutKind())
+        assertFalse(OcrPluginFailureKind.REMOTE_CALL_FAILED.isOcrTimeoutKind())
+        assertTrue(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.requiresFreshOcrObservation())
+        assertFalse(OcrPluginFailureKind.REMOTE_CALL_FAILED.requiresFreshOcrObservation())
+        assertTrue(isColdLoadTimeoutSignal(IllegalStateException(OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL)))
+        assertFalse(isColdLoadTimeoutSignal(IllegalStateException("cold load timeout")))
+        assertTrue(isNativeInferenceTimeoutSignal(IllegalStateException(OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL)))
+        assertFalse(isNativeInferenceTimeoutSignal(IllegalStateException("native timeout")))
+    }
+
+    @Test
+    fun selectionAndDiscoveryRemainDeterministicAndReportDistinctFailureBoundaries() {
+        val v5 = PluginInfo().apply { variant = "v5" }
+        val v6 = PluginInfo().apply { variant = "v6-small" }
+        val candidates = listOf("z-plugin" to v6, "a-plugin" to v6, "v5-plugin" to v5)
+        assertEquals("a-plugin", OcrPluginSelection.selectDefault(candidates, { it.second }, { it.first })?.first)
+        val recommended = PluginInfo().apply { name = "recommended"; variant = "v6" }
+        val ordinary = PluginInfo().apply { name = "ordinary"; variant = "v6" }
+        assertEquals("z-plugin", OcrPluginSelection.selectDefault(
+            listOf("a-plugin" to ordinary, "z-plugin" to recommended), { it.second }, { it.first },
+            recommendedDefaultOf = { it?.name == "recommended" },
+        )?.first)
+        assertTrue(OcrPluginSelection.matches(
+            PluginInfo().apply { id = "plugin-id"; engine = "paddle"; variant = "v6" },
+            engineId = "plugin-id", engine = "paddle", variant = "v6", profile = null,
+        ))
+        assertFalse(OcrPluginSelection.matches(
+            PluginInfo().apply { id = "plugin-id"; engine = "paddle"; variant = "v5" },
+            engineId = "plugin-id", engine = "paddle", variant = "v6", profile = null,
+        ))
+        val noService = OcrPluginDiscoveryReport(emptyList(), 1, 0, 0, true, emptyList())
+        assertTrue(noService.diagnosticMessage().contains("不等同于确认 APK 未安装"))
+        val incompatible = OcrPluginDiscoveryReport(emptyList(), 1, 1, 0, true, emptyList(),
+            OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE)
+        assertTrue(incompatible.diagnosticMessage().contains("不兼容"))
+    }
+
+    @Test
+    fun diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics() {
+        assertTrue(OcrPluginDiagnosticWire.encode("INFO", 5, "OCR_ENGINE_STARTED") != null)
+        assertNull(OcrPluginDiagnosticWire.encode("INFO", 5,
+            "OCR_" + "x".repeat(OcrPluginDiagnosticWire.MAX_LINE_BYTES)))
+        assertNull(OcrPluginDiagnosticWire.decode("INFO|5|OCR_" + "x".repeat(OcrPluginDiagnosticWire.MAX_LINE_BYTES)))
+        assertNull(OcrPluginDiagnosticWire.decode("INFO|5|OCR_EVENT;message=/private/file.png"))
+
+        val decodeKey = OcrPerformanceDiagnostics.numericFields.first { it.first == "decodeMs" }.second
+        val detectionKey = OcrPerformanceDiagnostics.numericFields.first { it.first == "detectionMs" }.second
+        val recognitionKey = OcrPerformanceDiagnostics.numericFields.first { it.first == "recognitionMs" }.second
+        val seriesKey = OcrPerformanceDiagnostics.seriesFields.first().second
+        val formatted = OcrPerformanceDiagnostics.formatFields(
+            number = { key -> when (key) { decodeKey -> 0L; detectionKey -> 2L; recognitionKey -> 3L; else -> null } },
+            series = { if (it == seriesKey) "[640,640](+1)" else "/private/path" },
+        )
+        assertTrue(formatted.contains("decodeMs=0"))
+        assertTrue(formatted.contains("detectionMs=2"))
+        assertTrue(formatted.contains("recognitionMs=3"))
+        assertTrue(formatted.contains("engineLockWaitMs=UNAVAILABLE"))
+        assertTrue(formatted.contains("detInputShape=[640,640](+1)"))
+        assertTrue(formatted.contains("recInputShapes=UNAVAILABLE"))
+        assertTrue(OcrPerformanceDiagnostics.formatLineTimes((0L..18L).toList()).endsWith("(+3)"))
+
+        val slow = OcrSlowCallObservation(100)
+        assertNull(slow.claimSlowWarning(1_099))
+        assertEquals(1_000L, slow.claimSlowWarning(1_100))
+        assertNull(slow.claimSlowWarning(2_000))
+        slow.finish()
+        assertNull(slow.claimSlowWarning(3_000))
+        val nextAttempt = OcrSlowCallObservation(200)
+        assertNull(nextAttempt.claimSlowWarning(1_199))
+        assertEquals(1_000L, nextAttempt.claimSlowWarning(1_200))
     }
 }

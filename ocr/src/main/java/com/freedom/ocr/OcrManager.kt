@@ -64,6 +64,23 @@ internal fun isNativeInferenceTimeoutSignal(failure: Exception): Boolean =
 internal fun isColdLoadTimeoutSignal(failure: Exception): Boolean =
     failure is IllegalStateException && failure.message == OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL
 
+/** Shared host-side input contract for recognition and the FD writer's final boundary check. */
+internal fun isOcrImageWithinBudget(
+    width: Int,
+    height: Int,
+    allocationByteCount: Int,
+    isRecycled: Boolean,
+): Boolean = !isRecycled &&
+    width in 1..OcrPluginContract.MAX_IMAGE_DIMENSION &&
+    height in 1..OcrPluginContract.MAX_IMAGE_DIMENSION &&
+    width.toLong() * height.toLong() * 4L <= OcrPluginContract.MAX_IMAGE_BYTES &&
+    allocationByteCount.toLong() in 0L..OcrPluginContract.MAX_IMAGE_BYTES
+
+internal fun isOcrRecognitionOptionsSupported(cpuThreadNum: Int, detLongSize: Int, scoreThreshold: Float): Boolean =
+    cpuThreadNum in 1..8 &&
+        detLongSize in 1..OcrPluginContract.MAX_IMAGE_DIMENSION &&
+        scoreThreshold.isFinite() && scoreThreshold in 0f..1f
+
 /** Minimal, privacy-safe diagnostic fact emitted to Main's existing observation sink. */
 data class OcrDiagnosticEvent(
     val code: String,
@@ -249,20 +266,13 @@ class OcrManager(context: android.content.Context, hostVersionCode: Long) : Clos
             }
         }
         requireCurrentRead()
-        if (bitmap.isRecycled ||
-            bitmap.width !in 1..OcrPluginContract.MAX_IMAGE_DIMENSION ||
-            bitmap.height !in 1..OcrPluginContract.MAX_IMAGE_DIMENSION ||
-            bitmap.width.toLong() * bitmap.height.toLong() * 4L > OcrPluginContract.MAX_IMAGE_BYTES ||
-            bitmap.allocationByteCount > OcrPluginContract.MAX_IMAGE_BYTES
-        ) {
+        if (!isOcrImageWithinBudget(bitmap.width, bitmap.height, bitmap.allocationByteCount, bitmap.isRecycled)) {
             throw OcrPluginException("OCR 输入图片无效或超出传输预算", failureKind = OcrPluginFailureKind.OCR_INPUT_INVALID)
         }
         val cpuThreadNum = requestedOptions?.cpuThreadNum?.takeIf { it > 0 } ?: 2
         val detLongSize = requestedOptions?.detLongSize?.takeIf { it > 0 } ?: maxOf(bitmap.width, bitmap.height)
         val scoreThreshold = requestedOptions?.scoreThreshold ?: 0f
-        if (cpuThreadNum !in 1..8 || detLongSize !in 1..OcrPluginContract.MAX_IMAGE_DIMENSION ||
-            !scoreThreshold.isFinite() || scoreThreshold !in 0f..1f
-        ) {
+        if (!isOcrRecognitionOptionsSupported(cpuThreadNum, detLongSize, scoreThreshold)) {
             throw OcrPluginException("OCR 识别参数超出支持范围", failureKind = OcrPluginFailureKind.OCR_INPUT_INVALID)
         }
         val requestId = "ocr-${requestSequence.incrementAndGet()}"
@@ -944,12 +954,9 @@ class OcrManager(context: android.content.Context, hostVersionCode: Long) : Clos
     }
 
     private fun createImagePipe(bitmap: Bitmap): EncodedImagePipe {
-        require(!bitmap.isRecycled &&
-            bitmap.width in 1..OcrPluginContract.MAX_IMAGE_DIMENSION &&
-            bitmap.height in 1..OcrPluginContract.MAX_IMAGE_DIMENSION &&
-            bitmap.width.toLong() * bitmap.height.toLong() * 4L <= OcrPluginContract.MAX_IMAGE_BYTES &&
-            bitmap.allocationByteCount <= OcrPluginContract.MAX_IMAGE_BYTES
-        ) { "OCR 图片超出输入预算" }
+        require(isOcrImageWithinBudget(bitmap.width, bitmap.height, bitmap.allocationByteCount, bitmap.isRecycled)) {
+            "OCR 图片超出输入预算"
+        }
         // Encode while the calling batch still owns the bitmap. A timed-out pipe
         // writer can never access an image recycled by that batch.
         val encoded = BoundedImageBuffer()

@@ -103,7 +103,7 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
         require(release.versionCode > 0L) { "插件发行版缺少有效 versionCode" }
         val (apkUrl, expectedSha256) = release.assetForDevice()
         require(apkUrl.startsWith("https://")) { "插件 APK 下载地址必须使用 HTTPS" }
-        require(expectedSha256.matches(Regex("[0-9a-fA-F]{64}"))) { "插件 APK SHA-256 格式不合法" }
+        require(isValidOcrPluginSha256(expectedSha256)) { "插件 APK SHA-256 格式不合法" }
 
         val directory = File(appContext.filesDir, "ocr-plugin-apks").apply { mkdirs() }
         check(directory.isDirectory) { "无法创建插件 APK 缓存目录" }
@@ -111,17 +111,17 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
         val candidate = File.createTempFile("ocr-plugin-", ".apk", directory)
         try {
             downloadFile(apkUrl, candidate, MAX_PLUGIN_APK_BYTES)
-            require(sha256(candidate).equals(expectedSha256, ignoreCase = true)) {
+            require(matchesOcrPluginSha256(sha256(candidate), expectedSha256)) {
                 "OCR 插件 APK SHA-256 校验失败，已拒绝安装"
             }
             val archiveInfo = packageInfoFromArchive(candidate)
-            require(archiveInfo.packageName == packageName) { "下载的 APK 包名与插件目录不匹配" }
-            require(archiveInfo.versionName == release.versionName) { "下载的 APK versionName 与插件目录不匹配" }
+            require(ocrPluginPackageNameMatches(packageName, archiveInfo.packageName)) { "下载的 APK 包名与插件目录不匹配" }
+            require(ocrPluginVersionNameMatches(release.versionName, archiveInfo.versionName)) { "下载的 APK versionName 与插件目录不匹配" }
             val archiveVersionCode = if (Build.VERSION.SDK_INT >= 28) archiveInfo.longVersionCode else {
                 @Suppress("DEPRECATION")
                 archiveInfo.versionCode.toLong()
             }
-            require(archiveVersionCode == release.versionCode) { "下载的 APK versionCode 与插件目录不匹配" }
+            require(ocrPluginVersionCodeMatches(release.versionCode, archiveVersionCode)) { "下载的 APK versionCode 与插件目录不匹配" }
             require(sameOcrSignerSet(currentSignerDigests(hostSigningInfo()), currentSignerDigests(archiveInfo))) {
                 "下载的 OCR 插件 APK 发布者签名与 Freedom 不匹配"
             }
@@ -362,3 +362,18 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
 /** Empty or partially matching signer sets do not establish a companion identity. */
 internal fun sameOcrSignerSet(host: Set<String>, candidate: Set<String>): Boolean =
     host.isNotEmpty() && host == candidate
+
+internal fun ocrPluginPackageNameMatches(expected: String, actual: String?): Boolean =
+    expected == actual
+
+internal fun ocrPluginVersionNameMatches(expected: String, actual: String?): Boolean =
+    expected == actual
+
+internal fun ocrPluginVersionCodeMatches(expected: Long, actual: Long): Boolean =
+    expected > 0L && expected == actual
+
+internal fun isValidOcrPluginSha256(value: String): Boolean =
+    value.matches(Regex("[0-9a-fA-F]{64}"))
+
+internal fun matchesOcrPluginSha256(actual: String, expected: String): Boolean =
+    isValidOcrPluginSha256(actual) && isValidOcrPluginSha256(expected) && actual.equals(expected, ignoreCase = true)

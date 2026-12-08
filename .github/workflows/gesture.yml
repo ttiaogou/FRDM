@@ -37,11 +37,18 @@ jobs:
         run: |
           yes | sdkmanager --licenses >/dev/null
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Restore fixed PaddleOCR source and model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches/freedom-ocr
+          key: ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-${{ hashFiles('ocr-plugin/build.gradle.kts', 'ocr-plugin/src/main/assets/ocr-model-catalog.json') }}
+          restore-keys: |
+            ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
       - name: Run all current module tests
-        run: gradle --no-daemon --rerun-tasks --continue :accessibility:assembleDebug :accessibility:testDebugUnitTest :gesture:assembleDebug :gesture:testDebugUnitTest :observation:assembleDebug :observation:testDebugUnitTest :runtime:assembleDebug :runtime:testDebugUnitTest :input:assembleDebug :input:testDebugUnitTest :message:assembleDebug :message:testDebugUnitTest :app:testDebugUnitTest
+        run: gradle --no-daemon --rerun-tasks --continue :accessibility:assembleDebug :accessibility:testDebugUnitTest :gesture:assembleDebug :gesture:testDebugUnitTest :observation:assembleDebug :observation:testDebugUnitTest :runtime:assembleDebug :runtime:testDebugUnitTest :input:assembleDebug :input:testDebugUnitTest :message:assembleDebug :message:testDebugUnitTest :ocr-plugin-api:assembleDebug :ocr:testDebugUnitTest :ocr-plugin:testDebugUnitTest :app:testDebugUnitTest
       - name: Require actual registered test results
         run: python3 tools/architecture/verify.py --gradle-results
       - name: Upload Gradle test reports
@@ -62,6 +69,12 @@ jobs:
             input/build/reports/tests/**
             message/build/test-results/**
             message/build/reports/tests/**
+            ocr-plugin-api/build/test-results/**
+            ocr-plugin-api/build/reports/tests/**
+            ocr/build/test-results/**
+            ocr/build/reports/tests/**
+            ocr-plugin/build/test-results/**
+            ocr-plugin/build/reports/tests/**
             app/build/test-results/**
             app/build/reports/tests/**
           if-no-files-found: warn
@@ -106,12 +119,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Enable only when the actual Main OCR plugin and its build contract exist.
-  # No OCR dependencies, model downloads or plugin sources are introduced now.
+  # Paired debug artifacts are built on this runner so they share the configured development
+  # certificate, or the same runner-local Android debug key when no stable key is configured.
   build-ocr-plugin-apk:
     name: "Group 4 — Build OCR plugin debug APK"
-    if: ${{ false }}
-    needs: arch-guard
+    needs: [arch-guard, test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -125,11 +137,90 @@ jobs:
         run: |
           yes | sdkmanager --licenses >/dev/null
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Restore fixed PaddleOCR source and model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches/freedom-ocr
+          key: ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-${{ hashFiles('ocr-plugin/build.gradle.kts', 'ocr-plugin/src/main/assets/ocr-model-catalog.json') }}
+          restore-keys: |
+            ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build OCR plugin debug APK
-        run: gradle --no-daemon --build-cache :ocr-plugin:assembleDebug
+      - name: Restore configured development signing key
+        env:
+          FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -z "${FREEDOM_DEV_KEYSTORE_BASE64:-}" ]]; then
+            echo "FREEDOM_STABLE_SIGNING=NOT_CONFIGURED" >> "$GITHUB_ENV"
+            echo "::warning::Fixed development signing is not configured; paired artifacts use this runner's debug key and are not guaranteed cross-run update-compatible."
+          else
+            umask 077
+            key="$RUNNER_TEMP/freedom-dev.keystore"
+            printf '%s' "$FREEDOM_DEV_KEYSTORE_BASE64" | base64 --decode > "$key"
+            digest="$(keytool -exportcert -keystore "$key" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            echo "ORG_GRADLE_PROJECT_freedomDevStoreFile=$key" >> "$GITHUB_ENV"
+            echo "FREEDOM_DEV_SIGNER_SHA256=$digest" >> "$GITHUB_ENV"
+            echo "FREEDOM_STABLE_SIGNING=CONFIGURED" >> "$GITHUB_ENV"
+          fi
+      - name: Build paired Main and OCR debug APKs
+        run: gradle --no-daemon --build-cache :ocr-plugin-api:assembleDebug :ocr:assembleDebug :app:assembleDebug :ocr-plugin:assembleDebug
+      - name: Verify app graph does not include OCR SDK/model preparation
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle --no-daemon :app:assembleDebug --dry-run --console=plain | tee app-task-graph.txt
+          if grep -E 'preparePaddleOcrSdk|prepareBundledOcrModels|:ocr-plugin:' app-task-graph.txt; then
+            echo "Main app task graph unexpectedly includes plugin SDK or model tasks" >&2
+            exit 1
+          fi
+      - name: Verify paired APK signatures and record delivery evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          app_apk=app/build/outputs/apk/debug/app-debug.apk
+          plugin_apk=ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
+          apksigner="$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
+          app_info="$RUNNER_TEMP/app-signature.txt"
+          plugin_info="$RUNNER_TEMP/plugin-signature.txt"
+          "$apksigner" verify --verbose --print-certs "$app_apk" > "$app_info"
+          "$apksigner" verify --verbose --print-certs "$plugin_apk" > "$plugin_info"
+          app_cert="$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' "$app_info")"
+          plugin_cert="$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' "$plugin_info")"
+          [[ "$app_cert" =~ ^[0-9a-fA-F]{64}$ && "$plugin_cert" =~ ^[0-9a-fA-F]{64}$ ]]
+          [[ "${app_cert,,}" == "${plugin_cert,,}" ]]
+          if [[ -n "${FREEDOM_DEV_SIGNER_SHA256:-}" ]]; then
+            [[ "${app_cert,,}" == "$FREEDOM_DEV_SIGNER_SHA256" ]]
+            echo "paired signer matches configured development certificate"
+          else
+            echo "paired signer is runner-local only; cross-run update compatibility is not established"
+          fi
+          mkdir -p ocr-paired-delivery
+          cp "$app_apk" "$plugin_apk" ocr-paired-delivery/
+          app_hash="$(sha256sum "$app_apk" | cut -d' ' -f1)"
+          plugin_hash="$(sha256sum "$plugin_apk" | cut -d' ' -f1)"
+          app_version="$("$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$app_apk" | sed -n '1p')"
+          plugin_version="$("$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$plugin_apk" | sed -n '1p')"
+          {
+            echo "commit=${GITHUB_SHA}"
+            echo "app_sha256=$app_hash"
+            echo "plugin_sha256=$plugin_hash"
+            echo "signer_sha256=${app_cert,,}"
+            echo "stable_signing=${FREEDOM_STABLE_SIGNING:-NOT_CONFIGURED}"
+            echo "app=$app_version"
+            echo "plugin=$plugin_version"
+          } > ocr-paired-delivery/evidence.txt
+          cat ocr-paired-delivery/evidence.txt
+      - name: Upload paired OCR candidate APKs and evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: Freedom-OCR-paired-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ocr-paired-delivery/*.apk
+            ocr-paired-delivery/evidence.txt
+          if-no-files-found: error
+          retention-days: 14
 
   codeql:
     name: "Group 4 — Java and Kotlin CodeQL analysis"
@@ -163,7 +254,7 @@ jobs:
           build-mode: manual
           queries: security-extended,security-and-quality
       - name: Compile current Main modules for CodeQL
-        run: gradle --no-daemon --no-build-cache :accessibility:compileDebugKotlin :accessibility:compileDebugJavaWithJavac :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac :observation:compileDebugKotlin :observation:compileDebugJavaWithJavac :runtime:compileDebugKotlin :runtime:compileDebugJavaWithJavac :input:compileDebugKotlin :input:compileDebugJavaWithJavac :message:compileDebugKotlin :message:compileDebugJavaWithJavac :app:compileDebugKotlin :app:compileDebugJavaWithJavac
+        run: gradle --no-daemon --no-build-cache :accessibility:compileDebugKotlin :accessibility:compileDebugJavaWithJavac :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac :observation:compileDebugKotlin :observation:compileDebugJavaWithJavac :runtime:compileDebugKotlin :runtime:compileDebugJavaWithJavac :input:compileDebugKotlin :input:compileDebugJavaWithJavac :message:compileDebugKotlin :message:compileDebugJavaWithJavac :ocr-plugin-api:compileDebugKotlin :ocr-plugin-api:compileDebugJavaWithJavac :ocr:compileDebugKotlin :ocr:compileDebugJavaWithJavac :app:compileDebugKotlin :app:compileDebugJavaWithJavac :ocr-plugin:compileDebugKotlin :ocr-plugin:compileDebugJavaWithJavac
       - name: Analyze Kotlin and Java
         uses: github/codeql-action/analyze@v4
         with:

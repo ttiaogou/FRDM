@@ -13,4 +13,4 @@
 | MSG-01 | Main 独立文本输入首次建设；IN01–04，唯一授权编辑器读写、输入安全与回读 | CI 47978453216 已通过（架构、登记测试、Freedom debug APK）；真实 Android/陌陌输入设备 NOT_RUN，不核销 |
 
 | MSG-02 | Main 独立消息解析首次建设（MP01–08、MP09 正文屏幕区域） | PARTIAL_DEFERRED（用户确认延期补齐）；源码 82995457，CI 47981464077 架构及全量登记测试已通过，APK 待核；节点解析与 Unicode 分离已施工；待统一截图/OCR 合入后补 MP09 位图映射、真实 OCR 接线、MP10–12 视觉图形与文字分离、识别结果投影及附加识别；动态/互动卡精确分类、真机验证待补；MP13 无缓存。不核销，不增加施工批次。 |
-| MAIN-OCR-01 | Main 独立 OCR 插件、宿主及现有 UI/观测接线 | IN_PROGRESS；OCR-01 `65a3ccb9`、OCR-02 `56f8a6b8` 完成；OCR-03 已实现 UI/系统交互/现有 Observation 接线，单测及编译通过；OCR-04 全量门禁、CI/配套签名/剥离验证及设备/发行矩阵待完成 |
+| MAIN-OCR-01 | Main 独立 OCR 插件、宿主及现有 UI/观测接线 | OCR_BLOCKED；OCR-01 `65a3ccb9`、OCR-02 `56f8a6b8`、OCR-03 `eb70b547` 及 OCR-04 `427302a7` 本地实现/回归/构建/签名/隔离退役验证完成；app 实际 minSdk 26 与任务要求 API 23–25 冲突，D01–D11 NOT_RUN，线上 catalog 和固定跨次签名配置待核验，CodeQL 按当前策略禁用；OCR-04 远端 push/CI 待执行 |
