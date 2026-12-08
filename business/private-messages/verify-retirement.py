@@ -62,7 +62,7 @@ def retire(root):
     run(root, sys.executable, "tools/architecture/verify.py")
 
     # All retained registered modules, plus actual host and independent OCR APK compilation.
-    tasks = sorted({f":{module}:{report.split('/')[-1]}"
+    tasks = sorted({f":{Path(module).name}:{report.split('/')[-1]}"
                     for entry in data["gradle"]
                     for module, report in [entry["report"].split("/build/", 1)]})
     run(root, "gradle", "--no-daemon", "--build-cache",

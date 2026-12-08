@@ -5,3 +5,5 @@ include(":gesture", ":accessibility", ":observation", ":runtime", ":input", ":me
 include(":private-messages")
 project(":private-messages").projectDir = file("business/private-messages")
 include(":reading")
+include(":dynamic-browsing")
+project(":dynamic-browsing").projectDir = file("business/dynamic-browsing")

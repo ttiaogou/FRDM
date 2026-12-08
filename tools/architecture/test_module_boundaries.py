@@ -529,3 +529,19 @@ class ModuleBoundariesTest(unittest.TestCase):
             candidate.write_text(code, encoding="utf-8")
             with self.subTest(code=code), self.assertRaises(AssertionError):
                 verify.reading_boundary(self.root)
+
+    def test_dynamic_browsing_rejects_private_implementation_and_platform_ownership(self):
+        module = self.root / "business/dynamic-browsing"
+        for name in ("main/DynamicFeed.kt", "main/DynamicBrowsingBusiness.kt", "test/DynamicFeedTest.kt",
+                     "test/fixtures/feed.tsv", "test/fixtures/mixed-ad.tsv", "test/fixtures/mixed-room.tsv"):
+            path = module / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
+        (self.root / "settings.gradle.kts").write_text('include(":dynamic-browsing")\nproject(":dynamic-browsing").projectDir = file("business/dynamic-browsing")', encoding="utf-8")
+        (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))', encoding="utf-8")
+        verify.dynamic_browsing_boundary(self.root)
+        source = module / "main/DynamicFeed.kt"
+        for code in ("import com.freedom.runtime.control.PublicRuntimeImpl", "import android.view.View", "val x = ScheduledExecutorService()"):
+            source.write_text(code, encoding="utf-8")
+            with self.subTest(code=code), self.assertRaises(AssertionError):
+                verify.dynamic_browsing_boundary(self.root)

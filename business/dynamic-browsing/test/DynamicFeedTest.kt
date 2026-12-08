@@ -1,0 +1,238 @@
+package com.freedom.business.dynamicbrowsing
+
+import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.ReadRejection
+import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.accessibility.api.WindowSnapshot
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
+import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
+import com.freedom.gesture.api.GestureResult
+import com.freedom.gesture.api.GestureStatus
+import com.freedom.runtime.api.ActionResult
+import com.freedom.runtime.api.ChildResult
+import com.freedom.runtime.api.OperationLease
+import com.freedom.runtime.api.PageSnapshot
+import com.freedom.runtime.api.PublicRuntime
+import com.freedom.runtime.api.RuntimeActionReceipt
+import com.freedom.runtime.api.RuntimeRoundOutcome
+import com.freedom.runtime.api.RuntimeGeneration
+import org.junit.Test
+import java.lang.reflect.Proxy
+
+class DynamicFeedTest {
+    private val window = ScreenBounds(0, 0, 720, 1600)
+
+    private fun snapshot(root: NodeSnapshot, version: Long = 1, at: Long = 1_000,
+                         bounds: ScreenBounds = window, partial: ReadRejection? = null) = PageSnapshot(
+        version, RuntimeGeneration(1), 1, 1,
+        WindowSnapshot(1, "com.immomo.momo", 1, bounds, true, true), at, root, version, partial
+    )
+
+    private fun fixture(name: String): NodeSnapshot {
+        val rows = checkNotNull(javaClass.getResourceAsStream("/$name.tsv")).bufferedReader().use { it.readLines() }
+        var index = 0
+        fun parse(): NodeSnapshot {
+            val fields = rows[index++].split('\t', limit = 6)
+            val depth = fields[0].toInt()
+            val (l, t, r, b) = fields[3].split(',').map(String::toInt)
+            val flags = fields[4]
+            val children = mutableListOf<NodeSnapshot>()
+            while (index < rows.size && rows[index].substringBefore('\t').toInt() > depth) children += parse()
+            return NodeSnapshot(fields[1], fields[2].ifBlank { null }, fields[5].ifBlank { null }, null,
+                ScreenBounds(l, t, r, b), 'v' in flags, 'c' in flags, children, false,
+                editable = 'i' in flags, enabled = 'e' in flags, longClickable = 'l' in flags,
+                scrollable = 'r' in flags, selected = 's' in flags, canScrollForward = 'f' in flags,
+                canScrollBackward = 'b' in flags, hasClickAction = 'a' in flags)
+        }
+        return parse().also { check(index == rows.size) }
+    }
+
+    private fun NodeSnapshot.copyNode(
+        children: List<NodeSnapshot> = this.children, text: String? = this.text,
+        bounds: ScreenBounds = this.bounds, selected: Boolean = this.selected,
+        forward: Boolean? = this.canScrollForward, scrollable: Boolean = this.scrollable
+    ) = NodeSnapshot(className, viewId, text, contentDescription, bounds, visibleToUser, clickable, children,
+        truncated, editable, enabled, password, longClickable, scrollable, selected, forward, canScrollBackward,
+        focusable, hasClickAction)
+
+    private fun NodeSnapshot.transform(f: (NodeSnapshot) -> NodeSnapshot): NodeSnapshot =
+        f(copyNode(children = children.map { it.transform(f) }))
+
+    private fun NodeSnapshot.isList() = className?.endsWith("RecyclerView") == true && visibleToUser && bounds.valid()
+
+    @Test fun realFeedAndMixedRowsUsePositiveStructure() {
+        val feed = checkNotNull(DynamicFeed.read(snapshot(fixture("feed"))))
+        check(feed.cards.map { it.slot } == listOf(0, 1))
+        check(feed.cards[0].safeRegions == listOf(ScreenBounds(30, 302, 690, 343),
+            ScreenBounds(30, 359, 246, 575), ScreenBounds(252, 359, 468, 575),
+            ScreenBounds(30, 580, 246, 796), ScreenBounds(252, 580, 468, 796)))
+        val ad = checkNotNull(DynamicFeed.read(snapshot(fixture("mixed-ad"))))
+        check(ad.cards.map { it.slot } == listOf(2))
+        val room = checkNotNull(DynamicFeed.read(snapshot(fixture("mixed-room"))))
+        check(room.cards.map { it.slot } == listOf(2))
+        for (card in room.cards) for (region in card.safeRegions) check(region.intersect(room.viewport) == region)
+    }
+
+    @Test fun admissionDoesNotRequireTextCardsOrScrollability() {
+        val empty = fixture("feed").transform {
+            when {
+                it.isList() -> it.copyNode(children = emptyList(), forward = false, scrollable = false)
+                else -> it.copyNode(text = null)
+            }
+        }
+        val feed = checkNotNull(DynamicFeed.read(snapshot(empty)))
+        check(feed.cards.isEmpty())
+        val cursor = FeedCursor()
+        check(cursor.select(feed) == null)
+        check(!cursor.atBottom(feed, snapshot(empty)))
+        check(!cursor.atBottom(feed, snapshot(empty, 2, 2_000)))
+        val nested = fixture("feed").transform { n ->
+            if (n.isList()) n.copyNode(children = n.children + NodeSnapshot(
+                "androidx.recyclerview.widget.RecyclerView", null, null, null, n.bounds,
+                true, false, emptyList(), false, enabled = true, scrollable = true
+            )) else n
+        }
+        check(DynamicFeed.read(snapshot(nested)) != null)
+        val textless = fixture("feed").transform { it.copyNode(text = null) }
+        check(DynamicFeed.read(snapshot(textless))?.cards?.size == 2)
+        val wrongTab = fixture("feed").transform {
+            if (it.viewId?.endsWith("/tab_title") == true) it.copyNode(selected = it.text == "附近") else it
+        }
+        check(DynamicFeed.read(snapshot(wrongTab)) == null)
+        check(DynamicFeed.confirmedDeparture(snapshot(wrongTab)))
+        check(DynamicFeed.read(snapshot(fixture("feed"), partial = ReadRejection.BUDGET_NODES)) == null)
+    }
+
+    @Test fun positiveRegionsExcludeIndependentControlsAndScaleWithEvidence() {
+        val raw = fixture("feed")
+        val overlay = NodeSnapshot("android.widget.FrameLayout", null, null, null,
+            ScreenBounds(200, 300, 500, 450), true, true, emptyList(), false, enabled = true)
+        val covered = raw.copyNode(children = raw.children + overlay)
+        val feed = checkNotNull(DynamicFeed.read(snapshot(covered)))
+        check(feed.cards.first().safeRegions.none { it.intersect(overlay.bounds) != null })
+        check(feed.cards.first().safeRegions.isNotEmpty())
+        val all = overlay.copyNode(bounds = window)
+        check(DynamicFeed.read(snapshot(raw.copyNode(children = raw.children + all)))?.cards?.isEmpty() == true)
+        val scaled = raw.transform { n -> n.copyNode(bounds = n.bounds.let {
+            ScreenBounds(it.left * 2, it.top * 2, it.right * 2, it.bottom * 2)
+        }) }
+        val larger = checkNotNull(DynamicFeed.read(snapshot(scaled, bounds = ScreenBounds(0, 0, 1440, 3200))))
+        check(larger.cards.first().safeRegions.first() == ScreenBounds(60, 604, 1380, 686))
+        val textOnly = raw.transform { n ->
+            if (n.kindForTest("ViewGroup") && n.bounds == ScreenBounds(0, 302, 720, 796)) {
+                n.copyNode(children = n.children.take(1))
+            } else n
+        }
+        check(DynamicFeed.read(snapshot(textOnly))?.cards?.first()?.safeRegions == listOf(ScreenBounds(30, 302, 690, 343)))
+    }
+
+    @Test fun cursorAdvancesOnlyAfterReturnAndDoesNotDeduplicateNewViewport() {
+        val feed = checkNotNull(DynamicFeed.read(snapshot(fixture("feed"))))
+        val cursor = FeedCursor()
+        val first = checkNotNull(cursor.select(feed))
+        check(cursor.select(feed) == first)
+        cursor.returned(feed, first.slot)
+        val second = checkNotNull(cursor.select(feed))
+        check(second.slot == 1)
+        cursor.returned(feed, second.slot)
+        check(cursor.select(feed) == null)
+        // A confirmed new viewport may have repeated cards; every visible card is eligible again.
+        cursor.newViewport(feed)
+        check(cursor.select(feed) == first)
+    }
+
+    @Test fun endRequiresFreshStableForwardEvidenceAndNonemptyList() {
+        val raw = fixture("feed")
+        val bottom = raw.transform { if (it.isList()) it.copyNode(forward = false) else it }
+        val page = snapshot(bottom)
+        val feed = checkNotNull(DynamicFeed.read(page))
+        val cursor = FeedCursor()
+        cursor.select(feed)
+        check(!cursor.atBottom(feed, page))
+        check(!cursor.atBottom(feed, snapshot(bottom, 2, 1_100)))
+        check(cursor.atBottom(feed, snapshot(bottom, 3, 1_500)))
+        val unknown = raw.transform { if (it.isList()) it.copyNode(forward = null) else it }
+        val unconfirmed = checkNotNull(DynamicFeed.read(snapshot(unknown)))
+        check(!cursor.atBottom(unconfirmed, snapshot(unknown, 4, 2_000)))
+        val loading = feed.copy(loading = true)
+        check(!cursor.atBottom(loading, snapshot(bottom, 5, 3_000)))
+    }
+
+    /** Test only: issue a detached fake lease and observe the real business API calls.
+     * The process runtime's actual authorization and dispatch are verified at DB-04. */
+    private class RuntimeHarness(var page: PageSnapshot) {
+        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java).newInstance("dynamic-browsing", page.generation, "test-lease")
+        val requests = mutableListOf<GestureIntentRequest>()
+        var released = 0
+        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "refreshPage" -> AccessibilityReadResult.Success(page)
+                "isCurrent" -> args[0] === lease && released == 0
+                "isPageCurrent" -> args[0] === lease && args[1] === page && released == 0
+                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                "submitAction" -> {
+                    check(args[0] === lease && args[1] == page.version)
+                    val request = args[2] as GestureIntentRequest
+                    requests += request
+                    ActionResult.Submitted(request.id)
+                }
+                "release" -> {
+                    check(args[0] === lease && args[1] == RuntimeRoundOutcome.COMPLETE)
+                    released++
+                    true
+                }
+                else -> error("Unexpected runtime call: ${method.name}")
+            }
+        } as PublicRuntime
+    }
+
+    @Test fun authorizedScrollWaitsForReceiptAndFreshViewport() {
+        val root = fixture("feed")
+        val h = RuntimeHarness(snapshot(root))
+        val business = DynamicBrowsingBusiness(h.runtime)
+        check(business.admissionRejection(h.page) == null)
+        for (slot in 0..1) {
+            val selected = business.advance(h.lease) as ListStep.Selected
+            check(selected.card.slot == slot)
+            check(!business.acceptReturned(h.lease, selected, ChildResult(ChildResult.Status.FAILED, false), h.page))
+            check(business.acceptReturned(h.lease, selected, ChildResult(ChildResult.Status.COMPLETED, true), h.page))
+        }
+        check(business.advance(h.lease) == ListStep.Scrolling)
+        val request = h.requests.single()
+        check((request.intent as GestureIntent.VerticalSwipe).direction == VerticalSwipeDirection.UP)
+        check(business.advance(h.lease) == ListStep.Waiting)
+        business.onActionResult(RuntimeActionReceipt(h.lease, h.page.version, GestureResult("wrong", GestureStatus.COMPLETED)))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        business.onActionResult(RuntimeActionReceipt(h.lease, h.page.version, GestureResult(request.id, GestureStatus.COMPLETED)))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.page = snapshot(fixture("mixed-ad"), 2, 2_000)
+        check((business.advance(h.lease) as ListStep.Selected).card.slot == 2)
+        check(h.requests.size == 1)
+    }
+
+    @Test fun completedVisitDoesNotImmediatelyReadmit() {
+        val root = fixture("feed").transform { if (it.isList()) it.copyNode(forward = false) else it }
+        val h = RuntimeHarness(snapshot(root))
+        val business = DynamicBrowsingBusiness(h.runtime)
+        for (slot in 0..1) {
+            val selected = business.advance(h.lease) as ListStep.Selected
+            check(selected.card.slot == slot)
+            check(business.acceptReturned(h.lease, selected, ChildResult(ChildResult.Status.COMPLETED, true), h.page))
+        }
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.page = snapshot(root, 2, 1_600)
+        check(business.advance(h.lease) == ListStep.Complete && h.released == 1)
+        check(business.admissionRejection(h.page) != null)
+        check(h.requests.isEmpty())
+        business.onPage(snapshot(root.transform {
+            if (it.viewId?.endsWith("/tab_title") == true) it.copyNode(selected = it.text == "附近") else it
+        }))
+        check(business.admissionRejection(h.page) == null)
+    }
+
+    private fun NodeSnapshot.kindForTest(name: String) = className?.substringAfterLast('.') == name
+}

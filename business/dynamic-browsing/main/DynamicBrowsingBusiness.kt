@@ -1,0 +1,199 @@
+package com.freedom.business.dynamicbrowsing
+
+import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.ReadRejection
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.gesture.GestureExecutionContext
+import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
+import com.freedom.gesture.api.GestureStatus
+import com.freedom.runtime.api.ActionResult
+import com.freedom.runtime.api.ChildResult
+import com.freedom.runtime.api.OperationLease
+import com.freedom.runtime.api.PageSnapshot
+import com.freedom.runtime.api.PublicRuntime
+import com.freedom.runtime.api.RuntimeActionReceipt
+import com.freedom.runtime.api.RuntimeBusiness
+import com.freedom.runtime.api.RuntimeGeneration
+import com.freedom.runtime.api.RuntimeRoundOutcome
+import java.util.UUID
+
+/** No content fingerprint or historical deduplication: only the current viewport cursor. */
+internal class FeedCursor {
+    private var shape: FeedShape? = null
+    private var nextSlot = 0
+    private var bottomVersion: Long? = null
+    private var bottomAt = 0L
+
+    fun select(feed: DynamicFeed): DynamicCard? {
+        if (shape != feed.shape) newViewport(feed)
+        return feed.cards.firstOrNull { it.slot >= nextSlot }
+    }
+
+    fun returned(feed: DynamicFeed, slot: Int) {
+        if (shape == feed.shape) nextSlot = slot + 1 else newViewport(feed)
+    }
+
+    fun newViewport(feed: DynamicFeed) {
+        shape = feed.shape
+        nextSlot = 0
+        bottomVersion = null
+    }
+
+    fun atBottom(feed: DynamicFeed, page: PageSnapshot): Boolean {
+        if (feed.forward != false || feed.loading || feed.shape.rows.isEmpty()) {
+            bottomVersion = null
+            return false
+        }
+        val first = bottomVersion
+        if (first == null) {
+            bottomVersion = page.version
+            bottomAt = page.capturedAtMillis
+            return false
+        }
+        return page.version > first && page.capturedAtMillis - bottomAt >= 500L
+    }
+}
+
+internal sealed interface ListStep {
+    data class Selected(val page: PageSnapshot, val card: DynamicCard) : ListStep
+    data object Scrolling : ListStep
+    data object Complete : ListStep
+    data object Waiting : ListStep
+}
+
+/** DB-02 owns only the feed. The child is added in DB-03 and process registration in DB-04. */
+class DynamicBrowsingBusiness(private val runtime: PublicRuntime) : RuntimeBusiness {
+    override val id = "dynamic-browsing"
+    override val needsPageText = true
+    // Not registered or automatically scheduled until the detail transaction is implemented.
+    private var owner: OperationLease? = null
+    private var cursor = FeedCursor()
+    private var ended: RuntimeGeneration? = null
+    private var selection: ListStep.Selected? = null
+
+    private class Pending(val owner: OperationLease, val version: Long, val actionId: String, val shape: FeedShape) {
+        var status: GestureStatus? = null
+        var drained = false
+        var stableVersion: Long? = null
+        var stableAt = 0L
+    }
+    private var pending: Pending? = null
+
+    @Synchronized override fun admissionRejection(page: PageSnapshot): String? {
+        observeVisit(page)
+        if (ended == page.generation) return "ADMISSION_IDLE"
+        return if (DynamicFeed.read(page) != null) null else "DYNAMIC_HOME_UNCONFIRMED"
+    }
+
+    @Synchronized override fun onPage(snapshot: PageSnapshot) = observeVisit(snapshot)
+
+    private fun observeVisit(page: PageSnapshot) {
+        if (ended != null && (ended != page.generation || DynamicFeed.confirmedDeparture(page))) ended = null
+    }
+
+    @Synchronized override fun onPageUnavailable(reason: ReadRejection) {
+        if (reason == ReadRejection.NOT_TARGET) ended = null
+    }
+
+    @Synchronized override fun onActionResult(receipt: RuntimeActionReceipt) {
+        val action = pending ?: return
+        if (receipt.authorization === action.owner && receipt.pageVersion == action.version &&
+            receipt.result.id == action.actionId) {
+            action.status = receipt.result.status
+            if (receipt.result.status != GestureStatus.UNKNOWN) action.drained = true
+        }
+    }
+
+    @Synchronized override fun onActionChannelReleased(actionId: String) {
+        pending?.takeIf { it.actionId == actionId }?.drained = true
+    }
+
+    /** Runs only under an issued root authorization; the selected card is not clicked here. */
+    internal fun advance(lease: OperationLease): ListStep {
+        if (lease.businessId != id || !runtime.isCurrent(lease)) return ListStep.Waiting
+        val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return ListStep.Waiting
+        return advance(lease, page)
+    }
+
+    @Synchronized private fun advance(lease: OperationLease, page: PageSnapshot): ListStep {
+        if (!runtime.isCurrent(lease) || !runtime.isPageCurrent(lease, page)) return ListStep.Waiting
+        if (owner !== lease) {
+            owner = lease
+            cursor = FeedCursor()
+            pending = null
+            selection = null
+        }
+        val feed = DynamicFeed.read(page) ?: return ListStep.Waiting
+        pending?.let { action ->
+            val status = action.status ?: return ListStep.Waiting
+            if (!action.drained || page.version <= action.version) return ListStep.Waiting
+            when {
+                status == GestureStatus.NOT_DISPATCHED -> Unit
+                action.shape != feed.shape -> cursor.newViewport(feed)
+                feed.loading -> return ListStep.Waiting
+                else -> {
+                    val stable = action.stableVersion
+                    if (stable == null) {
+                        action.stableVersion = page.version
+                        action.stableAt = page.capturedAtMillis
+                        return ListStep.Waiting
+                    }
+                    if (page.version <= stable || page.capturedAtMillis - action.stableAt < 500L) return ListStep.Waiting
+                    // Recompute from two fresh, stable viewport observations after the physical slot
+                    // drains. No unknown action is replayed and unchanged geometry is not an end proof.
+                }
+            }
+            pending = null
+        }
+        val card = cursor.select(feed)
+        if (card != null) {
+            // Always deliver the newest safe geometry. Parent must authorize a child with this exact page.
+            return ListStep.Selected(page, card).also { selection = it }
+        }
+        selection = null
+        if (cursor.atBottom(feed, page)) {
+            ended = page.generation
+            if (runtime.release(lease, RuntimeRoundOutcome.COMPLETE)) return ListStep.Complete
+            ended = null
+            return ListStep.Waiting
+        }
+        if (feed.loading || feed.forward == false || !feed.scrollable) return ListStep.Waiting
+        val region = feed.scrollRegion ?: return ListStep.Waiting
+        val coordinates = runtime.gestureCoordinates(lease, page) ?: return ListStep.Waiting
+        val actionId = UUID.randomUUID().toString()
+        pending = Pending(lease, page.version, actionId, feed.shape)
+        val request = GestureIntentRequest(
+            actionId,
+            GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),
+                VerticalSwipeDirection.UP, 520L),
+            GestureExecutionContext(coordinates), "dynamic-list-scroll"
+        )
+        return when (val result = runtime.submitAction(lease, page.version, request)) {
+            is ActionResult.Submitted -> ListStep.Scrolling
+            is ActionResult.Rejected -> {
+                // A submission exception may leave the runtime's physical action unresolved.
+                if (result.reason != ActionResult.Reason.ACTION_PENDING) pending = null
+                ListStep.Waiting
+            }
+        }
+    }
+
+    /** Only a completed child with a verified return to the real feed consumes the slot. */
+    @Synchronized internal fun acceptReturned(lease: OperationLease, chosen: ListStep.Selected,
+                                               result: ChildResult, page: PageSnapshot): Boolean {
+        if (owner !== lease || selection !== chosen || !runtime.isCurrent(lease) ||
+            !runtime.isPageCurrent(lease, page) || result.status != ChildResult.Status.COMPLETED ||
+            !result.returnedToParent) return false
+        val feed = DynamicFeed.read(page) ?: return false
+        cursor.returned(feed, chosen.card.slot)
+        selection = null
+        return true
+    }
+
+    override fun execute(lease: OperationLease): Long? = when (advance(lease)) {
+        ListStep.Scrolling, ListStep.Complete -> 500L
+        is ListStep.Selected, ListStep.Waiting -> null
+    }
+}
