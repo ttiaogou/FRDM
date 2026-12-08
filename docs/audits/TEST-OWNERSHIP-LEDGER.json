@@ -1,6 +1,16 @@
 {
   "gradle": [
     {
+      "path": "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityEventDispatcherTest.kt",
+      "owner": "A05",
+      "report": "accessibility/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.accessibility.AccessibilityEventDispatcherTest",
+      "cases": [
+        "duplicateContentEventsAreCoalescedPerWindowAndGeneration",
+        "windowEventsAreNeverCoalescedAsContentNoise"
+      ]
+    },
+    {
       "path": "gesture/test/GestureStandaloneTest.kt",
       "owner": "B04",
       "report": "gesture/build/test-results/testDebugUnitTest",

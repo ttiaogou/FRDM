@@ -10,14 +10,14 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.accessibility.api.*
-import java.util.concurrent.CopyOnWriteArrayList
+import com.freedom.accessibility.event.AccessibilityEventDispatcher
 import java.util.concurrent.atomic.AtomicLong
 
 class FreedomAccessibilityService : AccessibilityService() {
     private val connectionGeneration = AtomicLong(0)
     private val sequence = AtomicLong(0)
     private val configurationGeneration = AtomicLong(0)
-    private val observers = CopyOnWriteArrayList<AccessibilityObserver>()
+    private val dispatcher = AccessibilityEventDispatcher()
     private var target: AccessibilityTarget? = null
     private var worker: HandlerThread? = null
     private var workerHandler: Handler? = null
@@ -46,7 +46,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         if (!initialized || currentTarget == null || source != currentTarget.packageName) return
         val normalized = NormalizedAccessibilityEvent(event.eventType, source, event.windowId, event.eventTime,
             sequence.incrementAndGet(), connectionGeneration.get(), configurationGeneration.get(), event.contentChangeTypes)
-        workerHandler?.post { observers.forEach { observer -> runCatching { observer.onEvent(normalized) } } }
+        workerHandler?.post { dispatcher.dispatch(normalized) }
     }
 
     override fun onInterrupt() = Unit
@@ -56,7 +56,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        observers.clear(); stopWorker(); initialized = false; connectionGeneration.incrementAndGet(); super.onDestroy()
+        dispatcher.clear(); stopWorker(); initialized = false; connectionGeneration.incrementAndGet(); super.onDestroy()
     }
 
     private fun stopWorker() {
@@ -107,7 +107,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
         override fun subscribe(observer: AccessibilityObserver): AutoCloseable {
             if (status().availability == AccessibilityAvailability.NOT_AUTHORIZED) return AutoCloseable {}
-            observers += observer; return AutoCloseable { observers -= observer }
+            dispatcher.add(observer); return AutoCloseable { dispatcher.remove(observer) }
         }
         override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
             if (status().availability != AccessibilityAvailability.READY) return AccessibilityReadResult.Rejected(ReadRejection.NOT_READY)
