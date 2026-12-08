@@ -532,7 +532,11 @@
         "cursorAdvancesOnlyAfterReturnAndDoesNotDeduplicateNewViewport",
         "endRequiresFreshStableForwardEvidenceAndNonemptyList",
         "authorizedScrollWaitsForReceiptAndFreshViewport",
-        "completedVisitDoesNotImmediatelyReadmit"
+        "completedVisitDoesNotImmediatelyReadmit",
+        "ordinaryDetailsRetainIdentityAfterScrollAndDetectRealEnd",
+        "imageCommentAndVideoContainersUseTheirOwnControls",
+        "videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe",
+        "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay"
       ]
     }
   ],

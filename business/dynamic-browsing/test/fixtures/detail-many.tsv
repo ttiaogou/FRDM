@@ -1,0 +1,139 @@
+0	android.widget.FrameLayout		0,0,720,1600	ve	
+1	android.widget.LinearLayout		0,0,720,1600	ve	
+2	android.widget.FrameLayout		0,0,720,1600	ve	
+3	android.widget.LinearLayout	com.immomo.momo:id/action_bar_root	0,0,720,1600	ve	
+4	android.widget.FrameLayout	android:id/content	0,0,720,1600	ve	
+5	android.widget.FrameLayout		0,0,720,1600	ve	
+6	android.widget.FrameLayout		0,0,720,1600	ve	
+7	android.view.View		0,0,720,1600	ve	
+7	android.widget.FrameLayout		0,0,720,1600	ve	
+8	android.widget.FrameLayout		0,0,720,1600	ve	
+9	android.widget.FrameLayout		0,0,720,1600	ve	
+10	android.widget.FrameLayout		0,0,720,158	ve	
+11	android.widget.FrameLayout		0,58,720,158	ve	
+12	android.view.ViewGroup		0,58,466,158	ve	
+13	android.widget.ImageView		30,72,92,144	veca	
+13	android.widget.FrameLayout		92,58,192,158	veca	
+14	android.widget.FrameLayout		92,58,192,158	ve	
+15	android.widget.ImageView		102,68,182,148	ve	
+15	android.widget.FrameLayout		150,116,182,148	ve	
+16	android.widget.ImageView		158,124,174,140	ve	
+13	android.view.ViewGroup		192,70,466,146	veca	
+14	android.view.ViewGroup		192,70,400,113	ve	
+15	android.widget.TextView		192,70,352,113	veca	sample-22
+15	android.widget.ImageView		362,76,392,106	veca	
+15	android.widget.LinearLayout		400,91,400,91	e	
+14	android.widget.TextView		192,113,364,146	ve	sample-25
+12	android.widget.TextView		472,78,588,138	veca	关注
+12	android.widget.ImageView		618,72,690,144	veca	
+10	android.view.ViewGroup		0,144,720,1600	v	
+11	androidx.recyclerview.widget.RecyclerView		0,144,720,1600	verf	
+12	android.widget.FrameLayout		0,144,720,1087	vecla	
+13	android.widget.FrameLayout		0,158,720,1087	ve	
+14	android.view.ViewGroup		0,158,720,1087	ve	
+15	android.view.ViewGroup		0,174,720,926	ve	
+16	android.view.View		30,174,690,252	vecla	
+16	android.view.ViewGroup		30,268,690,926	ve	
+17	android.view.ViewGroup		30,268,690,484	ve	
+18	android.widget.FrameLayout		30,268,246,484	veca	
+19	android.widget.ImageView		30,268,246,484	ve	
+18	android.widget.FrameLayout		252,268,468,484	veca	
+19	android.widget.ImageView		252,268,468,484	ve	
+18	android.widget.FrameLayout		474,268,690,484	veca	
+19	android.widget.ImageView		474,268,690,484	ve	
+17	android.view.ViewGroup		30,489,690,705	ve	
+18	android.widget.FrameLayout		30,489,246,705	veca	
+19	android.widget.ImageView		30,489,246,705	ve	
+18	android.widget.FrameLayout		252,489,468,705	veca	
+19	android.widget.ImageView		252,489,468,705	ve	
+18	android.widget.FrameLayout		474,489,690,705	veca	
+19	android.widget.ImageView		474,489,690,705	ve	
+17	android.view.ViewGroup		30,710,690,926	ve	
+18	android.widget.FrameLayout		30,710,246,926	veca	
+19	android.widget.ImageView		30,710,246,926	ve	
+18	android.widget.FrameLayout		252,710,468,926	veca	
+19	android.widget.ImageView		252,710,468,926	ve	
+18	android.widget.FrameLayout		474,710,690,926	veca	
+19	android.widget.ImageView		474,710,690,926	ve	
+15	android.view.View		30,942,720,975	ve	
+15	android.view.ViewGroup		0,989,720,1069	ve	
+16	android.widget.FrameLayout		0,989,720,1069	ve	
+17	android.widget.FrameLayout		10,989,172,1069	veca	
+18	android.view.ViewGroup		30,989,127,1069	ve	
+19	android.widget.FrameLayout		30,1005,78,1053	ve	
+20	android.widget.ImageView		30,1005,78,1053	ve	
+20	android.widget.ImageView		30,1005,78,1053	ve	
+19	android.view.ViewGroup		84,989,127,1069	ve	
+20	android.widget.FrameLayout		84,989,98,1069	ve	
+21	android.widget.TextView		84,989,98,1069	ve	sample-67
+20	android.widget.FrameLayout		98,989,112,1069	ve	
+21	android.widget.TextView		98,989,112,1069	ve	sample-69
+20	android.widget.FrameLayout		112,989,127,1069	ve	
+21	android.widget.TextView		112,989,127,1069	ve	sample-71
+17	android.view.ViewGroup		156,989,318,1069	veca	
+18	android.widget.ImageView		176,1005,224,1053	ve	
+18	android.widget.TextView		236,1012,262,1045	ve	sample-74
+17	android.view.ViewGroup		324,989,486,1069	veca	
+18	android.widget.ImageView		344,1005,392,1053	ve	
+18	android.widget.TextView		404,1012,476,1045	ve	sample-77
+15	android.widget.FrameLayout		30,1079,690,1087	ve	
+12	android.widget.FrameLayout		0,1087,720,1155	vecla	
+13	android.widget.FrameLayout		0,1087,720,1155	ve	
+14	android.widget.FrameLayout		0,1117,720,1155	ve	
+15	android.widget.TextView		30,1119,168,1152	ve	全部评论(51)
+15	android.view.ViewGroup		600,1119,690,1152	veca	
+16	android.widget.ImageView		600,1119,632,1151	ve	
+16	android.widget.TextView		642,1119,690,1152	ve	sample-85
+12	android.widget.FrameLayout		0,1155,720,1533	vecla	
+13	android.view.ViewGroup		0,1155,720,1533	ve	
+14	android.view.ViewGroup		0,1155,720,1502	ve	
+15	android.widget.FrameLayout		30,1185,720,1353	ve	
+16	android.widget.FrameLayout		30,1185,105,1260	ve	
+17	android.widget.ImageView		36,1191,99,1254	veca	
+17	android.widget.ImageView		75,1230,99,1254	ve	
+16	android.view.ViewGroup		121,1185,592,1353	vecla	
+17	android.view.ViewGroup		121,1185,247,1223	ve	
+18	android.widget.TextView		121,1185,247,1223	veca	sample-95
+17	android.view.View		121,1229,592,1310	ve	
+17	android.view.ViewGroup		121,1320,411,1353	ve	
+18	android.widget.TextView		121,1320,411,1353	ve	sample-98
+16	android.view.ViewGroup		592,1185,720,1289	veca	
+17	android.widget.ImageView		632,1185,680,1233	ve	
+17	android.widget.TextView		650,1233,662,1266	ve	sample-101
+15	android.view.ViewGroup		108,1353,720,1502	ve	
+16	android.widget.FrameLayout		108,1377,720,1502	ve	
+17	android.widget.FrameLayout		108,1377,168,1437	ve	
+18	android.widget.ImageView		114,1383,162,1431	veca	
+18	android.widget.ImageView		138,1407,162,1431	ve	
+17	android.view.ViewGroup		174,1377,592,1502	vecla	
+18	android.view.ViewGroup		174,1377,230,1415	ve	
+19	android.widget.TextView		174,1377,230,1415	veca	sample-109
+18	android.view.View		174,1421,592,1459	ve	
+18	android.view.ViewGroup		174,1469,448,1502	ve	
+19	android.widget.TextView		174,1469,448,1502	ve	sample-112
+17	android.view.ViewGroup		592,1377,720,1481	veca	
+18	android.widget.ImageView		632,1377,680,1425	ve	
+18	android.widget.TextView		656,1425,656,1458	e	
+14	android.widget.FrameLayout		126,1532,720,1533	ve	
+12	android.widget.FrameLayout		0,1533,720,1600	vecla	
+13	android.view.ViewGroup		0,1533,720,1600	ve	
+14	android.view.ViewGroup		0,1533,720,1600	ve	
+15	android.widget.FrameLayout		30,1563,720,1600	ve	
+16	android.widget.FrameLayout		30,1563,105,1600	ve	
+17	android.widget.ImageView		36,1569,99,1600	veca	
+17	android.widget.ImageView		75,1608,99,1600	e	
+16	android.view.ViewGroup		121,1563,592,1600	vecla	
+17	android.view.ViewGroup		121,1563,261,1600	ve	
+18	android.widget.TextView		121,1563,261,1600	veca	sample-126
+17	android.view.View		121,1607,592,1600	e	
+17	android.view.ViewGroup		121,1655,396,1600	e	
+18	android.widget.TextView		121,1655,396,1600	e	sample-129
+16	android.view.ViewGroup		592,1563,720,1600	veca	
+17	android.widget.ImageView		632,1563,680,1600	ve	
+17	android.widget.TextView		656,1611,656,1600	e	
+15	android.view.ViewGroup		108,1688,720,1600	e	
+14	android.widget.FrameLayout		126,1718,720,1600	e	
+10	android.widget.FrameLayout		508,1422,690,1512	veca	
+11	android.view.ViewGroup		545,1443,653,1491	ve	
+12	android.widget.ImageView		545,1443,593,1491	ve	
+12	android.widget.TextView		597,1448,653,1486	ve	评论

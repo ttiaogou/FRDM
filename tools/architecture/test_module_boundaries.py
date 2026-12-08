@@ -532,16 +532,28 @@ class ModuleBoundariesTest(unittest.TestCase):
 
     def test_dynamic_browsing_rejects_private_implementation_and_platform_ownership(self):
         module = self.root / "business/dynamic-browsing"
-        for name in ("main/DynamicFeed.kt", "main/DynamicBrowsingBusiness.kt", "test/DynamicFeedTest.kt",
-                     "test/fixtures/feed.tsv", "test/fixtures/mixed-ad.tsv", "test/fixtures/mixed-room.tsv"):
+        for name in ("main/DynamicFeed.kt", "main/DynamicBrowsingBusiness.kt", "main/DynamicReadingPage.kt",
+                     "main/DynamicReadingTransaction.kt", "main/DynamicText.kt", "test/DynamicFeedTest.kt",
+                     "test/fixtures/feed.tsv", "test/fixtures/mixed-ad.tsv", "test/fixtures/mixed-room.tsv",
+                     "test/fixtures/detail-empty.tsv", "test/fixtures/detail-few.tsv", "test/fixtures/detail-many.tsv",
+                     "test/fixtures/detail-text.tsv", "test/fixtures/detail-scrolled.tsv", "test/fixtures/detail-bottom.tsv",
+                     "test/fixtures/image-empty.tsv", "test/fixtures/image-rich.tsv", "test/fixtures/image-comments.tsv", "test/fixtures/video.tsv"):
             path = module / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text('include(":dynamic-browsing")\nproject(":dynamic-browsing").projectDir = file("business/dynamic-browsing")', encoding="utf-8")
-        (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))', encoding="utf-8")
+        (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))\nimplementation(project(":reading"))\nimplementation(project(":transactions"))\nimplementation(project(":ocr"))', encoding="utf-8")
         verify.dynamic_browsing_boundary(self.root)
         source = module / "main/DynamicFeed.kt"
-        for code in ("import com.freedom.runtime.control.PublicRuntimeImpl", "import android.view.View", "val x = ScheduledExecutorService()"):
+        for code in ("import com.freedom.runtime.control.PublicRuntimeImpl", "import android.view.View", "val x = ScheduledExecutorService()", "import com.freedom.runtime.api.CaptureRuntime", "import com.freedom.ocr.OcrRecognition"):
             source.write_text(code, encoding="utf-8")
             with self.subTest(code=code), self.assertRaises(AssertionError):
                 verify.dynamic_browsing_boundary(self.root)
+
+        source.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
+        adapter = module / "main/DynamicText.kt"
+        adapter.write_text("import com.freedom.runtime.api.CaptureRuntime\nimport com.freedom.ocr.OcrRecognition", encoding="utf-8")
+        verify.dynamic_browsing_boundary(self.root)
+        adapter.write_text("import com.freedom.runtime.api.PublicRuntime", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Dynamic OCR must remain read-only"):
+            verify.dynamic_browsing_boundary(self.root)

@@ -306,6 +306,16 @@ internal class Navigation(
         step: ActionStep,
         sourceMatches: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean
+    ): PageSnapshot? = returnToComponent(auth, step, sourceMatches, destination) { page ->
+        PageTree.read(page)?.let { backControl(it, source) }
+    }
+
+    fun returnToComponent(
+        auth: ChildAuthorization,
+        step: ActionStep,
+        sourceMatches: (PageSnapshot) -> Boolean,
+        destination: (PageSnapshot) -> Boolean,
+        control: (PageSnapshot) -> ScreenBounds?
     ): PageSnapshot? {
         val destinationOnly: (PageSnapshot) -> Boolean = { destination(it) && !sourceMatches(it) }
         val sourceOnly: (PageSnapshot) -> Boolean = { sourceMatches(it) && !destination(it) }
@@ -320,11 +330,11 @@ internal class Navigation(
                 step.reopenConfirmedReturn()
             }
         }
-        val tree = PageTree.read(page) ?: run {
+        if (PageTree.read(page) == null) {
             runtime.reportPageFault(auth, "RETURN_TREE_UNAVAILABLE")
             return null
         }
-        val target = backControl(tree, source) ?: run {
+        val target = control(page) ?: run {
             runtime.reportPageFault(auth, "RETURN_CONTROL_UNAVAILABLE")
             return null
         }
@@ -332,4 +342,20 @@ internal class Navigation(
         // Even completed physical gestures are not a return receipt.
         return confirmed(auth, accept = destinationOnly)
     }
+}
+
+/** Public component-based return only. The authorized child declares source, control and
+ * destination; the existing Navigation owns dispatch, receipts and stable return evidence. */
+class ComponentReturn(runtime: PublicRuntime) {
+    private val navigation = Navigation(runtime)
+    private val step = ActionStep()
+
+    fun onActionResult(receipt: RuntimeActionReceipt) = navigation.receipt(receipt)
+
+    fun returnTo(
+        auth: ChildAuthorization,
+        sourceMatches: (PageSnapshot) -> Boolean,
+        destination: (PageSnapshot) -> Boolean,
+        control: (PageSnapshot) -> ScreenBounds?
+    ): PageSnapshot? = navigation.returnToComponent(auth, step, sourceMatches, destination, control)
 }

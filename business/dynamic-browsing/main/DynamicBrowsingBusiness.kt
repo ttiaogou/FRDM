@@ -9,6 +9,7 @@ import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.ActionResult
+import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.ChildResult
 import com.freedom.runtime.api.OperationLease
 import com.freedom.runtime.api.PageSnapshot
@@ -63,8 +64,11 @@ internal sealed interface ListStep {
     data object Waiting : ListStep
 }
 
-/** DB-02 owns only the feed. The child is added in DB-03 and process registration in DB-04. */
-class DynamicBrowsingBusiness(private val runtime: PublicRuntime) : RuntimeBusiness {
+/** Root feed selection and direct child authorization. Process registration remains DB-04. */
+class DynamicBrowsingBusiness(
+    private val runtime: PublicRuntime,
+    private val text: DynamicText = DynamicText()
+) : RuntimeBusiness {
     override val id = "dynamic-browsing"
     override val needsPageText = true
     // Not registered or automatically scheduled until the detail transaction is implemented.
@@ -72,6 +76,12 @@ class DynamicBrowsingBusiness(private val runtime: PublicRuntime) : RuntimeBusin
     private var cursor = FeedCursor()
     private var ended: RuntimeGeneration? = null
     private var selection: ListStep.Selected? = null
+
+    private class Flight(val root: OperationLease, val owner: ChildAuthorization,
+                         val chosen: ListStep.Selected, val child: DynamicReadingTransaction) {
+        @Volatile var result: ChildResult? = null
+    }
+    private var flight: Flight? = null
 
     private class Pending(val owner: OperationLease, val version: Long, val actionId: String, val shape: FeedShape) {
         var status: GestureStatus? = null
@@ -192,8 +202,38 @@ class DynamicBrowsingBusiness(private val runtime: PublicRuntime) : RuntimeBusin
         return true
     }
 
-    override fun execute(lease: OperationLease): Long? = when (advance(lease)) {
-        ListStep.Scrolling, ListStep.Complete -> 500L
-        is ListStep.Selected, ListStep.Waiting -> null
+    override fun execute(lease: OperationLease): Long? {
+        if (lease.businessId != id || Thread.currentThread().isInterrupted) return null
+        val active = flight
+        if (active != null && active.root !== lease) {
+            if (!runtime.isCurrent(lease)) return null
+            flight = null
+        } else if (active != null) {
+            if (active.result == null || !runtime.isCurrent(lease)) return active.child.execute(active.owner)
+            val result = active.result ?: return null
+            val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return null
+            if (!result.returnedToParent || !runtime.isPageCurrent(lease, page) || DynamicFeed.read(page) == null) return null
+            if (result.status == ChildResult.Status.COMPLETED) {
+                if (!acceptReturned(lease, active.chosen, result, page)) return null
+            } else if (!runtime.release(lease, RuntimeRoundOutcome.DEFERRED)) return null
+            flight = null
+            return 500L
+        }
+        return when (val next = advance(lease)) {
+            ListStep.Scrolling, ListStep.Complete -> 500L
+            ListStep.Waiting -> null
+            is ListStep.Selected -> {
+                val feed = DynamicFeed.read(next.page) ?: return null
+                val child = DynamicReadingTransaction(runtime, text, feed.shape, next.card.slot)
+                var holder: Flight? = null
+                val auth = runtime.authorizeChild(lease, next.page.version, child) { owner, result ->
+                    val current = checkNotNull(holder)
+                    check(owner === current.owner && result.returnedToParent)
+                    current.result = result
+                } ?: return null
+                flight = Flight(lease, auth, next, child).also { holder = it }
+                child.execute(auth)
+            }
+        }
     }
 }

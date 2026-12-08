@@ -353,7 +353,7 @@ def accessibility_entrypoints(root, paths):
             assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard|captureWindow)\b", source), f"Editor/capture platform authority bypass: {path}"
         if path != ACC_QUERY:
             assert not re.search(r"\b(?:takeScreenshot|takeScreenshotOfWindow|TakeScreenshotCallback)\b", source), f"Screenshot platform bypass: {path}"
-        if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "message/momo/MessageVisualOcr.kt"}:
+        if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "message/momo/MessageVisualOcr.kt", "business/dynamic-browsing/main/DynamicText.kt"}:
             assert not re.search(r"\bcapturePage\b", source), f"Screenshot runtime authority bypass: {path}"
         if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "input/api/TextInput.kt"}:
             assert not re.search(r"\boperateEditor\b", source), f"Editor runtime authority bypass: {path}"
@@ -553,7 +553,7 @@ def runtime_capability_boundary(root, paths):
             assert not re.search(r"\bRuntimeControl\b", code), f"User run-control bypass: {path}"
         if path != RUNTIME_HOST and not path.startswith("input/"):
             assert not re.search(r"\bEditorRuntime\b", code), f"Editor capability bypass: {path}"
-        if path not in {RUNTIME_HOST, "transactions/message/MessageTransaction.kt"} and not path.startswith("message/"):
+        if path not in {RUNTIME_HOST, "transactions/message/MessageTransaction.kt", "business/dynamic-browsing/main/DynamicText.kt"} and not path.startswith("message/"):
             assert not re.search(r"\bCaptureRuntime\b", code), f"Capture capability bypass: {path}"
         if path != RUNTIME_HOST and not path.startswith(("business/", "transactions/")):
             assert not re.search(r"\bPublicRuntime\b", code), f"Business capability bypass: {path}"
@@ -845,7 +845,7 @@ def independent_capability_boundary(root, paths):
         if not path.startswith("ocr/"):
             if path != RUNTIME_HOST:
                 assert not re.search(r"\bOcrManager\b", source), f"OCR owner bypass: {path}"
-            if path not in parser_paths | {message_child, RUNTIME_HOST}:
+            if path not in parser_paths | {message_child, RUNTIME_HOST, "business/dynamic-browsing/main/DynamicText.kt"}:
                 assert not re.search(r"\bOcrRecognition\b", source), f"OCR recognition capability bypass: {path}"
             if path not in ocr_ui | {RUNTIME_HOST}:
                 assert not re.search(r"\b(?:OcrManagement|OcrPluginInstaller)\b", source), f"OCR management capability bypass: {path}"
@@ -867,8 +867,9 @@ def dynamic_browsing_boundary(root):
         return
     assert '":dynamic-browsing"' in settings and 'file("business/dynamic-browsing")' in settings, "Dynamic browsing module not registered"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture"}, "Dynamic browsing dependency boundary"
-    required = {module / "main/DynamicFeed.kt", module / "main/DynamicBrowsingBusiness.kt"}
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture", ":reading", ":transactions", ":ocr"}, "Dynamic browsing dependency boundary"
+    required = {module / "main" / name for name in ("DynamicFeed.kt", "DynamicBrowsingBusiness.kt",
+        "DynamicReadingPage.kt", "DynamicReadingTransaction.kt", "DynamicText.kt")}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required <= sources, "Missing dynamic browsing list implementation"
     for path in sources:
@@ -877,15 +878,24 @@ def dynamic_browsing_boundary(root):
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", code, re.M):
             assert imp.startswith(("com.freedom.business.dynamicbrowsing.", "com.freedom.runtime.api.",
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
-                "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.")), f"Dynamic browsing implementation dependency: {imp}"
-        assert not re.search(r"^\s*import\s+android\.|\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|capturePage|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code, re.M), "Dynamic browsing cannot own platform, storage or scheduler"
+                "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
+                "com.freedom.reading.")) or imp == "com.freedom.transactions.navigation.ComponentReturn" or (
+                path.name == "DynamicText.kt" and imp == "com.freedom.ocr.OcrRecognition"), f"Dynamic browsing implementation dependency: {imp}"
+        assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Dynamic browsing cannot own platform, storage or scheduler"
+        if path.name == "DynamicText.kt":
+            assert not re.search(r"\b(?:PublicRuntime|EditorRuntime|RuntimeControl|submitAction|authorizeChild|OcrManagement|OcrManager)\b", code), "Dynamic OCR must remain read-only"
+            assert all(imp == "android.os.SystemClock" for imp in re.findall(r"^\s*import\s+(android\.[^\n]+)", code, re.M)), "Dynamic OCR platform bypass"
+        else:
+            assert not re.search(r"^\s*import\s+android\.|\b(?:CaptureRuntime|OcrRecognition|capturePage)\b", code, re.M), "Only dynamic text adapter may read OCR crops"
     assert (module / "test/DynamicFeedTest.kt").is_file(), "Missing B03 dynamic list protection"
-    for name in ("feed.tsv", "mixed-ad.tsv", "mixed-room.tsv"):
+    for name in ("feed.tsv", "mixed-ad.tsv", "mixed-room.tsv", "detail-empty.tsv", "detail-few.tsv",
+                 "detail-many.tsv", "detail-text.tsv", "detail-scrolled.tsv", "detail-bottom.tsv",
+                 "image-empty.tsv", "image-rich.tsv", "image-comments.tsv", "video.tsv"):
         assert (module / "test/fixtures" / name).is_file(), f"Missing anonymized feed sample: {name}"
-    # DB-04 owns real host wiring. DB-02 must not start an incomplete read transaction.
+    # DB-04 owns real host wiring. DB-03 is independently validated before registration.
     host = root / RUNTIME_HOST
     if host.is_file():
-        assert "DynamicBrowsingBusiness" not in code_without_comments(host.read_text(encoding="utf-8")), "DB-02 must not register an incomplete business"
+        assert "DynamicBrowsingBusiness" not in code_without_comments(host.read_text(encoding="utf-8")), "Dynamic browsing host registration belongs to DB-04"
     for other in ("accessibility", "gesture", "runtime", "transactions", "message", "input", "ai", "conversation", "ocr", "observation", "reading", "business/private-messages"):
         for path in (root / other).rglob("*.kt"):
             if "build" in path.relative_to(root / other).parts or test_source(path.relative_to(root).as_posix()):

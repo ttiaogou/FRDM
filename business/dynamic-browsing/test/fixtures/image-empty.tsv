@@ -1,0 +1,84 @@
+0	android.widget.FrameLayout		0,0,720,1600	ve	
+1	android.widget.LinearLayout		0,0,720,1600	ve	
+2	android.widget.FrameLayout		0,56,720,1600	ve	
+3	android.widget.LinearLayout	com.immomo.momo:id/action_bar_root	0,56,720,1600	ve	
+4	android.widget.FrameLayout	android:id/content	0,56,720,1600	ve	
+5	android.widget.FrameLayout		0,56,720,1600	ve	
+6	android.widget.FrameLayout		0,56,720,1600	ve	
+7	android.view.View		0,56,720,1600	ve	
+7	android.widget.RelativeLayout		0,56,720,1600	ve	
+8	android.widget.FrameLayout	com.immomo.momo:id/top_layout	0,56,720,1600	ve	
+9	androidx.viewpager.widget.ViewPager	com.immomo.momo:id/viewpager	0,56,720,1600	verfb	
+10	android.widget.RelativeLayout		0,56,0,1600	e	
+11	android.view.View	com.immomo.momo:id/large_image_view	0,56,0,1600	ecla	
+11	android.widget.ViewSwitcher	com.immomo.momo:id/imagebrowser_iv_switcher	0,56,0,1600	e	
+12	android.widget.ImageView		0,56,0,1600	e	
+11	android.view.View	com.immomo.momo:id/loading_view	0,792,-324,864	e	
+10	android.widget.RelativeLayout		0,56,720,1600	ve	
+11	android.widget.ViewSwitcher	com.immomo.momo:id/imagebrowser_iv_switcher	0,56,720,1600	ve	
+12	android.widget.ImageView		0,56,720,1600	ve	
+11	android.widget.LinearLayout		20,164,140,216	veca	
+12	android.widget.ImageView		26,170,66,210	ve	
+12	android.widget.TextView		72,176,120,204	ve	sample-21
+11	android.view.View	com.immomo.momo:id/loading_view	324,792,396,864	ve	
+10	android.widget.RelativeLayout		720,56,720,1600	e	
+11	android.view.View	com.immomo.momo:id/large_image_view	720,56,720,1600	ecla	
+11	android.widget.ViewSwitcher	com.immomo.momo:id/imagebrowser_iv_switcher	720,56,720,1600	e	
+12	android.widget.ImageView		720,56,720,1600	e	
+11	android.view.View	com.immomo.momo:id/loading_view	1044,792,720,864	e	
+8	android.widget.FrameLayout		0,56,720,1428	ve	
+9	android.view.View	com.immomo.momo:id/top_shadow	0,56,720,456	ve	
+9	android.widget.FrameLayout	com.immomo.momo:id/include_feed_top	0,56,720,144	ve	
+10	android.widget.ImageView	com.immomo.momo:id/include_feed_img_close	30,64,102,136	veca	
+10	android.widget.TextView	com.immomo.momo:id/include_feed_tv_index	335,78,385,121	ve	5/6
+10	android.widget.ImageView	com.immomo.momo:id/include_feed_img_share	618,64,690,136	veca	
+9	android.view.View	com.immomo.momo:id/bottom_shadow	0,1028,720,1428	ve	
+9	android.widget.LinearLayout	com.immomo.momo:id/image_info_view	0,1139,720,1428	ve	
+10	android.widget.LinearLayout	com.immomo.momo:id/media_video_info_root	0,1139,720,1428	ve	
+11	android.widget.FrameLayout	com.immomo.momo:id/video_web_view_container	30,1139,30,1139	e	
+11	android.widget.RelativeLayout		30,1169,690,1386	ve	
+12	android.widget.LinearLayout	com.immomo.momo:id/media_video_user_info_container	30,1169,690,1249	ve	
+13	android.widget.FrameLayout	com.immomo.momo:id/view_avatar	30,1169,110,1249	veca	
+14	android.widget.ImageView	com.immomo.momo:id/iv_user_header	30,1169,110,1249	ve	
+14	android.widget.ImageView	com.immomo.momo:id/user_gender_iv	78,1217,110,1249	ve	
+13	android.widget.LinearLayout	com.immomo.momo:id/user_name_container	134,1171,472,1247	veca	
+14	android.widget.LinearLayout		134,1171,472,1214	ve	
+15	android.widget.TextView	com.immomo.momo:id/media_username_tv	134,1171,422,1214	ve	sample-45
+15	android.widget.ImageView	com.immomo.momo:id/real_man_auth_icon	428,1174,464,1210	veca	
+15	android.widget.LinearLayout	com.immomo.momo:id/user_labels	472,1192,472,1192	e	
+14	android.view.ViewGroup	com.immomo.momo:id/media_scroll_desc	134,1214,350,1247	ve	
+15	android.widget.TextView		134,1214,350,1247	ve	sample-49
+15	android.widget.TextView		134,1247,350,1247	e	sample-50
+15	android.widget.TextView		134,1280,350,1247	e	sample-51
+15	android.widget.TextView		134,1214,350,1214	e	sample-52
+13	android.widget.TextView	com.immomo.momo:id/media_follow_btn	502,1179,618,1239	veca	关注
+12	android.widget.ScrollView	com.immomo.momo:id/media_video_text	30,1269,616,1384	ve	
+13	android.view.View	com.immomo.momo:id/include_feed_text	30,1269,616,1384	veca	
+12	android.widget.TextView	com.immomo.momo:id/content_expand	628,1343,690,1384	veca	全文
+12	android.view.View	com.immomo.momo:id/bottom	30,1384,690,1386	ve	
+11	android.widget.LinearLayout	com.immomo.momo:id/media_video_list_tag_layout	30,1398,690,1398	e	
+8	android.widget.FrameLayout	com.immomo.momo:id/comment_layout	0,1600,720,1600	e	
+9	android.view.View	com.immomo.momo:id/comment_title_icon	330,1614,390,1600	e	
+9	androidx.recyclerview.widget.RecyclerView	com.immomo.momo:id/list_view_feed_comment	0,1650,720,1600	e	
+9	android.widget.LinearLayout	com.immomo.momo:id/feed_comment_input_layout	0,2541,720,1600	e	
+10	android.widget.LinearLayout		0,2541,720,1600	e	
+11	android.widget.LinearLayout	com.immomo.momo:id/ll_input_container	30,2561,690,1600	e	
+12	android.widget.EditText	com.immomo.momo:id/tv_feed_editer	55,2576,435,1600	eclia	sample-65
+12	android.widget.ImageView	com.immomo.momo:id/iv_comment_at	441,2576,489,1600	eca	
+12	android.widget.ImageView	com.immomo.momo:id/iv_feed_emote	489,2576,561,1600	eca	
+12	android.widget.RelativeLayout	com.immomo.momo:id/feed_send_layout	567,2576,675,1600	eca	
+13	android.widget.Button	com.immomo.momo:id/send_comment_btn	567,2576,675,1600	e	评论
+8	android.view.View	com.immomo.momo:id/feed_slide_guide_target	688,827,690,829	e	
+8	android.widget.LinearLayout	com.immomo.momo:id/include_feed_function_layout	0,1428,720,1600	veca	
+9	android.widget.LinearLayout	com.immomo.momo:id/include_feed_like_container	0,1458,240,1522	veca	
+10	android.view.View	com.immomo.momo:id/include_feed_tv_like	76,1458,140,1522	ve	
+10	android.widget.FrameLayout	com.immomo.momo:id/view_like	146,1471,163,1509	ve	
+11	android.widget.FrameLayout	com.immomo.momo:id/include_feed_like_switcher	146,1471,163,1509	ve	
+12	android.widget.TextView		146,1471,163,1509	ve	sample-76
+9	android.widget.LinearLayout	com.immomo.momo:id/include_feed_comment_container	240,1458,480,1522	veca	
+10	android.widget.ImageView	com.immomo.momo:id/include_feed_btn_comment	297,1458,361,1522	ve	
+10	android.widget.TextView	com.immomo.momo:id/include_feed_tv_comment	367,1471,423,1509	ve	评论
+9	android.widget.LinearLayout	com.immomo.momo:id/include_feed_send_msg_container	480,1458,720,1522	veca	
+10	android.widget.ImageView	com.immomo.momo:id/include_feed_btn_send_msg	523,1458,587,1522	ve	
+10	android.widget.TextView	com.immomo.momo:id/include_feed_tv_send	593,1471,677,1509	ve	sample-82
+1	android.view.View	android:id/statusBarBackground	0,0,720,56	e	
