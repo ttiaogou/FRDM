@@ -7,6 +7,7 @@
 - 待验证：Android 编译、runtime 单测、远端 CI、真实无障碍授权及手势宿主/设备闭环。未接入具体业务，不将基础合同视为业务验收。
 - CI 47967177553 首次暴露 runtime 对 `GestureIntentRequest` 包路径引用错误，已修正为现有 `com.freedom.core.accessibility.gesture` 契约，等待纠正提交 CI；本地 Gradle 仍因 wrapper DNS 不可用未执行。
 - CI 47967972649 暴露 app minSdk 23 与现有 `:gesture` minSdk 26 的 Manifest 合并冲突；为保留真实 GestureApi 接线且不使用 `tools:overrideLibrary`，将 app minSdk 对齐到 26，待重新验证。
+- CI `47968833583` 已成功：架构门禁、全部当前模块测试、Freedom debug APK 及合并无障碍注册检查通过；OCR/CodeQL 按现行工作流条件跳过。最终 runtime 代码与 app 接线已编译，真实业务与设备闭环仍 NOT_RUN。
 
 本批基线 cd315d13ed087d056b2c6704893fc0bf969691e0；授权分支 main。
 
