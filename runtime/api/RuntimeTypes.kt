@@ -5,6 +5,8 @@ import com.freedom.accessibility.api.NormalizedAccessibilityEvent
 import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
+import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.accessibility.api.WindowImage
 import com.freedom.accessibility.api.EditorTarget
 import com.freedom.accessibility.api.EditorOperation
 import com.freedom.accessibility.api.EditorOutcome
@@ -148,5 +150,11 @@ interface PublicRuntime : AutoCloseable {
     /** Same authority and action exclusion as gesture; no business-specific identification here. */
     fun operateEditor(authorization: OperationAuthorization, evidence: PageSnapshot,
                       target: EditorTarget, operation: EditorOperation): EditorOutcome
+    /** Read-only capture bound to the exact current page and leaf authorization. Caller closes image. */
+    fun capturePage(authorization: OperationAuthorization, evidence: PageSnapshot,
+                    region: ScreenBounds): AccessibilityReadResult<WindowImage> =
+        AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+    /** Checks original page evidence, not only continued ownership. */
+    fun isPageCurrent(authorization: OperationAuthorization, evidence: PageSnapshot): Boolean = false
     override fun close()
 }

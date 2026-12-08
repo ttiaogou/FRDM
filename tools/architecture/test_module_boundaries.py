@@ -158,10 +158,11 @@ class ModuleBoundariesTest(unittest.TestCase):
         api = module / "api/MessageParser.kt"
         parser = module / "momo/MomoMessages.kt"
         tests = module / "test/MessageParserTest.kt"
-        for path in (api, parser, tests):
+        visual = module / "momo/MessageVisualOcr.kt"
+        for path in (api, parser, tests, visual):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("package com.freedom.message", encoding="utf-8")
-        (module / "build.gradle.kts").write_text('dependencies { implementation(project(":runtime")); implementation(project(":accessibility")) }', encoding="utf-8")
+        (module / "build.gradle.kts").write_text('dependencies { implementation(project(":runtime")); implementation(project(":accessibility")); implementation(project(":ocr")) }', encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text('include(":message")', encoding="utf-8")
         (self.root / "app").mkdir()
         (self.root / "app/build.gradle").write_text("implementation project(':message')", encoding="utf-8")
@@ -256,3 +257,15 @@ class ModuleBoundariesTest(unittest.TestCase):
         self._ocr_host_fixture("import com.freedom.core.logging.OcrObservationContext\n")
         with self.assertRaisesRegex(AssertionError, "old business diagnostics ownership"):
             verify.ocr_module_boundaries(self.root)
+
+    def test_screenshot_uses_existing_platform_and_runtime_authority(self):
+        path = self.root / "app/src/main/ForbiddenCapture.kt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for call in ("service.takeScreenshot(0, executor, callback)",
+                     "service.takeScreenshotOfWindow(id, executor, callback)",
+                     "client.captureWindow(window, scope, region, guard)",
+                     "runtime.capturePage(auth, page, bounds)"):
+            path.write_text(call, encoding="utf-8")
+            with self.subTest(call=call):
+                with self.assertRaises(AssertionError):
+                    verify.accessibility_entrypoints(self.root, [path.relative_to(self.root).as_posix()])

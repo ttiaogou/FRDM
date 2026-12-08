@@ -283,6 +283,24 @@ class FreedomAccessibilityService : AccessibilityService() {
         override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> =
             read { it.nodeSnapshot(windowId, includeText) }
 
+        override fun captureWindow(expected: WindowSnapshot, expectedStatus: AccessibilityStatus, region: ScreenBounds,
+                                   isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> {
+            if (status() != expectedStatus || !isCurrent())
+                return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            var image: WindowImage? = null
+            val result = read { query ->
+                val value = query.captureWindow(expected, region) {
+                    status() == expectedStatus && isCurrent()
+                }
+                if (value is AccessibilityReadResult.Success) image = value.value
+                value
+            }
+            if (result is AccessibilityReadResult.Success && status() == expectedStatus && isCurrent()) return result
+            image?.close()
+            return if (result is AccessibilityReadResult.Rejected) result
+                else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        }
+
         override fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
                                   guard: EditorDispatchGuard): EditorOutcome {
             var dispatched: EditorOutcome? = null

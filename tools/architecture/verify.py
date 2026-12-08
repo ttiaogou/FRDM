@@ -302,7 +302,11 @@ def accessibility_entrypoints(root, paths):
             source = re.sub(r"\bAccessibilityNodeInfo\.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE\b", "approvedTextArgument", source)
         assert not re.search(r"\b(?:performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL\w*|ACTION_SET_TEXT|ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)\b", source), f"Node/global action bypass: {path}"
         if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, RUNTIME_IMPL}:
-            assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard)\b", source), f"Editor platform authority bypass: {path}"
+            assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard|captureWindow)\b", source), f"Editor/capture platform authority bypass: {path}"
+        if path != ACC_QUERY:
+            assert not re.search(r"\b(?:takeScreenshot|takeScreenshotOfWindow|TakeScreenshotCallback)\b", source), f"Screenshot platform bypass: {path}"
+        if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "message/momo/MessageVisualOcr.kt"}:
+            assert not re.search(r"\bcapturePage\b", source), f"Screenshot runtime authority bypass: {path}"
         if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "input/api/TextInput.kt"}:
             assert not re.search(r"\boperateEditor\b", source), f"Editor runtime authority bypass: {path}"
         if path == "gesture/execution/GestureExecutionPort.kt":
@@ -383,6 +387,7 @@ def accessibility(root):
     config = ET.parse(required[-1]).getroot()
     assert config.get(ANDROID + "canRetrieveWindowContent") == "true"
     assert config.get(ANDROID + "canPerformGestures") == "true", "Approved runtime gesture host requires capability"
+    assert config.get(ANDROID + "canTakeScreenshot") == "true", "Target-window capture capability missing"
     assert not config.get(ANDROID + "accessibilityEventTypes"), "Unconfigured service must not subscribe to events"
     assert "flagRetrieveInteractiveWindows" in config.get(ANDROID + "accessibilityFlags", "")
     assert "flagReportViewIds" in config.get(ANDROID + "accessibilityFlags", "")
@@ -482,16 +487,22 @@ def message_boundary(root):
     assert '":message"' in (root / "settings.gradle.kts").read_text(encoding="utf-8"), "Message module not registered"
     assert "implementation project(':message')" in (root / "app/build.gradle").read_text(encoding="utf-8"), "Message module not packaged"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility"}, "Message dependency boundary"
-    required = {module / "api/MessageParser.kt", module / "momo/MomoMessages.kt"}
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":ocr"}, "Message dependency boundary"
+    required = {module / "api/MessageParser.kt", module / "momo/MomoMessages.kt", module / "momo/MessageVisualOcr.kt"}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required <= sources, "Missing message parser contract"
     for path in sources:
+        relative = path.relative_to(module).as_posix()
         assert path.relative_to(module).parts[0] in {"api", "momo"}, "Unexpected message source ownership"
         source = code_without_comments(path.read_text(encoding="utf-8"))
+        visual = relative in {"api/MessageParser.kt", "momo/MessageVisualOcr.kt"}
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
-            assert imp.startswith(("com.freedom.message.", "com.freedom.runtime.api.", "com.freedom.accessibility.api.")), f"Message reverse dependency: {imp}"
-        assert not re.search(r"\b(?:PublicRuntime|RuntimeBusiness|OperationAuthorization|AccessibilityAccess|AccessibilityClient|operateEditor|GestureIntentRequest|dispatchGesture|ClipboardManager|SharedPreferences|Thread|ExecutorService|Log)\b", source), "Message parser must be detached and read-only"
+            assert imp.startswith(("com.freedom.message.", "com.freedom.runtime.api.", "com.freedom.accessibility.api.")) or (
+                visual and imp in {"com.freedom.ocr.OcrManager", "com.freedom.ocr.OcrLineResult"}), f"Message reverse dependency: {imp}"
+        if not visual:
+            assert not re.search(r"\b(?:PublicRuntime|OperationAuthorization|OcrManager)\b", source), "Native parser must remain detached"
+        assert not re.search(r"\b(?:RuntimeBusiness|AccessibilityAccess|AccessibilityClient|operateEditor|submitAction|authorizeChild|completeChild|requestAdmission|GestureIntentRequest|dispatchGesture|ClipboardManager|SharedPreferences|Thread|ExecutorService|Log)\b", source), "Message parser must remain read-only"
+        assert not re.search(r"\bOcrManager\s*\(", source), "Message cannot create a second OCR manager"
     assert (module / "test/MessageParserTest.kt").is_file(), "Missing message contract protection"
 
 

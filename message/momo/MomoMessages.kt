@@ -29,10 +29,14 @@ internal object MomoMessages {
         MessageKind.IMAGE to setOf("msg_image", "message_image", "chat_image", "photo_content", "image_content", "message_gifview"),
         MessageKind.VOICE to setOf("msg_voice", "message_voice", "voice_wave", "audio_message"),
         MessageKind.VIDEO to setOf("msg_video", "message_video", "video_content"),
-        MessageKind.CARD to setOf("msg_card", "message_card", "share_card", "link_card", "profile_card")
+        MessageKind.CARD to setOf("msg_card", "message_card", "share_card", "link_card", "profile_card"),
+        MessageKind.DYNAMIC to setOf("card_view", "dynamic", "feed", "publish_dynamic"),
+        MessageKind.INTERACTIVE to setOf("cardcontainer", "game_content")
     )
-    private val cardLike = media.getValue(MessageKind.CARD) + setOf("card_view", "dynamic", "feed",
-        "publish_dynamic", "cardcontainer", "game_content", "message_btn_ai_chat", "message_btn_game_together")
+    private val cardLike = media.getValue(MessageKind.CARD) + media.getValue(MessageKind.DYNAMIC) +
+        media.getValue(MessageKind.INTERACTIVE) + setOf("message_btn_ai_chat", "message_btn_game_together",
+        "message_btn_gift_or_loc", "message_btn_gotoaudio", "message_btn_openemotes",
+        "message_btn_selectpic", "message_open_emotes_view")
     private val uiLabels = setOf("是否关注对方", "关注后可以订阅对方动态", "通过随机匹配向你打招呼",
         "来自在线推荐", "关注", "已关注", "取消关注", "发送", "语音", "图片", "更多", "表情",
         "拍摄", "按住说话", "通过敲敲向你打招呼")
@@ -212,8 +216,16 @@ internal object MomoMessages {
                 e.parents.none { resource(it) == CONTAINER } }.singleOrNull()?.node?.bounds
         val (direction, evidence) = direction(body, root, marks, bubble, avatar, list)
         val success = if (direction == MessageDirection.UNKNOWN) RowStatus.UNKNOWN_DIRECTION else RowStatus.CONFIRMED
-        mediaBodies.singleOrNull()?.let {
-            return build(it.second, success, ContentQuality.NOT_TEXT, direction, evidence, bubble, avatar)
+        mediaBodies.singleOrNull()?.let { (entry, kind) ->
+            val nestedKinds = entries.filter { candidate ->
+                visible(candidate) && entry.node in candidate.parents && contains(entry.node.bounds, candidate.node.bounds)
+            }.mapNotNull { candidate ->
+                listOf(MessageKind.DYNAMIC, MessageKind.INTERACTIVE).singleOrNull { candidate.id in media.getValue(it) }
+            }.distinct()
+            val classifications = (nestedKinds + listOf(kind).filter { it == MessageKind.DYNAMIC || it == MessageKind.INTERACTIVE }).distinct()
+            if (classifications.size > 1) return unresolved()
+            return build(if (kind == MessageKind.CARD) classifications.singleOrNull() ?: kind else kind,
+                success, ContentQuality.NOT_TEXT, direction, evidence, bubble, avatar)
         }
         if (supplemental != null && evidence != DirectionEvidence.SAME_ROOT_AVATAR) return unresolved()
         // Read the formal container or its proven noninteractive descendant, never a sibling label.
@@ -299,7 +311,7 @@ internal object MomoMessages {
             minOf(root.bottom.toLong(), bubble.bottom.toLong(), body.bottom.toLong() + 8).toInt())
         return crop.takeIf { it.right.toLong() - it.left >= 8 && it.bottom.toLong() - it.top >= 8 }
     }
-    private fun tokenize(value: String): List<MessageToken> {
+    internal fun tokenize(value: String): List<MessageToken> {
         val matcher = graphemes.matcher(value)
         val tokens = ArrayList<MessageToken>()
         while (matcher.find()) {

@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import com.freedom.accessibility.service.FreedomAccessibilityService
 import android.content.Intent
+import android.graphics.Bitmap
 import java.util.Collections
 
 data class AccessibilityTarget(val packageName: String) {
@@ -115,6 +116,13 @@ fun interface EditorDispatchGuard {
     fun execute(operation: () -> EditorOutcome): EditorOutcome
 }
 
+/** Caller owns the detached image and must close it. Coordinates are screen-space. */
+class WindowImage internal constructor(val bitmap: Bitmap, val bounds: ScreenBounds,
+                                       val sourceBounds: ScreenBounds, val sourceWidth: Int, val sourceHeight: Int,
+                                       val pixelLeft: Int, val pixelTop: Int) : AutoCloseable {
+    override fun close() { if (!bitmap.isRecycled) bitmap.recycle() }
+}
+
 interface AccessibilityClient {
     fun status(): AccessibilityStatus
     fun setTarget(target: AccessibilityTarget?): AccessibilityStatus
@@ -131,6 +139,10 @@ interface AccessibilityClient {
     fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
                      guard: EditorDispatchGuard): EditorOutcome =
         EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
+    /** Only the current runtime may request a bounded target-window image. */
+    fun captureWindow(expected: WindowSnapshot, expectedStatus: AccessibilityStatus, region: ScreenBounds,
+                      isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> =
+        AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
     fun accessibilitySettingsComponent(): ComponentName
     fun accessibilitySettingsIntent(): Intent
 }

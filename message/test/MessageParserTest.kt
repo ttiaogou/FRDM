@@ -5,6 +5,8 @@ import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.message.api.*
+import com.freedom.message.momo.MessageVisualOcr
+import com.freedom.ocr.OcrLineResult
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeGeneration
 import org.junit.Assert.*
@@ -186,5 +188,94 @@ class MessageParserTest {
         val nodes = List(64) { node("", ScreenBounds(0, 120, 50, 180)) }
         val oversized = MessageParser.parse(page(listOf(row(extra = nodes))))
         assertEquals(RowStatus.UNRESOLVED, oversized.rows.single().status)
+    }
+
+    private fun pixels(w: Int = 80, h: Int = 40, color: Int = 0xffffffff.toInt(),
+                       spots: List<ScreenBounds> = emptyList()) =
+        MessageVisualOcr.Pixels(w, h, IntArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            if (spots.any { x >= it.left && x < it.right && y >= it.top && y < it.bottom })
+                0xffff9900.toInt() else color
+        })
+    private fun line(text: String, box: ScreenBounds, score: Float = 0.9f) =
+        OcrLineResult(text, score, listOf(box.left.toFloat() to box.top.toFloat(),
+            box.right.toFloat() to box.top.toFloat(), box.right.toFloat() to box.bottom.toFloat(),
+            box.left.toFloat() to box.bottom.toFloat()))
+
+    @Test fun screenshotCoordinatesScaleAndClampWithoutGuessingForeignBounds() {
+        assertEquals(ScreenBounds(15, 30, 51, 90), MessageVisualOcr.pixelRegion(
+            ScreenBounds(100, 200, 300, 400), 300, 600, ScreenBounds(110, 210, 134, 230)))
+        assertNull(MessageVisualOcr.pixelRegion(ScreenBounds(0, 0, 100, 100), 200, 200, ScreenBounds(-1, 0, 20, 20)))
+        assertNull(MessageVisualOcr.pixelRegion(ScreenBounds(0, 0, 100, 100), 100, 100, ScreenBounds(0, 0, 7, 20)))
+    }
+
+    @Test fun colorRegionsUseMeasuredBackgroundAndEightConnectedMerge() {
+        val background = pixels(color = 0xff1a9ef0.toInt())
+        assertTrue(MessageVisualOcr.detect(background).regions.isEmpty())
+        val spots = listOf(ScreenBounds(8, 8, 16, 16), ScreenBounds(18, 9, 26, 17))
+        assertEquals(listOf(ScreenBounds(8, 8, 26, 17)), MessageVisualOcr.detect(pixels(spots = spots)).regions)
+    }
+
+    @Test fun ocrLineGeometryAndTokenReconstructionAreRequired() {
+        val good = MessageVisualOcr.project(pixels(), listOf(
+            line("第二行", ScreenBounds(5, 24, 55, 35)), line("第一行", ScreenBounds(4, 4, 60, 18))))
+        assertEquals(ProjectionStatus.COMPLETE, good.status)
+        assertEquals(ContentQuality.VERIFIED, good.quality)
+        assertEquals("第一行\n第二行", good.text)
+        assertEquals(good.raw, good.tokens.joinToString("") { it.value })
+        val invalid = MessageVisualOcr.project(pixels(), listOf(line("错误", ScreenBounds(-1, 0, 20, 20))))
+        assertEquals(OcrFailure.INVALID_RESULT, invalid.evidence.failure)
+        assertNull(invalid.text)
+    }
+
+    @Test fun unknownGraphicCannotBecomeTextAndOtherLinesRemainPartial() {
+        val p = pixels(spots = listOf(ScreenBounds(12, 4, 24, 16)))
+        val result = MessageVisualOcr.project(p, listOf(line("误识别", ScreenBounds(3, 2, 70, 20)),
+            line("真实文字", ScreenBounds(3, 25, 70, 39))))
+        assertEquals("真实文字", result.text)
+        assertEquals(ProjectionStatus.PARTIAL, result.status)
+        assertEquals(ContentQuality.AMBIGUOUS, result.quality)
+        assertEquals(result.raw, result.tokens.joinToString("") { it.value })
+        assertTrue(result.tokens.any { it.kind == TokenKind.PLACEHOLDER && !it.verified })
+        val empty = MessageVisualOcr.project(p, emptyList())
+        assertEquals(OcrFailure.NO_TEXT, empty.evidence.failure)
+        assertNull(empty.text)
+    }
+
+    @Test fun edgeIsolationIsBoundedDisjointExactAndNeverUpgradesOriginalQuality() {
+        val p = pixels(spots = listOf(ScreenBounds(4, 8, 16, 24)))
+        val calls = mutableListOf<ScreenBounds>()
+        val raw = listOf(line("你好", ScreenBounds(4, 6, 70, 30)))
+        val result = MessageVisualOcr.project(p, raw) { area ->
+            calls += area
+            if (area.left == 16) listOf(line("你好", ScreenBounds(4, 7, 40, 28), 0.80f)) else null
+        }
+        assertEquals(2, calls.size)
+        assertEquals(calls[0].left, calls[1].right)
+        assertEquals("你好", result.text)
+        assertEquals(ProjectionStatus.PARTIAL, result.status)
+        assertEquals(ContentQuality.AMBIGUOUS, result.quality)
+        assertTrue(result.tokens.any { it.kind == TokenKind.PLACEHOLDER })
+        val rejected = MessageVisualOcr.project(p, raw) { area ->
+            if (area.left == 16) listOf(line("不同", ScreenBounds(4, 7, 40, 28), 0.79f)) else null
+        }
+        assertNull(rejected.text)
+    }
+
+    @Test fun lowConfidenceSymbolsAndUnicodeEmojiAreNotVerifiedOcrText() {
+        val low = MessageVisualOcr.project(pixels(), listOf(line("?", ScreenBounds(4, 4, 20, 20), 0.41f)))
+        assertNull(low.text)
+        val emoji = MessageVisualOcr.project(pixels(), listOf(line("👩‍🚀", ScreenBounds(4, 4, 20, 20))))
+        assertEquals(MessageKind.EMOJI, emoji.kind)
+        assertNull(emoji.text)
+        assertFalse(emoji.tokens.single().verified)
+    }
+
+    @Test fun scopedDynamicAndInteractiveCardTypesDoNotExposeCardLabels() {
+        val dynamic = node("publish_dynamic", ScreenBounds(110, 130, 280, 180), children = emptyList())
+        val game = node("game_content", ScreenBounds(110, 230, 280, 280), children = emptyList())
+        val result = MessageParser.parse(page(listOf(row(inner = listOf(dynamic)), row(220, inner = listOf(game)))))
+        assertEquals(listOf(MessageKind.DYNAMIC, MessageKind.INTERACTIVE), result.rows.map { it.kind })
+        assertTrue(result.rows.all { it.textProjection == null })
     }
 }

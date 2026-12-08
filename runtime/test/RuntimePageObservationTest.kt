@@ -21,6 +21,10 @@ class RuntimePageObservationTest {
         override fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
                                   guard: EditorDispatchGuard): EditorOutcome =
             editorCall?.invoke(operation, guard) ?: EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
+        var captureCall: ((() -> Boolean) -> AccessibilityReadResult<WindowImage>)? = null
+        override fun captureWindow(expected: WindowSnapshot, expectedStatus: AccessibilityStatus, region: ScreenBounds,
+                                   isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> =
+            captureCall?.invoke(isCurrent) ?: AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
         val reads = AtomicInteger()
         val subscriptions = CopyOnWriteArrayList<AccessibilityObserver>()
         val closedSubscriptions = AtomicInteger()

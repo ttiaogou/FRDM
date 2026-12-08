@@ -688,6 +688,35 @@ class PublicRuntimeImpl(
         })
     }
 
+    override fun isPageCurrent(authorization: OperationAuthorization, evidence: PageSnapshot): Boolean =
+        synchronized(lock) {
+            val now = accessibility.status()
+            reconcileLocked(now)
+            running && !closed && currentAuthorizationLocked() === authorization &&
+                authorization.generation.value == generation && page === evidence &&
+                evidence.partialReason == null && pendingAction == null && now.rejection() == null &&
+                now.connectionGeneration == evidence.connectionGeneration &&
+                now.configurationGeneration == evidence.configurationGeneration &&
+                now.windowRevision == evidence.windowRevision && now.target?.packageName == evidence.window.packageName
+        }
+
+    override fun capturePage(authorization: OperationAuthorization, evidence: PageSnapshot,
+                             region: ScreenBounds): AccessibilityReadResult<WindowImage> {
+        if (!isPageCurrent(authorization, evidence))
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        val status = accessibility.status()
+        if (!isPageCurrent(authorization, evidence))
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        val result = accessibility.captureWindow(evidence.window, status, region) {
+            isPageCurrent(authorization, evidence)
+        }
+        if (result is AccessibilityReadResult.Success && !isPageCurrent(authorization, evidence)) {
+            result.value.close()
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        }
+        return result
+    }
+
     private fun actionArea(request: GestureIntentRequest, window: WindowSnapshot): ScreenBounds? {
         // The submitting transaction confirms its own page/target; runtime checks geometry only.
         val rect = when (val intent = request.intent) {

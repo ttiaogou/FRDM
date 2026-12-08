@@ -166,10 +166,11 @@
       "cases": [
         "conflictingAdmissionsAndChangedEvidenceNeverGrantOwnership",
         "nestedChildReturnsOnlyToItsDirectParentWithoutReadmission",
-        "stoppedOrRevokedChildrenCannotReturnOrReacquire",
         "onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff",
         "finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt",
-        "editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch"
+        "stoppedOrRevokedChildrenCannotReturnOrReacquire",
+        "editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch",
+        "screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture"
       ]
     },
     {
@@ -207,8 +208,15 @@
         "classifiesScopedMediaWithoutReadingItsDecorationAsMessageText",
         "missingTextCreatesBoundedScreenCropAndDoesNotFakeOcrResult",
         "identityDoesNotDependOnTextRevisionOrFollowingRow",
+        "nestedFormalBodyUsesOnlyUnambiguousStructuralEvidence",
         "clippingAndRowBudgetCannotProduceAConfirmedBody",
-        "nestedFormalBodyUsesOnlyUnambiguousStructuralEvidence"
+        "screenshotCoordinatesScaleAndClampWithoutGuessingForeignBounds",
+        "colorRegionsUseMeasuredBackgroundAndEightConnectedMerge",
+        "ocrLineGeometryAndTokenReconstructionAreRequired",
+        "unknownGraphicCannotBecomeTextAndOtherLinesRemainPartial",
+        "edgeIsolationIsBoundedDisjointExactAndNeverUpgradesOriginalQuality",
+        "lowConfidenceSymbolsAndUnicodeEmojiAreNotVerifiedOcrText",
+        "scopedDynamicAndInteractiveCardTypesDoNotExposeCardLabels"
       ]
     },
     {
@@ -339,7 +347,8 @@
         "test_ocr_plugin_rejects_host_reverse_dependency",
         "test_ocr_app_cannot_depend_on_plugin_apk",
         "test_ocr_plugin_runtime_protection_tests_cannot_be_removed",
-        "test_ocr_host_rejects_old_business_diagnostics_ownership"
+        "test_ocr_host_rejects_old_business_diagnostics_ownership",
+        "test_screenshot_uses_existing_platform_and_runtime_authority"
       ]
     },
     {

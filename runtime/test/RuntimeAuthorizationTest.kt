@@ -6,6 +6,8 @@ import com.freedom.accessibility.api.EditorOperation
 import com.freedom.accessibility.api.EditorOutcome
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.ReadRejection
 import com.freedom.gesture.api.*
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.core.accessibility.api.ScreenRect
@@ -320,6 +322,32 @@ class RuntimeAuthorizationTest {
             revoke = { runtime.stop() }
             assertTrue(runtime.operateEditor(lease, fresh, target, op) is EditorOutcome.Rejected)
             assertEquals(1, writes)
+        }
+    }
+
+    @Test fun screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture() {
+        val source = RuntimePageObservationTest.Source()
+        var called = 0
+        PublicRuntimeImpl(source).use { runtime ->
+            val business = Business("capture")
+            runtime.register(business); runtime.start()
+            await { business.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val page = business.pages.last()
+            val region = ScreenBounds(10, 10, 40, 40)
+            source.captureCall = { guard ->
+                called++
+                assertTrue(guard())
+                runtime.stop()
+                assertFalse(guard())
+                AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            }
+            assertTrue(runtime.capturePage(lease.copy(), page, region) is AccessibilityReadResult.Rejected)
+            assertTrue(runtime.capturePage(lease, page.copy(), region) is AccessibilityReadResult.Rejected)
+            assertEquals(0, called)
+            assertTrue(runtime.capturePage(lease, page, region) is AccessibilityReadResult.Rejected)
+            assertEquals(1, called)
+            assertFalse(runtime.isPageCurrent(lease, page))
         }
     }
 }
