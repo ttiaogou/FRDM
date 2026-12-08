@@ -54,6 +54,17 @@ class MessageParserTest {
         assertEquals(ObservationStatus.COMPLETE, MessageParser.parse(page(emptyList())).status)
     }
 
+    @Test fun completeLargeChatPageIsNotTruncatedAgainByTheParser() {
+        var deep = node("", full, visible = false)
+        repeat(40) { deep = node("", full, children = listOf(deep), visible = false) }
+        val extra = List(1100) { node("", full, visible = false) } + deep
+        val parsed = MessageParser.parse(page(listOf(row()), extra = extra))
+        assertEquals(ObservationStatus.COMPLETE, parsed.status)
+        assertEquals("你好", parsed.rows.single().textProjection)
+        assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(
+            page(listOf(row()), extra = extra, partial = ReadRejection.BUDGET_TIME)).status)
+    }
+
     @Test fun usesFourPageStructureCandidatesNotAnActivityName() {
         val edit = node("message_ed_msgeditor", ScreenBounds(20, 920, 700, 990), "android.widget.EditText")
         val title = node("chat_user_name", ScreenBounds(100, 0, 500, 90), "android.widget.TextView", "名称")

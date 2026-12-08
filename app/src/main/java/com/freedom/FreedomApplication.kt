@@ -306,7 +306,7 @@ class FreedomApplication : Application() {
                 bytes: ByteArray?,
                 reason: String
             ) {
-                if (bytes != null && bytes.isNotEmpty() && contents.values.sumOf { it.size } + bytes.size <= 2 * 1024 * 1024) {
+                if (bytes != null && bytes.isNotEmpty() && contents.values.sumOf { it.size.toLong() } + bytes.size <= Observation.MAX_ATTACHMENT_BYTES) {
                     contents[id] = bytes
                     attachments +=
                         ObservationAttachment(id, name, media, bytes.size.toLong(), sceneDigest(bytes), AttachmentAvailability.AVAILABLE)
@@ -431,6 +431,15 @@ class FreedomApplication : Application() {
                 writer.name("enabled").value(n.enabled)
                 writer.name("password").value(n.password)
                 writer.name("scrollable").value(n.scrollable)
+                writer.name("longClickable").value(n.longClickable)
+                writer.name("focusable")
+                n.focusable?.let { writer.value(it) } ?: writer.nullValue()
+                writer.name("hasClickAction")
+                n.hasClickAction?.let { writer.value(it) } ?: writer.nullValue()
+                writer.name("canScrollForward")
+                n.canScrollForward?.let { writer.value(it) } ?: writer.nullValue()
+                writer.name("canScrollBackward")
+                n.canScrollBackward?.let { writer.value(it) } ?: writer.nullValue()
                 writer.name("selected").value(n.selected)
                 writer.name("truncated").value(n.truncated)
                 writer.name("children").beginArray()
@@ -439,7 +448,7 @@ class FreedomApplication : Application() {
             }
             node(root)
         }
-        return output.toByteArray().also { require(it.size <= 512 * 1024) }
+        return output.toByteArray().also { require(it.size <= 4 * 1024 * 1024) }
     }
 
     /** Actual window pixels, with content-bearing/unknown node rectangles masked before persistence.

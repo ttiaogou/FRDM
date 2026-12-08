@@ -1,5 +1,6 @@
 package com.freedom.observation.event
 
+import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationRejectReason
 import java.nio.charset.StandardCharsets
 import java.io.StringReader
@@ -14,7 +15,6 @@ internal object ObservationCodec {
     const val MAX_EVENT_BYTES = 16 * 1024
     private const val MAX_ATTRIBUTES = 16
     private const val MAX_ATTACHMENTS = 8
-    private const val MAX_ATTACHMENT_BYTES = 2L * 1024 * 1024
     private val code = Regex("[A-Za-z0-9][A-Za-z0-9_.:/-]{0,95}")
     private val hash = Regex("[a-fA-F0-9]{64}")
     private val lowerHash = Regex("[a-f0-9]{64}")
@@ -115,7 +115,7 @@ internal object ObservationCodec {
                     a.name == ".." ||
                     !isMediaType(a.mediaType) ||
                     a.sizeBytes < 0 ||
-                    a.sizeBytes > MAX_ATTACHMENT_BYTES ||
+                    a.sizeBytes > Observation.MAX_ATTACHMENT_BYTES ||
                     (a.sha256 != null && !hash.matches(a.sha256)) ||
                     (a.availability == AttachmentAvailability.AVAILABLE && a.sha256 == null) ||
                     (a.path != null && (submitting || a.availability != AttachmentAvailability.AVAILABLE || !archivePath.matches(a.path))) ||
@@ -128,7 +128,7 @@ internal object ObservationCodec {
                     .distinct()
                     .size != record.attachments.size ||
                 record.attachmentContents.size > MAX_ATTACHMENTS ||
-                record.attachmentContents.values.sumOf { it.size.toLong() } > MAX_ATTACHMENT_BYTES ||
+                record.attachmentContents.values.sumOf { it.size.toLong() } > Observation.MAX_ATTACHMENT_BYTES ||
                 record.attachmentContents.any { (id, bytes) ->
                     record.attachments.none {
                         it.attachmentId == id &&

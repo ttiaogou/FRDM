@@ -82,7 +82,7 @@ internal object MomoMessages {
 
     private fun scan(
         root: NodeSnapshot,
-        limit: Int
+        limit: Int? = null
     ): Scan {
         val output = ArrayList<Entry>()
         var complete = true
@@ -91,14 +91,14 @@ internal object MomoMessages {
             node: NodeSnapshot,
             parents: List<NodeSnapshot>
         ) {
-            if (output.size >= limit || parents.size >= 32) {
+            if (limit != null && (output.size >= limit || parents.size >= 32)) {
                 complete = false;
                 return
             }
             output += Entry(node, parents)
             if (node.truncated) complete = false
             for (child in node.children) {
-                if (output.size >= limit) {
+                if (limit != null && output.size >= limit) {
                     complete = false;
                     break
                 }
@@ -123,7 +123,7 @@ internal object MomoMessages {
         ) = MessageObservation(observation, candidate, status, bounds, frozen(rows))
         if (page.window.packageName != "com.immomo.momo" || !page.window.isActive || !good(page.window.bounds))
             return result(false, ObservationStatus.NOT_CHAT)
-        val all = scan(page.nodes, 512)
+        val all = scan(page.nodes)
         if (!all.complete || page.partialReason != null) return result(false, ObservationStatus.TRUNCATED)
         val seen = all.entries.filter { it.node.visibleToUser && contains(page.window.bounds, it.node.bounds) }
 

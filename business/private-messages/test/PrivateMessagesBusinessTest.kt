@@ -66,6 +66,17 @@ class PrivateMessagesBusinessTest {
         assertNull(Inbox.read(page(real, search = false)))
         assertNull(Inbox.read(page(real, partial = true)))
     }
+    @Test fun completeLargeInboxIsNotTruncatedAgainByTheBusiness() {
+        val original = page(row(200, count = "2"))
+        val root = node("", "FrameLayout", children = original.nodes.children +
+            List(1200) { node("", "View", visible = false) })
+        val expanded = original.copy(nodes = root)
+        val inbox = checkNotNull(Inbox.read(expanded))
+        assertTrue(inbox.admits)
+        assertEquals(Badge(Unread.UNREAD, 2), inbox.rows.single().badge)
+        assertNull(Inbox.read(expanded.copy(partialReason = ReadRejection.BUDGET_NODES)))
+    }
+
     @Test fun unreadCountUsesOwnedBadgeAndFireCannotCreateUnread() {
         fun state(row: NodeSnapshot) = inbox(row).rows.single().badge
         assertEquals(Badge(Unread.UNREAD, 2), state(row(200, count = "2", fire = true)))

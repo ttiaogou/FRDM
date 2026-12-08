@@ -1,5 +1,6 @@
 package com.freedom.observation.logging
 
+import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationRejectReason
 import com.freedom.observation.api.ObservationStats
 import com.freedom.observation.api.ObservationSubmission
@@ -106,7 +107,7 @@ internal class ObservationPipeline(
                     record.eventType == "PAGE_FAULT_SCENE"
                 if (queue.remainingCapacity() == 0 ||
                     (!highPriority && normalQueued >= normalCapacity) ||
-                    payloadBytes + contentSize > 2L * 1024 * 1024
+                    payloadBytes + contentSize > Observation.MAX_ATTACHMENT_BYTES
                 ) {
                     queueDrops++
                     return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)

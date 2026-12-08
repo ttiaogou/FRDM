@@ -131,7 +131,7 @@ internal class Inbox(
                 n: NodeSnapshot,
                 parents: List<NodeSnapshot>
             ): Boolean {
-                if (n.truncated || parents.size > 32 || entries.size >= 1000) return false
+                if (n.truncated) return false
                 if (n.password || n.editable) return true
                 entries += n to parents
                 return n.children.all { walk(it, parents + n) }

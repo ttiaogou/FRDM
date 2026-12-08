@@ -74,7 +74,7 @@ internal class PageTree private constructor(
                 n: NodeSnapshot,
                 parents: List<NodeSnapshot>
             ) {
-                if (n.truncated || entries.size >= 1000 || parents.size >= 32) {
+                if (n.truncated) {
                     complete = false;
                     return
                 }

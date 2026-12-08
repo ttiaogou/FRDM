@@ -72,6 +72,24 @@ class PublicTransactionTest {
         assertNull(backControl(checkNotNull(PageTree.read(two)), ReturnSource.CHAT))
     }
 
+    @Test fun completeLargePageRetainsNavigationAndComposerEvidence() {
+        var deep = node("", "View")
+        repeat(40) { deep = node("", "FrameLayout", children = listOf(deep)) }
+        val back = node("", "ImageButton", ScreenBounds(10, 10, 50, 60), click = true)
+        val header = node("appbar_id", "FrameLayout", children = listOf(
+            node("toolbar_id", "ViewGroup", children = listOf(back))))
+        val editor = node("message_ed_msgeditor", "EditText", ScreenBounds(20, 700, 300, 760), editable = true)
+        val send = node("message_btn_sendtext", "Button", ScreenBounds(310, 700, 390, 760), click = true)
+        val composer = node("editor_layout", "LinearLayout", children = listOf(editor, send))
+        val large = page(node("", "FrameLayout", children = listOf(header, composer, deep) +
+            List(1200) { node("", "View") }))
+        assertEquals(back.bounds, backControl(checkNotNull(PageTree.read(large)), ReturnSource.CHAT))
+        assertEquals(send.bounds, com.freedom.transactions.message.MomoComposer.resolve(large)?.send)
+        val partial = large.copy(partialReason = ReadRejection.BUDGET_DEPTH)
+        assertNull(PageTree.read(partial))
+        assertNull(com.freedom.transactions.message.MomoComposer.resolve(partial))
+    }
+
     @Test fun onlyExplicitNotDispatchedReopensAnActionStep() {
         val step = ActionStep()
         step.reserve()

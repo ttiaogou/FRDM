@@ -853,6 +853,65 @@ class ObservationTest {
         root.deleteRecursively()
     }
 
+    @Test fun fullSizeSceneAttachmentsSurviveQueueStorageRestartAndExport() {
+        val root = Files.createTempDirectory("obs-large-scene").toFile()
+        val nodes = ByteArray(4 * 1024 * 1024) { 3 }
+        val screenshot = ByteArray(2 * 1024 * 1024) { 7 }
+        val contents = linkedMapOf("node-tree" to nodes, "screenshot" to screenshot)
+        fun attachment(id: String, bytes: ByteArray) = ObservationAttachment(
+            id, "$id.bin", "application/octet-stream", bytes.size.toLong(),
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) },
+            AttachmentAvailability.AVAILABLE)
+        val scene = record().copy(eventType = "PAGE_FAULT_SCENE",
+            attachments = contents.map { (id, bytes) -> attachment(id, bytes) }, attachmentContents = contents)
+        assertEquals(Observation.MAX_ATTACHMENT_BYTES, contents.values.sumOf { it.size.toLong() })
+        val excess = byteArrayOf(1)
+        assertEquals(ObservationRejectReason.INVALID_INPUT, ObservationCodec.validate(scene.copy(
+            attachments = scene.attachments + attachment("excess", excess),
+            attachmentContents = contents + ("excess" to excess)), submitting = true))
+        assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+            ObservationCodec.validate(scene.copy(nonSensitiveContentConfirmed = false), submitting = true))
+        val source = Observation(root, FakeClock())
+        try {
+            assertTrue(source.submit(scene).isAccepted())
+        } finally {
+            source.close()
+            assertTrue(source.awaitTermination())
+        }
+        val saved = source.recent().single { it.eventType == "PAGE_FAULT_SCENE" }
+        val store = ObservationStore(root)
+        contents.forEach { (id, bytes) ->
+            assertArrayEquals(bytes, store.readAttachment(saved, id))
+        }
+        val reader = Observation(root, FakeClock())
+        try {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (reader.recoveryReport().isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
+            val done = CountDownLatch(1)
+            val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            reader.export { result.set(it); done.countDown() }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            assertEquals(ObservationExportStatus.SUCCESS, result.get().status)
+            val archive = checkNotNull(result.get().file)
+            ZipFile(archive).use { zip ->
+                val exported = zip.getInputStream(zip.getEntry("events.jsonl")).bufferedReader().use { lines ->
+                    lines.readLines().map(ObservationCodec::decode).single { it.eventId == saved.eventId }
+                }
+                exported.attachments.forEach { item ->
+                    assertEquals(AttachmentAvailability.AVAILABLE, item.availability)
+                    assertArrayEquals(contents.getValue(item.attachmentId),
+                        zip.getInputStream(zip.getEntry(checkNotNull(item.path))).use { it.readBytes() })
+                }
+                assertEquals(2, exported.attachments.size)
+            }
+            assertTrue(archive.delete())
+        } finally {
+            reader.close()
+            assertTrue(reader.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure() {
         val root = Files.createTempDirectory("obs-export-snapshot").toFile()
         val source = Observation(root, FakeClock())

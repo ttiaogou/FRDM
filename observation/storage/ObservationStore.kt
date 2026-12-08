@@ -1,5 +1,6 @@
 package com.freedom.observation.storage
 
+import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationExitState
 import com.freedom.observation.api.ObservationRecovery
 import com.freedom.observation.api.ObservationStats
@@ -642,7 +643,7 @@ internal class ObservationStore(
             val stream = synchronized(this) {
                 val directory = sessions().single { it.name == event.processSessionId }
                 val file = attachmentFile(directory, event.eventId, id)
-                if (file.length() != item.sizeBytes || item.sizeBytes !in 0..(2L * 1024 * 1024)) return@runCatching null
+                if (file.length() != item.sizeBytes || item.sizeBytes !in 0..Observation.MAX_ATTACHMENT_BYTES) return@runCatching null
                 file.inputStream()
             }
             val bytes = stream.use { stream ->

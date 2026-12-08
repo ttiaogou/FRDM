@@ -119,6 +119,8 @@ class Observation internal constructor(
 
     companion object {
         const val SCHEMA_VERSION = ObservationCodec.SCHEMA_VERSION
+        /** Maximum combined attachment bytes per event, also used by the producer and reader. */
+        const val MAX_ATTACHMENT_BYTES = 6L * 1024 * 1024
         private var processObservation: Observation? = null
 
         /** One observation session per Android process, never owned by an Activity. */

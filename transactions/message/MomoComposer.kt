@@ -24,18 +24,17 @@ internal object MomoComposer {
         fun scan(
             node: NodeSnapshot,
             parent: NodeSnapshot?,
-            depth: Int,
             sensitive: Boolean
         ) {
-            if (depth >= 32 || nodes.size >= 512 || node.truncated) {
+            if (node.truncated) {
                 invalid = true;
                 return
             }
             if (sensitive || node.password) return
             nodes += node to parent
-            node.children.forEach { scan(it, node, depth + 1, sensitive || node.editable) }
+            node.children.forEach { scan(it, node, sensitive || node.editable) }
         }
-        scan(page.nodes, null, 0, false)
+        scan(page.nodes, null, false)
         if (invalid) return null
 
         fun inside(

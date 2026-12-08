@@ -36,6 +36,38 @@ class AccessibilityQueryTest {
         assertEquals(AccessibilityReadResult.Partial("prefix", ReadRejection.BUDGET_EXCEEDED), time.result("prefix"))
     }
 
+    @Test fun fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit() {
+        var now = 0L
+        val nodes = ReadBudget.fullTree { now }
+        repeat(5000) { assertTrue(nodes.visit(0)) }
+        assertEquals(AccessibilityReadResult.Success(5000), nodes.result(5000))
+        assertFalse(nodes.visit(0))
+        assertEquals(AccessibilityReadResult.Partial(5000, ReadRejection.BUDGET_NODES), nodes.result(5000))
+
+        val depth = ReadBudget.fullTree { now }
+        assertTrue(depth.visit(63))
+        assertFalse(depth.visit(64))
+        assertEquals(ReadRejection.BUDGET_DEPTH, depth.reason)
+
+        val time = ReadBudget.fullTree { now }
+        now = 1_499_999_999L
+        assertTrue(time.visit(0))
+        now = 1_500_000_000L
+        assertFalse(time.visit(0))
+        assertEquals(ReadRejection.BUDGET_TIME, time.reason)
+
+        val field = ReadBudget.fullTree { now }
+        assertEquals(4096, field.field("字".repeat(4096))!!.length)
+        assertNull(field.reason)
+        assertEquals(4096, field.field("字".repeat(4097))!!.length)
+        assertEquals(ReadRejection.BUDGET_FIELD, field.reason)
+
+        val lightweight = ReadBudget(clock = { now })
+        now += 50_000_000L
+        assertFalse(lightweight.timeAvailable())
+        assertEquals(ReadRejection.BUDGET_EXCEEDED, lightweight.reason)
+    }
+
     @Test fun missingNodeAndNormalEmptyValueRemainDistinct() {
         val budget = ReadBudget(clock = { 0L })
         assertEquals(AccessibilityReadResult.Success(emptyList<Int>()), budget.result(emptyList<Int>()))

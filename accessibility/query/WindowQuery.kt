@@ -44,7 +44,6 @@ internal class WindowQuery(
 ) {
     companion object {
         private const val MAX_WINDOWS = 64
-        private const val MAX_FIELD_CHARS = 512
     }
 
     private data class WindowStamp(
@@ -322,7 +321,7 @@ internal class WindowQuery(
         windowId: Int,
         includeText: Boolean
     ): AccessibilityReadResult<NodeSnapshot> {
-        val budget = ReadBudget()
+        val budget = ReadBudget.fullTree()
         return withWindows { list ->
             val prefix = list.take(MAX_WINDOWS)
             val before = prefix.map(::stamp)
@@ -338,7 +337,7 @@ internal class WindowQuery(
                 if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
                 if (!matchesTargetNode(pkg, root.windowId, targetPackage, windowId))
                     return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                if (!budget.visit(0)) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.BUDGET_EXCEEDED)
+                if (!budget.visit(0)) return@withWindows AccessibilityReadResult.Rejected(checkNotNull(budget.reason))
                 copyNode(root, windowId, includeText, 0, budget)
             } finally {
                 root.recycle()
@@ -480,15 +479,6 @@ internal class WindowQuery(
         }
     }
 
-    private fun boundedField(
-        value: CharSequence?,
-        budget: ReadBudget
-    ): String? {
-        if (value == null) return null
-        if (value.length > MAX_FIELD_CHARS) budget.mark(ReadRejection.BUDGET_EXCEEDED)
-        return value.subSequence(0, minOf(value.length, MAX_FIELD_CHARS)).toString()
-    }
-
     private fun copyNode(
         node: AccessibilityNodeInfo,
         windowId: Int,
@@ -499,10 +489,10 @@ internal class WindowQuery(
         val rect = Rect().also { node.getBoundsInScreen(it) }
         // Never read password or editable input text; the restriction also flows to descendants.
         val textAllowed = nodeTextAllowed(includeText, node.isPassword, node.isEditable)
-        val name = boundedField(node.className, budget)
-        val viewId = boundedField(node.viewIdResourceName, budget)
-        val text = if (textAllowed) boundedField(node.text, budget) else null
-        val description = if (textAllowed) boundedField(node.contentDescription, budget) else null
+        val name = budget.field(node.className)
+        val viewId = budget.field(node.viewIdResourceName)
+        val text = if (textAllowed) budget.field(node.text) else null
+        val description = if (textAllowed) budget.field(node.contentDescription) else null
         val visible = node.isVisibleToUser
         val clickable = node.isClickable
         val children = ArrayList<NodeSnapshot>()

@@ -120,7 +120,8 @@
         "importantEvidenceRollsAndRetainsNewestAttachments",
         "exportIncludesVerifiedAttachmentPayloadAndMarksDamagedReference",
         "snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure",
-        "sceneFailureAllowsRecaptureAndRoundEndLinksWithoutClaimingRecovery"
+        "sceneFailureAllowsRecaptureAndRoundEndLinksWithoutClaimingRecovery",
+        "fullSizeSceneAttachmentsSurviveQueueStorageRestartAndExport"
       ]
     },
     {
@@ -150,7 +151,8 @@
         "concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure",
         "foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot",
         "nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs",
-        "editorHintIsNotDraftAndUnavailableTextIsNotInvented"
+        "editorHintIsNotDraftAndUnavailableTextIsNotInvented",
+        "fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit"
       ]
     },
     {
@@ -257,7 +259,8 @@
         "highlightSurfaceDoesNotHideIndependentColoredGraphicOrUnprovenPatch",
         "coloredWordsArePreservedByExactIndependentCompositionAtEitherEdge",
         "coloredTextConflictOrMissingEvidenceCannotDeleteOrDuplicateOriginalWords",
-        "edgeCharacterRemovalRequiresPositiveNontextEvidenceAndFullGraphicCoverage"
+        "edgeCharacterRemovalRequiresPositiveNontextEvidenceAndFullGraphicCoverage",
+        "completeLargeChatPageIsNotTruncatedAgainByTheParser"
       ]
     },
     {
@@ -462,7 +465,8 @@
         "profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions",
         "returnControlsRequireExactPageHierarchyAndUniqueClickableTarget",
         "onlyExplicitNotDispatchedReopensAnActionStep",
-        "chatArrivalRequiresTitleComposerAndCanonicalListAndActualLatestEvidence"
+        "chatArrivalRequiresTitleComposerAndCanonicalListAndActualLatestEvidence",
+        "completeLargePageRetainsNavigationAndComposerEvidence"
       ]
     },
     {
@@ -481,7 +485,8 @@
         "listScrollRegionExcludesLiveFloatingControl",
         "historyStartsOnlyAfterOrdinaryTopAndCanSelectAnAlreadyReadVisit",
         "completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords",
-        "completedRoundWaitsForChangedRowsOrBoundedRecheck"
+        "completedRoundWaitsForChangedRowsOrBoundedRecheck",
+        "completeLargeInboxIsNotTruncatedAgainByTheBusiness"
       ]
     }
   ],
