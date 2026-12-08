@@ -148,6 +148,7 @@ def architecture(root):
     gesture_safety(root, sources)
     accessibility(root)
     observation(root)
+    runtime_page_boundary(root)
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -323,6 +324,20 @@ def observation(root):
     app_manifest = (root / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
     assert not re.search(r"<uses-permission\b[^>]*(?:INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)",
                          app_manifest, re.I), "Observation integration must not add broad storage/network permissions"
+
+
+def runtime_page_boundary(root):
+    module = root / "runtime"
+    assert module.is_dir(), "Missing independent runtime"
+    assert '":runtime"' in (root / "settings.gradle.kts").read_text(encoding="utf-8")
+    build = (module / "build.gradle.kts").read_text(encoding="utf-8")
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) <= {":accessibility", ":gesture", ":observation"}, "Runtime reverse dependency"
+    for source in list((module / "api").rglob("*.kt")) + list((module / "control").rglob("*.kt")):
+        for imported in re.findall(r"^import (com\.freedom\.[^\n]+)", source.read_text(encoding="utf-8"), re.M):
+            assert imported.startswith(("com.freedom.runtime.", "com.freedom.accessibility.api.",
+                "com.freedom.gesture.api.", "com.freedom.core.accessibility.gesture.",
+                "com.freedom.observation.")), f"Runtime implementation/business dependency: {source}: {imported}"
+    assert (module / "test/RuntimePageObservationTest.kt").is_file(), "Missing runtime page contract protection"
 
 
 def main():

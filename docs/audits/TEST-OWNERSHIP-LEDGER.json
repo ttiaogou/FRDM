@@ -144,6 +144,17 @@
         "missingOrFailingObservationSinkDoesNotInterruptPlatformFacts",
         "repeatedReadFailuresAndPartialResultsAggregateIndependently"
       ]
+    },
+    {
+      "path": "runtime/test/RuntimePageObservationTest.kt",
+      "owner": "A04",
+      "report": "runtime/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.runtime.RuntimePageObservationTest",
+      "cases": [
+        "sharedNodeEvidenceAndOwnedDistribution",
+        "failedReadInvalidatesOldPageAndRecoversFromEvent",
+        "reconnectionReplacesSubscriptionAndRejectsOldLease"
+      ]
     }
   ],
   "python": [

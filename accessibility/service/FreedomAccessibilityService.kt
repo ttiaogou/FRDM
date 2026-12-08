@@ -166,7 +166,11 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     private class Client(private val context: Context) : AccessibilityClient {
-        override fun status(): AccessibilityStatus = connection.snapshot().status(authorization(context))
+        override fun status(): AccessibilityStatus {
+            val scope = connection.snapshot()
+            return scope.status(authorization(context)).copy(
+                windowRevision = scope.owner?.windowRevision?.get() ?: -1L)
+        }
 
         override fun setTarget(target: AccessibilityTarget?): AccessibilityStatus {
             val before = connection.snapshot()

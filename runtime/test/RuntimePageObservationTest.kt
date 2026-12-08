@@ -1,0 +1,130 @@
+package com.freedom.runtime
+
+import android.content.ComponentName
+import android.content.Intent
+import com.freedom.accessibility.api.*
+import com.freedom.runtime.api.*
+import com.freedom.runtime.control.PublicRuntimeImpl
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+
+class RuntimePageObservationTest {
+    private class Source : AccessibilityClient {
+        @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget("com.example.target"), 1, 1, true, 1)
+        @Volatile var failure: ReadRejection? = null
+        val reads = AtomicInteger()
+        val subscriptions = CopyOnWriteArrayList<AccessibilityObserver>()
+        val closedSubscriptions = AtomicInteger()
+        val window = WindowSnapshot(3, "com.example.target", 1, ScreenBounds(0, 0, 100, 100), true, true)
+        override fun status() = state
+        override fun setTarget(target: AccessibilityTarget?): AccessibilityStatus = error("not used")
+        override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> {
+            subscriptions += observer
+            return AccessibilityReadResult.Success(AutoCloseable { closedSubscriptions.incrementAndGet() })
+        }
+        override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
+        override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
+            failure?.let { AccessibilityReadResult.Rejected(it) } ?: AccessibilityReadResult.Success(window)
+        override fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> = error("not used")
+        override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> {
+            reads.incrementAndGet()
+            assertEquals(window.windowId, windowId)
+            return AccessibilityReadResult.Success(NodeSnapshot("root", "root-id", if (includeText) "label" else null,
+                null, window.bounds, true, false, emptyList(), false))
+        }
+        override fun accessibilitySettingsComponent(): ComponentName = error("not used")
+        override fun accessibilitySettingsIntent(): Intent = error("not used")
+        fun event(observer: AccessibilityObserver = subscriptions.last()) {
+            observer.onEvent(NormalizedAccessibilityEvent(2048, window.packageName, window.windowId,
+                1, 1, state.connectionGeneration, state.configurationGeneration, 0))
+        }
+    }
+
+    private class Consumer(override val id: String, override val needsPageText: Boolean = false) : RuntimeBusiness {
+        val pages = CopyOnWriteArrayList<PageSnapshot>()
+        override fun canAdmit(page: PageSnapshot) = page.nodes.viewId == "root-id"
+        override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
+    }
+
+    private fun await(condition: () -> Boolean) {
+        val end = System.nanoTime() + 5_000_000_000L
+        while (!condition() && System.nanoTime() < end) Thread.sleep(10)
+        assertTrue("Expected asynchronous page state", condition())
+    }
+
+    @Test fun sharedNodeEvidenceAndOwnedDistribution() {
+        val source = Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val first = Consumer("first", true)
+            val second = Consumer("second")
+            runtime.register(first)
+            runtime.register(second)
+            runtime.start()
+            await { first.pages.isNotEmpty() && second.pages.isNotEmpty() }
+            assertSame(first.pages.last(), second.pages.last())
+            assertEquals("label", first.pages.last().nodes.text)
+            assertEquals(1, source.reads.get())
+            assertTrue(runtime.requestAdmission("first") is Admission.Granted)
+            val otherCount = second.pages.size
+            val before = first.pages.last().version
+            source.state = source.state.copy(windowRevision = 2)
+            source.event()
+            await { first.pages.last().version > before }
+            assertEquals(otherCount, second.pages.size)
+        }
+    }
+
+    @Test fun failedReadInvalidatesOldPageAndRecoversFromEvent() {
+        val source = Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val consumer = Consumer("reader")
+            val reasons = CopyOnWriteArrayList<ReadRejection>()
+            runtime.register(consumer)
+            runtime.subscribe(object : PageObserver {
+                override fun onPage(snapshot: PageSnapshot) = Unit
+                override fun onUnavailable(reason: ReadRejection) { reasons += reason }
+            })
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val first = consumer.pages.last()
+            source.failure = ReadRejection.NO_WINDOW
+            source.state = source.state.copy(windowRevision = 2)
+            source.event()
+            await { ReadRejection.NO_WINDOW in reasons }
+            assertTrue(runtime.requestAdmission("reader") is Admission.Rejected)
+            source.failure = null
+            source.state = source.state.copy(windowRevision = 3)
+            source.event()
+            await { consumer.pages.last().version > first.version }
+            assertEquals(3L, consumer.pages.last().windowRevision)
+        }
+    }
+
+    @Test fun reconnectionReplacesSubscriptionAndRejectsOldLease() {
+        val source = Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val original = consumer.pages.last()
+            val oldObserver = source.subscriptions.last()
+            val oldLease = (runtime.requestAdmission("reader") as Admission.Granted).lease
+            source.state = source.state.copy(bound = false, initialized = false, connectionGeneration = 2)
+            await { source.closedSubscriptions.get() > 0 }
+            source.state = source.state.copy(bound = true, initialized = true, connectionGeneration = 3, windowRevision = 1)
+            await { consumer.pages.last().connectionGeneration == 3L }
+            assertEquals(2, source.subscriptions.size)
+            assertTrue(consumer.pages.last().version > original.version)
+            val newLease = (runtime.requestAdmission("reader") as Admission.Granted).lease
+            assertNotEquals(oldLease, newLease)
+            runtime.release(oldLease)
+            assertTrue(runtime.requestAdmission("reader") is Admission.Rejected)
+            oldObserver.onEvent(NormalizedAccessibilityEvent(2048, source.window.packageName, 3, 1, 1, 1, 1, 0))
+            assertTrue(runtime.requestAdmission("reader") is Admission.Rejected)
+        }
+    }
+}

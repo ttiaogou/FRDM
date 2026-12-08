@@ -3,6 +3,8 @@ package com.freedom.runtime.api
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NormalizedAccessibilityEvent
 import com.freedom.accessibility.api.WindowSnapshot
+import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.ReadRejection
 import com.freedom.gesture.api.GestureResult
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 
@@ -14,13 +16,22 @@ data class PageSnapshot(
     val connectionGeneration: Long,
     val configurationGeneration: Long,
     val window: WindowSnapshot,
-    val capturedAtMillis: Long
+    val capturedAtMillis: Long,
+    val nodes: NodeSnapshot,
+    val windowRevision: Long,
+    val partialReason: ReadRejection? = null
 )
 
-fun interface PageObserver { fun onPage(snapshot: PageSnapshot) }
+fun interface PageObserver {
+    fun onPage(snapshot: PageSnapshot)
+    fun onUnavailable(reason: ReadRejection) = Unit
+}
 
 interface RuntimeBusiness {
     val id: String
+    /** Explicit opt-in to necessary text on the user-authorized target; never logged here. */
+    val needsPageText: Boolean get() = false
+    fun onPageUnavailable(reason: ReadRejection) = Unit
     fun canAdmit(page: PageSnapshot): Boolean
     fun onPage(snapshot: PageSnapshot)
 }
@@ -62,6 +73,7 @@ interface PublicRuntime : AutoCloseable {
     fun register(business: RuntimeBusiness): Boolean
     fun unregister(id: String): Boolean
     fun subscribe(observer: PageObserver): AutoCloseable
+    /** Fresh bounded read; caller must be off the Android main thread. */
     fun refreshPage(): AccessibilityReadResult<PageSnapshot>
     fun requestAdmission(id: String): Admission
     fun authorizeChild(lease: OperationLease, owner: String): ChildAuthorization?
