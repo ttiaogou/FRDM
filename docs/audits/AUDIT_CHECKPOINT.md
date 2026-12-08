@@ -1,5 +1,10 @@
 # Main 检查点
 
+## AI-ASSERT-01（提示词断言治理，CI_PENDING）
+- Main 基线 `f71b3efd2099c9fdb86c6c73170aaedb0dd3f17f`；CI 48086918926 实际失败仅 AI catalogAndPromptPreserveAllSixDimensions 与 App catalogContainsSixGroupsAndTwentyNineOrderedChoices 两项；架构及配对 APK 构建 job 通过。保留用户 `5a5914c` 的全部提示词和界面名称修改。
+- 断言替换映射：旧性格风格/暧昧原文前缀、保存后固定“回复长度：20字以内”替换为 6 维度/29 个稳定有序 ID、默认配置及实际所选指令在系统消息内出现（全选项、全部 provider、两种协议），自定义偏好仍须实际进入请求；旧 UI 首尾固定名称及默认显示文案替换为完整目录名称、选项 ID/顺序、默认 ID/对应实时显示名一致，重命名 defaultsMatchTheFrozenDisplayContract 为 defaultsMatchConfiguredIdsAndLabels 并更新唯一清单。
+- 旧 additionalProperties 字符串计数替换为实际 DeepSeek 两种请求 schema 接入与 JSON required/属性/动作/禁止额外字段结构保护；OpenAI/兼容接口校验实际 schema 与模式一致。系统/个性化自然语言、展示名称、标点、段落排列不做固定原文匹配。保留全部隐私/脱敏/上下文/三次提交/兜底/解析/取消/授权断言。无生产代码、规范、架构门禁变更；原 19 项 AI/个性化测试均保留执行。远端完整 CI 待核；不提前核销 PM-02 或启动 PM-03。
+
 ## PM-02（候选实现，未验证）
 - Main 基线 `6f6ba73ae08a3ef2d200170c088f9ec39119687f`；PP-DEV `b61a5b7` 仅参考已确认节点与业务规则，不迁移代码。采用搜索入口、同一真实用户行头像交互结构正向准入，不依赖 Activity、昵称黑名单及消息预览语义。
 - 新增独立 `business/private-messages`；唯一节点读取合同增加只读聚焦/点击能力元数据；未读角标与小火花分离、两次新鲜稳定边界证据、物理顶部/底部、原授权物理滑动及回执、普通会话选择。昵称与预览/时间组合仅作为临时视口提示，不作为持久身份。

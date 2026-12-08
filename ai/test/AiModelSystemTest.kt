@@ -46,8 +46,41 @@ class AiModelSystemTest {
         assertEquals(listOf("FLIRTATIOUS_PROBING","CASUAL","MINIMAL","NATURAL_MODERATE","OCCASIONAL","MODERATE"), Personalization().ids)
         val styles = Personalization(custom = "  自然\u0000聊天  ")
         assertEquals("自然聊天", styles.custom)
-        assertTrue(styles.instructions().startsWith("- 性格风格：语气可以带有轻微、克制的暧昧和试探感；"))
-        assertTrue(styles.instructions().endsWith("自然聊天"))
+        // Protect persisted option identity and order, not editable labels or prompt copy.
+        val dimensions = AiCatalog.dimensions
+        assertEquals(listOf(
+            listOf("FLIRTATIOUS_PROBING", "FRIENDLY", "GENTLE_HEALING", "CHEERFUL_CUTE", "HUMOROUS", "SENSITIVE_ATTENTIVE"),
+            listOf("CASUAL", "FORMAL", "CONCISE", "INTELLECTUAL", "INTERNET_TRENDING"),
+            listOf("MINIMAL", "SHORT", "MODERATE", "DETAILED"),
+            listOf("RESTRAINED_CALM", "NATURAL_MODERATE", "EXPRESSIVE", "ENTHUSIASTIC", "HIGHLY_EMPATHETIC"),
+            listOf("SERIOUS", "OCCASIONAL", "LIGHT_WORDPLAY", "HUMOROUS", "FREQUENT_TEASING"),
+            listOf("ANSWER_ONLY", "MODERATE", "ASK_QUESTIONS", "EXTEND_AND_SUGGEST")
+        ), dimensions.map { group -> group.styles.map { it.id } })
+        fun assertSelectedInstructions(config: Personalization, rendered: String) {
+            dimensions.forEachIndexed { index, group ->
+                val selected = group.styles.single { it.id == config.ids[index] }
+                assertTrue("Selected instruction missing: group $index / ${selected.id}",
+                    rendered.contains(AiProtocol.redact(selected.instruction)))
+            }
+            assertTrue(rendered.contains(config.custom))
+        }
+        assertSelectedInstructions(styles, AiProtocol.redact(styles.instructions()))
+        val context = listOf(AiMessage(AiRole.USER, "今天开心吗"))
+        // Exercise every selectable style through the actual payload, including both retry envelopes.
+        dimensions.forEachIndexed { index, group ->
+            group.styles.forEach { selected ->
+                val ids = styles.ids.toMutableList().apply { this[index] = selected.id }
+                val config = Personalization(ids, styles.custom)
+                for (provider in AiProvider.entries) {
+                    val payloadFor = AiProtocol.preparePayloads(ModelSettings(provider), config, context)
+                    for (mode in Mode.entries) {
+                        val system = payloadFor(mode).getJSONArray("messages").getJSONObject(0)
+                        assertEquals("system", system.getString("role"))
+                        assertSelectedInstructions(config, system.getString("content"))
+                    }
+                }
+            }
+        }
         assertEquals(500, Personalization(custom = "字".repeat(550)).custom.length)
     }
 
@@ -63,8 +96,19 @@ class AiModelSystemTest {
             """{"action":"WAIT","action":"REPLY","reason":"OK","draft":null}""",
             """{"action":"WAIT","reason":"OK","reasonDetail":"","draft":null}""",
             "plain reply", valid + "trailing").forEach { assertNull(AiProtocol.parseDetailed(it, Mode.STRICT_JSON).decision) }
-        assertEquals(4, AiProtocol.schema(Mode.STRICT_JSON).getJSONArray("required").length())
-        assertEquals(2, AiProtocol.schema(Mode.SIMPLE_JSON).getJSONArray("required").length())
+        for (mode in Mode.entries) {
+            val schema = AiProtocol.schema(mode)
+            val required = schema.getJSONArray("required")
+            val expected = if (mode == Mode.STRICT_JSON) setOf("action", "reason", "reasonDetail", "draft")
+                else setOf("action", "draft")
+            assertEquals(expected.size, required.length())
+            assertEquals(expected, (0 until required.length()).map { required.getString(it) }.toSet())
+            assertEquals(expected, schema.getJSONObject("properties").keySet())
+            assertFalse(schema.getBoolean("additionalProperties"))
+            val actions = schema.getJSONObject("properties").getJSONObject("action").getJSONArray("enum")
+            assertEquals(setOf("REPLY", "WAIT", "DO_NOT_REPLY"),
+                (0 until actions.length()).map { actions.getString(it) }.toSet())
+        }
     }
 
     @Test fun invalidOutputCodesAreSpecificAndContainNoModelText() {
@@ -138,14 +182,26 @@ class AiModelSystemTest {
         assertTrue(messages.getJSONObject(1).getString("content").contains("己方(ASSISTANT)：你好"))
         assertFalse(deep.toString().contains("13812345678"))
         assertFalse(deep.toString().contains("foo@example.org"))
-        assertEquals(1, Regex("additionalProperties").findAll(messages.getJSONObject(0).getString("content")).count())
-        assertEquals(3, AiProtocol.preparePayloads(ModelSettings(), settings, context.filter { it.role == AiRole.USER })(Mode.SIMPLE_JSON).getJSONArray("messages").length())
+        assertEquals("system", messages.getJSONObject(0).getString("role"))
+        // DeepSeek receives the machine-readable schema in its system message.
+        // The surrounding human-language system prompt is editable.
+        assertTrue(messages.getJSONObject(0).getString("content").contains(AiProtocol.schema(Mode.STRICT_JSON).toString()))
+        val simpleDeep = AiProtocol.preparePayloads(ModelSettings(), settings,
+            context.filter { it.role == AiRole.USER })(Mode.SIMPLE_JSON)
+        assertEquals(3, simpleDeep.getJSONArray("messages").length())
+        assertTrue(simpleDeep.getJSONArray("messages").getJSONObject(0).getString("content")
+            .contains(AiProtocol.schema(Mode.SIMPLE_JSON).toString()))
         for (provider in listOf(AiProvider.OPENAI, AiProvider.CUSTOM)) {
             val open = AiProtocol.preparePayloads(ModelSettings(provider), settings, context)(Mode.STRICT_JSON)
             assertEquals(4, open.getJSONArray("messages").length())
             assertEquals(256, open.getInt("max_completion_tokens"))
             assertFalse(open.has("thinking"))
-            assertTrue(open.getJSONObject("response_format").getJSONObject("json_schema").getBoolean("strict"))
+            val envelope = open.getJSONObject("response_format").getJSONObject("json_schema")
+            assertTrue(envelope.getBoolean("strict"))
+            assertTrue(envelope.getJSONObject("schema").similar(AiProtocol.schema(Mode.STRICT_JSON)))
+            val simple = AiProtocol.preparePayloads(ModelSettings(provider), settings, context)(Mode.SIMPLE_JSON)
+            assertTrue(simple.getJSONObject("response_format").getJSONObject("json_schema")
+                .getJSONObject("schema").similar(AiProtocol.schema(Mode.SIMPLE_JSON)))
         }
     }
 
@@ -310,14 +366,19 @@ class AiModelSystemTest {
         val f = Fixture(); f.configure()
         val ids = Personalization().ids.toMutableList().apply { this[2] = "SHORT" }
         val readsBefore = f.store.reads
-        val updated = f.system.savePersonalization(Personalization(ids, "保持礼貌"))
+        val custom = "保持礼貌"
+        val updated = f.system.savePersonalization(Personalization(ids, custom))
         assertEquals(2, f.store.reads - readsBefore)
         assertEquals(ids, updated.personalization.ids)
         assertEquals(ids, f.system.settings().personalization.ids)
         f.replies.add(f.reply()); f.system.generate(f.request())
         val prompt = f.payloads.single().getJSONArray("messages").getJSONObject(0).getString("content")
-        assertTrue(prompt.contains("- 回复长度：20字以内"))
-        assertTrue(prompt.contains("保持礼貌"))
+        assertEquals(custom, f.system.settings().personalization.custom)
+        AiCatalog.dimensions.forEachIndexed { index, group ->
+            val selected = group.styles.single { it.id == ids[index] }
+            assertTrue(prompt.contains(AiProtocol.redact(selected.instruction)))
+        }
+        assertTrue(prompt.contains(custom))
         assertEquals(0.4, f.payloads.single().getDouble("temperature"), 0.0)
         assertEquals(256, f.payloads.single().getInt("max_tokens"))
     }
