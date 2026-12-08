@@ -13,7 +13,7 @@
 | accessibility/query | 唯一窗口及节点平台读取、单在途预算（整页5000节点/64层/1500ms/4096字符；轻量查询原预算）、具体超限原因、目标复核和不可变快照；仅在 runtime 现有授权锁内执行指定编辑器精确读写；同一目标窗口/区域校验下提供有界截图（API30+，API34+ 窗口截图）；不识别业务页面、不执行其他节点动作、不留存图片 |
 | app/FreedomApplication | 进程宿主组装唯一无障碍连接、手势引擎与运行层，并将无障碍/运行层事实转换到既有 Observation.submit；明确页面故障才单在途采集、脱敏并将附件关联原故障；仅持有单在途取证资源状态（Incident 唯一聚合，宿主按原始根租约诊断作用域接线），不拥有业务/运行权威或另行持久化 |
 | app/ui/floating | 用户显式开启、独立系统悬浮权限、唯一非导出前台 Service 持有真实浮窗、拖动吸附/闲置隐藏/唤醒与释放；配置仅查询实际窗口状态并请求启停；快捷项复用 Main 既有导出/节点预览入口，不持有页面采集或业务操作权，观测通过 FreedomApplication 接入 |
-| observation/api, event, logging, incident, metrics, storage, export | 进程内唯一观测实例、独立的结构化事实记录、有限内部证据时间线、异常证据、基础指标、根业务轮次归档及唯一 AI 结构化导出、真实目的地回读确认后消费已导出事件及附件（附件单事件及待写载荷6MiB、历史滚动总预算不变，无实时订阅或重复索引）；不得调用应用、手势或业务运行能力 |
+| observation/api, event, logging, incident, metrics, storage, export | 进程内唯一观测实例、独立的结构化事实记录、有限内部证据时间线、异常证据、基础指标、全局唯一正常滚动池（8MiB）、各根业务最近完整样本、按首次故障时间命名的独立 Incident 归档（全局16MiB）、时间命名的唯一 AI 结构化 ZIP 及真实目的地回读确认后消费已导出事件与附件（单事件及待写载荷6MiB、历史/导出总预算64MiB，无实时订阅或重复索引）；不得调用应用、手势或业务运行能力 |
 | ocr-plugin-api | OCR v1 AIDL/Parcelable、能力键、诊断 wire 合同；不拥有识别引擎、模型或插件状态，不依赖其他项目模块 |
 | ocr-plugin | 独立 Freedom OCR APK：Binder 服务、APK 唯一内置模型（离线提取/完整性校验/原子替换，随 APK 更新卸载，无运行时联网）与 PaddleOCR 引擎、插件内部生命周期/恢复；只依赖 `ocr-plugin-api`，不依赖主程序及业务、手势、无障碍或 observation |
 | ocr | Main 专属 OCR 宿主 library：唯一进程 shared 工厂及 Binder/请求代次/失效与连接生命周期所有者（调用者一次性取消令牌，禁用原子撤销旧请求及绑定）、唯一 Freedom OCR 包/服务发现、绑定及信任校验（管理扫描与识别共享核验路径）、OCR 配置存储、限定专属 APK 安装管理和最小诊断事件；只依赖轻量 `ocr-plugin-api`，不依赖 app/业务/手势/无障碍 |

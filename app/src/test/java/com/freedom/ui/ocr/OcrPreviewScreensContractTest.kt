@@ -262,7 +262,9 @@ class OcrPreviewScreensContractTest {
             val archive = checkNotNull(exported.file)
             val snapshot = try {
                 ZipFile(archive).use { zip ->
-                    val events = zip.getInputStream(zip.getEntry("events.jsonl")).bufferedReader().use { it.readLines() }
+                    val events = zip.entries().toList().filter { it.name.endsWith("/events.jsonl") }.flatMap { entry ->
+                        zip.getInputStream(entry).bufferedReader().use { it.readLines() }
+                    }
                     val manifest = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().use { it.readText() }
                     events to manifest
                 }

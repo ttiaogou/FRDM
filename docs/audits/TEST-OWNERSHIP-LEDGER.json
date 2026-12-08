@@ -94,7 +94,7 @@
         "normalCloseSealsPersistedSessionAndRestartIsIdempotent",
         "storageFailureDoesNotRejectOrBlockEventSubmission",
         "interruptedClosedMarkerIsNotMisreportedAsCrash",
-        "historyRetentionCapsSessionCountAndKeepsNewSession",
+        "globalNormalRetentionRollsAcrossProcessRestartsWithoutSessionQuotas",
         "storageRejectsSessionRootPathEscape",
         "exceptionCaptureClassifiesWithoutStoringThrowableMessageOrPath",
         "incidentsAggregateOnlyWithKnownMatchingCorrelationAndKeepEvidence",
@@ -120,6 +120,7 @@
         "importantEvidenceRollsAndRetainsNewestAttachments",
         "exportIncludesVerifiedAttachmentPayloadAndMarksDamagedReference",
         "snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure",
+        "independentFaultArchivesUseFirstOccurrenceTimeAndSurviveProcessRestart",
         "sceneFailureAllowsRecaptureAndRoundEndLinksWithoutClaimingRecovery",
         "fullSizeSceneAttachmentsSurviveQueueStorageRestartAndExport",
         "confirmedExportRemovesOnlySavedPrefixAndItsPayloads"

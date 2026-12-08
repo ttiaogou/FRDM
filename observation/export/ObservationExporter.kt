@@ -160,7 +160,10 @@ internal class ObservationExporter(
     ): Map<String, Long>? {
         val digests = ArrayList<FileDigest>()
         val ranges = snapshots.associate { it.sessionId to SessionRange(it.sessionId) }
-        val eventIds = HashSet<String>()
+        val eventIds = HashMap<String, MutableSet<String>>()
+        val emitted = HashMap<String, MutableSet<String>>()
+        var indexedCount = 0
+        var indexLimited = false
         val attachmentRefs = ArrayList<AttachmentRef>()
         var attachmentBytes = 0L
         var corruptCount = 0
@@ -168,93 +171,111 @@ internal class ObservationExporter(
         var payloadOmitted = false
         var evidenceReferencesMissing = 0
         var referenceIndexLimited = 0
+        for (snapshot in snapshots) {
+            val ids = eventIds.getOrPut(snapshot.sessionId) { HashSet() }
+            for (line in snapshot.records(check = { checkActive(cancelled) }, corrupt = { corruptCount++ })) {
+                if (indexedCount >= MAX_EXPORTED_EVENTS) { indexLimited = true; continue }
+                if (ids.add(line.event.eventId)) indexedCount++ else corruptCount++
+            }
+            snapshot.rewind()
+        }
         val totalBytes = CountingOutputStream(BufferedOutputStream(output.outputStream()))
+        val groups = (setOf("normal") + snapshots.flatMap { it.archiveGroups }).sortedWith(compareBy<String> { it != "normal" }.thenBy { it })
         ZipOutputStream(totalBytes).use { zip ->
-            val eventsDigest = writeEntry(zip, "events.jsonl") { entry ->
-                snapshots.forEach { snapshot ->
-                    checkActive(cancelled)
-                    eventIds.clear() // evidence references are session-local
-                    for (line in snapshot.records(check = { checkActive(cancelled) }, corrupt = { corruptCount++ })) {
-                        val decoded = line.event
-                        if (decoded.eventId in eventIds) {
-                            corruptCount++;
-                            continue
-                        }
-                        val incident = decoded.incident?.let { item ->
-                            val indexLimited = eventIds.size >= MAX_EXPORTED_EVENTS
-                            val missing = item.evidenceEventIds.filterNot { it == decoded.eventId || it in eventIds }
-                            when {
-                                indexLimited -> {
-                                    referenceIndexLimited++
-                                    item.copy(
-                                        captureState = com.freedom.observation.event.ObservationCaptureState.PARTIAL,
-                                        missingReason = "EXPORT_REFERENCE_INDEX_LIMIT"
-                                    )
-                                }
-                                missing.isNotEmpty() -> {
-                                    evidenceReferencesMissing += missing.size
-                                    item.copy(
-                                        captureState = com.freedom.observation.event.ObservationCaptureState.PARTIAL,
-                                        missingReason = "EVIDENCE_EVENT_NOT_PERSISTED"
-                                    )
-                                }
-                                item.evidenceEventIds.size <= 1 -> item.copy(
-                                    captureState = com.freedom.observation.event.ObservationCaptureState.NOT_AVAILABLE,
-                                    missingReason = "NO_PRIOR_EVENTS"
-                                )
-                                else -> item
+            for (group in groups) {
+                digests += writeEntry(zip, "$group/events.jsonl") { entry ->
+                    snapshots.filter { group in it.archiveGroups }.forEach { snapshot ->
+                        checkActive(cancelled)
+                        val ids = eventIds.getValue(snapshot.sessionId)
+                        val seen = emitted.getOrPut(snapshot.sessionId) { HashSet() }
+                        for (line in snapshot.records(check = { checkActive(cancelled) }, archiveGroup = group)) {
+                            val decoded = line.event
+                            if (decoded.eventId in ids && !seen.add(decoded.eventId)) {
+                                corruptCount++
+                                continue
                             }
-                        }
-                        val event = decoded.copy(
-                            incident = incident,
-                            attachments = decoded.attachments.map { item ->
-                                if (item.availability != AttachmentAvailability.AVAILABLE) item
-                                else {
-                                    checkActive(cancelled)
-                                    if (attachmentRefs.size >= MAX_ATTACHMENT_ENTRIES ||
-                                        attachmentBytes + item.sizeBytes > MAX_EXPORT_BYTES
-                                    ) {
-                                        payloadOmitted = true
-                                        item.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EXPORT_ATTACHMENT_LIMIT")
-                                    } else {
-                                        val bytes = store.readAttachment(decoded, item.attachmentId)
-                                        if (bytes == null) {
+                            val incident = decoded.incident?.let { item ->
+                                val missing = item.evidenceEventIds.filterNot { it == decoded.eventId || it in ids }
+                                when {
+                                    indexLimited -> {
+                                        referenceIndexLimited++
+                                        item.copy(
+                                            captureState = com.freedom.observation.event.ObservationCaptureState.PARTIAL,
+                                            missingReason = "EXPORT_REFERENCE_INDEX_LIMIT"
+                                        )
+                                    }
+                                    missing.isNotEmpty() -> {
+                                        evidenceReferencesMissing += missing.size
+                                        item.copy(
+                                            captureState = com.freedom.observation.event.ObservationCaptureState.PARTIAL,
+                                            missingReason = "EVIDENCE_EVENT_NOT_PERSISTED"
+                                        )
+                                    }
+                                    item.evidenceEventIds.size <= 1 -> item.copy(
+                                        captureState = com.freedom.observation.event.ObservationCaptureState.NOT_AVAILABLE,
+                                        missingReason = "NO_PRIOR_EVENTS"
+                                    )
+                                    else -> item
+                                }
+                            }
+                            val event = decoded.copy(
+                                incident = incident,
+                                attachments = decoded.attachments.map { item ->
+                                    if (item.availability != AttachmentAvailability.AVAILABLE) item
+                                    else {
+                                        checkActive(cancelled)
+                                        if (attachmentRefs.size >= MAX_ATTACHMENT_ENTRIES ||
+                                            attachmentBytes + item.sizeBytes > MAX_EXPORT_BYTES
+                                        ) {
                                             payloadOmitted = true
-                                            item.copy(availability = AttachmentAvailability.CORRUPT,
-                                                missingReason = "ATTACHMENT_MISSING_OR_HASH_MISMATCH")
+                                            item.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EXPORT_ATTACHMENT_LIMIT")
                                         } else {
-                                            val key = MessageDigest
-                                                .getInstance("SHA-256")
-                                                .digest(
-                                                    "${decoded.processSessionId}:${decoded.eventId}:${item.attachmentId}"
-                                                        .toByteArray(Charsets.UTF_8)
-                                                ).toHex()
-                                            attachmentRefs +=
-                                                AttachmentRef(decoded, item.attachmentId, "attachments/$key.bin", bytes.size.toLong())
-                                            attachmentBytes += bytes.size
-                                            item.copy(path = "attachments/$key.bin")
+                                            val bytes = store.readAttachment(decoded, item.attachmentId)
+                                            if (bytes == null) {
+                                                payloadOmitted = true
+                                                item.copy(availability = AttachmentAvailability.CORRUPT,
+                                                    missingReason = "ATTACHMENT_MISSING_OR_HASH_MISMATCH")
+                                            } else {
+                                                val key = MessageDigest
+                                                    .getInstance("SHA-256")
+                                                    .digest(
+                                                        "${decoded.processSessionId}:${decoded.eventId}:${item.attachmentId}"
+                                                            .toByteArray(Charsets.UTF_8)
+                                                    ).toHex()
+                                                val name = when {
+                                                    item.attachmentId == "node-tree" && item.mediaType == "application/json" -> "node-tree-$key.json"
+                                                    item.attachmentId == "screenshot" && item.mediaType == "image/jpeg" -> "screenshot-$key.jpg"
+                                                    else -> "$key.bin"
+                                                }
+                                                val path = "$group/attachments/$name"
+                                                attachmentRefs += AttachmentRef(decoded, item.attachmentId, path, bytes.size.toLong())
+                                                attachmentBytes += bytes.size
+                                                item.copy(path = path)
+                                            }
                                         }
                                     }
                                 }
+                            )
+                            if (event == decoded) {
+                                entry.write(line.bytes);
+                                entry.write('\n'.code)
+                            } else entry.write(ObservationCodec.encodeLine(event))
+                            ranges.getValue(snapshot.sessionId).apply {
+                                if (first == null || event.sequence < first!!) {
+                                    first = event.sequence
+                                    firstWall = event.wallTimeMillis
+                                }
+                                if (last == null || event.sequence > last!!) {
+                                    last = event.sequence
+                                    lastWall = event.wallTimeMillis
+                                }
+                                count++
                             }
-                        )
-                        if (event == decoded) {
-                            entry.write(line.bytes);
-                            entry.write('\n'.code)
-                        } else entry.write(ObservationCodec.encodeLine(event))
-                        if (eventIds.size < MAX_EXPORTED_EVENTS) eventIds.add(event.eventId)
-                        ranges.getValue(snapshot.sessionId).apply {
-                            if (first == null) first = event.sequence
-                            last = event.sequence
-                            if (firstWall == null) firstWall = event.wallTimeMillis
-                            lastWall = event.wallTimeMillis
-                            count++
+                            attachmentsMissing += event.attachments.count { it.availability.name != "AVAILABLE" }
                         }
-                        attachmentsMissing += event.attachments.count { it.availability.name != "AVAILABLE" }
                     }
                 }
             }
-            digests += eventsDigest
             for (ref in attachmentRefs) {
                 checkActive(cancelled)
                 val bytes = store.readAttachment(ref.event, ref.id) ?: error("ATTACHMENT_CHANGED_DURING_EXPORT")
@@ -272,7 +293,7 @@ internal class ObservationExporter(
         verifyArchive(output, digests, cancelled)
         // A successful archive may explicitly report missing evidence. Do not purge data
         // whose originally available bytes or event records were not actually exported.
-        if (corruptCount > 0 || payloadOmitted) return null
+        if (corruptCount > 0 || payloadOmitted || indexLimited) return null
         val cutoffs = ranges.values.mapNotNull { range -> range.last?.let { range.sessionId to it } }.toMap().toMutableMap()
         recovery.filter { it.recoveredEvents == 0 && it.corruptLines == 0 &&
             it.state in setOf(com.freedom.observation.api.ObservationExitState.EMPTY,
@@ -328,7 +349,9 @@ internal class ObservationExporter(
     ): String =
         ObservationCodec.encodeJson(
             linkedMapOf(
-                "formatVersion" to 2,
+                "formatVersion" to 3,
+                "exportedAtMillis" to System.currentTimeMillis(),
+                "exportTimeZone" to java.util.TimeZone.getDefault().id,
                 "files" to files.map { mapOf("path" to it.path, "bytes" to it.bytes, "sha256" to it.sha256) },
                 "sessions" to snapshots.map { snapshot ->
                     val range = ranges.first { it.sessionId == snapshot.sessionId }

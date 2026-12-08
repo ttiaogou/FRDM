@@ -237,7 +237,9 @@ class ObservationTest {
         assertEquals(1, second.recoveryReport().single().recoveredEvents)
         second.close()
         assertTrue("second writer did not terminate", second.awaitTermination())
-        assertEquals(2, File(dir, "sessions").listFiles()!!.size)
+        assertEquals(1, File(dir, "sessions").listFiles()!!.size)
+        assertEquals(1, partFiles(dir).size)
+        assertTrue(firstSession.listFiles()!!.none { it.name.endsWith(".jsonl") })
         dir.deleteRecursively()
     }
 
@@ -311,18 +313,38 @@ class ObservationTest {
         root.deleteRecursively()
     }
 
-    @Test fun historyRetentionCapsSessionCountAndKeepsNewSession() {
-        val root = Files.createTempDirectory("obs-retention").toFile()
-        repeat(22) { index ->
-            val id = UUID.randomUUID().toString()
-            File(root, "sessions/$id").apply { mkdirs() }
-            File(root, "sessions/$id/session.sealed").writeText("sealed\n")
-            Thread.sleep(1)
+    @Test fun globalNormalRetentionRollsAcrossProcessRestartsWithoutSessionQuotas() {
+        val root = Files.createTempDirectory("obs-global-retention").toFile()
+        val attributes = (0 until 16).associate { "field_$it" to "v".repeat(128) }
+        val oldest = UUID.randomUUID().toString()
+        val newest = UUID.randomUUID().toString()
+        val sessions = listOf(oldest, UUID.randomUUID().toString(), newest)
+        var lastEvent: ObservationEvent? = null
+        for (id in sessions) {
+            val store = ObservationStore(root)
+            store.openSession(id)
+            var bytes = 0L
+            var sequence = 0L
+            while (bytes < 3L * 1024 * 1024) {
+                sequence++
+                val event = ObservationEvent(1, UUID.randomUUID().toString(), id, sequence,
+                    100, sequence, ObservationLevel.INFO, "telemetry", "normal", ObservationResult.SUCCESS,
+                    null, "m".repeat(2048), ObservationCorrelation(), null, attributes, null, null, null, emptyList())
+                val encoded = ObservationCodec.encodeLine(event)
+                val result = store.append(event, true, encoded)
+                assertTrue(result is ObservationStore.AppendResult.Written || result is ObservationStore.AppendResult.Rolled)
+                bytes += encoded.size
+                lastEvent = event
+            }
+            store.sealSession()
         }
-        val store = ObservationStore(root)
-        store.openSession(UUID.randomUUID().toString())
-        store.sealSession()
-        assertEquals(20, File(root, "sessions").listFiles()!!.count { it.isDirectory })
+        val normal = File(root, "normal")
+        assertTrue(normal.isDirectory)
+        assertTrue(normal.listFiles()!!.sumOf { it.length() } <= 8L * 1024 * 1024)
+        assertTrue(File(root, "sessions").listFiles()!!.all { dir -> dir.listFiles()!!.none { it.name.endsWith(".jsonl") } })
+        assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
+        assertTrue(retainedEvents(File(root, "sessions/$oldest")).first().sequence > 1)
+        assertEquals(lastEvent, retainedEvents(File(root, "sessions/$newest")).last())
         root.deleteRecursively()
     }
 
@@ -345,10 +367,10 @@ class ObservationTest {
             "sample", evidenceEventIds = listOf(pinned.eventId))
         val fault = sample.copy(eventId = UUID.randomUUID().toString(), sequence = 2, level = ObservationLevel.ERROR, incident = incident)
         assertTrue(store.append(pinned, normal = true) is ObservationStore.AppendResult.Written)
-        val original = session.listFiles()!!.single { it.name.startsWith("normal-") }
+        val original = partFiles(root, id).single { it.name.substringAfter("--").startsWith("normal-") }
         val originalBytes = original.readBytes()
         assertTrue(store.append(store.prepareCycle(fault, false), normal = false) is ObservationStore.AppendResult.Written)
-        val frozen = session.listFiles()!!.single { it.name.startsWith("frozen-") }
+        val frozen = partFiles(root, id).single { it.name.substringAfter("--").startsWith("frozen-") }
         assertFalse(original.exists())
         assertArrayEquals(originalBytes, frozen.readBytes())
         var sequence = 2L
@@ -367,7 +389,7 @@ class ObservationTest {
             }
         }
         assertTrue(rolled > 0)
-        assertTrue(session.listFiles()!!.filter { it.name.startsWith("normal-") }.sumOf { it.length() } <= 8L * 1024 * 1024)
+        assertTrue(File(root, "normal").listFiles()!!.sumOf { it.length() } <= 8L * 1024 * 1024)
         val events = retainedEvents(session)
         assertTrue(events.size < sequence)
         assertTrue(events.any { it.eventId == pinned.eventId })
@@ -378,7 +400,7 @@ class ObservationTest {
             eventType = "PAGE_FAULT_SCENE", result = ObservationResult.UNKNOWN,
             attachments = listOf(attachments.first().copy(missingReason = "CAPTURE_BUSY")))
         assertTrue(store.append(missingScene, normal = true) is ObservationStore.AppendResult.Written)
-        assertTrue(session.listFiles()!!.filter { it.name.startsWith("important-") }
+        assertTrue(partFiles(root, id).filter { it.name.substringAfter("--").startsWith("important-") }
             .flatMap { it.readLines().map(ObservationCodec::decode) }.any { it.eventId == missingScene.eventId })
         assertFalse(File(session, "events.roll").exists())
         assertFalse(File(session, "events.jsonl").exists())
@@ -500,8 +522,11 @@ class ObservationTest {
         val archive = result.get().file!!
         ZipFile(archive).use { zip ->
             assertNotNull(zip.getEntry("manifest.json"))
-            assertEquals(setOf("manifest.json", "events.jsonl"), zip.entries().toList().map { it.name }.toSet())
-            val events = zip.getInputStream(zip.getEntry("events.jsonl")).bufferedReader().readLines()
+            val names = zip.entries().toList().map { it.name }
+            assertEquals(3, names.size)
+            assertTrue(names.containsAll(listOf("manifest.json", "normal/events.jsonl")))
+            assertEquals(1, names.count { it.matches(Regex("incidents/incident_[0-9]{8}_[0-9]{6}_[0-9]{3}(?:_[0-9]+)?/events\\.jsonl")) })
+            val events = archiveLines(zip)
             assertTrue(events.size >= 4)
             assertTrue(events.none { it.contains("secret") })
             val decoded = events.map(ObservationCodec::decode)
@@ -565,7 +590,7 @@ class ObservationTest {
             assertEquals(listOf(later.eventId), reader.recent().map { it.eventId })
             val next = export()
             ZipFile(checkNotNull(next.file)).use { zip ->
-                val events = zip.getInputStream(zip.getEntry("events.jsonl")).bufferedReader().readLines().map(ObservationCodec::decode)
+                val events = archiveLines(zip).map(ObservationCodec::decode)
                 assertEquals(listOf(later.eventId), events.map { it.eventId })
             }
             assertTrue(checkNotNull(next.file).delete())
@@ -773,7 +798,7 @@ class ObservationTest {
         }
         val first = cycle("first", ObservationCyclePhase.COMPLETE)
         val firstDirectory = File(root, "sessions/$first")
-        val firstFile = firstDirectory.listFiles()!!.single { it.name.startsWith("done-") }
+        val firstFile = partFiles(root, first).single { it.name.substringAfter("--").startsWith("done-") }
         assertEquals(3, firstFile.readLines().size)
         val firstBytes = firstFile.readBytes()
         cycle("cancelled", ObservationCyclePhase.ABORT)
@@ -804,9 +829,10 @@ class ObservationTest {
         observation.close()
         assertTrue(observation.awaitTermination())
         val session = File(root, "sessions").listFiles()!!.single()
-        assertTrue(session.listFiles()!!.any { it.name.startsWith("frozen-") })
-        assertFalse(session.listFiles()!!.any { it.name.startsWith("done-") })
-        val important = session.listFiles()!!.filter { it.name.startsWith("important-") }
+        val files = partFiles(root, session.name)
+        assertTrue(files.any { it.name.substringAfter("--").startsWith("frozen-") })
+        assertFalse(files.any { it.name.substringAfter("--").startsWith("done-") })
+        val important = files.filter { it.name.substringAfter("--").startsWith("important-") }
             .flatMap { it.readLines().map(ObservationCodec::decode) }
         assertTrue(important.any { it.component == "conversation.storage" })
         assertEquals("INCOMPLETE", important.last { it.attributes["obs_cycle_phase"] == "COMPLETE" }.attributes["obs_cycle_commit"])
@@ -831,7 +857,7 @@ class ObservationTest {
         observation.close()
         assertTrue(observation.awaitTermination())
         val session = File(root, "sessions").listFiles()!!.single()
-        val sample = session.listFiles()!!.single { it.name.startsWith("done-") }.readLines().map(ObservationCodec::decode)
+        val sample = partFiles(root, session.name).single { it.name.substringAfter("--").startsWith("done-") }.readLines().map(ObservationCodec::decode)
         assertEquals(listOf("runtime.foundation", "conversation.storage", "ocr.host", "ai.generation", "message.transaction", "runtime.foundation"), sample.map { it.component })
         assertTrue(sample.all { it.attributes["obs_cycle_id"] == id })
         assertEquals("VALID", sample.last().attributes["obs_cycle_commit"])
@@ -858,8 +884,8 @@ class ObservationTest {
         assertNull(store.readAttachment(saved.first(), "scene"))
         assertArrayEquals(bytes, store.readAttachment(saved.last(), "scene"))
         assertTrue(store.retentionLosses().first > 0)
-        val directory = File(root, "sessions/$session")
-        assertTrue(directory.listFiles()!!.filter { it.isFile }.sumOf { it.length() } <= 16L * 1024 * 1024 + 4096)
+        val directory = File(root, "incidents")
+        assertTrue(directory.walkTopDown().filter { it.isFile }.sumOf { it.length() } <= 16L * 1024 * 1024 + 4096)
         store.sealSession()
         root.deleteRecursively()
     }
@@ -880,7 +906,8 @@ class ObservationTest {
         val session = File(root, "sessions/${events.first().processSessionId}")
         val damagedKey = MessageDigest.getInstance("SHA-256")
             .digest("${events.last().eventId}:sample".toByteArray()).joinToString("") { "%02x".format(it) }
-        File(session, "attachment-$damagedKey.bin").writeBytes(ByteArray(bytes.size))
+        val damaged = File(root, "incidents").walkTopDown().single { it.isFile && it.name == "attachment-$damagedKey.bin" }
+        damaged.writeBytes(ByteArray(bytes.size))
         val reader = Observation(root, FakeClock())
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
         while (reader.recoveryReport().isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
@@ -892,10 +919,10 @@ class ObservationTest {
         val archive = result.get().file!!
         ZipFile(archive).use { zip ->
             val names = zip.entries().toList().map { it.name }
-            val payload = names.single { it.startsWith("attachments/") && it.endsWith(".bin") }
+            val payload = names.single { it.startsWith("incidents/incident_") && it.contains("/attachments/") && it.endsWith(".bin") }
             assertArrayEquals(bytes, zip.getInputStream(zip.getEntry(payload)).readBytes())
-            val exported = zip.getInputStream(zip.getEntry("events.jsonl")).bufferedReader().readLines().map(ObservationCodec::decode)
-            assertFalse(names.contains("attachments/index.jsonl"))
+            val exported = archiveLines(zip).map(ObservationCodec::decode)
+            assertFalse(names.any { it.endsWith("attachments/index.jsonl") })
             assertEquals(payload, exported.first().attachments.single().path)
             assertNull(exported.last().attachments.single().path)
             assertEquals(AttachmentAvailability.AVAILABLE, exported.first().attachments.single().availability)
@@ -952,9 +979,7 @@ class ObservationTest {
             assertEquals(ObservationExportStatus.SUCCESS, result.get().status)
             val archive = checkNotNull(result.get().file)
             ZipFile(archive).use { zip ->
-                val exported = zip.getInputStream(zip.getEntry("events.jsonl")).bufferedReader().use { lines ->
-                    lines.readLines().map(ObservationCodec::decode).single { it.eventId == saved.eventId }
-                }
+                val exported = archiveLines(zip).map(ObservationCodec::decode).single { it.eventId == saved.eventId }
                 exported.attachments.forEach { item ->
                     assertEquals(AttachmentAvailability.AVAILABLE, item.availability)
                     assertArrayEquals(contents.getValue(item.attachmentId),
@@ -989,7 +1014,7 @@ class ObservationTest {
             assertTrue(store.append(current.copy(eventId = UUID.randomUUID().toString(), sequence = 2), normal = true)
                 is ObservationStore.AppendResult.Written)
             assertEquals(listOf(current), active.records().map { it.event }.toList())
-            assertTrue(File(root, "sessions/$nextId").listFiles()!!.filter { it.name.endsWith(".jsonl") }.sumOf { it.length() } > active.byteLimit)
+            assertTrue(partFiles(root, nextId).sumOf { it.length() } > active.byteLimit)
             repeat(24) {
                 val directory = File(root, "sessions/${UUID.randomUUID()}").apply { mkdirs() }
                 File(directory, "session.sealed").writeText("sealed\n")
@@ -1000,6 +1025,49 @@ class ObservationTest {
             snapshots.forEach { it.close() }
             root.deleteRecursively()
         }
+    }
+
+    @Test fun independentFaultArchivesUseFirstOccurrenceTimeAndSurviveProcessRestart() {
+        val root = Files.createTempDirectory("obs-fault-archive").toFile()
+        val wall = 1_700_000_000_123L
+        val scope = ObservationCorrelation(runId = "run-1", taskId = "task-1", transactionId = "transaction-1")
+        val firstSession = UUID.randomUUID().toString()
+        val secondSession = UUID.randomUUID().toString()
+        fun write(id: String, incidentId: String, repeated: Boolean) {
+            val store = ObservationStore(root)
+            store.openSession(id)
+            val trigger = ObservationEvent(1, UUID.randomUUID().toString(), id, 1, wall, 1, ObservationLevel.ERROR,
+                "ai.generation", "MODEL_ATTEMPT", ObservationResult.FAILURE, "TRANSPORT", "", scope, "generate",
+                emptyMap(), null, ObservationIncident(incidentId, "a".repeat(64), ObservationFailureClass.UNKNOWN, "generate",
+                    firstSequence = 1, firstWallTimeMillis = wall), null, emptyList())
+            assertTrue(store.append(store.prepareCycle(trigger, false), false) is ObservationStore.AppendResult.Written)
+            if (repeated) {
+                val followup = trigger.copy(eventId = UUID.randomUUID().toString(), sequence = 2,
+                    wallTimeMillis = wall + 5000, incident = trigger.incident!!.copy(occurrenceCount = 2))
+                assertTrue(store.append(store.prepareCycle(followup, false), false) is ObservationStore.AppendResult.Written)
+            }
+            store.sealSession()
+        }
+        write(firstSession, UUID.randomUUID().toString(), true)
+        write(secondSession, UUID.randomUUID().toString(), false)
+        val expected = "incident_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS", java.util.Locale.ROOT)
+            .format(java.util.Date(wall))
+        val archives = File(root, "incidents").listFiles()!!.sortedBy { it.name }
+        assertEquals(listOf(expected, "${expected}_1"), archives.map { it.name })
+        assertEquals(2, retainedEvents(File(root, "sessions/$firstSession")).size)
+        assertEquals(1, retainedEvents(File(root, "sessions/$secondSession")).size)
+        assertTrue(File(root, "normal").listFiles().orEmpty().isEmpty())
+        val observation = Observation(root, FakeClock())
+        assertTrue(observation.submit(record("cancelled", ObservationLevel.WARN).copy(
+            result = ObservationResult.CANCELLED,
+            exception = ObservationException.capture(java.util.concurrent.CancellationException(), "test"))).isAccepted())
+        observation.close()
+        assertTrue(observation.awaitTermination())
+        assertEquals(2, File(root, "incidents").listFiles()!!.size)
+        assertEquals(1, File(root, "normal").listFiles()!!.count { it.name.endsWith(".jsonl") })
+        assertEquals("freedom-observation_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT)
+            .format(java.util.Date(wall)) + ".zip", Observation.exportFileName(wall))
+        root.deleteRecursively()
     }
 
     @Test fun sceneFailureAllowsRecaptureAndRoundEndLinksWithoutClaimingRecovery() {
@@ -1052,9 +1120,21 @@ class ObservationTest {
         root.deleteRecursively()
     }
 
+    private fun partFiles(root: File, sessionId: String? = null): List<File> =
+        listOf(File(root, "normal"), File(root, "incidents")).flatMap { directory ->
+            directory.walkTopDown().filter { it.isFile && it.name.endsWith(".jsonl") &&
+                (sessionId == null || it.name.startsWith("$sessionId--")) }.toList()
+        }
+
     private fun retainedEvents(session: File): List<ObservationEvent> =
-        session.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".jsonl") }
+        partFiles(session.parentFile!!.parentFile!!, session.name)
             .flatMap { file -> file.readLines().map(ObservationCodec::decode) }.sortedBy { it.sequence }
+
+    private fun archiveLines(zip: ZipFile): List<String> =
+        zip.entries().toList().filter { it.name.endsWith("/events.jsonl") }.flatMap { entry ->
+            zip.getInputStream(entry).bufferedReader().use { it.readLines() }
+        }.sortedWith(compareBy<String> { ObservationCodec.decode(it).processSessionId }
+            .thenBy { ObservationCodec.decode(it).sequence })
 
     private fun ObservationSubmission.isAccepted() = this is ObservationSubmission.Accepted
 }
