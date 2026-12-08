@@ -86,6 +86,7 @@
       "suite": "com.freedom.observation.ObservationTest",
       "cases": [
         "structuredEventRoundTripsAndRejectsSensitiveText",
+        "accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection",
         "queueReservesCapacityForImportantEventsAndBoundsTimeline",
         "subscriptionReplaysHistoryThenReceivesOrderedLiveEventsAndCanCancel",
         "concurrentSubmissionsHaveUniqueMonotonicSequenceNumbers",

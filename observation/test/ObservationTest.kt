@@ -66,6 +66,35 @@ class ObservationTest {
         dir.deleteRecursively()
     }
 
+    @Test fun accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection() {
+        val dir = Files.createTempDirectory("obs-accessibility-state").toFile()
+        try {
+            Observation(dir, FakeClock(), startWorker = false).use { observation ->
+                listOf("GRANTED", "NOT_GRANTED", "UNKNOWN").forEach { state ->
+                    val known = state != "UNKNOWN"
+                    val fact = ObservationRecord(
+                        if (known) ObservationLevel.INFO else ObservationLevel.WARN,
+                        "app.ui", "settings.accessibility.status",
+                        if (known) ObservationResult.SUCCESS else ObservationResult.FAILURE,
+                        message = "Accessibility state $state", nonSensitiveContentConfirmed = true,
+                    )
+                    assertTrue(observation.submit(fact).isAccepted())
+                    val stored = observation.recent().last()
+                    assertEquals(fact.message, stored.message)
+                    assertEquals(fact.result, stored.result)
+                    assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                        (observation.submit(fact.copy(message = "Authorization: $state")) as ObservationSubmission.Rejected).reason)
+                }
+                assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                    (observation.submit(record("Authorization: Bearer test-credential")) as ObservationSubmission.Rejected).reason)
+                assertEquals(3, observation.recent().size)
+                assertEquals(4L, observation.stats().invalidInputs)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun codecRejectsUnknownFieldsOversizeRecordsAndUnsafeAttachmentNames() {
         val dir = Files.createTempDirectory("obs-contract").toFile()
         Observation(dir, FakeClock(), startWorker = false).use { observation ->

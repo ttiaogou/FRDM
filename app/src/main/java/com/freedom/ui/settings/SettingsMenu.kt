@@ -147,7 +147,7 @@ class SettingsMenu(
         accessibilityToggle.isChecked = authorization == AccessibilityAuthorization.GRANTED
         accessibilityToggle.contentDescription = "无障碍服务：$state，打开系统设置"
         onUiEvent("settings.accessibility.status", authorization != AccessibilityAuthorization.UNKNOWN,
-            "Authorization: ${authorization.name}")
+            "Accessibility state ${authorization.name}")
     }
 
     private fun header(context: Context): View = FrameLayout(context).apply {

@@ -1,5 +1,10 @@
 # Main 检查点
 
+## OBS-R（CI_PENDING，真机待核）
+- Main 基线 `8594341f54634ac3ccdd1482c96689f5931dfa21`；SettingsMenu.refreshAuthorization 状态文本 Authorization: GRANTED/NOT_GRANTED/UNKNOWN 确认命中现有凭据正则；改为 Accessibility state + 原枚举，实际状态、事件名、结果、提交链路及隐私校验均不变。
+- 旧导出 9 条拒绝与三类各三次状态读取吻合，拒绝原文未留存，不宣称逐条直接核实；原 B05 ObservationTest 新增三状态接收及凭据拦截回归（真实 Observation.submit），不是 Android UI 端到端测试。
+- 无新增生产文件或观测机制；保留并行 AI 施工。OCR-R5 CI 48083410393 success；本次 CI 与设备重新导出待验证，不核销。规范引用的 BUSINESS-REGRESSION-PROTECTION-POLICY.md 在当前 Main 不存在，按现行 AGENTS/15 节保留全部有效测试，未擅自补建文档。
+
 ## AI-ASSERT-01（提示词断言治理，CI_PENDING）
 - Main 基线 `f71b3efd2099c9fdb86c6c73170aaedb0dd3f17f`；CI 48086918926 实际失败仅 AI catalogAndPromptPreserveAllSixDimensions 与 App catalogContainsSixGroupsAndTwentyNineOrderedChoices 两项；架构及配对 APK 构建 job 通过。保留用户 `5a5914c` 的全部提示词和界面名称修改。
 - 断言替换映射：旧性格风格/暧昧原文前缀、保存后固定“回复长度：20字以内”替换为 6 维度/29 个稳定有序 ID、默认配置及实际所选指令在系统消息内出现（全选项、全部 provider、两种协议），自定义偏好仍须实际进入请求；旧 UI 首尾固定名称及默认显示文案替换为完整目录名称、选项 ID/顺序、默认 ID/对应实时显示名一致，重命名 defaultsMatchTheFrozenDisplayContract 为 defaultsMatchConfiguredIdsAndLabels 并更新唯一清单。
