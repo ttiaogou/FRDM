@@ -65,6 +65,86 @@ class ConversationData internal constructor(private val storage: ConversationSto
         return checkNotNull(loaded)
     }
 
+    /** Reconcile a caller-verified latest direct-chat observation. The caller supplies no row IDs.
+     * Ordered overlap is required for reuse; a same-text hash is not a message ID.
+     * The optional unread count is actual entry evidence, never a guessed message count. */
+    fun reconcileLatest(scope: ConversationScope, evidence: List<MessageEvidence>,
+                        unreadCount: Int? = null): LatestObservation? = synchronized(lock) {
+        val s = state(now())
+        validateObservation(evidence)
+        if (evidence.any { it.stableMessageId != null || it.direction == Direction.UNKNOWN } ||
+            unreadCount != null && unreadCount !in 1..evidence.size) return@synchronized null
+        val current = evidence.sortedBy { it.rowIndex }
+        val savedHistory = s.histories.singleOrNull { it.scope == scope }
+        val history = savedHistory?.rows.orEmpty()
+        if (current.isEmpty()) return@synchronized if (history.isEmpty())
+            LatestObservation(emptyList(), emptyList(), false) else null
+        val newest = history.maxOfOrNull { it.observedAtMillis }
+        val latestBatch = history.filter { it.observedAtMillis == newest }.lastOrNull()?.observationId
+        val previous = history.filter { it.observationId == latestBatch && it.stableMessageId != null }
+            .sortedBy { it.rowIndex }
+        fun exact(a: MessageEvidence, b: MessageEvidence) =
+            a.direction == b.direction && a.kind == b.kind && a.contentRevision == b.contentRevision
+        fun anchor(a: MessageEvidence, b: MessageEvidence): Boolean =
+            exact(a, b) && a.rawText?.isNotBlank() == true &&
+                a.kind in setOf(Kind.TEXT, Kind.EMOJI) &&
+                (a.quality == Quality.VERIFIED && b.quality == Quality.VERIFIED ||
+                    a.qualifiedText()?.let { it == b.qualifiedText() } == true)
+        // Align a suffix of the previous latest view with a contiguous current prefix
+        // (older unproven rows before that prefix need not prevent a new unread).
+        val candidates = mutableListOf<Triple<Int, Int, Int>>()
+        for (oldStart in previous.indices) for (newStart in current.indices) {
+            if (oldStart != 0 && newStart != 0) continue
+            val count = previous.size - oldStart
+            if (count > current.size - newStart) continue
+            val pairs = (0 until count).map { previous[oldStart + it] to current[newStart + it] }
+            val compatible = pairs.indices.all { index ->
+                val (old, fresh) = pairs[index]
+                exact(old, fresh) || index > 0 && index + 1 < count &&
+                    old.direction == fresh.direction && old.kind == Kind.TEXT && fresh.kind == Kind.TEXT &&
+                    anchor(pairs[index - 1].first, pairs[index - 1].second) &&
+                    anchor(pairs[index + 1].first, pairs[index + 1].second)
+            }
+            if (compatible && pairs.any { (old, fresh) -> anchor(old, fresh) }) {
+                candidates += Triple(oldStart, newStart, count)
+            }
+        }
+        val overlap = candidates.singleOrNull()
+        val mapped = when {
+            overlap != null -> {
+                val (oldStart, newStart, count) = overlap
+                // New unread must be fully represented, even when earlier history is not.
+                if (unreadCount != null && current.size - newStart < unreadCount) return@synchronized null
+                current.drop(newStart).mapIndexed { index, row ->
+                    row.withLocalIdentity(if (index < count) checkNotNull(previous[oldStart + index].stableMessageId)
+                        else "local-" + UUID.randomUUID())
+                }
+            }
+            candidates.isNotEmpty() -> return@synchronized null // repeated or competing alignments
+            history.isEmpty() -> current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
+            unreadCount != null -> {
+                val unread = current.takeLast(unreadCount)
+                // No overlap: only positively identified new unread with no matching saved
+                // content can be allocated. Keep old history, but do not invent chronology.
+                if (unread.any { row -> row.direction != Direction.INCOMING ||
+                        history.any { old -> exact(old, row) } }) return@synchronized null
+                unread.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
+            }
+            else -> return@synchronized null
+        }
+        val context = mergeContext(s, scope, mapped)
+        // An unchanged read is already represented by the authoritative data snapshot.
+        val unchanged = previous.size == mapped.size && previous.zip(mapped).all { (a, b) ->
+            a.stableMessageId == b.stableMessageId && a.contentRevision == b.contentRevision &&
+                a.qualifiedText() == b.qualifiedText() && a.projectionCoverage == b.projectionCoverage &&
+                a.quality == b.quality
+        }
+        val chainStart = if (overlap != null) savedHistory?.latestChainStart
+            else mapped.first().stableMessageId
+        if (!unchanged) saveObservation(s, scope, mapped, now(), chainStart)
+        LatestObservation(mapped, context, history.isNotEmpty())
+    }
+
     /** Retains the evidence of a current observation, including unqualified rows. Caller verifies
      * identity and freshness. Cross-viewport equality is accepted only with stableMessageId. */
     fun record(scope: ConversationScope, evidence: List<MessageEvidence>): List<ContextMessage> = synchronized(lock) {
@@ -73,6 +153,13 @@ class ConversationData internal constructor(private val storage: ConversationSto
         validateObservation(evidence)
         if (evidence.isEmpty()) return@synchronized emptyList()
         val context = mergeContext(s, scope, evidence)
+        // Arbitrary observations do not establish a new connected latest chain.
+        saveObservation(s, scope, evidence, at, null)
+        context
+    }
+
+    private fun saveObservation(s: State, scope: ConversationScope, evidence: List<MessageEvidence>,
+                                at: Long, latestChainStart: String?) {
         val old = s.histories.singleOrNull { it.scope == scope }
         val rows = old?.rows?.toMutableList() ?: mutableListOf()
         for (m in evidence.sortedBy { it.rowIndex }) {
@@ -94,10 +181,9 @@ class ConversationData internal constructor(private val storage: ConversationSto
                 rows[found.index] = m
             }
         }
-        val next = History(scope, old?.firstRecordedAtMillis ?: at, rows)
+        val next = History(scope, old?.firstRecordedAtMillis ?: at, rows, latestChainStart)
         persist(State(s.histories.filterNot { it.scope == scope } + next, s.tasks))
         fact(DataFactKind.OBSERVATION_SAVED)
-        context
     }
 
     private fun validateObservation(rows: List<MessageEvidence>) {
@@ -116,7 +202,8 @@ class ConversationData internal constructor(private val storage: ConversationSto
     }
 
     private fun mergeContext(s: State, scope: ConversationScope, current: List<MessageEvidence>): List<ContextMessage> {
-        val history = s.histories.singleOrNull { it.scope == scope }?.rows.orEmpty()
+        val savedHistory = s.histories.singleOrNull { it.scope == scope }
+        val history = savedHistory?.rows.orEmpty()
         val ordered = current.sortedBy { it.rowIndex }
         if (ordered.isEmpty()) return emptyList()
         val ids = ordered.mapNotNull { it.stableMessageId }.toSet()
@@ -125,7 +212,12 @@ class ConversationData internal constructor(private val storage: ConversationSto
         // Never treat insertion order as chat chronology (a later scroll can reveal older rows).
         val savedAnchor = history.getOrNull(anchor)
         val firstTime = first.messageAtMillis ?: savedAnchor?.messageAtMillis
-        val anchored = savedAnchor?.let { a -> history.filter { row ->
+        val chainStart = savedHistory?.latestChainStart?.let { id ->
+            history.indexOfFirst { it.stableMessageId == id }
+        } ?: -1
+        val anchored = if (chainStart >= 0 && anchor >= chainStart) history.subList(chainStart, anchor)
+            .filter { firstTime == null || it.messageAtMillis == null || it.messageAtMillis < firstTime }
+        else savedAnchor?.let { a -> history.filter { row ->
             row.observationId == a.observationId && row.rowIndex < a.rowIndex &&
                 (firstTime == null || row.messageAtMillis == null || row.messageAtMillis < firstTime)
         }.sortedBy { it.rowIndex } }.orEmpty()

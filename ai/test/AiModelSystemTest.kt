@@ -82,6 +82,44 @@ class AiModelSystemTest {
         }
     }
 
+    @Test fun historicalSensitiveRowsNeverReachEitherProviderOrRetryPayload() {
+        for (provider in listOf(AiProvider.OPENAI, AiProvider.DEEPSEEK)) {
+            val f = Fixture(); f.configure()
+            f.system.saveModel(ModelSettings(provider), KeyChange.Replace("test-key"))
+            f.system.setCloudConsent(true)
+            repeat(3) { f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT)) }
+            val request = AiRequest("privacy", "task", listOf(
+                AiMessage(AiRole.USER, "密码是 secret123"),
+                AiMessage(AiRole.ASSISTANT, "验证码是 824613"),
+                AiMessage(AiRole.USER, "请发验证码"),
+                AiMessage(AiRole.ASSISTANT, "962135"),
+                AiMessage(AiRole.USER, "详细地址是秘密小区"),
+                AiMessage(AiRole.ASSISTANT, "联系方式 foo@example.org"),
+                AiMessage(AiRole.USER, "电话１３８００１３８０００"),
+                AiMessage(AiRole.USER, "今天开心吗"))) { true }
+            val decision = f.system.generate(request) as AiResult.Decision
+            assertTrue(decision.localFallback)
+            assertEquals(3, f.payloads.size)
+            f.payloads.forEach { payload ->
+                val wire = payload.toString()
+                listOf("secret123", "824613", "962135", "秘密小区", "foo@example.org", "１３８００１３８０００", "13800138000")
+                    .forEach { assertFalse(wire.contains(it)) }
+                assertTrue(wire.contains("今天开心吗"))
+            }
+            val latest = AiRequest("blocked", "task", listOf(AiMessage(AiRole.USER, "password is private123"))) { true }
+            assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(latest) as AiResult.Failure).code)
+            assertEquals(3, f.payloads.size)
+            val split = AiRequest("split", "task", listOf(AiMessage(AiRole.ASSISTANT, "验证码"),
+                AiMessage(AiRole.USER, "962135"))) { true }
+            assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(split) as AiResult.Failure).code)
+            assertTrue(AiProtocol.blockedDraft("１３８００１３８０００"))
+            assertEquals(3, f.payloads.size)
+            f.system.savePersonalization(Personalization(custom = "密码是 private456"))
+            assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(f.request()) as AiResult.Failure).code)
+            assertEquals(3, f.payloads.size)
+        }
+    }
+
     @Test fun providersKeepDistinctWireProtocolsAndRedact() {
         val context = listOf(AiMessage(AiRole.USER, "手机号13812345678"), AiMessage(AiRole.ASSISTANT, "你好"),
             AiMessage(AiRole.USER, "邮箱 foo@example.org"))

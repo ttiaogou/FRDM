@@ -119,12 +119,16 @@ class MessageTransactionTest {
         val old = row("old", "未知", 0, Direction.INCOMING, Quality.PARTIAL)
         val media = row("media", "图片", 1, Direction.INCOMING, Quality.NOT_TEXT, Kind.IMAGE)
         val latest = partial("latest", "你好", 2)
-        val mode = MessageMode.Generated("latest", listOf("old", "media", "latest"), false)
-        assertSame(latest, unreadTrigger(listOf(old, media, latest), mode))
+        assertSame(latest, unreadTrigger(listOf(old, media, latest), 3))
         assertNull(unreadTrigger(listOf(old, media, latest, row("new", "未知", 3,
-            Direction.INCOMING, Quality.PARTIAL)), mode))
-        assertNull(unreadTrigger(listOf(old, media, partial("latest", "你好", 2, direction = Direction.UNKNOWN)), mode))
-        assertNull(unreadTrigger(listOf(old, media, latest), MessageMode.Generated("latest", listOf("old", "latest"), false)))
+            Direction.INCOMING, Quality.PARTIAL)), 4))
+        assertNull(unreadTrigger(listOf(old, media, partial("latest", "你好", 2, direction = Direction.UNKNOWN)), 3))
+        assertNull(unreadTrigger(listOf(old, media, latest), 4))
+        val visual = row("visual", "图片", 3, Direction.INCOMING, Quality.NOT_TEXT, Kind.IMAGE)
+        assertSame(latest, unreadTrigger(listOf(old, media, latest, visual), 4))
+        assertNull(unreadTrigger(listOf(old, media, latest, visual), 1))
+        val outgoing = row("other", "你好", 3, Direction.OUTGOING)
+        assertNull(unreadTrigger(listOf(old, media, latest, outgoing), 4))
     }
 
     @Test fun changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend() {
@@ -161,18 +165,19 @@ class MessageTransactionTest {
         val item = observed.rows.single()
         assertEquals(ProjectionStatus.PARTIAL, item.projectionStatus)
         val scope = ConversationScope("momo", "account", "contact", "chat")
-        val proof = ConversationProof(scope, true, true, listOf(RowIdentity(item.rowIndex, item.contentRevision, "stable")))
+        val proof = ConversationProof(scope, true, true)
         val bound = bindObservation(observed, proof, scope, "batch", 1000L)!!.single()
+        assertNull(bound.stableMessageId)
         assertEquals(raw, bound.rawText)
         assertEquals(item.contentRevision, bound.contentRevision)
         assertEquals(Quality.VERIFIED, bound.quality)
         assertEquals(ProjectionCoverage.PARTIAL, bound.projectionCoverage)
         assertNull(bound.projectionConfidence)
         assertEquals("A你好", bound.qualifiedText())
-        assertSame(bound, unreadTrigger(listOf(bound), MessageMode.Generated("stable", listOf("stable"), false)))
-        assertNull(bindObservation(observed, ConversationProof(scope, false, true, proof.rows), scope, "batch", 1000L))
-        assertNull(bindObservation(observed, ConversationProof(scope, true, false, proof.rows), scope, "batch", 1000L))
-        assertNull(bindObservation(observed, ConversationProof(scope, true, true, listOf(
-            RowIdentity(item.rowIndex, messageHash("wrong"), "stable"))), scope, "batch", 1000L))
+        assertNull(unreadTrigger(listOf(bound), 1)) // local identity must be assigned by the data owner
+        assertNull(bindObservation(observed, ConversationProof(scope, false, true), scope, "batch", 1000L))
+        assertNull(bindObservation(observed, ConversationProof(scope, true, false), scope, "batch", 1000L))
+        assertNull(bindObservation(observed, ConversationProof(
+            ConversationScope("momo", "account", "wrong", "chat"), true, true), scope, "batch", 1000L))
     }
 }

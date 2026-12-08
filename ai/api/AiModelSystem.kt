@@ -64,15 +64,23 @@ class AiModelSystem internal constructor(private val repository: AiSettingsRepos
             request.taskId.length > 256 || messages.isEmpty() || messages.size > 30 ||
             messages.last().role != AiRole.USER)
             return AiResult.Failure(AiError.INVALID_CONTEXT)
-        val safeContext = messages.map { message ->
+        val validated = messages.map { message ->
             val text = AiProtocol.safeText(message.text) ?: return AiResult.Failure(AiError.INVALID_CONTEXT)
             AiMessage(message.role, text)
         }
-        if (AiProtocol.blockedIncoming(safeContext.last().text)) return AiResult.Failure(AiError.SAFETY_BLOCKED)
+        val blocked = validated.mapIndexed { index, message ->
+            AiProtocol.blockedContextRow(message.text, validated.getOrNull(index - 1)?.text)
+        }
+        if (blocked.last()) return AiResult.Failure(AiError.SAFETY_BLOCKED)
+        // Historical risks are omitted locally; never block a safe current message merely
+        // because an unrelated historical row contains a credential or unsafe request.
+        val safeContext = validated.filterIndexed { index, _ -> !blocked[index] }
         val snapshot = try { synchronized(lock) { repository.load() } }
             catch (_: Exception) { return AiResult.Failure(AiError.CONFIG_STORAGE_FAILED) }
         if (!ready(snapshot)) return AiResult.Failure(AiError.NOT_CONFIGURED)
         if (!snapshot.granted) return AiResult.Failure(AiError.CLOUD_NOT_AUTHORIZED)
+        if (AiProtocol.blockedIncoming(snapshot.personalization.custom))
+            return AiResult.Failure(AiError.SAFETY_BLOCKED)
         fun validity(): AiError? {
             if (!active()) return AiError.CANCELLED
             val live = try { synchronized(lock) { repository.load() } }

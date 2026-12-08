@@ -67,6 +67,38 @@ class ConversationDataTest {
         assertNull(f.data.history(f.scope).last().stableMessageId)
     }
 
+    @Test fun latestLocalIdentityUsesOrderedOverlapAndRejectsAmbiguousRepeatedContent() {
+        val f = Fixture()
+        fun rows(batch: String, vararg values: String) =
+            values.mapIndexed { i, text -> f.row(null, text, i, batch) }
+        val first = f.data.reconcileLatest(f.scope, rows("first", "甲", "一样", "一样"), 3)!!
+        assertFalse(first.existingContact)
+        assertEquals(3, first.rows.map { it.stableMessageId }.distinct().size)
+        f.time++
+        val repeated = f.restart().reconcileLatest(f.scope, rows("second", "甲", "一样", "一样"))!!
+        assertEquals(first.rows.map { it.stableMessageId }, repeated.rows.map { it.stableMessageId })
+        val appended = f.restart().reconcileLatest(f.scope, rows("third", "甲", "一样", "一样", "新消息"))!!
+        assertEquals(first.rows.map { it.stableMessageId }, appended.rows.dropLast(1).map { it.stableMessageId })
+        assertFalse(first.rows.any { it.stableMessageId == appended.rows.last().stableMessageId })
+        val ambiguous = f.restart().reconcileLatest(f.scope, rows("ambiguous", "一样", "一样"))
+        assertNull(ambiguous)
+        f.time++
+        val shifted = f.restart().reconcileLatest(f.scope, rows("shifted", "一样", "新消息", "后一条"))!!
+        assertEquals(listOf("甲", "一样", "一样", "新消息", "后一条"), shifted.context.map { it.text })
+        f.time++
+        val shiftedAgain = f.restart().reconcileLatest(f.scope, rows("shifted-again", "新消息", "后一条", "最后"))!!
+        assertEquals(listOf("甲", "一样", "一样", "新消息", "后一条", "最后"), shiftedAgain.context.map { it.text })
+        f.time++
+        val detached = f.restart().reconcileLatest(f.scope, rows("detached", "未见过的最新未读"), 1)!!
+        assertEquals(listOf("未见过的最新未读"), detached.context.map { it.text })
+        assertTrue(detached.existingContact)
+        assertNull(f.restart().reconcileLatest(f.scope, rows("stale", "一样"), 1))
+        val other = ConversationScope("momo", "other", "contact", "conversation")
+        val isolated = f.restart().reconcileLatest(other, rows("isolated", "甲"), 1)!!
+        assertFalse(isolated.existingContact)
+        assertNotEquals(first.rows.first().stableMessageId, isolated.rows.first().stableMessageId)
+    }
+
     @Test fun repeatedObservationAndOcrRevisionAreNotNewMessagesButSameTextCanBeDistinct() {
         val f = Fixture()
         val first = f.row("m1", "一样", 0)

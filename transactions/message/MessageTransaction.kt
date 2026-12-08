@@ -19,26 +19,22 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
-/** Parent supplies its verified contact/account binding, never a display name or window ID.
- * Each row binding must come from independent durable identity evidence, not a visual fingerprint. */
-class RowIdentity(val rowIndex: Int, val contentRevision: String, val stableId: String,
-                  val messageAtMillis: Long? = null)
-class ConversationProof(val scope: ConversationScope, val directChat: Boolean, val atLatest: Boolean,
-                        rows: List<RowIdentity>) {
-    val rows = java.util.Collections.unmodifiableList(rows.toList())
-}
+/** The authorized target supplies conversation-level arrival evidence only.
+ * Local message identity and the unread suffix belong to the shared transaction/data owner. */
+class ConversationProof(val scope: ConversationScope, val directChat: Boolean, val atLatest: Boolean)
 interface MessageTarget {
     val scope: ConversationScope
     /** Read-only verification of the same selected conversation on the supplied page. */
     fun matches(page: PageSnapshot): Boolean
-    /** Evidence of ordered, latest visible rows. No authorization, gestures or model calls. */
-    fun prove(page: PageSnapshot, observation: MessageObservation): ConversationProof?
+    /** Verified contact, direct conversation and latest position; no message-row bindings. */
+    fun prove(page: PageSnapshot): ConversationProof?
 }
 
 sealed interface MessageMode {
     class Fixed(val text: String) : MessageMode
-    class Generated(val triggerId: String, unreadIds: List<String>, val includeHistory: Boolean) : MessageMode {
-        val unreadIds = java.util.Collections.unmodifiableList(unreadIds.toList())
+    /** Actual unread count from the admitted entry; never guessed from message text. */
+    class Generated(val unreadCount: Int, val includeHistory: Boolean) : MessageMode {
+        init { require(unreadCount in 1..48) }
     }
 }
 class MessageRequest(val taskId: String, val mode: MessageMode)
@@ -96,41 +92,46 @@ internal fun continuationProjection(rows: List<MessageEvidence>): String = messa
         text?.let(::messageHash) ?: "-", if (text == null) "-" else it.projectionCoverage.name).joinToString(":")
 })
 
-/** Map parser-owned structural and text evidence without interpreting raw OCR again.
- * Stable identity and direct conversation ownership are still supplied by the authorized parent. */
+/** Map parser-owned evidence; exclude only known auxiliary/system rows.
+ * A row-local unknown direction cuts off earlier history, but not a proven later suffix.
+ * Whole-page truncation, stale snapshots and unproven structures are still rejected. */
 internal fun bindObservation(observed: MessageObservation, proof: ConversationProof,
                              scope: ConversationScope, batch: String, at: Long): List<MessageEvidence>? {
-    if (!observed.structureComplete || proof.scope != scope || !proof.directChat || !proof.atLatest) return null
+    if (proof.scope != scope || !proof.directChat || !proof.atLatest || !observed.chatCandidate ||
+        observed.listBounds == null || observed.status !in setOf(ObservationStatus.COMPLETE,
+            ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED) ||
+        observed.ocrStatus == OcrBatchStatus.STALE) return null
     val rows = observed.rows.filter { it.status != RowStatus.AUXILIARY && it.kind != MessageKind.SYSTEM }
-    val bindings = proof.rows.associateBy { it.rowIndex }
-    if (rows.size != proof.rows.size || bindings.size != rows.size ||
-        proof.rows.map { it.stableId }.distinct().size != rows.size ||
-        rows.any { !it.structureConfirmed || it.direction == MessageDirection.UNKNOWN ||
-            bindings[it.rowIndex]?.contentRevision != it.contentRevision }) return null
-    return rows.map { r ->
-        val binding = checkNotNull(bindings[r.rowIndex])
-        MessageEvidence(batch, r.rowIndex, r.visualIdentity, r.contentRevision, binding.stableId,
-            Direction.valueOf(r.direction.name), r.directionEvidence.name, Kind.valueOf(r.kind.name),
-            when (r.quality) {
+    if (rows.any { !it.structureConfirmed && it.status != RowStatus.UNKNOWN_DIRECTION }) return null
+    val uncertain = rows.indexOfLast { it.direction == MessageDirection.UNKNOWN || !it.structureConfirmed }
+    val suffix = rows.drop(uncertain + 1)
+    if (rows.isNotEmpty() && suffix.isEmpty()) return null
+    return suffix.map { row ->
+        MessageEvidence(batch, row.rowIndex, row.visualIdentity, row.contentRevision, null,
+            Direction.valueOf(row.direction.name), row.directionEvidence.name, Kind.valueOf(row.kind.name),
+            when (row.quality) {
                 ContentQuality.VERIFIED -> Quality.VERIFIED
                 ContentQuality.NOT_TEXT -> Quality.NOT_TEXT
                 ContentQuality.AMBIGUOUS -> Quality.PARTIAL
                 ContentQuality.UNEXPOSED -> Quality.UNRESOLVED
-            }, r.rawText, r.textProjection, at, binding.messageAtMillis,
-            ProjectionCoverage.valueOf(r.projectionStatus.name), r.projectionConfidence)
+            }, row.rawText, row.textProjection, at, null,
+            ProjectionCoverage.valueOf(row.projectionStatus.name), row.projectionConfidence)
     }
 }
 
-/** The latest unread must itself carry reliable text; earlier unread nontext/unusable content
- * does not block it. The caller still proves the exact suffix and all incoming directions. */
-internal fun unreadTrigger(rows: List<MessageEvidence>, mode: MessageMode.Generated): MessageEvidence? {
-    val latest = rows.lastOrNull() ?: return null
-    if (latest.stableMessageId != mode.triggerId || latest.direction != Direction.INCOMING ||
-        latest.qualifiedText() == null || mode.unreadIds.isEmpty() ||
-        mode.unreadIds.distinct().size != mode.unreadIds.size || mode.unreadIds.last() != mode.triggerId) return null
-    val suffix = rows.takeLast(mode.unreadIds.size)
-    if (suffix.map { it.stableMessageId } != mode.unreadIds || suffix.any { it.direction != Direction.INCOMING }) return null
-    return latest
+/** Only an independently proven incoming unread suffix can trigger a reply.
+ * Earlier unread media/unqualified text do not invalidate its latest reliable text.
+ * A confirmed nontext visual tail is not a text trigger; an unresolved tail still stops. */
+internal fun unreadTrigger(rows: List<MessageEvidence>, count: Int): MessageEvidence? {
+    if (count !in 1..rows.size) return null
+    val suffix = rows.takeLast(count)
+    if (suffix.any { it.direction != Direction.INCOMING }) return null
+    for (row in suffix.asReversed()) {
+        if (row.qualifiedText() != null) return row.takeIf { it.stableMessageId != null }
+        if (row.kind !in setOf(Kind.IMAGE, Kind.VOICE, Kind.VIDEO, Kind.EMOJI) ||
+            row.quality !in setOf(Quality.NOT_TEXT, Quality.VERIFIED)) return null
+    }
+    return null
 }
 
 /** Same raw revision does not imply the same independently recognized projection. */
@@ -169,7 +170,8 @@ class MessageTransaction(
             wait.result.complete(receipt.result.status)
     }
 
-    private class Frame(val page: PageSnapshot, val rows: List<MessageEvidence>, val wrapped: Map<Int, String>) {
+    private class Frame(val page: PageSnapshot, val rows: List<MessageEvidence>, val wrapped: Map<Int, String>,
+                        val context: List<ContextMessage>, val existingContact: Boolean, val unreadCount: Int?) {
         fun baseline() = SendBaseline(rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) })
         fun confirmedText(row: MessageEvidence, hash: String): String =
             checkNotNull(row.rawText?.takeIf { messageHash(it) == hash }
@@ -180,16 +182,22 @@ class MessageTransaction(
     private fun pause() {
         Thread.sleep(Random.nextLong(500, 701))
     }
-    private fun frame(auth: ChildAuthorization): Frame? {
+    private fun frame(auth: ChildAuthorization, unreadCount: Int? = null): Frame? {
         repeat(3) { attempt ->
             if (!active(auth)) return null
             val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
             if (page != null && target.matches(page) && runtime.isPageCurrent(auth, page)) {
                 val observed = MessageParser.parse(page, runtime, auth, ocr) { active(auth) }
-                if (observed.structureComplete && runtime.isPageCurrent(auth, page)) {
-                    val proof = target.prove(page, observed)
-                    val evidence = proof?.let { bindObservation(observed, it, scope,
+                if (runtime.isPageCurrent(auth, page)) {
+                    val proof = target.prove(page)
+                    val raw = proof?.let { bindObservation(observed, it, scope,
                         UUID.randomUUID().toString(), System.currentTimeMillis()) }
+                    val actualCount = observed.rows.count { it.status != RowStatus.AUXILIARY && it.kind != MessageKind.SYSTEM }
+                    val effectiveUnread = unreadCount?.takeIf { it in 1..actualCount }?.let { count ->
+                        raw?.size?.let { minOf(count, it) }?.takeIf { it > 0 }
+                    }
+                    val evidence = if (raw != null && (unreadCount == null || effectiveUnread != null) &&
+                        runtime.isPageCurrent(auth, page)) data.reconcileLatest(scope, raw, effectiveUnread) else null
                     if (evidence != null && runtime.isPageCurrent(auth, page)) {
                         val wrapped = if (observed.status == ObservationStatus.COMPLETE &&
                             observed.ocrStatus == OcrBatchStatus.COMPLETE) observed.rows.mapNotNull { row ->
@@ -198,7 +206,7 @@ class MessageTransaction(
                                 !row.structureConfirmed || row.ocrRegion == null) null
                             else verifiedWrappedText(row.rawText, row.textProjection, row.ocrEvidence)?.let { row.rowIndex to it }
                         }.toMap() else emptyMap()
-                        return Frame(page, evidence, wrapped)
+                        return Frame(page, evidence.rows, wrapped, evidence.context, evidence.existingContact, effectiveUnread)
                     }
                 }
             }
@@ -251,7 +259,9 @@ class MessageTransaction(
                     return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", existing.segments.size)
                 if (existing != null && existing.state !in setOf(TaskState.PENDING, TaskState.FAILED))
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "EXISTING_TASK_NOT_REPLAYED")
-                val initial = frame(auth) ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
+                val unread = (request.mode as? MessageMode.Generated)?.unreadCount
+                    ?.takeIf { existing == null || existing?.state == TaskState.PENDING }
+                val initial = frame(auth, unread) ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
                 if (MomoComposer.resolve(initial.page) == null)
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE")
                 val mode = request.mode
@@ -276,12 +286,15 @@ class MessageTransaction(
                     when (mode) {
                         is MessageMode.Fixed -> { context = emptyList(); trigger = null }
                         is MessageMode.Generated -> {
-                            trigger = unreadTrigger(initial.rows, mode)
+                            val count = initial.unreadCount
+                                ?: return@execution MessageResult(MessageOutcome.RETRYABLE, "UNREAD_COUNT_NOT_PROVEN")
+                            trigger = unreadTrigger(initial.rows, count)
                                 ?: return@execution MessageResult(MessageOutcome.RETRYABLE, "LATEST_UNREAD_TEXT_NOT_PROVEN")
-                            val stored = data.record(scope, if (mode.includeHistory) initial.rows else
-                                initial.rows.filter { it.stableMessageId in mode.unreadIds })
-                            context = if (mode.includeHistory) stored else stored.filter { it.current && it.stableMessageId in mode.unreadIds }
-                            if (context.lastOrNull()?.stableMessageId != mode.triggerId ||
+                            val unreadIds = initial.rows.takeLast(count).mapNotNull { it.stableMessageId }.toSet()
+                            val stored = initial.context
+                            context = if (mode.includeHistory && initial.existingContact) stored
+                                else stored.filter { it.current && it.stableMessageId in unreadIds }
+                            if (context.lastOrNull()?.stableMessageId != trigger.stableMessageId ||
                                 context.lastOrNull()?.contentRevision != trigger.contentRevision)
                                 return@execution MessageResult(MessageOutcome.RETRYABLE, "CONTEXT_NOT_CURRENT")
                         }
@@ -377,7 +390,6 @@ class MessageTransaction(
                     }
                     val verified = verifySend(auth, ticket)
                         ?: return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_NOT_CONFIRMED", confirmedCount)
-                    data.record(scope, verified.first.rows)
                     val row = verified.second
                     data.confirm(ticket, SendReceipt(ticket.dispatchId, checkNotNull(row.stableMessageId),
                         row.contentRevision, verified.first.confirmedText(row, ticket.textHash)),
@@ -433,7 +445,6 @@ class MessageTransaction(
             ?: return MessageResult(MessageOutcome.RETRYABLE, "NO_UNKNOWN_RESERVATION")
         val confirmed = verifySend(auth, ticket)
             ?: return MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED")
-        data.record(scope, confirmed.first.rows)
         val row = confirmed.second
         val task = data.confirm(ticket, SendReceipt(ticket.dispatchId, checkNotNull(row.stableMessageId),
             row.contentRevision, confirmed.first.confirmedText(row, ticket.textHash)),
@@ -448,7 +459,7 @@ class MessageTransaction(
     }
 
     private fun sameRequest(task: ReplyTask, mode: MessageMode): Boolean = when (mode) {
-        is MessageMode.Generated -> task.request.triggerMessageId == mode.triggerId
+        is MessageMode.Generated -> task.request.triggerMessageId != null
         is MessageMode.Fixed -> task.request.triggerMessageId == null &&
             (task.segments.isEmpty() || task.segments.map { it.textHash } == listOf(messageHash(mode.text)))
     }

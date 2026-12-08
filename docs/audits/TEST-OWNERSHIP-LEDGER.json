@@ -352,6 +352,7 @@
         "catalogAndPromptPreserveAllSixDimensions",
         "strictAndSimpleFormatsHaveExactContracts",
         "invalidOutputCodesAreSpecificAndContainNoModelText",
+        "historicalSensitiveRowsNeverReachEitherProviderOrRetryPayload",
         "providersKeepDistinctWireProtocolsAndRedact",
         "configurationRejectsUnsafeEndpointsAndSeparatesKeys",
         "consentDefaultsToDeniedAndRevocationStopsNetwork",
@@ -374,6 +375,7 @@
       "suite": "com.freedom.conversation.ConversationDataTest",
       "cases": [
         "scopesAreIsolatedAndUnprovenRowsAreNotPermanentAnchors",
+        "latestLocalIdentityUsesOrderedOverlapAndRejectsAmbiguousRepeatedContent",
         "repeatedObservationAndOcrRevisionAreNotNewMessagesButSameTextCanBeDistinct",
         "currentRowsWinAndHistoryRequiresChronologicalEvidence",
         "contextKeepsThirtyQualifiedTextsAndNeverPromotesPartialOrSystemRows",

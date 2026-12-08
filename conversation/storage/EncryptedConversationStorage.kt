@@ -90,7 +90,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(4); d.writeInt(state.histories.size)
+            d.writeInt(5); d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope); d.writeLong(h.firstRecordedAtMillis); d.writeInt(h.rows.size)
                 h.rows.forEach { m ->
@@ -104,6 +104,7 @@ internal object ConversationCodec {
                     d.writeBoolean(m.projectionConfidence != null)
                     m.projectionConfidence?.let(d::writeFloat)
                 }
+                d.nullable(h.latestChainStart)
             }
             d.writeInt(state.tasks.size)
             state.tasks.forEach { t ->
@@ -140,7 +141,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..4)
+            check(version in 1..5)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope(); val first = d.readLong()
@@ -156,7 +157,8 @@ internal object ConversationCodec {
                     MessageEvidence(observation, index, visual, revision, stable, direction, directionEvidence,
                         kind, quality, raw, text, observed, message, coverage, confidence)
                 }
-                History(scope, first, messages)
+                val chainStart = if (version >= 5) d.nullable() else null
+                History(scope, first, messages, chainStart)
             }
             val tasks = List(d.count(MAX_TASKS)) {
                 val request = ReplyRequest(d.scope(), d.readUTF(), d.nullable(), d.nullable())
@@ -197,6 +199,10 @@ internal object ConversationCodec {
             check(h.rows.map { it.observationId to it.rowIndex }.distinct().size == h.rows.size)
             val stable = h.rows.mapNotNull { it.stableMessageId }
             check(stable.distinct().size == stable.size)
+            h.latestChainStart?.let { start ->
+                val index = h.rows.indexOfFirst { it.stableMessageId == start }
+                check(index >= 0 && h.rows.drop(index).all { it.stableMessageId != null })
+            }
         }
         s.tasks.forEach { t ->
             check(t.attempt >= 0 && t.createdAtMillis > 0 && t.updatedAtMillis >= t.createdAtMillis &&

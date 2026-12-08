@@ -46,6 +46,9 @@ class MessageEvidence(val observationId: String, val rowIndex: Int, val visualId
         require(projectionCoverage == ProjectionCoverage.NONE || !textProjection.isNullOrBlank())
         require(projectionCoverage != ProjectionCoverage.NONE || projectionConfidence == null)
     }
+    internal fun withLocalIdentity(id: String) = MessageEvidence(observationId, rowIndex, visualIdentity,
+        contentRevision, id, direction, directionEvidence, kind, quality, rawText, textProjection,
+        observedAtMillis, messageAtMillis, projectionCoverage, projectionConfidence)
     internal fun sameObservation(other: MessageEvidence) = observationId == other.observationId &&
         rowIndex == other.rowIndex
     /** Consume the parser's explicit admission, without reclassifying graphics or recalculating scores.
@@ -62,6 +65,12 @@ class MessageEvidence(val observationId: String, val rowIndex: Int, val visualId
             listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]").none(it::contains)
     }?.take(2000)?.let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
         ?.takeIf { it.codePoints().anyMatch { cp -> Character.isLetterOrDigit(cp) } }
+}
+/** One actual latest-window reconciliation; identity and context share the same data snapshot. */
+class LatestObservation internal constructor(rows: List<MessageEvidence>, context: List<ContextMessage>,
+                                             val existingContact: Boolean) {
+    val rows = immutable(rows)
+    val context = immutable(context)
 }
 class ContextMessage internal constructor(val direction: Direction, val text: String,
     val stableMessageId: String?, val contentRevision: String, val current: Boolean)
