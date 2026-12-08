@@ -265,7 +265,7 @@ internal class ObservationPipeline(
         var encoded = initialBytes
         try {
             if (contents.isNotEmpty()) event = store.persistAttachments(event, contents)
-            event = store.prepareCycle(event)
+            event = store.prepareCycle(event, normal)
             if (event != encodedEvent) {
                 encoded = ObservationCodec.encodeLine(event)
                 encodedEvent = event

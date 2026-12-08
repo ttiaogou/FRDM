@@ -204,7 +204,7 @@ class ObservationTest {
         val firstSession = File(dir, "sessions").listFiles()!!.single()
         assertTrue(File(firstSession, "session.sealed").isFile)
         assertFalse(File(firstSession, "session.open").exists())
-        assertEquals(1, File(firstSession, "events.jsonl").readLines().size)
+        assertEquals(1, retainedEvents(firstSession).size)
 
         val second = Observation(dir, FakeClock())
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
@@ -312,33 +312,46 @@ class ObservationTest {
         val sample = ObservationEvent(1, UUID.randomUUID().toString(), id, 1, 100, 10, ObservationLevel.INFO,
             "telemetry", "sample", ObservationResult.SUCCESS, null, "m".repeat(2048), ObservationCorrelation(), null,
             attributes, null, null, null, attachments)
-        val builder = StringBuilder()
+        // Exercise actual segment writes, not a prepared mixed-file fixture.
+        session.delete()
+        val store = ObservationStore(root)
+        store.openSession(id)
         val pinned = sample.copy(eventId = UUID.randomUUID().toString(), sequence = 1)
         val incident = ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64), ObservationFailureClass.UNKNOWN,
             "sample", evidenceEventIds = listOf(pinned.eventId))
         val fault = sample.copy(eventId = UUID.randomUUID().toString(), sequence = 2, level = ObservationLevel.ERROR, incident = incident)
-        builder.append(ObservationCodec.encode(pinned)).append('\n').append(ObservationCodec.encode(fault)).append('\n')
+        assertTrue(store.append(pinned, normal = true) is ObservationStore.AppendResult.Written)
+        val original = session.listFiles()!!.single { it.name.startsWith("normal-") }
+        val originalBytes = original.readBytes()
+        assertTrue(store.append(store.prepareCycle(fault, false), normal = false) is ObservationStore.AppendResult.Written)
+        val frozen = session.listFiles()!!.single { it.name.startsWith("frozen-") }
+        assertFalse(original.exists())
+        assertArrayEquals(originalBytes, frozen.readBytes())
         var sequence = 2L
-        var totalBytes = builder.toString().toByteArray().size.toLong()
-        while (totalBytes < 8L * 1024 * 1024) {
+        var rolled = 0
+        var totalBytes = 0L
+        while (totalBytes < 8L * 1024 * 1024 + 256 * 1024) {
             sequence++
-            val line = ObservationCodec.encode(sample.copy(eventId = UUID.randomUUID().toString(), sequence = sequence))
-            builder.append(line).append('\n')
-            totalBytes += line.toByteArray().size + 1
+            val event = sample.copy(eventId = UUID.randomUUID().toString(), sequence = sequence)
+            val bytes = ObservationCodec.encodeLine(event)
+            totalBytes += bytes.size
+            val result = store.append(event, normal = true, bytes = bytes)
+            when (result) {
+                is ObservationStore.AppendResult.Rolled -> rolled += result.droppedNormalEvents
+                ObservationStore.AppendResult.Written -> Unit
+                else -> fail("Ordinary segment write rejected: $result")
+            }
         }
-        val file = File(session, "events.jsonl")
-        file.writeText(builder.toString())
-        val store = ObservationStore(root)
-        store.openSession(id)
-        val result = store.append(sample.copy(eventId = UUID.randomUUID().toString(), sequence = sequence + 1), normal = true)
-        assertTrue(result is ObservationStore.AppendResult.Rolled)
-        assertTrue((result as ObservationStore.AppendResult.Rolled).droppedNormalEvents > 0)
-        assertTrue(file.length() <= 8L * 1024 * 1024)
-        val lines = file.readLines()
-        assertTrue(lines.size < sequence + 1)
-        assertTrue(lines.any { ObservationCodec.decode(it).eventId == pinned.eventId })
-        assertTrue(lines.any { ObservationCodec.decode(it).eventId == fault.eventId })
-        assertEquals(sequence + 1, ObservationCodec.decode(lines.last()).sequence)
+        assertTrue(rolled > 0)
+        assertTrue(session.listFiles()!!.filter { it.name.startsWith("normal-") }.sumOf { it.length() } <= 8L * 1024 * 1024)
+        val events = retainedEvents(session)
+        assertTrue(events.size < sequence)
+        assertTrue(events.any { it.eventId == pinned.eventId })
+        assertTrue(events.any { it.eventId == fault.eventId })
+        assertEquals(sequence, events.last().sequence)
+        assertArrayEquals(originalBytes, frozen.readBytes())
+        assertFalse(File(session, "events.roll").exists())
+        assertFalse(File(session, "events.jsonl").exists())
         store.sealSession()
         root.deleteRecursively()
     }
@@ -669,13 +682,16 @@ class ObservationTest {
             return observation.recent().first().processSessionId
         }
         val first = cycle("first", ObservationCyclePhase.COMPLETE)
-        val firstFile = File(root, "sessions/$first/events.jsonl")
+        val firstDirectory = File(root, "sessions/$first")
+        val firstFile = firstDirectory.listFiles()!!.single { it.name.startsWith("done-") }
         assertEquals(3, firstFile.readLines().size)
+        val firstBytes = firstFile.readBytes()
         cycle("cancelled", ObservationCyclePhase.ABORT)
-        assertEquals(3, firstFile.readLines().size)
+        assertArrayEquals(firstBytes, firstFile.readBytes())
         val next = cycle("next", ObservationCyclePhase.COMPLETE)
-        assertTrue(firstFile.readLines().isEmpty())
-        val retained = File(root, "sessions/$next/events.jsonl").readLines().map(ObservationCodec::decode)
+        assertFalse(firstFile.exists())
+        assertTrue(retainedEvents(firstDirectory).isEmpty())
+        val retained = retainedEvents(File(root, "sessions/$next"))
         assertEquals(3, retained.size)
         assertEquals("VALID", retained.last().attributes["obs_cycle_commit"])
         assertEquals("next", retained.last().attributes["obs_cycle_id"])
@@ -724,7 +740,7 @@ class ObservationTest {
         assertTrue(archive.delete())
         reader.close()
         assertTrue(reader.awaitTermination())
-        assertTrue(File(session, "events.jsonl").isFile)
+        assertTrue(retainedEvents(session).isNotEmpty())
         root.deleteRecursively()
     }
 
@@ -746,21 +762,23 @@ class ObservationTest {
             assertFalse(active.sealed)
             assertTrue(store.append(current.copy(eventId = UUID.randomUUID().toString(), sequence = 2), normal = true)
                 is ObservationStore.AppendResult.Written)
-            val bytes = ByteArray(active.byteLimit.toInt())
-            java.io.DataInputStream(active.input).readFully(bytes)
-            assertEquals(listOf(current), String(bytes, Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }.map(ObservationCodec::decode).toList())
-            assertTrue(File(root, "sessions/$nextId/events.jsonl").length() > active.byteLimit)
+            assertEquals(listOf(current), active.records().map { it.event }.toList())
+            assertTrue(File(root, "sessions/$nextId").listFiles()!!.filter { it.name.endsWith(".jsonl") }.sumOf { it.length() } > active.byteLimit)
             repeat(24) {
                 val directory = File(root, "sessions/${UUID.randomUUID()}").apply { mkdirs() }
                 File(directory, "session.sealed").writeText("sealed\n")
             }
             store.sealSession()
-            assertTrue(File(root, "sessions/${first.processSessionId}/events.jsonl").isFile)
+            assertTrue(retainedEvents(File(root, "sessions/${first.processSessionId}")).isNotEmpty())
         } finally {
             snapshots.forEach { it.close() }
             root.deleteRecursively()
         }
     }
+
+    private fun retainedEvents(session: File): List<ObservationEvent> =
+        session.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".jsonl") }
+            .flatMap { file -> file.readLines().map(ObservationCodec::decode) }.sortedBy { it.sequence }
 
     private fun ObservationSubmission.isAccepted() = this is ObservationSubmission.Accepted
 }
