@@ -350,4 +350,30 @@ class RuntimeAuthorizationTest {
             assertFalse(runtime.isPageCurrent(lease, page))
         }
     }
+
+    @Test fun coordinatesComeFromCurrentBoundHostAndRejectStaleOrCopiedEvidence() {
+        val source = RuntimePageObservationTest.Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val business = Business("coordinates")
+            runtime.register(business); runtime.start()
+            await { business.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val coordinates = GestureCoordinateContext(0, 100, 100, 1f, 0)
+            val engine = object : GestureApi {
+                override fun coordinates() = coordinates
+                override fun submit(request: GestureIntentRequest, callback: GestureListener) = false
+                override fun cancel(id: String) = false
+                override fun close() = Unit
+            }
+            runtime.bindGestureHost(source.state.connectionGeneration, engine).use {
+                val page = business.pages.last()
+                assertEquals(coordinates, runtime.gestureCoordinates(lease, page))
+                assertNull(runtime.gestureCoordinates(lease.copy(), page))
+                assertNull(runtime.gestureCoordinates(lease, page.copy()))
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                assertNull(runtime.gestureCoordinates(lease, page))
+            }
+        }
+    }
+
 }

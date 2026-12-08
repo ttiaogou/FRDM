@@ -45,6 +45,12 @@ class TextInput(private val runtime: PublicRuntime) {
         return execution.enter(Request(authorization, selectEditor, isCancelled), expectedPrefix, text, isCancelled)
     }
 
+    /** Final comparison on the exact supplied current page, with no write or refresh. */
+    fun matches(authorization: OperationAuthorization, page: PageSnapshot, target: EditorTarget,
+                expected: String): Boolean =
+        (runtime.operateEditor(authorization, page, target, EditorOperation.Read) as? EditorOutcome.Text)?.value == expected &&
+            runtime.isPageCurrent(authorization, page)
+
     private fun access(request: Request, operation: EditorOperation): EditorOutcome {
         fun reject(reason: EditorOutcome.Reason) = EditorOutcome.Rejected(reason)
         if (request.cancelled() || !runtime.isCurrent(request.authorization))

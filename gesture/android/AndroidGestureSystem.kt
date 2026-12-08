@@ -56,6 +56,7 @@ object AndroidGestureSystem {
         bound[service] = true
         return object : GestureApi by engine {
             private var closed = false
+            override fun coordinates(): GestureCoordinateContext? = runCatching { displaySnapshot(service) }.getOrNull()
             override fun close() {
                 synchronized(AndroidGestureSystem) {
                     if (!closed) {

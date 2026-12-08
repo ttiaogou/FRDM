@@ -17,4 +17,6 @@
 
 | MSG-03 | Main 独立 AI 模块及现有页面接入 | CI_PASS（修复后）；原 CI 47988366025 在 :app:compileDebugKotlin 失败，AI 模块测试已执行且无失败；修复 FreedomApplication 的可空 Observation 接线，修复后 CI 47989539780 完整 success。真实服务商请求、真机密钥与页面保存/重启 NOT_RUN；不核销 |
 
-| MSG-04 | Main 独立会话数据模块 CD01–04 | CI_PENDING；独立会话历史/任务/回执原子加密存储已施工，设备 Keystore/重启/真实会话身份供给未验证，MSG-05 调用待建；不核销。 |
+| MSG-04 | Main 独立会话数据模块 CD01–04 | CI 47991186588 完整 success；独立会话历史/任务/回执已施工，设备 Keystore/重启/真实会话身份供给未验证；不核销。 |
+
+| MSG-05 | 公共消息子事务首次接线 | CI_PENDING；固定文字/AI 两种入口、真实模块组合、同页控件、持久化发送前基线、物理手势与两次回读、未知只读核验；Main 尚无主业务及真实永久消息/联系人绑定供给，实际闭环 NOT_RUN，不核销。 |

@@ -3,6 +3,7 @@ package com.freedom.runtime.control
 import com.freedom.accessibility.api.*
 import com.freedom.gesture.api.*
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.runtime.api.*
 import java.util.UUID
@@ -715,6 +716,17 @@ class PublicRuntimeImpl(
             return AccessibilityReadResult.Rejected(ReadRejection.STALE)
         }
         return result
+    }
+
+    override fun gestureCoordinates(authorization: OperationAuthorization, evidence: PageSnapshot): GestureCoordinateContext? {
+        val host = synchronized(lock) {
+            if (!isPageCurrent(authorization, evidence)) return null
+            gestureHost?.takeIf { it.connection == evidence.connectionGeneration }
+        } ?: return null
+        val coordinates = runCatching { host.api.coordinates() }.getOrNull() ?: return null
+        return synchronized(lock) {
+            coordinates.takeIf { gestureHost === host && isPageCurrent(authorization, evidence) }
+        }
     }
 
     private fun actionArea(request: GestureIntentRequest, window: WindowSnapshot): ScreenBounds? {

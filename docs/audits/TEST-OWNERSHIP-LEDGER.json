@@ -170,7 +170,8 @@
         "finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt",
         "stoppedOrRevokedChildrenCannotReturnOrReacquire",
         "editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch",
-        "screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture"
+        "screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture",
+        "coordinatesComeFromCurrentBoundHostAndRejectStaleOrCopiedEvidence"
       ]
     },
     {
@@ -355,7 +356,22 @@
         "historyExpiresFromFirstRecordButUnknownSendIsNeverEvicted",
         "codecRoundTripRetainsEvidenceAndRejectsTruncatedTrailingOrOversizedData",
         "uncertainCommitIsReloadedWithoutReplayingPotentialDispatch",
-        "capacityRefusesNewWorkWithoutEvictingUnknownAndHashLookupIsScoped"
+        "capacityRefusesNewWorkWithoutEvictingUnknownAndHashLookupIsScoped",
+        "dispatchBaselineSurvivesRestartAndCannotConfirmAnOldMessage",
+        "versionOneUnknownReservationDoesNotInventABaseline"
+      ]
+    },
+    {
+      "path": "transactions/test/MessageTransactionTest.kt",
+      "owner": "A03",
+      "report": "transactions/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.transactions.message.MessageTransactionTest",
+      "cases": [
+        "sendConfirmationRequiresNewStableOutgoingAfterExactTail",
+        "sameTextIsNotConfirmationWithoutStableIdentityAndExactRevision",
+        "unverifiedIncomingMediaAndWrongTextCannotConfirmSend",
+        "actualComposerRequiresUniqueSiblingButtonWithCorrectTypeAndBounds",
+        "passwordOrMultipleEditorsAndWrongWindowNeverQualify"
       ]
     }
   ],
@@ -395,7 +411,8 @@
         "test_ocr_host_rejects_old_business_diagnostics_ownership",
         "test_screenshot_uses_existing_platform_and_runtime_authority",
         "test_ai_rejects_reverse_dependency_and_network_bypass",
-        "test_conversation_rejects_reverse_dependency_and_storage_bypass"
+        "test_conversation_rejects_reverse_dependency_and_storage_bypass",
+        "test_message_transaction_cannot_create_parallel_authority_or_module_owners"
       ]
     },
     {

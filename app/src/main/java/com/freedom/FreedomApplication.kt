@@ -4,6 +4,10 @@ import android.app.Application
 import com.freedom.ai.api.AiModelSystem
 import com.freedom.conversation.api.ConversationData
 import com.freedom.conversation.api.DataFactKind
+import com.freedom.input.api.TextInput
+import com.freedom.transactions.message.MessageTarget
+import com.freedom.transactions.message.MessageTransaction
+import com.freedom.transactions.message.MessageOutcome
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityDiagnosticKind
 import com.freedom.observation.api.Observation
@@ -66,6 +70,29 @@ class FreedomApplication : Application() {
             ))
         }
     }
+
+    private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TextInput(runtime) }
+
+    /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
+    fun messageTransaction(target: MessageTarget): MessageTransaction =
+        MessageTransaction(runtime, textInput, aiModel, conversationData, ocrManager, target) { fact ->
+            val source = Observation.forProcess(File(filesDir, "observation"))
+            val successful = fact.outcome in setOf(MessageOutcome.SENT, MessageOutcome.NO_REPLY, MessageOutcome.ALREADY_COMPLETED)
+            source?.submit(ObservationRecord(
+                if (successful) ObservationLevel.INFO else ObservationLevel.WARN,
+                "message.transaction", fact.outcome.name,
+                when {
+                    successful -> ObservationResult.SUCCESS
+                    fact.outcome == MessageOutcome.SEND_UNKNOWN -> ObservationResult.UNKNOWN
+                    fact.outcome == MessageOutcome.CANCELLED -> ObservationResult.CANCELLED
+                    else -> ObservationResult.FAILURE
+                },
+                reason = fact.reason,
+                correlation = ObservationCorrelation(generation = fact.generation, taskId = fact.taskDigest,
+                    transactionId = fact.transactionId),
+                nonSensitiveContentConfirmed = true
+            ))
+        }
 
     override fun onCreate() {
         super.onCreate()

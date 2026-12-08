@@ -66,9 +66,18 @@ class ReplyRequest(val scope: ConversationScope, val taskId: String, val trigger
         triggerMessageId?.let(::requireId); triggerRevision?.let(::requireHash)
     }
 }
+/** Before-dispatch ordered stable message evidence, never screen geometry or raw text. */
+data class BaselineRow(val messageId: String, val revision: String) {
+    init { requireId(messageId); requireHash(revision) }
+}
+class SendBaseline(rows: List<BaselineRow>) {
+    val rows = immutable(rows)
+    init { require(rows.size <= 48 && rows.map { it.messageId }.distinct().size == rows.size) }
+}
 class ReplySegment internal constructor(val index: Int, val textHash: String, val state: SegmentState,
     val dispatchId: String? = null, val receiptId: String? = null,
-    val confirmedMessageId: String? = null, val confirmedRevision: String? = null)
+    val confirmedMessageId: String? = null, val confirmedRevision: String? = null,
+    val baseline: SendBaseline? = null)
 class ReplyTask internal constructor(val request: ReplyRequest, val state: TaskState,
     val claimId: String?, val attempt: Int, val createdAtMillis: Long, val updatedAtMillis: Long,
     val cooldownUntilMillis: Long, segments: List<ReplySegment>) {
@@ -77,7 +86,8 @@ class ReplyTask internal constructor(val request: ReplyRequest, val state: TaskS
 class ClaimResult internal constructor(val task: ReplyTask, val acquired: Boolean)
 /** Durable write-ahead ticket; does not authorize a platform action. */
 class DispatchTicket internal constructor(val scope: ConversationScope, val taskId: String,
-    val claimId: String, val index: Int, val textHash: String, val dispatchId: String)
+    val claimId: String, val index: Int, val textHash: String, val dispatchId: String,
+    val baseline: SendBaseline? = null)
 
 /** Evidence from the authorized sending transaction, not a gesture callback. The observedMessageId
  * is a proven durable message identity, never a temporary screen fingerprint. */

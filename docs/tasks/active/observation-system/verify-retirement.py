@@ -105,6 +105,9 @@ def retire(root):
         ":runtime:assembleDebug", ":runtime:testDebugUnitTest",
         ":input:assembleDebug", ":input:testDebugUnitTest",
         ":message:assembleDebug", ":message:testDebugUnitTest",
+        ":ai:assembleDebug", ":ai:testDebugUnitTest",
+        ":conversation:assembleDebug", ":conversation:testDebugUnitTest",
+        ":transactions:assembleDebug", ":transactions:testDebugUnitTest",
         ":app:testDebugUnitTest", ":app:assembleDebug")
     run(root, sys.executable, "tools/architecture/verify.py", "--gradle-results")
     apks = list((root / "app/build/outputs/apk/debug").glob("*.apk"))

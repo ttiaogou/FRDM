@@ -90,7 +90,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(1); d.writeInt(state.histories.size)
+            d.writeInt(2); d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope); d.writeLong(h.firstRecordedAtMillis); d.writeInt(h.rows.size)
                 h.rows.forEach { m ->
@@ -113,6 +113,11 @@ internal object ConversationCodec {
                     d.writeInt(s.index); d.writeUTF(s.textHash); d.writeUTF(s.state.name)
                     d.nullable(s.dispatchId); d.nullable(s.receiptId)
                     d.nullable(s.confirmedMessageId); d.nullable(s.confirmedRevision)
+                    d.writeBoolean(s.baseline != null)
+                    s.baseline?.let { baseline ->
+                        d.writeInt(baseline.rows.size)
+                        baseline.rows.forEach { row -> d.writeUTF(row.messageId); d.writeUTF(row.revision) }
+                    }
                 }
             }
         }
@@ -122,7 +127,8 @@ internal object ConversationCodec {
     fun decode(bytes: ByteArray): State {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
-            check(d.readInt() == 1)
+            val version = d.readInt()
+            check(version in 1..2)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope(); val first = d.readLong()
@@ -139,7 +145,12 @@ internal object ConversationCodec {
                 val state = TaskState.valueOf(d.readUTF()); val claim = d.nullable(); val attempt = d.readInt()
                 val created = d.readLong(); val updated = d.readLong(); val cooldown = d.readLong()
                 val segments = List(d.count(MAX_SEGMENTS)) {
-                    ReplySegment(d.readInt(), d.readUTF(), SegmentState.valueOf(d.readUTF()), d.nullable(), d.nullable(), d.nullable(), d.nullable())
+                    val index = d.readInt(); val hash = d.readUTF(); val status = SegmentState.valueOf(d.readUTF())
+                    val dispatch = d.nullable(); val receipt = d.nullable(); val message = d.nullable(); val revision = d.nullable()
+                    val baseline = if (version >= 2 && d.readBoolean()) SendBaseline(List(d.count(48)) {
+                        BaselineRow(d.readUTF(), d.readUTF())
+                    }) else null
+                    ReplySegment(index, hash, status, dispatch, receipt, message, revision, baseline)
                 }
                 ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments)
             }
@@ -174,7 +185,7 @@ internal object ConversationCodec {
                 requireHash(seg.textHash); seg.dispatchId?.let(::requireId); seg.receiptId?.let(::requireId)
                 check(!unconfirmed || seg.state == SegmentState.PREPARED)
                 when (seg.state) {
-                    SegmentState.PREPARED -> check(seg.dispatchId == null && seg.receiptId == null)
+                    SegmentState.PREPARED -> check(seg.dispatchId == null && seg.receiptId == null && seg.baseline == null)
                     SegmentState.SEND_UNKNOWN -> check(seg.dispatchId != null && seg.receiptId == null)
                     SegmentState.CONFIRMED -> check(seg.dispatchId != null && seg.receiptId != null)
                 }

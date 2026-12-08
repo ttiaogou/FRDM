@@ -278,4 +278,37 @@ class ConversationDataTest {
         assertTrue(restored.matchingReplyTasks(ConversationScope("momo", "other", "contact", "conversation"), "回复", 0).isEmpty())
         assertNotNull(restored.unresolvedDispatch(f.scope, "task"))
     }
+
+    @Test fun dispatchBaselineSurvivesRestartAndCannotConfirmAnOldMessage() {
+        val f = Fixture()
+        val task = f.prepared()
+        val baseline = SendBaseline(listOf(BaselineRow("old", hashText("回复"))))
+        val ticket = f.data.reserveDispatch(f.scope, "task", task.claimId!!, 0, "回复", "dispatch", baseline)
+        val restored = f.restart()
+        val recovered = restored.unresolvedDispatch(f.scope, "task")!!
+        assertEquals(ticket.baseline!!.rows, recovered.baseline!!.rows)
+        fails(DataError.INVALID_EVIDENCE) { restored.confirm(recovered, f.receipt(observed = "old")) }
+        assertEquals(TaskState.SEND_UNKNOWN, restored.unknownTasks(f.scope).single().state)
+        assertEquals(TaskState.COMPLETED, restored.confirm(recovered, f.receipt(observed = "new")).state)
+        assertTrue(restored.unknownTasks(f.scope).isEmpty())
+    }
+
+    @Test fun versionOneUnknownReservationDoesNotInventABaseline() {
+        val bytes = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(bytes).use { d ->
+            d.writeInt(1); d.writeInt(0); d.writeInt(1)
+            listOf("momo", "account", "contact", "conversation", "task").forEach { d.writeUTF(it) }
+            d.writeBoolean(false); d.writeBoolean(false)
+            d.writeUTF("SEND_UNKNOWN"); d.writeBoolean(true); d.writeUTF("claim")
+            d.writeInt(1); d.writeLong(1000); d.writeLong(1000); d.writeLong(0)
+            d.writeInt(1); d.writeInt(0); d.writeUTF(hashText("回复")); d.writeUTF("SEND_UNKNOWN")
+            d.writeBoolean(true); d.writeUTF("dispatch")
+            repeat(3) { d.writeBoolean(false) }
+        }
+        val decoded = ConversationCodec.decode(bytes.toByteArray())
+        assertEquals(TaskState.SEND_UNKNOWN, decoded.tasks.single().state)
+        assertNull(decoded.tasks.single().segments.single().baseline)
+        assertNull(ConversationCodec.decode(ConversationCodec.encode(decoded)).tasks.single().segments.single().baseline)
+    }
+
 }

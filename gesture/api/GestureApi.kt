@@ -1,6 +1,7 @@
 package com.freedom.gesture.api
 
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 
 enum class GestureStatus { COMPLETED, NOT_DISPATCHED, CANCELLED, FAILED, UNKNOWN }
 data class GestureResult(val id: String, val status: GestureStatus, val reason: String = "")
@@ -17,6 +18,8 @@ fun interface GestureRequestGuard {
 
 /** A passive physical gesture capability. No business or page lifecycle ownership. */
 interface GestureApi : AutoCloseable {
+    /** Current coordinates from the bound physical host, not a cached business display. */
+    fun coordinates(): GestureCoordinateContext? = null
     fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean
     fun cancel(id: String): Boolean
     override fun close()

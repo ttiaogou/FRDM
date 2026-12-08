@@ -241,6 +241,7 @@ def architecture(root):
     ocr_module_boundaries(root)
     ai_boundary(root)
     conversation_boundary(root)
+    transaction_boundary(root)
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -560,6 +561,30 @@ def conversation_boundary(root):
         assert not re.search(r"import\s+com\.freedom\.conversation\.storage\.", source), "App bypasses conversation entry"
         if name != RUNTIME_HOST:
             assert not re.search(r"\bConversationData\s*\(", source), "Duplicate conversation process owner"
+
+
+def transaction_boundary(root):
+    module = root / "transactions"
+    assert '":transactions"' in (root / "settings.gradle.kts").read_text(encoding="utf-8")
+    assert "implementation project(':transactions')" in (root / "app/build.gradle").read_text(encoding="utf-8")
+    build = (module / "build.gradle.kts").read_text(encoding="utf-8")
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {
+        ":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr"
+    }, "Public transaction dependency boundary"
+    sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
+    assert {module / "message/MessageTransaction.kt", module / "message/MomoComposer.kt"} <= sources
+    for path in sources:
+        assert path.relative_to(module).parts[0] == "message", "Unexpected transaction ownership"
+        source = code_without_comments(path.read_text(encoding="utf-8"))
+        for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
+            assert imp.startswith(("com.freedom.transactions.", "com.freedom.runtime.api.",
+                "com.freedom.accessibility.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.",
+                "com.freedom.core.accessibility.gesture.", "com.freedom.input.api.", "com.freedom.message.api.",
+                "com.freedom.ai.api.", "com.freedom.conversation.api.")) or imp == "com.freedom.ocr.OcrManager", \
+                f"Transaction implementation dependency: {imp}"
+        assert not re.search(r"\b(?:RuntimeBusiness|requestAdmission|authorizeChild|AccessibilityAccess|AccessibilityClient|operateEditor|capturePage|dispatchGesture|AndroidGestureSystem|GestureEngine|AtomicFile|SharedPreferences|openConnection|ExecutorService|ScheduledExecutorService)\b", source), "Public message child must not own admission, platform actions, storage or scheduling"
+        assert not re.search(r"\b(?:TextInput|AiModelSystem|ConversationData|OcrManager)\s*\(", source), "Public child must consume existing shared owners"
+    assert (module / "test/MessageTransactionTest.kt").is_file(), "Missing shared message transaction protection"
 
 
 def main():

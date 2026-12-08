@@ -170,6 +170,11 @@ class ConversationData internal constructor(private val storage: ConversationSto
         state(now()).tasks.singleOrNull { it.request.scope == scope && it.request.taskId == taskId }
     }
 
+    /** Same-conversation unresolved reservations, not a scheduler or replay queue. */
+    fun unknownTasks(scope: ConversationScope): List<ReplyTask> = synchronized(lock) {
+        immutable(state(now()).tasks.filter { it.request.scope == scope && it.state == TaskState.SEND_UNKNOWN })
+    }
+
     /** Scoped short-term memory lookup. Same text is evidence, never by itself a duplicate task. */
     fun matchingReplyTasks(scope: ConversationScope, text: String, sinceMillis: Long): List<ReplyTask> =
         synchronized(lock) {
@@ -222,7 +227,7 @@ class ConversationData internal constructor(private val storage: ConversationSto
     /** Persist SEND_UNKNOWN BEFORE any possible platform dispatch. The returned ticket is only
      * data evidence; caller still needs actual runtime authorization and fresh page checks. */
     fun reserveDispatch(scope: ConversationScope, taskId: String, claimId: String,
-                        index: Int, text: String, dispatchId: String): DispatchTicket = synchronized(lock) {
+                        index: Int, text: String, dispatchId: String, baseline: SendBaseline? = null): DispatchTicket = synchronized(lock) {
         requireId(dispatchId)
         val at = now(); val s = state(at); val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
         val segment = t.segments.firstOrNull { it.state != SegmentState.CONFIRMED } ?: fail(DataError.INVALID_STATE)
@@ -231,10 +236,10 @@ class ConversationData internal constructor(private val storage: ConversationSto
         if (s.tasks.any { it.request.scope == scope && it.segments.any { x -> x.dispatchId == dispatchId } })
             fail(DataError.CONFLICT)
         val next = change(t, TaskState.SEND_UNKNOWN, at, segments = t.segments.map {
-            if (it.index == index) ReplySegment(index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId) else it
+            if (it.index == index) ReplySegment(index, it.textHash, SegmentState.SEND_UNKNOWN, dispatchId, baseline = baseline) else it
         })
         replace(s, t, next); fact(DataFactKind.DISPATCH_RESERVED, next)
-        DispatchTicket(scope, taskId, claimId, index, segment.textHash, dispatchId)
+        DispatchTicket(scope, taskId, claimId, index, segment.textHash, dispatchId, baseline)
     }
 
     /** Only a fresh, independently confirmed receipt supplied by the transaction can resolve
@@ -242,7 +247,9 @@ class ConversationData internal constructor(private val storage: ConversationSto
     fun confirm(ticket: DispatchTicket, receipt: SendReceipt): ReplyTask = synchronized(lock) {
         val at = now(); val s = state(at); val t = find(s, ticket.scope, ticket.taskId)
         val segment = ticketSegment(t, ticket)
-        if (hashText(receipt.confirmedText) != ticket.textHash) fail(DataError.INVALID_EVIDENCE)
+        if (hashText(receipt.confirmedText) != ticket.textHash ||
+            segment.baseline?.rows?.any { it.messageId == receipt.observedMessageId } == true)
+            fail(DataError.INVALID_EVIDENCE)
         if (segment.state == SegmentState.CONFIRMED && segment.receiptId == receipt.receiptId &&
             segment.confirmedMessageId == receipt.observedMessageId &&
             segment.confirmedRevision == receipt.observedRevision) return@synchronized t
@@ -253,7 +260,7 @@ class ConversationData internal constructor(private val storage: ConversationSto
             fail(DataError.INVALID_STATE)
         val updated = t.segments.map { if (it.index == ticket.index)
             ReplySegment(it.index, it.textHash, SegmentState.CONFIRMED, it.dispatchId, receipt.receiptId,
-                receipt.observedMessageId, receipt.observedRevision) else it }
+                receipt.observedMessageId, receipt.observedRevision, it.baseline) else it }
         val status = if (updated.all { it.state == SegmentState.CONFIRMED }) TaskState.COMPLETED else TaskState.EXECUTING
         val next = change(t, status, at, segments = updated)
         replace(s, t, next); fact(DataFactKind.SEND_CONFIRMED, next)
@@ -266,7 +273,7 @@ class ConversationData internal constructor(private val storage: ConversationSto
     fun unresolvedDispatch(scope: ConversationScope, taskId: String): DispatchTicket? = synchronized(lock) {
         val t = find(state(now()), scope, taskId)
         val seg = t.segments.singleOrNull { it.state == SegmentState.SEND_UNKNOWN } ?: return@synchronized null
-        DispatchTicket(scope, taskId, checkNotNull(t.claimId), seg.index, seg.textHash, checkNotNull(seg.dispatchId))
+        DispatchTicket(scope, taskId, checkNotNull(t.claimId), seg.index, seg.textHash, checkNotNull(seg.dispatchId), seg.baseline)
     }
 
     /** Only explicit platform evidence proving no dispatch is allowed here. An exception,
@@ -311,7 +318,8 @@ class ConversationData internal constructor(private val storage: ConversationSto
         find(s, scope, id).also { if (it.claimId != claim || it.state != status) fail(DataError.INVALID_STATE) }
     private fun ticketSegment(t: ReplyTask, ticket: DispatchTicket): ReplySegment {
         val seg = t.segments.getOrNull(ticket.index) ?: fail(DataError.INVALID_EVIDENCE)
-        if (t.claimId != ticket.claimId || seg.dispatchId != ticket.dispatchId || seg.textHash != ticket.textHash)
+        if (t.claimId != ticket.claimId || seg.dispatchId != ticket.dispatchId || seg.textHash != ticket.textHash ||
+            seg.baseline?.rows != ticket.baseline?.rows)
             fail(DataError.INVALID_EVIDENCE)
         return seg
     }

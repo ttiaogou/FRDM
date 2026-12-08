@@ -12,6 +12,7 @@ import com.freedom.accessibility.api.EditorOperation
 import com.freedom.accessibility.api.EditorOutcome
 import com.freedom.gesture.api.GestureResult
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 
 data class RuntimeGeneration(val value: Long) { init { require(value > 0) } }
 
@@ -156,5 +157,7 @@ interface PublicRuntime : AutoCloseable {
         AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
     /** Checks original page evidence, not only continued ownership. */
     fun isPageCurrent(authorization: OperationAuthorization, evidence: PageSnapshot): Boolean = false
+    /** Uses the existing physical host's coordinate snapshot under current page ownership. */
+    fun gestureCoordinates(authorization: OperationAuthorization, evidence: PageSnapshot): GestureCoordinateContext? = null
     override fun close()
 }

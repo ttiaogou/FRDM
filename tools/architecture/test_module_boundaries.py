@@ -313,3 +313,24 @@ class ModuleBoundariesTest(unittest.TestCase):
         host.write_text("val store = ConversationData(context)", encoding="utf-8")
         with self.assertRaises(AssertionError):
             verify.conversation_boundary(self.root)
+
+    def test_message_transaction_cannot_create_parallel_authority_or_module_owners(self):
+        module = self.root / "transactions"
+        for name in ("message/MessageTransaction.kt", "message/MomoComposer.kt", "test/MessageTransactionTest.kt"):
+            path = module / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("package com.freedom.transactions.message", encoding="utf-8")
+        dependencies = (":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr")
+        (module / "build.gradle.kts").write_text("\n".join('implementation(project("%s"))' % x for x in dependencies), encoding="utf-8")
+        (self.root / "settings.gradle.kts").write_text('include(":transactions")', encoding="utf-8")
+        (self.root / "app").mkdir()
+        (self.root / "app/build.gradle").write_text("implementation project(':transactions')", encoding="utf-8")
+        verify.transaction_boundary(self.root)
+        path = module / "message/MessageTransaction.kt"
+        for source in ("import com.freedom.ai.generation.AiHttp", "runtime.requestAdmission(id)",
+                       "runtime.authorizeChild(parent, version, child, callback)", "val storage = ConversationData(context)",
+                       "val engine = GestureEngine()", "runtime.operateEditor(auth, page, target, op)"):
+            path.write_text(source, encoding="utf-8")
+            with self.subTest(source=source):
+                with self.assertRaises(AssertionError):
+                    verify.transaction_boundary(self.root)
