@@ -1,15 +1,6 @@
 {
   "gradle": [
     {
-      "path": "runtime/test/PublicRuntimeTest.kt",
-      "owner": "A05",
-      "report": "runtime/build/test-results/testDebugUnitTest",
-      "suite": "com.freedom.runtime.PublicRuntimeTest",
-      "cases": [
-        "stop_invalidates_lease_and_generation"
-      ]
-    },
-    {
       "path": "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityEventDispatcherTest.kt",
       "owner": "A05",
       "report": "accessibility/build/test-results/testDebugUnitTest",
