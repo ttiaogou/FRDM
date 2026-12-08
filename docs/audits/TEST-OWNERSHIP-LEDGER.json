@@ -261,6 +261,24 @@
           ]
         }
       ]
+    },
+    {
+      "path": "ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt",
+      "owner": "A08",
+      "report": "ocr/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.ocr.OcrHostContractTest",
+      "cases": [
+        "api23Through25AreRejectedBeforePluginPlatformCalls",
+        "v1AdmissionRequiresExplicitProtocolAndRejectsIncompatibleVersion",
+        "wakeRequiresExplicitActivationTrustAndEnabledState",
+        "disabledSystemComponentsAreNotEligible",
+        "diagnosticFactsKeepRequestIdentityAndDropRawFailureText",
+        "lateRequestDiagnosticsCannotBorrowNewCorrelation",
+        "diagnosticDrainKeepsElapsedTimeAndStopsAtTerminalFrame",
+        "diagnosticDrainReportsMissingTerminalAndRejectedFrames",
+        "onlyExactPluginSignalsReceiveTypedFailureKinds",
+        "profileNormalizationRetainsSelectionContract"
+      ]
     }
   ],
   "python": [
@@ -295,7 +313,8 @@
         "test_ocr_api_rejects_heavy_runtime_and_legacy_protocol",
         "test_ocr_plugin_rejects_host_reverse_dependency",
         "test_ocr_app_cannot_depend_on_plugin_apk",
-        "test_ocr_plugin_runtime_protection_tests_cannot_be_removed"
+        "test_ocr_plugin_runtime_protection_tests_cannot_be_removed",
+        "test_ocr_host_rejects_old_business_diagnostics_ownership"
       ]
     },
     {

@@ -1,0 +1,114 @@
+package com.freedom.ocr
+
+import android.os.ParcelFileDescriptor
+import com.freedom.ocr.api.OcrPluginDiagnosticWire
+import java.io.Closeable
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+
+/** Drains the bounded plugin pipe during the synchronous Binder request. */
+internal class OcrPluginDiagnosticChannel private constructor(
+    private val readEnd: ParcelFileDescriptor,
+    val writeEnd: ParcelFileDescriptor,
+    private val record: (OcrDiagnosticEvent) -> Unit,
+) : Closeable {
+    private val drain = OcrPluginDiagnosticDrain(record)
+    private val reader = thread(isDaemon = true, name = "Freedom-OCR-DiagnosticPipe") {
+        var interrupted = false
+        try {
+            ParcelFileDescriptor.AutoCloseInputStream(readEnd).bufferedReader(Charsets.UTF_8).useLines(drain::read)
+        } catch (_: Exception) {
+            interrupted = true
+        } finally {
+            drain.finish(interrupted)
+        }
+    }
+
+    override fun close() {
+        runCatching { writeEnd.close() }
+        try {
+            reader.join(150L)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            if (reader.isAlive) {
+                runCatching { readEnd.close() }
+                record(ocrDiagnosticEventFromMessage(
+                    "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE received=${drain.received}",
+                    levelOverride = "WARN",
+                    receivedRecordsOverride = drain.received,
+                ))
+            }
+        }
+    }
+
+    companion object {
+        fun open(supported: Boolean, record: (OcrDiagnosticEvent) -> Unit): OcrPluginDiagnosticChannel? {
+            if (!supported) {
+                record(ocrDiagnosticEventFromMessage("OCR_PLUGIN_DIAGNOSTIC_CHANNEL_UNSUPPORTED"))
+                return null
+            }
+            val pipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrElse {
+                record(ocrDiagnosticEventFromMessage(
+                    "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_OPEN_FAILED",
+                    levelOverride = "WARN",
+                ))
+                return null
+            }
+            return try {
+                OcrPluginDiagnosticChannel(pipe[0], pipe[1], record)
+            } catch (_: Exception) {
+                pipe.forEach { runCatching { it.close() } }
+                record(ocrDiagnosticEventFromMessage(
+                    "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_OPEN_FAILED",
+                    levelOverride = "WARN",
+                ))
+                null
+            }
+        }
+    }
+}
+
+/** A valid terminal frame ends the stream even when a Binder FD copy delays EOF. */
+internal class OcrPluginDiagnosticDrain(private val record: (OcrDiagnosticEvent) -> Unit) {
+    private val count = AtomicInteger()
+    val received: Int get() = count.get()
+    private var rejected = 0
+    private var pluginEndSeen = false
+
+    fun read(lines: Sequence<String>) {
+        for (line in lines) {
+            val wire = OcrPluginDiagnosticWire.decode(line)
+            if (wire == null || received >= OcrPluginDiagnosticWire.MAX_RECORDS + 1) {
+                rejected++
+                continue
+            }
+            count.incrementAndGet()
+            val endPrefix = "OCR_PLUGIN_DIAGNOSTIC_END dropped="
+            val terminal = wire.message.startsWith(endPrefix) &&
+                wire.message.substring(endPrefix.length).toIntOrNull()?.let { it >= 0 } == true
+            if (terminal) pluginEndSeen = true
+            record(ocrDiagnosticEventFromMessage(
+                wire.message,
+                levelOverride = wire.level,
+                elapsedMsOverride = wire.elapsedMs,
+                receivedRecordsOverride = if (terminal) received else null,
+            ))
+            if (terminal) return
+        }
+    }
+
+    fun finish(interrupted: Boolean) {
+        val status = when {
+            interrupted -> "READ_INTERRUPTED"
+            pluginEndSeen -> "PLUGIN_END"
+            else -> "EOF_WITHOUT_PLUGIN_END"
+        }
+        record(ocrDiagnosticEventFromMessage(
+            "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END status=$status;received=$received;rejected=$rejected;pluginEndSeen=$pluginEndSeen",
+            levelOverride = if (status == "PLUGIN_END" && received > 0 && rejected == 0) "INFO" else "WARN",
+            receivedRecordsOverride = received,
+            droppedRecordsOverride = rejected,
+        ))
+    }
+}

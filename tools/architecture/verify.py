@@ -196,10 +196,23 @@ def ocr_module_boundaries(root):
     if (host / "build.gradle.kts").is_file():
         assert '":ocr"' in settings, "OCR host module is not registered"
         host_build = dependencies(host)
+        assert re.search(r"minSdk\s*=\s*23\b", host_build), "OCR host must support Main's API 23 minimum"
         assert 'project(":ocr-plugin-api")' in host_build, "OCR host must depend on OCR API"
         assert not re.search(r'project\s*\(\s*":(?:app|gesture|accessibility|observation|ocr-plugin)"', host_build), \
             "OCR host must not depend on app, execution or plugin APK modules"
+        host_sources = sorted(p for p in host.rglob("*.kt") if "/src/main/" in p.as_posix())
+        assert host_sources, "Missing OCR host production source"
+        for path in host_sources:
+            source = path.read_text(encoding="utf-8")
+            assert "com.freedom.BuildConfig" not in source, f"OCR host may not depend on app BuildConfig: {path}"
+            assert not re.search(r"RunDiagnosticsManager|BusinessCycleOrigin|OcrObservationContext|RunLogLevel", source), \
+                f"OCR host retains old business diagnostics ownership: {path}"
+        host_test = host / "src/test/java/com/freedom/ocr/OcrHostContractTest.kt"
+        assert host_test.is_file(), "Missing OCR host security/contract tests"
+        host_test_count = len(re.findall(r"@Test\b", host_test.read_text(encoding="utf-8")))
+        assert host_test_count >= 9, f"OCR host protection tests were removed: {host_test_count}"
         app_build = (root / "app/build.gradle").read_text(encoding="utf-8")
+        assert "implementation project(':ocr')" in app_build, "Main app must depend on OCR host"
         assert "implementation project(':ocr-plugin')" not in app_build, "Main APK may not depend on plugin APK"
         if "implementation project(':ocr')" in app_build:
             assert "implementation project(':ocr-plugin-api')" not in app_build, \
@@ -269,7 +282,10 @@ def accessibility_entrypoints(root, paths):
             assert not re.search(r"\bAccessibilityService\b|android\.accessibilityservice\.\*", source), f"Platform service bypass: {path}"
         # Even the gesture host/dispatcher cannot declare another platform service or callback.
         if path != ACC_SERVICE:
-            assert not re.search(r"(?::\s*(?:android\.accessibilityservice\.)?AccessibilityService\s*(?:\(|\{)|\bextends\s+(?:android\.accessibilityservice\.)?AccessibilityService\b)|\b(?:onAccessibilityEvent|onServiceConnected)\s*\(", source, re.M), f"Duplicate accessibility entry: {path}"
+            # onServiceConnected is also the ordinary ServiceConnection callback used by
+            # independently bound components (including OCR). Only the zero-argument
+            # AccessibilityService lifecycle callback is an accessibility entrypoint.
+            assert not re.search(r"(?::\s*(?:android\.accessibilityservice\.)?AccessibilityService\s*(?:\(|\{)|\bextends\s+(?:android\.accessibilityservice\.)?AccessibilityService\b)|\bonAccessibilityEvent\s*\(|\bonServiceConnected\s*\(\s*\)", source, re.M), f"Duplicate accessibility entry: {path}"
         if path not in {ACC_SERVICE, ACC_API}:
             assert not re.search(r"\bFreedomAccessibilityService\b", source), f"Concrete service exposure: {path}"
         if path not in {ACC_SERVICE, ACC_API, RUNTIME_HOST}:

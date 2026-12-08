@@ -38,7 +38,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import com.paddle.ocr.model.OCRResult as PaddleResult
 
 /**
- * Standalone OCR process. Its only exported OCR protocol is the shared AutoJs6-compatible AIDL.
+ * Standalone OCR process. Its only exported OCR protocol is the shared Freedom v1 AIDL.
  */
 class OcrPluginService : Service() {
     private val modelManager by lazy { OcrModelManager(this) }

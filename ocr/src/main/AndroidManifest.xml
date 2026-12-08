@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="com.freedom.permission.BIND_OCR_PLUGIN" />
+
+    <permission
+        android:name="com.freedom.permission.BIND_OCR_PLUGIN"
+        android:protectionLevel="signature" />
+
+    <queries>
+        <package android:name="com.freedom.ocr.plugin" />
+        <intent>
+            <action android:name="com.freedom.ocr.action.RECOGNIZE" />
+            <category android:name="paddle-ocr" />
+        </intent>
+    </queries>
+
+    <application>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.ocr.plugin.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/ocr_plugin_file_paths" />
+        </provider>
+    </application>
+</manifest>

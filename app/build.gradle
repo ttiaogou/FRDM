@@ -3,6 +3,9 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def ocrPluginCatalogUrl = providers.gradleProperty('ocrPluginCatalogUrl').orNull ?: ''
+def escapedOcrPluginCatalogUrl = ocrPluginCatalogUrl.replace('\\', '\\\\').replace('"', '\\"')
+
 android {
     namespace 'com.freedom'
     compileSdk 35
@@ -14,7 +17,10 @@ android {
         targetSdk 34
         versionCode 1
         versionName '1.0'
+        buildConfigField 'String', 'OCR_PLUGIN_CATALOG_URL', '"' + escapedOcrPluginCatalogUrl + '"'
     }
+
+    buildFeatures { buildConfig true }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -30,5 +36,6 @@ dependencies {
     implementation project(':input')
     implementation project(':message')
     implementation project(':gesture')
+    implementation project(':ocr')
     testImplementation 'junit:junit:4.13.2'
 }

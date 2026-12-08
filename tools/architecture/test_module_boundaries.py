@@ -50,6 +50,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("Another.kt", "class Another : android.accessibilityservice.AccessibilityService()"),
             ("Another.java", "class Another extends android.accessibilityservice.AccessibilityService {}"),
             ("Callback.kt", "fun onAccessibilityEvent(event: Any) {}"),
+            ("Lifecycle.kt", "fun onServiceConnected() {}"),
         ):
             with self.subTest(name=name):
                 path = "new_module/src/main/" + name
@@ -93,6 +94,10 @@ class ModuleBoundariesTest(unittest.TestCase):
             candidate.parent.mkdir(parents=True, exist_ok=True)
             candidate.write_text(content, encoding="utf-8")
         verify.accessibility_entrypoints(self.root, list(allowed))
+        binder_callback = self.root / "new_module/src/main/BinderCallback.kt"
+        binder_callback.parent.mkdir(parents=True, exist_ok=True)
+        binder_callback.write_text("override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {}", encoding="utf-8")
+        verify.accessibility_entrypoints(self.root, ["new_module/src/main/BinderCallback.kt"])
         query_path = "accessibility/query/WindowQuery.kt"
         (self.root / query_path).write_text("class Another : AccessibilityService()", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Duplicate accessibility entry"):
@@ -215,17 +220,29 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "host/business dependency"):
             verify.ocr_module_boundaries(self.root)
 
-    def test_ocr_app_cannot_depend_on_plugin_apk(self):
+    def _ocr_host_fixture(self, production_source="package com.freedom.ocr\n", test_count=9):
         self._ocr_fixture()
         host = self.root / "ocr"
-        (host / "build.gradle.kts").parent.mkdir(parents=True)
+        host.mkdir()
         (host / "build.gradle.kts").write_text(
-            'dependencies { implementation(project(":ocr-plugin-api")) }', encoding="utf-8")
+            'android { defaultConfig { minSdk = 23 } }\n'
+            'dependencies { api(project(":ocr-plugin-api")) }', encoding="utf-8")
+        source_path = host / "src/main/java/com/freedom/ocr/Host.kt"
+        source_path.parent.mkdir(parents=True)
+        source_path.write_text(production_source, encoding="utf-8")
+        test_path = host / "src/test/java/com/freedom/ocr/OcrHostContractTest.kt"
+        test_path.parent.mkdir(parents=True)
+        test_path.write_text("\n".join(f"@Test fun contract{i}() {{}}" for i in range(test_count)), encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text(
             'include(":ocr-plugin-api", ":ocr-plugin", ":ocr")\n', encoding="utf-8")
         (self.root / "app").mkdir()
         (self.root / "app/build.gradle").write_text(
-            "dependencies { implementation project(':ocr-plugin') }", encoding="utf-8")
+            "dependencies { implementation project(':ocr') }", encoding="utf-8")
+
+    def test_ocr_app_cannot_depend_on_plugin_apk(self):
+        self._ocr_host_fixture()
+        (self.root / "app/build.gradle").write_text(
+            "dependencies { implementation project(':ocr'); implementation project(':ocr-plugin') }", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Main APK may not depend"):
             verify.ocr_module_boundaries(self.root)
 
@@ -233,4 +250,9 @@ class ModuleBoundariesTest(unittest.TestCase):
         self._ocr_fixture()
         (self.root / "ocr-plugin/src/test/java/com/freedom/ocr/plugin/runtime/OcrPluginRuntimeProtectionTest.kt").unlink()
         with self.assertRaisesRegex(AssertionError, "Missing OCR runtime protection tests"):
+            verify.ocr_module_boundaries(self.root)
+
+    def test_ocr_host_rejects_old_business_diagnostics_ownership(self):
+        self._ocr_host_fixture("import com.freedom.core.logging.OcrObservationContext\n")
+        with self.assertRaisesRegex(AssertionError, "old business diagnostics ownership"):
             verify.ocr_module_boundaries(self.root)
