@@ -8,3 +8,9 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 登记：B04 10 项，A01 4 项，A06 3 项，A10 5 项，UI 6 项，共 28 项；以 TEST-OWNERSHIP-LEDGER.json 为准。
 - 真实 CI、Android 编译及新增用例执行 PENDING；真机、实际宿主授权与服务接线 NOT_RUN。静态门禁不能替代真机；APK Job 仍暂停，不作正式交付。
 - 原 MAIN-GESTURE-001/002 未结限制不变。待 CI 通过后核销自动化已验证部分，保留设备验证和 UI 归属未决事项。
+
+## ACC-01
+
+- 基线：main `9f04d58f1f636a27f76b2f921f5b5e6095d50674`；ACC-A 工作区已建立 `accessibility` 独立库、唯一服务 Manifest、授权/连接状态、目标范围、事件入口和原始快照公开合同，并接入 app 依赖。
+- 已验证：`python3 tools/architecture/verify.py` 通过；TSV/Gradle 证据登记已补模块边界用例。未验证：Android 编译、合并 Manifest、真实系统授权、设备事件/窗口/节点查询、CI。
+- 下一步：ACC-B 将事件过滤、归一化、有限合并和订阅分发收敛至 `accessibility/event`；保留当前连接/配置代次隔离。

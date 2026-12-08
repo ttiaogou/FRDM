@@ -41,3 +41,6 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.build.write_text('dependencies { api (project (":app")) }', encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "External project dependency"):
             verify.module_boundaries(self.root, self.sources)
+
+    def test_accessibility_service_contract_is_registered_once(self):
+        verify.architecture(Path(__file__).resolve().parents[2])

@@ -144,6 +144,25 @@ def architecture(root):
     sources = gesture_sources(root)
     module_boundaries(root, sources)
     gesture_safety(root, sources)
+    accessibility = root / "accessibility"
+    if not accessibility.is_dir():
+        raise AssertionError("Missing accessibility module")
+    build = accessibility / "build.gradle.kts"
+    manifest = accessibility / "AndroidManifest.xml"
+    service = accessibility / "service/FreedomAccessibilityService.kt"
+    config = accessibility / "src/main/res/xml/accessibility_service_config.xml"
+    for path in (build, manifest, service, config):
+        if not path.is_file():
+            raise AssertionError(f"Missing accessibility boundary: {path}")
+    build_text = build.read_text(encoding="utf-8")
+    if re.search(r"project\s*\(", build_text):
+        raise AssertionError("Accessibility module may not depend on a project")
+    service_text = service.read_text(encoding="utf-8")
+    if re.search(r"dispatchGesture|performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_SCROLL", service_text):
+        raise AssertionError("Accessibility foundation must not execute gestures or node actions")
+    manifest_text = manifest.read_text(encoding="utf-8")
+    if manifest_text.count("BIND_ACCESSIBILITY_SERVICE") != 1 or manifest_text.count("FreedomAccessibilityService") != 1:
+        raise AssertionError("Accessibility service registration must be unique")
 
 
 def main():

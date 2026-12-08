@@ -6,5 +6,9 @@
 | gesture/algorithm | 原始手势几何、运动、概率、配置及纯校准计算 |
 | gesture/execution | 命令编译校验、唯一队列、计时、取消、回执 |
 | gesture/android | Android 物理派发、连续指针释放及同源可视化 |
+| accessibility/api | 无障碍基础能力公开合同、状态、事件及原始读取结果；不拥有业务准入或写权 |
+| accessibility/service | 唯一 AccessibilityService、系统授权/连接生命周期及目标范围配置 |
+| accessibility/event | 事件归一化、范围过滤、有限去重/节流和异步订阅分发 |
+| accessibility/query | 当前窗口和有界节点快照读取；不识别页面、不执行动作 |
 
 外部实际授权及宿主服务尚未建设；不归手势所有。无其他业务模块。

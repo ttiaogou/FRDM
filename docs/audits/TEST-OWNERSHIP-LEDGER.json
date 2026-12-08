@@ -71,7 +71,8 @@
         "test_current_physical_boundaries_are_accepted",
         "test_missing_physical_boundary_is_rejected",
         "test_external_dependency_and_algorithm_android_import_are_rejected",
-        "test_project_dependency_is_rejected"
+        "test_project_dependency_is_rejected",
+        "test_accessibility_service_contract_is_registered_once"
       ]
     },
     {
