@@ -283,6 +283,45 @@ class FreedomAccessibilityService : AccessibilityService() {
         override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> =
             read { it.nodeSnapshot(windowId, includeText) }
 
+        override fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
+                                  guard: EditorDispatchGuard): EditorOutcome {
+            var dispatched: EditorOutcome? = null
+            val result = read { query ->
+                val value = query.accessEditor(window, target, operation, EditorDispatchGuard { platform ->
+                    guard.execute {
+                        if (authorization(context) != AccessibilityAuthorization.GRANTED)
+                            EditorOutcome.Rejected(EditorOutcome.Reason.CANCELLED)
+                        else {
+                            val receipt = try { platform() } catch (_: RuntimeException) {
+                                if (operation is EditorOperation.Replace) EditorOutcome.Unknown
+                                else EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
+                            }
+                            // Capture before any node/window recycling or authority-lock cleanup.
+                            if (operation is EditorOperation.Replace &&
+                                (receipt == EditorOutcome.Accepted || receipt == EditorOutcome.Unknown))
+                                dispatched = receipt
+                            receipt
+                        }
+                    }
+                })
+                AccessibilityReadResult.Success(value)
+            }
+            // Our own write can invalidate the revision. Preserve its receipt, never confirm text.
+            dispatched?.let { return it }
+            return when (result) {
+                is AccessibilityReadResult.Success -> result.value
+                is AccessibilityReadResult.Partial -> EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
+                is AccessibilityReadResult.Rejected -> EditorOutcome.Rejected(when (result.reason) {
+                    ReadRejection.BUSY -> EditorOutcome.Reason.BUSY
+                    ReadRejection.STALE, ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW,
+                    ReadRejection.NODE_UNAVAILABLE -> EditorOutcome.Reason.TARGET_LOST
+                    ReadRejection.NOT_AUTHORIZED, ReadRejection.DISCONNECTED,
+                    ReadRejection.AUTHORIZATION_UNKNOWN -> EditorOutcome.Reason.CANCELLED
+                    else -> EditorOutcome.Reason.UNAVAILABLE
+                })
+            }
+        }
+
         override fun accessibilitySettingsComponent() = component(context)
         override fun accessibilitySettingsIntent() = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
     }

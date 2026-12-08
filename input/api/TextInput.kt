@@ -1,0 +1,72 @@
+package com.freedom.input.api
+
+import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.EditorOperation
+import com.freedom.accessibility.api.EditorOutcome
+import com.freedom.accessibility.api.EditorTarget
+import com.freedom.accessibility.api.ReadRejection
+import com.freedom.input.execution.InputExecution
+import com.freedom.runtime.api.OperationAuthorization
+import com.freedom.runtime.api.PageSnapshot
+import com.freedom.runtime.api.PublicRuntime
+
+enum class InputStatus {
+    COMPLETE, INVALID_REQUEST, BUSY, NOT_WRITTEN, PARTIAL, TARGET_LOST,
+    CONTENT_CONFLICT, CANCELLED, UNKNOWN, READ_UNAVAILABLE
+}
+
+/** Last verified prefix length is historical evidence, not proof that it is still visible. */
+data class InputResult(
+    val status: InputStatus,
+    val confirmedUtf16Length: Int = 0,
+    val attemptedSegments: Int = 0,
+    val lastWriteUnverified: Boolean = false
+)
+
+/** Independent text input. Caller supplies current conversation identity and an editor selector;
+ * it never supplies a platform writer, lease factory, raw node, or a sending action. */
+class TextInput(private val runtime: PublicRuntime) {
+    private val execution = InputExecution<Request>(::access)
+
+    private class Request(val authorization: OperationAuthorization,
+                          val select: (PageSnapshot) -> EditorTarget?,
+                          val cancelled: () -> Boolean) {
+        var binding: Triple<String, Int, Pair<String, String>>? = null
+    }
+
+    /** Off-main synchronous operation. The selector must confirm the same authorized conversation
+     * on EACH fresh page, not merely the editor ID. A nonempty expectedPrefix is allowed only
+     * when the calling transaction has established that this exact prefix belongs to its own input.
+     * A focused editor can be prepared by the caller
+     * through existing authorized physical gestures if required by the target app. */
+    fun enter(authorization: OperationAuthorization, text: String, expectedPrefix: String = "",
+              isCancelled: () -> Boolean = { false },
+              selectEditor: (PageSnapshot) -> EditorTarget?): InputResult {
+        return execution.enter(Request(authorization, selectEditor, isCancelled), expectedPrefix, text, isCancelled)
+    }
+
+    private fun access(request: Request, operation: EditorOperation): EditorOutcome {
+        fun reject(reason: EditorOutcome.Reason) = EditorOutcome.Rejected(reason)
+        if (request.cancelled() || !runtime.isCurrent(request.authorization))
+            return reject(EditorOutcome.Reason.CANCELLED)
+        val page = when (val fresh = runtime.refreshPage()) {
+            is AccessibilityReadResult.Success -> fresh.value
+            is AccessibilityReadResult.Partial -> return reject(EditorOutcome.Reason.TARGET_LOST)
+            is AccessibilityReadResult.Rejected -> return reject(when (fresh.reason) {
+                ReadRejection.BUSY -> EditorOutcome.Reason.BUSY
+                ReadRejection.STALE, ReadRejection.NO_WINDOW, ReadRejection.NOT_TARGET -> EditorOutcome.Reason.TARGET_LOST
+                ReadRejection.NOT_AUTHORIZED, ReadRejection.DISCONNECTED -> EditorOutcome.Reason.CANCELLED
+                else -> EditorOutcome.Reason.UNAVAILABLE
+            })
+        }
+        if (page.generation != request.authorization.generation || page.partialReason != null)
+            return reject(EditorOutcome.Reason.TARGET_LOST)
+        val target = request.select(page) ?: return reject(EditorOutcome.Reason.TARGET_LOST)
+        val binding = Triple(page.window.packageName, page.window.windowId, target.viewId to target.className)
+        val original = request.binding
+        if (original != null && original != binding) return reject(EditorOutcome.Reason.TARGET_LOST)
+        request.binding = binding
+        if (request.cancelled()) return reject(EditorOutcome.Reason.CANCELLED)
+        return runtime.operateEditor(request.authorization, page, target, operation)
+    }
+}

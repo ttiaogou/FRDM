@@ -133,7 +133,8 @@
         "snapshotChildrenAreDetachedAndCannotBeMutated",
         "concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure",
         "foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot",
-        "nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs"
+        "nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs",
+        "editorHintIsNotDraftAndUnavailableTextIsNotInvented"
       ]
     },
     {
@@ -167,7 +168,27 @@
         "nestedChildReturnsOnlyToItsDirectParentWithoutReadmission",
         "stoppedOrRevokedChildrenCannotReturnOrReacquire",
         "onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff",
-        "finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt"
+        "finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt",
+        "editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch"
+      ]
+    },
+    {
+      "path": "input/test/TextInputTest.kt",
+      "owner": "A03",
+      "report": "input/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.input.TextInputTest",
+      "cases": [
+        "packsTwoOrThreeGraphemesWithoutChangingText",
+        "preservesExtendedGraphemeClusters",
+        "confirmsEveryCumulativeWriteAndFinalText",
+        "oneGraphemeStillWaitsAndReads",
+        "refusesUnownedDraftAndInvalidRequests",
+        "requiresActualReadbackEvenWhenWriteAccepted",
+        "detectsUserEditAtFinalCompareAndDuringDwell",
+        "stopsOnRevocationBeforeOrAfterWrite",
+        "targetLossAndUnknownWriteNeverTriggerAnotherWrite",
+        "distinguishesKnownPartialAndSupportsExactExplicitResume",
+        "invalidDwellDoesNotWriteAndConcurrentEntryIsRejected"
       ]
     }
   ],
@@ -195,7 +216,8 @@
         "test_accessibility_rejects_second_service_and_event_entry_in_any_module",
         "test_accessibility_rejects_window_node_and_action_bypasses",
         "test_accessibility_preserves_only_approved_gesture_dispatch_contract",
-        "test_accessibility_manifest_rejects_duplicate_missing_permission_and_metadata"
+        "test_accessibility_manifest_rejects_duplicate_missing_permission_and_metadata",
+        "test_accessibility_editor_allows_only_exact_text_write_and_runtime_owner"
       ]
     },
     {

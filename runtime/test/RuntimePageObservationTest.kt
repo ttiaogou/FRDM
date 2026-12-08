@@ -16,6 +16,11 @@ class RuntimePageObservationTest {
             AccessibilityTarget("com.example.target"), 1, 1, true, 1)
         @Volatile var failure: ReadRejection? = null
         @Volatile var actionWindowAllowed = true
+        @Volatile var editorNode: NodeSnapshot? = null
+        var editorCall: ((EditorOperation, EditorDispatchGuard) -> EditorOutcome)? = null
+        override fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
+                                  guard: EditorDispatchGuard): EditorOutcome =
+            editorCall?.invoke(operation, guard) ?: EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
         val reads = AtomicInteger()
         val subscriptions = CopyOnWriteArrayList<AccessibilityObserver>()
         val closedSubscriptions = AtomicInteger()
@@ -37,7 +42,7 @@ class RuntimePageObservationTest {
             reads.incrementAndGet()
             assertEquals(window.windowId, windowId)
             return AccessibilityReadResult.Success(NodeSnapshot("root", "root-id", if (includeText) "label" else null,
-                null, window.bounds, true, false, emptyList(), false))
+                null, window.bounds, true, false, listOfNotNull(editorNode), false))
         }
         override fun accessibilitySettingsComponent(): ComponentName = error("not used")
         override fun accessibilitySettingsIntent(): Intent = error("not used")

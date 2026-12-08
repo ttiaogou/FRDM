@@ -5,6 +5,9 @@ import com.freedom.accessibility.api.NormalizedAccessibilityEvent
 import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
+import com.freedom.accessibility.api.EditorTarget
+import com.freedom.accessibility.api.EditorOperation
+import com.freedom.accessibility.api.EditorOutcome
 import com.freedom.gesture.api.GestureResult
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 
@@ -142,5 +145,8 @@ interface PublicRuntime : AutoCloseable {
     fun isCurrent(authorization: OperationAuthorization): Boolean
     fun release(lease: OperationLease): Boolean
     fun submitAction(authorization: OperationAuthorization, pageVersion: Long, request: GestureIntentRequest): ActionResult
+    /** Same authority and action exclusion as gesture; no business-specific identification here. */
+    fun operateEditor(authorization: OperationAuthorization, evidence: PageSnapshot,
+                      target: EditorTarget, operation: EditorOperation): EditorOutcome
     override fun close()
 }

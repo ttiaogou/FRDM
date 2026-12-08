@@ -122,3 +122,28 @@ class ModuleBoundariesTest(unittest.TestCase):
         verify.assert_accessibility_manifest(manifest(""), expected=False)
         with self.assertRaises(AssertionError):
             verify.assert_accessibility_manifest(manifest(declaration), expected=False)
+
+    def test_accessibility_editor_allows_only_exact_text_write_and_runtime_owner(self):
+        query = "accessibility/query/WindowQuery.kt"
+        candidate = self.root / query
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        candidate.write_text("node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)", encoding="utf-8")
+        verify.accessibility_entrypoints(self.root, [query])
+        for source in ("node.performAction(AccessibilityNodeInfo.ACTION_CLICK, arguments)",
+                       "other.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)",
+                       "node.performAction(16, arguments)"):
+            with self.subTest(source=source):
+                candidate.write_text(source, encoding="utf-8")
+                with self.assertRaises(AssertionError):
+                    verify.accessibility_entrypoints(self.root, [query])
+        outside = "app/src/main/EditorBypass.kt"
+        candidate = self.root / outside
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        for source in ("client.accessEditor(window, target, op, guard)",
+                       "runtime.operateEditor(auth, page, target, op)",
+                       "val guard = EditorDispatchGuard { it() }",
+                       "val action = ACTION_SET_TEXT"):
+            with self.subTest(source=source):
+                candidate.write_text(source, encoding="utf-8")
+                with self.assertRaises(AssertionError):
+                    verify.accessibility_entrypoints(self.root, [outside])

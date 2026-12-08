@@ -1,6 +1,11 @@
 package com.freedom.runtime
 
 import com.freedom.runtime.api.*
+import com.freedom.accessibility.api.EditorTarget
+import com.freedom.accessibility.api.EditorOperation
+import com.freedom.accessibility.api.EditorOutcome
+import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.*
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.core.accessibility.api.ScreenRect
@@ -251,6 +256,70 @@ class RuntimeAuthorizationTest {
             runtime.stop()
             assertFalse(runtime.isCurrent(root))
             assertFalse(runtime.release(root))
+        }
+    }
+
+    @Test fun editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch() {
+        val source = RuntimePageObservationTest.Source()
+        val target = EditorTarget("com.example.target:id/editor", "android.widget.EditText", ScreenBounds(10, 10, 40, 30))
+        source.editorNode = NodeSnapshot(target.className, target.viewId, null, null, target.bounds,
+            true, false, emptyList(), false, editable = true, enabled = true)
+        var writes = 0
+        var revoke: (() -> Unit)? = null
+        source.editorCall = { operation, guard ->
+            revoke?.invoke()
+            guard.execute {
+                if (operation is EditorOperation.Replace) { writes++; EditorOutcome.Accepted }
+                else EditorOutcome.Text("")
+            }
+        }
+        PublicRuntimeImpl(source).use { runtime ->
+            val business = Business("editor-business")
+            runtime.register(business); runtime.start()
+            await { business.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val page = business.pages.last()
+            val op = EditorOperation.Replace("", "你好")
+            assertTrue(runtime.operateEditor(lease.copy(), page, target, op) is EditorOutcome.Rejected)
+            assertTrue(runtime.operateEditor(lease, page.copy(), target, op) is EditorOutcome.Rejected)
+            assertTrue(runtime.operateEditor(lease, page, target.copy(viewId = "wrong"), op) is EditorOutcome.Rejected)
+            assertEquals(0, writes)
+            assertTrue(runtime.operateEditor(lease, page, target, EditorOperation.Read) is EditorOutcome.Text)
+            // A reserved gesture owns the existing action channel; editor dispatch cannot bypass it.
+            val api = object : GestureApi {
+                override fun submit(request: GestureIntentRequest, callback: GestureListener) = true
+                override fun cancel(id: String) = false
+                override fun close() = Unit
+            }
+            val host = runtime.bindGestureHost(source.state.connectionGeneration, api)
+            val rect = ScreenRect(10, 10, 30, 30)
+            val request = GestureIntentRequest("editor-mutual-exclusion", GestureIntent.Tap(rect, rect, 100),
+                GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(lease, page.version, request))
+            assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.BUSY),
+                runtime.operateEditor(lease, page, target, op))
+            assertEquals(0, writes)
+            // Keep the existing unresolved-action protection: do not pretend cancellation drained it.
+            host.close()
+        }
+        val next = RuntimePageObservationTest.Source()
+        next.editorNode = source.editorNode
+        next.editorCall = source.editorCall
+        PublicRuntimeImpl(next).use { runtime ->
+            val business = Business("editor-business")
+            runtime.register(business); runtime.start()
+            await { business.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val page = business.pages.last()
+            val op = EditorOperation.Replace("", "你好")
+            assertEquals(EditorOutcome.Accepted, runtime.operateEditor(lease, page, target, op))
+            assertEquals(1, writes)
+            assertTrue(runtime.operateEditor(lease, page, target, op) is EditorOutcome.Rejected)
+            await { business.version() > page.version }
+            val fresh = business.pages.last()
+            revoke = { runtime.stop() }
+            assertTrue(runtime.operateEditor(lease, fresh, target, op) is EditorOutcome.Rejected)
+            assertEquals(1, writes)
         }
     }
 }

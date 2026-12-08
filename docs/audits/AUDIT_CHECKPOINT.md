@@ -1,5 +1,13 @@
 # Main 检查点
 
+## MSG-01 文本输入（提交待远端 CI）
+
+- 初始已验证基线 `6bd1a0d42a445aba00e561c796bb2dd4c992ae0e`（CI 47975078237 success）；整合基线 `dedb8fb1bb903a58a130b7df1dff8469323bf6de` 保留 RUN-R4。用户授权 main、允许通过远端 CI 验证，PP-DEV 只读；不改规范、不搬运旧代码。
+- 新建 `:input` 独立模块，消费现有 runtime 授权及 accessibility 的不可变目标合同。2–3 Unicode 扩展字素、单字例外、500–900ms等待、原草稿保护、精确回读、取消和未知结果；不发送、不识别具体业务、不持业务状态。调用者提供同一真实会话的逐次选择器；需要聚焦时由已授权调用者走现有物理手势，不新增点击旁路。
+- 普通节点快照仍隐藏 editable/password 文本，仅增加编辑器事实；runtime 的当前授权锁、真实页面证据和现有 pendingAction 校验统一门禁；唯一 WindowQuery 有界检查目标窗口、唯一编辑器、刷新、精确比较与文本写入。Android IPC 不是跨进程原子 compare-and-set；平台结果不明禁止继续写。未接入主业务，不声称已真机发送。
+- 现有唯一架构检测器仅准入精确文本写入调用，其余节点/全局操作禁止；新增 input 11 个 JUnit 用例（A03）、runtime 1 个 A03 用例及 A01 旁路反例，登记到原测试体系，现有 CI 纳入编译与报告。原检测及测试不删除。OBS 隔离验证脚本保留新 input 回归。
+- 本地仅先前独立 JVM 夹具 11/11；完整集成、Gradle、架构检测和 APK 由本次远端 CI 实际验证，当前 PENDING。真实陌陌编辑器 hint/焦点、Android 字素及窗口行为 NOT_RUN。暂不核销 MSG-01；不改变既有 RUN/ACC/OBS 未结事项。
+
 ## RUN-01
 
 - 基线：`21343df298bc2ee53d8e86081675a1999144800c`，授权分支 `main`；此前 ACC/OBS 成果已在该基线保留。

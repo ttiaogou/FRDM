@@ -27,6 +27,7 @@ dependencies {
     implementation project(':accessibility')
     implementation project(':observation')
     implementation project(':runtime')
+    implementation project(':input')
     implementation project(':gesture')
     testImplementation 'junit:junit:4.13.2'
 }

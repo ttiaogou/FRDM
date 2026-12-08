@@ -628,6 +628,66 @@ class PublicRuntimeImpl(
             now.target?.packageName == action.page.window.packageName &&
             page === action.page
 
+    /** Editor operations consume the current leaf authorization, never a second lease.
+     * The caller selects the editor on a fresh page; the platform re-resolves it before writing. */
+    override fun operateEditor(authorization: OperationAuthorization, evidence: PageSnapshot,
+                               target: EditorTarget, operation: EditorOperation): EditorOutcome {
+        fun reject(reason: EditorOutcome.Reason) = EditorOutcome.Rejected(reason)
+        fun validLocked(now: AccessibilityStatus): Boolean =
+            running && !closed && currentAuthorizationLocked() === authorization &&
+                authorization.generation.value == generation && page === evidence &&
+                evidence.partialReason == null && now.rejection() == null &&
+                now.connectionGeneration == evidence.connectionGeneration &&
+                now.configurationGeneration == evidence.configurationGeneration &&
+                now.windowRevision == evidence.windowRevision && now.target?.packageName == evidence.window.packageName
+        synchronized(lock) {
+            val now = accessibility.status()
+            if (!running || currentAuthorizationLocked() !== authorization)
+                return reject(EditorOutcome.Reason.CANCELLED)
+            reconcileLocked(now)
+            if (!validLocked(now)) return reject(EditorOutcome.Reason.TARGET_LOST)
+            if (pendingAction != null) return reject(EditorOutcome.Reason.BUSY)
+        }
+        // Only traverse an authentic complete page, never a caller-created tree.
+        fun matching(node: NodeSnapshot, sensitiveParent: Boolean = false): Sequence<Pair<NodeSnapshot, Boolean>> = sequence {
+            if (node.viewId == target.viewId) yield(node to sensitiveParent)
+            for (child in node.children) yieldAll(matching(child, sensitiveParent || node.password || node.editable))
+        }
+        val (node, sensitiveParent) = matching(evidence.nodes).singleOrNull()
+            ?: return reject(EditorOutcome.Reason.TARGET_LOST)
+        if (sensitiveParent || node.className != target.className || node.bounds != target.bounds ||
+            !node.visibleToUser || !node.enabled || !node.editable || node.password || node.truncated)
+            return reject(EditorOutcome.Reason.TARGET_LOST)
+        return accessibility.accessEditor(evidence.window, target, operation, EditorDispatchGuard { dispatch ->
+            synchronized(lock) {
+                val now = accessibility.status()
+                reconcileLocked(now)
+                if (!validLocked(now)) return@synchronized reject(EditorOutcome.Reason.TARGET_LOST)
+                if (pendingAction != null) return@synchronized reject(EditorOutcome.Reason.BUSY)
+                val result = dispatch()
+                if (operation is EditorOperation.Replace) {
+                    val outcome = when (result) {
+                        EditorOutcome.Accepted -> RuntimeFactOutcome.SUCCESS
+                        EditorOutcome.Unknown -> RuntimeFactOutcome.UNKNOWN
+                        else -> RuntimeFactOutcome.FAILURE
+                    }
+                    factLocked(RuntimeFactKind.ACTION_SUBMISSION, outcome,
+                        reason = when (result) {
+                            EditorOutcome.Accepted -> "EDITOR_WRITE_ACCEPTED"
+                            EditorOutcome.Unknown -> "EDITOR_WRITE_UNKNOWN"
+                            is EditorOutcome.Rejected -> result.reason.name
+                            is EditorOutcome.Text -> "EDITOR_UNEXPECTED_RESULT"
+                        }, evidence = evidence, owner = authorization)
+                    if (result == EditorOutcome.Accepted || result == EditorOutcome.Unknown) {
+                        invalidateLocked()
+                        scheduleLocked(0)
+                    }
+                }
+                result
+            }
+        })
+    }
+
     private fun actionArea(request: GestureIntentRequest, window: WindowSnapshot): ScreenBounds? {
         // The submitting transaction confirms its own page/target; runtime checks geometry only.
         val rect = when (val intent = request.intent) {

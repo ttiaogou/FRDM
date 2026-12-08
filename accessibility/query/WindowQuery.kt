@@ -2,6 +2,8 @@ package com.freedom.accessibility.query
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
+import android.os.Bundle
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.freedom.accessibility.api.*
@@ -12,6 +14,10 @@ internal fun matchesTargetNode(packageName: String?, windowId: Int, targetPackag
 
 internal fun nodeTextAllowed(requested: Boolean, password: Boolean, editable: Boolean): Boolean =
     requested && !password && !editable
+
+/** A missing actual value is not guessed empty; a platform-confirmed hint is not a draft. */
+internal fun editorActualText(showingHint: Boolean, text: CharSequence?): String? =
+    if (showingHint) "" else text?.toString()?.takeIf { it.length <= 2000 }
 
 /** Only this directory reads platform windows/nodes. Each invocation uses a fresh bounded read. */
 internal class WindowQuery(
@@ -164,6 +170,97 @@ internal class WindowQuery(
         }
     }
 
+    /** Only the explicitly selected editor is read; ordinary snapshots never expose editable text. */
+    fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
+                     guard: EditorDispatchGuard): EditorOutcome {
+        fun reject(reason: EditorOutcome.Reason) = EditorOutcome.Rejected(reason)
+        if (Build.VERSION.SDK_INT < 26 || target.viewId.isBlank() || target.className.isBlank())
+            return reject(EditorOutcome.Reason.UNAVAILABLE)
+        if (operation is EditorOperation.Replace &&
+            (operation.replacement.length > 2000 || operation.expected.length >= operation.replacement.length ||
+                !operation.replacement.startsWith(operation.expected)))
+            return reject(EditorOutcome.Reason.NOT_WRITTEN)
+        if (validateActionWindow(window, target.bounds) !is AccessibilityReadResult.Success)
+            return reject(EditorOutcome.Reason.TARGET_LOST)
+        val budget = ReadBudget()
+        return withWindows { windows ->
+            if (windows.size > MAX_WINDOWS) return@withWindows reject(EditorOutcome.Reason.UNAVAILABLE)
+            val before = windows.map(::stamp)
+            val selected = windows.singleOrNull { it.id == window.windowId && it.isActive }
+                ?: return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
+            if (!isCurrent() || snapshot(stamp(selected)) != window)
+                return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
+            val root = selected.root ?: return@withWindows reject(EditorOutcome.Reason.UNAVAILABLE)
+            try {
+                if (!matchesTargetNode(root.packageName?.toString(), root.windowId, targetPackage, window.windowId))
+                    return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
+                // Platform lookup returns live objects local to this invocation. Never retain them.
+                val matches = root.findAccessibilityNodeInfosByViewId(target.viewId)
+                try {
+                    if (matches.size != 1 || !budget.timeAvailable() || !isCurrent())
+                        return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
+                    val node = matches.single()
+                    fun valid(): Boolean {
+                        val rect = Rect().also { node.getBoundsInScreen(it) }
+                        return matchesTargetNode(node.packageName?.toString(), node.windowId, targetPackage, window.windowId) &&
+                            node.viewIdResourceName == target.viewId && node.className?.toString() == target.className &&
+                            bounds(rect) == target.bounds && node.isVisibleToUser && node.isEnabled &&
+                            node.isEditable && !node.isPassword
+                    }
+                    fun safeAncestors(): Boolean {
+                        // Reject foreign, password, or nested editable ancestry; fail closed on a broken chain.
+                        var parent = node.parent
+                        var depth = 0
+                        while (parent != null) {
+                            val current = parent
+                            try {
+                                if (++depth > 32 || !budget.timeAvailable() || !isCurrent() ||
+                                    !matchesTargetNode(current.packageName?.toString(), current.windowId,
+                                        targetPackage, window.windowId) || current.isPassword || current.isEditable)
+                                    return false
+                                if (current == root) return true
+                                parent = current.parent
+                            } finally { current.recycle() }
+                        }
+                        return node == root
+                    }
+                    if (!valid() || !safeAncestors() || !verify(before, windows.size, listOf(window.windowId)) ||
+                        !budget.timeAvailable() || !isCurrent())
+                        return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
+                    // Final refresh, exact compare, and platform action execute inside runtime's authority lock.
+                    guard.execute {
+                        if (!isCurrent() || !node.refresh() || !valid() || !safeAncestors() ||
+                            !budget.timeAvailable() || !isCurrent())
+                            reject(EditorOutcome.Reason.TARGET_LOST)
+                        else {
+                            val actual = editorActualText(node.isShowingHintText,
+                                if (node.isShowingHintText) null else node.text)
+                            if (actual == null)
+                                reject(EditorOutcome.Reason.UNAVAILABLE)
+                            else when (operation) {
+                                EditorOperation.Read -> EditorOutcome.Text(actual)
+                                is EditorOperation.Replace -> when {
+                                    actual != operation.expected -> reject(EditorOutcome.Reason.CONTENT_CONFLICT)
+                                    !isCurrent() -> reject(EditorOutcome.Reason.TARGET_LOST)
+                                    else -> {
+                                        val arguments = Bundle().apply {
+                                            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, operation.replacement)
+                                        }
+                                        // False or an exception is not proof that the remote view is unchanged.
+                                        try {
+                                            if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments))
+                                                EditorOutcome.Accepted else EditorOutcome.Unknown
+                                        } catch (_: RuntimeException) { EditorOutcome.Unknown }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally { matches.forEach { it.recycle() } }
+            } finally { root.recycle() }
+        }
+    }
+
     private fun boundedField(value: CharSequence?, budget: ReadBudget): String? {
         if (value == null) return null
         if (value.length > MAX_FIELD_CHARS) budget.mark(ReadRejection.BUDGET_EXCEEDED)
@@ -201,6 +298,6 @@ internal class WindowQuery(
         }
         budget.timeAvailable()
         return NodeSnapshot(name, viewId, text, description, bounds(rect), visible, clickable,
-            children, budget.reason != null)
+            children, budget.reason != null, node.isEditable, node.isEnabled, node.isPassword)
     }
 }

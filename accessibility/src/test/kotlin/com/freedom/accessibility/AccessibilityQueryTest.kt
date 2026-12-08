@@ -2,6 +2,7 @@ package com.freedom.accessibility
 
 import com.freedom.accessibility.api.*
 import com.freedom.accessibility.query.QueryAdmission
+import com.freedom.accessibility.query.editorActualText
 import com.freedom.accessibility.query.ReadBudget
 import com.freedom.accessibility.query.matchesTargetNode
 import com.freedom.accessibility.query.nodeTextAllowed
@@ -93,5 +94,13 @@ class AccessibilityQueryTest {
         assertFalse(nodeTextAllowed(true, true, true))
         // Descendants of sensitive inputs inherit the false permission.
         assertFalse(nodeTextAllowed(nodeTextAllowed(true, true, false), false, false))
+    }
+
+    @Test fun editorHintIsNotDraftAndUnavailableTextIsNotInvented() {
+        assertEquals("", editorActualText(true, "请输入文字"))
+        assertEquals("", editorActualText(false, ""))
+        assertEquals("真实草稿", editorActualText(false, "真实草稿"))
+        assertEquals(null, editorActualText(false, null))
+        assertEquals(null, editorActualText(false, "字".repeat(2001)))
     }
 }

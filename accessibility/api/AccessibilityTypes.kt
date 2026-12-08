@@ -62,7 +62,10 @@ class NodeSnapshot(
     val visibleToUser: Boolean,
     val clickable: Boolean,
     children: List<NodeSnapshot>,
-    val truncated: Boolean
+    val truncated: Boolean,
+    val editable: Boolean = false,
+    val enabled: Boolean = false,
+    val password: Boolean = false
 ) {
     val children: List<NodeSnapshot> = Collections.unmodifiableList(ArrayList(children))
 }
@@ -90,6 +93,28 @@ interface AccessibilityObserver {
     fun onEvent(event: NormalizedAccessibilityEvent)
 }
 
+/** Detached target selected from a fresh authorized page; no live node is retained. */
+data class EditorTarget(val viewId: String, val className: String, val bounds: ScreenBounds)
+
+sealed interface EditorOperation {
+    data object Read : EditorOperation
+    class Replace(val expected: String, val replacement: String) : EditorOperation
+}
+
+sealed interface EditorOutcome {
+    class Text(val value: String) : EditorOutcome
+    data object Accepted : EditorOutcome
+    data object Unknown : EditorOutcome
+    data class Rejected(val reason: Reason) : EditorOutcome
+    enum class Reason { TARGET_LOST, CONTENT_CONFLICT, NOT_WRITTEN, CANCELLED, BUSY, UNAVAILABLE }
+}
+
+/** Only the runtime may supply the final authority guard. It executes the operation
+ * synchronously while holding the existing current-operation lock. */
+fun interface EditorDispatchGuard {
+    fun execute(operation: () -> EditorOutcome): EditorOutcome
+}
+
 interface AccessibilityClient {
     fun status(): AccessibilityStatus
     fun setTarget(target: AccessibilityTarget?): AccessibilityStatus
@@ -102,6 +127,10 @@ interface AccessibilityClient {
     /** Bounded off-main check of current action-window topology. */
     fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
         AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+    /** Internal platform access for the runtime's authorized editor operation only. */
+    fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
+                     guard: EditorDispatchGuard): EditorOutcome =
+        EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
     fun accessibilitySettingsComponent(): ComponentName
     fun accessibilitySettingsIntent(): Intent
 }

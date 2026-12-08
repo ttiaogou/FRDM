@@ -149,6 +149,7 @@ def architecture(root):
     accessibility(root)
     observation(root)
     runtime_page_boundary(root)
+    input_boundary(root)
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -203,7 +204,15 @@ def accessibility_entrypoints(root, paths):
             assert not re.search(r"\b(?:bindGestureHost|gestureGuard|installObservationSink)\b", source), f"Runtime host boundary bypass: {path}"
         if path != ACC_QUERY:
             assert not re.search(r"\b(?:AccessibilityNodeInfo|AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId)\b|\.\s*windows\b", source), f"Platform window/node bypass: {path}"
-        assert not re.search(r"\b(?:performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL\w*)\b", source), f"Node/global action bypass: {path}"
+        # The only approved node write is the exact text-only platform operation.
+        if path == ACC_QUERY:
+            source = re.sub(r"\bnode\.performAction\(AccessibilityNodeInfo\.ACTION_SET_TEXT, arguments\)", "approvedTextWrite()", source)
+            source = re.sub(r"\bAccessibilityNodeInfo\.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE\b", "approvedTextArgument", source)
+        assert not re.search(r"\b(?:performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL\w*|ACTION_SET_TEXT|ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)\b", source), f"Node/global action bypass: {path}"
+        if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, RUNTIME_IMPL}:
+            assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard)\b", source), f"Editor platform authority bypass: {path}"
+        if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "input/api/TextInput.kt"}:
+            assert not re.search(r"\boperateEditor\b", source), f"Editor runtime authority bypass: {path}"
         if path == "gesture/execution/GestureExecutionPort.kt":
             source = re.sub(r"\bfun\s+dispatchGesture\s*\(", "fun approvedDispatch(", source)
         elif path == "gesture/execution/GestureEngine.kt":
@@ -354,6 +363,26 @@ def runtime_page_boundary(root):
     assert "runtimeImpl.gestureGuard(" in host and "runtimeImpl.bindGestureHost(" in host
     api = (module / "api/RuntimeTypes.kt").read_text(encoding="utf-8")
     assert "fun onActionResult(result: GestureResult)" not in api, "Untrusted action-result injection"
+
+
+def input_boundary(root):
+    module = root / "input"
+    assert '\":input\"' in (root / "settings.gradle.kts").read_text(encoding="utf-8"), "Input module not registered"
+    assert "implementation project(':input')" in (root / "app/build.gradle").read_text(encoding="utf-8"), "Input not packaged"
+    build = (module / "build.gradle.kts").read_text(encoding="utf-8")
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility"}, "Input dependency boundary"
+    required = {module / "api/TextInput.kt", module / "execution/InputExecution.kt"}
+    sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
+    assert required <= sources, "Missing input contract"
+    for path in sources:
+        assert path.relative_to(module).parts[0] in {"api", "execution"}, "Unexpected input source ownership"
+        source = code_without_comments(path.read_text(encoding="utf-8"))
+        for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
+            assert imp.startswith(("com.freedom.input.", "com.freedom.runtime.api.", "com.freedom.accessibility.api.")), f"Input dependency bypass: {imp}"
+        assert not re.search(r"\b(?:GestureIntentRequest|dispatchGesture|AccessibilityAccess|AccessibilityClient|ClipboardManager|RuntimeBusiness)\b", source), "Input must not send or control business"
+    query = code_without_comments((root / ACC_QUERY).read_text(encoding="utf-8"))
+    assert query.count("node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)") == 1, "Unique authorized editor platform write missing"
+    assert (module / "test/TextInputTest.kt").is_file(), "Missing input contract protection"
 
 
 def main():
