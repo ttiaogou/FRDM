@@ -270,6 +270,13 @@ class DynamicFeedTest {
         check(comments.kind == ReadingKind.IMAGE_COMMENTS && comments.close == image.close)
         check(comments.comments.isNotEmpty() && comments.commentCount == 129 && comments.commentControl == null)
         check((comments.viewport?.bottom ?: 1600) <= 1469)
+        check(comments.comments.all { it.text == null && it.bounds.bottom <= 1469 })
+        val redacted = fixture("image-comments").transform {
+            if (it.editable) it.copyNode(text = null) else it
+        }
+        val visualOnly = checkNotNull(DynamicReadingPage.read(snapshot(redacted)))
+        check(visualOnly.comments == comments.comments)
+        check(visualOnly.comments.none { it.bounds.intersect(ScreenBounds(0, 1469, 720, 1600)) != null })
         val video = checkNotNull(DynamicReadingPage.read(snapshot(fixture("video"))))
         check(video.kind == ReadingKind.VIDEO && video.close == ScreenBounds(30, 70, 102, 142))
         check(video.viewport == null && video.body.isEmpty())

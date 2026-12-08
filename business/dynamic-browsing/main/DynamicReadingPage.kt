@@ -95,13 +95,29 @@ internal object DynamicReadingPage {
                 val input = overlay.walk().singleOrNull { it.id("feed_comment_input_layout") && it.visible() }
                 val region = safeViewport(list?.bounds?.intersect(w)?.intersect(overlay.bounds),
                     listOfNotNull(input?.bounds))
-                val bodies = list?.walk()?.filter { it.id("tv_comment_content") && it.kind("TextView") && it.visible() }
-                    ?.toList().orEmpty()
+                // The platform can mark rendered comment TextViews editable. Only the
+                // confirmed comment row's body qualifies for a read-only visual sample.
+                // Actual input fields and protected native text remain excluded.
+                val bodies = list?.walk()?.filter { it.id("view_comment_info") && it.kind("LinearLayout") &&
+                    it.visible() && it.walk().any { child -> child.id("iv_comment_photo") && child.kind("ImageView") }
+                }?.flatMap { row ->
+                    row.children.asSequence().filter { it.kind("LinearLayout") && !it.editable && !it.password }
+                        .filter { column -> column.walk().any { it.id("tv_comment_name") } &&
+                            column.children.any { it.id("tv_comment_time") } }
+                        .flatMap { it.children.asSequence() }
+                        .filter { it.id("tv_comment_content") && it.kind("TextView") && it.visible() &&
+                            !it.password && !it.clickable && it.focusable != true }
+                }?.toList().orEmpty()
+                val commentSamples = if (input == null) emptyList() else bodies.mapNotNull { node ->
+                    val bounds = region?.intersect(node.bounds) ?: return@mapNotNull null
+                    if (input.bounds.intersect(bounds) != null) return@mapNotNull null
+                    ReadingTextSample(bounds, node.text?.takeIf { !node.editable && it.isNotBlank() })
+                }.distinctBy { it.bounds }
                 val end = list?.walk()?.any { it.visible() && it.label() in setOf("没有更多评论了", "暂无评论") } == true
                 val headerCount = list?.walk()?.firstNotNullOfOrNull { commentCount(it.label()) }
                 return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, region,
                     end || list?.canScrollForward == false, position,
-                    comments = textSamples(bodies, region), images = total, commentCount = headerCount ?: count,
+                    comments = commentSamples, images = total, commentCount = headerCount ?: count,
                     likes = like, progress = projection(list, region))
             }
             val viewport = safeViewport(pager.bounds.intersect(w), listOfNotNull(top.bounds, info?.bounds, functions.bounds))
