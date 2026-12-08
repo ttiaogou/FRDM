@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, audit/gest-r2-integrated-815809f]
   workflow_dispatch:
 
 permissions:
