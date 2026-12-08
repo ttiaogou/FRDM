@@ -3,7 +3,7 @@ package com.freedom.business.privatemessages
 import android.os.Looper
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NodeSnapshot
-import com.freedom.conversation.api.ConversationData
+import com.freedom.conversation.api.ConversationVisits
 import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationOutcome
@@ -286,7 +286,7 @@ internal class CompletedInbox(inbox: Inbox) {
  * this business owns neither account management nor a scheduler. */
 class PrivateMessagesBusiness(
     private val runtime: PublicRuntime,
-    private val data: ConversationData,
+    private val data: ConversationVisits,
     private val createConversation: (ConversationEntry, MessageRequest) -> ConversationTransaction
 ) : RuntimeBusiness {
     override val id = "private-messages"

@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.freedom.ai.api.AiCatalog
-import com.freedom.ai.api.AiModelSystem
+import com.freedom.ai.api.AiConfiguration
 import com.freedom.ai.api.AiSettings
 import com.freedom.ai.api.AiProvider
 import com.freedom.ai.api.ModelSettings
@@ -35,7 +35,7 @@ import com.freedom.ui.theme.roundedBackground
 /** Existing model page, backed by the single process AI configuration boundary. */
 class AiModelPage(
     context: Context,
-    private val ai: AiModelSystem,
+    private val ai: AiConfiguration,
 ) : LinearLayout(context) {
     private val main = Handler(Looper.getMainLooper())
     private var busy = false

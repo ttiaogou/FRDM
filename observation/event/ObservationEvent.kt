@@ -141,7 +141,7 @@ data class ObservationRecord(
     val cycle: ObservationCycle? = null
 )
 
-data class ObservationEvent(
+internal data class ObservationEvent(
     val schemaVersion: Int,
     val eventId: String,
     val processSessionId: String,

@@ -1,6 +1,6 @@
 package com.freedom.ui.personalization
 
-import com.freedom.ai.api.AiModelSystem
+import com.freedom.ai.api.AiConfiguration
 import com.freedom.ai.api.AiSettings
 import com.freedom.ai.api.Personalization
 import com.freedom.conversation.api.ConversationData
@@ -31,7 +31,7 @@ import com.freedom.ui.theme.roundedBackground
 
 class PersonalizationPage(
     context: android.content.Context,
-    private val ai: AiModelSystem,
+    private val ai: AiConfiguration,
     private val onBack: () -> Unit
 ) : LinearLayout(context) {
     private val selected = PersonalizationCatalog.groups.map { it.defaultIndex }.toMutableList()

@@ -5,6 +5,18 @@ import com.freedom.ai.config.*
 import com.freedom.ai.generation.*
 import java.security.MessageDigest
 
+/** Reply generation is the only AI capability granted to message transactions. */
+fun interface AiReplyGenerator {
+    fun generate(request: AiRequest): AiResult
+}
+
+/** User-owned settings; no generation or internal storage access. */
+interface AiConfiguration {
+    fun settings(): AiSettings
+    fun saveModel(model: ModelSettings, keyChange: KeyChange = KeyChange.Keep): AiSettings
+    fun savePersonalization(value: Personalization): AiSettings
+}
+
 /** Independent AI boundary. Configuration calls and generation run on the caller's worker. */
 class AiModelSystem internal constructor(
     private val repository: AiSettingsRepository,
@@ -12,17 +24,25 @@ class AiModelSystem internal constructor(
     private val delay: (Long) -> Unit,
     private val now: () -> Long,
     private val observation: (AiFact) -> Unit
-) {
-    constructor(context: Context, observation: (AiFact) -> Unit = {}) :
+) : AiReplyGenerator, AiConfiguration {
+    private constructor(context: Context, observation: (AiFact) -> Unit) :
         this(AiSettingsStore(context.applicationContext), AiHttp(), { Thread.sleep(it) }, System::currentTimeMillis, observation)
+
+    companion object {
+        private var processOwner: AiModelSystem? = null
+
+        @Synchronized
+        fun forProcess(context: Context, observation: (AiFact) -> Unit = {}): AiModelSystem =
+            processOwner ?: AiModelSystem(context, observation).also { processOwner = it }
+    }
 
     private val lock = Any()
 
-    fun settings(): AiSettings = synchronized(lock) { repository.load().publicSettings() }
+    override fun settings(): AiSettings = synchronized(lock) { repository.load().publicSettings() }
 
-    fun saveModel(
+    override fun saveModel(
         model: ModelSettings,
-        keyChange: KeyChange = KeyChange.Keep
+        keyChange: KeyChange
     ): AiSettings =
         synchronized(lock) {
             repository
@@ -44,7 +64,7 @@ class AiModelSystem internal constructor(
                 }.publicSettings()
         }
 
-    fun savePersonalization(value: Personalization): AiSettings =
+    override fun savePersonalization(value: Personalization): AiSettings =
         synchronized(lock) {
             repository
                 .update { previous ->
@@ -65,7 +85,7 @@ class AiModelSystem internal constructor(
             .digest(value.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-    fun generate(request: AiRequest): AiResult {
+    override fun generate(request: AiRequest): AiResult {
         val messages = request.messages
 
         fun active() = !Thread.currentThread().isInterrupted && runCatching(request.isCurrent).getOrDefault(false)

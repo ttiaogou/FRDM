@@ -7,7 +7,7 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.api.*
 import com.freedom.message.separation.ContentSeparation
 import com.freedom.message.separation.ContentSeparation.Projection
-import com.freedom.ocr.OcrManager
+import com.freedom.ocr.OcrRecognition
 import com.freedom.ocr.OcrLineResult
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.CaptureRuntime
@@ -29,7 +29,7 @@ internal object MessageVisualOcr {
         page: PageSnapshot,
         runtime: CaptureRuntime,
         authorization: OperationAuthorization,
-        ocr: OcrManager,
+        ocr: OcrRecognition,
         callerCurrent: () -> Boolean
     ): MessageObservation {
         val candidates = native.rows.filter { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null }

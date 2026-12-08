@@ -3,7 +3,7 @@ package com.freedom.message.api
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.momo.MomoMessages
 import com.freedom.message.momo.MessageVisualOcr
-import com.freedom.ocr.OcrManager
+import com.freedom.ocr.OcrRecognition
 import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.runtime.api.OperationAuthorization
 import com.freedom.runtime.api.PageSnapshot
@@ -162,13 +162,13 @@ object MessageParser {
 
     fun parse(page: PageSnapshot): MessageObservation = MomoMessages.parse(page)
 
-    /** Worker-thread read using the existing process OcrManager. Caller confirms the conversation;
+    /** Worker-thread read using the existing process OcrRecognition. Caller confirms the conversation;
      * capture is requested only for rows with proven body geometry. */
     fun parse(
         page: PageSnapshot,
         runtime: CaptureRuntime,
         authorization: OperationAuthorization,
-        ocr: OcrManager,
+        ocr: OcrRecognition,
         isRequestCurrent: () -> Boolean
     ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, isRequestCurrent)
 }
