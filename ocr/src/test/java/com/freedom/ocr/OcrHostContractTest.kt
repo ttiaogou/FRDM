@@ -16,6 +16,47 @@ import org.junit.Test
 
 class OcrHostContractTest {
     @Test
+    fun diagnosticOutcomesRetainEmptyFailureTimeoutAndCancellationSemantics() {
+        assertEquals("EMPTY", ocrDiagnosticOutcome("EMPTY_RESULT"))
+        assertEquals("FAILURE", ocrDiagnosticOutcome("FAILED"))
+        assertEquals("FAILURE", ocrDiagnosticOutcome("BINDER_DIED"))
+        assertEquals("TIMEOUT", ocrDiagnosticOutcome("OCR_HOST_BATCH_TIMEOUT"))
+        assertEquals("CANCELLED", ocrDiagnosticOutcome("REQUEST_CANCELLED"))
+        assertEquals("INVALIDATED", ocrDiagnosticOutcome("REQUEST_INVALIDATED"))
+        val failure = ocrDiagnosticEventFromMessage("OCR_CLIENT_REQUEST_FINISHED requestId=r;outcome=BINDER_DIED")
+        assertEquals("FAILURE", failure.result)
+        assertEquals(OcrPluginFailureKind.BINDER_DIED, failure.failureKind)
+    }
+
+    @Test
+    fun pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt() {
+        val wire = ocrDiagnosticEventFromMessage("OCR_STAGE stage=REQUEST_SUCCESS;requestId=wrong;attempt=9")
+        val fact = wire.forRequest("ocr-1", 2, "original")
+        assertEquals("ocr-1", fact.requestId)
+        assertEquals(2, fact.attempt)
+        assertEquals("original", fact.correlationId)
+        assertEquals("SUCCESS", fact.result)
+        assertEquals("ocr-1", fact.requestId)
+    }
+
+    @Test
+    fun emptyResultWirePreservesBoundedStageMetricsWithoutRawContent() {
+        val wire = ocrDiagnosticEventFromMessage(
+            "OCR_STAGE stage=REQUEST_PERFORMANCE;requestId=r;decodeMs=0;detectionMs=7;recognitionMs=12;" +
+                "recInputShapes=[[48,320]];perLineRecMs=/private/path;unrelated=not-a-metric"
+        )
+        assertEquals("0", wire.performanceFields["decodeMs"])
+        assertEquals("7", wire.performanceFields["detectionMs"])
+        assertEquals("12", wire.performanceFields["recognitionMs"])
+        assertEquals("UNAVAILABLE", wire.performanceFields["modelPrepareMs"])
+        assertEquals("[[48,320]]", wire.performanceFields["recInputShapes"])
+        assertEquals("UNAVAILABLE", wire.performanceFields["perLineRecMs"])
+        assertEquals("DIAGNOSTIC_PIPE", wire.performanceFields["metricsCarrier"])
+        assertFalse(wire.toString().contains("/private/path"))
+        assertFalse(wire.performanceFields.containsKey("unrelated"))
+    }
+
+    @Test
     fun cancellationTokenCannotRetireAnotherCallerOrItsSuccessor() {
         val activeBusiness = OcrRequestCancellation().apply { claim() }
         val queuedUi = OcrRequestCancellation()
@@ -136,6 +177,8 @@ class OcrHostContractTest {
         assertEquals(2, events[2].droppedRecords)
         assertEquals("PLUGIN_END", events.last().result)
         assertEquals(3, events.last().receivedRecords)
+        assertEquals(2, events.last().droppedRecords)
+        assertEquals("WARN", events.last().level)
     }
 
     @Test

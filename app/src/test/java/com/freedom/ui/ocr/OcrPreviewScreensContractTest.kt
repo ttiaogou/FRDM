@@ -8,6 +8,8 @@ import com.freedom.ocr.OcrPluginFailureKind
 import com.freedom.ocr.OcrLineResult
 import com.freedom.ocr.api.OcrPluginContract
 import com.freedom.ocrObservationRecord
+import com.freedom.ocrObservationRecords
+import com.freedom.ocr.api.OcrPerformanceDiagnostics
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -19,6 +21,46 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OcrPreviewScreensContractTest {
+    @Test
+    fun observationKeepsFailureCancellationAndIncompleteDiagnosticsDistinct() {
+        assertEquals(ObservationResult.FAILURE, ocrObservationRecord(event("FAILED", "OCR_CLIENT_REQUEST_FINISHED")).result)
+        assertEquals(ObservationResult.CANCELLED, ocrObservationRecord(event("INVALIDATED", "OCR_CLIENT_REQUEST_FINISHED")).result)
+        assertEquals(ObservationResult.UNKNOWN, ocrObservationRecord(event("INFO", "OCR_CLIENT_REQUEST_STARTED")).result)
+        val end = event("PLUGIN_END", "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END")
+        assertEquals(ObservationResult.UNKNOWN, ocrObservationRecord(end.copy(droppedRecords = 1)).result)
+        assertEquals(ObservationResult.SUCCESS, ocrObservationRecord(end.copy(droppedRecords = 0)).result)
+    }
+
+    @Test
+    fun completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity() {
+        val fields = OcrPerformanceDiagnostics.numericFields.associate { it.first to "7" } +
+            mapOf("decodeMs" to "0", "detInputShape" to "[640,640]",
+                "recInputShapes" to List(16) { "[48,320,3]" }.joinToString(",", "[", "]"),
+                "perLineRecMs" to "UNAVAILABLE", "metricsCarrier" to "RESULT_EXTRAS")
+        val source = event("INFO", "OCR_CLIENT_PLUGIN_TIMINGS").copy(performanceFields = fields)
+        val records = ocrObservationRecords(source)
+        assertTrue(records.size > 1)
+        val attributes = records.flatMap { it.attributes.entries }.associate { it.key to it.value }
+        assertEquals("0", attributes["decode_ms"])
+        assertEquals("7", attributes["recognition_ms"])
+        assertEquals("UNAVAILABLE", attributes["per_line_rec_ms"])
+        assertEquals(fields["recInputShapes"], attributes.filterKeys { it.startsWith("rec_input_shapes_part_") }
+            .entries.sortedBy { it.key.substringAfterLast('_').toInt() }.joinToString("") { it.value })
+        val root = Files.createTempDirectory("ocr-performance-observation").toFile()
+        val observation = Observation(root)
+        try {
+            records.forEach { record ->
+                assertTrue(record.attributes.size <= 16)
+                assertEquals(source.requestId, record.correlation.requestId)
+                assertEquals(source.correlationId, record.correlation.traceId)
+                assertTrue(observation.submit(record) is com.freedom.observation.api.ObservationSubmission.Accepted)
+            }
+        } finally {
+            observation.close()
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun imageSamplingKeepsDimensionsAndBitmapBudgetBounded() {
         val width = Int.MAX_VALUE

@@ -14,8 +14,6 @@ import com.freedom.observation.api.ObservationExportStatus
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
-import com.freedom.observation.event.ObservationCorrelation
-import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.ui.UiHost
 import com.freedom.ui.theme.UiColors
 import java.io.File
@@ -50,7 +48,6 @@ class MainActivity : Activity() {
             this,
             onExport = ::exportObservation,
             onOcrImagePicker = ::launchOcrImagePicker,
-            onOcrDiagnostic = ::submitOcrDiagnostic,
             allowOcrActivityWake = { foregroundResumed && hasWindowFocus() && !isFinishing && !isDestroyed },
         )
         setContentView(requireNotNull(uiHost))
@@ -170,13 +167,6 @@ class MainActivity : Activity() {
         false
     }
 
-    private fun submitOcrDiagnostic(event: OcrDiagnosticEvent) {
-        val source = observation ?: return
-        // Only bounded host-generated codes/enums/counters are forwarded. Observation rejection
-        // is isolated from OCR result delivery and raw image/text/URI/exception messages stay out.
-        runCatching { source.submit(ocrObservationRecord(event)) }
-    }
-
     private fun copyAndVerifyExport(file: File, uri: Uri): Boolean = try {
         val directory = File(filesDir, "observation/export").canonicalFile
         require(file.canonicalFile.parentFile == directory && EXPORT_NAME.matches(file.name) && file.isFile)
@@ -235,40 +225,4 @@ class MainActivity : Activity() {
         private const val OCR_IMAGE_REQUEST = 7302
         private val EXPORT_NAME = Regex("export-[a-f0-9-]{36}-[a-f0-9-]{36}\\.zip")
     }
-}
-
-internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord {
-    val result = when (event.result) {
-        "SUCCESS", "EMPTY", "INFO", "PLUGIN_END" -> ObservationResult.SUCCESS
-        "CANCELLED" -> ObservationResult.CANCELLED
-        "FAILURE", "TIMEOUT" -> ObservationResult.FAILURE
-        else -> ObservationResult.UNKNOWN
-    }
-    val level = when (event.level) {
-        "ERROR" -> ObservationLevel.ERROR
-        "WARN" -> ObservationLevel.WARN
-        "DEBUG" -> ObservationLevel.DEBUG
-        else -> ObservationLevel.INFO
-    }
-    val attributes = buildMap {
-        put("ocr_result", event.result)
-        event.attempt?.let { put("attempt", it.toString()) }
-        event.phase?.let { put("phase", it) }
-        event.failureKind?.let { put("failure_kind", it.name) }
-        event.elapsedMs?.let { put("elapsed_ms", it.toString()) }
-        event.receivedRecords?.let { put("diagnostic_records_received", it.toString()) }
-        event.droppedRecords?.let { put("diagnostic_records_dropped", it.toString()) }
-    }
-    return ObservationRecord(
-        level = level,
-        component = "ocr.host",
-        eventType = event.code,
-        result = result,
-        reason = event.failureKind?.name,
-        message = event.code,
-        correlation = ObservationCorrelation(requestId = event.requestId, traceId = event.correlationId),
-        stage = event.phase,
-        attributes = attributes,
-        nonSensitiveContentConfirmed = true,
-    )
 }

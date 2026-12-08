@@ -16,7 +16,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.ScrollView
 import android.widget.Toast
-import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.ocr.OcrLineResult
 import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrRequestCancellation
@@ -48,7 +47,6 @@ class OcrPreviewScreens(
     private val manager: OcrManager,
     private val installer: OcrPluginInstaller,
     private val onImagePicker: () -> Boolean,
-    onDiagnostic: (OcrDiagnosticEvent) -> Unit,
     private val allowActivityWake: () -> Boolean,
 ) {
     private val activity = context as Activity
@@ -56,9 +54,6 @@ class OcrPreviewScreens(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { task ->
         Thread(task, "Freedom-OCR-UI").apply { isDaemon = true }
-    }
-    private val diagnosticRegistration = manager.addDiagnosticListener { event ->
-        runCatching { onDiagnostic(event) }
     }
     @Volatile private var disposed = false
     private var managerVisible = false
@@ -730,7 +725,6 @@ class OcrPreviewScreens(
         managerDialog = null
         reviewDialog = null
         detailDialog = null
-        diagnosticRegistration.close()
         worker.shutdownNow()
     }
 

@@ -299,7 +299,10 @@
         "fixedPluginSignalsMapToTheirExactFailureKinds",
         "cancellationTokenCannotRetireAnotherCallerOrItsSuccessor",
         "disableRetiresOnlyMatchingOrUnpublishedSelection",
-        "managerConstructionIsRestrictedToItsExistingSharedFactory"
+        "managerConstructionIsRestrictedToItsExistingSharedFactory",
+        "diagnosticOutcomesRetainEmptyFailureTimeoutAndCancellationSemantics",
+        "pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt",
+        "emptyResultWirePreservesBoundedStageMetricsWithoutRawContent"
       ]
     },
     {
@@ -314,7 +317,9 @@
         "successfulEmptyOcrResultRemainsDistinctFromFailure",
         "renderedResultsIncludeTextConfidenceAndCoordinates",
         "observationReceivesOnlyStructuredOcrFactsAndNoBusinessContext",
-        "structuredOcrDiagnosticIsVisibleThroughExistingObservationExport"
+        "structuredOcrDiagnosticIsVisibleThroughExistingObservationExport",
+        "observationKeepsFailureCancellationAndIncompleteDiagnosticsDistinct",
+        "completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity"
       ]
     },
     {

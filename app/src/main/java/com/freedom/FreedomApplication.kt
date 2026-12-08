@@ -16,6 +16,7 @@ import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrManager
+import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.RuntimeFactOutcome
 import com.freedom.observation.event.ObservationAttachment
@@ -28,9 +29,17 @@ import java.io.File
 class FreedomApplication : Application() {
     lateinit var runtime: PublicRuntime
         private set
-    /** Lazily created, process-owned OCR Binder/request manager shared by every OCR UI entry. */
+    /** Process-owned OCR manager and one observation subscription; no Activity lifetime coupling. */
     val ocrManager: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong())
+        val observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
+        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong()).also { manager ->
+            manager.addDiagnosticListener { event ->
+                // The listener lives with the process; observation never determines recognition success.
+                observation?.let { source ->
+                    runCatching { ocrObservationRecords(event).forEach { source.submit(it) } }
+                }
+            }
+        }
     }
 
     /** One process-owned AI boundary; neither UI nor future business constructs another store. */
@@ -166,5 +175,66 @@ class FreedomApplication : Application() {
                 nonSensitiveContentConfirmed = true // only fixed diagnostic codes and numeric counters
             ))
         }
+    }
+}
+
+internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord {
+    val result = when (event.result) {
+        "SUCCESS", "EMPTY", "EMPTY_RESULT" -> ObservationResult.SUCCESS
+        "CANCELLED", "INVALIDATED", "REQUEST_CANCELLED", "REQUEST_INVALIDATED" -> ObservationResult.CANCELLED
+        "FAILURE", "FAILED", "TIMEOUT" -> ObservationResult.FAILURE
+        "PLUGIN_END" -> if (event.droppedRecords == 0) ObservationResult.SUCCESS else ObservationResult.UNKNOWN
+        else -> if (event.failureKind != null) ObservationResult.FAILURE else ObservationResult.UNKNOWN
+    }
+    val level = when (event.level) {
+        "ERROR" -> ObservationLevel.ERROR
+        "WARN" -> ObservationLevel.WARN
+        "DEBUG" -> ObservationLevel.DEBUG
+        else -> ObservationLevel.INFO
+    }
+    val attributes = buildMap {
+        put("ocr_result", event.result)
+        event.attempt?.let { put("attempt", it.toString()) }
+        event.phase?.let { put("phase", it) }
+        event.failureKind?.let { put("failure_kind", it.name) }
+        event.elapsedMs?.let { put("elapsed_ms", it.toString()) }
+        event.receivedRecords?.let { put("diagnostic_records_received", it.toString()) }
+        event.droppedRecords?.let { put("diagnostic_records_dropped", it.toString()) }
+        event.previousState?.let { put("previous_state", it.name) }
+        event.stateSequence?.let { put("state_sequence", it.toString()) }
+        event.stateElapsedRealtimeMs?.let { put("state_elapsed_realtime_ms", it.toString()) }
+    }
+    return ObservationRecord(
+        level = level,
+        component = "ocr.host",
+        eventType = event.code,
+        result = result,
+        reason = event.failureKind?.name,
+        message = event.code,
+        correlation = ObservationCorrelation(requestId = event.requestId, traceId = event.correlationId),
+        stage = event.phase,
+        attributes = attributes,
+        nonSensitiveContentConfirmed = true,
+    )
+}
+
+/**
+ * Respect the existing Observation contract (16 attributes, 128 characters per value).
+ * Keep all fixed performance fields, split only oversized series, and retain the original
+ * request/attempt identity in every group. No second storage or export path is introduced.
+ */
+internal fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationRecord> {
+    val record = ocrObservationRecord(event)
+    if (event.performanceFields.isEmpty()) return listOf(record)
+    val fields = event.performanceFields.flatMap { (label, value) ->
+        val key = label.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase(java.util.Locale.ROOT)
+        val parts = value.chunked(112)
+        if (parts.size <= 1) listOf(key to value)
+        else parts.mapIndexed { index, part -> "${key}_part_${index + 1}" to part }
+    }
+    // Reserve one slot for the group index; preserve all base attributes.
+    val groupSize = minOf(8, 16 - record.attributes.size - 1)
+    return fields.chunked(groupSize).mapIndexed { index, group ->
+        record.copy(attributes = record.attributes + ("metric_group" to (index + 1).toString()) + group.toMap())
     }
 }

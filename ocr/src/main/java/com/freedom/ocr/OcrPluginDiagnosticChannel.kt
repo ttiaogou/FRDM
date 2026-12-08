@@ -75,6 +75,7 @@ internal class OcrPluginDiagnosticDrain(private val record: (OcrDiagnosticEvent)
     val received: Int get() = count.get()
     private var rejected = 0
     private var pluginEndSeen = false
+    private var pluginDropped = 0
 
     fun read(lines: Sequence<String>) {
         for (line in lines) {
@@ -85,9 +86,14 @@ internal class OcrPluginDiagnosticDrain(private val record: (OcrDiagnosticEvent)
             }
             count.incrementAndGet()
             val endPrefix = "OCR_PLUGIN_DIAGNOSTIC_END dropped="
-            val terminal = wire.message.startsWith(endPrefix) &&
-                wire.message.substring(endPrefix.length).toIntOrNull()?.let { it >= 0 } == true
-            if (terminal) pluginEndSeen = true
+            val endDropped = if (wire.message.startsWith(endPrefix)) {
+                wire.message.substring(endPrefix.length).toIntOrNull()?.takeIf { it >= 0 }
+            } else null
+            val terminal = endDropped != null
+            if (endDropped != null) {
+                pluginEndSeen = true
+                pluginDropped = endDropped
+            }
             record(ocrDiagnosticEventFromMessage(
                 wire.message,
                 levelOverride = wire.level,
@@ -104,11 +110,12 @@ internal class OcrPluginDiagnosticDrain(private val record: (OcrDiagnosticEvent)
             pluginEndSeen -> "PLUGIN_END"
             else -> "EOF_WITHOUT_PLUGIN_END"
         }
+        val totalDropped = (rejected.toLong() + pluginDropped).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         record(ocrDiagnosticEventFromMessage(
             "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END status=$status;received=$received;rejected=$rejected;pluginEndSeen=$pluginEndSeen",
-            levelOverride = if (status == "PLUGIN_END" && received > 0 && rejected == 0) "INFO" else "WARN",
+            levelOverride = if (status == "PLUGIN_END" && received > 0 && totalDropped == 0) "INFO" else "WARN",
             receivedRecordsOverride = received,
-            droppedRecordsOverride = rejected,
+            droppedRecordsOverride = totalDropped,
         ))
     }
 }

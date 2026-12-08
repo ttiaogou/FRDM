@@ -3,7 +3,6 @@ package com.freedom.ui
 import android.content.Context
 import android.net.Uri
 import android.widget.FrameLayout
-import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.ui.aimodel.AiModelPage
 import com.freedom.ui.calibration.CalibrationPreview
 import com.freedom.ui.personalization.PersonalizationPage
@@ -20,7 +19,6 @@ class UiHost(
     context: Context,
     private val onExport: () -> Unit,
     private val onOcrImagePicker: () -> Boolean,
-    private val onOcrDiagnostic: (OcrDiagnosticEvent) -> Unit,
     private val allowOcrActivityWake: () -> Boolean,
 ) : FrameLayout(context) {
     private var floatingPreviewEnabled = true
@@ -80,7 +78,6 @@ class UiHost(
                             (context.applicationContext as com.freedom.FreedomApplication).ocrManager,
                             com.freedom.ocr.OcrPluginInstaller(context, com.freedom.BuildConfig.OCR_PLUGIN_CATALOG_URL),
                             onOcrImagePicker,
-                            onOcrDiagnostic,
                             allowOcrActivityWake,
                         ).also { it.showManager() }
                     }
