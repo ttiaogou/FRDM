@@ -164,7 +164,7 @@ internal class ObservationExporter(
         val emitted = HashMap<String, MutableSet<String>>()
         var indexedCount = 0
         var indexLimited = false
-        val attachmentRefs = ArrayList<AttachmentRef>()
+        val attachmentRefs = LinkedHashMap<String, AttachmentRef>()
         var attachmentBytes = 0L
         var corruptCount = 0
         var attachmentsMissing = 0
@@ -224,31 +224,30 @@ internal class ObservationExporter(
                                     if (item.availability != AttachmentAvailability.AVAILABLE) item
                                     else {
                                         checkActive(cancelled)
-                                        if (attachmentRefs.size >= MAX_ATTACHMENT_ENTRIES ||
-                                            attachmentBytes + item.sizeBytes > MAX_EXPORT_BYTES
-                                        ) {
+                                        val bytes = store.readAttachment(decoded, item.attachmentId)
+                                        if (bytes == null) {
                                             payloadOmitted = true
-                                            item.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EXPORT_ATTACHMENT_LIMIT")
+                                            item.copy(availability = AttachmentAvailability.CORRUPT,
+                                                missingReason = "ATTACHMENT_MISSING_OR_HASH_MISMATCH")
                                         } else {
-                                            val bytes = store.readAttachment(decoded, item.attachmentId)
-                                            if (bytes == null) {
+                                            val key = MessageDigest.getInstance("SHA-256").digest(
+                                                "${decoded.processSessionId}:${item.attachmentId}:${item.sha256!!.lowercase(java.util.Locale.ROOT)}"
+                                                    .toByteArray(Charsets.UTF_8)
+                                            ).toHex()
+                                            val name = when {
+                                                item.attachmentId == "node-tree" && item.mediaType == "application/json" -> "node-tree-$key.json"
+                                                item.attachmentId == "screenshot" && item.mediaType == "image/jpeg" -> "screenshot-$key.jpg"
+                                                else -> "$key.bin"
+                                            }
+                                            val path = "$group/attachments/$name"
+                                            if (path in attachmentRefs) item.copy(path = path)
+                                            else if (attachmentRefs.size >= MAX_ATTACHMENT_ENTRIES ||
+                                                attachmentBytes + bytes.size > MAX_EXPORT_BYTES
+                                            ) {
                                                 payloadOmitted = true
-                                                item.copy(availability = AttachmentAvailability.CORRUPT,
-                                                    missingReason = "ATTACHMENT_MISSING_OR_HASH_MISMATCH")
+                                                item.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EXPORT_ATTACHMENT_LIMIT")
                                             } else {
-                                                val key = MessageDigest
-                                                    .getInstance("SHA-256")
-                                                    .digest(
-                                                        "${decoded.processSessionId}:${decoded.eventId}:${item.attachmentId}"
-                                                            .toByteArray(Charsets.UTF_8)
-                                                    ).toHex()
-                                                val name = when {
-                                                    item.attachmentId == "node-tree" && item.mediaType == "application/json" -> "node-tree-$key.json"
-                                                    item.attachmentId == "screenshot" && item.mediaType == "image/jpeg" -> "screenshot-$key.jpg"
-                                                    else -> "$key.bin"
-                                                }
-                                                val path = "$group/attachments/$name"
-                                                attachmentRefs += AttachmentRef(decoded, item.attachmentId, path, bytes.size.toLong())
+                                                attachmentRefs[path] = AttachmentRef(decoded, item.attachmentId, path, bytes.size.toLong())
                                                 attachmentBytes += bytes.size
                                                 item.copy(path = path)
                                             }
@@ -276,7 +275,7 @@ internal class ObservationExporter(
                     }
                 }
             }
-            for (ref in attachmentRefs) {
+            for (ref in attachmentRefs.values) {
                 checkActive(cancelled)
                 val bytes = store.readAttachment(ref.event, ref.id) ?: error("ATTACHMENT_CHANGED_DURING_EXPORT")
                 require(bytes.size.toLong() == ref.size)

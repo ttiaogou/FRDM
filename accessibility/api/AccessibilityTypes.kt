@@ -110,8 +110,19 @@ sealed interface AccessibilityReadResult<out T> {
 
     data class Rejected(
         val reason: ReadRejection,
-        val obstruction: WindowObstruction? = null
+        val obstruction: WindowObstruction? = null,
+        val captureStage: CaptureStage? = null,
+        val screenshotErrorCode: Int? = null
     ) : AccessibilityReadResult<Nothing>
+}
+
+/** Read-only fault evidence is distinct from the existing business image contract. */
+enum class CapturePurpose { BUSINESS, FAULT_EVIDENCE }
+
+enum class CaptureStage {
+    FAULT_SCOPE, TARGET_WINDOW, NODE_TREE, READ_ADMISSION, PRE_CAPTURE,
+    PLATFORM_UNSUPPORTED, PLATFORM_REQUEST, PLATFORM_CALLBACK, PLATFORM_TIMEOUT,
+    FRAME_VALIDATION, IMAGE_CONVERSION, POST_CAPTURE
 }
 
 /** Detached obstruction evidence, never a live window, package name or node label. */
@@ -236,6 +247,7 @@ interface AccessibilityClient {
         expected: WindowSnapshot,
         expectedStatus: AccessibilityStatus,
         region: ScreenBounds,
+        purpose: CapturePurpose = CapturePurpose.BUSINESS,
         isCurrent: () -> Boolean
     ): AccessibilityReadResult<WindowImage> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
 

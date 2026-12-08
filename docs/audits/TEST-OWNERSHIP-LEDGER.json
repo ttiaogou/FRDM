@@ -123,7 +123,10 @@
         "independentFaultArchivesUseFirstOccurrenceTimeAndSurviveProcessRestart",
         "sceneFailureAllowsRecaptureAndRoundEndLinksWithoutClaimingRecovery",
         "fullSizeSceneAttachmentsSurviveQueueStorageRestartAndExport",
-        "confirmedExportRemovesOnlySavedPrefixAndItsPayloads"
+        "confirmedExportRemovesOnlySavedPrefixAndItsPayloads",
+        "transientQueryFactsRemainInNormalPoolWithoutCreatingIncidents",
+        "guardCauseAndUndispatchedResultAggregateWithinExactFaultScope",
+        "identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences"
       ]
     },
     {
@@ -155,7 +158,8 @@
         "nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs",
         "editorHintIsNotDraftAndUnavailableTextIsNotInvented",
         "fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit",
-        "onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard"
+        "onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard",
+        "isolatedWindowFaultCaptureDoesNotRequireActionObstructionGuard"
       ]
     },
     {
@@ -176,7 +180,8 @@
       "cases": [
         "sharedNodeEvidenceAndOwnedDistribution",
         "failedReadInvalidatesOldPageAndRecoversFromEvent",
-        "reconnectionReplacesSubscriptionAndRejectsOldLease"
+        "reconnectionReplacesSubscriptionAndRejectsOldLease",
+        "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage"
       ]
     },
     {
