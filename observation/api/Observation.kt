@@ -26,9 +26,20 @@ data class ObservationStats(
     val queueDrops: Long,
     val invalidInputs: Long,
     val internalFailures: Long,
+    val persistenceFailures: Long,
+    val storageDrops: Long,
     val recentEvents: Int,
     val recentBytes: Int,
     val subscribers: Int
+)
+
+enum class ObservationExitState { NORMAL, UNKNOWN_EXIT, CORRUPT_TAIL, UNREADABLE }
+data class ObservationRecovery(
+    val sessionId: String,
+    val state: ObservationExitState,
+    val recoveredEvents: Int,
+    val corruptLines: Int,
+    val missingReason: String? = null
 )
 
 class ObservationSubscription internal constructor(
@@ -106,6 +117,10 @@ class Observation internal constructor(
         pipeline.subscribe(afterSequence, capacity)
 
     fun stats(): ObservationStats = pipeline.stats()
+
+    fun recoveredEvents(): List<ObservationEvent> = pipeline.recoveredEvents()
+
+    fun recoveryReport(): List<ObservationRecovery> = pipeline.recoveryReport()
 
     override fun close() = pipeline.close()
 

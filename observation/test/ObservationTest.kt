@@ -1,6 +1,7 @@
 package com.freedom.observation
 
 import com.freedom.observation.api.Observation
+import com.freedom.observation.api.ObservationExitState
 import com.freedom.observation.api.ObservationRejectReason
 import com.freedom.observation.api.ObservationSubmission
 import com.freedom.observation.event.ObservationCodec
@@ -8,10 +9,16 @@ import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
+import com.freedom.observation.event.ObservationCorrelation
+import com.freedom.observation.event.ObservationFailureClass
+import com.freedom.observation.event.ObservationIncident
+import com.freedom.observation.storage.ObservationStore
+import java.io.File
 import com.freedom.observation.logging.ObservationPipeline
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.UUID
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -87,6 +94,109 @@ class ObservationTest {
         assertEquals(320L, observation.stats().accepted)
         observation.close()
         dir.deleteRecursively()
+    }
+
+    @Test fun unfinishedSessionRestoresValidPrefixAndReportsUnknownExit() {
+        val dir = Files.createTempDirectory("obs-recovery").toFile()
+        val source = Observation(dir, FakeClock(), startWorker = false)
+        source.submit(record())
+        val event = source.recent().single()
+        val sessionDir = File(dir, "sessions/${event.processSessionId}").apply { mkdirs() }
+        File(sessionDir, "session.open").writeText("open\n")
+        val afterCorruption = event.copy(eventId = UUID.randomUUID().toString(), sequence = 2)
+        File(sessionDir, "events.jsonl").writeText(
+            ObservationCodec.encode(event) + "\n{broken-tail\n" + ObservationCodec.encode(afterCorruption) + "\n"
+        )
+        source.close()
+
+        val store = ObservationStore(dir)
+        val restored = store.openSession(UUID.randomUUID().toString())
+        assertEquals(listOf(event), restored.events)
+        assertEquals(ObservationExitState.CORRUPT_TAIL, restored.recovery.single().state)
+        assertEquals(1, restored.recovery.single().corruptLines)
+        store.sealSession()
+        dir.deleteRecursively()
+    }
+
+    @Test fun normalCloseSealsPersistedSessionAndRestartIsIdempotent() {
+        val dir = Files.createTempDirectory("obs-seal").toFile()
+        val first = Observation(dir, FakeClock())
+        assertTrue(first.submit(record()).isAccepted())
+        first.close()
+        val firstSession = File(dir, "sessions").listFiles()!!.single()
+        assertTrue(File(firstSession, "session.sealed").isFile)
+        assertFalse(File(firstSession, "session.open").exists())
+        assertEquals(1, File(firstSession, "events.jsonl").readLines().size)
+
+        val second = Observation(dir, FakeClock())
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (second.recoveryReport().isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
+        assertEquals(ObservationExitState.NORMAL, second.recoveryReport().single().state)
+        assertEquals(1, second.recoveredEvents().size)
+        second.close()
+        assertEquals(2, File(dir, "sessions").listFiles()!!.size)
+        dir.deleteRecursively()
+    }
+
+    @Test fun storageFailureDoesNotRejectOrBlockEventSubmission() {
+        val parent = Files.createTempDirectory("obs-failure").toFile()
+        val notDirectory = File(parent, "file").apply { writeText("x") }
+        val observation = Observation(notDirectory, FakeClock())
+        assertTrue(observation.submit(record()).isAccepted())
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (observation.stats().persistenceFailures == 0L && System.nanoTime() < deadline) Thread.sleep(5)
+        assertTrue(observation.stats().persistenceFailures >= 1)
+        assertEquals(1, observation.stats().accepted)
+        assertEquals(1, observation.recent().size)
+        observation.close()
+        parent.deleteRecursively()
+    }
+
+    @Test fun interruptedClosedMarkerIsNotMisreportedAsCrash() {
+        val root = Files.createTempDirectory("obs-unknown-exit").toFile()
+        val id = UUID.randomUUID().toString()
+        val directory = File(root, "sessions/$id").apply { mkdirs() }
+        File(directory, "session.open").writeText("open\n")
+        File(directory, "events.jsonl").writeText(ObservationCodec.encode(
+            ObservationEvent(1, UUID.randomUUID().toString(), id, 1, 100, 1, ObservationLevel.ERROR,
+                "worker", "failure", ObservationResult.FAILURE, null, "safe", ObservationCorrelation(), null,
+                emptyMap(), null, ObservationIncident(UUID.randomUUID().toString(), "io.failure", ObservationFailureClass.UNKNOWN, "worker"),
+                null, emptyList())
+        ) + "\n")
+        val restored = ObservationStore(root).openSession(UUID.randomUUID().toString())
+        assertEquals(ObservationExitState.UNKNOWN_EXIT, restored.recovery.single().state)
+        assertEquals(1, restored.events.size)
+        assertNull(restored.recovery.single().missingReason)
+        root.deleteRecursively()
+    }
+
+    @Test fun historyRetentionCapsSessionCountAndKeepsNewSession() {
+        val root = Files.createTempDirectory("obs-retention").toFile()
+        repeat(22) { index ->
+            val id = UUID.randomUUID().toString()
+            File(root, "sessions/$id").apply { mkdirs() }
+            File(root, "sessions/$id/session.sealed").writeText("sealed\n")
+            Thread.sleep(1)
+        }
+        val store = ObservationStore(root)
+        store.openSession(UUID.randomUUID().toString())
+        store.sealSession()
+        assertEquals(20, File(root, "sessions").listFiles()!!.count { it.isDirectory })
+        root.deleteRecursively()
+    }
+
+    @Test fun storageRejectsSessionRootPathEscape() {
+        val root = Files.createTempDirectory("obs-path-root").toFile()
+        val outside = Files.createTempDirectory("obs-path-outside").toFile()
+        Files.createSymbolicLink(File(root, "sessions").toPath(), outside.toPath())
+        try {
+            ObservationStore(root).openSession(UUID.randomUUID().toString())
+            fail("symbolic storage root must be rejected")
+        } catch (_: IllegalArgumentException) {
+            assertTrue(outside.listFiles().isNullOrEmpty())
+        }
+        root.deleteRecursively()
+        outside.deleteRecursively()
     }
 
     private fun ObservationSubmission.isAccepted() = this is ObservationSubmission.Accepted

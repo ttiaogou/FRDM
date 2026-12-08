@@ -70,7 +70,13 @@
         "structuredEventRoundTripsAndRejectsSensitiveText",
         "queueReservesCapacityForImportantEventsAndBoundsTimeline",
         "subscriptionReplaysHistoryThenReceivesOrderedLiveEventsAndCanCancel",
-        "concurrentSubmissionsHaveUniqueMonotonicSequenceNumbers"
+        "concurrentSubmissionsHaveUniqueMonotonicSequenceNumbers",
+        "unfinishedSessionRestoresValidPrefixAndReportsUnknownExit",
+        "normalCloseSealsPersistedSessionAndRestartIsIdempotent",
+        "storageFailureDoesNotRejectOrBlockEventSubmission",
+        "interruptedClosedMarkerIsNotMisreportedAsCrash",
+        "historyRetentionCapsSessionCountAndKeepsNewSession",
+        "storageRejectsSessionRootPathEscape"
       ]
     }
   ],

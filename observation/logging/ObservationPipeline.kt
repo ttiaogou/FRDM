@@ -4,16 +4,18 @@ import com.freedom.observation.api.ObservationRejectReason
 import com.freedom.observation.api.ObservationStats
 import com.freedom.observation.api.ObservationSubmission
 import com.freedom.observation.api.ObservationSubscription
+import com.freedom.observation.api.ObservationRecovery
+import com.freedom.observation.api.ObservationExitState
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.storage.ObservationStore
 import java.io.Closeable
 import java.io.File
 import java.util.ArrayDeque
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
 
 internal class ObservationPipeline(
     private val rootDirectory: File,
@@ -33,10 +35,10 @@ internal class ObservationPipeline(
     }
 
     private data class Pending(val event: ObservationEvent, val normal: Boolean)
-    private val capacity: Int
     private val normalCapacity: Int
     private val lock = Any()
     private val queue: ArrayBlockingQueue<Pending>
+    private var inFlight: Pending? = null
     private val recent = ArrayDeque<Pair<ObservationEvent, Int>>()
     private val subscriptions = LinkedHashSet<ObservationSubscription>()
     private var normalQueued = 0
@@ -49,17 +51,21 @@ internal class ObservationPipeline(
     private var queueDrops = 0L
     private var invalidInputs = 0L
     private var internalFailures = 0L
+    private var persistenceFailures = 0L
+    private var storageDrops = 0L
     private var queueHighWater = 0
     private val sessionId = UUID.randomUUID().toString()
     private val sessionStartNanos = clock.elapsedTimeNanos()
+    private val store = ObservationStore(rootDirectory)
+    @Volatile private var recovered = emptyList<ObservationEvent>()
+    @Volatile private var recovery = emptyList<ObservationRecovery>()
     private var worker: Thread? = null
 
     init {
         require(normalCapacity in 1..512 && reservedCapacity in 1..128)
         require(rootDirectory.path.isNotBlank())
         this.normalCapacity = normalCapacity
-        capacity = normalCapacity + reservedCapacity
-        queue = ArrayBlockingQueue(capacity)
+        queue = ArrayBlockingQueue(normalCapacity + reservedCapacity)
         if (startWorker) worker = Thread(::runWriter, "Freedom-Observation-Events").apply {
             isDaemon = true
             start()
@@ -113,7 +119,7 @@ internal class ObservationPipeline(
     fun recent(afterSequence: Long, limit: Int): List<ObservationEvent> {
         if (afterSequence < 0 || limit <= 0) return emptyList()
         synchronized(lock) {
-            val combined = (recent.map { it.first } + queue.toList().map { it.event })
+            val combined = (recent.map { it.first } + queue.toList().map { it.event } + listOfNotNull(inFlight?.event))
                 .asSequence().filter { it.sequence > afterSequence }.distinctBy { it.sequence }
                 .sortedBy { it.sequence }.toList()
             return combined.takeLast(limit.coerceAtMost(256))
@@ -128,7 +134,7 @@ internal class ObservationPipeline(
             if (subscriptions.size >= 8) return ObservationSubscription(ArrayBlockingQueue(size), afterSequence, {}, emptyList(), false,
                 ObservationRejectReason.SUBSCRIBER_LIMIT)
             val cutoff = sequence
-            val history = (recent.map { it.first } + queue.toList().map { it.event })
+            val history = (recent.map { it.first } + queue.toList().map { it.event } + listOfNotNull(inFlight?.event))
                 .asSequence().filter { it.sequence > afterSequence && it.sequence <= cutoff }.distinctBy { it.sequence }
                 .sortedBy { it.sequence }.toList().takeLast(size)
             val sub = ObservationSubscription(ArrayBlockingQueue(size), cutoff, ::unsubscribe, history, true)
@@ -139,8 +145,12 @@ internal class ObservationPipeline(
 
     fun stats() = synchronized(lock) {
         ObservationStats(accepted, processed, queue.size, queueHighWater, queueDrops, invalidInputs, internalFailures,
-            recent.size, recentBytes, subscriptions.size)
+            persistenceFailures, storageDrops, recent.size, recentBytes, subscriptions.size)
     }
+
+    fun recoveredEvents(): List<ObservationEvent> = recovered
+
+    fun recoveryReport(): List<ObservationRecovery> = recovery
 
     private fun unsubscribe(subscription: ObservationSubscription) {
         synchronized(lock) { subscriptions.remove(subscription) }
@@ -148,14 +158,26 @@ internal class ObservationPipeline(
 
     private fun runWriter() {
         try {
+            try {
+                val restored = store.openSession(sessionId)
+                recovered = restored.events
+                recovery = restored.recovery
+            } catch (_: Exception) {
+                synchronized(lock) { persistenceFailures++ }
+            }
             while (true) {
-                val pending = queue.poll(100, TimeUnit.MILLISECONDS)
+                val pending = synchronized(lock) {
+                    queue.poll()?.also {
+                        inFlight = it
+                        if (it.normal) normalQueued--
+                    }
+                }
                 if (pending == null) {
                     if (!synchronized(lock) { accepting || queue.isNotEmpty() }) break
+                    Thread.sleep(10)
                     continue
                 }
                 synchronized(lock) {
-                    if (pending.normal) normalQueued--
                     val bytes = ObservationCodec.encode(pending.event).toByteArray(Charsets.UTF_8).size
                     recent.addLast(pending.event to bytes)
                     recentBytes += bytes
@@ -164,6 +186,16 @@ internal class ObservationPipeline(
                     }
                     processed++
                     subscriptions.forEach { it.offer(pending.event) }
+                    inFlight = null
+                }
+                try {
+                    when (store.append(pending.event, pending.normal)) {
+                        ObservationStore.AppendResult.WRITTEN -> Unit
+                        ObservationStore.AppendResult.BUDGET_REACHED -> synchronized(lock) { storageDrops++ }
+                        ObservationStore.AppendResult.FAILED -> synchronized(lock) { persistenceFailures++ }
+                    }
+                } catch (_: Exception) {
+                    synchronized(lock) { persistenceFailures++ }
                 }
             }
         } catch (_: InterruptedException) {
@@ -172,6 +204,11 @@ internal class ObservationPipeline(
         } catch (_: Exception) {
             synchronized(lock) { internalFailures++ }
         } finally {
+            try {
+                store.sealSession()
+            } catch (_: Exception) {
+                synchronized(lock) { persistenceFailures++ }
+            }
             synchronized(lock) {
                 workerFinished = true
                 subscriptions.forEach { it.finish() }
@@ -182,12 +219,18 @@ internal class ObservationPipeline(
 
     override fun close() {
         synchronized(lock) {
-            if (!accepting) return
             accepting = false
             if (worker == null) {
                 workerFinished = true
                 subscriptions.forEach { it.finish() }
                 subscriptions.clear()
+            }
+        }
+        if (worker !== Thread.currentThread()) {
+            try {
+                worker?.join(5_000)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
         }
     }
