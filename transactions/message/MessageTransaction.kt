@@ -69,6 +69,51 @@ internal fun newOutgoing(baseline: SendBaseline, after: List<MessageEvidence>, e
     return latest
 }
 
+/** Map parser-owned structural and text evidence without interpreting raw OCR again.
+ * Stable identity and direct conversation ownership are still supplied by the authorized parent. */
+internal fun bindObservation(observed: MessageObservation, proof: ConversationProof,
+                             scope: ConversationScope, batch: String, at: Long): List<MessageEvidence>? {
+    if (!observed.structureComplete || proof.scope != scope || !proof.directChat || !proof.atLatest) return null
+    val rows = observed.rows.filter { it.status != RowStatus.AUXILIARY && it.kind != MessageKind.SYSTEM }
+    val bindings = proof.rows.associateBy { it.rowIndex }
+    if (rows.size != proof.rows.size || bindings.size != rows.size ||
+        proof.rows.map { it.stableId }.distinct().size != rows.size ||
+        rows.any { !it.structureConfirmed || it.direction == MessageDirection.UNKNOWN ||
+            bindings[it.rowIndex]?.contentRevision != it.contentRevision }) return null
+    return rows.map { r ->
+        val binding = checkNotNull(bindings[r.rowIndex])
+        MessageEvidence(batch, r.rowIndex, r.visualIdentity, r.contentRevision, binding.stableId,
+            Direction.valueOf(r.direction.name), r.directionEvidence.name, Kind.valueOf(r.kind.name),
+            when (r.quality) {
+                ContentQuality.VERIFIED -> Quality.VERIFIED
+                ContentQuality.NOT_TEXT -> Quality.NOT_TEXT
+                ContentQuality.AMBIGUOUS -> Quality.PARTIAL
+                ContentQuality.UNEXPOSED -> Quality.UNRESOLVED
+            }, r.rawText, r.textProjection, at, binding.messageAtMillis,
+            ProjectionCoverage.valueOf(r.projectionStatus.name), r.projectionConfidence)
+    }
+}
+
+/** The latest unread must itself carry reliable text; earlier unread nontext/unusable content
+ * does not block it. The caller still proves the exact suffix and all incoming directions. */
+internal fun unreadTrigger(rows: List<MessageEvidence>, mode: MessageMode.Generated): MessageEvidence? {
+    val latest = rows.lastOrNull() ?: return null
+    if (latest.stableMessageId != mode.triggerId || latest.direction != Direction.INCOMING ||
+        latest.qualifiedText() == null || mode.unreadIds.isEmpty() ||
+        mode.unreadIds.distinct().size != mode.unreadIds.size || mode.unreadIds.last() != mode.triggerId) return null
+    val suffix = rows.takeLast(mode.unreadIds.size)
+    if (suffix.map { it.stableMessageId } != mode.unreadIds || suffix.any { it.direction != Direction.INCOMING }) return null
+    return latest
+}
+
+/** Same raw revision does not imply the same independently recognized projection. */
+internal fun sameVisibleProjection(before: List<MessageEvidence>, after: List<MessageEvidence>): Boolean =
+    before.size == after.size && before.zip(after).all { (a, b) ->
+        a.stableMessageId == b.stableMessageId && a.contentRevision == b.contentRevision &&
+            a.direction == b.direction && a.qualifiedText() == b.qualifiedText() &&
+            (a.qualifiedText() == null || a.projectionCoverage == b.projectionCoverage)
+    }
+
 /** Shared, same-page child transaction. No list navigation, main admission, scheduler or new
  * authorization. A parent creates this instance and authorizes it through PublicRuntime. */
 class MessageTransaction(
@@ -111,32 +156,11 @@ class MessageTransaction(
             val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
             if (page != null && target.matches(page) && runtime.isPageCurrent(auth, page)) {
                 val observed = MessageParser.parse(page, runtime, auth, ocr) { active(auth) }
-                if (observed.status == ObservationStatus.COMPLETE && observed.chatCandidate &&
-                    runtime.isPageCurrent(auth, page)) {
+                if (observed.structureComplete && runtime.isPageCurrent(auth, page)) {
                     val proof = target.prove(page, observed)
-                    if (proof != null && proof.scope == scope && proof.directChat && proof.atLatest) {
-                        val rows = observed.rows.filter { it.status != RowStatus.AUXILIARY && it.kind != MessageKind.SYSTEM }
-                        val bindings = proof.rows.associateBy { it.rowIndex }
-                        if (rows.size == proof.rows.size && bindings.size == rows.size &&
-                            proof.rows.map { it.stableId }.distinct().size == rows.size &&
-                            rows.all { r -> r.status == RowStatus.CONFIRMED && r.direction != MessageDirection.UNKNOWN &&
-                                bindings[r.rowIndex]?.contentRevision == r.contentRevision }) {
-                            val batch = UUID.randomUUID().toString()
-                            val at = System.currentTimeMillis()
-                            val evidence = rows.map { r ->
-                                val binding = checkNotNull(bindings[r.rowIndex])
-                                MessageEvidence(batch, r.rowIndex, r.visualIdentity, r.contentRevision, binding.stableId,
-                                    Direction.valueOf(r.direction.name), r.directionEvidence.name, Kind.valueOf(r.kind.name),
-                                    when (r.quality) {
-                                        ContentQuality.VERIFIED -> Quality.VERIFIED
-                                        ContentQuality.NOT_TEXT -> Quality.NOT_TEXT
-                                        ContentQuality.AMBIGUOUS -> Quality.PARTIAL
-                                        ContentQuality.UNEXPOSED -> Quality.UNRESOLVED
-                                    }, r.rawText, r.textProjection, at, binding.messageAtMillis)
-                            }
-                            if (runtime.isPageCurrent(auth, page)) return Frame(page, evidence)
-                        }
-                    }
+                    val evidence = proof?.let { bindObservation(observed, it, scope,
+                        UUID.randomUUID().toString(), System.currentTimeMillis()) }
+                    if (evidence != null && runtime.isPageCurrent(auth, page)) return Frame(page, evidence)
                 }
             }
             if (attempt < 2) pause()
@@ -192,16 +216,8 @@ class MessageTransaction(
                 when (mode) {
                     is MessageMode.Fixed -> { context = emptyList(); trigger = null }
                     is MessageMode.Generated -> {
-                        trigger = initial.rows.lastOrNull()?.takeIf { it.stableMessageId == mode.triggerId &&
-                            it.direction == Direction.INCOMING && it.kind == Kind.TEXT && it.quality == Quality.VERIFIED &&
-                            !it.textProjection.isNullOrBlank() }
-                            ?: return@execution MessageResult(MessageOutcome.RETRYABLE, "LATEST_INCOMING_NOT_PROVEN")
-                        if (mode.unreadIds.isEmpty() || mode.unreadIds.distinct().size != mode.unreadIds.size ||
-                            mode.unreadIds.last() != mode.triggerId ||
-                            initial.rows.takeLast(mode.unreadIds.size).map { it.stableMessageId } != mode.unreadIds ||
-                            initial.rows.takeLast(mode.unreadIds.size).any { it.direction != Direction.INCOMING ||
-                                it.kind != Kind.TEXT || it.quality != Quality.VERIFIED || it.textProjection.isNullOrBlank() })
-                            return@execution MessageResult(MessageOutcome.RETRYABLE, "UNREAD_BATCH_NOT_PROVEN")
+                        trigger = unreadTrigger(initial.rows, mode)
+                            ?: return@execution MessageResult(MessageOutcome.RETRYABLE, "LATEST_UNREAD_TEXT_NOT_PROVEN")
                         val stored = data.record(scope, if (mode.includeHistory) initial.rows else
                             initial.rows.filter { it.stableMessageId in mode.unreadIds })
                         context = if (mode.includeHistory) stored else stored.filter { it.current && it.stableMessageId in mode.unreadIds }
@@ -232,7 +248,7 @@ class MessageTransaction(
                         if (decision.action != AiAction.REPLY) {
                             if (!active(auth)) return@execution failKnown("AUTH_REVOKED", MessageOutcome.CANCELLED)
                             val current = frame(auth)
-                            if (current == null || current.baseline().rows != initial.baseline().rows)
+                            if (current == null || !sameVisibleProjection(initial.rows, current.rows))
                                 return@execution failKnown("CONTEXT_CHANGED")
                             data.completeWithoutSend(scope, taskId, owner); claim = null
                             return@execution MessageResult(MessageOutcome.NO_REPLY, decision.action.name)
@@ -244,16 +260,21 @@ class MessageTransaction(
                     return@execution failKnown("INVALID_DRAFT", MessageOutcome.FAILED)
                 data.prepare(scope, taskId, owner, texts)
                 var expected = initial.baseline()
+                var expectedRows = initial.rows
                 for ((index, text) in texts.withIndex()) {
                     val before = frame(auth) ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
-                    if (before.baseline().rows != expected.rows) return@execution failKnown("CONVERSATION_CHANGED")
+                    if (before.baseline().rows != expected.rows ||
+                        request.mode is MessageMode.Generated && !sameVisibleProjection(expectedRows, before.rows))
+                        return@execution failKnown("CONVERSATION_CHANGED")
                     val entered = input.enter(auth, text, isCancelled = { !active(auth) }) { page ->
                         if (target.matches(page)) MomoComposer.resolve(page)?.editor else null
                     }
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution failKnown("INPUT_" + entered.status.name)
                     val ready = frame(auth) ?: return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
-                    if (ready.baseline().rows != expected.rows) return@execution failKnown("CONVERSATION_CHANGED")
+                    if (ready.baseline().rows != expected.rows ||
+                        request.mode is MessageMode.Generated && !sameVisibleProjection(expectedRows, ready.rows))
+                        return@execution failKnown("CONVERSATION_CHANGED")
                     val controls = MomoComposer.resolve(ready.page) ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
                     val button = controls.send ?: return@execution failKnown("SEND_CONTROL_UNAVAILABLE")
                     val coordinates = runtime.gestureCoordinates(auth, ready.page) ?: return@execution failKnown("COORDINATES_UNAVAILABLE")
@@ -292,6 +313,7 @@ class MessageTransaction(
                         row.contentRevision, checkNotNull(row.rawText)))
                     confirmedCount++; dispatched = false
                     expected = verified.first.baseline()
+                    expectedRows = verified.first.rows
                 }
                 claim = null
                 MessageResult(MessageOutcome.SENT, "SEND_CONFIRMED", confirmedCount)

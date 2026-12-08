@@ -22,6 +22,8 @@ internal fun <T> immutable(items: List<T>): List<T> = Collections.unmodifiableLi
 enum class Direction { INCOMING, OUTGOING, UNKNOWN }
 enum class Kind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, CARD, DYNAMIC, INTERACTIVE, SYSTEM, UNKNOWN }
 enum class Quality { VERIFIED, PARTIAL, UNRESOLVED, NOT_TEXT }
+/** Coverage of parser-admitted text, persisted separately from the original message quality. */
+enum class ProjectionCoverage { COMPLETE, PARTIAL, NONE }
 
 /** observationId is unique for this observation across process restarts.
  * stableMessageId is optional and requires independent identity evidence.
@@ -29,7 +31,10 @@ enum class Quality { VERIFIED, PARTIAL, UNRESOLVED, NOT_TEXT }
 class MessageEvidence(val observationId: String, val rowIndex: Int, val visualIdentity: String,
     val contentRevision: String, val stableMessageId: String?, val direction: Direction,
     val directionEvidence: String, val kind: Kind, val quality: Quality, val rawText: String?,
-    val textProjection: String?, val observedAtMillis: Long, val messageAtMillis: Long? = null) {
+    val textProjection: String?, val observedAtMillis: Long, val messageAtMillis: Long? = null,
+    val projectionCoverage: ProjectionCoverage = if (quality == Quality.VERIFIED && textProjection != null)
+        ProjectionCoverage.COMPLETE else ProjectionCoverage.NONE,
+    val projectionConfidence: Float? = null) {
     init {
         requireId(observationId); requireId(visualIdentity); requireHash(contentRevision)
         stableMessageId?.let(::requireId)
@@ -37,11 +42,19 @@ class MessageEvidence(val observationId: String, val rowIndex: Int, val visualId
         require(rowIndex in 0..511 && observedAtMillis > 0 && (messageAtMillis == null || messageAtMillis > 0))
         require(rawText == null || rawText.length <= 4000)
         require(textProjection == null || textProjection.length <= 4000)
+        require(projectionConfidence == null || projectionConfidence.isFinite() && projectionConfidence in 0f..1f)
+        require(projectionCoverage == ProjectionCoverage.NONE || !textProjection.isNullOrBlank())
+        require(projectionCoverage != ProjectionCoverage.NONE || projectionConfidence == null)
     }
     internal fun sameObservation(other: MessageEvidence) = observationId == other.observationId &&
         rowIndex == other.rowIndex
-    internal fun qualifiedText(): String? = textProjection?.takeIf {
-        quality == Quality.VERIFIED && kind == Kind.TEXT && direction != Direction.UNKNOWN &&
+    /** Consume the parser's explicit admission, without reclassifying graphics or recalculating scores.
+     * Legacy/unqualified partial rows never become usable merely because a string exists. */
+    fun qualifiedText(): String? = textProjection?.takeIf {
+        projectionCoverage != ProjectionCoverage.NONE &&
+            (quality == Quality.VERIFIED || quality == Quality.PARTIAL &&
+                projectionCoverage == ProjectionCoverage.PARTIAL && projectionConfidence != null) &&
+            kind == Kind.TEXT && direction != Direction.UNKNOWN &&
             it.isNotBlank() && it.none { c -> Character.isISOControl(c) && c != '\n' && c != '\t' } &&
             it.codePoints().noneMatch { cp -> cp == 0xFFFC || cp == 0xFFFD || cp in 0xD800..0xDFFF ||
                 Character.getType(cp) == Character.PRIVATE_USE.toInt() } &&

@@ -81,7 +81,9 @@ class MessageRow internal constructor(
     /** Screen-space crop candidate, not an OCR result or permission to take a screenshot. */
     val ocrRegion: ScreenBounds?,
     val projectionStatus: ProjectionStatus = if (textProjection == null) ProjectionStatus.NONE else ProjectionStatus.COMPLETE,
-    val ocrEvidence: MessageOcrEvidence? = null
+    val ocrEvidence: MessageOcrEvidence? = null,
+    /** Proven row structure/ownership, independent of whether its body text can be read. */
+    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED, RowStatus.AUXILIARY)
 ) {
     /** Native node evidence has no OCR score; do not invent a value of 1.0. */
     val projectionConfidence: Float? get() = if (textProjection == null) null else ocrEvidence?.projectionConfidence
@@ -94,7 +96,13 @@ class MessageObservation internal constructor(
     val listBounds: ScreenBounds?,
     val rows: List<MessageRow>,
     val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED
-)
+) {
+    /** Content uncertainty alone does not invalidate the structural observation.
+     * Truncated, stale, foreign or ambiguous rows cannot enter the transaction. */
+    val structureComplete: Boolean get() = chatCandidate && listBounds != null &&
+        status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED) &&
+        ocrStatus != OcrBatchStatus.STALE && rows.all { it.structureConfirmed }
+}
 
 /** Read-only shared entry for the current Momo implementation.
  * Caller supplies the actual authorized runtime observation, with page text opted in when needed.

@@ -21,39 +21,20 @@ internal object AiProtocol {
     fun blockedIncoming(text: String) = dangerous.containsMatchIn(text)
     fun blockedDraft(text: String) = sensitiveDraft.containsMatchIn(text) ||
         phone.containsMatchIn(text) || identity.containsMatchIn(text) || email.containsMatchIn(text)
+    /** Validate the upstream text contract and normalize transport whitespace only.
+     * Message classification, Unicode labels and graphic removal belong to the parser.
+     * Invalid format is rejected, never silently repaired by a second parser. */
     fun safeText(text: String): String? {
-        if (text.isBlank() || text.length > 2000 || markers.any { text.contains(it) }) return null
-        fun emojiBase(cp: Int): Boolean = cp in 0x1F000..0x1FAFF || cp in 0x2300..0x23FF ||
-            cp in 0x2600..0x27BF || cp in setOf(0x00A9, 0x00AE, 0x203C, 0x2049, 0x2122, 0x2139,
-            0x2934, 0x2935, 0x2B05, 0x2B06, 0x2B07, 0x2B1B, 0x2B1C, 0x2B50, 0x2B55)
-        fun modifier(cp: Int) = cp in 0x1F3FB..0x1F3FF || cp in 0xE0020..0xE007F ||
-            cp == 0xFE0E || cp == 0xFE0F
-        val points = text.codePoints().toArray()
-        val output = StringBuilder()
-        var i = 0
-        while (i < points.size) {
-            val cp = points[i++]
-            if (cp in '0'.code..'9'.code || cp == '#'.code || cp == '*'.code) {
-                val end = if (points.getOrNull(i) == 0xFE0F) i + 1 else i
-                if (points.getOrNull(end) == 0x20E3) { i = end + 1; continue }
-            }
-            if (modifier(cp) || cp == 0x200D || cp == 0x20E3 || cp in 0xD800..0xDFFF) return null
-            if (emojiBase(cp)) {
-                while (i < points.size) {
-                    if (modifier(points[i])) { i++; continue }
-                    if (points[i] != 0x200D) break
-                    i++
-                    if (i >= points.size || !emojiBase(points[i]) || modifier(points[i])) return null
-                    i++
-                }
-                continue
-            }
-            if (Character.isISOControl(cp) && cp != '\n'.code && cp != '\t'.code) return null
-            output.appendCodePoint(cp)
-        }
-        val safe = output.toString().replace('\u00A0', ' ').replace(Regex("[\\t ]+"), " ")
+        if (text.isBlank() || text.length > 2000 || markers.any(text::contains)) return null
+        if (text.codePoints().anyMatch { cp ->
+                (Character.isISOControl(cp) && cp != 10 && cp != 9) ||
+                    cp in 0xD800..0xDFFF || cp == 0xFFFC || cp == 0xFFFD ||
+                    Character.getType(cp) in setOf(Character.PRIVATE_USE.toInt(), Character.FORMAT.toInt()) ||
+                    cp in 0xFE0E..0xFE0F || cp == 0x20E3
+            }) return null
+        val safe = text.replace('\u00A0', ' ').replace(Regex("[\\t ]+"), " ")
             .replace(Regex(" *\\n *"), "\n").trim()
-        return safe.takeIf { it.isNotBlank() && markers.none { marker -> it.contains(marker) } &&
+        return safe.takeIf { it.isNotBlank() && markers.none(it::contains) &&
             it.codePoints().anyMatch { cp -> Character.isLetterOrDigit(cp) } }
     }
 

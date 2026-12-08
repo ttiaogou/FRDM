@@ -497,4 +497,26 @@ class MessageParserTest {
         assertEquals(OcrFailure.RECOGNITION_FAILED, partial.evidence.executionFailure)
         assertEquals(ContentQuality.AMBIGUOUS, partial.quality)
     }
+
+    @Test fun structuralObservationSurvivesContentUncertaintyButNotUnknownRowOwnership() {
+        val native = MessageParser.parse(page(listOf(row(text = null), row(220, text = "你好"))))
+        assertTrue(native.structureComplete)
+        val candidate = native.rows.first()
+        val result = ContentSeparation.project(pixels(), listOf(
+            line("低分正文", ScreenBounds(4, 4, 70, 20), 0.50f)))
+        val unresolved = MessageVisualOcr.update(candidate, result)
+        assertTrue(unresolved.structureConfirmed)
+        assertEquals(RowStatus.UNRESOLVED, unresolved.status)
+        assertNull(unresolved.textProjection)
+        val observation = MessageObservation(native.id, true, ObservationStatus.PARTIAL,
+            native.listBounds, listOf(unresolved, native.rows.last()), OcrBatchStatus.COMPLETE)
+        assertTrue(observation.structureComplete)
+        val bad = MessageParser.parse(page(listOf(row(marks = listOf("message_iv_avatar_container",
+            "message_layout_avatarcontainer")))))
+        assertFalse(bad.structureComplete)
+        assertFalse(MessageParser.parse(page(listOf(row(850)))).structureComplete)
+        assertFalse(MessageObservation(native.id, true, ObservationStatus.STALE, native.listBounds,
+            native.rows, OcrBatchStatus.STALE).structureComplete)
+    }
+
 }

@@ -90,7 +90,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(2); d.writeInt(state.histories.size)
+            d.writeInt(3); d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope); d.writeLong(h.firstRecordedAtMillis); d.writeInt(h.rows.size)
                 h.rows.forEach { m ->
@@ -100,6 +100,9 @@ internal object ConversationCodec {
                     d.writeUTF(m.kind.name); d.writeUTF(m.quality.name)
                     d.nullable(m.rawText); d.nullable(m.textProjection); d.writeLong(m.observedAtMillis)
                     d.writeLong(m.messageAtMillis ?: 0)
+                    d.writeUTF(m.projectionCoverage.name)
+                    d.writeBoolean(m.projectionConfidence != null)
+                    m.projectionConfidence?.let(d::writeFloat)
                 }
             }
             d.writeInt(state.tasks.size)
@@ -128,15 +131,21 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..2)
+            check(version in 1..3)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope(); val first = d.readLong()
                 val messages = List(d.count(MAX_MESSAGES - rows).also { rows += it }) {
-                    MessageEvidence(d.readUTF(), d.readInt(), d.readUTF(), d.readUTF(), d.nullable(),
-                        Direction.valueOf(d.readUTF()), d.readUTF(), Kind.valueOf(d.readUTF()),
-                        Quality.valueOf(d.readUTF()), d.nullable(), d.nullable(), d.readLong(),
-                        d.readLong().let { if (it == 0L) null else it })
+                    val observation = d.readUTF(); val index = d.readInt(); val visual = d.readUTF()
+                    val revision = d.readUTF(); val stable = d.nullable(); val direction = Direction.valueOf(d.readUTF())
+                    val directionEvidence = d.readUTF(); val kind = Kind.valueOf(d.readUTF())
+                    val quality = Quality.valueOf(d.readUTF()); val raw = d.nullable(); val text = d.nullable()
+                    val observed = d.readLong(); val message = d.readLong().let { if (it == 0L) null else it }
+                    // Old rows retain their original evidence but lack current projection admission.
+                    val coverage = if (version >= 3) ProjectionCoverage.valueOf(d.readUTF()) else ProjectionCoverage.NONE
+                    val confidence = if (version >= 3 && d.readBoolean()) d.readFloat() else null
+                    MessageEvidence(observation, index, visual, revision, stable, direction, directionEvidence,
+                        kind, quality, raw, text, observed, message, coverage, confidence)
                 }
                 History(scope, first, messages)
             }

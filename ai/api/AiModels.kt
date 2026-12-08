@@ -119,7 +119,8 @@ class AiSettings(val model: ModelSettings, val hasKey: Boolean, val personalizat
                  val cloudGranted: Boolean)
 enum class AiRole { USER, ASSISTANT }
 class AiMessage(val role: AiRole, val text: String)
-/** Caller supplies qualified, ordered, text-only context; no raw OCR rows or session ownership. */
+/** Caller supplies parser-admitted, ordered, text-only projections; no raw OCR rows or session ownership.
+ * AI validates format and privacy, not message recognition or projection coverage. */
 class AiRequest(val requestId: String, val taskId: String, messages: List<AiMessage>,
                 val isCurrent: () -> Boolean) {
     val messages = java.util.Collections.unmodifiableList(messages.toList())

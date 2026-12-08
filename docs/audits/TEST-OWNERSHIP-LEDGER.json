@@ -230,7 +230,8 @@
         "nativeAndOcrProjectionCoverageIsIndependentFromRawQuality",
         "lowerWholeLineScoreCanOnlySupplyCorroborationForHighConfidenceIndependentText",
         "independentRegionalCorrectionUsesMinimumOfAllSupportingScores",
-        "noTextAndContentUncertaintyRemainDistinctFromRegionalExecutionFailure"
+        "noTextAndContentUncertaintyRemainDistinctFromRegionalExecutionFailure",
+        "structuralObservationSurvivesContentUncertaintyButNotUnknownRowOwnership"
       ]
     },
     {
@@ -356,7 +357,8 @@
         "invalidLatestMessageAndUnsafePlaceholderNeverReachNetwork",
         "responseDistinguishesContentAndReasoning",
         "personalizationSaveReachesNextGeneration",
-        "settingsLoadFailureDoesNotBecomeDefaults"
+        "settingsLoadFailureDoesNotBecomeDefaults",
+        "parserAdmittedTextIsNotReinterpretedAndPrivacyChecksRemainAtProviderBoundary"
       ]
     },
     {
@@ -381,7 +383,10 @@
         "uncertainCommitIsReloadedWithoutReplayingPotentialDispatch",
         "capacityRefusesNewWorkWithoutEvictingUnknownAndHashLookupIsScoped",
         "dispatchBaselineSurvivesRestartAndCannotConfirmAnOldMessage",
-        "versionOneUnknownReservationDoesNotInventABaseline"
+        "versionOneUnknownReservationDoesNotInventABaseline",
+        "admittedPartialProjectionSurvivesRestartWithoutPromotingRawQuality",
+        "partialCoverageDoesNotAuthorizeUnknownDirectionMediaOrMissingProof",
+        "legacyHistoryRetainsRawAndProjectionButRequiresFreshAdmission"
       ]
     },
     {
@@ -394,7 +399,10 @@
         "sameTextIsNotConfirmationWithoutStableIdentityAndExactRevision",
         "unverifiedIncomingMediaAndWrongTextCannotConfirmSend",
         "actualComposerRequiresUniqueSiblingButtonWithCorrectTypeAndBounds",
-        "passwordOrMultipleEditorsAndWrongWindowNeverQualify"
+        "passwordOrMultipleEditorsAndWrongWindowNeverQualify",
+        "latestReliablePartialTextCanReplyDespiteEarlierUnreadMediaOrUnqualifiedContent",
+        "changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend",
+        "actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText"
       ]
     }
   ],

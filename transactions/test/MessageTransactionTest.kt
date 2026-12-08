@@ -4,6 +4,8 @@ import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.conversation.api.*
+import com.freedom.message.api.MessageParser
+import com.freedom.message.api.ProjectionStatus
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeGeneration
 import org.junit.Assert.*
@@ -84,5 +86,69 @@ class MessageTransactionTest {
         val good = page(listOf(composer(listOf(input(), send()))))
         assertNull(MomoComposer.resolve(good.copy(window = good.window.copy(packageName = "example.other"))))
         assertNull(MomoComposer.resolve(good.copy(window = good.window.copy(isActive = false))))
+    }
+
+    private fun partial(id: String, text: String, index: Int, raw: String = "e你好",
+                        direction: Direction = Direction.INCOMING) =
+        MessageEvidence("batch", index, "visual-$index", messageHash(raw), id, direction, "same-root",
+            Kind.TEXT, Quality.PARTIAL, raw, text, 1000L, null, ProjectionCoverage.PARTIAL, 0.91f)
+
+    @Test fun latestReliablePartialTextCanReplyDespiteEarlierUnreadMediaOrUnqualifiedContent() {
+        val old = row("old", "未知", 0, Direction.INCOMING, Quality.PARTIAL)
+        val media = row("media", "图片", 1, Direction.INCOMING, Quality.NOT_TEXT, Kind.IMAGE)
+        val latest = partial("latest", "你好", 2)
+        val mode = MessageMode.Generated("latest", listOf("old", "media", "latest"), false)
+        assertSame(latest, unreadTrigger(listOf(old, media, latest), mode))
+        assertNull(unreadTrigger(listOf(old, media, latest, row("new", "未知", 3,
+            Direction.INCOMING, Quality.PARTIAL)), mode))
+        assertNull(unreadTrigger(listOf(old, media, partial("latest", "你好", 2, direction = Direction.UNKNOWN)), mode))
+        assertNull(unreadTrigger(listOf(old, media, latest), MessageMode.Generated("latest", listOf("old", "latest"), false)))
+    }
+
+    @Test fun changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend() {
+        val first = partial("m1", "你好", 0)
+        assertTrue(sameVisibleProjection(listOf(first), listOf(partial("m1", "你好", 0))))
+        assertFalse(sameVisibleProjection(listOf(first), listOf(partial("m1", "你号", 0))))
+        assertFalse(sameVisibleProjection(listOf(first), listOf(row("m1", "e你好", 0,
+            Direction.INCOMING, Quality.PARTIAL))))
+        val outgoing = partial("new", "回复", 1, raw = "回复", direction = Direction.OUTGOING)
+        assertNull(newOutgoing(baseline(first), listOf(first, outgoing), messageHash("回复")))
+        assertNotNull(newOutgoing(baseline(first), listOf(first, row("new", "回复", 1)), messageHash("回复")))
+    }
+
+
+    @Test fun actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText() {
+        val raw = "🅰️你好😊"
+        val rowBox = ScreenBounds(0, 120, 1000, 200)
+        val body = node("message_tv_layouttextview", ScreenBounds(110, 130, 280, 180),
+            "android.widget.TextView", label = raw)
+        val payload = node("message_layout_messagecontainer", ScreenBounds(100, 125, 290, 190),
+            "android.widget.RelativeLayout", listOf(body))
+        val content = node("message_content_layout", rowBox,
+            "android.widget.RelativeLayout", listOf(payload))
+        val avatar = node("message_iv_avatar_container", ScreenBounds(10, 125, 70, 185),
+            "android.widget.RelativeLayout")
+        val row = node("message_root", rowBox, "android.widget.RelativeLayout", listOf(content, avatar))
+        val list = node("message_chat_recycler_view", ScreenBounds(0, 100, 1000, 900),
+            "androidx.recyclerview.widget.RecyclerView", listOf(row))
+        val toolbar = node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView")
+        val observed = MessageParser.parse(page(listOf(toolbar, list)))
+        assertTrue(observed.structureComplete)
+        val item = observed.rows.single()
+        assertEquals(ProjectionStatus.PARTIAL, item.projectionStatus)
+        val scope = ConversationScope("momo", "account", "contact", "chat")
+        val proof = ConversationProof(scope, true, true, listOf(RowIdentity(item.rowIndex, item.contentRevision, "stable")))
+        val bound = bindObservation(observed, proof, scope, "batch", 1000L)!!.single()
+        assertEquals(raw, bound.rawText)
+        assertEquals(item.contentRevision, bound.contentRevision)
+        assertEquals(Quality.VERIFIED, bound.quality)
+        assertEquals(ProjectionCoverage.PARTIAL, bound.projectionCoverage)
+        assertNull(bound.projectionConfidence)
+        assertEquals("A你好", bound.qualifiedText())
+        assertSame(bound, unreadTrigger(listOf(bound), MessageMode.Generated("stable", listOf("stable"), false)))
+        assertNull(bindObservation(observed, ConversationProof(scope, false, true, proof.rows), scope, "batch", 1000L))
+        assertNull(bindObservation(observed, ConversationProof(scope, true, false, proof.rows), scope, "batch", 1000L))
+        assertNull(bindObservation(observed, ConversationProof(scope, true, true, listOf(
+            RowIdentity(item.rowIndex, messageHash("wrong"), "stable"))), scope, "batch", 1000L))
     }
 }

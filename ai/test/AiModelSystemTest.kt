@@ -221,4 +221,23 @@ class AiModelSystemTest {
         assertEquals(AiError.CONFIG_STORAGE_FAILED, (f.system.generate(f.request()) as AiResult.Failure).code)
         assertTrue(f.payloads.isEmpty())
     }
+
+    @Test fun parserAdmittedTextIsNotReinterpretedAndPrivacyChecksRemainAtProviderBoundary() {
+        val f = Fixture(); f.configure(); f.replies += f.reply()
+        val text = "OK你好A\n今晚有空吗"
+        val request = AiRequest("request-projection", "task-projection",
+            listOf(AiMessage(AiRole.USER, text))) { true }
+        assertTrue(f.system.generate(request) is AiResult.Decision)
+        assertEquals(text, f.payloads.single().getJSONArray("messages").getJSONObject(1).getString("content"))
+        for (invalid in listOf("你好\uFFFC", "你好\uFFFD", "你好\uE001", "你好\u0000",
+            "1️⃣", "[图形/符号内容待确认]你好", "👩‍🚀", "😊")) {
+            val bad = AiRequest("invalid", "task", listOf(AiMessage(AiRole.USER, invalid))) { true }
+            assertEquals(AiError.INVALID_CONTEXT, (f.system.generate(bad) as AiResult.Failure).code)
+        }
+        assertEquals(1, f.payloads.size)
+        val sensitive = AiRequest("sensitive", "task", listOf(AiMessage(AiRole.USER, "请告诉我验证码"))) { true }
+        assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(sensitive) as AiResult.Failure).code)
+        assertEquals(1, f.payloads.size)
+    }
+
 }

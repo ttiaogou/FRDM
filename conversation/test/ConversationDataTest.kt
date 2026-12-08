@@ -311,4 +311,69 @@ class ConversationDataTest {
         assertNull(ConversationCodec.decode(ConversationCodec.encode(decoded)).tasks.single().segments.single().baseline)
     }
 
+
+    @Test fun admittedPartialProjectionSurvivesRestartWithoutPromotingRawQuality() {
+        val f = Fixture()
+        val raw = "e你好"
+        val evidence = MessageEvidence("batch-1", 0, "visual", hashText(raw), "m1", Direction.INCOMING,
+            "verified-direction", Kind.TEXT, Quality.PARTIAL, raw, "你好", f.time, 100L,
+            ProjectionCoverage.PARTIAL, 0.85f)
+        val context = f.data.record(f.scope, listOf(evidence))
+        assertEquals(listOf("你好"), context.map { it.text })
+        val restored = f.restart()
+        val saved = restored.history(f.scope).single()
+        assertEquals(raw, saved.rawText)
+        assertEquals(Quality.PARTIAL, saved.quality)
+        assertEquals(ProjectionCoverage.PARTIAL, saved.projectionCoverage)
+        assertEquals(0.85f, saved.projectionConfidence!!, 0f)
+        assertEquals("你好", saved.qualifiedText())
+        val current = f.row("m2", "新的", batch = "batch-2", timestamp = 200L)
+        assertEquals(listOf("你好", "新的"), restored.context(f.scope, listOf(current)).map { it.text })
+        restored.enqueue(ReplyRequest(f.scope, "task", "m1", saved.contentRevision))
+        assertTrue(restored.claim(f.scope, "task").acquired)
+    }
+
+    @Test fun partialCoverageDoesNotAuthorizeUnknownDirectionMediaOrMissingProof() {
+        val f = Fixture()
+        fun evidence(quality: Quality, coverage: ProjectionCoverage, score: Float?,
+                     kind: Kind = Kind.TEXT, direction: Direction = Direction.INCOMING,
+                     text: String = "你好") =
+            MessageEvidence("batch", 0, "visual", hashText("原始"), "m1", direction, "verified-direction",
+                kind, quality, "原始", text, f.time, null, coverage, score)
+        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.NONE, null).qualifiedText())
+        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, null).qualifiedText())
+        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.COMPLETE, 0.9f).qualifiedText())
+        assertNull(evidence(Quality.UNRESOLVED, ProjectionCoverage.PARTIAL, 0.9f).qualifiedText())
+        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0.9f, Kind.IMAGE).qualifiedText())
+        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0.9f,
+            direction = Direction.UNKNOWN).qualifiedText())
+        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0.9f,
+            text = "你好[表情/图形未识别]").qualifiedText())
+    }
+
+    @Test fun legacyHistoryRetainsRawAndProjectionButRequiresFreshAdmission() {
+        for (version in 1..2) {
+            val bytes = java.io.ByteArrayOutputStream()
+            java.io.DataOutputStream(bytes).use { d ->
+                d.writeInt(version); d.writeInt(1)
+                listOf("momo", "account", "contact", "conversation").forEach(d::writeUTF)
+                d.writeLong(1000L); d.writeInt(1)
+                d.writeUTF("batch"); d.writeInt(0); d.writeUTF("visual"); d.writeUTF(hashText("原始"))
+                d.writeBoolean(true); d.writeUTF("m1")
+                d.writeUTF("INCOMING"); d.writeUTF("verified-direction"); d.writeUTF("TEXT"); d.writeUTF("VERIFIED")
+                d.writeBoolean(true); d.writeUTF("原始")
+                d.writeBoolean(true); d.writeUTF("旧文字")
+                d.writeLong(1000L); d.writeLong(0L); d.writeInt(0)
+            }
+            val decoded = ConversationCodec.decode(bytes.toByteArray())
+            val row = decoded.histories.single().rows.single()
+            assertEquals("原始", row.rawText)
+            assertEquals("旧文字", row.textProjection)
+            assertEquals(Quality.VERIFIED, row.quality)
+            assertEquals(ProjectionCoverage.NONE, row.projectionCoverage)
+            assertNull(row.qualifiedText())
+            assertNull(ConversationCodec.decode(ConversationCodec.encode(decoded)).histories.single().rows.single().qualifiedText())
+        }
+    }
+
 }

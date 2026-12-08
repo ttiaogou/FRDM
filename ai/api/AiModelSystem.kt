@@ -62,9 +62,12 @@ class AiModelSystem internal constructor(private val repository: AiSettingsRepos
         if (!active()) return AiResult.Failure(AiError.CANCELLED)
         if (request.requestId.isBlank() || request.requestId.length > 256 || request.taskId.isBlank() ||
             request.taskId.length > 256 || messages.isEmpty() || messages.size > 30 ||
-            messages.last().role != AiRole.USER || messages.any { AiProtocol.safeText(it.text) == null })
+            messages.last().role != AiRole.USER)
             return AiResult.Failure(AiError.INVALID_CONTEXT)
-        val safeContext = messages.map { AiMessage(it.role, requireNotNull(AiProtocol.safeText(it.text))) }
+        val safeContext = messages.map { message ->
+            val text = AiProtocol.safeText(message.text) ?: return AiResult.Failure(AiError.INVALID_CONTEXT)
+            AiMessage(message.role, text)
+        }
         if (AiProtocol.blockedIncoming(safeContext.last().text)) return AiResult.Failure(AiError.SAFETY_BLOCKED)
         val snapshot = try { synchronized(lock) { repository.load() } }
             catch (_: Exception) { return AiResult.Failure(AiError.CONFIG_STORAGE_FAILED) }
