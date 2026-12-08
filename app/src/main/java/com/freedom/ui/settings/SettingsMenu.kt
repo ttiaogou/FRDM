@@ -12,6 +12,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
+import android.widget.Toast
 import com.freedom.R
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.horizontal
@@ -46,19 +47,7 @@ class SettingsMenu(
         val toggleRow = horizontal(context).apply {
             minimumHeight = context.dp(60)
             addView(label(context, "悬浮按钮", 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
-            val toggle = Switch(context).apply {
-                isChecked = floatingEnabled
-                minWidth = context.dp(52)
-                thumbTintList = ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(context.color(UiColors.forest), Color.WHITE)
-                )
-                trackTintList = ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(context.color(UiColors.lime), context.color(UiColors.divider))
-                )
-                setOnCheckedChangeListener { _, checked -> onFloatingChanged(checked) }
-            }
+            val toggle = menuSwitch(context, floatingEnabled, onFloatingChanged)
             addView(toggle)
         }
         body.addView(toggleRow, LinearLayout.LayoutParams(-1, context.dp(60)))
@@ -77,11 +66,11 @@ class SettingsMenu(
         body.addView(groupTitle(context, "权限", context.dp(24)))
         body.addView(statusRow(context, "Root授权", "暂未接入"))
         body.addView(line(context))
-        body.addView(statusRow(context, "无障碍服务", "暂不读取"))
+        body.addView(permissionRow(context, "无障碍服务"))
         body.addView(line(context))
-        body.addView(statusRow(context, "忽略电池优化", "暂不读取"))
+        body.addView(permissionRow(context, "忽略电池优化"))
         body.addView(line(context))
-        body.addView(statusRow(context, "通知发布", "暂不读取"))
+        body.addView(permissionRow(context, "通知发布"))
         scroll.addView(body, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -137,6 +126,39 @@ class SettingsMenu(
         minimumHeight = context.dp(66)
         isClickable = true
         setOnClickListener { onClick() }
+    }
+
+    private fun menuSwitch(context: Context, checked: Boolean, onChanged: ((Boolean) -> Unit)? = null) = Switch(context).apply {
+        isChecked = checked
+        minWidth = context.dp(52)
+        showText = false
+        thumbTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(context.color(UiColors.forest), Color.WHITE)
+        )
+        trackTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(context.color(UiColors.lime), context.color(UiColors.switchTrackOff))
+        )
+        if (onChanged != null) setOnCheckedChangeListener { _, value -> onChanged(value) }
+        else {
+            isEnabled = false
+            isClickable = false
+            isFocusable = false
+            isLongClickable = false
+        }
+    }
+
+    private fun permissionRow(context: Context, title: String) = horizontal(context).apply {
+        minimumHeight = context.dp(58)
+        addView(label(context, title, 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
+        addView(menuSwitch(context, false).apply {
+            contentDescription = "$title：状态未接入，开关仅为界面示意"
+        })
+        contentDescription = "$title：系统状态未接入"
+        setOnClickListener {
+            Toast.makeText(context, "权限开关仅为界面示意，未读取或申请系统权限", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun statusRow(context: Context, title: String, state: String) = horizontal(context).apply {

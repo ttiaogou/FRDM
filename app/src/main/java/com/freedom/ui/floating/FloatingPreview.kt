@@ -25,8 +25,9 @@ class FloatingPreview(
 ) : FrameLayout(context) {
     private val handleSize = context.dp(54)
     private val actionSize = context.dp(60)
-    private val radius = context.dp(94).toFloat()
+    private val radius = context.dp(92).toFloat()
     private var expanded = false
+    private var dismissTouch = false
     private var downX = 0f
     private var downY = 0f
     private var originX = 0f
@@ -45,7 +46,7 @@ class FloatingPreview(
             cornerRadius = context.dp(27).toFloat()
             setStroke(context.dp(1), context.color(UiColors.floatingOutline))
         }
-        elevation = context.dp(8).toFloat()
+        elevation = context.dp(9).toFloat()
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) = outline.setOval(0, 0, view.width, view.height)
         }
@@ -53,9 +54,9 @@ class FloatingPreview(
         setOnClickListener { if (!dragged) setExpanded(!expanded) }
     }
     private val visualizer = actionButton(R.drawable.ic_floating_visualizer, "节点检查预览",
-        UiColors.floatingGreenStart, UiColors.floatingGreenEnd) { onInspect() }
+        UiColors.floatingGreenStart, UiColors.floatingGreenEnd) { setExpanded(false); onInspect() }
     private val export = actionButton(R.drawable.ic_floating_export, "采集与导出预览",
-        UiColors.floatingExportStart, UiColors.floatingExportEnd) { onExport() }
+        UiColors.floatingExportStart, UiColors.floatingExportEnd) { setExpanded(false); onExport() }
 
     init {
         clipChildren = false
@@ -84,6 +85,29 @@ class FloatingPreview(
                 placeAction(export, offset, radius * .7071068f)
             }
         }
+    }
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            dismissTouch = false
+            if (expanded && listOf(handle, visualizer, export).none { child ->
+                    child.visibility == VISIBLE && event.x >= child.x && event.x < child.x + child.width &&
+                        event.y >= child.y && event.y < child.y + child.height
+                }) {
+                dismissTouch = true
+                setExpanded(false)
+                return true
+            }
+        }
+        return super.onInterceptTouchEvent(event)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!dismissTouch) return false
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            dismissTouch = false
+        }
+        return true
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

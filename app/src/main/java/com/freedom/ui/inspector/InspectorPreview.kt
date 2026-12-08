@@ -10,6 +10,8 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.PopupMenu
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
@@ -51,10 +53,12 @@ class InspectorPreview(context: Context, private val onExit: () -> Unit) : Frame
     private var contextMenuOpened = false
     private val drawing = NodeDrawing(context)
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(event: MotionEvent): Boolean = true
         override fun onLongPress(event: MotionEvent) {
+            if (regionMode) return
             val x = event.x / drawing.width.coerceAtLeast(1)
             val y = event.y / drawing.height.coerceAtLeast(1)
-            nodes.indices.reversed().firstOrNull { nodes[it].rect.contains(x, y) && it !in hidden }
+            nodes.indices.reversed().firstOrNull { nodes[it].rect.contains(x, y) && matches(it) }
                 ?.let { contextMenuOpened = true; showContextMenu(it) }
         }
     })
@@ -62,7 +66,8 @@ class InspectorPreview(context: Context, private val onExit: () -> Unit) : Frame
     private val countLabel = label(context, "全部", 12f, UiColors.forest, true, Gravity.CENTER)
     private val regionLabel = label(context, "框选区域", 11f, UiColors.accentDark, true, Gravity.CENTER)
     private val info = label(context, "合成页面示意，不读取其他应用节点\n点击示意边框查看合成属性；长按打开菜单。", 11f,
-        UiColors.inspectorInfo).apply {
+        android.R.color.white).apply {
+        maxLines = 12
         setPadding(context.dp(12), context.dp(10), context.dp(12), context.dp(10))
         background = context.roundedBackground(context.color(UiColors.inspectorPanel), 10f, context.color(UiColors.lime), 1f)
         setOnClickListener { infoVisible = !infoVisible; visibility = if (infoVisible) VISIBLE else GONE }
@@ -119,10 +124,11 @@ class InspectorPreview(context: Context, private val onExit: () -> Unit) : Frame
                 if (contextMenuOpened) { contextMenuOpened = false; return true }
                 if (regionMode) {
                     val next = RectF(startX, startY, x, y).normalized()
-                    if (next.width() >= context.dp(12) / drawing.width.toFloat() && next.height() >= context.dp(12) / drawing.height.toFloat()) region = next
+                    region = if (next.width() >= context.dp(12) / drawing.width.coerceAtLeast(1).toFloat() &&
+                        next.height() >= context.dp(12) / drawing.height.coerceAtLeast(1).toFloat()) next else null
                     regionMode = false
                 } else {
-                    val index = nodes.indices.reversed().firstOrNull { nodes[it].rect.contains(x, y) && it !in hidden } ?: -1
+                    val index = nodes.indices.reversed().firstOrNull { nodes[it].rect.contains(x, y) && matches(it) } ?: -1
                     selectedNode = if (selectedNode == index) -1 else index
                     updateInfo()
                 }
@@ -133,7 +139,7 @@ class InspectorPreview(context: Context, private val onExit: () -> Unit) : Frame
         return true
     }
 
-    private fun showFilters() {
+    private fun showFilters(onChanged: () -> Unit = {}) {
         var filterDialog: Dialog? = null
         val body = vertical(context).apply { setPadding(context.dp(18), context.dp(12), context.dp(18), context.dp(12)) }
         body.addView(label(context, "属性筛选", 18f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(42)))
@@ -145,7 +151,7 @@ class InspectorPreview(context: Context, private val onExit: () -> Unit) : Frame
             val check = android.widget.CheckBox(context).apply {
                 text = item; textSize = 14f; setTextColor(context.color(UiColors.forest)); isChecked = item in selected
                 buttonTintList = android.content.res.ColorStateList.valueOf(context.color(UiColors.limeDark))
-                setOnCheckedChangeListener { _, checked -> if (checked) selected.add(item) else selected.remove(item); updateLabels(); drawing.invalidate() }
+                setOnCheckedChangeListener { _, checked -> if (checked) selected.add(item) else selected.remove(item); updateLabels(); drawing.invalidate(); onChanged() }
             }
             row.addView(check, LinearLayout.LayoutParams(-1, context.dp(42)))
             list.addView(row); list.addView(line(context))
@@ -156,7 +162,8 @@ class InspectorPreview(context: Context, private val onExit: () -> Unit) : Frame
                 selected.clear()
                 filterDialog?.dismiss()
                 updateLabels(); drawing.invalidate()
-                showFilters()
+                onChanged()
+                showFilters(onChanged)
             }
         }
         body.addView(clear)
@@ -180,7 +187,7 @@ class InspectorPreview(context: Context, private val onExit: () -> Unit) : Frame
                     1 -> showTree()
                     2 -> { selectedNode = nodes[index].parent ?: index; updateInfo(); drawing.invalidate() }
                     3 -> { hidden.add(index); selectedNode = -1; updateInfo(); drawing.invalidate(); updateLabels() }
-                    4 -> { val rect = nodes[index].rect; hidden.addAll(nodes.indices.filter { nodes[it].rect == rect }); selectedNode = -1; updateLabels(); drawing.invalidate() }
+                    4 -> { val rect = nodes[index].rect; hidden.addAll(nodes.indices.filter { nodes[it].rect == rect }); selectedNode = -1; updateInfo(); updateLabels(); drawing.invalidate() }
                     5 -> Toast.makeText(context, "本阶段不保存布局文件", Toast.LENGTH_SHORT).show()
                     6 -> onExit()
                 }
@@ -195,24 +202,136 @@ class InspectorPreview(context: Context, private val onExit: () -> Unit) : Frame
 
     private fun showTree() {
         var dialog: Dialog? = null
-        val body = vertical(context).apply { setPadding(context.dp(16), context.dp(10), context.dp(16), context.dp(12)) }
-        body.addView(horizontal(context).apply {
-            addView(label(context, "布局层级 · 合成示意", 17f, UiColors.forest, true), LinearLayout.LayoutParams(0, context.dp(42), 1f))
-            addView(label(context, "×", 24f, UiColors.forest, gravity = Gravity.CENTER).apply {
-                minWidth = context.dp(40); minHeight = context.dp(42); setOnClickListener { dialog?.dismiss() }
-            })
-        })
-        nodes.forEachIndexed { index, node ->
-            val depth = generateSequence(node.parent) { nodes[it].parent }.count()
-            body.addView(label(context, "${"  ".repeat(depth)}▸ ${node.name}  (${node.attributes.substringBefore(" ·")})",
-                12f, if (index == selectedNode) UiColors.accentDark else UiColors.forest).apply {
-                minHeight = context.dp(34); setOnClickListener { selectedNode = index; updateInfo(); drawing.invalidate() }
-            })
+        val expanded = nodes.indices.filter { index -> nodes.any { it.parent == index } }.toMutableSet()
+        val body = vertical(context).apply {
+            setPadding(context.dp(9), context.dp(7), context.dp(9), context.dp(8))
+            background = context.roundedBackground(context.color(UiColors.inspectorMenu), 14f, context.color(UiColors.limeDark))
+            elevation = context.dp(14).toFloat()
         }
-        dialog = showUiDialog(context, body, .92f)
+        body.addView(horizontal(context).apply {
+            addView(label(context, "布局层级 · 合成示意", 14f, UiColors.forest, true), LinearLayout.LayoutParams(0, context.dp(40), 1f))
+            addView(label(context, "×", 24f, UiColors.muted, gravity = Gravity.CENTER).apply {
+                setOnClickListener { dialog?.dismiss() }
+            }, LinearLayout.LayoutParams(context.dp(32), context.dp(38)))
+        })
+        val filter = label(context, "筛选", 12f, UiColors.forest, true, Gravity.CENTER)
+        val count = label(context, "全部", 12f, UiColors.secondary, gravity = Gravity.CENTER)
+        body.addView(horizontal(context).apply {
+            addView(filter, LinearLayout.LayoutParams(context.dp(64), context.dp(34)))
+            addView(count, LinearLayout.LayoutParams(context.dp(48), context.dp(34)))
+        })
+        body.addView(label(context, "点击节点查看属性；点击 ▸/▾ 展开或折叠；长按打开菜单。", 10.5f, UiColors.muted))
+        val rows = vertical(context)
+        val treeScroll = ScrollView(context).apply {
+            isFillViewport = true
+            addView(rows, FrameLayout.LayoutParams(-2, -2))
+        }
+        body.addView(HorizontalScrollView(context).apply {
+            isFillViewport = true
+            addView(treeScroll, FrameLayout.LayoutParams(-2, -1))
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        val details = label(context, "选择一个节点查看完整属性。", 10f, UiColors.secondary).apply {
+            setTextIsSelectable(true)
+        }
+        body.addView(vertical(context).apply {
+            setPadding(context.dp(6), context.dp(5), context.dp(6), context.dp(2))
+            background = context.roundedBackground(context.color(UiColors.inspectorInfo), 8f)
+            addView(label(context, "节点信息", 11f, UiColors.secondary, true))
+            addView(ScrollView(context).apply { addView(details, FrameLayout.LayoutParams(-1, -2)) },
+                LinearLayout.LayoutParams(-1, context.dp(112)))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(7) })
+
+        fun render() {
+            rows.removeAllViews()
+            val matching = nodes.indices.filter { matches(it) }
+            val filtering = selected.isNotEmpty() || region != null
+            count.text = if (filtering) "${matching.size}/${nodes.size}" else "全部"
+            filter.text = if (selected.isEmpty()) "筛选" else "筛选·${selected.size}"
+            fun choose(index: Int) {
+                if (index in hidden) return
+                selectedNode = index
+                expanded.addAll(generateSequence(nodes[index].parent) { nodes[it].parent }.toList())
+                updateInfo()
+                drawing.invalidate()
+                render()
+            }
+            nodes.forEachIndexed { index, node ->
+                if (index in hidden || (filtering && index !in matching && matching.none { isAncestor(index, it) })) return@forEachIndexed
+                val ancestors = generateSequence(node.parent) { nodes[it].parent }.toList()
+                if (ancestors.any { it !in expanded && it !in hidden }) return@forEachIndexed
+                val children = nodes.indices.filter { nodes[it].parent == index && it !in hidden }
+                val row = horizontal(context).apply {
+                    setPadding(context.dp(ancestors.size * 18), 0, 0, 0)
+                    if (index == selectedNode) setBackgroundColor(context.color(UiColors.limeWash))
+                }
+                val toggle = label(context, if (children.isEmpty()) "·" else if (index in expanded) "▾" else "▸",
+                    14f, UiColors.secondary, gravity = Gravity.CENTER)
+                if (children.isNotEmpty()) toggle.setOnClickListener {
+                    if (!expanded.remove(index)) expanded.add(index)
+                    render()
+                }
+                row.addView(toggle, LinearLayout.LayoutParams(context.dp(26), context.dp(34)))
+                val title = label(context, "${node.name}  (${node.attributes.substringBefore(" ·")})", 12f,
+                    if (index == selectedNode) UiColors.accentDark else UiColors.forest).apply {
+                    minHeight = context.dp(34)
+                    setOnClickListener { choose(index) }
+                }
+                title.setOnLongClickListener {
+                    PopupMenu(context, title).apply {
+                        fun action(name: String, enabled: Boolean = true, invoke: () -> Unit) {
+                            menu.add(name).apply {
+                                isEnabled = enabled
+                                setOnMenuItemClickListener { invoke(); true }
+                            }
+                        }
+                        action("显示节点信息") { choose(index) }
+                        action("选择父节点", node.parent?.let { it !in hidden } == true) { node.parent?.let { choose(it) } }
+                        if (children.isNotEmpty()) {
+                            action("展开此节点及全部子节点") {
+                                expanded.addAll(nodes.indices.filter { it == index || isAncestor(index, it) })
+                                render()
+                            }
+                            action("折叠此节点的子节点") {
+                                expanded.removeAll(nodes.indices.filter { it == index || isAncestor(index, it) }.toSet())
+                                render()
+                            }
+                        }
+                        show()
+                    }
+                    true
+                }
+                row.addView(title, LinearLayout.LayoutParams(context.dp(285), -2))
+                rows.addView(row, LinearLayout.LayoutParams(-2, -2))
+                rows.addView(line(context))
+            }
+            details.text = if (selectedNode in nodes.indices && selectedNode !in hidden) info.text else "选择一个节点查看完整属性。"
+        }
+        filter.setOnClickListener {
+            showFilters {
+                nodes.indices.filter { matches(it) }.forEach { index ->
+                    expanded.addAll(generateSequence(nodes[index].parent) { nodes[it].parent }.toList())
+                }
+                render()
+            }
+        }
+        render()
+        dialog = showUiDialog(context, body, .92f, 0f)
+        val metrics = context.resources.displayMetrics
+        val available = (metrics.heightPixels - context.dp(112)).coerceAtLeast(context.dp(300))
+        val panelHeight = (metrics.heightPixels * .72f).toInt().coerceAtMost(available)
+        dialog?.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            attributes = attributes.apply { y = context.dp(72) }
+            setLayout((metrics.widthPixels - context.dp(24)).coerceAtLeast(context.dp(260)), panelHeight)
+        }
     }
 
     private fun updateLabels() {
+        if (selectedNode in nodes.indices && !matches(selectedNode)) {
+            selectedNode = -1
+            updateInfo()
+        }
         val count = nodes.indices.count { matches(it) }
         countLabel.text = if (selected.isEmpty() && region == null) "全部" else "$count/${nodes.size}"
         regionLabel.text = if (region != null) "清除区域 ×" else "框选区域"
@@ -223,7 +342,7 @@ class InspectorPreview(context: Context, private val onExit: () -> Unit) : Frame
     private fun matches(index: Int): Boolean {
         val node = nodes[index]
         val byFilter = selected.isEmpty() || selected.all { node.attributes.contains(it) || node.name.contains(it) }
-        val byRegion = region?.contains(node.rect.centerX(), node.rect.centerY()) ?: true
+        val byRegion = region?.contains(node.rect) ?: true
         return byFilter && byRegion && index !in hidden
     }
 
@@ -251,28 +370,31 @@ class InspectorPreview(context: Context, private val onExit: () -> Unit) : Frame
             super.onDraw(canvas)
             val sx = width.toFloat(); val sy = height.toFloat()
             nodes.forEachIndexed { index, node ->
-                if (index in hidden || !matches(index)) return@forEachIndexed
-                val rect = RectF(node.rect.left * sx, node.rect.top * sy, node.rect.right * sx, node.rect.bottom * sy)
                 val ancestor = selectedNode >= 0 && isAncestor(index, selectedNode)
-                paint.style = Paint.Style.FILL
-                paint.color = context.color(if (index == selectedNode) UiColors.inspectorSelectedFill else UiColors.inspectorNode)
-                canvas.drawRoundRect(rect, context.dp(4).toFloat(), context.dp(4).toFloat(), paint)
+                if (index in hidden || (!matches(index) && index != selectedNode && !ancestor)) return@forEachIndexed
+                val rect = RectF(node.rect.left * sx, node.rect.top * sy, node.rect.right * sx, node.rect.bottom * sy)
+                if (index == selectedNode) {
+                    paint.style = Paint.Style.FILL
+                    paint.color = context.color(UiColors.inspectorSelectedFill)
+                    canvas.drawRoundRect(rect, context.dp(4).toFloat(), context.dp(4).toFloat(), paint)
+                }
                 paint.style = Paint.Style.STROKE
                 val filtered = selected.isNotEmpty() || region != null
-                paint.strokeWidth = context.dp(when {
+                paint.strokeWidth = (when {
                     index == selectedNode -> 3.2f
                     ancestor -> 1.8f
                     filtered -> 2.4f
                     else -> 1.15f
-                }).toFloat()
+                }) * resources.displayMetrics.density
                 val outline = when {
                     index == selectedNode -> UiColors.inspectorSelected
                     ancestor -> UiColors.inspectorParent
                     filtered -> UiColors.inspectorMatch
-                    else -> UiColors.inspectorParent
+                    else -> UiColors.inspectorNode
                 }
                 paint.color = context.color(outline)
-                canvas.drawRoundRect(rect, context.dp(4).toFloat(), context.dp(4).toFloat(), paint)
+                if (index == selectedNode) canvas.drawRoundRect(rect, context.dp(4).toFloat(), context.dp(4).toFloat(), paint)
+                else canvas.drawRect(rect, paint)
                 if (index == selectedNode) {
                     paint.style = Paint.Style.FILL
                     paint.textSize = context.dp(12).toFloat()
@@ -282,7 +404,7 @@ class InspectorPreview(context: Context, private val onExit: () -> Unit) : Frame
                     paint.color = context.color(UiColors.inspectorPanel)
                     canvas.drawRoundRect(rect.left, tagTop, rect.left + tagWidth, tagTop + context.dp(22),
                         context.dp(4).toFloat(), context.dp(4).toFloat(), paint)
-                    paint.color = context.color(UiColors.inspectorInfo)
+                    paint.color = android.graphics.Color.WHITE
                     canvas.drawText(tag, rect.left + context.dp(7), tagTop + context.dp(15), paint)
                 }
             }

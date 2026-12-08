@@ -3,6 +3,7 @@ package com.freedom.ui.home
 import android.content.res.ColorStateList
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -43,11 +44,38 @@ class HomePage(
     private var targetName = "陌陌"
     private var customPackage = ""
     private var previewStopped = false
+    private var edgeTracking = false
+    private var edgeDownX = 0f
+    private var edgeDownY = 0f
 
     init {
         orientation = VERTICAL
         setBackgroundColor(context.color(UiColors.background))
         build()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                edgeDownX = event.x
+                edgeDownY = event.y
+                edgeTracking = edgeDownX <= context.dp(26) && onOpenMenu != null
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> edgeTracking = false
+            MotionEvent.ACTION_UP -> {
+                val open = edgeTracking && event.x - edgeDownX >= context.dp(72) &&
+                    kotlin.math.abs(event.y - edgeDownY) < context.dp(72)
+                edgeTracking = false
+                if (open) {
+                    val cancel = MotionEvent.obtain(event)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    try { super.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
+                    onOpenMenu?.invoke()
+                    return true
+                }
+            }
+        }
+        return super.dispatchTouchEvent(event) || edgeTracking
     }
 
     private fun build() {
