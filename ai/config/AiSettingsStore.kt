@@ -14,19 +14,37 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal const val CONSENT_VERSION = 1
-
 internal class StoredSettings(
     val model: ModelSettings = ModelSettings(),
     val key: String = "",
     val personalization: Personalization = Personalization(),
-    val consentVersion: Int = 0,
-    val consentAt: Long = 0L,
     val revision: Long = 0L
 ) {
-    val granted get() = consentVersion == CONSENT_VERSION && consentAt > 0
+    fun publicSettings() = AiSettings(model, key.length, personalization)
+}
 
-    fun publicSettings() = AiSettings(model, key.isNotEmpty(), personalization, granted)
+/** Decode authenticated settings; legacy explicitly disabled keys must be re-entered. */
+internal fun decodeStoredSettings(j: JSONObject): StoredSettings {
+    val format = j.getInt("format")
+    check(format in 1..3)
+    val model = ModelSettings(
+        AiProvider.valueOf(j.getString("provider")), j.getString("address"),
+        j.getString("model"), j.getInt("timeout")
+    ).normalized()
+    val secret = j.getString("key")
+    require(secret.length <= 8192 && secret.none { Character.isISOControl(it) })
+    val ids = j.getJSONArray("styles")
+    val key = if (format == 3) secret else {
+        // Read retired fields only at the legacy format boundary; never enable a previously denied configuration.
+        val version = j.getInt("consentVersion")
+        val at = j.getLong("consentAt")
+        if (version == 1 && at > 0) secret else ""
+    }
+    return StoredSettings(
+        model, key,
+        Personalization(List(ids.length()) { ids.getString(it) }, j.getString("custom")),
+        j.getLong("revision")
+    )
 }
 
 internal interface AiSettingsRepository {
@@ -82,23 +100,7 @@ internal class AiSettingsStore(
         cipher.updateAAD(aad)
         val raw = cipher.doFinal(bytes.copyOfRange(13, bytes.size))
         try {
-            val j = JSONObject(String(raw, Charsets.UTF_8))
-            check(j.getInt("format") in 1..2)
-            val model = ModelSettings(
-                AiProvider.valueOf(j.getString("provider")), j.getString("address"),
-                j.getString("model"), j.getInt("timeout")
-            ).normalized()
-            val secret = j.getString("key")
-            require(secret.length <= 8192 && secret.none { Character.isISOControl(it) })
-            val ids = j.getJSONArray("styles")
-            return StoredSettings(
-                model, secret,
-                Personalization(
-                    List(ids.length()) { ids.getString(it) },
-                    j.getString("custom")
-                ),
-                j.getInt("consentVersion"), j.getLong("consentAt"), j.getLong("revision")
-            )
+            return decodeStoredSettings(JSONObject(String(raw, Charsets.UTF_8)))
         } finally {
             raw.fill(0)
         }
@@ -109,7 +111,7 @@ internal class AiSettingsStore(
         val value = transform(load())
         val m = value.model
         val raw = JSONObject()
-            .put("format", 2)
+            .put("format", 3)
             .put("provider", m.provider.name)
             .put("address", m.address)
             .put("model", m.model)
@@ -117,8 +119,6 @@ internal class AiSettingsStore(
             .put("key", value.key)
             .put("styles", JSONArray(value.personalization.ids))
             .put("custom", value.personalization.custom)
-            .put("consentVersion", value.consentVersion)
-            .put("consentAt", value.consentAt)
             .put("revision", value.revision)
             .toString()
             .toByteArray(Charsets.UTF_8)
@@ -150,9 +150,7 @@ internal class AiSettingsStore(
                 actual.model.same(value.model) &&
                 actual.key == value.key &&
                 actual.personalization.ids == value.personalization.ids &&
-                actual.personalization.custom == value.personalization.custom &&
-                actual.consentVersion == value.consentVersion &&
-                actual.consentAt == value.consentAt
+                actual.personalization.custom == value.personalization.custom
         ) { "CONFIG_VERIFY_FAILED" }
         return actual
     }

@@ -197,9 +197,8 @@ sealed interface KeyChange {
 
 class AiSettings(
     val model: ModelSettings,
-    val hasKey: Boolean,
-    val personalization: Personalization,
-    val cloudGranted: Boolean
+    val keyLength: Int,
+    val personalization: Personalization
 )
 
 enum class AiRole { USER, ASSISTANT }
@@ -225,7 +224,6 @@ enum class AiError {
     CANCELLED,
     CONFIG_STORAGE_FAILED,
     NOT_CONFIGURED,
-    CLOUD_NOT_AUTHORIZED,
     SAFETY_BLOCKED,
     HTTP_401,
     HTTP_403,

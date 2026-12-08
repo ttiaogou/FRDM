@@ -188,32 +188,10 @@ class AiModelPage(
                 label(context, "API Key", 14f, UiColors.forest, true),
                 LinearLayout.LayoutParams(-1, context.dp(34)).apply { topMargin = context.dp(12) }
             )
-            caption(if (settings.hasKey) "当前状态：已加密保存" else "当前状态：未设置")
-            field(if (settings.hasKey) "•••••••• · 点击编辑" else "未设置 · 点击编辑") {
-                editText("API Key（留空保存将清除）", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, 8192, true) {
+            field("*".repeat(settings.keyLength)) {
+                editText("API Key", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, 8192, true) {
                     save(key = if (it.isBlank()) KeyChange.Clear else KeyChange.Replace(it))
                 }
-            }
-            caption("密钥不回显；更换服务商或地址会清除旧密钥及授权。")
-            caption("云端对话处理授权")
-            column.addView(
-                label(
-                    context,
-                    "启用后，合格聊天文字和提示词将经脱敏发送至上述 HTTPS 服务商生成草稿。默认关闭，可随时撤回。保存配置本身不会发起模型请求。",
-                    12f, UiColors.secondary
-                ),
-                LinearLayout.LayoutParams(-1, -2)
-            )
-            field(if (settings.cloudGranted) "已授权 · 点击撤回" else "未授权 · 点击授权") {
-                if (settings.cloudGranted) change({ ai.setCloudConsent(false) }, true)
-                else android.app.AlertDialog
-                    .Builder(context)
-                    .setTitle("授权云端模型处理")
-                    .setMessage("同意将合格聊天文字及提示词发送给当前配置的模型服务商？")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("同意") { _, _ -> change({ ai.setCloudConsent(true) }, true) }
-                    .show()
-                    .also { dialog = it }
             }
             addView(column, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
         }
@@ -270,6 +248,12 @@ class AiModelPage(
             background = context.roundedBackground(context.color(UiColors.surface), 10f, context.color(UiColors.divider))
         }
         content.addView(input, LinearLayout.LayoutParams(-1, context.dp(52)))
+        if (secret) {
+            content.addView(
+                label(context, "保存密钥即允许向当前服务商发送脱敏对话；留空关闭。", 12f, UiColors.secondary),
+                LinearLayout.LayoutParams(-1, -2)
+            )
+        }
         content.addView(
             horizontal(context).apply {
                 gravity = Gravity.END

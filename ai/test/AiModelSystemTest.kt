@@ -30,7 +30,6 @@ class AiModelSystemTest {
         }, { waits += it; onDelay() }, { 100L }, { facts += it })
         fun configure() {
             system.saveModel(ModelSettings(), KeyChange.Replace("unit-test-key"))
-            system.setCloudConsent(true)
         }
         fun body(text: String) = WireResult.Body(text, AiMetadata(AiProvider.DEEPSEEK, "deepseek-flash"))
         fun request(current: () -> Boolean = { true }) = AiRequest("request1", "task1",
@@ -134,7 +133,6 @@ class AiModelSystemTest {
         for (provider in listOf(AiProvider.OPENAI, AiProvider.DEEPSEEK)) {
             val f = Fixture(); f.configure()
             f.system.saveModel(ModelSettings(provider), KeyChange.Replace("test-key"))
-            f.system.setCloudConsent(true)
             repeat(3) { f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT)) }
             val request = AiRequest("privacy", "task", listOf(
                 AiMessage(AiRole.USER, "密码是 secret123"),
@@ -211,24 +209,61 @@ class AiModelSystemTest {
             assertTrue(runCatching { ModelSettings(address = address) }.isFailure)
         }
         val f = Fixture(); f.configure()
-        assertTrue(f.system.settings().hasKey)
-        assertTrue(f.system.settings().cloudGranted)
+        assertEquals("unit-test-key".length, f.system.settings().keyLength)
         val changed = f.system.saveModel(ModelSettings(AiProvider.OPENAI))
-        assertFalse(changed.hasKey); assertFalse(changed.cloudGranted)
-        assertTrue(runCatching { f.system.setCloudConsent(true) }.isFailure)
+        assertEquals(0, changed.keyLength)
+        assertEquals(AiError.NOT_CONFIGURED, (f.system.generate(f.request()) as AiResult.Failure).code)
+        assertTrue(f.payloads.isEmpty())
         f.system.saveModel(ModelSettings(AiProvider.OPENAI), KeyChange.Replace("new"))
-        f.system.setCloudConsent(true)
-        assertFalse(f.system.saveModel(ModelSettings(AiProvider.OPENAI, address = "https://other.example.org")).hasKey)
+        assertEquals(0, f.system.saveModel(ModelSettings(AiProvider.OPENAI, address = "https://other.example.org")).keyLength)
+        assertEquals(AiError.NOT_CONFIGURED, (f.system.generate(f.request()) as AiResult.Failure).code)
+        assertTrue(f.payloads.isEmpty())
     }
 
-    @Test fun consentDefaultsToDeniedAndRevocationStopsNetwork() {
+    @Test fun keySaveEnablesAndClearStopsNetwork() {
         val f = Fixture()
-        f.system.saveModel(ModelSettings(), KeyChange.Replace("key"))
-        assertEquals(AiError.CLOUD_NOT_AUTHORIZED, (f.system.generate(f.request()) as AiResult.Failure).code)
-        f.system.setCloudConsent(true)
-        f.system.setCloudConsent(false)
-        assertEquals(AiError.CLOUD_NOT_AUTHORIZED, (f.system.generate(f.request()) as AiResult.Failure).code)
+        assertEquals(AiError.NOT_CONFIGURED, (f.system.generate(f.request()) as AiResult.Failure).code)
         assertTrue(f.payloads.isEmpty())
+        assertEquals(3, f.system.saveModel(ModelSettings(), KeyChange.Replace("key")).keyLength)
+        assertTrue(f.payloads.isEmpty()) // Saving does not send a request.
+        f.replies.add(f.reply())
+        assertTrue(f.system.generate(f.request()) is AiResult.Decision)
+        assertEquals(1, f.payloads.size)
+        assertEquals(0, f.system.saveModel(ModelSettings(), KeyChange.Clear).keyLength)
+        assertEquals(AiError.NOT_CONFIGURED, (f.system.generate(f.request()) as AiResult.Failure).code)
+        assertEquals(1, f.payloads.size)
+        assertEquals(0, f.system.saveModel(ModelSettings(), KeyChange.Replace("   ")).keyLength)
+    }
+
+    @Test fun legacyDeniedKeysDoNotSilentlyEnableCloudRequests() {
+        val json = JSONObject()
+            .put("format", 2)
+            .put("provider", AiProvider.DEEPSEEK.name)
+            .put("address", ModelSettings().address)
+            .put("model", ModelSettings().model)
+            .put("timeout", ModelSettings().timeoutMillis)
+            .put("key", "legacy-key")
+            .put("styles", org.json.JSONArray(Personalization().ids))
+            .put("custom", "保持礼貌")
+            .put("revision", 9)
+            .put("consentVersion", 0)
+            .put("consentAt", 0)
+        for (format in 1..2) {
+            json.put("format", format).put("consentVersion", 0).put("consentAt", 0)
+            val f = Fixture()
+            f.store.stored = decodeStoredSettings(json)
+            assertEquals(0, f.system.settings().keyLength)
+            assertEquals("保持礼貌", f.system.settings().personalization.custom)
+            assertEquals(9L, f.store.stored.revision)
+            assertEquals(AiError.NOT_CONFIGURED, (f.system.generate(f.request()) as AiResult.Failure).code)
+            assertTrue(f.payloads.isEmpty())
+            json.put("consentVersion", 1).put("consentAt", 1)
+            assertEquals("legacy-key".length, decodeStoredSettings(json).publicSettings().keyLength)
+        }
+        json.put("format", 3)
+        json.remove("consentVersion")
+        json.remove("consentAt")
+        assertEquals("legacy-key".length, decodeStoredSettings(json).publicSettings().keyLength)
     }
 
     @Test fun oneTechnicalFallbackUsesSameContextAndExactDelay() {
@@ -311,8 +346,8 @@ class AiModelSystemTest {
         assertEquals(AiError.CANCELLED, (f.system.generate(f.request { active }) as AiResult.Failure).code)
         assertEquals(1, f.payloads.size)
         f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT))
-        f.onDelay = { f.system.setCloudConsent(false) }
-        assertEquals(AiError.CLOUD_NOT_AUTHORIZED, (f.system.generate(f.request()) as AiResult.Failure).code)
+        f.onDelay = { f.system.saveModel(ModelSettings(), KeyChange.Clear) }
+        assertEquals(AiError.NOT_CONFIGURED, (f.system.generate(f.request()) as AiResult.Failure).code)
         assertEquals(2, f.payloads.size)
         val third = Fixture(); third.configure()
         third.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT))

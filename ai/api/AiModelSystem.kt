@@ -38,11 +38,8 @@ class AiModelSystem internal constructor(
                                     require(it.length <= 8192 && it.none { c -> Character.isISOControl(c) }) { "INVALID_KEY" }
                                 }.trim()
                     }
-                    val retainConsent = previous.granted && sameEndpoint && key == previous.key
                     StoredSettings(
-                        next, key, previous.personalization,
-                        if (retainConsent) previous.consentVersion else 0, if (retainConsent) previous.consentAt else 0,
-                        previous.revision + 1
+                        next, key, previous.personalization, previous.revision + 1
                     )
                 }.publicSettings()
         }
@@ -52,21 +49,7 @@ class AiModelSystem internal constructor(
             repository
                 .update { previous ->
                     StoredSettings(
-                        previous.model, previous.key, value, previous.consentVersion,
-                        previous.consentAt, previous.revision + 1
-                    )
-                }.publicSettings()
-        }
-
-    fun setCloudConsent(granted: Boolean): AiSettings =
-        synchronized(lock) {
-            repository
-                .update { previous ->
-                    require(!granted || ready(previous)) { "NOT_CONFIGURED" }
-                    StoredSettings(
-                        previous.model, previous.key, previous.personalization,
-                        if (granted) CONSENT_VERSION else 0, if (granted) now().coerceAtLeast(1) else 0,
-                        previous.revision + 1
+                        previous.model, previous.key, value, previous.revision + 1
                     )
                 }.publicSettings()
         }
@@ -115,7 +98,6 @@ class AiModelSystem internal constructor(
             return AiResult.Failure(AiError.CONFIG_STORAGE_FAILED)
         }
         if (!ready(snapshot)) return AiResult.Failure(AiError.NOT_CONFIGURED)
-        if (!snapshot.granted) return AiResult.Failure(AiError.CLOUD_NOT_AUTHORIZED)
         if (AiProtocol.blockedIncoming(snapshot.personalization.custom))
             return AiResult.Failure(AiError.SAFETY_BLOCKED)
 
@@ -126,7 +108,7 @@ class AiModelSystem internal constructor(
             } catch (_: Exception) {
                 return AiError.CONFIG_STORAGE_FAILED
             }
-            if (!live.granted || live.consentAt != snapshot.consentAt) return AiError.CLOUD_NOT_AUTHORIZED
+            if (!ready(live)) return AiError.NOT_CONFIGURED
             if (!live.model.same(snapshot.model) || live.key != snapshot.key || live.revision != snapshot.revision)
                 return AiError.CANCELLED
             return null
@@ -196,7 +178,7 @@ class AiModelSystem internal constructor(
                     fact(attempt, response.code.name, fields + ("transient" to response.transient.toString()))
                     if (response.code in setOf(
                             AiError.CANCELLED, AiError.SAFETY_BLOCKED, AiError.INVALID_CONTEXT,
-                            AiError.CLOUD_NOT_AUTHORIZED, AiError.CONFIG_STORAGE_FAILED, AiError.NOT_CONFIGURED
+                            AiError.CONFIG_STORAGE_FAILED, AiError.NOT_CONFIGURED
                         )
                     )
                         return AiResult.Failure(response.code, attempt, response.transient, metadata)
