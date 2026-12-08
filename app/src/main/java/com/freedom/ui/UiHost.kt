@@ -18,10 +18,13 @@ import com.freedom.ui.settings.SettingsMenu
 class UiHost(
     context: Context,
     private val onExport: () -> Unit,
+    initialFloatingEnabled: Boolean,
+    private val onUiEvent: (String, Boolean, String) -> Unit,
     private val onOcrImagePicker: () -> Boolean,
     private val allowOcrActivityWake: () -> Boolean,
 ) : FrameLayout(context) {
-    private var floatingPreviewEnabled = true
+    private var floatingPreviewEnabled = initialFloatingEnabled
+    val isFloatingEnabled: Boolean get() = floatingPreviewEnabled
     private lateinit var homePage: HomePage
     private var currentPage: android.view.View? = null
     private var ocrScreens: OcrPreviewScreens? = null
@@ -65,14 +68,32 @@ class UiHost(
         display(PersonalizationPage(context, (context.applicationContext as com.freedom.FreedomApplication).aiModel) { display(homePage) })
     }
 
-    private fun openMenu() {
-        if (settingsMenu?.isShowing == true) return
-        settingsMenu = SettingsMenu(context, floatingPreviewEnabled,
+    val isSettingsOpen: Boolean get() = settingsMenu?.isClosing == false
+
+    fun restoreSettings() = openMenu(false)
+
+    fun closeSettings(): Boolean {
+        val menu = settingsMenu ?: return false
+        menu.close()
+        return true
+    }
+
+    private fun openMenu(animate: Boolean = true) {
+        if (settingsMenu != null) return
+        val panelWidth = ((width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels) * 0.86f).toInt()
+        val menu = SettingsMenu(context, floatingPreviewEnabled, panelWidth,
+            onUiEvent = onUiEvent,
+            onClosed = { closed ->
+                removeView(closed)
+                if (settingsMenu === closed) settingsMenu = null
+            },
             onFloatingChanged = { enabled ->
                 floatingPreviewEnabled = enabled
                 val floating = getChildAt(1) as? FloatingPreview
-                if (enabled && floating == null && currentPage !is InspectorPreview) attachFloatingPreview()
-                else if (!enabled && floating != null) removeView(floating)
+                if (enabled && floating == null && currentPage !is InspectorPreview) {
+                    attachFloatingPreview()
+                    settingsMenu?.bringToFront()
+                } else if (!enabled && floating != null) removeView(floating)
             },
             onDestination = { destination ->
                 when (destination) {
@@ -90,7 +111,10 @@ class UiHost(
                     }
                 }
             }
-        ).also { it.show() }
+        )
+        settingsMenu = menu
+        addView(menu, LayoutParams(-1, -1))
+        menu.open(animate)
     }
 
     private fun showExport() { ExportPreview(context, onExport = onExport).show() }
@@ -103,7 +127,7 @@ class UiHost(
     }
 
     fun dispose() {
-        settingsMenu?.dismiss()
+        settingsMenu?.let { removeView(it) }
         settingsMenu = null
         ocrScreens?.dispose()
         ocrScreens = null

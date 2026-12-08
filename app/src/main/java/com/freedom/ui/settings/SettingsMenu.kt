@@ -1,13 +1,11 @@
 package com.freedom.ui.settings
 
-import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
-import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -28,15 +26,28 @@ enum class MenuDestination { AI_MODEL, CALIBRATION, OCR }
 class SettingsMenu(
     context: Context,
     floatingEnabled: Boolean,
+    private val panelWidth: Int,
+    private val onUiEvent: (String, Boolean, String) -> Unit,
+    private val onClosed: (SettingsMenu) -> Unit,
     private val onFloatingChanged: (Boolean) -> Unit,
     private val onDestination: (MenuDestination) -> Unit
-) {
-    private val dialog = Dialog(context)
+) : FrameLayout(context) {
+    private val root = vertical(context)
+    private val scrim = View(context)
+    var isClosing = false
+        private set
     private val accessibility = AccessibilityAccess.client(context)
     private val accessibilityToggle = menuSwitch(context, false)
 
     init {
-        val root = vertical(context)
+        isClickable = true
+        scrim.setBackgroundColor(Color.BLACK)
+        scrim.alpha = 0f
+        scrim.contentDescription = "关闭配置菜单"
+        scrim.setOnClickListener { close() }
+        addView(scrim, LayoutParams(-1, -1))
+        root.isClickable = true
+        root.translationX = -panelWidth.toFloat()
         root.background = panelBackground(context)
         root.elevation = context.dp(12).toFloat()
         root.clipToOutline = true
@@ -50,21 +61,24 @@ class SettingsMenu(
         val toggleRow = horizontal(context).apply {
             minimumHeight = context.dp(60)
             addView(label(context, "悬浮按钮", 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
-            val toggle = menuSwitch(context, floatingEnabled, onFloatingChanged)
+            val toggle = menuSwitch(context, floatingEnabled) { enabled ->
+                onFloatingChanged(enabled)
+                onUiEvent("settings.floating", true, "Floating preview enabled: $enabled")
+            }
             addView(toggle)
         }
         body.addView(toggleRow, LinearLayout.LayoutParams(-1, context.dp(60)))
         body.addView(line(context))
         body.addView(actionRow(context, "AI 模型配置", "管理模型 API、密钥与云端处理授权", "管理  ›") {
-            dialog.dismiss(); onDestination(MenuDestination.AI_MODEL)
+            close(MenuDestination.AI_MODEL)
         })
         body.addView(line(context))
         body.addView(actionRow(context, "自动采样路径偏移频率", "未采样说明使用保守估算", "采样  ›") {
-            dialog.dismiss(); onDestination(MenuDestination.CALIBRATION)
+            close(MenuDestination.CALIBRATION)
         })
         body.addView(line(context))
         body.addView(actionRow(context, "OCR插件", "管理已安装及可获取的 OCR 插件", "管理  ›") {
-            dialog.dismiss(); onDestination(MenuDestination.OCR)
+            close(MenuDestination.OCR)
         })
         body.addView(groupTitle(context, "权限", context.dp(24)))
         body.addView(statusRow(context, "Root授权", "暂未接入"))
@@ -77,38 +91,47 @@ class SettingsMenu(
         scroll.addView(body, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        val panelWidth = (context.resources.displayMetrics.widthPixels * 0.86f).toInt()
-        root.translationX = -panelWidth.toFloat()
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
-        dialog.setContentView(root)
-        dialog.setCanceledOnTouchOutside(true)
-        dialog.window?.apply {
-            setBackgroundDrawableResource(android.R.color.transparent)
-            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(0.24f)
-            setGravity(Gravity.START or Gravity.TOP)
-            setLayout(panelWidth, WindowManager.LayoutParams.MATCH_PARENT)
-            setWindowAnimations(0)
-        }
-        dialog.setOnShowListener {
-            root.post {
-                if (dialog.isShowing) root.animate().translationX(0f).setDuration(220L).start()
-            }
-        }
+        addView(root, LayoutParams(panelWidth, -1, Gravity.LEFT or Gravity.TOP))
     }
 
-    val isShowing: Boolean get() = dialog.isShowing
-
-    fun show() {
+    fun open(animate: Boolean) {
+        onUiEvent("settings.open", true, if (animate) "Side panel opening" else "Side panel restored")
         refreshAuthorization()
-        dialog.show()
+        if (animate) {
+            scrim.animate().alpha(0.24f).setDuration(220L).start()
+            root.animate().translationX(0f).setDuration(220L).withEndAction {
+                onUiEvent("settings.opened", true, "Side panel animation completed")
+            }.start()
+        } else {
+            root.translationX = 0f
+            scrim.alpha = 0.24f
+            onUiEvent("settings.opened", true, "Side panel restored without animation")
+        }
     }
 
     fun onHostResumed() {
-        if (isShowing) refreshAuthorization()
+        if (!isClosing) refreshAuthorization()
     }
 
-    fun dismiss() = dialog.dismiss()
+    fun close(destination: MenuDestination? = null) {
+        if (isClosing) return
+        isClosing = true
+        onUiEvent("settings.close", true, if (destination == null) "User closed side panel" else "User selected destination")
+        root.animate().cancel()
+        scrim.animate().cancel()
+        scrim.animate().alpha(0f).setDuration(220L).start()
+        root.animate().translationX(-panelWidth.toFloat()).setDuration(220L).withEndAction {
+            onClosed(this)
+            onUiEvent("settings.closed", true, "Side panel removed")
+            destination?.let(onDestination)
+        }.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        root.animate().cancel()
+        scrim.animate().cancel()
+        super.onDetachedFromWindow()
+    }
 
     private fun refreshAuthorization() {
         val authorization = accessibility.status().authorization
@@ -119,6 +142,8 @@ class SettingsMenu(
         }
         accessibilityToggle.isChecked = authorization == AccessibilityAuthorization.GRANTED
         accessibilityToggle.contentDescription = "无障碍服务：$state，打开系统设置"
+        onUiEvent("settings.accessibility.status", authorization != AccessibilityAuthorization.UNKNOWN,
+            "Authorization: ${authorization.name}")
     }
 
     private fun header(context: Context): View = FrameLayout(context).apply {
@@ -131,7 +156,7 @@ class SettingsMenu(
         addView(title, FrameLayout.LayoutParams(-1, -1))
         val close = label(context, "×", 30f, UiColors.forest, gravity = Gravity.CENTER)
         addView(close, FrameLayout.LayoutParams(context.dp(42), context.dp(42), Gravity.END or Gravity.CENTER_VERTICAL))
-        close.setOnClickListener { dialog.dismiss() }
+        close.setOnClickListener { this@SettingsMenu.close() }
         setPadding(context.dp(22), 0, context.dp(18), 0)
     }
 
@@ -184,7 +209,9 @@ class SettingsMenu(
             refreshAuthorization()
             try {
                 context.startActivity(accessibility.accessibilitySettingsIntent())
+                onUiEvent("settings.accessibility.open", true, "System accessibility settings launched")
             } catch (_: android.content.ActivityNotFoundException) {
+                onUiEvent("settings.accessibility.open", false, "System accessibility settings unavailable")
                 Toast.makeText(context, "无法打开系统无障碍设置", Toast.LENGTH_SHORT).show()
             }
         }

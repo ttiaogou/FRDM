@@ -22,7 +22,8 @@ import java.security.MessageDigest
 
 class MainActivity : Activity() {
     private var observation: Observation? = null
-    private var pendingExport: File? = null
+    private var choosingExportPath = false
+    private var exportDestination: Uri? = null
     private var exportHandle: ObservationExportHandle? = null
     private var saving = false
     @Volatile private var destroyed = false
@@ -32,8 +33,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         observation = try { Observation.forProcess(File(filesDir, "observation")) } catch (_: Exception) { null }
-        val savedName = savedInstanceState?.getString("observation_export_file")
-        if (savedName != null && EXPORT_NAME.matches(savedName)) pendingExport = File(File(filesDir, "observation/export"), savedName)
+        choosingExportPath = savedInstanceState?.getBoolean("choosing_export_path") == true
         lifecycleEvent("created")
         window.statusBarColor = getColor(UiColors.background)
         window.navigationBarColor = getColor(UiColors.background)
@@ -47,10 +47,15 @@ class MainActivity : Activity() {
         uiHost = UiHost(
             this,
             onExport = ::exportObservation,
+            initialFloatingEnabled = savedInstanceState?.getBoolean("floating_enabled", true) ?: true,
+            onUiEvent = { event, success, detail ->
+                uiEvent(event, if (success) ObservationResult.SUCCESS else ObservationResult.FAILURE, detail)
+            },
             onOcrImagePicker = ::launchOcrImagePicker,
             allowOcrActivityWake = { foregroundResumed && hasWindowFocus() && !isFinishing && !isDestroyed },
         )
         setContentView(requireNotNull(uiHost))
+        if (savedInstanceState?.getBoolean("settings_open") == true) uiHost?.restoreSettings()
     }
 
     override fun onStart() { super.onStart(); lifecycleEvent("started") }
@@ -67,8 +72,8 @@ class MainActivity : Activity() {
         // Activity recreation is not a process exit; the process owns the observation session.
         exportHandle?.close()
         exportHandle = null
-        if (!isChangingConfigurations) discardAsync(pendingExport)
-        pendingExport = null
+        exportDestination?.let { discardDocumentAsync(it) }
+        exportDestination = null
         super.onDestroy()
     }
 
@@ -78,20 +83,61 @@ class MainActivity : Activity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        pendingExport?.let { outState.putString("observation_export_file", it.name) }
+        outState.putBoolean("choosing_export_path", choosingExportPath)
+        outState.putBoolean("settings_open", uiHost?.isSettingsOpen == true)
+        outState.putBoolean("floating_enabled", uiHost?.isFloatingEnabled ?: true)
         super.onSaveInstanceState(outState)
     }
 
+    @Deprecated("Platform Activity back handling")
+    override fun onBackPressed() {
+        if (uiHost?.closeSettings() != true) super.onBackPressed()
+    }
+
+    private fun uiEvent(event: String, result: ObservationResult, detail: String) {
+        observation?.submit(ObservationRecord(
+            if (result == ObservationResult.FAILURE) ObservationLevel.WARN else ObservationLevel.INFO,
+            "app.ui", event, result, message = detail, nonSensitiveContentConfirmed = true))
+    }
+
     private fun exportObservation() {
-        if (exportHandle != null || pendingExport != null || saving) {
+        uiEvent("export.clicked", ObservationResult.SUCCESS, "Comprehensive export requested")
+        if (choosingExportPath || exportHandle != null || exportDestination != null || saving) {
+            uiEvent("export.picker", ObservationResult.FAILURE, "Export already in progress")
             Toast.makeText(this, "导出正在进行，请稍后重试", Toast.LENGTH_SHORT).show()
             return
         }
-        val source = observation ?: return showExportFailure()
-        exportHandle = source.export { result ->
-            // Post even when the exporter rejects synchronously, so handle assignment precedes callback.
-            if (destroyed) discardAsync(result.file)
-            else android.os.Handler(android.os.Looper.getMainLooper()).post { onExportReady(result) }
+        choosingExportPath = true
+        try {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+                putExtra(Intent.EXTRA_TITLE, "freedom-observation.zip")
+            }, EXPORT_REQUEST)
+            uiEvent("export.picker", ObservationResult.SUCCESS, "System save picker launched")
+        } catch (_: Exception) {
+            choosingExportPath = false
+            uiEvent("export.picker", ObservationResult.FAILURE, "System save picker unavailable")
+            Toast.makeText(this, "无法打开系统保存位置选择器", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun generateExport(uri: Uri) {
+        exportDestination = uri
+        val source = observation
+        if (source == null) {
+            exportDestination = null
+            failExport(uri, null, ObservationResult.FAILURE, "Observation unavailable")
+            return
+        }
+        uiEvent("export.generate", ObservationResult.SUCCESS, "Archive generation requested")
+        try {
+            exportHandle = source.export { result ->
+                android.os.Handler(android.os.Looper.getMainLooper()).post { onExportReady(result) }
+            }
+        } catch (_: Exception) {
+            exportDestination = null
+            failExport(uri, null, ObservationResult.FAILURE, "Archive generation could not start")
         }
     }
 
@@ -99,29 +145,48 @@ class MainActivity : Activity() {
         if (file != null) Thread({ file.delete() }, "Freedom-Observation-Cleanup").apply { isDaemon = true; start() }
     }
 
+    private fun deleteIncompleteDestination(uri: Uri): Boolean {
+        val cleaned = runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false)
+        uiEvent("export.cleanup", if (cleaned) ObservationResult.SUCCESS else ObservationResult.FAILURE,
+            if (cleaned) "Incomplete destination removed" else "Incomplete destination may remain")
+        return cleaned
+    }
+
+    private fun discardDocumentAsync(uri: Uri) {
+        Thread({ deleteIncompleteDestination(uri) }, "Freedom-Observation-Cleanup").apply { isDaemon = true; start() }
+    }
+
     private fun onExportReady(result: ObservationExportResult) {
         exportHandle = null
-        if (destroyed) { discardAsync(result.file); return }
-        runOnUiThread {
-            if (destroyed) { discardAsync(result.file); return@runOnUiThread }
-            when (result.status) {
-                ObservationExportStatus.SUCCESS -> {
-                    val file = result.file ?: return@runOnUiThread showExportFailure()
-                    pendingExport = file
-                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "application/zip"
-                        putExtra(Intent.EXTRA_TITLE, "freedom-observation.zip")
-                    }
-                    try { startActivityForResult(intent, EXPORT_REQUEST) } catch (_: Exception) {
-                        pendingExport = null; discardAsync(file); showExportFailure()
-                    }
-                }
-                ObservationExportStatus.BUSY -> Toast.makeText(this, "导出正在进行，请稍后重试", Toast.LENGTH_SHORT).show()
-                ObservationExportStatus.CANCELLED -> Toast.makeText(this, "导出已取消", Toast.LENGTH_SHORT).show()
-                ObservationExportStatus.FAILED -> showExportFailure()
-            }
+        val uri = exportDestination.also { exportDestination = null }
+        if (destroyed || uri == null) {
+            discardAsync(result.file)
+            return
         }
+        val archive = result.file
+        if (result.status == ObservationExportStatus.SUCCESS && archive != null) {
+            uiEvent("export.generated", ObservationResult.SUCCESS, "Verified archive generated")
+            saveExport(archive, uri)
+        } else {
+            failExport(uri, archive,
+                if (result.status == ObservationExportStatus.CANCELLED) ObservationResult.CANCELLED else ObservationResult.FAILURE,
+                "Archive generation result: ${result.status.name}")
+        }
+    }
+
+    private fun failExport(uri: Uri, archive: File?, result: ObservationResult, detail: String) {
+        uiEvent("export.generated", result, detail)
+        saving = true
+        Thread({
+            archive?.delete()
+            val cleaned = deleteIncompleteDestination(uri)
+            runOnUiThread {
+                saving = false
+                if (!destroyed) Toast.makeText(this,
+                    if (cleaned) "导出未完成，原始观测数据已保留"
+                    else "导出未完成，可能留有空文件；原始观测数据已保留", Toast.LENGTH_LONG).show()
+            }
+        }, "Freedom-Observation-Cleanup").apply { isDaemon = true; start() }
     }
 
     @Deprecated("Activity result is used for the existing SAF host integration")
@@ -131,20 +196,31 @@ class MainActivity : Activity() {
             uiHost?.onOcrImageSelected(if (resultCode == RESULT_OK) data?.data else null)
             return
         }
-        if (requestCode != EXPORT_REQUEST) return
-        val archive = pendingExport.also { pendingExport = null } ?: return
+        if (requestCode != EXPORT_REQUEST || !choosingExportPath) return
+        choosingExportPath = false
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) {
-            discardAsync(archive)
+            uiEvent("export.path", ObservationResult.CANCELLED, "No destination selected")
             Toast.makeText(this, "导出已取消，原始观测数据已保留", Toast.LENGTH_SHORT).show()
             return
         }
+        uiEvent("export.path", ObservationResult.SUCCESS, "Destination selected")
+        generateExport(uri)
+    }
+
+    private fun saveExport(archive: File, uri: Uri) {
         saving = true
         Thread({
             val succeeded = copyAndVerifyExport(archive, uri)
             // ACTION_CREATE_DOCUMENT creates a new user-selected document; remove incomplete output if possible.
-            val cleaned = succeeded || runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false)
+            val cleaned = succeeded || deleteIncompleteDestination(uri)
             archive.delete()
+            uiEvent("export.saved", if (succeeded) ObservationResult.SUCCESS else ObservationResult.FAILURE,
+                when {
+                    succeeded -> "ZIP saved and read-back verified"
+                    cleaned -> "Save or verification failed; incomplete destination removed"
+                    else -> "Save or verification failed; incomplete destination may remain"
+                })
             runOnUiThread {
                 saving = false
                 if (!destroyed) Toast.makeText(this, when {
@@ -214,10 +290,6 @@ class MainActivity : Activity() {
             }
         }
         return digest.digest()
-    }
-
-    private fun showExportFailure() {
-        Toast.makeText(this, "观测 ZIP 创建失败，原始数据已保留", Toast.LENGTH_LONG).show()
     }
 
     companion object {
