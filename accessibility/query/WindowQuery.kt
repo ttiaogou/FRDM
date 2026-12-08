@@ -7,6 +7,12 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.freedom.accessibility.api.*
 import java.util.Collections
 
+internal fun matchesTargetNode(packageName: String?, windowId: Int, targetPackage: String, targetWindowId: Int): Boolean =
+    packageName != null && packageName == targetPackage && windowId == targetWindowId
+
+internal fun nodeTextAllowed(requested: Boolean, password: Boolean, editable: Boolean): Boolean =
+    requested && !password && !editable
+
 /** Only this directory reads platform windows/nodes. Each invocation uses a fresh bounded read. */
 internal class WindowQuery(
     private val service: AccessibilityService,
@@ -112,7 +118,8 @@ internal class WindowQuery(
                 val pkg = root.packageName?.toString()
                 if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN)
                 if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
-                if (root.windowId != windowId) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                if (!matchesTargetNode(pkg, root.windowId, targetPackage, windowId))
+                    return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 if (!budget.visit(0)) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.BUDGET_EXCEEDED)
                 copyNode(root, windowId, includeText, 0, budget)
             } finally { root.recycle() }
@@ -133,7 +140,7 @@ internal class WindowQuery(
     ): NodeSnapshot {
         val rect = Rect().also { node.getBoundsInScreen(it) }
         // Never read password or editable input text; the restriction also flows to descendants.
-        val textAllowed = includeText && !node.isPassword && !node.isEditable
+        val textAllowed = nodeTextAllowed(includeText, node.isPassword, node.isEditable)
         val name = boundedField(node.className, budget)
         val viewId = boundedField(node.viewIdResourceName, budget)
         val text = if (textAllowed) boundedField(node.text, budget) else null
@@ -150,7 +157,7 @@ internal class WindowQuery(
             }
             try {
                 // Embedded/cross-package descendants are never copied into the target tree.
-                if (child.windowId != windowId || child.packageName?.toString() != targetPackage) {
+                if (!matchesTargetNode(child.packageName?.toString(), child.windowId, targetPackage, windowId)) {
                     budget.mark(ReadRejection.NOT_TARGET)
                 } else if (isCurrent()) {
                     children += copyNode(child, windowId, textAllowed, depth + 1, budget)

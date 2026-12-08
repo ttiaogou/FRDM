@@ -183,4 +183,32 @@ class AccessibilityEventDispatcherTest {
             assertEquals(listOf(100L, 103L), List(2) { next(received) })
         } finally { release.countDown(); dispatcher.close() }
     }
+
+    @Test fun retiringSubscriptionStillCountsAgainstCapacityAcrossReconnect() {
+        val dispatcher = AccessibilityEventDispatcher(maxSubscribers = 1)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        dispatcher.open()
+        try {
+            checkNotNull(dispatcher.subscribe(observer {
+                entered.countDown()
+                while (release.count > 0) {
+                    try { release.await() } catch (_: InterruptedException) { }
+                }
+            }))
+            dispatcher.dispatch(event(1))
+            await(entered)
+            dispatcher.close()
+            dispatcher.open()
+            assertNull(dispatcher.subscribe(observer {}))
+            release.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            var replacement: AutoCloseable? = null
+            while (replacement == null && System.nanoTime() < deadline) {
+                replacement = dispatcher.subscribe(observer {})
+                if (replacement == null) Thread.sleep(5)
+            }
+            checkNotNull(replacement).close()
+        } finally { release.countDown(); dispatcher.close() }
+    }
 }

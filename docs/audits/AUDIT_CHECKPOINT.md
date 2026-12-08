@@ -9,14 +9,15 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 真实 CI、Android 编译及新增用例执行 PENDING；真机、实际宿主授权与服务接线 NOT_RUN。静态门禁不能替代真机；APK Job 仍暂停，不作正式交付。
 - 原 MAIN-GESTURE-001/002 未结限制不变。待 CI 通过后核销自动化已验证部分，保留设备验证和 UI 归属未决事项。
 
-## ACC-01 / ACC-R2
+## ACC-01 / ACC-R3
 
-- 基线 main `5cc58b8a8bf94784dcaa2218b013c11d4d821aa0`。R1 对应 CI 47962032220 已核实：架构、测试、Freedom debug APK 成功；OCR APK、CodeQL 依工作流条件跳过。设备仍 NOT_RUN。
-- R2 施工：取消 Android 回调逐条 Handler 投递，统一事件分发器按订阅者有界邮箱（默认64条、最多8订阅者）及独立串行工作线程，入队前合并重复内容事件；窗口事件优先保留，极端全窗口事件超限明确计数，序列保留；取消、旧代次、配置切换清理队列。慢订阅者不阻塞其他订阅者；已开始的外部回调无法强制撤回，关闭后未退出线程仍占用订阅容量。无订阅者不缓存。无来源窗口变化仅允许经已授权目标的脱敏失效信号（若系统实际投递）；其他外包/未知内容拒绝。
-- 查询职责迁至 `accessibility/query/WindowQuery.kt` 与 `ReadBudget.kt`，service 仅连接和调用入口。默认最大64窗口、1000节点尝试、深度32、50ms单调时钟软遍历预算、字段512字符；进程内最多1个在途查询，无等待队列，主线程查询显式拒绝。Android IPC 不能强制中断；单次有界窗口拓扑及目标根复核可能超过软预算。连接/配置/窗口变化失效，跨包节点不读取，密码及可编辑输入不采集文本/描述；不默认读取正文。不伪造节点；明确 Success/Partial/Rejected；快照边界与子列表不可变，原生对象按平台语义释放。Android 不提供原子窗口及树快照，本批不声称完全消除平台竞态，设备验证仍需完成。
-- API 变化：`eventStats()` 读取真实分发计数；`AccessibilityReadResult.Partial`、`ScreenBounds`、`invalidationOnly` 及明确拒绝原因；调用方需处理部分结果、BUSY、CALLER_THREAD 和 STALE，不把部分结果作为完整页面证据。实际 runtime 尚未建设，不修改 RUN-01 或手势代码。
-- R2 新增 4 项事件测试、5 项 A04 查询测试；保留原3项事件契约与R1的5项连接测试。现有架构入口增加 query 文件及 service 无直接窗口/节点访问的最小检查，完整全仓负向门禁留 R3。候选静态核验、真实 CI 待完成；未进行本地 Android 构建或真机测试。
-- 剩余 R3：全仓唯一入口及反向检测负例、必要测试与实际证据、删除模拟、观测生命周期/失败/超限事实接线及最终验收。当前 observation 由 MainActivity 持有实例，不能从 accessibility 另建实例或绕过唯一入口；按原批准边界完成宿主接线，不修改其内部职责。ACC-01 尚不能 PASS。
+- 基线 main `6f648e9c010dcd35f94bc996496d404826b01380`，保留 OBS-R1 并行施工。ACC-R1 CI 47962032220 与 ACC-R2 CI 47964314692 已核实：架构、全量已登记回归及 Freedom debug APK 成功；OCR/CodeQL 按工作流条件跳过。
+- R3：唯一检测器覆盖实际 Git 生产 Java/Kotlin 源码（含新模块）与生产 Manifest；检查唯一服务/回调、原始窗口节点读取边界、具体服务暴露、节点/全局动作与物理派发旁路，保留 gesture 唯一合法平台派发及现有执行端口。检查启动时监听关闭、最小权限/配置及真正 APK 合并 Manifest。静态词法检测不等同于可穷尽的反射/动态调用语义证明。
+- 观测接线：app 进程宿主 `FreedomApplication` 复用 OBS-R1 的 `Observation.forProcess` 与唯一 `submit`，在 Activity 或系统服务之前安装无障碍元数据事实适配；记录连接、中断、断开、配置结果、事件超限累计及查询失败/部分结果（首次及每64次聚合）；不采集包名、节点正文、截图、凭据、不创建第二日志或业务状态。失败不得改变原查询结果；无观测实例时能力仍独立可用。无障碍不依赖 observation 项目。R3 将订阅容量收敛到进程内，旧实例未退出回调继续占用容量；平台无法撤回已开始回调。
+- 新增 6 个 Kotlin 及 4 个 Python 用例，原 17 项 Kotlin 保护保留；无障碍模块累计 23 项 Kotlin 用例，归属登记同步。覆盖事件范围、节点/敏感输入保护、重连容量、诊断隔离与聚合、全仓入口负例及 Manifest 契约。CI 保留五 Job，正式 APK Job 校验实际合并服务；仅标记 [acc-retirement] 的 push 在同一 Job 执行任务专属 T11 脚本，非每次 push 的新增常驻 Job。
+- T11 方案：`docs/tasks/active/accessibility-unified-entry/verify-retirement.py` 仅在 detached 临时 worktree 删除 accessibility/ 及 Gradle、两处现有 UI 接线、app 诊断宿主与注册、ACC 专属门禁/测试登记/CI/治理接线；保留 observation、gesture、app 和所有非 ACC 测试；重新运行 Python、Gradle 报告核验与 APK 构建，检查最终合并 Manifest 无服务；不提交模拟删除。以实际日志 ACC_T11_PASS 为证，当前 PENDING。
+- 验收矩阵：T01–T09 实现与静态合同/单测覆盖，实际本批 CI 及设备证据待核；T10 本批完整回归、APK PENDING；T11 PENDING；T12 NOT_RUN。真机/签名正式交付未验证，不可核销；现有 50ms 为软预算，Android IPC 和窗口树不具备可强制中断、原子快照保证。未在本地执行 Android Gradle 构建。
+- 最终状态 ACC_BLOCKED：保留实际远端 CI 与 T11 结果核验，以及真机安装、授权/撤权、连接/重连、受控目标事件、窗口/节点、非目标隔离、进程重启和真实观测导出验证。RUN-01 实际接入须按当前公开 API；本任务不提前实现业务、手势执行或 runtime。
 
 ## OBS-01 A 批次
 

@@ -86,18 +86,19 @@ internal class AccessibilityEventDispatcher(
         event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && !event.invalidationOnly
 
     /** Nonblocking bounded offer; window events displace content noise before critical overflow. */
-    fun dispatch(event: NormalizedAccessibilityEvent, isCurrent: () -> Boolean = { true }) {
+    fun dispatch(event: NormalizedAccessibilityEvent, isCurrent: () -> Boolean = { true }): EventDeliveryStats? {
         synchronized(lock) {
-            if (!accepting || slots.none { !it.closed }) return
+            if (!accepting || slots.none { !it.closed }) return null
             val key = EventKey(event.eventType, event.sourcePackage, event.windowId, event.contentChangeTypes,
                 event.connectionGeneration, event.configurationGeneration)
             val content = isContent(event)
             if (content && key == lastKey && event.eventTimeMillis - lastTime in 0..duplicateWindowMillis) {
                 coalesced++
-                return
+                return null
             }
             lastKey = if (content) key else null
             lastTime = event.eventTimeMillis
+            val previousDrops = overflowContent + overflowWindow
             for (slot in slots) {
                 if (slot.closed) continue
                 if (slot.queue.size == capacity) {
@@ -119,6 +120,8 @@ internal class AccessibilityEventDispatcher(
                 slot.queue.addLast(Pending(event, isCurrent))
             }
             lock.notifyAll()
+            val drops = overflowContent + overflowWindow
+            return if (drops > previousDrops && (previousDrops == 0L || drops / 64 != previousDrops / 64)) stats() else null
         }
     }
 

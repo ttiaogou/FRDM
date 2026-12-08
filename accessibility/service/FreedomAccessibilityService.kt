@@ -20,6 +20,11 @@ class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         private val connection = AccessibilityConnection<FreedomAccessibilityService>()
         private val queryAdmission = QueryAdmission()
+        // Process-wide capacity also covers retiring callbacks from a replaced service.
+        private val dispatcher = AccessibilityEventDispatcher()
+        private val diagnostics = AccessibilityDiagnostics()
+
+        internal fun installDiagnosticSink(sink: (AccessibilityDiagnostic) -> Unit) = diagnostics.install(sink)
         private const val EVENT_TYPES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOWS_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
 
@@ -39,20 +44,19 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     private val sequence = AtomicLong(0)
-    private val dispatcher = AccessibilityEventDispatcher()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val windowRevision = AtomicLong(0)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        val previous = connection.snapshot().owner
         if (!connection.attach(this)) {
             val state = connection.snapshot()
             if (!state.initialized || state.appliedGeneration != state.configurationGeneration) applyConfiguration()
             return
         }
-        if (previous !== this) previous?.dispatcher?.close()
+        dispatcher.close()
         dispatcher.open()
+        report(AccessibilityDiagnosticKind.CONNECTED)
         windowRevision.incrementAndGet()
         applyConfiguration()
     }
@@ -85,10 +89,12 @@ class FreedomAccessibilityService : AccessibilityService() {
                     AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             }
             if (scope.target == null || granted) {
-                connection.configured(this, scope.connectionGeneration, scope.configurationGeneration, since)
+                if (connection.configured(this, scope.connectionGeneration, scope.configurationGeneration, since))
+                    report(AccessibilityDiagnosticKind.CONFIGURATION_APPLIED, stats = dispatcher.stats())
             }
         } catch (_: RuntimeException) {
             // Configuration remains pending rather than reporting successful initialization.
+            report(AccessibilityDiagnosticKind.CONFIGURATION_FAILED, ReadRejection.PLATFORM_ERROR)
         }
     }
 
@@ -104,8 +110,9 @@ class FreedomAccessibilityService : AccessibilityService() {
         val source = event.packageName?.toString()
         // A package-less window-topology signal carries no foreign app data and only requests
         // fresh reads of the already configured target. All other unknown/foreign events are rejected.
-        val invalidationOnly = source == null && type == AccessibilityEvent.TYPE_WINDOWS_CHANGED
-        if (!scope.acceptsPackage(source) && !invalidationOnly) {
+        val classification = scope.classifyEvent(type, source, event.eventTime)
+        val invalidationOnly = classification == AccessibilityConnection.EventScope.INVALIDATION_ONLY
+        if (classification == AccessibilityConnection.EventScope.REJECTED) {
             if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
                 type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) windowRevision.incrementAndGet()
             return
@@ -119,12 +126,15 @@ class FreedomAccessibilityService : AccessibilityService() {
             scope.configurationGeneration, if (invalidationOnly) 0 else event.contentChangeTypes,
             invalidationOnly
         )
-        dispatcher.dispatch(normalized) { connection.isCurrent(scope, authorization(this)) }
+        dispatcher.dispatch(normalized) { connection.isCurrent(scope, authorization(this)) }?.let {
+            report(AccessibilityDiagnosticKind.EVENT_OVERFLOW, stats = it)
+        }
     }
 
     override fun onInterrupt() {
         connection.interrupt(this)
         windowRevision.incrementAndGet()
+        if (connection.snapshot().owner === this) report(AccessibilityDiagnosticKind.INTERRUPTED)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -138,10 +148,21 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     private fun disconnect() {
-        connection.detach(this)
         windowRevision.incrementAndGet()
         mainHandler.removeCallbacks(configurationUpdate)
-        dispatcher.close()
+        val ending = connection.snapshot()
+        if (connection.detach(this)) {
+            val stats = dispatcher.stats()
+            dispatcher.close()
+            diagnostics.emit(AccessibilityDiagnostic(AccessibilityDiagnosticKind.DISCONNECTED,
+                ending.connectionGeneration, ending.configurationGeneration, eventStats = stats))
+        }
+    }
+
+    private fun report(kind: AccessibilityDiagnosticKind, reason: ReadRejection? = null, stats: EventDeliveryStats? = null) {
+        val scope = connection.snapshot()
+        diagnostics.emit(AccessibilityDiagnostic(kind, scope.connectionGeneration, scope.configurationGeneration,
+            reason = reason, eventStats = stats))
     }
 
     private class Client(private val context: Context) : AccessibilityClient {
@@ -161,7 +182,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 if (it != ReadRejection.NOT_CONFIGURED) return AccessibilityReadResult.Rejected(it)
             }
             val service = scope.owner ?: return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
-            val subscription = service.dispatcher.subscribe(observer)
+            val subscription = dispatcher.subscribe(observer)
                 ?: return AccessibilityReadResult.Rejected(ReadRejection.SUBSCRIBER_LIMIT)
             val now = connection.snapshot()
             if (now.owner !== service || now.connectionGeneration != scope.connectionGeneration ||
@@ -179,7 +200,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 if (auth == AccessibilityAuthorization.UNKNOWN) ReadRejection.AUTHORIZATION_UNKNOWN
                 else ReadRejection.NOT_AUTHORIZED)
             val service = scope.owner ?: return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
-            val stats = service.dispatcher.stats()
+            val stats = dispatcher.stats()
             val now = connection.snapshot()
             return if (now.owner === service && now.connectionGeneration == scope.connectionGeneration &&
                 authorization(context) == AccessibilityAuthorization.GRANTED) AccessibilityReadResult.Success(stats)
@@ -188,6 +209,21 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         private fun <T> read(block: (WindowQuery) -> AccessibilityReadResult<T>): AccessibilityReadResult<T> {
             val scope = connection.snapshot()
+            val result = readCurrent(scope, block)
+            when (result) {
+                is AccessibilityReadResult.Rejected -> diagnostics.readOutcome(AccessibilityDiagnostic(
+                    AccessibilityDiagnosticKind.QUERY_REJECTED, scope.connectionGeneration,
+                    scope.configurationGeneration, reason = result.reason))
+                is AccessibilityReadResult.Partial -> diagnostics.readOutcome(AccessibilityDiagnostic(
+                    AccessibilityDiagnosticKind.QUERY_PARTIAL, scope.connectionGeneration,
+                    scope.configurationGeneration, reason = result.reason))
+                is AccessibilityReadResult.Success -> Unit
+            }
+            return result
+        }
+
+        private fun <T> readCurrent(scope: AccessibilityConnection.Snapshot<FreedomAccessibilityService>,
+                                    block: (WindowQuery) -> AccessibilityReadResult<T>): AccessibilityReadResult<T> {
             scope.rejection(authorization(context))?.let { return AccessibilityReadResult.Rejected(it) }
             if (Looper.myLooper() == Looper.getMainLooper())
                 return AccessibilityReadResult.Rejected(ReadRejection.CALLER_THREAD)

@@ -12,7 +12,8 @@
         "slowObserverCannotBlockAnotherAndOverflowPrefersWindowEvents",
         "canceledRunningObserverKeepsCapacityUntilItsWorkerExits",
         "observerExceptionIsCountedAndDoesNotEndDelivery",
-        "noSubscriberHistoryAndConfigurationDiscardRemainBounded"
+        "noSubscriberHistoryAndConfigurationDiscardRemainBounded",
+        "retiringSubscriptionStillCountsAgainstCapacityAcrossReconnect"
       ]
     },
     {
@@ -109,7 +110,8 @@
         "duplicateConnectAndOldOwnerDetachCannotInvalidateNewConnection",
         "targetMustBeExplicitAndNonNullAndConfigurationMustBeApplied",
         "configurationAndConnectionChangesInvalidateCapturedEvidence",
-        "invalidPackageNamesAreRejected"
+        "invalidPackageNamesAreRejected",
+        "eventScopeRejectsForeignUnknownAndOldEventsExceptSanitizedWindowInvalidation"
       ]
     },
     {
@@ -122,7 +124,19 @@
         "depthAndMonotonicTimeLimitsRejectFurtherTraversal",
         "missingNodeAndNormalEmptyValueRemainDistinct",
         "snapshotChildrenAreDetachedAndCannotBeMutated",
-        "concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure"
+        "concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure",
+        "foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot",
+        "nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs"
+      ]
+    },
+    {
+      "path": "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityDiagnosticsTest.kt",
+      "owner": "A09",
+      "report": "accessibility/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.accessibility.AccessibilityDiagnosticsTest",
+      "cases": [
+        "missingOrFailingObservationSinkDoesNotInterruptPlatformFacts",
+        "repeatedReadFailuresAndPartialResultsAggregateIndependently"
       ]
     }
   ],
@@ -146,7 +160,11 @@
         "test_missing_physical_boundary_is_rejected",
         "test_external_dependency_and_algorithm_android_import_are_rejected",
         "test_project_dependency_is_rejected",
-        "test_accessibility_service_contract_is_registered_once"
+        "test_accessibility_service_contract_is_registered_once",
+        "test_accessibility_rejects_second_service_and_event_entry_in_any_module",
+        "test_accessibility_rejects_window_node_and_action_bypasses",
+        "test_accessibility_preserves_only_approved_gesture_dispatch_contract",
+        "test_accessibility_manifest_rejects_duplicate_missing_permission_and_metadata"
       ]
     },
     {

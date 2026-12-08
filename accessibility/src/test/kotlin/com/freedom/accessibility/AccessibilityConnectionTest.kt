@@ -95,4 +95,24 @@ class AccessibilityConnectionTest {
             assertTrue(name, runCatching { AccessibilityTarget(name) }.isFailure)
         }
     }
+
+    @Test fun eventScopeRejectsForeignUnknownAndOldEventsExceptSanitizedWindowInvalidation() {
+        val state = AccessibilityConnection<Any>()
+        val owner = Any()
+        state.attach(owner)
+        val start = state.snapshot()
+        state.configured(owner, start.connectionGeneration, start.configurationGeneration, 100)
+        val rejected = AccessibilityConnection.EventScope.REJECTED
+        assertEquals(rejected, state.snapshot().classifyEvent(4194304, null, 101))
+        val pending = state.setTarget(target)
+        state.configured(owner, pending.connectionGeneration, pending.configurationGeneration, 200)
+        val scope = state.snapshot()
+        assertEquals(AccessibilityConnection.EventScope.TARGET, scope.classifyEvent(2048, target.packageName, 201))
+        assertEquals(rejected, scope.classifyEvent(2048, "foreign.app", 201))
+        assertEquals(rejected, scope.classifyEvent(2048, null, 201))
+        assertEquals(rejected, scope.classifyEvent(32, target.packageName, 199))
+        assertEquals(rejected, scope.classifyEvent(1, target.packageName, 201))
+        assertEquals(rejected, scope.classifyEvent(4194304, "foreign.app", 201))
+        assertEquals(AccessibilityConnection.EventScope.INVALIDATION_ONLY, scope.classifyEvent(4194304, null, 201))
+    }
 }

@@ -3,6 +3,8 @@ package com.freedom.accessibility
 import com.freedom.accessibility.api.*
 import com.freedom.accessibility.query.QueryAdmission
 import com.freedom.accessibility.query.ReadBudget
+import com.freedom.accessibility.query.matchesTargetNode
+import com.freedom.accessibility.query.nodeTextAllowed
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -74,5 +76,22 @@ class AccessibilityQueryTest {
         assertEquals(AccessibilityReadResult.Success(1), result.get())
         assertTrue(runCatching { admission.run<Int> { error("platform failure") } }.isFailure)
         assertEquals(AccessibilityReadResult.Success(3), admission.run { AccessibilityReadResult.Success(3) })
+    }
+
+    @Test fun foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot() {
+        assertTrue(matchesTargetNode("target.app", 4, "target.app", 4))
+        assertFalse(matchesTargetNode(null, 4, "target.app", 4))
+        assertFalse(matchesTargetNode("foreign.app", 4, "target.app", 4))
+        assertFalse(matchesTargetNode("target.app", 5, "target.app", 4))
+    }
+
+    @Test fun nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs() {
+        assertTrue(nodeTextAllowed(true, false, false))
+        assertFalse(nodeTextAllowed(false, false, false))
+        assertFalse(nodeTextAllowed(true, true, false))
+        assertFalse(nodeTextAllowed(true, false, true))
+        assertFalse(nodeTextAllowed(true, true, true))
+        // Descendants of sensitive inputs inherit the false permission.
+        assertFalse(nodeTextAllowed(nodeTextAllowed(true, true, false), false, false))
     }
 }

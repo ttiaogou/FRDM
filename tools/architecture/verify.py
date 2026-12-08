@@ -4,6 +4,8 @@ import argparse
 import json
 from pathlib import Path
 import re
+import os
+import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 
@@ -144,33 +146,140 @@ def architecture(root):
     sources = gesture_sources(root)
     module_boundaries(root, sources)
     gesture_safety(root, sources)
-    accessibility = root / "accessibility"
-    if not accessibility.is_dir():
-        raise AssertionError("Missing accessibility module")
-    build = accessibility / "build.gradle.kts"
-    manifest = accessibility / "AndroidManifest.xml"
-    service = accessibility / "service/FreedomAccessibilityService.kt"
-    config = accessibility / "src/main/res/xml/accessibility_service_config.xml"
-    query = accessibility / "query/WindowQuery.kt"
-    budget = accessibility / "query/ReadBudget.kt"
-    for path in (build, manifest, service, config, query, budget):
-        if not path.is_file():
-            raise AssertionError(f"Missing accessibility boundary: {path}")
-    build_text = build.read_text(encoding="utf-8")
-    if re.search(r"project\s*\(", build_text):
-        raise AssertionError("Accessibility module may not depend on a project")
-    service_text = service.read_text(encoding="utf-8")
-    if re.search(r"dispatchGesture|performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_SCROLL", service_text):
-        raise AssertionError("Accessibility foundation must not execute gestures or node actions")
-    assert not re.search(r"\b(?:AccessibilityNodeInfo|AccessibilityWindowInfo|getRootInActiveWindow|service\.windows)\b", service_text), "Window/node access must stay in query"
-    manifest_text = manifest.read_text(encoding="utf-8")
-    if manifest_text.count("BIND_ACCESSIBILITY_SERVICE") != 1 or manifest_text.count("FreedomAccessibilityService") != 1:
-        raise AssertionError("Accessibility service registration must be unique")
-    for source in accessibility.rglob("*.kt"):
-        text = source.read_text(encoding="utf-8")
-        if re.search(r"import com\.freedom\.(app|gesture|features)\.", text):
-            raise AssertionError(f"Accessibility foundation has a reverse dependency: {source}")
+    accessibility(root)
     observation(root)
+
+
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+ACC_SERVICE = "accessibility/service/FreedomAccessibilityService.kt"
+ACC_MANIFEST = "accessibility/AndroidManifest.xml"
+ACC_QUERY = "accessibility/query/WindowQuery.kt"
+ACC_API = "accessibility/api/AccessibilityTypes.kt"
+GESTURE_DISPATCH = "gesture/android/AndroidGestureDispatcher.kt"
+GESTURE_HOST = "gesture/android/AndroidGestureSystem.kt"
+
+
+def tracked_paths(root):
+    return [p for p in subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root
+    ).decode("utf-8").split("\0") if p]
+
+
+def code_without_comments(source):
+    # Preserve strings (reflection names / service registration references), remove comments.
+    # Quoted strings are consumed before comment alternatives to preserve URLs.
+    tokens = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|/\*[\s\S]*?\*/|//[^\n]*')
+    return tokens.sub(lambda m: " " if m.group().startswith(("//", "/*")) else m.group(), source)
+
+
+def accessibility_entrypoints(root, paths):
+    """Inspect every tracked/unignored production Java/Kotlin file, regardless of module name."""
+    for path in paths:
+        p = Path(path)
+        if p.suffix not in {".kt", ".java"} or test_source(path):
+            continue
+        if not (root / p).is_file():
+            continue
+        source = code_without_comments((root / p).read_text(encoding="utf-8"))
+        if path.startswith("accessibility/"):
+            assert p.parts[1] in {"api", "service", "event", "query", "src"}, f"Unapproved accessibility directory: {path}"
+            for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
+                assert imp.startswith("com.freedom.accessibility."), f"Accessibility reverse dependency: {path}: {imp}"
+        if path not in {ACC_SERVICE, ACC_QUERY, GESTURE_DISPATCH, GESTURE_HOST}:
+            assert not re.search(r"\bAccessibilityService\b|android\.accessibilityservice\.\*", source), f"Platform service bypass: {path}"
+        # Even the gesture host/dispatcher cannot declare another platform service or callback.
+        if path != ACC_SERVICE:
+            assert not re.search(r"(?::|\bextends\s+)\s*(?:android\.accessibilityservice\.)?AccessibilityService\s*(?:\(|\{|,|$)|\b(?:onAccessibilityEvent|onServiceConnected)\s*\(", source, re.M), f"Duplicate accessibility entry: {path}"
+        if path not in {ACC_SERVICE, ACC_API}:
+            assert not re.search(r"\bFreedomAccessibilityService\b", source), f"Concrete service exposure: {path}"
+        if path != ACC_QUERY:
+            assert not re.search(r"\b(?:AccessibilityNodeInfo|AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId)\b|\.\s*windows\b", source), f"Platform window/node bypass: {path}"
+        assert not re.search(r"\b(?:performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL\w*)\b", source), f"Node/global action bypass: {path}"
+        if path == "gesture/execution/GestureExecutionPort.kt":
+            source = re.sub(r"\bfun\s+dispatchGesture\s*\(", "fun approvedDispatch(", source)
+        elif path == "gesture/execution/GestureEngine.kt":
+            source = re.sub(r"\bplatform\s*\.\s*dispatchGesture\s*\(", "platform.approvedDispatch(", source)
+        if path != GESTURE_DISPATCH:
+            assert not re.search(r"\bdispatchGesture\b", source), f"Physical dispatch bypass: {path}"
+
+
+def service_declarations(manifest):
+    """Identify actual service registrations, not comments or class-name substring counts."""
+    root = ET.fromstring(manifest)
+    return [service for service in root.findall("./application/service")
+            if (service.get(ANDROID + "permission") == "android.permission.BIND_ACCESSIBILITY_SERVICE"
+                or any(a.get(ANDROID + "name") == "android.accessibilityservice.AccessibilityService"
+                       for a in service.findall("./intent-filter/action"))
+                or any(a.get(ANDROID + "name") == "android.accessibilityservice"
+                       for a in service.findall("./meta-data")))]
+
+
+def assert_accessibility_manifest(manifest, expected=True, merged=False):
+    services = service_declarations(manifest)
+    if not expected:
+        assert not services, "Retired accessibility service still registered"
+        return
+    assert len(services) == 1, f"Expected exactly one accessibility service, found {len(services)}"
+    service = services[0]
+    name = service.get(ANDROID + "name")
+    allowed = {"com.freedom.accessibility.service.FreedomAccessibilityService"}
+    if not merged:
+        allowed.add(".service.FreedomAccessibilityService")
+    assert name in allowed, f"Unexpected service owner: {name}"
+    assert service.get(ANDROID + "permission") == "android.permission.BIND_ACCESSIBILITY_SERVICE"
+    assert service.get(ANDROID + "exported") == "true"
+    assert sum(a.get(ANDROID + "name") == "android.accessibilityservice.AccessibilityService"
+               for a in service.findall("./intent-filter/action")) == 1
+    metadata = [a for a in service.findall("./meta-data")
+                if a.get(ANDROID + "name") == "android.accessibilityservice"]
+    assert len(metadata) == 1 and metadata[0].get(ANDROID + "resource"), "Missing service metadata"
+    if not merged:
+        assert metadata[0].get(ANDROID + "resource") == "@xml/accessibility_service_config"
+
+
+def apk_manifest(apk):
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    analyzer = shutil.which("apkanalyzer")
+    if not analyzer and sdk:
+        candidates = sorted(Path(sdk).glob("cmdline-tools/*/bin/apkanalyzer"))
+        analyzer = str(candidates[-1]) if candidates else None
+    assert analyzer, "apkanalyzer unavailable; merged APK manifest is not verified"
+    return subprocess.check_output([analyzer, "manifest", "print", str(apk)], text=True)
+
+
+def accessibility(root):
+    module = root / "accessibility"
+    required = [module / name for name in ("build.gradle.kts", "AndroidManifest.xml",
+                "service/FreedomAccessibilityService.kt", "service/AccessibilityConnection.kt",
+                "event/AccessibilityEventDispatcher.kt", "api/AccessibilityTypes.kt",
+                "query/WindowQuery.kt", "query/ReadBudget.kt",
+                "src/main/res/xml/accessibility_service_config.xml")]
+    for path in required:
+        assert path.is_file(), f"Missing accessibility boundary: {path}"
+    assert not re.search(r"\bproject\s*\(", required[0].read_text(encoding="utf-8")), "Accessibility module may not depend on a project"
+    assert re.search(r'include\s*\([^)]*":accessibility"', (root / "settings.gradle.kts").read_text(encoding="utf-8")), "Accessibility module is not registered"
+    assert "implementation project(':accessibility')" in (root / "app/build.gradle").read_text(encoding="utf-8")
+    paths = tracked_paths(root)
+    accessibility_entrypoints(root, paths)
+    owners = []
+    for path in paths:
+        if Path(path).name != "AndroidManifest.xml" or test_source(path) or not (root / path).is_file():
+            continue
+        manifest = (root / path).read_text(encoding="utf-8")
+        if service_declarations(manifest):
+            owners.append(path)
+            assert_accessibility_manifest(manifest)
+    assert owners == [ACC_MANIFEST], f"Duplicate or misplaced service registration: {owners}"
+    config = ET.parse(required[-1]).getroot()
+    assert config.get(ANDROID + "canRetrieveWindowContent") == "true"
+    assert config.get(ANDROID + "canPerformGestures", "false") == "false"
+    assert not config.get(ANDROID + "accessibilityEventTypes"), "Unconfigured service must not subscribe to events"
+    assert "flagRetrieveInteractiveWindows" in config.get(ANDROID + "accessibilityFlags", "")
+    assert "flagReportViewIds" in config.get(ANDROID + "accessibilityFlags", "")
+    host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")
+    assert "AccessibilityAccess.installDiagnosticSink" in host and "Observation.forProcess(" in host and ".submit(ObservationRecord(" in host
+    app = ET.parse(root / "app/src/main/AndroidManifest.xml").getroot().find("application")
+    assert app is not None and app.get(ANDROID + "name") == ".FreedomApplication", "Missing process diagnostic host"
 
 
 def observation(root):
@@ -205,7 +314,7 @@ def observation(root):
     app_sources = list((root / "app/src/main").rglob("*.kt"))
     connected = [path.relative_to(root).as_posix() for path in app_sources
                  if "com.freedom.observation" in path.read_text(encoding="utf-8")]
-    assert connected == ["app/src/main/java/com/freedom/MainActivity.kt"], f"Observation host access spread: {connected}"
+    assert set(connected) == {"app/src/main/java/com/freedom/MainActivity.kt", "app/src/main/java/com/freedom/FreedomApplication.kt"}, f"Observation host access spread: {connected}"
     activity = (root / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
     assert "ACTION_CREATE_DOCUMENT" in activity and "Observation.forProcess(" in activity
     assert "setDefaultUncaughtExceptionHandler" in api_text and "previous.uncaughtException(" in api_text
@@ -219,7 +328,12 @@ def observation(root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gradle-results", action="store_true")
+    parser.add_argument("--apk", type=Path, help="Verify the actual merged accessibility service in a built APK")
     args = parser.parse_args()
+    if args.apk is not None:
+        assert_accessibility_manifest(apk_manifest(args.apk), merged=True)
+        print("Merged APK accessibility manifest passed")
+        return 0
     data = registered_tests(ROOT)
     issues = require_inventory(ROOT, data)
     if args.gradle_results:

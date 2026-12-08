@@ -64,7 +64,7 @@ class NodeSnapshot(
     val children: List<NodeSnapshot> = Collections.unmodifiableList(ArrayList(children))
 }
 
-/** Counters belong to the current service instance; overflow is never reported as delivery. */
+/** Counters belong to the current process; overflow is never reported as delivery. */
 data class EventDeliveryStats(
     val subscribers: Int,
     val pending: Int,
@@ -100,8 +100,27 @@ interface AccessibilityClient {
     fun accessibilitySettingsIntent(): Intent
 }
 
+/** Platform-only diagnostic metadata. No package names, node data, or business state. */
+enum class AccessibilityDiagnosticKind {
+    CONNECTED, CONFIGURATION_APPLIED, CONFIGURATION_FAILED, INTERRUPTED, DISCONNECTED,
+    EVENT_OVERFLOW, QUERY_REJECTED, QUERY_PARTIAL
+}
+
+data class AccessibilityDiagnostic(
+    val kind: AccessibilityDiagnosticKind,
+    val connectionGeneration: Long,
+    val configurationGeneration: Long,
+    val reason: ReadRejection? = null,
+    val count: Long = 1,
+    val eventStats: EventDeliveryStats? = null
+)
+
 /** Obtain the single platform contract even before the system connects the service. */
 object AccessibilityAccess {
+    /** The process host installs the existing nonblocking observation submission adapter once. */
+    fun installDiagnosticSink(sink: (AccessibilityDiagnostic) -> Unit) =
+        FreedomAccessibilityService.installDiagnosticSink(sink)
+
     fun client(context: Context): AccessibilityClient =
         FreedomAccessibilityService.createClient(context.applicationContext)
 }

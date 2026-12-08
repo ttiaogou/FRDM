@@ -1,0 +1,47 @@
+package com.freedom
+
+import android.app.Application
+import com.freedom.accessibility.api.AccessibilityAccess
+import com.freedom.accessibility.api.AccessibilityDiagnosticKind
+import com.freedom.observation.api.Observation
+import com.freedom.observation.event.ObservationCorrelation
+import com.freedom.observation.event.ObservationLevel
+import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.event.ObservationResult
+import java.io.File
+
+/** Composition only: starts before either the Activity or the system accessibility service. */
+class FreedomApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        val observation = try { Observation.forProcess(File(filesDir, "observation")) }
+            catch (_: Exception) { null }
+        AccessibilityAccess.installDiagnosticSink { fact ->
+            val source = observation ?: return@installDiagnosticSink
+            val failure = fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED ||
+                fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED
+            val warning = failure || fact.kind == AccessibilityDiagnosticKind.QUERY_PARTIAL ||
+                fact.kind == AccessibilityDiagnosticKind.EVENT_OVERFLOW
+            val attributes = mutableMapOf(
+                "configuration_generation" to fact.configurationGeneration.toString(),
+                "count" to fact.count.toString()
+            )
+            fact.eventStats?.let {
+                attributes["coalesced"] = it.coalesced.toString()
+                attributes["overflow_content"] = it.overflowContent.toString()
+                attributes["overflow_window"] = it.overflowWindow.toString()
+                attributes["stale_discarded"] = it.staleDiscarded.toString()
+                attributes["observer_failures"] = it.observerFailures.toString()
+            }
+            source.submit(ObservationRecord(
+                if (warning) ObservationLevel.WARN else ObservationLevel.INFO,
+                "accessibility.foundation", fact.kind.name,
+                if (failure) ObservationResult.FAILURE else if (warning) ObservationResult.UNKNOWN
+                else ObservationResult.SUCCESS,
+                reason = fact.reason?.name,
+                correlation = ObservationCorrelation(generation = fact.connectionGeneration),
+                attributes = attributes
+            ))
+        }
+    }
+}

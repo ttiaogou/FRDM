@@ -44,3 +44,72 @@ class ModuleBoundariesTest(unittest.TestCase):
 
     def test_accessibility_service_contract_is_registered_once(self):
         verify.architecture(Path(__file__).resolve().parents[2])
+
+    def test_accessibility_rejects_second_service_and_event_entry_in_any_module(self):
+        for name, source in (
+            ("Another.kt", "class Another : android.accessibilityservice.AccessibilityService()"),
+            ("Another.java", "class Another extends android.accessibilityservice.AccessibilityService {}"),
+            ("Callback.kt", "fun onAccessibilityEvent(event: Any) {}"),
+        ):
+            with self.subTest(name=name):
+                path = "new_module/src/main/" + name
+                candidate = self.root / path
+                candidate.parent.mkdir(parents=True, exist_ok=True)
+                candidate.write_text(source, encoding="utf-8")
+                with self.assertRaises(AssertionError):
+                    verify.accessibility_entrypoints(self.root, [path])
+
+    def test_accessibility_rejects_window_node_and_action_bypasses(self):
+        path = "app/src/main/Bypass.kt"
+        candidate = self.root / path
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        for source in (
+            "val evidence = service.windows",
+            "val evidence = getRootInActiveWindow()",
+            "import android.view.accessibility.AccessibilityNodeInfo as Raw",
+            "node.performAction(16)",
+            "service.performGlobalAction(1)",
+            "s.dispatchGesture(d, c, h)",
+            "import com.freedom.accessibility.service.FreedomAccessibilityService",
+        ):
+            with self.subTest(source=source):
+                candidate.write_text(source, encoding="utf-8")
+                with self.assertRaises(AssertionError):
+                    verify.accessibility_entrypoints(self.root, [path])
+
+    def test_accessibility_preserves_only_approved_gesture_dispatch_contract(self):
+        allowed = {
+            "gesture/android/AndroidGestureDispatcher.kt": "service.dispatchGesture(d, c, h)",
+            "gesture/execution/GestureEngine.kt": "platform.dispatchGesture(g, l, id)",
+            "gesture/execution/GestureExecutionPort.kt": "fun dispatchGesture(g: Any)",
+        }
+        for path, content in allowed.items():
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(content, encoding="utf-8")
+        verify.accessibility_entrypoints(self.root, list(allowed))
+        path = "gesture/execution/GestureEngine.kt"
+        (self.root / path).write_text("other.dispatchGesture(g, l, id)", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Physical dispatch bypass"):
+            verify.accessibility_entrypoints(self.root, [path])
+
+    def test_accessibility_manifest_rejects_duplicate_missing_permission_and_metadata(self):
+        declaration = """<service android:name=".service.FreedomAccessibilityService"
+            android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service_config"/>
+        </service>"""
+        def manifest(body):
+            return '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>' + body + '</application></manifest>'
+        verify.assert_accessibility_manifest(manifest(declaration))
+        for body in (
+            declaration + declaration,
+            declaration.replace(' android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"', ''),
+            declaration.replace('android:resource="@xml/accessibility_service_config"', ''),
+        ):
+            with self.subTest(body=body):
+                with self.assertRaises(AssertionError):
+                    verify.assert_accessibility_manifest(manifest(body))
+        verify.assert_accessibility_manifest(manifest(""), expected=False)
+        with self.assertRaises(AssertionError):
+            verify.assert_accessibility_manifest(manifest(declaration), expected=False)

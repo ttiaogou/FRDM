@@ -1,9 +1,12 @@
 package com.freedom.accessibility.service
 
 import com.freedom.accessibility.api.*
+import android.view.accessibility.AccessibilityEvent
 
 /** One process-scoped owner of platform connection and explicit target configuration. */
 internal class AccessibilityConnection<S : Any> {
+    enum class EventScope { TARGET, INVALIDATION_ONLY, REJECTED }
+
     data class Snapshot<S : Any>(
         val owner: S? = null,
         val initialized: Boolean = false,
@@ -31,6 +34,16 @@ internal class AccessibilityConnection<S : Any> {
 
         fun acceptsPackage(packageName: String?): Boolean =
             target != null && packageName != null && packageName == target.packageName
+
+        fun classifyEvent(type: Int, source: String?, eventTime: Long): EventScope {
+            if (target == null || eventTime < appliedSince ||
+                (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                 type != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+                 type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) return EventScope.REJECTED
+            if (acceptsPackage(source)) return EventScope.TARGET
+            return if (source == null && type == AccessibilityEvent.TYPE_WINDOWS_CHANGED)
+                EventScope.INVALIDATION_ONLY else EventScope.REJECTED
+        }
     }
 
     @Volatile private var value = Snapshot<S>()
