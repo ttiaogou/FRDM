@@ -31,13 +31,13 @@ sealed interface Admission {
     enum class Reason { NOT_RUNNING, NO_PAGE, CONFLICT, BUSINESS_REJECTED, STALE }
 }
 
-data class OperationLease internal constructor(
+data class OperationLease(
     val businessId: String,
     val generation: RuntimeGeneration,
     val token: String
 )
 
-data class ChildAuthorization internal constructor(
+data class ChildAuthorization(
     val parentToken: String,
     val owner: String,
     val generation: RuntimeGeneration

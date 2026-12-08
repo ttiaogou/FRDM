@@ -3,6 +3,7 @@ package com.freedom.runtime.control
 import android.os.SystemClock
 import com.freedom.accessibility.api.*
 import com.freedom.gesture.api.*
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.runtime.api.*
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -61,7 +62,7 @@ class PublicRuntimeImpl(
 
     override fun refreshPage(): AccessibilityReadResult<PageSnapshot> {
         val expected = synchronized(lock) {
-            if (!running) return AccessibilityReadResult.Rejected(ReadRejection.NOT_READY)
+            if (!running) return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
             RuntimeGeneration(generation)
         }
         val window = when (val result = accessibility.activeWindow()) {
