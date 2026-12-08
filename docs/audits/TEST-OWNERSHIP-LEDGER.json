@@ -198,7 +198,8 @@
         "automaticAdmissionEvaluatesEachBusinessOnlyOnce",
         "blockedBusinessDoesNotDelayPlatformRevocationOrPermitOverlappingSteps",
         "persistentAutomaticRejectionCapturesReadOnlySceneBeforeAnyLease",
-        "newBudgetRejectionsRequestFaultEvidenceBeforeAdmission"
+        "newBudgetRejectionsRequestFaultEvidenceBeforeAdmission",
+        "differentMainPageRevokesRootAndChildButUnknownPageDoesNot"
       ]
     },
     {
@@ -554,7 +555,8 @@
         "test_message_transaction_cannot_create_parallel_authority_or_module_owners",
         "test_private_messages_rejects_reverse_or_implementation_dependencies",
         "test_private_messages_retirement_rejects_remaining_process_reference",
-        "test_reading_rejects_platform_or_project_dependencies"
+        "test_reading_rejects_platform_or_project_dependencies",
+        "test_runtime_capability_rejects_host_and_cross_role_access"
       ]
     },
     {

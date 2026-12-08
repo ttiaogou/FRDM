@@ -4,7 +4,7 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.momo.MomoMessages
 import com.freedom.message.momo.MessageVisualOcr
 import com.freedom.ocr.OcrManager
-import com.freedom.runtime.api.PublicRuntime
+import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.runtime.api.OperationAuthorization
 import com.freedom.runtime.api.PageSnapshot
 
@@ -166,7 +166,7 @@ object MessageParser {
      * capture is requested only for rows with proven body geometry. */
     fun parse(
         page: PageSnapshot,
-        runtime: PublicRuntime,
+        runtime: CaptureRuntime,
         authorization: OperationAuthorization,
         ocr: OcrManager,
         isRequestCurrent: () -> Boolean

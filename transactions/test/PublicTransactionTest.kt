@@ -178,9 +178,14 @@ class PublicTransactionTest {
                 override fun close() = Unit
             }
             val observed = AtomicReference<PageSnapshot?>()
+            val admitted = java.util.concurrent.atomic.AtomicReference<OperationLease?>()
             val parent = object : RuntimeBusiness {
                 override val id = "root"
-                override fun canAdmit(page: PageSnapshot) = true
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? {
+                    admitted.compareAndSet(null, lease)
+                    return null
+                }
                 override fun onPage(snapshot: PageSnapshot) { observed.set(snapshot) }
             }
             val child = object : RuntimeTransaction {
@@ -192,8 +197,8 @@ class PublicTransactionTest {
             assertTrue(runtime.register(parent))
             runtime.start()
             val deadline = System.nanoTime() + 5_000_000_000L
-            while (observed.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
-            val root = (runtime.requestAdmission(parent.id) as Admission.Granted).lease
+            while ((observed.get() == null || admitted.get() == null) && System.nanoTime() < deadline) Thread.sleep(10)
+            val root = checkNotNull(admitted.get())
             val auth = checkNotNull(runtime.authorizeChild(root, checkNotNull(observed.get()).version, child) { _, _ -> })
             val from: (PageSnapshot) -> Boolean = { profileSurface(it) != null }
             val to: (PageSnapshot) -> Boolean = { chatSurface(it) != null }

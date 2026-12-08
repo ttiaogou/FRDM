@@ -29,7 +29,9 @@ class RuntimeAuthorizationTest {
 
     private class Business(id: String, private val admit: (PageSnapshot) -> Boolean = { true }) :
         Transaction(id), RuntimeBusiness {
-        override fun canAdmit(page: PageSnapshot) = admit(page)
+        override val automatic = false
+        override fun admissionRejection(page: PageSnapshot): String? = if (admit(page)) null else "BUSINESS_REJECTED"
+        override fun execute(lease: OperationLease): Long? = null
     }
 
     private fun await(condition: () -> Boolean) {
@@ -46,14 +48,14 @@ class RuntimeAuthorizationTest {
         PublicRuntimeImpl(source).use { runtime ->
             val business = object : Transaction("automatic"), RuntimeBusiness {
                 override val automatic = true
-                override fun canAdmit(page: PageSnapshot) = eligible.get()
-                override fun runStep(lease: OperationLease): Boolean {
+                override fun admissionRejection(page: PageSnapshot): String? = if (eligible.get()) null else "BUSINESS_REJECTED"
+                override fun execute(lease: OperationLease): Long? {
                     steps += lease
                     if (steps.size == 1) {
                         val page = (runtime.refreshPage() as AccessibilityReadResult.Success).value
                         checkNotNull(runtime.authorizeChild(lease, page.version, child) { _, _ -> })
                     }
-                    return true
+                    return 500L
                 }
             }
             assertTrue(runtime.register(business))
@@ -88,9 +90,9 @@ class RuntimeAuthorizationTest {
             runtime.installObservationSink { facts += it }
             val business = object : Transaction("automatic"), RuntimeBusiness {
                 override val automatic = true
-                override fun canAdmit(page: PageSnapshot) = ready.get()
-                override fun admissionRejection(page: PageSnapshot) =
-                    if (canAdmit(page)) null else "INBOX_SEARCH_STRUCTURE"
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (ready.get()) null else "INBOX_SEARCH_STRUCTURE"
+                override fun execute(lease: OperationLease): Long? = null
             }
             runtime.register(business)
             runtime.start()
@@ -117,7 +119,8 @@ class RuntimeAuthorizationTest {
             runtime.installObservationSink { facts += it }
             runtime.register(object : Transaction("automatic"), RuntimeBusiness {
                 override val automatic = true
-                override fun canAdmit(page: PageSnapshot) = false
+                override fun admissionRejection(page: PageSnapshot) = "BUSINESS_REJECTED"
+                override fun execute(lease: OperationLease): Long? = null
             })
             source.failure = ReadRejection.BUDGET_TIME
             runtime.start()
@@ -140,13 +143,13 @@ class RuntimeAuthorizationTest {
         PublicRuntimeImpl(source).use { runtime ->
             val business = object : Transaction("automatic"), RuntimeBusiness {
                 override val automatic = true
-                override fun canAdmit(page: PageSnapshot): Boolean {
+                override fun admissionRejection(page: PageSnapshot): String? {
                     checks.incrementAndGet()
-                    return true
+                    return null
                 }
-                override fun runStep(lease: OperationLease): Boolean {
+                override fun execute(lease: OperationLease): Long? {
                     calls.incrementAndGet()
-                    return false
+                    return null
                 }
             }
             assertTrue(runtime.register(business))
@@ -165,8 +168,8 @@ class RuntimeAuthorizationTest {
         PublicRuntimeImpl(source).use { runtime ->
             val business = object : Transaction("automatic"), RuntimeBusiness {
                 override val automatic = true
-                override fun canAdmit(page: PageSnapshot) = true
-                override fun runStep(lease: OperationLease): Boolean {
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? {
                     if (calls.incrementAndGet() == 1) {
                         entered.countDown()
                         try {
@@ -176,7 +179,7 @@ class RuntimeAuthorizationTest {
                             exit.await()
                         }
                     }
-                    return false
+                    return null
                 }
             }
             runtime.register(business)
@@ -225,6 +228,39 @@ class RuntimeAuthorizationTest {
             val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
             assertTrue(runtime.isCurrent(root))
             assertFalse(runtime.isCurrent(root.copy()))
+        }
+    }
+
+    @Test fun differentMainPageRevokesRootAndChildButUnknownPageDoesNot() {
+        val source = RuntimePageObservationTest.Source()
+        source.rootId = "first-page"
+        PublicRuntimeImpl(source).use { runtime ->
+            val first = Business("first") { it.nodes.viewId == "first-page" }
+            val second = Business("second") { it.nodes.viewId == "second-page" }
+            val child = Transaction("child")
+            runtime.register(first)
+            runtime.register(second)
+            runtime.start()
+            await { first.pages.isNotEmpty() && second.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+            val auth = checkNotNull(runtime.authorizeChild(root, first.version(), child) { _, _ -> })
+            await { child.pages.isNotEmpty() }
+            val before = child.version()
+            source.rootId = "child-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event()
+            await { child.version() > before && child.pages.last().nodes.viewId == "child-page" }
+            assertTrue(runtime.isCurrent(auth))
+            assertFalse(runtime.isCurrent(root))
+            source.rootId = "second-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event()
+            await { second.pages.lastOrNull()?.nodes?.viewId == "second-page" }
+            assertFalse(runtime.isCurrent(auth))
+            assertFalse(runtime.isCurrent(root))
+            assertFalse(runtime.completeChild(auth, child.version(), ChildResult(ChildResult.Status.COMPLETED, true)))
+            val next = (runtime.requestAdmission(second.id) as Admission.Granted).lease
+            assertTrue(runtime.isCurrent(next))
         }
     }
 

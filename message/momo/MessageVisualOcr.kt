@@ -10,7 +10,7 @@ import com.freedom.message.separation.ContentSeparation.Projection
 import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrLineResult
 import com.freedom.runtime.api.PageSnapshot
-import com.freedom.runtime.api.PublicRuntime
+import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.runtime.api.OperationAuthorization
 import java.security.MessageDigest
 import java.util.Collections
@@ -27,7 +27,7 @@ internal object MessageVisualOcr {
     fun complete(
         native: MessageObservation,
         page: PageSnapshot,
-        runtime: PublicRuntime,
+        runtime: CaptureRuntime,
         authorization: OperationAuthorization,
         ocr: OcrManager,
         callerCurrent: () -> Boolean

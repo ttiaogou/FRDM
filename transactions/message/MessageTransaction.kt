@@ -268,6 +268,7 @@ internal fun currentConversationEvidence(
  * authorization. A parent creates this instance and authorizes it through PublicRuntime. */
 class MessageTransaction(
     private val runtime: PublicRuntime,
+    private val capture: CaptureRuntime,
     private val input: TextInput,
     private val ai: AiModelSystem,
     private val data: ConversationData,
@@ -279,7 +280,6 @@ class MessageTransaction(
     override val needsPageText = true
     private val scope = target.scope
 
-    override fun onPage(snapshot: PageSnapshot) = Unit
 
     private val running = AtomicBoolean(false)
 
@@ -340,7 +340,7 @@ class MessageTransaction(
             val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
             val proof = page?.let(target::prove)
             if (page != null && proof != null && runtime.isPageCurrent(auth, page)) {
-                val observed = MessageParser.parse(page, runtime, auth, ocr) { active(auth) }
+                val observed = MessageParser.parse(page, capture, auth, ocr) { active(auth) }
                 if (runtime.isPageCurrent(auth, page)) {
                     val raw = bindObservation(
                         observed, proof, scope,

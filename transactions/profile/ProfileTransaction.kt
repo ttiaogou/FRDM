@@ -160,7 +160,6 @@ class ProfileTransaction(
     override val id = "profile-" + UUID.randomUUID()
     override val needsPageText = true
 
-    override fun onPage(snapshot: PageSnapshot) = Unit
 
     private val nav = Navigation(runtime)
 

@@ -468,6 +468,50 @@ def runtime_page_boundary(root):
     assert "runtimeImpl.gestureGuard(" in host and "runtimeImpl.bindGestureHost(" in host
     api = (module / "api/RuntimeTypes.kt").read_text(encoding="utf-8")
     assert "fun onActionResult(result: GestureResult)" not in api, "Untrusted action-result injection"
+    runtime_capability_boundary(root, tracked_paths(root))
+
+
+def runtime_capability_boundary(root, paths):
+    """No production caller may widen its role to the host or another execution capability."""
+    api_path = "runtime/api/RuntimeTypes.kt"
+    api = code_without_comments((root / api_path).read_text(encoding="utf-8"))
+    for contract, allowed in {
+        "RuntimeControl": {"start", "stop", "isRunning"},
+        "PageEvidence": {"isPageCurrent"},
+        "PageAccess": {"refreshPage", "isCurrent"},
+        "EditorRuntime": {"operateEditor"},
+        "CaptureRuntime": {"capturePage"},
+        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "reportPageFault", "gestureCoordinates"},
+    }.items():
+        match = re.search(r"\binterface\s+" + contract + r"\b[^{}]*\{([^{}]*)\}", api, re.S)
+        assert match is not None, f"Missing runtime capability: {contract}"
+        assert set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == allowed, f"Runtime capability expansion: {contract}"
+        # Only the named, narrow evidence parents are permitted; no aggregate host interface.
+        parent = {"PageAccess": "PageEvidence", "EditorRuntime": "PageAccess",
+                  "CaptureRuntime": "PageEvidence", "PublicRuntime": "PageAccess"}.get(contract)
+        header = match.group(0).split("{", 1)[0].strip()
+        assert header == ("interface " + contract + (" : " + parent if parent else "")), f"Runtime capability inheritance: {contract}"
+    for path in paths:
+        if Path(path).suffix not in {".kt", ".java"} or test_source(path) or path.startswith("runtime/"):
+            continue
+        file = root / path
+        if not file.is_file():
+            continue
+        code = code_without_comments(file.read_text(encoding="utf-8"))
+        if path != RUNTIME_HOST:
+            assert not re.search(r"\bPublicRuntimeImpl\b|com\.freedom\.runtime\.control\.", code), f"Runtime host bypass: {path}"
+        if path != RUNTIME_HOST and not path.startswith("app/src/main/"):
+            assert not re.search(r"\bRuntimeControl\b", code), f"User run-control bypass: {path}"
+        if path != RUNTIME_HOST and not path.startswith("input/"):
+            assert not re.search(r"\bEditorRuntime\b", code), f"Editor capability bypass: {path}"
+        if path not in {RUNTIME_HOST, "transactions/message/MessageTransaction.kt"} and not path.startswith("message/"):
+            assert not re.search(r"\bCaptureRuntime\b", code), f"Capture capability bypass: {path}"
+        if path != RUNTIME_HOST and not path.startswith(("business/", "transactions/")):
+            assert not re.search(r"\bPublicRuntime\b", code), f"Business capability bypass: {path}"
+        if path.startswith("business/"):
+            assert not re.search(r"\boverride\s+val\s+automatic\b", code), f"Production business cannot opt out of execution: {path}"
+        if path != RUNTIME_HOST:
+            assert not re.search(r"\b(?:PageAccess|PageEvidence)\b", code), f"Direct shared runtime base capability bypass: {path}"
 
 
 def input_boundary(root):
@@ -509,7 +553,7 @@ def message_boundary(root):
                 (visual and imp in {"com.freedom.ocr.OcrManager", "com.freedom.ocr.OcrLineResult"}) or
                 (relative == "separation/ContentSeparation.kt" and imp == "com.freedom.ocr.OcrLineResult")), f"Message reverse dependency: {imp}"
         if not visual:
-            assert not re.search(r"\b(?:PublicRuntime|OperationAuthorization|OcrManager)\b", source), "Native parser must remain detached"
+            assert not re.search(r"\b(?:PublicRuntime|CaptureRuntime|EditorRuntime|RuntimeControl|PageAccess|PageEvidence|OperationAuthorization|OcrManager)\b", source), "Native parser must remain detached"
         if relative.startswith("separation/"):
             assert not re.search(r"\b(?:Bitmap|PageSnapshot|NodeSnapshot|SystemClock|capturePage|recognize)\b", source), "Separation must consume detached evidence only"
         assert not re.search(r"\b(?:RuntimeBusiness|AccessibilityAccess|AccessibilityClient|operateEditor|submitAction|authorizeChild|completeChild|requestAdmission|GestureIntentRequest|dispatchGesture|ClipboardManager|SharedPreferences|Thread|ExecutorService|Log)\b", source), "Message parser must remain read-only"
@@ -622,7 +666,7 @@ def private_messages_boundary(root):
         assert references == [host], "Private messages registration must belong to the process host alone"
         code = code_without_comments(host.read_text(encoding="utf-8"))
         assert len(re.findall(r"\bPrivateMessagesBusiness\s*\(", code)) == 1, "Private messages must have one process registration"
-        assert re.search(r"runtime\.register\(\s*PrivateMessagesBusiness\s*\(", code), "Private messages not registered"
+        assert re.search(r"runtimeImpl\.register\(\s*PrivateMessagesBusiness\s*\(", code), "Private messages not registered"
     assert '":private-messages"' in settings and 'file("business/private-messages")' in settings, "Private messages module not registered"
     assert "implementation project(':private-messages')" in app, "Private messages not packaged"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")

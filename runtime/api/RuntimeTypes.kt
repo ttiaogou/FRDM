@@ -35,7 +35,7 @@ data class PageSnapshot(
     val partialReason: ReadRejection? = null
 )
 
-fun interface PageObserver {
+internal fun interface PageObserver {
     fun onPage(snapshot: PageSnapshot)
 
     fun onUnavailable(reason: ReadRejection) = Unit
@@ -50,7 +50,7 @@ interface RuntimeTransaction {
 
     fun onPageUnavailable(reason: ReadRejection) = Unit
 
-    fun onPage(snapshot: PageSnapshot)
+    fun onPage(snapshot: PageSnapshot) = Unit
 
     fun onActionResult(receipt: RuntimeActionReceipt) = Unit
 
@@ -59,18 +59,15 @@ interface RuntimeTransaction {
 
 /** Only registered main businesses participate in admission. */
 interface RuntimeBusiness : RuntimeTransaction {
-    fun canAdmit(page: PageSnapshot): Boolean
-
     /** Null means eligible; a fixed diagnostic code explains a rejection without page content. */
-    fun admissionRejection(page: PageSnapshot): String? =
-        if (canAdmit(page)) null else "BUSINESS_REJECTED"
+    fun admissionRejection(page: PageSnapshot): String?
 
-    /** Opt-in to runtime scheduling. Passive observers keep their original contract. */
-    val automatic: Boolean get() = false
+    /** Production businesses execute on admission; passive fixtures are retained for controlled tests. */
+    val automatic: Boolean get() = true
 
-    /** One bounded step on the serial execution lane under the issued root lease. True means progress;
-     * false requests the existing recheck backoff. A child retains its own leaf write authority. */
-    fun runStep(lease: OperationLease): Boolean = false
+    /** A bounded invocation under the root lease. The business requests its next normal wake delay;
+     * null uses the common recovery/recheck cadence. A child retains its own leaf write authority. */
+    fun execute(lease: OperationLease): Long?
 }
 
 sealed interface Admission {
@@ -210,26 +207,46 @@ data class RuntimeFaultScene(
     val pageVersion: Long? = null
 )
 
-interface PublicRuntime : AutoCloseable {
+/** User-facing run intent only. No business registration or action authority. */
+interface RuntimeControl {
     fun start(): RuntimeGeneration
-
     fun stop()
-
     fun isRunning(): Boolean
+}
 
-    fun register(business: RuntimeBusiness): Boolean
+/** Current evidence only, not permission to act on an unconfirmed page. */
+interface PageEvidence {
+    fun isPageCurrent(authorization: OperationAuthorization, evidence: PageSnapshot): Boolean
+}
 
-    fun unregister(id: String): Boolean
-
-    fun subscribe(observer: PageObserver): AutoCloseable
-
-    /** Fresh bounded read; caller must be off the Android main thread. */
+/** Fresh bounded observation and current authorization. */
+interface PageAccess : PageEvidence {
     fun refreshPage(): AccessibilityReadResult<PageSnapshot>
+    fun isCurrent(authorization: OperationAuthorization): Boolean
+}
 
-    fun requestAdmission(id: String): Admission
+/** The independent text input receives no gesture, admission or transaction control. */
+interface EditorRuntime : PageAccess {
+    fun operateEditor(
+        authorization: OperationAuthorization,
+        evidence: PageSnapshot,
+        target: EditorTarget,
+        operation: EditorOperation
+    ): EditorOutcome
+}
 
-    /** Parent chooses the child and its target using current evidence. The child receives the same
-     * root operation scope, never a second main-business lease. Only the direct parent gets the result. */
+/** The message parser receives only authorized read-only image access. */
+interface CaptureRuntime : PageEvidence {
+    fun capturePage(
+        authorization: OperationAuthorization,
+        evidence: PageSnapshot,
+        region: ScreenBounds
+    ): AccessibilityReadResult<WindowImage>
+}
+
+/** The admitted business and its children use the same single operation authority.
+ * No caller can start/stop the run, register a business or access a platform editor or camera. */
+interface PublicRuntime : PageAccess {
     fun authorizeChild(
         parent: OperationAuthorization,
         pageVersion: Long,
@@ -237,16 +254,11 @@ interface PublicRuntime : AutoCloseable {
         onResult: (ChildAuthorization, ChildResult) -> Unit
     ): ChildAuthorization?
 
-    /** Completion is reported by the current child; a confirmed return must use current evidence.
-     * The parent callback consumes the result before the runtime restores its execution slot. */
     fun completeChild(
         child: ChildAuthorization,
         pageVersion: Long,
         result: ChildResult
     ): Boolean
-
-    /** Ownership only, not permission to dispatch to an unconfirmed page. */
-    fun isCurrent(authorization: OperationAuthorization): Boolean
 
     fun release(lease: OperationLease, roundOutcome: RuntimeRoundOutcome? = null): Boolean
 
@@ -256,38 +268,13 @@ interface PublicRuntime : AutoCloseable {
         request: GestureIntentRequest
     ): ActionResult
 
-    /** Same authority and action exclusion as gesture; no business-specific identification here. */
-    fun operateEditor(
-        authorization: OperationAuthorization,
-        evidence: PageSnapshot,
-        target: EditorTarget,
-        operation: EditorOperation
-    ): EditorOutcome
-
-    /** Read-only capture bound to the exact current page and leaf authorization. Caller closes image. */
-    fun capturePage(
-        authorization: OperationAuthorization,
-        evidence: PageSnapshot,
-        region: ScreenBounds
-    ): AccessibilityReadResult<WindowImage> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
-
-    /** Checks original page evidence, not only continued ownership. */
-    fun isPageCurrent(
-        authorization: OperationAuthorization,
-        evidence: PageSnapshot
-    ): Boolean = false
-
-    /** Producer explicitly reports a page-related failure before recovery/return; not a business decision. */
     fun reportPageFault(
         authorization: OperationAuthorization,
         reason: String
-    ) = Unit
+    )
 
-    /** Uses the existing physical host's coordinate snapshot under current page ownership. */
     fun gestureCoordinates(
         authorization: OperationAuthorization,
         evidence: PageSnapshot
-    ): GestureCoordinateContext? = null
-
-    override fun close()
+    ): GestureCoordinateContext?
 }

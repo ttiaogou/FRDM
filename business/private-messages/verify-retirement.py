@@ -31,7 +31,7 @@ def retire(root):
     remove_line(root, "app/build.gradle", "implementation project(':private-messages')")
     host = "app/src/main/java/com/freedom/FreedomApplication.kt"
     remove_line(root, host, "import com.freedom.business.privatemessages.PrivateMessagesBusiness")
-    remove_line(root, host, "runtime.register(PrivateMessagesBusiness(")
+    remove_line(root, host, "runtimeImpl.register(PrivateMessagesBusiness(")
 
     ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
     data = json.loads(ledger.read_text(encoding="utf-8"))

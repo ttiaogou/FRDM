@@ -123,7 +123,6 @@ class ConversationTransaction(
     override val id = "conversation-" + UUID.randomUUID()
     override val needsPageText = true
 
-    override fun onPage(snapshot: PageSnapshot) = Unit
 
     private val nav = Navigation(runtime)
 
