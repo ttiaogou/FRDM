@@ -49,7 +49,13 @@ class GestureStandaloneTest {
         val done = CountDownLatch(1)
         val engine: GestureApi = GestureEngine(
             { if (stale) metrics.copy(rotationDegrees = 90) else metrics },
-            port, visual, GestureRequestGuard { _, action -> authorized && action() },
+            port, visual, GestureRequestGuard { _, bounds, action ->
+                val command = requireNotNull(visual.shown)
+                assertEquals(command.gesture.trajectoryBounds(), bounds)
+                assertTrue(bounds.left >= 300 && bounds.right <= 600)
+                assertTrue(bounds.top >= 400 && bounds.bottom <= 650)
+                authorized && action()
+            },
             DefaultGesturePolicySettingsProvider, Random(3))
         try {
             assertTrue(engine.submit(request()) { result[0] = it; done.countDown() })
@@ -80,6 +86,24 @@ class GestureStandaloneTest {
         val (result, count) = invoke(true, true, true)
         assertEquals(GestureStatus.NOT_DISPATCHED, result.status)
         assertEquals(0, count)
+    }
+
+    @Test fun trajectoryBoundsIncludeControlPointsAndEveryStroke() {
+        val spec = GestureSpec(
+            listOf(
+                GesturePathCommand.MoveTo(GesturePoint(10.2f, 20f)),
+                GesturePathCommand.CubicTo(
+                    GesturePoint(5.5f, 30f), GesturePoint(80.1f, 70f), GesturePoint(30f, 40f)
+                )
+            ), 100L, additionalStrokes = listOf(
+                GestureStrokeSpec(listOf(GesturePathCommand.MoveTo(GesturePoint(35f, 90.5f))), 100L)
+            )
+        )
+        assertEquals(ScreenRect(5, 20, 82, 92), spec.trajectoryBounds())
+        assertEquals(
+            ScreenRect(15, 18, 16, 19),
+            GestureSpec(listOf(GesturePathCommand.MoveTo(GesturePoint(15f, 18f))), 80L).trajectoryBounds()
+        )
     }
 
     @Test fun horizontalGeometryIsRepeatableAndBounded() {
@@ -182,7 +206,7 @@ class GestureStandaloneTest {
             }
         }
         val engine: GestureApi = GestureEngine(
-            { metrics }, port, Visual(true), GestureRequestGuard { _, action -> action() },
+            { metrics }, port, Visual(true), GestureRequestGuard { _, _, action -> action() },
             DefaultGesturePolicySettingsProvider, Random(3))
         fun nextResult() = results.poll(8, TimeUnit.SECONDS) ?: error("Missing terminal receipt")
         fun nextCall() = calls.poll(8, TimeUnit.SECONDS) ?: error("Missing platform submission")
@@ -232,7 +256,7 @@ class GestureStandaloneTest {
             }
         }
         val engine: GestureApi = GestureEngine(
-            { metrics }, port, Visual(true), GestureRequestGuard { _, action -> action() },
+            { metrics }, port, Visual(true), GestureRequestGuard { _, _, action -> action() },
             DefaultGesturePolicySettingsProvider, Random(3))
         try {
             assertTrue(engine.submit(request("unknown"), object : GestureListener {

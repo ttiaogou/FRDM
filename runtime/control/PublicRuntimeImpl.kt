@@ -75,6 +75,23 @@ class PublicRuntimeImpl(
     }
 
     private var pendingAction: PendingAction? = null
+
+    // One bounded retry checkpoint for a genuinely undispatched action, scoped to its
+    // original leaf and window. Own visualization events are not evidence of recovery.
+    private data class UndispatchedRetry(
+        val owner: OperationAuthorization,
+        val window: WindowSnapshot,
+        val intent: GestureIntent,
+        val stage: Int,
+        val notBefore: Long
+    )
+
+    private var undispatchedRetry: UndispatchedRetry? = null
+
+    private fun remainingRetryMillis(wait: UndispatchedRetry): Long =
+        if (wait.notBefore - System.nanoTime() <= 0L) 0L
+        else TimeUnit.NANOSECONDS.toMillis((wait.notBefore - System.nanoTime()).coerceAtLeast(0L)) + 1L
+
     private var subscription: AutoCloseable? = null
     private var subscriptionEpoch = 0L
     private var pending: ScheduledFuture<*>? = null
@@ -351,6 +368,7 @@ class PublicRuntimeImpl(
             executionThread?.interrupt()
         }
         lease = null
+        undispatchedRetry = null
         children.clear()
         returning = null
         // Revocation denies the final guard immediately; never enter the engine under this lock.
@@ -495,6 +513,16 @@ class PublicRuntimeImpl(
             }
             if (businesses.values.none { it.automatic }) return null
             if (page == null) return false
+            val wait = undispatchedRetry?.takeIf {
+                it.owner === currentAuthorizationLocked() && it.window == page?.window
+            }
+            if (wait != null) {
+                val remaining = remainingRetryMillis(wait)
+                if (remaining > 0L) {
+                    scheduleLocked(remaining)
+                    return true
+                }
+            }
             lease
         }
         val issued = root ?: (admit(null) as? Admission.Granted)?.lease ?: return false
@@ -970,7 +998,7 @@ class PublicRuntimeImpl(
     /** The actual dispatch shares the authority lock with stop/revocation/owner handoff.
      * The potentially expensive topology read occurs outside that lock. */
     fun gestureGuard(connectionGeneration: Long): GestureRequestGuard =
-        GestureRequestGuard { request, dispatch ->
+        GestureRequestGuard { request, trajectoryBounds, dispatch ->
             val reservation = synchronized(lock) {
                 val action = pendingAction
                 if (action == null || action.request !== request || action.host.connection != connectionGeneration) null
@@ -979,7 +1007,24 @@ class PublicRuntimeImpl(
                     null
                 } else action
             } ?: return@GestureRequestGuard false
-            val validation = accessibility.validateActionWindow(reservation.page.window, reservation.area)
+            val actual = ScreenBounds(
+                trajectoryBounds.left, trajectoryBounds.top, trajectoryBounds.right, trajectoryBounds.bottom
+            )
+            // The engine supplies the exact approved geometry's conservative envelope.
+            // The original semantic action region still limits it; never expand the authorization.
+            if (actual.left >= actual.right || actual.top >= actual.bottom ||
+                actual.left < reservation.area.left || actual.top < reservation.area.top ||
+                actual.right > reservation.area.right || actual.bottom > reservation.area.bottom
+            ) {
+                synchronized(lock) {
+                    actionFactLocked(
+                        reservation, RuntimeFactKind.ACTION_GUARD_DENIED,
+                        RuntimeFactOutcome.FAILURE, "TRAJECTORY_OUTSIDE_AUTHORIZED_AREA", true
+                    )
+                }
+                return@GestureRequestGuard false
+            }
+            val validation = accessibility.validateActionWindow(reservation.page.window, actual)
             if (validation !is AccessibilityReadResult.Success) {
                 synchronized(lock) {
                     actionFactLocked(
@@ -1228,6 +1273,13 @@ class PublicRuntimeImpl(
                 ?: return rejectAction(ActionResult.Reason.NOT_CURRENT_OWNER, authorization, request, pageVersion)
             val area = actionArea(request, evidence.window)
                 ?: return rejectAction(ActionResult.Reason.STALE_PAGE, authorization, request, pageVersion)
+            val wait = undispatchedRetry
+            if (wait != null && wait.owner === authorization && wait.window == evidence.window &&
+                wait.intent == request.intent && remainingRetryMillis(wait) > 0L
+            ) {
+                // No engine submission, no new physical receipt, and no repeated failure archive.
+                return ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
+            }
             PendingAction(authorization, owner, host, evidence, request, area, authorization.rootTaskId).also {
                 pendingAction = it
                 actionFactLocked(it, RuntimeFactKind.ACTION_REQUESTED)
@@ -1284,7 +1336,20 @@ class PublicRuntimeImpl(
                 gestureHost === action.host &&
                 generation == action.authorization.generation.value
             if (current) {
-                invalidateLocked();
+                if (result.status == GestureStatus.NOT_DISPATCHED && !action.cancelRequested) {
+                    val previous = undispatchedRetry?.takeIf {
+                        it.owner === action.authorization && it.window == action.page.window &&
+                            it.intent == action.request.intent
+                    }
+                    val stage = if (previous == null) 0 else minOf(previous.stage + 1, retryDelays.lastIndex)
+                    undispatchedRetry = UndispatchedRetry(
+                        action.authorization, action.page.window, action.request.intent, stage,
+                        System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(retryDelays[stage])
+                    )
+                } else undispatchedRetry = null
+                // Observe immediately, including real page handoff; the same leaf's next
+                // automatic execution waits for the existing bounded retry cadence.
+                invalidateLocked()
                 scheduleLocked(0)
             }
             current
