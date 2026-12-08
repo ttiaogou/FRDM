@@ -15,6 +15,7 @@ import java.util.ArrayDeque
 /** One private, bounded JSONL store used only by the observation writer thread. */
 internal class ObservationStore(root: File) {
     data class Restored(val events: List<ObservationEvent>, val recovery: List<ObservationRecovery>)
+    data class SnapshotFile(val sessionId: String, val file: File, val byteLimit: Long, val sealed: Boolean)
     enum class AppendResult { WRITTEN, BUDGET_REACHED, FAILED }
 
     private val root = root.canonicalFile
@@ -22,8 +23,9 @@ internal class ObservationStore(root: File) {
     private var current: File? = null
     private var normalBytes = 0L
     private var importantBytes = 0L
+    private var writable = true
 
-    fun openSession(sessionId: String): Restored {
+    @Synchronized fun openSession(sessionId: String): Restored {
         requireSessionId(sessionId)
         if (!sessionsRoot.exists() && !sessionsRoot.mkdirs()) error("cannot create observation storage")
         if (!sessionsRoot.isDirectory) error("observation storage is not a directory")
@@ -62,25 +64,35 @@ internal class ObservationStore(root: File) {
             val state = when {
                 unreadable != null -> ObservationExitState.UNREADABLE
                 corrupt > 0 -> ObservationExitState.CORRUPT_TAIL
+                !file.exists() -> ObservationExitState.EVENT_FILE_MISSING
+                valid == 0 -> ObservationExitState.EMPTY
                 !File(directory, SEALED).isFile -> ObservationExitState.UNKNOWN_EXIT
                 else -> ObservationExitState.NORMAL
             }
-            recovery += ObservationRecovery(directory.name, state, valid, corrupt, unreadable)
+            val missing = unreadable ?: when (state) {
+                ObservationExitState.EVENT_FILE_MISSING -> "EVENT_FILE_MISSING"
+                ObservationExitState.EMPTY -> "EMPTY_EVENT_FILE"
+                ObservationExitState.CORRUPT_TAIL -> "CORRUPT_JSONL_TAIL"
+                else -> null
+            }
+            recovery += ObservationRecovery(directory.name, state, valid, corrupt, missing)
         }
 
         val directory = File(sessionsRoot, sessionId).canonicalFile
         require(directory.parentFile == canonicalSessionsRoot && directory.name == sessionId)
         if (!directory.exists() && !directory.mkdirs()) error("cannot create observation session")
-        current = directory
         val eventFile = File(directory, EVENTS)
         normalBytes = if (eventFile.isFile) eventFile.length().coerceAtMost(NORMAL_BUDGET) else 0L
         importantBytes = if (eventFile.isFile) (eventFile.length() - normalBytes).coerceAtLeast(0) else 0L
         writeMarker(File(directory, OPEN), "open\n")
+        current = directory
+        writable = true
         return Restored(events.map { it.first }, recovery)
     }
 
-    fun append(event: ObservationEvent, normal: Boolean): AppendResult {
+    @Synchronized fun append(event: ObservationEvent, normal: Boolean): AppendResult {
         val directory = current ?: return AppendResult.FAILED
+        if (!writable) return AppendResult.FAILED
         return try {
             val file = checkedFile(directory, File(directory, EVENTS))
             val line = ObservationCodec.encode(event) + "\n"
@@ -96,17 +108,28 @@ internal class ObservationStore(root: File) {
             pruneHistory(keepRoomForSession = false)
             AppendResult.WRITTEN
         } catch (_: Exception) {
+            writable = false
             AppendResult.FAILED
         }
     }
 
-    fun sealSession() {
+    @Synchronized fun sealSession() {
         val directory = current ?: return
         writeMarker(File(directory, SEALED), "sealed\n")
         File(directory, OPEN).delete()
         current = null
         pruneHistory(keepRoomForSession = false)
     }
+
+    @Synchronized fun snapshotSessions(): List<SnapshotFile> = sessionDirectories()
+        .sortedWith(compareBy<File>({ it.lastModified() }, { it.name }))
+        .mapNotNull { directory ->
+            val file = File(directory, EVENTS)
+            if (!file.isFile) null else {
+                val checked = checkedFile(directory, file)
+                SnapshotFile(directory.name, checked, checked.length(), File(directory, SEALED).isFile)
+            }
+        }
 
     private fun writeMarker(target: File, contents: String) {
         val temporary = File(target.parentFile, target.name + ".tmp")

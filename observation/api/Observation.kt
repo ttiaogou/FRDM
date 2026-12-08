@@ -3,6 +3,7 @@ package com.freedom.observation.api
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.event.detached
 import com.freedom.observation.logging.ObservationPipeline
 import java.io.Closeable
 import java.io.File
@@ -33,7 +34,7 @@ data class ObservationStats(
     val subscribers: Int
 )
 
-enum class ObservationExitState { NORMAL, UNKNOWN_EXIT, CORRUPT_TAIL, UNREADABLE }
+enum class ObservationExitState { NORMAL, UNKNOWN_EXIT, CORRUPT_TAIL, EMPTY, EVENT_FILE_MISSING, UNREADABLE }
 data class ObservationRecovery(
     val sessionId: String,
     val state: ObservationExitState,
@@ -41,6 +42,12 @@ data class ObservationRecovery(
     val corruptLines: Int,
     val missingReason: String? = null
 )
+
+enum class ObservationExportStatus { SUCCESS, CANCELLED, FAILED, BUSY }
+data class ObservationExportResult(val status: ObservationExportStatus, val file: File? = null, val reason: String? = null)
+class ObservationExportHandle internal constructor(private val cancelAction: () -> Unit) : Closeable {
+    override fun close() = cancelAction()
+}
 
 class ObservationSubscription internal constructor(
     private val queue: ArrayBlockingQueue<ObservationEvent>,
@@ -56,16 +63,16 @@ class ObservationSubscription internal constructor(
 
     init { initialEvents.forEach(::offerHistory) }
 
-    fun poll(): ObservationEvent? = if (cancelled) null else queue.poll()
+    fun poll(): ObservationEvent? = if (cancelled) null else queue.poll()?.detached()
 
     fun poll(timeout: Long, unit: TimeUnit): ObservationEvent? =
-        if (cancelled) null else queue.poll(timeout.coerceAtMost(5_000), unit)
+        if (cancelled) null else queue.poll(timeout.coerceIn(0, 5_000), unit)?.detached()
 
     fun drain(): List<ObservationEvent> {
         if (cancelled) return emptyList()
         val result = ArrayList<ObservationEvent>(queue.size)
         queue.drainTo(result)
-        return result
+        return result.map { it.detached() }
     }
 
     internal fun offer(event: ObservationEvent) {
@@ -121,6 +128,9 @@ class Observation internal constructor(
     fun recoveredEvents(): List<ObservationEvent> = pipeline.recoveredEvents()
 
     fun recoveryReport(): List<ObservationRecovery> = pipeline.recoveryReport()
+
+    /** Creates one verified archive asynchronously in app-private storage for a user-directed SAF save. */
+    fun export(callback: (ObservationExportResult) -> Unit): ObservationExportHandle = pipeline.export(callback)
 
     override fun close() = pipeline.close()
 

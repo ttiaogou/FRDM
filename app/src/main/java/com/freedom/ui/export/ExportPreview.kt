@@ -17,7 +17,8 @@ class ExportPreview(
     private val context: Context,
     private val previewState: PreviewState = PreviewState.IDLE,
     private val sealedCount: Int = 0,
-    private val activeCount: Int = 0
+    private val activeCount: Int = 0,
+    private val onExport: (() -> Unit)? = null
 ) {
     // Constructor values are visual test fixtures only; never infer real capture state.
     enum class PreviewState { IDLE, RUNNING, SEALING }
@@ -33,7 +34,7 @@ class ExportPreview(
             })
         }, LinearLayout.LayoutParams(-1, context.dp(46)))
         root.addView(label(context,
-            "导出可能包含个人信息。保存并回读校验成功后，符合保护条件的源数据及已导出的展示日志将被清理；取消或保存失败保留原始数据。",
+            "仅导出本应用已持久化且通过隐私校验的观测记录。取消或保存失败时，观测数据保持不变。",
             13f, UiColors.muted), LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = context.dp(8); bottomMargin = context.dp(12)
         })
@@ -45,7 +46,7 @@ class ExportPreview(
             if (previewState == PreviewState.IDLE) showConfirmation() else showArchiveChoices()
         }
         root.addView(label(context,
-            "统一打包全部可用已封存采集归档（含会话样本、截图、OCR、节点树）、运行诊断、异常证据及最近展示日志",
+            "导出有界留存范围内的结构化观测事件、异常证据与指标，不包含截图、OCR、节点树或外部附件",
             12f, UiColors.muted), LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = context.dp(8); bottomMargin = context.dp(6)
         })
@@ -111,11 +112,9 @@ class ExportPreview(
         root.addView(label(context, "综合导出 ZIP", 19f, UiColors.forest, true),
             LinearLayout.LayoutParams(-1, context.dp(44)))
         root.addView(label(context,
-            "全部可用已封存采集归档（${sealedCount} 条）、OCR 独立测试事务、运行诊断、异常证据和最近展示日志将合并为一个 ZIP。\n\n" +
-                "正在运行或尚未封存的目录不会打包；没有采集归档时仍可导出运行诊断。\n\n" +
-                "内容可能包含聊天文本、截图及其他个人信息。保存并回读校验成功后，仅清理符合保护条件的源数据及已导出的展示日志；取消或保存失败保留原始数据。",
+            "仅导出本应用已持久化且通过隐私校验的结构化观测事件、异常证据和指标；未接入或未授权的截图、OCR、节点树及外部附件会标记缺失。\n\n" +
+                "系统将打开文件选择器供你指定 ZIP 保存位置。取消或保存失败时，观测数据保持不变。",
             14f, UiColors.secondary), LinearLayout.LayoutParams(-1, -2))
-        root.addView(label(context, "界面示意 · 归档数量为预览值，未读取或导出数据。", 11f, UiColors.muted))
         root.addView(horizontal(context).apply {
             gravity = Gravity.END
             addView(label(context, "取消", 14f, UiColors.muted, gravity = Gravity.CENTER).apply {
@@ -125,7 +124,8 @@ class ExportPreview(
                 minWidth = context.dp(82); minHeight = context.dp(44)
                 setOnClickListener {
                     dialog?.dismiss()
-                    Toast.makeText(context, "本阶段没有创建或导出文件", Toast.LENGTH_SHORT).show()
+                    val export = onExport
+                    if (export != null) export() else Toast.makeText(context, "界面示意 · 未执行文件导出", Toast.LENGTH_SHORT).show()
                 }
             }, LinearLayout.LayoutParams(-2, context.dp(44)).apply { marginStart = context.dp(6) })
         }, LinearLayout.LayoutParams(-1, context.dp(48)))

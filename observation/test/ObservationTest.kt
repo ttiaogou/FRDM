@@ -4,14 +4,21 @@ import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationExitState
 import com.freedom.observation.api.ObservationRejectReason
 import com.freedom.observation.api.ObservationSubmission
+import com.freedom.observation.api.ObservationExportStatus
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
-import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.ObservationFailureClass
 import com.freedom.observation.event.ObservationIncident
+import com.freedom.observation.event.ObservationCorrelation
+import com.freedom.observation.event.ObservationCaptureState
+import com.freedom.observation.event.ObservationException
+import com.freedom.observation.event.ObservationIncidentState
+import com.freedom.observation.event.ObservationMetric
+import com.freedom.observation.event.ObservationAttachment
+import com.freedom.observation.event.AttachmentAvailability
 import com.freedom.observation.storage.ObservationStore
 import java.io.File
 import com.freedom.observation.logging.ObservationPipeline
@@ -19,6 +26,9 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipFile
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -35,14 +45,37 @@ class ObservationTest {
     @Test fun structuredEventRoundTripsAndRejectsSensitiveText() {
         val dir = Files.createTempDirectory("obs-codec").toFile()
         Observation(dir, FakeClock(), startWorker = false).use { observation ->
-            assertTrue(observation.submit(record()).isAccepted())
+            assertTrue(observation.submit(record().copy(attributes = mapOf("mode" to "safe"))).isAccepted())
             val event = observation.recent().single()
             val encoded = ObservationCodec.encode(event)
             assertEquals(event, ObservationCodec.decode(encoded))
+            runCatching { (event.attributes as MutableMap)["mode"] = "caller-change" }
+            assertEquals("safe", observation.recent().single().attributes["mode"])
             assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
                 (observation.submit(record("token=do-not-store")) as ObservationSubmission.Rejected).reason)
             assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
                 (observation.submit(record("private@example.test")) as ObservationSubmission.Rejected).reason)
+        }
+        dir.deleteRecursively()
+    }
+
+    @Test fun codecRejectsUnknownFieldsOversizeRecordsAndUnsafeAttachmentNames() {
+        val dir = Files.createTempDirectory("obs-contract").toFile()
+        Observation(dir, FakeClock(), startWorker = false).use { observation ->
+            observation.submit(record())
+            val event = observation.recent().single()
+            val encoded = ObservationCodec.encode(event)
+            assertThrows(IllegalArgumentException::class.java) {
+                ObservationCodec.decode(encoded.dropLast(1) + ",\"unknown\":true}")
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                ObservationCodec.decode(" ".repeat(ObservationCodec.MAX_EVENT_BYTES + 1))
+            }
+            val unsafeAttachment = record().copy(attachments = listOf(ObservationAttachment(
+                "attachment-1", "../private", "text/plain", 32, availability = AttachmentAvailability.NOT_AVAILABLE,
+                missingReason = "NOT_AUTHORIZED")))
+            assertEquals(ObservationRejectReason.INVALID_INPUT,
+                (observation.submit(unsafeAttachment) as ObservationSubmission.Rejected).reason)
         }
         dir.deleteRecursively()
     }
@@ -93,6 +126,26 @@ class ObservationTest {
         assertEquals(accepted.map(ObservationEvent::sequence).sorted(), accepted.map(ObservationEvent::sequence))
         assertEquals(320L, observation.stats().accepted)
         observation.close()
+        dir.deleteRecursively()
+    }
+
+    @Test fun wallClockJumpsDoNotReorderSessionSequenceOrMonotonicElapsedTime() {
+        val dir = Files.createTempDirectory("obs-time-jump").toFile()
+        val wall = AtomicLong(10_000)
+        val elapsed = AtomicLong(1_000)
+        val clock = object : ObservationPipeline.Clock {
+            override fun wallTimeMillis() = wall.get()
+            override fun elapsedTimeNanos() = elapsed.addAndGet(100)
+        }
+        Observation(dir, clock, startWorker = false).use { observation ->
+            observation.submit(record("before clock change"))
+            wall.set(1)
+            observation.submit(record("after clock change"))
+            val events = observation.recent()
+            assertEquals(listOf(1L, 2L), events.map { it.sequence })
+            assertEquals(listOf(100L, 200L), events.map { it.elapsedTimeNanos })
+            assertTrue(events[0].wallTimeMillis > events[1].wallTimeMillis)
+        }
         dir.deleteRecursively()
     }
 
@@ -160,13 +213,49 @@ class ObservationTest {
         File(directory, "events.jsonl").writeText(ObservationCodec.encode(
             ObservationEvent(1, UUID.randomUUID().toString(), id, 1, 100, 1, ObservationLevel.ERROR,
                 "worker", "failure", ObservationResult.FAILURE, null, "safe", ObservationCorrelation(), null,
-                emptyMap(), null, ObservationIncident(UUID.randomUUID().toString(), "io.failure", ObservationFailureClass.UNKNOWN, "worker"),
+                emptyMap(), null, ObservationIncident(UUID.randomUUID().toString(), "e".repeat(64), ObservationFailureClass.UNKNOWN, "worker"),
                 null, emptyList())
         ) + "\n")
         val restored = ObservationStore(root).openSession(UUID.randomUUID().toString())
         assertEquals(ObservationExitState.UNKNOWN_EXIT, restored.recovery.single().state)
         assertEquals(1, restored.events.size)
         assertNull(restored.recovery.single().missingReason)
+        root.deleteRecursively()
+    }
+
+    @Test fun recoveryDistinguishesMissingEmptyAndUnreadableEventFiles() {
+        val root = Files.createTempDirectory("obs-recovery-forms").toFile()
+        val missingId = UUID.randomUUID().toString()
+        File(root, "sessions/$missingId").apply { mkdirs() }.let { File(it, "session.open").writeText("open\n") }
+        val emptyId = UUID.randomUUID().toString()
+        File(root, "sessions/$emptyId").apply { mkdirs() }.also {
+            File(it, "events.jsonl").writeText("")
+            File(it, "session.sealed").writeText("sealed\n")
+        }
+        val unreadableId = UUID.randomUUID().toString()
+        File(root, "sessions/$unreadableId").apply { mkdirs() }.also {
+            File(it, "events.jsonl").mkdirs()
+        }
+        val report = ObservationStore(root).openSession(UUID.randomUUID().toString()).recovery.associateBy { it.sessionId }
+        assertEquals(ObservationExitState.EVENT_FILE_MISSING, report.getValue(missingId).state)
+        assertEquals("EVENT_FILE_MISSING", report.getValue(missingId).missingReason)
+        assertEquals(ObservationExitState.EMPTY, report.getValue(emptyId).state)
+        assertEquals(ObservationExitState.UNREADABLE, report.getValue(unreadableId).state)
+        root.deleteRecursively()
+    }
+
+    @Test fun onlySubmitIsExposedAsPublicEventWriteMethodAndClosedCallsRejectQuickly() {
+        assertEquals(1, Observation::class.java.methods.count { it.name == "submit" })
+        val root = Files.createTempDirectory("obs-only-writer").toFile()
+        val observation = Observation(root, FakeClock(), queueCapacity = 1, reservedCapacity = 1, startWorker = false)
+        assertTrue(observation.submit(record("one")).isAccepted())
+        val started = System.nanoTime()
+        assertEquals(ObservationRejectReason.QUEUE_FULL,
+            (observation.submit(record("two")) as ObservationSubmission.Rejected).reason)
+        assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(1))
+        observation.close()
+        assertEquals(ObservationRejectReason.CLOSED,
+            (observation.submit(record("closed")) as ObservationSubmission.Rejected).reason)
         root.deleteRecursively()
     }
 
@@ -197,6 +286,155 @@ class ObservationTest {
         }
         root.deleteRecursively()
         outside.deleteRecursively()
+    }
+
+    @Test fun exceptionCaptureClassifiesWithoutStoringThrowableMessageOrPath() {
+        val captured = ObservationException.capture(IllegalArgumentException("token=private /home/user/data"), "read.profile")
+        assertEquals(ObservationFailureClass.PERMANENT, captured.failureClass)
+        assertEquals("IllegalArgumentException", captured.errorCode)
+        assertFalse(captured.frames.any { it.contains("/home") || it.contains("\\") })
+        assertEquals(captured, ObservationException.capture(IllegalArgumentException("different secret"), "read.profile"))
+        assertEquals(ObservationFailureClass.CANCELLED,
+            ObservationException.capture(java.util.concurrent.CancellationException("ignored"), "read.profile").failureClass)
+        assertEquals(ObservationFailureClass.CRASH,
+            ObservationException.capture(IllegalStateException("ignored"), "read.profile", uncaught = true).failureClass)
+    }
+
+    @Test fun incidentsAggregateOnlyWithKnownMatchingCorrelationAndKeepEvidence() {
+        val dir = Files.createTempDirectory("obs-incidents").toFile()
+        Observation(dir, FakeClock(), startWorker = false).use { observation ->
+            val correlation = ObservationCorrelation(taskId = "task-1", transactionId = "txn-1")
+            observation.submit(record("before").copy(correlation = correlation))
+            val failure = ObservationException.capture(IllegalStateException("secret payload"), "read.profile")
+            fun failureRecord(c: ObservationCorrelation?) = ObservationRecord(ObservationLevel.ERROR, "profile.reader", "read.failed",
+                ObservationResult.FAILURE, message = "read failure", correlation = c ?: ObservationCorrelation(), exception = failure)
+            observation.submit(failureRecord(correlation))
+            observation.submit(failureRecord(correlation))
+            observation.submit(failureRecord(ObservationCorrelation(taskId = "task-2", transactionId = "txn-1")))
+            observation.submit(failureRecord(null))
+            observation.submit(failureRecord(null))
+            val incidents = observation.recent().mapNotNull { it.incident }
+            assertEquals(2, incidents[1].occurrenceCount)
+            assertEquals(incidents[0].incidentId, incidents[1].incidentId)
+            assertEquals(ObservationCaptureState.COMPLETE, incidents[0].captureState)
+            assertNotEquals(incidents[1].incidentId, incidents[2].incidentId)
+            assertNotEquals(incidents[3].incidentId, incidents[4].incidentId)
+            assertTrue(incidents[0].evidenceEventIds.size >= 2)
+            assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                (observation.submit(record("password=not-allowed")) as ObservationSubmission.Rejected).reason)
+        }
+        dir.deleteRecursively()
+    }
+
+    @Test fun incidentSessionEndIsExplicitlyInterruptedAndNotBusinessRecovery() {
+        val dir = Files.createTempDirectory("obs-incident-close").toFile()
+        val observation = Observation(dir, FakeClock())
+        val correlation = ObservationCorrelation(requestId = "request-1")
+        observation.submit(record("before").copy(correlation = correlation))
+        observation.submit(ObservationRecord(ObservationLevel.ERROR, "worker", "failed", ObservationResult.FAILURE,
+            message = "operation failed", correlation = correlation,
+            exception = ObservationException.capture(IllegalStateException("hidden"), "execute")))
+        observation.close()
+        val ending = observation.recent().last()
+        assertEquals("incident.interrupted", ending.eventType)
+        assertEquals(ObservationIncidentState.INTERRUPTED, ending.incident!!.state)
+        assertEquals("OBSERVATION_SESSION_CLOSED", ending.incident.finishReason)
+        assertEquals(ObservationResult.UNKNOWN, ending.result)
+        dir.deleteRecursively()
+    }
+
+    @Test fun elapsedAndHeapMetricsAreStructuredAndBounded() {
+        val dir = Files.createTempDirectory("obs-metrics").toFile()
+        Observation(dir, FakeClock(), startWorker = false).use { observation ->
+            val elapsed = ObservationRecord.elapsedMetric("profile", "read.finished", System.nanoTime() - 1_000_000)
+            val heap = ObservationRecord.managedHeapMetric("process", "sample")
+            assertTrue(observation.submit(elapsed).isAccepted())
+            assertTrue(observation.submit(heap).isAccepted())
+            val metrics = observation.recent().mapNotNull { it.metric }
+            assertEquals("duration", metrics[0].name)
+            assertTrue(metrics[0].value > 0)
+            assertEquals("ns", metrics[0].unit)
+            assertEquals("managed_heap_used", metrics[1].name)
+            assertEquals("bytes_heap_used", metrics[1].unit)
+        }
+        dir.deleteRecursively()
+    }
+
+    @Test fun exportProducesVerifiedZipManifestSummaryEventsIncidentsAndMetrics() {
+        val root = Files.createTempDirectory("obs-export").toFile()
+        val producer = Observation(root, FakeClock())
+        val correlation = ObservationCorrelation(runId = "run-1", taskId = "task-1")
+        producer.submit(record("started").copy(correlation = correlation))
+        producer.submit(ObservationRecord(ObservationLevel.ERROR, "profile.reader", "read.failed", ObservationResult.FAILURE,
+            message = "read failed", correlation = correlation,
+            exception = ObservationException.capture(IllegalStateException("secret"), "read")))
+        producer.submit(ObservationRecord.elapsedMetric("profile", "read.duration", System.nanoTime() - 500_000))
+        producer.close()
+
+        val reader = Observation(root, FakeClock())
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (reader.recoveryReport().isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
+        val done = CountDownLatch(1)
+        val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+        reader.export { result.set(it); done.countDown() }
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertEquals(ObservationExportStatus.SUCCESS, result.get().status)
+        val archive = result.get().file!!
+        ZipFile(archive).use { zip ->
+            assertNotNull(zip.getEntry("manifest.json"))
+            assertNotNull(zip.getEntry("summary.txt"))
+            assertNotNull(zip.getEntry("events.jsonl"))
+            assertNotNull(zip.getEntry("incidents/incidents.jsonl"))
+            assertNotNull(zip.getEntry("metrics.json"))
+            val events = zip.getInputStream(zip.getEntry("events.jsonl")).bufferedReader().readLines()
+            assertTrue(events.size >= 4)
+            assertTrue(events.none { it.contains("secret") })
+            val manifest = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().readText()
+            assertTrue(manifest.contains("sha256"))
+            assertTrue(manifest.contains("sessionId"))
+        }
+        assertTrue(archive.delete())
+        reader.close()
+        root.deleteRecursively()
+    }
+
+    @Test fun exportFailureDoesNotReportFileAndCleansPartialOutput() {
+        val parent = Files.createTempDirectory("obs-export-failure").toFile()
+        val rootFile = File(parent, "not-a-directory").apply { writeText("private") }
+        val observation = Observation(rootFile, FakeClock())
+        val done = CountDownLatch(1)
+        val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+        observation.export { result.set(it); done.countDown() }
+        assertTrue(done.await(3, TimeUnit.SECONDS))
+        assertEquals(ObservationExportStatus.FAILED, result.get().status)
+        assertNull(result.get().file)
+        observation.close()
+        parent.deleteRecursively()
+    }
+
+    @Test fun exportCancellationStopsAndRemovesTemporaryArchive() {
+        val root = Files.createTempDirectory("obs-export-cancel").toFile()
+        val id = UUID.randomUUID().toString()
+        val session = File(root, "sessions/$id").apply { mkdirs() }
+        File(session, "session.sealed").writeText("sealed\n")
+        val sample = ObservationEvent(1, UUID.randomUUID().toString(), id, 1, 10, 1, ObservationLevel.INFO,
+            "test", "sample", ObservationResult.SUCCESS, null, "x".repeat(1800), ObservationCorrelation(), null,
+            emptyMap(), null, null, null, emptyList())
+        File(session, "events.jsonl").writeText(buildString {
+            repeat(1200) { index -> append(ObservationCodec.encode(sample.copy(eventId = UUID.randomUUID().toString(), sequence = index + 1L))).append('\n') }
+        })
+        val observation = Observation(root, FakeClock())
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (observation.recoveryReport().isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
+        val done = CountDownLatch(1)
+        val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+        val handle = observation.export { result.set(it); done.countDown() }
+        handle.close()
+        assertTrue(done.await(5, TimeUnit.SECONDS))
+        assertEquals(ObservationExportStatus.CANCELLED, result.get().status)
+        assertTrue(File(root, "export").listFiles().orEmpty().none { it.name.endsWith(".partial") })
+        observation.close()
+        root.deleteRecursively()
     }
 
     private fun ObservationSubmission.isAccepted() = this is ObservationSubmission.Accepted

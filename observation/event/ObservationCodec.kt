@@ -36,13 +36,19 @@ internal object ObservationCodec {
             }
         }
         record.incident?.let { i ->
-            if (!isCode(i.incidentId) || !isCode(i.signature) || !isCode(i.stage)) return ObservationRejectReason.INVALID_INPUT
+            if (!isCode(i.incidentId) || !Regex("[a-f0-9]{64}").matches(i.signature) || !isCode(i.stage) ||
+                i.occurrenceCount !in 1..1_000_000 || i.evidenceEventIds.size > 32 ||
+                i.evidenceEventIds.any { !isCode(it) } ||
+                (i.firstSequence != null && i.firstSequence <= 0) ||
+                (i.lastSequence != null && i.lastSequence <= 0) ||
+                (i.finishReason != null && !isCode(i.finishReason)) ||
+                (i.missingReason != null && !isCode(i.missingReason))) return ObservationRejectReason.INVALID_INPUT
         }
         record.metric?.let { m ->
             if (!isCode(m.name) || !isCode(m.unit) || !m.value.isFinite()) return ObservationRejectReason.INVALID_INPUT
         }
         if (record.attachments.size > MAX_ATTACHMENTS || record.attachments.any { a ->
-                !isCode(a.attachmentId) || a.name.isBlank() || a.name.length > 128 ||
+                !isCode(a.attachmentId) || !safeText(a.name, 128) || a.name.isBlank() ||
                     a.name.contains('/') || a.name.contains('\\') || a.name == "." || a.name == ".." ||
                     !isMediaType(a.mediaType) || a.sizeBytes < 0 || a.sizeBytes > MAX_ATTACHMENT_BYTES ||
                     (a.sha256 != null && !Regex("[a-fA-F0-9]{64}").matches(a.sha256)) ||
@@ -95,7 +101,12 @@ internal object ObservationCodec {
         }
         val incident = root.optionalObj("incident")?.let { map ->
             ObservationIncident(map.string("incidentId"), map.string("signature"),
-                ObservationFailureClass.valueOf(map.string("failureClass")), map.string("stage"))
+                ObservationFailureClass.valueOf(map.string("failureClass")), map.string("stage"),
+                ObservationIncidentState.valueOf(map.string("state")), map.int("occurrenceCount"),
+                map.optionalLong("firstSequence"), map.optionalLong("lastSequence"),
+                map.array("evidenceEventIds").map { it as? String ?: error("evidence id is not text") },
+                ObservationCaptureState.valueOf(map.string("captureState")), map.optionalString("finishReason"),
+                map.optionalString("missingReason"))
         }
         val metric = root.optionalObj("metric")?.let { map ->
             ObservationMetric(map.string("name"), map.number("value"), map.string("unit"))
@@ -136,7 +147,13 @@ internal object ObservationCodec {
 
     private fun encodeIncident(i: ObservationIncident) = "{" + listOf(
         "incidentId" to quote(i.incidentId), "signature" to quote(i.signature),
-        "failureClass" to quote(i.failureClass.name), "stage" to quote(i.stage)
+        "failureClass" to quote(i.failureClass.name), "stage" to quote(i.stage),
+        "state" to quote(i.state.name), "occurrenceCount" to i.occurrenceCount.toString(),
+        "firstSequence" to (i.firstSequence?.toString() ?: "null"),
+        "lastSequence" to (i.lastSequence?.toString() ?: "null"),
+        "evidenceEventIds" to i.evidenceEventIds.joinToString(prefix = "[", postfix = "]", transform = ::quote),
+        "captureState" to quote(i.captureState.name), "finishReason" to nullable(i.finishReason),
+        "missingReason" to nullable(i.missingReason)
     ).joinToString(",") { "${quote(it.first)}:${it.second}" } + "}"
 
     private fun encodeMetric(m: ObservationMetric) = "{" + listOf(

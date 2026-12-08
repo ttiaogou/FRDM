@@ -10,6 +10,6 @@
 | accessibility/service | 唯一 AccessibilityService、系统授权/连接生命周期及目标范围配置 |
 | accessibility/event | 事件归一化、范围过滤、有限去重/节流和异步订阅分发 |
 | accessibility/query | 当前窗口和有界节点快照读取；不识别页面、不执行动作 |
-| observation/api, event, logging, storage | 独立的结构化事实记录、有限时间线、非阻塞订阅及有界档案恢复；不得调用应用、手势或业务运行能力 |
+| observation/api, event, logging, incident, metrics, storage, export | 独立的结构化事实记录、有限时间线、异常证据、基础指标、受限归档及导出；不得调用应用、手势或业务运行能力 |
 
 外部实际授权及宿主服务尚未建设；不归手势所有。无其他业务模块。

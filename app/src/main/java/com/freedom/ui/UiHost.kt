@@ -14,7 +14,7 @@ import com.freedom.ui.settings.MenuDestination
 import com.freedom.ui.settings.SettingsMenu
 
 /** Minimal UI mount point; page composition and navigation live here, not in the Activity. */
-class UiHost(context: Context) : FrameLayout(context) {
+class UiHost(context: Context, private val onExport: () -> Unit) : FrameLayout(context) {
     private var floatingPreviewEnabled = true
     private lateinit var homePage: HomePage
     private var currentPage: android.view.View? = null
@@ -23,7 +23,7 @@ class UiHost(context: Context) : FrameLayout(context) {
         homePage = HomePage(context,
             onOpenMenu = { openMenu() },
             onOpenPersonalization = { openPersonalization() },
-            onOpenExport = { ExportPreview(context).show() })
+            onOpenExport = { showExport() })
         display(homePage)
     }
 
@@ -36,7 +36,7 @@ class UiHost(context: Context) : FrameLayout(context) {
 
     private fun attachFloatingPreview() {
         addView(FloatingPreview(context,
-            onExport = { ExportPreview(context).show() },
+            onExport = { showExport() },
             onInspect = { openInspector() }
         ), LayoutParams(-1, -1))
     }
@@ -69,4 +69,6 @@ class UiHost(context: Context) : FrameLayout(context) {
             }
         ).show()
     }
+
+    private fun showExport() { ExportPreview(context, onExport).show() }
 }

@@ -76,7 +76,18 @@
         "storageFailureDoesNotRejectOrBlockEventSubmission",
         "interruptedClosedMarkerIsNotMisreportedAsCrash",
         "historyRetentionCapsSessionCountAndKeepsNewSession",
-        "storageRejectsSessionRootPathEscape"
+        "storageRejectsSessionRootPathEscape",
+        "exceptionCaptureClassifiesWithoutStoringThrowableMessageOrPath",
+        "incidentsAggregateOnlyWithKnownMatchingCorrelationAndKeepEvidence",
+        "incidentSessionEndIsExplicitlyInterruptedAndNotBusinessRecovery",
+        "elapsedAndHeapMetricsAreStructuredAndBounded",
+        "exportProducesVerifiedZipManifestSummaryEventsIncidentsAndMetrics",
+        "exportFailureDoesNotReportFileAndCleansPartialOutput",
+        "codecRejectsUnknownFieldsOversizeRecordsAndUnsafeAttachmentNames",
+        "wallClockJumpsDoNotReorderSessionSequenceOrMonotonicElapsedTime",
+        "recoveryDistinguishesMissingEmptyAndUnreadableEventFiles",
+        "onlySubmitIsExposedAsPublicEventWriteMethodAndClosedCallsRejectQuickly",
+        "exportCancellationStopsAndRemovesTemporaryArchive"
       ]
     }
   ],
