@@ -90,6 +90,30 @@ class MessageTransactionTest {
     private fun send(label: String? = null, enabled: Boolean = true, bounds: ScreenBounds = button) =
         node("message_btn_sendtext", bounds, "android.widget.Button", label = label, clickable = true, enabled = enabled)
 
+    @Test fun modelRequestRebindsFreshSameConversationButRejectsChangedTargetOrRevocation() {
+        val first = page(listOf(composer(listOf(input(), send()))))
+        var latest = first
+        var permitted = true
+        var matches = true
+        var reads = 0
+        val valid = currentConversationEvidence(first, { permitted }, { it === latest },
+            { reads++; latest }, { matches })
+        assertTrue(valid())
+        assertEquals(0, reads)
+        latest = first.copy(version = 2, windowRevision = 2)
+        assertTrue(valid())
+        assertEquals(1, reads)
+        assertTrue(valid())
+        assertEquals(1, reads)
+        latest = first.copy(version = 3, windowRevision = 3)
+        matches = false
+        assertFalse(valid())
+        matches = true
+        permitted = false
+        assertFalse(valid())
+        assertEquals(2, reads)
+    }
+
     @Test fun actualComposerRequiresUniqueSiblingButtonWithCorrectTypeAndBounds() {
         val ready = page(listOf(composer(listOf(input(), send()))))
         val control = MomoComposer.resolve(ready)!!

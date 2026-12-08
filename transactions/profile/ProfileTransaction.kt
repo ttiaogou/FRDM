@@ -188,48 +188,48 @@ class ProfileTransaction(
             if (readout == null) {
                 if (!entry.submitted) {
                     val source = nav.read(auth, origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                    val target = avatar(source) ?: run {
+                    val target = avatar(source)
+                    if (target == null) {
                         runtime.reportPageFault(auth, "PROFILE_AVATAR_UNAVAILABLE")
-                        return ProfileResult(ProfileOutcome.RETRYABLE)
+                        readout = ProfileResult(ProfileOutcome.MISSING)
+                    } else if (nav.tap(auth, source, target, entry) == GestureStatus.NOT_DISPATCHED) {
+                        readout = ProfileResult(ProfileOutcome.MISSING)
                     }
-                    if (nav.tap(auth, source, target, entry) == GestureStatus.NOT_DISPATCHED)
-                        return ProfileResult(ProfileOutcome.RETRYABLE)
                 }
-                // Unknown entry result is not proof that the selected peer's avatar was opened.
-                if (entry.status != GestureStatus.COMPLETED) return ProfileResult(ProfileOutcome.RETRYABLE)
-                val current = nav.read(auth) {
-                    (profileSurface(it) != null && (profileWindow == null || it.window.windowId == profileWindow)) ||
-                        profileWindow != null &&
-                        origin(it)
-                }
-                    ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                if (origin(current)) {
-                    readout = ProfileResult(ProfileOutcome.MISSING)
-                } else {
-                    var surface = profileSurface(current) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                    profileWindow = current.window.windowId
-                    var found = profileId(surface)
-                    if (found.value == null && !found.conflict && !scroll.submitted) {
-                        val viewport = profileViewport(surface) ?: run {
-                            runtime.reportPageFault(auth, "PROFILE_VIEWPORT_UNAVAILABLE")
-                            return ProfileResult(ProfileOutcome.RETRYABLE)
+                if (readout == null) {
+                    // Only the reserved avatar action plus two fresh exclusive page observations
+                    // may establish arrival. An unknown receipt alone neither proves nor denies it.
+                    val current = nav.settledTransition(auth, origin) {
+                        profileSurface(it) != null && (profileWindow == null || it.window.windowId == profileWindow)
+                    } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    if (origin(current)) {
+                        readout = ProfileResult(ProfileOutcome.MISSING)
+                    } else {
+                        var surface = profileSurface(current) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                        profileWindow = current.window.windowId
+                        var found = profileId(surface)
+                        if (found.value == null && !found.conflict && !scroll.submitted) {
+                            val viewport = profileViewport(surface)
+                            if (viewport == null) {
+                                runtime.reportPageFault(auth, "PROFILE_VIEWPORT_UNAVAILABLE")
+                            } else {
+                                if (nav.swipeUp(auth, current, viewport, scroll) == GestureStatus.NOT_DISPATCHED)
+                                    return ProfileResult(ProfileOutcome.RETRYABLE)
+                                val fresh = nav.read(auth) {
+                                    profileSurface(it) != null &&
+                                        it.window.windowId == profileWindow &&
+                                        it.version > current.version
+                                } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                                surface = profileSurface(fresh) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                                found = profileId(surface)
+                            }
                         }
-                        if (nav.swipeUp(auth, current, viewport, scroll) == GestureStatus.NOT_DISPATCHED)
-                            return ProfileResult(ProfileOutcome.RETRYABLE)
-                        val fresh = nav.read(auth) {
-                            profileSurface(it) != null &&
-                                it.window.windowId == profileWindow &&
-                                it.version > current.version
+                        readout = when {
+                            found.conflict || found.value != null && expectedId != null && expectedId != found.value ->
+                                ProfileResult(ProfileOutcome.CONFLICT)
+                            found.value != null -> ProfileResult(ProfileOutcome.CAPTURED, found.value)
+                            else -> ProfileResult(ProfileOutcome.MISSING)
                         }
-                            ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                        surface = profileSurface(fresh) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                        found = profileId(surface)
-                    }
-                    readout = when {
-                        found.conflict || found.value != null && expectedId != null && expectedId != found.value ->
-                            ProfileResult(ProfileOutcome.CONFLICT)
-                        found.value != null -> ProfileResult(ProfileOutcome.CAPTURED, found.value)
-                        else -> ProfileResult(ProfileOutcome.MISSING)
                     }
                 }
             }

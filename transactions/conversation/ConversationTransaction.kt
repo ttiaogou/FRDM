@@ -64,15 +64,29 @@ internal class ChatSurface(
     }
 
     // Transient return evidence only; never a persistent identity or a replacement for the profile ID.
-    val anchors get() = messages.rows
-        .filter {
+    val anchors by lazy {
+        messages.rows.filter {
             it.structureConfirmed &&
                 it.direction != MessageDirection.UNKNOWN &&
                 it.quality == ContentQuality.VERIFIED &&
                 !it.rawText.isNullOrBlank()
-        }.map { it.direction.name + ":" + it.contentRevision }
-        .toSet()
+        }.map { it.direction.name + ":" + it.contentRevision }.toSet()
+    }
 }
+
+/** The selected row/authorized navigation and later profile ID prove identity.
+ * Same-window continuity does not require a particular message to remain visible.
+ * A changed window needs positive overlap in addition to the same title. */
+internal fun ChatSurface.matchesOrigin(name: String, window: Int?, anchors: Set<String>): Boolean =
+    title == normalizedName(name) &&
+        (window == null || tree.page.window.windowId == window ||
+            (anchors.isNotEmpty() && this.anchors.any { it in anchors }))
+
+/** Known contradictory message evidence must not be treated as a verified send target.
+ * Unlike navigation, writes require the verified detail window and any available positive anchors. */
+internal fun ChatSurface.matchesMessageTarget(name: String, window: Int, anchors: Set<String>): Boolean =
+    title == normalizedName(name) && tree.page.window.windowId == window &&
+        (anchors.isEmpty() || this.anchors.any { it in anchors })
 
 internal fun chatSurface(page: PageSnapshot): ChatSurface? {
     if (!MessageParser.isChatPage(page)) return null
@@ -120,7 +134,7 @@ class ConversationTransaction(
     private val back = ActionStep()
     private var authorization: ChildAuthorization? = null
     private var originalAnchors: Set<String>? = null
-    private var returnedWindow: Int? = null
+    private var chatWindow: Int? = null
     private var profile: ProfileTransaction? = null
     private var profileAuth: ChildAuthorization? = null
     private var profileResult: ProfileResult? = null
@@ -132,10 +146,7 @@ class ConversationTransaction(
 
     private fun sameChat(page: PageSnapshot): ChatSurface? {
         val surface = chatSurface(page) ?: return null
-        if (surface.title != normalizedName(selected.peerName)) return null
-        val old = originalAnchors
-        if (old != null && (old.isEmpty() || surface.anchors.intersect(old).isEmpty())) return null
-        return surface
+        return surface.takeIf { it.matchesOrigin(selected.peerName, chatWindow, originalAnchors.orEmpty()) }
     }
 
     fun resultFor(auth: ChildAuthorization): ConversationResult? = final.takeIf { authorization === auth }
@@ -151,86 +162,112 @@ class ConversationTransaction(
             authorization = auth
             if (profileAuth == null && messageAuth == null && !nav.active(auth))
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_REVOKED")
-            if (final == null && originalAnchors == null) {
+            if (final == null && chatWindow == null) {
                 if (!entry.submitted) {
                     val page = nav.read(auth, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
                     val tree = PageTree.read(page) ?: return retry("SOURCE_INCOMPLETE")
-                    val target = selected.locateSelectedRow(page) ?: run {
-                        runtime.reportPageFault(auth, "SELECTED_ROW_NOT_FOUND")
-                        return retry("SELECTED_ROW_NOT_FOUND")
+                    val target = selected.locateSelectedRow(page)
+                    val exact = tree.entries.singleOrNull {
+                        it.node === target && tree.usable(it) && it.node.clickable
                     }
-                    val exact = tree.entries.singleOrNull { it.node === target && tree.usable(it) && target.clickable }
-                        ?: run {
-                            runtime.reportPageFault(auth, "SELECTED_ROW_NOT_ACTIONABLE");
-                            return retry("SELECTED_ROW_NOT_ACTIONABLE")
-                        }
-                    if (nav.tap(auth, page, exact.node.bounds, entry) == GestureStatus.NOT_DISPATCHED)
-                        return retry("ENTRY_NOT_DISPATCHED")
+                    if (exact == null) {
+                        runtime.reportPageFault(auth, "SELECTED_ROW_NOT_ACTIONABLE")
+                        final = retry("SELECTED_ROW_NOT_ACTIONABLE")
+                    } else if (nav.tap(auth, page, exact.node.bounds, entry) == GestureStatus.NOT_DISPATCHED) {
+                        final = retry("ENTRY_NOT_DISPATCHED")
+                    }
                 }
-                if (entry.status != GestureStatus.COMPLETED) return retry("ENTRY_UNCONFIRMED")
-                val page = nav.confirmed(auth) { sameChat(it) != null } ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
-                val surface = checkNotNull(sameChat(page))
-                if (surface.anchors.isEmpty()) return retry("CHAT_RETURN_ANCHOR_UNAVAILABLE")
-                originalAnchors = surface.anchors
+                if (final == null) {
+                    // Receipt status is not the destination. A verified unchanged source
+                    // hands back a deferred visit instead of reserving a child forever.
+                    val page = nav.settledTransition(auth, selected.sourceMatches) { sameChat(it) != null }
+                        ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
+                    if (selected.sourceMatches(page)) {
+                        final = retry("ENTRY_NO_PROGRESS")
+                    } else {
+                        val surface = checkNotNull(sameChat(page))
+                        chatWindow = page.window.windowId
+                        originalAnchors = surface.anchors
+                    }
+                }
             }
             if (final == null && (profileResult == null || profileAuth != null)) {
                 if (profile == null) {
-                    val page = nav.read(auth) { sameChat(it)?.peerAvatar() != null } ?: return retry("PEER_AVATAR_UNAVAILABLE")
-                    val child = ProfileTransaction(
-                        runtime, { sameChat(it) != null }, { sameChat(it)?.peerAvatar() },
-                        selected.expectedContactId
-                    )
-                    val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
-                        profileResult = child.resultFor(owner)
-                    } ?: return retry("PROFILE_AUTHORIZATION_PENDING")
-                    profile = child;
-                    profileAuth = granted
+                    val page = nav.read(auth) { sameChat(it)?.peerAvatar() != null }
+                    if (page == null) {
+                        // Missing message/avatar evidence limits identity capture, not return.
+                        final = ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PEER_AVATAR_UNAVAILABLE")
+                    } else {
+                        val child = ProfileTransaction(
+                            runtime, { sameChat(it) != null }, { sameChat(it)?.peerAvatar() },
+                            selected.expectedContactId
+                        )
+                        val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
+                            profileResult = child.resultFor(owner)
+                        } ?: return retry("PROFILE_AUTHORIZATION_PENDING")
+                        profile = child
+                        profileAuth = granted
+                    }
                 }
-                val child = checkNotNull(profile)
-                val owner = checkNotNull(profileAuth)
-                val result = child.execute(owner)
-                if (!result.returnedToParent || !nav.active(auth)) return retry("PROFILE_" + result.outcome.name)
-                profileAuth = null
-                profileResult = result
+                if (final == null) {
+                    val child = checkNotNull(profile)
+                    val owner = checkNotNull(profileAuth)
+                    val result = child.execute(owner)
+                    if (!result.returnedToParent || !nav.active(auth)) return retry("PROFILE_" + result.outcome.name)
+                    profileAuth = null
+                }
             }
             if (final == null && profileResult?.outcome != ProfileOutcome.CAPTURED)
                 final = ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED")
             if (final == null && !identityBound) {
                 val contact = checkNotNull(profileResult?.contactId)
-                selected.onIdentity(contact)
-                identityBound = true
+                try {
+                    selected.onIdentity(contact)
+                    identityBound = true
+                } catch (_: RuntimeException) {
+                    final = retry("IDENTITY_BINDING_UNCONFIRMED")
+                }
             }
             if (final == null && (messageResult == null || messageAuth != null)) {
                 if (message == null) {
-                    val page = nav.confirmed(auth) { sameChat(it)?.atLatest == true } ?: return retry("LATEST_POSITION_UNCONFIRMED")
-                    returnedWindow = page.window.windowId
-                    val contact = checkNotNull(profileResult?.contactId)
-                    val conversationScope = ConversationScope(MOMO, contact)
-                    val target = object : MessageTarget {
-                        override val scope = conversationScope
+                    val page = nav.confirmed(auth) { sameChat(it)?.atLatest == true }
+                    if (page == null) {
+                        final = retry("LATEST_POSITION_UNCONFIRMED")
+                    } else {
+                        val window = page.window.windowId
+                        val anchors = originalAnchors.orEmpty().ifEmpty { checkNotNull(sameChat(page)).anchors }
+                        val contact = checkNotNull(profileResult?.contactId)
+                        val conversationScope = ConversationScope(MOMO, contact)
+                        val target = object : MessageTarget {
+                            override val scope = conversationScope
 
-                        override fun matches(page: PageSnapshot) =
-                            page.window.windowId == returnedWindow &&
-                                sameChat(page) != null
+                            private fun current(page: PageSnapshot) = chatSurface(page)?.takeIf {
+                                it.matchesMessageTarget(selected.peerName, window, anchors)
+                            }
 
-                        override fun prove(page: PageSnapshot) =
-                            ConversationProof(scope, true, true)
-                                .takeIf { matches(page) && sameChat(page)?.atLatest == true }
+                            override fun parentMatches(page: PageSnapshot) = sameChat(page) != null
+
+                            override fun matches(page: PageSnapshot) = current(page) != null
+
+                            override fun prove(page: PageSnapshot) =
+                                ConversationProof(scope, true, true).takeIf { current(page)?.atLatest == true }
+                        }
+                        val child = createMessage(target)
+                        val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
+                            messageResult = child.resultFor(owner)
+                        } ?: return retry("MESSAGE_AUTHORIZATION_PENDING")
+                        message = child
+                        messageAuth = granted
                     }
-                    val child = createMessage(target)
-                    val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
-                        messageResult = child.resultFor(owner)
-                    } ?: return retry("MESSAGE_AUTHORIZATION_PENDING")
-                    message = child;
-                    messageAuth = granted
                 }
-                val child = checkNotNull(message)
-                val owner = checkNotNull(messageAuth)
-                // A failed handoff must not run message generation or send a second time.
-                val result = if (child.resultFor(owner) == null) child.execute(owner, request) else child.retryHandoff(owner)
-                if (!result.returnedToParent || !nav.active(auth)) return retry("MESSAGE_HANDOFF_PENDING")
-                messageAuth = null
-                messageResult = result
+                if (final == null) {
+                    val child = checkNotNull(message)
+                    val owner = checkNotNull(messageAuth)
+                    // A failed handoff must not run message generation or send a second time.
+                    val result = child.execute(owner, request)
+                    if (!result.returnedToParent || !nav.active(auth)) return retry("MESSAGE_HANDOFF_PENDING")
+                    messageAuth = null
+                }
             }
             if (final == null) {
                 val result = checkNotNull(messageResult)

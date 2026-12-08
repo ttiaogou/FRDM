@@ -4,7 +4,13 @@ import com.freedom.accessibility.api.*
 import com.freedom.runtime.api.*
 import com.freedom.transactions.profile.*
 import com.freedom.transactions.conversation.chatSurface
-import com.freedom.gesture.api.GestureStatus
+import com.freedom.transactions.conversation.matchesOrigin
+import com.freedom.transactions.conversation.matchesMessageTarget
+import com.freedom.gesture.api.*
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.runtime.control.PublicRuntimeImpl
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -113,6 +119,101 @@ class PublicTransactionTest {
         assertTrue(step.submitted)
     }
 
+    @Test fun ambiguousSubmissionKeepsActionReservedUntilVerifiedReturnRecovery() {
+        val step = ActionStep()
+        step.reserve()
+        assertEquals(GestureStatus.UNKNOWN, step.reject(ActionResult.Reason.ACTION_PENDING))
+        assertTrue(step.submitted)
+        step.settle(GestureStatus.UNKNOWN)
+        assertTrue(step.submitted)
+        step.reopenConfirmedReturn()
+        assertFalse(step.submitted)
+        step.reserve()
+        assertEquals(GestureStatus.NOT_DISPATCHED, step.reject(ActionResult.Reason.STALE_PAGE))
+        assertFalse(step.submitted)
+    }
+
+    @Test fun unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl() {
+        val initial = profile()
+        val destination = page(node("", "FrameLayout", children = listOf(
+            node("chat_user_name", "TextView", ScreenBounds(60, 10, 280, 60), "目标"),
+            node("message_ed_msgeditor", "EditText", ScreenBounds(20, 700, 330, 760), editable = true)
+        )))
+        val source = object : AccessibilityClient {
+            @Volatile var shown = initial.nodes
+            @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+                AccessibilityTarget(MOMO), 1, 1, true, 1)
+            override fun status() = state
+            override fun setTarget(target: AccessibilityTarget?): AccessibilityStatus = error("not used")
+            override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
+                AccessibilityReadResult.Success(AutoCloseable {})
+            override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> = AccessibilityReadResult.Success(initial.window)
+            override fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> =
+                AccessibilityReadResult.Success(listOf(initial.window))
+            override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> =
+                AccessibilityReadResult.Success(shown)
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
+                AccessibilityReadResult.Success(Unit)
+            override fun accessibilitySettingsComponent(): android.content.ComponentName = error("not used")
+            override fun accessibilitySettingsIntent(): android.content.Intent = error("not used")
+        }
+        PublicRuntimeImpl(source).use { runtime ->
+            val nav = Navigation(runtime)
+            val requests = mutableListOf<GestureIntentRequest>()
+            val api = object : GestureApi {
+                override fun coordinates() = GestureCoordinateContext(0, 400, 800, 1f, 0)
+                override fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean {
+                    if (!runtime.gestureGuard(1).dispatchIfAllowed(request) { true }) return false
+                    requests += request
+                    if (requests.size == 2) {
+                        source.shown = destination.nodes
+                        source.state = source.state.copy(windowRevision = 2)
+                    }
+                    listener.onResult(GestureResult(request.id, GestureStatus.UNKNOWN))
+                    listener.onDrained(request.id)
+                    return true
+                }
+                override fun cancel(id: String) = false
+                override fun close() = Unit
+            }
+            val observed = AtomicReference<PageSnapshot?>()
+            val parent = object : RuntimeBusiness {
+                override val id = "root"
+                override fun canAdmit(page: PageSnapshot) = true
+                override fun onPage(snapshot: PageSnapshot) { observed.set(snapshot) }
+            }
+            val child = object : RuntimeTransaction {
+                override val id = "returning-profile"
+                override fun onPage(snapshot: PageSnapshot) = Unit
+                override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
+            }
+            runtime.bindGestureHost(1, api)
+            assertTrue(runtime.register(parent))
+            runtime.start()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (observed.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
+            val root = (runtime.requestAdmission(parent.id) as Admission.Granted).lease
+            val auth = checkNotNull(runtime.authorizeChild(root, checkNotNull(observed.get()).version, child) { _, _ -> })
+            val from: (PageSnapshot) -> Boolean = { profileSurface(it) != null }
+            val to: (PageSnapshot) -> Boolean = { chatSurface(it) != null }
+            val current = checkNotNull(nav.read(auth, from))
+            val back = checkNotNull(backControl(checkNotNull(PageTree.read(current)), ReturnSource.PROFILE))
+            val step = ActionStep()
+            assertEquals(GestureStatus.UNKNOWN, nav.tap(auth, current, back, step))
+            assertTrue(step.submitted)
+            assertTrue(from(checkNotNull(nav.settledTransition(auth, from, to))))
+            assertEquals(1, requests.size)
+            assertFalse(runtime.isCurrent(root))
+            val returned = checkNotNull(nav.returnTo(auth, ReturnSource.PROFILE, step, from, to))
+            assertTrue(to(returned))
+            assertEquals(2, requests.size)
+            assertNotEquals(requests[0].id, requests[1].id)
+            assertTrue(runtime.completeChild(auth, returned.version, ChildResult(ChildResult.Status.COMPLETED, true)))
+            assertTrue(runtime.isCurrent(root))
+        }
+    }
+
     @Test fun chatIdentityIsIndependentOfComposerAndActualLatestEvidence() {
         fun chat(forward: Boolean?, title: String = "目标") : PageSnapshot {
             val header = node("appbar_id", "FrameLayout", children = listOf(node("toolbar_id", "ViewGroup",
@@ -138,7 +239,18 @@ class PublicTransactionTest {
             scroll = true, forward = false, backward = true, className = "androidx.recyclerview.widget.RecyclerView")
         val avatar = node("chat_toolbar_avatar", "ImageView", ScreenBounds(10, 10, 50, 60))
         val noComposer = page(node("", "FrameLayout", children = listOf(title, avatar, list)))
-        assertTrue(checkNotNull(chatSurface(noComposer)).atLatest)
+        val surface = checkNotNull(chatSurface(noComposer))
+        assertTrue(surface.atLatest)
+        assertTrue(surface.matchesOrigin("目标", 1, setOf("old-message")))
+        assertFalse(surface.matchesOrigin("另一个人", 1, setOf("old-message")))
+        assertFalse(surface.matchesOrigin("目标", 2, setOf("old-message")))
+        assertTrue(surface.matchesOrigin("目标", null, emptySet()))
+        // The page can be returned to without old text; known target evidence may still
+        // restrict input/send. Neither a changed title nor a different window proves a write.
+        assertFalse(surface.matchesMessageTarget("目标", 1, setOf("old-message")))
+        assertTrue(surface.matchesMessageTarget("目标", 1, emptySet()))
+        assertFalse(surface.matchesMessageTarget("目标", 2, emptySet()))
+        assertFalse(surface.matchesMessageTarget("另一个人", 1, emptySet()))
         assertNull(chatSurface(page(node("", "FrameLayout", children = listOf(title)))))
         assertNull(chatSurface(profile()))
     }

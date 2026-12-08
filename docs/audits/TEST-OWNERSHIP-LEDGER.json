@@ -456,7 +456,8 @@
         "passwordOrMultipleEditorsAndWrongWindowNeverQualify",
         "latestReliablePartialTextCanReplyDespiteEarlierUnreadMediaOrUnqualifiedContent",
         "changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend",
-        "actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText"
+        "actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText",
+        "modelRequestRebindsFreshSameConversationButRejectsChangedTargetOrRevocation"
       ]
     },
     {
@@ -469,6 +470,8 @@
         "profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions",
         "returnControlsRequirePageContextAndUniqueClickableTarget",
         "onlyExplicitNotDispatchedReopensAnActionStep",
+        "ambiguousSubmissionKeepsActionReservedUntilVerifiedReturnRecovery",
+        "unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl",
         "chatIdentityIsIndependentOfComposerAndActualLatestEvidence",
         "completeLargePageRetainsNavigationAndComposerEvidence"
       ]
