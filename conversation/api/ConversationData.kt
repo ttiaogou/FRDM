@@ -65,179 +65,99 @@ class ConversationData internal constructor(private val storage: ConversationSto
         return checkNotNull(loaded)
     }
 
-    /** Reconcile a caller-verified latest direct-chat observation. The caller supplies no row IDs.
-     * Ordered overlap is required for reuse; a same-text hash is not a message ID.
-     * The optional unread count is actual entry evidence, never a guessed message count. */
+    /** Sole message intake. Match only within the verified latest conversation;
+     * caller supplies observed rows, never permanent message IDs or guessed time order. */
     fun reconcileLatest(scope: ConversationScope, evidence: List<MessageEvidence>,
                         unreadCount: Int? = null): LatestObservation? = synchronized(lock) {
-        val s = state(now())
-        validateObservation(evidence)
+        val at = now(); val s = state(at)
+        if (evidence.size > 48 || evidence.map { it.observationId }.distinct().size > 1 ||
+            evidence.map { it.rowIndex }.distinct().size != evidence.size) fail(DataError.INVALID_EVIDENCE)
         if (evidence.any { it.stableMessageId != null || it.direction == Direction.UNKNOWN } ||
             unreadCount != null && unreadCount !in 1..evidence.size) return@synchronized null
         val current = evidence.sortedBy { it.rowIndex }
-        val savedHistory = s.histories.singleOrNull { it.scope == scope }
-        val history = savedHistory?.rows.orEmpty()
+        val saved = s.histories.singleOrNull { it.scope == scope }
+        val history = saved?.rows.orEmpty()
         if (current.isEmpty()) return@synchronized if (history.isEmpty())
             LatestObservation(emptyList(), emptyList(), false) else null
-        val newest = history.maxOfOrNull { it.observedAtMillis }
-        val latestBatch = history.filter { it.observedAtMillis == newest }.lastOrNull()?.observationId
-        val previous = history.filter { it.observationId == latestBatch && it.stableMessageId != null }
+
+        val chain = saved?.latestChainStart?.let { id ->
+            history.drop(history.indexOfFirst { it.stableMessageId == id }.also { check(it >= 0) })
+        }.orEmpty()
+        // Legacy snapshots have no chain: only the latest independently ordered batch is usable.
+        // Observation time selects a legacy batch, never a message's send order.
+        val batch = chain.lastOrNull()?.observationId ?: history.maxOfOrNull { it.observedAtMillis }?.let { newest ->
+            history.filter { it.observedAtMillis == newest }.map { it.observationId }.distinct().singleOrNull()
+        }
+        val previous = (chain.ifEmpty { history }).filter { it.observationId == batch && it.stableMessageId != null }
             .sortedBy { it.rowIndex }
+        val orderedHistory = chain.ifEmpty { previous }
+        val previousAt = previous.maxOfOrNull { it.observedAtMillis } ?: 0L
+        if (current.any { it.observedAtMillis < previousAt }) return@synchronized null
         fun exact(a: MessageEvidence, b: MessageEvidence) =
             a.direction == b.direction && a.kind == b.kind && a.contentRevision == b.contentRevision
-        fun anchor(a: MessageEvidence, b: MessageEvidence): Boolean =
-            exact(a, b) && a.rawText?.isNotBlank() == true &&
-                a.kind in setOf(Kind.TEXT, Kind.EMOJI) &&
-                (a.quality == Quality.VERIFIED && b.quality == Quality.VERIFIED ||
-                    a.qualifiedText()?.let { it == b.qualifiedText() } == true)
-        // Align a suffix of the previous latest view with a contiguous current prefix
-        // (older unproven rows before that prefix need not prevent a new unread).
-        val candidates = mutableListOf<Triple<Int, Int, Int>>()
-        for (oldStart in previous.indices) for (newStart in current.indices) {
-            if (oldStart != 0 && newStart != 0) continue
-            val count = previous.size - oldStart
-            if (count > current.size - newStart) continue
-            val pairs = (0 until count).map { previous[oldStart + it] to current[newStart + it] }
-            val compatible = pairs.indices.all { index ->
-                val (old, fresh) = pairs[index]
-                exact(old, fresh) || index > 0 && index + 1 < count &&
-                    old.direction == fresh.direction && old.kind == Kind.TEXT && fresh.kind == Kind.TEXT &&
-                    anchor(pairs[index - 1].first, pairs[index - 1].second) &&
-                    anchor(pairs[index + 1].first, pairs[index + 1].second)
-            }
-            if (compatible && pairs.any { (old, fresh) -> anchor(old, fresh) }) {
-                candidates += Triple(oldStart, newStart, count)
-            }
+        fun anchor(a: MessageEvidence, b: MessageEvidence) = exact(a, b) &&
+            a.rawText?.isNotBlank() == true && a.kind in setOf(Kind.TEXT, Kind.EMOJI) &&
+            (a.quality == Quality.VERIFIED && b.quality == Quality.VERIFIED ||
+                a.qualifiedText()?.let { it == b.qualifiedText() } == true)
+
+        val unreadStart = current.size - (unreadCount ?: 0)
+        if (unreadCount != null && current.drop(unreadStart).any { it.direction != Direction.INCOMING })
+            return@synchronized null
+        // Each offset represents one alignment, not a separate match per pair of rows.
+        // The previous latest tail must be present in the fresh latest view.
+        val matches = mutableListOf<Triple<Int, Int, Int>>()
+        for (offset in -previous.lastIndex..current.lastIndex) {
+            val old = maxOf(0, -offset); val fresh = maxOf(0, offset)
+            val count = previous.size - old
+            if (count <= 0 || count > current.size - fresh) continue
+            fun anchored(i: Int) = anchor(previous[old + i], current[fresh + i])
+            if ((0 until count).any(::anchored) && (0 until count).all { i ->
+                val a = previous[old + i]; val b = current[fresh + i]
+                exact(a, b) || i > 0 && i + 1 < count && a.direction == b.direction &&
+                    a.kind == Kind.TEXT && b.kind == Kind.TEXT && anchored(i - 1) && anchored(i + 1)
+            }) matches += Triple(old, fresh, count)
         }
-        val overlap = candidates.singleOrNull()
+        val overlap = matches.filter { (_, fresh, _) -> fresh <= unreadStart }.singleOrNull()
         val mapped = when {
             overlap != null -> {
-                val (oldStart, newStart, count) = overlap
-                // New unread must be fully represented, even when earlier history is not.
-                if (unreadCount != null && current.size - newStart < unreadCount) return@synchronized null
-                current.drop(newStart).mapIndexed { index, row ->
-                    row.withLocalIdentity(if (index < count) checkNotNull(previous[oldStart + index].stableMessageId)
+                val (old, fresh, count) = overlap
+                current.drop(fresh).mapIndexed { i, row ->
+                    row.withLocalIdentity(if (i < count) checkNotNull(previous[old + i].stableMessageId)
                         else "local-" + UUID.randomUUID())
                 }
             }
-            candidates.isNotEmpty() -> return@synchronized null // repeated or competing alignments
             history.isEmpty() -> current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-            unreadCount != null -> {
-                val unread = current.takeLast(unreadCount)
-                // No overlap: only positively identified new unread with no matching saved
-                // content can be allocated. Keep old history, but do not invent chronology.
-                if (unread.any { row -> row.direction != Direction.INCOMING ||
-                        history.any { old -> exact(old, row) } }) return@synchronized null
+            unreadCount != null && matches.all { (_, fresh, count) -> fresh + count <= unreadStart } -> {
+                // Competing older alignments need not block an independently proven new suffix.
+                // Never allocate a new ID if any saved row could already be that message.
+                val unread = current.drop(unreadStart)
+                if (unread.any { row -> history.any { exact(it, row) } }) return@synchronized null
                 unread.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
             }
             else -> return@synchronized null
         }
-        val context = mergeContext(s, scope, mapped)
-        // An unchanged read is already represented by the authoritative data snapshot.
-        val unchanged = previous.size == mapped.size && previous.zip(mapped).all { (a, b) ->
+        val past = if (overlap != null) orderedHistory.takeWhile { it.stableMessageId != mapped.first().stableMessageId }
+            else emptyList()
+        val linked = past + mapped
+        val context = linked.mapIndexedNotNull { i, row ->
+            row.qualifiedText()?.let { ContextMessage(row.direction, it, row.stableMessageId,
+                row.contentRevision, i >= past.size) }
+        }.takeLast(30)
+
+        val unchanged = chain.isNotEmpty() && previous.size == mapped.size && previous.zip(mapped).all { (a, b) ->
             a.stableMessageId == b.stableMessageId && a.contentRevision == b.contentRevision &&
                 a.qualifiedText() == b.qualifiedText() && a.projectionCoverage == b.projectionCoverage &&
-                a.quality == b.quality
+                a.projectionConfidence == b.projectionConfidence && a.quality == b.quality
         }
-        val chainStart = if (overlap != null) savedHistory?.latestChainStart
-            else mapped.first().stableMessageId
-        if (!unchanged) saveObservation(s, scope, mapped, now(), chainStart)
+        if (!unchanged) {
+            // Preserve disconnected historical records, but never include them in the model context.
+            val linkedIds = linked.mapNotNull { it.stableMessageId }.toSet()
+            val rows = history.filterNot { it.stableMessageId in linkedIds } + linked
+            val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId)
+            persist(State(s.histories.filterNot { it.scope == scope } + next, s.tasks))
+            fact(DataFactKind.OBSERVATION_SAVED)
+        }
         LatestObservation(mapped, context, history.isNotEmpty())
-    }
-
-    /** Retains the evidence of a current observation, including unqualified rows. Caller verifies
-     * identity and freshness. Cross-viewport equality is accepted only with stableMessageId. */
-    fun record(scope: ConversationScope, evidence: List<MessageEvidence>): List<ContextMessage> = synchronized(lock) {
-        val at = now()
-        val s = state(at)
-        validateObservation(evidence)
-        if (evidence.isEmpty()) return@synchronized emptyList()
-        val context = mergeContext(s, scope, evidence)
-        // Arbitrary observations do not establish a new connected latest chain.
-        saveObservation(s, scope, evidence, at, null)
-        context
-    }
-
-    private fun saveObservation(s: State, scope: ConversationScope, evidence: List<MessageEvidence>,
-                                at: Long, latestChainStart: String?) {
-        val old = s.histories.singleOrNull { it.scope == scope }
-        val rows = old?.rows?.toMutableList() ?: mutableListOf()
-        for (m in evidence.sortedBy { it.rowIndex }) {
-            val same = rows.withIndex().filter { (_, v) ->
-                v.sameObservation(m) || m.stableMessageId != null && m.stableMessageId == v.stableMessageId
-            }
-            if (same.size > 1) fail(DataError.CONFLICT)
-            val found = same.singleOrNull()
-            if (found == null) rows += m
-            else {
-                val before = found.value
-                if (before.stableMessageId != null && m.stableMessageId != null &&
-                    before.stableMessageId != m.stableMessageId ||
-                    before.sameObservation(m) && before.visualIdentity != m.visualIdentity ||
-                    before.direction != Direction.UNKNOWN && m.direction != Direction.UNKNOWN &&
-                    before.direction != m.direction) fail(DataError.CONFLICT)
-                if (m.observedAtMillis < before.observedAtMillis) fail(DataError.INVALID_EVIDENCE)
-                if (before.stableMessageId != null && m.stableMessageId == null) fail(DataError.INVALID_EVIDENCE)
-                rows[found.index] = m
-            }
-        }
-        val next = History(scope, old?.firstRecordedAtMillis ?: at, rows, latestChainStart)
-        persist(State(s.histories.filterNot { it.scope == scope } + next, s.tasks))
-        fact(DataFactKind.OBSERVATION_SAVED)
-    }
-
-    private fun validateObservation(rows: List<MessageEvidence>) {
-        if (rows.size > 48 || rows.map { it.observationId }.distinct().size > 1 ||
-            rows.map { it.rowIndex }.distinct().size != rows.size ||
-            rows.mapNotNull { it.stableMessageId }.let { it.distinct().size != it.size })
-            fail(DataError.INVALID_EVIDENCE)
-    }
-
-    /** Current rows are authoritative; historical rows precede them only with a verified stable
-     * anchor or verified message timestamp. Unanchored observations never become permanent IDs. */
-    fun context(scope: ConversationScope, current: List<MessageEvidence>): List<ContextMessage> = synchronized(lock) {
-        val s = state(now())
-        validateObservation(current)
-        mergeContext(s, scope, current)
-    }
-
-    private fun mergeContext(s: State, scope: ConversationScope, current: List<MessageEvidence>): List<ContextMessage> {
-        val savedHistory = s.histories.singleOrNull { it.scope == scope }
-        val history = savedHistory?.rows.orEmpty()
-        val ordered = current.sortedBy { it.rowIndex }
-        if (ordered.isEmpty()) return emptyList()
-        val ids = ordered.mapNotNull { it.stableMessageId }.toSet()
-        val first = ordered.first()
-        val anchor = first.stableMessageId?.let { id -> history.indexOfFirst { it.stableMessageId == id } } ?: -1
-        // Never treat insertion order as chat chronology (a later scroll can reveal older rows).
-        val savedAnchor = history.getOrNull(anchor)
-        val firstTime = first.messageAtMillis ?: savedAnchor?.messageAtMillis
-        val chainStart = savedHistory?.latestChainStart?.let { id ->
-            history.indexOfFirst { it.stableMessageId == id }
-        } ?: -1
-        val anchored = if (chainStart >= 0 && anchor >= chainStart) history.subList(chainStart, anchor)
-            .filter { firstTime == null || it.messageAtMillis == null || it.messageAtMillis < firstTime }
-        else savedAnchor?.let { a -> history.filter { row ->
-            row.observationId == a.observationId && row.rowIndex < a.rowIndex &&
-                (firstTime == null || row.messageAtMillis == null || row.messageAtMillis < firstTime)
-        }.sortedBy { it.rowIndex } }.orEmpty()
-        val timed = if (firstTime != null) history.filter { row ->
-            row.messageAtMillis != null && row.messageAtMillis < firstTime
-        }.sortedBy { it.messageAtMillis } else emptyList()
-        // Without timestamps for every combined row, prefer the single proven batch order.
-        val preceding = if (anchored.any { it.messageAtMillis == null }) anchored
-            else if (timed.isNotEmpty()) timed else anchored
-        val past = preceding.filter { it.stableMessageId != null && it.stableMessageId !in ids }
-            .mapNotNull { row -> row.qualifiedText()?.let { ContextMessage(row.direction, it,
-                row.stableMessageId, row.contentRevision, false) } }
-        val visible = ordered.mapNotNull { row -> row.qualifiedText()?.let { ContextMessage(row.direction,
-            it, row.stableMessageId, row.contentRevision, true) } }
-        return immutable((past + visible).takeLast(30))
-    }
-
-    /** Explicitly scoped evidence query; not a model context or permission to reply. */
-    fun history(scope: ConversationScope): List<MessageEvidence> = synchronized(lock) {
-        immutable(state(now()).histories.singleOrNull { it.scope == scope }?.rows.orEmpty())
     }
 
     /** New task and trigger uniqueness are persisted together. A new task ID cannot bypass an
@@ -267,23 +187,11 @@ class ConversationData internal constructor(private val storage: ConversationSto
         immutable(state(now()).tasks.filter { it.request.scope == scope && it.state == TaskState.SEND_UNKNOWN })
     }
 
-    /** Scoped short-term memory lookup. Same text is evidence, never by itself a duplicate task. */
-    fun matchingReplyTasks(scope: ConversationScope, text: String, sinceMillis: Long): List<ReplyTask> =
-        synchronized(lock) {
-            require(text.isNotBlank() && text.length <= 2000 && sinceMillis >= 0)
-            val hash = hashText(text)
-            immutable(state(now()).tasks.filter { task -> task.request.scope == scope &&
-                task.updatedAtMillis >= sinceMillis && task.segments.any { it.textHash == hash } })
-        }
-
     /** Only one caller wins the durable claim. An explicit resume is separate; no timed retry. */
     fun claim(scope: ConversationScope, taskId: String): ClaimResult = synchronized(lock) {
         val at = now(); val s = state(at); val t = find(s, scope, taskId)
         if (t.state != TaskState.PENDING) return@synchronized ClaimResult(t, false)
-        if (at < t.cooldownUntilMillis) fail(DataError.COOLDOWN)
-        verifyTrigger(s, t.request)
-        val next = change(t, TaskState.EXECUTING, at, UUID.randomUUID().toString(), t.attempt + 1)
-        replace(s, t, next); fact(DataFactKind.TASK_CLAIMED, next); ClaimResult(next, true)
+        acquire(s, t, at)
     }
 
     /** Only an explicitly revalidated, known-not-dispatched failure can be resumed. The caller
@@ -296,11 +204,16 @@ class ConversationData internal constructor(private val storage: ConversationSto
                 t.segments.any { it.state == SegmentState.PREPARED && it.originalText == null } ||
                 t.attempt == Int.MAX_VALUE)
                 return@synchronized ClaimResult(t, false)
-            if (at < t.cooldownUntilMillis) fail(DataError.COOLDOWN)
-            verifyTrigger(s, t.request)
-            val next = change(t, TaskState.EXECUTING, at, UUID.randomUUID().toString(), t.attempt + 1)
-            replace(s, t, next); fact(DataFactKind.TASK_CLAIMED, next); ClaimResult(next, true)
+            acquire(s, t, at)
         }
+
+    private fun acquire(s: State, t: ReplyTask, at: Long): ClaimResult {
+        if (at < t.cooldownUntilMillis) fail(DataError.COOLDOWN)
+        verifyTrigger(s, t.request)
+        val next = change(t, TaskState.EXECUTING, at, UUID.randomUUID().toString(), t.attempt + 1)
+        replace(s, t, next); fact(DataFactKind.TASK_CLAIMED, next)
+        return ClaimResult(next, true)
+    }
 
     fun prepare(scope: ConversationScope, taskId: String, claimId: String, segments: List<String>,
                 baseline: SendBaseline? = null, projection: String? = null): ReplyTask =
@@ -406,18 +319,23 @@ class ConversationData internal constructor(private val storage: ConversationSto
         val at = now(); val s = state(at); val t = owned(s, ticket.scope, ticket.taskId, ticket.claimId, TaskState.SEND_UNKNOWN)
         val seg = ticketSegment(t, ticket)
         if (seg.state != SegmentState.SEND_UNKNOWN) fail(DataError.INVALID_STATE)
-        val next = change(t, TaskState.FAILED, at, cooldown = cooldownUntilMillis, segments = t.segments.map {
+        markFailed(s, t, at, cooldownUntilMillis, t.segments.map {
             if (it.index == ticket.index) ReplySegment(it.index, it.textHash, SegmentState.PREPARED, originalText = it.originalText,
                 inputSeed = it.inputSeed, verifiedInputPrefix = it.verifiedInputPrefix) else it
         })
-        replace(s, t, next); fact(DataFactKind.TASK_FAILED, next); next
     }
 
     fun failBeforeDispatch(scope: ConversationScope, taskId: String, claimId: String,
                            cooldownUntilMillis: Long = 0): ReplyTask = synchronized(lock) {
         val at = now(); val s = state(at); val t = owned(s, scope, taskId, claimId, TaskState.EXECUTING)
-        val next = change(t, TaskState.FAILED, at, cooldown = cooldownUntilMillis)
-        replace(s, t, next); fact(DataFactKind.TASK_FAILED, next); next
+        markFailed(s, t, at, cooldownUntilMillis)
+    }
+
+    private fun markFailed(s: State, t: ReplyTask, at: Long, cooldown: Long,
+                           segments: List<ReplySegment> = t.segments): ReplyTask {
+        val next = change(t, TaskState.FAILED, at, cooldown = cooldown, segments = segments)
+        replace(s, t, next); fact(DataFactKind.TASK_FAILED, next)
+        return next
     }
 
     private fun verifyTrigger(s: State, request: ReplyRequest) {

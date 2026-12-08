@@ -36,6 +36,10 @@ class ConversationDataTest {
                 kind: Kind = Kind.TEXT, timestamp: Long? = null) =
             MessageEvidence(batch, index, "visual-$index", hashText(text), id, direction,
                 "verified-direction", kind, quality, text, text, time, timestamp)
+        fun observe(vararg rows: MessageEvidence, unreadCount: Int? = null): LatestObservation =
+            checkNotNull(data.reconcileLatest(scope, rows.toList(), unreadCount))
+        fun saved(target: ConversationScope = scope) =
+            disk.load().histories.singleOrNull { it.scope == target }?.rows.orEmpty()
         fun claim(id: String = "task", trigger: MessageEvidence? = null): ReplyTask {
             data.enqueue(ReplyRequest(scope, id, trigger?.stableMessageId, trigger?.contentRevision))
             return data.claim(scope, id).also { assertTrue(it.acquired) }.task
@@ -55,16 +59,19 @@ class ConversationDataTest {
 
     @Test fun scopesAreIsolatedAndUnprovenRowsAreNotPermanentAnchors() {
         val f = Fixture()
-        val first = f.row("id1", "消息")
-        f.data.record(f.scope, listOf(first, f.row(null, "消息", 1)))
-        assertEquals(2, f.data.history(f.scope).size)
+        assertNull(f.data.reconcileLatest(f.scope, listOf(f.row("caller-id", "消息"))))
+        assertTrue(f.saved().isEmpty())
+        val first = f.observe(f.row(null, "前"), f.row(null, "消息", 1), f.row(null, "消息", 2))
+        assertEquals(3, f.saved().size)
         val other = ConversationScope("momo", "other", "contact", "conversation")
-        assertTrue(f.data.history(other).isEmpty())
+        assertTrue(f.saved(other).isEmpty())
         f.time++
-        val next = f.row(null, "消息", batch = "batch-2")
-        assertEquals(1, f.data.record(f.scope, listOf(next)).size)
-        assertEquals(3, f.data.history(f.scope).size)
-        assertNull(f.data.history(f.scope).last().stableMessageId)
+        val ambiguous = listOf(f.row(null, "消息", 0, "batch-2"), f.row(null, "消息", 1, "batch-2"))
+        assertNull(f.data.reconcileLatest(f.scope, ambiguous))
+        assertEquals(first.rows.map { it.stableMessageId }, f.saved().map { it.stableMessageId })
+        val isolated = f.data.reconcileLatest(other, listOf(f.row(null, "消息")), 1)!!
+        assertFalse(isolated.existingContact)
+        assertTrue(isolated.rows.none { row -> first.rows.any { it.stableMessageId == row.stableMessageId } })
     }
 
     @Test fun latestLocalIdentityUsesOrderedOverlapAndRejectsAmbiguousRepeatedContent() {
@@ -97,59 +104,87 @@ class ConversationDataTest {
         val isolated = f.restart().reconcileLatest(other, rows("isolated", "甲"), 1)!!
         assertFalse(isolated.existingContact)
         assertNotEquals(first.rows.first().stableMessageId, isolated.rows.first().stableMessageId)
+        val repeatedOnly = Fixture()
+        fun repeatedRows(batch: String, vararg texts: String) =
+            texts.mapIndexed { i, text -> repeatedOnly.row(null, text, i, batch) }
+        val old = repeatedOnly.data.reconcileLatest(repeatedOnly.scope, repeatedRows("old", "一样", "一样"), 2)!!
+        repeatedOnly.time++
+        val fresh = repeatedOnly.data.reconcileLatest(repeatedOnly.scope,
+            repeatedRows("new", "一样", "一样", "独立未读"), 1)!!
+        assertEquals(listOf("独立未读"), fresh.context.map { it.text })
+        assertTrue(old.rows.none { it.stableMessageId == fresh.rows.single().stableMessageId })
+        val again = repeatedOnly.restart().reconcileLatest(repeatedOnly.scope,
+            repeatedRows("again", "一样", "一样", "独立未读"))!!
+        assertEquals(fresh.rows.single().stableMessageId, again.rows.single().stableMessageId)
+        assertEquals(3, repeatedOnly.saved().size)
+        // A late anchor inside the unread suffix cannot justify inventing IDs for the earlier rows.
+        val late = Fixture()
+        val prior = late.observe(late.row(null, "已有"))
+        late.time++
+        val tooLate = listOf(late.row(null, "未知前文", 0, "late"),
+            late.row(null, "已有", 1, "late"))
+        assertNull(late.data.reconcileLatest(late.scope, tooLate, 2))
+        assertEquals(prior.rows.single().stableMessageId, late.saved().single().stableMessageId)
     }
 
     @Test fun repeatedObservationAndOcrRevisionAreNotNewMessagesButSameTextCanBeDistinct() {
         val f = Fixture()
-        val first = f.row("m1", "一样", 0)
-        val second = f.row("m2", "一样", 1)
-        f.data.record(f.scope, listOf(first, second))
-        f.data.record(f.scope, listOf(first, second))
-        assertEquals(2, f.data.history(f.scope).size)
+        fun rows(batch: String, middle: String) = listOf("前", middle, "锚", "一样")
+            .mapIndexed { i, text -> f.row(null, text, i, batch) }
+        val initial = f.data.reconcileLatest(f.scope, rows("first", "一样"))!!
+        assertEquals(4, initial.rows.map { it.stableMessageId }.distinct().size)
         f.time++
-        val revised = f.row("m1", "修正", batch = "batch-2")
-        f.data.record(f.scope, listOf(revised))
-        assertEquals(2, f.data.history(f.scope).size)
-        assertEquals("修正", f.data.history(f.scope).first().rawText)
-        assertEquals("一样", f.data.history(f.scope).last().rawText)
+        val again = f.data.reconcileLatest(f.scope, rows("again", "一样"))!!
+        assertEquals(initial.rows.map { it.stableMessageId }, again.rows.map { it.stableMessageId })
+        f.time++
+        val revised = f.restart().reconcileLatest(f.scope, rows("revised", "修正"))!!
+        assertEquals(initial.rows.map { it.stableMessageId }, revised.rows.map { it.stableMessageId })
+        assertEquals(4, f.saved().size)
+        assertEquals("修正", f.saved()[1].rawText)
+        assertEquals("一样", f.saved().last().rawText)
     }
 
     @Test fun currentRowsWinAndHistoryRequiresChronologicalEvidence() {
         val f = Fixture()
-        f.data.record(f.scope, listOf(f.row("m1", "早", 0), f.row("m2", "中", 1)))
+        f.observe(f.row(null, "早"), f.row(null, "中", 1), f.row(null, "锚", 2))
         f.time++
-        val current = listOf(f.row("m2", "中修正", 0, "batch-2"), f.row("m3", "晚", 1, "batch-2"))
-        val context = f.data.record(f.scope, current)
-        assertEquals(listOf("早", "中修正", "晚"), context.map { it.text })
-        assertEquals(listOf(false, true, true), context.map { it.current })
-        assertEquals(listOf("无锚点"), f.data.context(f.scope, listOf(f.row("m4", "无锚点", batch = "batch-3"))).map { it.text })
+        val current = f.observe(f.row(null, "中", 0, "batch-2"), f.row(null, "锚", 1, "batch-2"),
+            f.row(null, "晚", 2, "batch-2"))
+        assertEquals(listOf("早", "中", "锚", "晚"), current.context.map { it.text })
+        assertEquals(listOf(false, true, true, true), current.context.map { it.current })
         f.time++
-        f.data.record(f.scope, listOf(f.row("older", "有时间", batch = "batch-4", timestamp = 20)))
-        assertEquals(listOf("有时间", "当前"), f.data.context(f.scope,
-            listOf(f.row("new", "当前", batch = "batch-5", timestamp = 30))).map { it.text })
+        val detached = f.observe(f.row(null, "无锚点", batch = "batch-3", timestamp = 20), unreadCount = 1)
+        assertEquals(listOf("无锚点"), detached.context.map { it.text })
+        f.time++
+        val next = f.observe(f.row(null, "当前", batch = "batch-4", timestamp = 30), unreadCount = 1)
+        assertEquals(listOf("当前"), next.context.map { it.text })
+        assertEquals(6, f.saved().size)
+        assertEquals(20L, f.saved().first { it.rawText == "无锚点" }.messageAtMillis)
     }
 
     @Test fun contextKeepsThirtyQualifiedTextsAndNeverPromotesPartialOrSystemRows() {
         val f = Fixture()
-        val rows = (0..34).map { f.row("m$it", "字".repeat(2200), it) } +
-            listOf(f.row("p", "部分", 35, quality = Quality.PARTIAL),
-                f.row("s", "通知", 36, kind = Kind.SYSTEM),
-                f.row("u", "未知", 37, direction = Direction.UNKNOWN),
-                f.row("e", "文字\uFFFC", 38))
-        val context = f.data.record(f.scope, rows)
+        val unknown = f.row(null, "未知", direction = Direction.UNKNOWN)
+        assertNull(unknown.qualifiedText())
+        assertNull(f.data.reconcileLatest(f.scope, listOf(unknown)))
+        val rows = (0..34).map { f.row(null, "字".repeat(2200), it) } +
+            listOf(f.row(null, "部分", 35, quality = Quality.PARTIAL),
+                f.row(null, "通知", 36, kind = Kind.SYSTEM),
+                f.row(null, "文字\uFFFC", 37))
+        val observed = f.data.reconcileLatest(f.scope, rows)!!
+        val context = observed.context
         assertEquals(30, context.size)
-        assertEquals("m5", context.first().stableMessageId)
+        assertEquals(observed.rows[5].stableMessageId, context.first().stableMessageId)
         assertTrue(context.all { it.text.length == 2000 })
-        assertEquals(39, f.data.history(f.scope).size)
-        assertNull(f.row("bad", "你好\u200d", batch = "next").qualifiedText())
-        assertNull(f.row("punct", "？？？", batch = "next").qualifiedText())
+        assertEquals(38, f.saved().size)
+        assertNull(f.row(null, "你好\u200d", batch = "next").qualifiedText())
+        assertNull(f.row(null, "？？？", batch = "next").qualifiedText())
     }
 
     @Test fun taskClaimsAreAtomicAndContentRevisionCannotCreateSecondTask() {
         val f = Fixture()
-        val row = f.row("m1", "你好")
-        f.data.record(f.scope, listOf(row))
-        f.data.enqueue(ReplyRequest(f.scope, "task", "m1", row.contentRevision))
+        val row = f.observe(f.row(null, "前"), f.row(null, "你好", 1), f.row(null, "后", 2)).rows[1]
+        f.data.enqueue(ReplyRequest(f.scope, "task", row.stableMessageId, row.contentRevision))
         val start = CountDownLatch(1)
         val wins = AtomicInteger()
         val threads = List(8) { thread {
@@ -159,21 +194,24 @@ class ConversationDataTest {
         start.countDown(); threads.forEach { it.join() }
         assertEquals(1, wins.get())
         f.time++
-        val correction = f.row("m1", "修正", batch = "batch-2")
-        f.data.record(f.scope, listOf(correction))
-        val duplicate = f.data.enqueue(ReplyRequest(f.scope, "another", "m1", correction.contentRevision))
+        val correction = f.observe(f.row(null, "前", 0, "batch-2"), f.row(null, "修正", 1, "batch-2"),
+            f.row(null, "后", 2, "batch-2")).rows[1]
+        assertEquals(row.stableMessageId, correction.stableMessageId)
+        val duplicate = f.data.enqueue(ReplyRequest(f.scope, "another", correction.stableMessageId, correction.contentRevision))
         assertEquals("task", duplicate.request.taskId)
         assertFalse(f.data.claim(f.scope, "task").acquired)
     }
 
     @Test fun claimRejectsStaleOrUnqualifiedTriggerAndAllowsNewSameTextMessage() {
         val f = Fixture()
-        val first = f.row("one", "同文")
-        val second = f.row("two", "同文", 1)
-        f.data.record(f.scope, listOf(first, second))
-        f.data.enqueue(ReplyRequest(f.scope, "first", "one", first.contentRevision))
+        val rows = f.observe(f.row(null, "前"), f.row(null, "同文", 1), f.row(null, "锚", 2),
+            f.row(null, "同文", 3)).rows
+        val first = rows[1]; val second = rows[3]
+        f.data.enqueue(ReplyRequest(f.scope, "first", first.stableMessageId, first.contentRevision))
         f.time++
-        f.data.record(f.scope, listOf(f.row("one", "改变", batch = "batch-2")))
+        val revised = f.observe(f.row(null, "前", 0, "batch-2"), f.row(null, "改变", 1, "batch-2"),
+            f.row(null, "锚", 2, "batch-2"), f.row(null, "同文", 3, "batch-2"))
+        assertEquals(first.stableMessageId, revised.rows[1].stableMessageId)
         fails(DataError.INVALID_EVIDENCE) { f.data.claim(f.scope, "first") }
         assertEquals(TaskState.EXECUTING, f.claim("second", second).state)
         fails(DataError.INVALID_EVIDENCE) {
@@ -289,26 +327,26 @@ class ConversationDataTest {
         assertEquals(TaskState.FAILED, restored.task(f.scope, "task")!!.state)
         assertNull(restored.unresolvedDispatch(f.scope, "task"))
         f.disk.broken = true
-        fails(DataError.STORAGE_FAILED) { f.restart().history(f.scope) }
+        fails(DataError.STORAGE_FAILED) { f.restart().task(f.scope, "task") }
         assertNotNull(f.disk.encoded)
     }
 
     @Test fun historyExpiresFromFirstRecordButUnknownSendIsNeverEvicted() {
         val f = Fixture()
-        f.data.record(f.scope, listOf(f.row("m1", "历史")))
+        f.observe(f.row(null, "历史"))
         val task = f.prepared()
         f.data.reserveDispatch(f.scope, "task", task.claimId!!, 0, "回复", "d")
         f.time += RETENTION_MS - 1
-        f.data.record(f.scope, listOf(f.row("m2", "新", batch = "batch-2")))
-        assertEquals(2, f.data.history(f.scope).size)
+        f.observe(f.row(null, "新", batch = "batch-2"), unreadCount = 1)
+        assertEquals(2, f.saved().size)
         f.time++
-        assertTrue(f.restart().history(f.scope).isEmpty())
         assertEquals(TaskState.SEND_UNKNOWN, f.restart().task(f.scope, "task")!!.state)
+        assertTrue(f.saved().isEmpty())
     }
 
     @Test fun codecRoundTripRetainsEvidenceAndRejectsTruncatedTrailingOrOversizedData() {
         val f = Fixture()
-        f.data.record(f.scope, listOf(f.row("m1", "内容")))
+        f.observe(f.row(null, "内容"))
         val bytes = f.disk.encoded!!
         val decoded = ConversationCodec.decode(bytes)
         assertArrayEquals(bytes, ConversationCodec.encode(decoded))
@@ -331,7 +369,7 @@ class ConversationDataTest {
         assertNotNull(f.data.unresolvedDispatch(f.scope, "task"))
     }
 
-    @Test fun capacityRefusesNewWorkWithoutEvictingUnknownAndHashLookupIsScoped() {
+    @Test fun capacityRefusesNewWorkWithoutEvictingUnknownAndReceiptHashIsScoped() {
         val f = Fixture()
         val task = f.prepared()
         f.data.reserveDispatch(f.scope, "task", task.claimId!!, 0, "回复", "dispatch")
@@ -342,11 +380,13 @@ class ConversationDataTest {
         }))
         val restored = f.restart()
         fails(DataError.CAPACITY) { restored.enqueue(ReplyRequest(f.scope, "overflow", null, null)) }
-        val matches = restored.matchingReplyTasks(f.scope, "回复", 0)
+        val matches = restored.unknownTasks(f.scope)
         assertEquals(listOf("task"), matches.map { it.request.taskId })
         assertEquals(TaskState.SEND_UNKNOWN, matches.single().state)
-        assertTrue(restored.matchingReplyTasks(ConversationScope("momo", "other", "contact", "conversation"), "回复", 0).isEmpty())
-        assertNotNull(restored.unresolvedDispatch(f.scope, "task"))
+        val other = ConversationScope("momo", "other", "contact", "conversation")
+        assertTrue(restored.unknownTasks(other).isEmpty())
+        assertNull(restored.task(other, "task"))
+        assertEquals(hashText("回复"), restored.unresolvedDispatch(f.scope, "task")!!.textHash)
     }
 
     @Test fun dispatchBaselineSurvivesRestartAndCannotConfirmAnOldMessage() {
@@ -385,21 +425,27 @@ class ConversationDataTest {
     @Test fun admittedPartialProjectionSurvivesRestartWithoutPromotingRawQuality() {
         val f = Fixture()
         val raw = "e你好"
-        val evidence = MessageEvidence("batch-1", 0, "visual", hashText(raw), "m1", Direction.INCOMING,
+        val evidence = MessageEvidence("batch-1", 0, "visual", hashText(raw), null, Direction.INCOMING,
             "verified-direction", Kind.TEXT, Quality.PARTIAL, raw, "你好", f.time, 100L,
             ProjectionCoverage.PARTIAL, 0.85f)
-        val context = f.data.record(f.scope, listOf(evidence))
+        val context = f.observe(evidence).context
         assertEquals(listOf("你好"), context.map { it.text })
         val restored = f.restart()
-        val saved = restored.history(f.scope).single()
+        val saved = f.saved().single()
         assertEquals(raw, saved.rawText)
         assertEquals(Quality.PARTIAL, saved.quality)
         assertEquals(ProjectionCoverage.PARTIAL, saved.projectionCoverage)
         assertEquals(0.85f, saved.projectionConfidence!!, 0f)
         assertEquals("你好", saved.qualifiedText())
-        val current = f.row("m2", "新的", batch = "batch-2", timestamp = 200L)
-        assertEquals(listOf("你好", "新的"), restored.context(f.scope, listOf(current)).map { it.text })
-        restored.enqueue(ReplyRequest(f.scope, "task", "m1", saved.contentRevision))
+        f.time++
+        val repeated = MessageEvidence("batch-2", 0, "visual", hashText(raw), null, Direction.INCOMING,
+            "verified-direction", Kind.TEXT, Quality.PARTIAL, raw, "你好", f.time, 100L,
+            ProjectionCoverage.PARTIAL, 0.85f)
+        val current = f.row(null, "新的", 1, "batch-2", timestamp = 200L)
+        val combined = restored.reconcileLatest(f.scope, listOf(repeated, current))!!
+        assertEquals(listOf("你好", "新的"), combined.context.map { it.text })
+        assertEquals(saved.stableMessageId, combined.rows.first().stableMessageId)
+        restored.enqueue(ReplyRequest(f.scope, "task", saved.stableMessageId, saved.contentRevision))
         assertTrue(restored.claim(f.scope, "task").acquired)
     }
 

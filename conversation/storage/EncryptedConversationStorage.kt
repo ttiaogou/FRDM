@@ -32,7 +32,12 @@ internal class EncryptedConversationStorage(context: Context) : ConversationStor
 
     private fun exists() = file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()
     override fun load(): State {
-        if (!exists()) return State()
+        val plain = readPlain() ?: return State()
+        return try { ConversationCodec.decode(plain) } finally { plain.fill(0) }
+    }
+
+    private fun readPlain(): ByteArray? {
+        if (!exists()) return null
         val encoded = file.openRead().use { input ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
@@ -48,30 +53,28 @@ internal class EncryptedConversationStorage(context: Context) : ConversationStor
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, encoded.copyOfRange(1, 13)))
         cipher.updateAAD(aad)
-        val plain = cipher.doFinal(encoded.copyOfRange(13, encoded.size))
-        return try { ConversationCodec.decode(plain) } finally { plain.fill(0) }
+        return cipher.doFinal(encoded.copyOfRange(13, encoded.size))
     }
 
     override fun save(state: State) {
         val existing = exists()
         if (existing) load() // Never overwrite unreadable ciphertext with a new empty store.
         val plain = ConversationCodec.encode(state)
-        val encoded = try {
+        try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key(!existing))
             check(cipher.iv.size == 12)
             cipher.updateAAD(aad)
-            byteArrayOf(1) + cipher.iv + cipher.doFinal(plain)
-        } finally { plain.fill(0) }
-        val output = file.startWrite()
-        try { output.write(encoded); output.fd.sync(); file.finishWrite(output) }
-        catch (e: Exception) { file.failWrite(output); throw e }
-        val expected = ConversationCodec.encode(state)
-        try {
-            val actual = ConversationCodec.encode(load())
-            try { check(expected.contentEquals(actual)) { "CONVERSATION_READBACK_FAILED" } }
+            val encoded = byteArrayOf(1) + cipher.iv + cipher.doFinal(plain)
+            val output = file.startWrite()
+            try { output.write(encoded); output.fd.sync(); file.finishWrite(output) }
+            catch (e: Exception) { file.failWrite(output); throw e }
+            // The original encoded bytes have already passed codec validation.
+            // Authenticate and compare actual persisted plaintext; no redundant re-encoding.
+            val actual = checkNotNull(readPlain())
+            try { check(plain.contentEquals(actual)) { "CONVERSATION_READBACK_FAILED" } }
             finally { actual.fill(0) }
-        } finally { expected.fill(0) }
+        } finally { plain.fill(0) }
     }
 }
 

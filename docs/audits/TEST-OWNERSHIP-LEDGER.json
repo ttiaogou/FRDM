@@ -393,7 +393,7 @@
         "historyExpiresFromFirstRecordButUnknownSendIsNeverEvicted",
         "codecRoundTripRetainsEvidenceAndRejectsTruncatedTrailingOrOversizedData",
         "uncertainCommitIsReloadedWithoutReplayingPotentialDispatch",
-        "capacityRefusesNewWorkWithoutEvictingUnknownAndHashLookupIsScoped",
+        "capacityRefusesNewWorkWithoutEvictingUnknownAndReceiptHashIsScoped",
         "dispatchBaselineSurvivesRestartAndCannotConfirmAnOldMessage",
         "versionOneUnknownReservationDoesNotInventABaseline",
         "admittedPartialProjectionSurvivesRestartWithoutPromotingRawQuality",

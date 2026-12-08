@@ -49,8 +49,6 @@ class MessageEvidence(val observationId: String, val rowIndex: Int, val visualId
     internal fun withLocalIdentity(id: String) = MessageEvidence(observationId, rowIndex, visualIdentity,
         contentRevision, id, direction, directionEvidence, kind, quality, rawText, textProjection,
         observedAtMillis, messageAtMillis, projectionCoverage, projectionConfidence)
-    internal fun sameObservation(other: MessageEvidence) = observationId == other.observationId &&
-        rowIndex == other.rowIndex
     /** Consume the parser's explicit admission, without reclassifying graphics or recalculating scores.
      * Legacy/unqualified partial rows never become usable merely because a string exists. */
     fun qualifiedText(): String? = textProjection?.takeIf {
