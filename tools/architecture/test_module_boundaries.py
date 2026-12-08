@@ -578,6 +578,11 @@ class ModuleBoundariesTest(unittest.TestCase):
             path.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text('include(":dynamic-browsing")\nproject(":dynamic-browsing").projectDir = file("business/dynamic-browsing")', encoding="utf-8")
         (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))\nimplementation(project(":reading"))\nimplementation(project(":transactions"))\nimplementation(project(":ocr"))', encoding="utf-8")
+        host = self.root / verify.RUNTIME_HOST
+        host.parent.mkdir(parents=True, exist_ok=True)
+        (self.root / "app/build.gradle").write_text("implementation project(':dynamic-browsing')", encoding="utf-8")
+        host.write_text("import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness\n"
+                        "runtimeImpl.register(createDynamicBrowsingBusiness(runtimeImpl, runtimeImpl, ocrOwner))", encoding="utf-8")
         verify.dynamic_browsing_boundary(self.root)
         source = module / "main/DynamicFeed.kt"
         for code in ("import com.freedom.runtime.control.PublicRuntimeImpl", "import android.view.View", "val x = ScheduledExecutorService()", "import com.freedom.runtime.api.CaptureRuntime", "import com.freedom.ocr.OcrRecognition"):
@@ -591,4 +596,20 @@ class ModuleBoundariesTest(unittest.TestCase):
         verify.dynamic_browsing_boundary(self.root)
         adapter.write_text("import com.freedom.runtime.api.PublicRuntime", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Dynamic OCR must remain read-only"):
+            verify.dynamic_browsing_boundary(self.root)
+
+    def test_dynamic_browsing_registration_and_retirement_reject_residue(self):
+        (self.root / "settings.gradle.kts").write_text("", encoding="utf-8")
+        host = self.root / verify.RUNTIME_HOST
+        host.parent.mkdir(parents=True, exist_ok=True)
+        app = self.root / "app/build.gradle"
+        app.write_text("", encoding="utf-8")
+        host.write_text("package com.freedom", encoding="utf-8")
+        verify.dynamic_browsing_boundary(self.root)
+        host.write_text("import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "removal leaves production references"):
+            verify.dynamic_browsing_boundary(self.root)
+        host.write_text("package com.freedom", encoding="utf-8")
+        app.write_text("implementation project(':dynamic-browsing')", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "removal leaves build registration"):
             verify.dynamic_browsing_boundary(self.root)

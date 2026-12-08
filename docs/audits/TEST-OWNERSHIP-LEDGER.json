@@ -538,7 +538,8 @@
         "ordinaryDetailsRetainIdentityAfterScrollAndDetectRealEnd",
         "imageCommentAndVideoContainersUseTheirOwnControls",
         "videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe",
-        "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay"
+        "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay",
+        "registeredFactoryClosesRootRoundThroughRealChildrenWithoutReadmittingAtBottom"
       ]
     }
   ],
@@ -589,7 +590,8 @@
         "test_independent_capability_rejects_owner_and_cross_role_access",
         "test_independent_capability_rejects_reexposure",
         "test_business_capability_rejects_implementation_and_host_bypass",
-        "test_dynamic_browsing_rejects_private_implementation_and_platform_ownership"
+        "test_dynamic_browsing_rejects_private_implementation_and_platform_ownership",
+        "test_dynamic_browsing_registration_and_retirement_reject_residue"
       ]
     },
     {

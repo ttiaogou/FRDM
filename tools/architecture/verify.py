@@ -872,10 +872,22 @@ def independent_capability_boundary(root, paths):
 def dynamic_browsing_boundary(root):
     module = root / "business/dynamic-browsing"
     settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
+    app_build = root / "app/build.gradle"
+    app = app_build.read_text(encoding="utf-8") if app_build.is_file() else ""
+    host = root / RUNTIME_HOST
+    references = [p for p in (root / "app/src/main").rglob("*.kt")
+                  if re.search(r"\b(?:DynamicBrowsingBusiness|createDynamicBrowsingBusiness)\b|com\.freedom\.business\.dynamicbrowsing\.",
+                               code_without_comments(p.read_text(encoding="utf-8")))]
     if not module.exists():
-        assert '":dynamic-browsing"' not in settings, "Dynamic browsing removal leaves build registration"
+        assert '":dynamic-browsing"' not in settings and "project(':dynamic-browsing')" not in app, "Dynamic browsing removal leaves build registration"
+        assert not references, "Dynamic browsing removal leaves production references"
         return
     assert '":dynamic-browsing"' in settings and 'file("business/dynamic-browsing")' in settings, "Dynamic browsing module not registered"
+    assert "implementation project(':dynamic-browsing')" in app, "Dynamic browsing not packaged"
+    assert references == [host], "Dynamic browsing registration must belong to process host alone"
+    host_code = code_without_comments(host.read_text(encoding="utf-8"))
+    assert len(re.findall(r"\bcreateDynamicBrowsingBusiness\s*\(", host_code)) == 1, "Dynamic browsing must have one process registration"
+    assert re.search(r"runtimeImpl\.register\(\s*createDynamicBrowsingBusiness\(runtimeImpl,\s*runtimeImpl,\s*ocrOwner\)\s*\)", host_code), "Dynamic browsing not registered with existing capabilities"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
     assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture", ":reading", ":transactions", ":ocr"}, "Dynamic browsing dependency boundary"
     required = {module / "main" / name for name in ("DynamicFeed.kt", "DynamicBrowsingBusiness.kt",
@@ -907,10 +919,6 @@ def dynamic_browsing_boundary(root):
                  "detail-many.tsv", "detail-text.tsv", "detail-scrolled.tsv", "detail-bottom.tsv",
                  "image-empty.tsv", "image-rich.tsv", "image-comments.tsv", "video.tsv"):
         assert (module / "test/fixtures" / name).is_file(), f"Missing anonymized feed sample: {name}"
-    # DB-04 owns real host wiring. DB-03 is independently validated before registration.
-    host = root / RUNTIME_HOST
-    if host.is_file():
-        assert "DynamicBrowsingBusiness" not in code_without_comments(host.read_text(encoding="utf-8")), "Dynamic browsing host registration belongs to DB-04"
     for other in ("accessibility", "gesture", "runtime", "transactions", "message", "input", "ai", "conversation", "ocr", "observation", "reading", "business/private-messages"):
         for path in (root / other).rglob("*.kt"):
             if "build" in path.relative_to(root / other).parts or test_source(path.relative_to(root).as_posix()):

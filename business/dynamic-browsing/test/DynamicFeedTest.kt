@@ -17,6 +17,9 @@ import com.freedom.runtime.api.ChildResult
 import com.freedom.runtime.api.OperationLease
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
+import com.freedom.runtime.api.CaptureRuntime
+import com.freedom.runtime.api.RuntimeTransaction
+import com.freedom.ocr.OcrRecognition
 import com.freedom.runtime.api.RuntimeActionReceipt
 import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.runtime.api.RuntimeGeneration
@@ -386,6 +389,99 @@ class DynamicFeedTest {
         noComments.advance()
         check(noComments.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
         check(noComments.requests.size == 2)
+    }
+
+
+    @Test fun registeredFactoryClosesRootRoundThroughRealChildrenWithoutReadmittingAtBottom() {
+        val bottom = fixture("feed").transform { if (it.isList()) it.copyNode(forward = false) else it }
+        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java).newInstance("dynamic-browsing", RuntimeGeneration(1), "root")
+        var version = 0L
+        var evidence: PageSnapshot? = null
+        var video = false
+        var active = true
+        var leaf: ChildAuthorization? = null
+        var transaction: RuntimeTransaction? = null
+        var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
+        var completed = 0
+        var released = 0
+        val entryTargets = mutableListOf<ScreenBounds>()
+        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "refreshPage" -> {
+                    version++
+                    val page = snapshot(if (video) fixture("video") else bottom, version, version * 600L)
+                    evidence = page
+                    AccessibilityReadResult.Success(page)
+                }
+                "isCurrent" -> active && args[0] === (leaf ?: lease)
+                "isPageCurrent" -> active && args[0] === (leaf ?: lease) && args[1] === evidence
+                "authorizeChild" -> {
+                    check(active && leaf == null && args[0] === lease && args[1] == evidence?.version && !video)
+                    val child = args[2] as RuntimeTransaction
+                    @Suppress("UNCHECKED_CAST")
+                    val result = args[3] as (ChildAuthorization, ChildResult) -> Unit
+                    val auth = ChildAuthorization::class.java.getDeclaredConstructor(String::class.java,
+                        String::class.java, RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
+                        .newInstance("root", child.id, lease.generation, lease.businessId, "leaf-" + completed, "task")
+                    leaf = auth
+                    transaction = child
+                    callback = result
+                    auth
+                }
+                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                "submitAction" -> {
+                    val auth = checkNotNull(leaf)
+                    check(active && args[0] === auth && args[1] == evidence?.version)
+                    val request = args[2] as GestureIntentRequest
+                    val tap = request.intent as GestureIntent.Tap
+                    val target = with(tap.targetBounds) { ScreenBounds(left, top, right, bottom) }
+                    if (!video) {
+                        val card = checkNotNull(DynamicFeed.read(checkNotNull(evidence))).cards[completed]
+                        check(target in card.safeRegions)
+                        entryTargets += target
+                        video = true
+                    } else {
+                        check(target == DynamicReadingPage.read(checkNotNull(evidence))?.close)
+                        video = false
+                    }
+                    checkNotNull(transaction).onActionResult(RuntimeActionReceipt(auth, args[1] as Long,
+                        GestureResult(request.id, GestureStatus.COMPLETED)))
+                    ActionResult.Submitted(request.id)
+                }
+                "completeChild" -> {
+                    val auth = checkNotNull(leaf)
+                    check(args[0] === auth && args[1] == evidence?.version && !video)
+                    val result = args[2] as ChildResult
+                    check(result == ChildResult(ChildResult.Status.COMPLETED, true))
+                    val deliver = checkNotNull(callback)
+                    leaf = null
+                    transaction = null
+                    callback = null
+                    completed++
+                    deliver(auth, result)
+                    true
+                }
+                "release" -> {
+                    check(args[0] === lease && leaf == null && args[1] == RuntimeRoundOutcome.COMPLETE)
+                    released++
+                    active = false
+                    true
+                }
+                else -> error("Unexpected root runtime call")
+            }
+        } as PublicRuntime
+        val capture = Proxy.newProxyInstance(CaptureRuntime::class.java.classLoader,
+            arrayOf(CaptureRuntime::class.java)) { _, _, _ -> error("Video must not capture") } as CaptureRuntime
+        val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
+            arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Video must not recognize") } as OcrRecognition
+        val business = createDynamicBrowsingBusiness(runtime, capture, ocr)
+        check(business.automatic && business.id == "dynamic-browsing")
+        check(business.admissionRejection(snapshot(fixture("video"))) != null)
+        check(business.admissionRejection(snapshot(bottom)) == null)
+        repeat(20) { if (active) business.execute(lease) }
+        check(completed == 2 && released == 1 && entryTargets.size == 2)
+        check(business.admissionRejection(snapshot(bottom)) == "ADMISSION_IDLE")
     }
 
 }

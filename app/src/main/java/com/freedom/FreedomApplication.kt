@@ -33,6 +33,7 @@ import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.conversation.createConversationTransaction
 import com.freedom.business.privatemessages.createPrivateMessagesBusiness
+import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityDiagnosticKind
 import com.freedom.observation.api.Observation
@@ -179,6 +180,7 @@ class FreedomApplication : Application() {
         super.onCreate()
         runtimeImpl = PublicRuntimeImpl(AccessibilityAccess.client(this))
         check(runtimeImpl.register(createPrivateMessagesBusiness(runtimeImpl, conversationData, ::conversationTransaction)))
+        check(runtimeImpl.register(createDynamicBrowsingBusiness(runtimeImpl, runtimeImpl, ocrOwner)))
         AccessibilityAccess.installGestureHost { service, connectionGeneration ->
             val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
             runtimeImpl.bindGestureHost(connectionGeneration, engine)
