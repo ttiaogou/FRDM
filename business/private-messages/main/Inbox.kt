@@ -103,7 +103,7 @@ internal class Inbox(
     val anonymous: Boolean,
     val scrollRegion: ScreenBounds?
 ) {
-    val admits get() = rows.any { it.full }
+    val hasFullRow get() = rows.any { it.full }
     val bottom get() = list.canScrollForward == false
     val top get() = list.canScrollBackward == false
     val duplicates get() = rows
@@ -111,7 +111,7 @@ internal class Inbox(
         .eachCount()
         .filterValues { it > 1 }
         .keys
-    val allRead get() = admits &&
+    val allRead get() = hasFullRow &&
         !anonymous &&
         duplicates.isEmpty() &&
         rows.all { it.full && it.badge.status == Unread.READ }
@@ -122,8 +122,11 @@ internal class Inbox(
     )
 
     companion object {
-        fun read(page: PageSnapshot, rejected: (String) -> Unit = {}): Inbox? {
-            fun reject(reason: String): Inbox? {
+        private fun workspace(
+            page: PageSnapshot,
+            rejected: (String) -> Unit
+        ): Pair<NodeSnapshot, List<Pair<NodeSnapshot, List<NodeSnapshot>>>>? {
+            fun reject(reason: String): Nothing? {
                 rejected(reason)
                 return null
             }
@@ -132,10 +135,7 @@ internal class Inbox(
             if (page.partialReason != null) return reject("INBOX_PARTIAL_TREE")
             val entries = ArrayList<Pair<NodeSnapshot, List<NodeSnapshot>>>()
 
-            fun walk(
-                n: NodeSnapshot,
-                parents: List<NodeSnapshot>
-            ): Boolean {
+            fun walk(n: NodeSnapshot, parents: List<NodeSnapshot>): Boolean {
                 if (n.truncated) return false
                 if (n.password || n.editable) return true
                 entries += n to parents
@@ -143,29 +143,44 @@ internal class Inbox(
             }
             if (!walk(page.nodes, emptyList())) return reject("INBOX_TRUNCATED_TREE")
 
-            fun under(
-                p: Pair<NodeSnapshot, List<NodeSnapshot>>,
-                id: String
-            ) = p.second.any { it.id(id) }
-            val search = entries.singleOrNull { p ->
-                p.first.id("session_global_search") &&
-                    p.first.clickable &&
-                    p.first.visibleIn(w.bounds) &&
-                    under(p, "appbar_id") &&
-                    under(p, "toolbar_id")
-            } ?: return reject("INBOX_SEARCH_STRUCTURE")
-            val list = entries
-                .singleOrNull { p ->
-                    p.first.id("recyclerview") &&
-                        p.first.kind("RecyclerView") &&
-                        p.first.visibleIn(w.bounds) &&
-                        p.first.children.isNotEmpty() &&
-                        under(p, "pagertabcontent") &&
-                        under(p, "session_list_page_layout") &&
-                        under(p, "session_list_inner_container") &&
-                        !under(p, "active_rv")
-                }?.first ?: return reject("INBOX_LIST_STRUCTURE")
-            if (search.first.bounds.intersects(list.bounds)) return reject("INBOX_SEARCH_LIST_OVERLAP")
+            val visible = entries.filter { it.first.visibleIn(w.bounds) }
+            fun under(p: Pair<NodeSnapshot, List<NodeSnapshot>>, id: String) =
+                p.second.any { it.id(id) }
+
+            val list = visible.singleOrNull { p ->
+                p.first.id("recyclerview") && p.first.kind("RecyclerView") &&
+                    under(p, "pagertabcontent") && !under(p, "active_rv")
+            }?.first ?: return reject("INBOX_LIST_STRUCTURE")
+
+            // PP-DEV's three independent routes, using the actual Main snapshot hierarchy.
+            // Rows and their actionability are deliberately not page-identity evidence.
+            val top = visible.any { p ->
+                p.first.id("tab_title") && p.first.kind("TextView") &&
+                    p.first.selected && p.first.label() == "消息" && under(p, "tablayout_id")
+            }
+            val bottom = visible.any { (n, _) ->
+                n.id("maintab_layout_chat") && n.selected && n.clickable
+            }
+            val search = visible.any { (n, _) ->
+                n.id("session_global_search") && n.clickable && !n.bounds.intersects(list.bounds)
+            }
+            val contacts = visible.any { (n, _) ->
+                n.id("action_jump_contact") && n.clickable && !n.bounds.intersects(list.bounds)
+            }
+            // Explicit greetings selection is negative evidence, not an absent message label.
+            val otherTop = visible.any { p ->
+                p.first.id("tab_title") && p.first.kind("TextView") && p.first.selected &&
+                    p.first.label() in setOf("招呼", "收到的招呼") && under(p, "tablayout_id")
+            }
+            if (otherTop || !(top || bottom || (search && contacts))) return reject("INBOX_ANCHOR_STRUCTURE")
+            return list to entries
+        }
+
+        fun matches(page: PageSnapshot, rejected: (String) -> Unit = {}): Boolean =
+            workspace(page, rejected) != null
+
+        fun read(page: PageSnapshot, rejected: (String) -> Unit = {}): Inbox? {
+            val (list, entries) = workspace(page, rejected) ?: return null
             val rows = ArrayList<InboxRow>()
             val rowFailures = linkedSetOf<String>()
             var anonymous = false
@@ -292,7 +307,7 @@ internal class Inbox(
             }
             val region = regions.maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
             val inbox = Inbox(page, list, rows.sortedBy { it.bounds.top }, anonymous, region)
-            if (!inbox.admits) rejected("INBOX_NO_FULL_ROW:" + rowFailures.ifEmpty { setOf("ROW_NOT_VISIBLE") }
+            if (!inbox.hasFullRow) rejected("INBOX_NO_FULL_ROW:" + rowFailures.ifEmpty { setOf("ROW_NOT_VISIBLE") }
                 .take(3).joinToString("/"))
             return inbox
         }

@@ -35,12 +35,13 @@ internal fun normalizedName(text: String) = Normalizer.normalize(text.trim(), No
 
 internal class ChatSurface(
     val tree: PageTree,
-    val title: String,
-    val list: Entry,
-    val messages: MessageObservation
+    val title: String?,
+    private val list: Entry?
 ) {
-    val atLatest get() = list.node.canScrollForward == false &&
-        (list.node.canScrollBackward == true || !list.node.scrollable)
+    private val messages by lazy { MessageParser.parse(tree.page) }
+    val atLatest get() = list?.node?.let {
+        it.canScrollForward == false && (it.canScrollBackward == true || !it.scrollable)
+    } == true
 
     fun peerAvatar(): ScreenBounds? {
         // Use the parser's exact same-root incoming ownership. Never choose the other side
@@ -74,36 +75,19 @@ internal class ChatSurface(
 }
 
 internal fun chatSurface(page: PageSnapshot): ChatSurface? {
+    if (!MessageParser.isChatPage(page)) return null
     val tree = PageTree.read(page) ?: return null
     val v = tree.visible
     val title = v.singleOrNull {
-        it.id == "chat_user_name" &&
-            it.kind == "TextView" &&
-            it.ancestor("toolbar_id") &&
-            it.ancestor("appbar_id") &&
-            tree.window.contains(it.node.bounds)
+        it.id == "chat_user_name" && it.kind == "TextView" && tree.window.contains(it.node.bounds)
     }
-        ?: return null
-    val name = normalizedName(title.label()).let {
+    val name = title?.label()?.let(::normalizedName)?.let {
         if (it.startsWith("与") && it.endsWith("对话")) it.removePrefix("与").removeSuffix("对话").trim() else it
+    }?.takeIf { it.isNotBlank() }
+    val list = v.singleOrNull { it.id == "message_chat_recycler_view" }?.takeIf {
+        it.node.className == "androidx.recyclerview.widget.RecyclerView" && tree.window.contains(it.node.bounds)
     }
-    if (name.isBlank()) return null
-    val editor = v.singleOrNull {
-        it.id == "message_ed_msgeditor" &&
-            it.kind == "EditText" &&
-            it.node.editable &&
-            !it.node.password
-    } ?: return null
-    if (editor.parents.none { it.viewId == "$MOMO:id/editor_layout" } ||
-        v.none { it.id == "message_btn_openemotes" && it.kind == "ImageView" }
-    ) return null
-    val list = v.singleOrNull { it.id == "message_chat_recycler_view" && it.kind == "RecyclerView" } ?: return null
-    val parsed = MessageParser.parse(page)
-    if (!parsed.chatCandidate ||
-        parsed.listBounds != list.node.bounds ||
-        parsed.status in setOf(ObservationStatus.TRUNCATED, ObservationStatus.NO_UNIQUE_LIST, ObservationStatus.NOT_CHAT)
-    ) return null
-    return ChatSurface(tree, name, list, parsed)
+    return ChatSurface(tree, name, list)
 }
 
 enum class ConversationOutcome { SENT, ALREADY_COMPLETED, RETRYABLE, IDENTITY_UNAVAILABLE, SEND_UNKNOWN, FAILED, CANCELLED }

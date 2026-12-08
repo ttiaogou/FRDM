@@ -109,6 +109,28 @@ internal object MomoMessages {
         return Scan(output, complete)
     }
 
+    private fun chatCandidate(seen: List<Entry>, anyList: Boolean): Boolean {
+        fun has(id: String) = seen.any { it.id == id }
+        val bottomEditor = has("paper_single_chat_bottom_container") &&
+            seen.any {
+                it.id == "message_layout_editor_text" && it.parents.any { n -> resource(n) == GALLERY }
+            } && (has(EDITOR) || has("message_btn_openemotes"))
+        return (has("chat_user_name") && has(EDITOR)) ||
+            (has("chat_toolbar_avatar") && anyList) ||
+            (anyList && has(GALLERY)) ||
+            bottomEditor
+    }
+
+    fun isChatPage(page: PageSnapshot): Boolean {
+        if (page.window.packageName != "com.immomo.momo" || !page.window.isActive ||
+            !good(page.window.bounds) || page.partialReason != null
+        ) return false
+        val all = scan(page.nodes)
+        if (!all.complete) return false
+        val seen = all.entries.filter { it.node.visibleToUser && contains(page.window.bounds, it.node.bounds) }
+        return chatCandidate(seen, all.entries.any { it.id == LIST && it.node.visibleToUser })
+    }
+
     fun parse(page: PageSnapshot): MessageObservation {
         val observation = MessageObservationId(
             page.generation.value, page.version, page.connectionGeneration,
@@ -127,19 +149,9 @@ internal object MomoMessages {
         if (!all.complete || page.partialReason != null) return result(false, ObservationStatus.TRUNCATED)
         val seen = all.entries.filter { it.node.visibleToUser && contains(page.window.bounds, it.node.bounds) }
 
-        fun has(id: String) = seen.any { it.id == id }
         val listEvidence = all.entries.filter { it.id == LIST && it.node.visibleToUser }
         val lists = seen.filter { it.id == LIST && it.node.className == "androidx.recyclerview.widget.RecyclerView" }
-        val anyList = listEvidence.isNotEmpty()
-        val bottomEditor = has("paper_single_chat_bottom_container") &&
-            seen.any {
-                it.id == "message_layout_editor_text" && it.parents.any { n -> resource(n) == GALLERY }
-            } &&
-            (has(EDITOR) || has("message_btn_openemotes"))
-        val candidate = (has("chat_user_name") && has(EDITOR)) ||
-            (has("chat_toolbar_avatar") && anyList) ||
-            (anyList && has(GALLERY)) ||
-            bottomEditor
+        val candidate = chatCandidate(seen, listEvidence.isNotEmpty())
         if (!candidate) return result(false, ObservationStatus.NOT_CHAT)
         if (lists.size != 1 || listEvidence.size != 1)
             return result(true, ObservationStatus.NO_UNIQUE_LIST)

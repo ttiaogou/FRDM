@@ -157,6 +157,9 @@ class MessageObservation internal constructor(
  * Does not acquire fresh platform nodes, control a transaction, identify a permanent contact,
  * decide a reply, or invoke a send. */
 object MessageParser {
+    /** Page identity only: no message-row parsing, OCR or input readiness. */
+    fun isChatPage(page: PageSnapshot): Boolean = MomoMessages.isChatPage(page)
+
     fun parse(page: PageSnapshot): MessageObservation = MomoMessages.parse(page)
 
     /** Worker-thread read using the existing process OcrManager. Caller confirms the conversation;

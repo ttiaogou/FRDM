@@ -10,40 +10,28 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal class ProfileSurface(
     val tree: PageTree,
-    val pager: Entry
+    val pager: Entry?
 )
 
 internal fun profileSurface(page: PageSnapshot): ProfileSurface? {
     val tree = PageTree.read(page) ?: return null
     val v = tree.visible
     if (v.any { it.id in setOf("home_page_layout", "bg_click_intercept_view", "knock_web_mk_container") }) return null
-    val root = v.singleOrNull { it.id == "root_layout" && it.kind == "ViewGroup" } ?: return null
-    val bar = v.singleOrNull { it.id == "appbar_layout" && it.kind == "LinearLayout" && it.below(root) } ?: return null
-    val pager = v.singleOrNull {
-        it.id == "pagertabcontent" &&
-            it.kind == "ViewPager" &&
-            it.below(root) &&
-            !it.below(bar)
-    } ?: return null
-    val tabs = v.singleOrNull { it.id == "tabs" && it.kind == "HorizontalScrollView" && it.below(bar) } ?: return null
-    // Identity is collected only on the personal information surface, never dynamic text.
+    val bar = v.any { it.id == "appbar_layout" && it.kind == "LinearLayout" }
+    val pager = v.singleOrNull { it.id == "pagertabcontent" && it.kind == "ViewPager" }
+    val tabs = v.singleOrNull { it.id == "tabs" && it.kind == "HorizontalScrollView" }
+    // The profile background and collapsed profile header are alternative evidence.
+    // Neither identity collection nor return-control usability decides page identity.
+    val background = v.any { it.id == "personal_root_image" && it.kind == "ImageView" }
+    val back = v.any { it.id == "iv_back" && it.kind == "ImageView" }
+    if (!(background && (bar || pager != null) || bar && tabs != null && back)) return null
     if (v.any { e ->
-            e.below(tabs) &&
-                e.id == "tv_tab_title" &&
-                e.label().startsWith("动态") &&
-                (
-                    e.node.selected ||
-                        e.parents.any { it !== tabs.node && it.className?.substringAfterLast('.')?.endsWith("Tab") == true && it.selected }
-                )
+            e.id == "tv_tab_title" && e.label().startsWith("动态") &&
+                (e.node.selected || e.parents.any {
+                    it.className?.substringAfterLast('.')?.endsWith("Tab") == true && it.selected
+                })
         }
-    )
-        return null
-    val background = v.singleOrNull {
-        it.id == "personal_root_image" &&
-            it.kind == "ImageView" &&
-            it.parents == root.parents
-    }
-    if (background == null && backControl(tree, ReturnSource.PROFILE) == null) return null
+    ) return null
     return ProfileSurface(tree, pager)
 }
 
@@ -109,15 +97,16 @@ internal fun profileId(surface: ProfileSurface): IdRead {
 
 internal fun profileViewport(surface: ProfileSurface): ScreenBounds? {
     val t = surface.tree
+    val pager = surface.pager ?: return null
     val w = t.window
     val width = w.right - w.left
     val height = w.bottom - w.top
     val containers = t.visible.filter {
-        it.below(surface.pager) &&
+        it.below(pager) &&
             it.kind == "RecyclerView" &&
             it.node.scrollable &&
             it.node.enabled &&
-            surface.pager.node.bounds
+            pager.node.bounds
                 .contains(it.node.bounds)
     }
     val anchored = containers.filter { c -> t.visible.any { it.below(c) && it.label() == "个人信息" } }

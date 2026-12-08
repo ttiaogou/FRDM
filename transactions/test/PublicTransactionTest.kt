@@ -56,10 +56,17 @@ class PublicTransactionTest {
         assertNull(profileSurface(page(node("pagertabcontent", "ViewPager"))))
     }
 
-    @Test fun returnControlsRequireExactPageHierarchyAndUniqueClickableTarget() {
+    @Test fun returnControlsRequirePageContextAndUniqueClickableTarget() {
         val profile = checkNotNull(PageTree.read(profile()))
         assertEquals(ScreenBounds(10, 10, 50, 60), backControl(profile, ReturnSource.PROFILE))
         assertNull(backControl(profile, ReturnSource.CHAT))
+        val flattened = page(node("", "FrameLayout", children = listOf(
+            node("appbar_layout", "LinearLayout"),
+            node("tabs", "HorizontalScrollView"),
+            node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60), click = true)
+        )))
+        assertNotNull(profileSurface(flattened))
+        assertEquals(ScreenBounds(10, 10, 50, 60), backControl(checkNotNull(PageTree.read(flattened)), ReturnSource.PROFILE))
         val wrong = node("iv_back", "ImageView", ScreenBounds(10, 10, 50, 60), click = true)
         assertNull(backControl(checkNotNull(PageTree.read(page(node("", "FrameLayout", children = listOf(wrong))))),
             ReturnSource.PROFILE))
@@ -67,6 +74,8 @@ class PublicTransactionTest {
         val chat = page(node("appbar_id", "FrameLayout", children = listOf(
             node("toolbar_id", "ViewGroup", children = listOf(button)))))
         assertEquals(button.bounds, backControl(checkNotNull(PageTree.read(chat)), ReturnSource.CHAT))
+        val flatChat = page(node("toolbar_id", "ViewGroup", children = listOf(button)))
+        assertEquals(button.bounds, backControl(checkNotNull(PageTree.read(flatChat)), ReturnSource.CHAT))
         val two = page(node("appbar_id", "FrameLayout", children = listOf(
             node("toolbar_id", "ViewGroup", children = listOf(button, button)))))
         assertNull(backControl(checkNotNull(PageTree.read(two)), ReturnSource.CHAT))
@@ -104,7 +113,7 @@ class PublicTransactionTest {
         assertTrue(step.submitted)
     }
 
-    @Test fun chatArrivalRequiresTitleComposerAndCanonicalListAndActualLatestEvidence() {
+    @Test fun chatIdentityIsIndependentOfComposerAndActualLatestEvidence() {
         fun chat(forward: Boolean?, title: String = "目标") : PageSnapshot {
             val header = node("appbar_id", "FrameLayout", children = listOf(node("toolbar_id", "ViewGroup",
                 children = listOf(node("chat_user_name", "TextView", ScreenBounds(60, 10, 280, 60), title)))))
@@ -119,7 +128,18 @@ class PublicTransactionTest {
         assertTrue(checkNotNull(chatSurface(chat(false))).atLatest)
         assertFalse(checkNotNull(chatSurface(chat(true))).atLatest)
         assertFalse(checkNotNull(chatSurface(chat(null))).atLatest)
-        assertNull(chatSurface(chat(false, "")))
+        assertNull(checkNotNull(chatSurface(chat(false, ""))).title)
+        val title = node("chat_user_name", "TextView", ScreenBounds(60, 10, 280, 60), "目标")
+        val editor = node("message_ed_msgeditor", "EditText", ScreenBounds(20, 700, 330, 760), editable = true)
+        val editorOnly = page(node("", "FrameLayout", children = listOf(title, editor)))
+        assertEquals("目标", checkNotNull(chatSurface(editorOnly)).title)
+        assertFalse(checkNotNull(chatSurface(editorOnly)).atLatest)
+        val list = node("message_chat_recycler_view", "RecyclerView", ScreenBounds(0, 80, 400, 680),
+            scroll = true, forward = false, backward = true, className = "androidx.recyclerview.widget.RecyclerView")
+        val avatar = node("chat_toolbar_avatar", "ImageView", ScreenBounds(10, 10, 50, 60))
+        val noComposer = page(node("", "FrameLayout", children = listOf(title, avatar, list)))
+        assertTrue(checkNotNull(chatSurface(noComposer)).atLatest)
+        assertNull(chatSurface(page(node("", "FrameLayout", children = listOf(title)))))
         assertNull(chatSurface(profile()))
     }
 }

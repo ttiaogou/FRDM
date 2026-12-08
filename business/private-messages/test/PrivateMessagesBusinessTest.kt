@@ -13,11 +13,12 @@ class PrivateMessagesBusinessTest {
     private fun node(id: String, kind: String, b: ScreenBounds = screen, text: String? = null,
                      click: Boolean = false, children: List<NodeSnapshot> = emptyList(),
                      focus: Boolean? = null, action: Boolean? = null, visible: Boolean = true,
-                     forward: Boolean? = null, backward: Boolean? = null, truncated: Boolean = false) =
+                     forward: Boolean? = null, backward: Boolean? = null, truncated: Boolean = false,
+                     selected: Boolean = false) =
         NodeSnapshot("android.widget.$kind", if (id.isBlank()) null else "com.immomo.momo:id/$id",
             text, null, b, visible, click, children, truncated, enabled = true,
             scrollable = forward == true || backward == true, canScrollForward = forward,
-            canScrollBackward = backward, focusable = focus, hasClickAction = action)
+            canScrollBackward = backward, focusable = focus, hasClickAction = action, selected = selected)
     private fun row(y: Int, name: String = "联系人", preview: String = "消息", count: String? = "1",
                     fire: Boolean = false, user: Boolean = true, badgeVisible: Boolean = true,
                     timestamp: Boolean = !fire): NodeSnapshot {
@@ -37,32 +38,55 @@ class PrivateMessagesBusinessTest {
     private fun page(vararg rows: NodeSnapshot, version: Long = 1, time: Long = 1000,
                      forward: Boolean? = true, backward: Boolean? = true,
                      search: Boolean = true, partial: Boolean = false,
-                     overlay: NodeSnapshot? = null): PageSnapshot {
+                     overlay: NodeSnapshot? = null, flat: Boolean = false,
+                     top: String? = null, bottom: Boolean = false): PageSnapshot {
         val list = node("recyclerview", "RecyclerView", viewport, children = rows.toList(),
             forward = forward, backward = backward)
         val inner = node("session_list_inner_container", "FrameLayout", children = listOf(list))
         val container = node("session_list_page_layout", "FrameLayout", children = listOf(inner))
-        val pager = node("pagertabcontent", "ViewPager", children = listOf(container))
-        val searchNode = node("session_global_search", "FrameLayout", ScreenBounds(10, 10, 390, 65), click = true)
-        val toolbar = node("toolbar_id", "FrameLayout", children = if (search) listOf(searchNode) else emptyList())
+        val pager = node("pagertabcontent", "ViewPager", children = listOf(if (flat) list else container))
+        val actions = if (search) listOf(
+            node("session_global_search", "FrameLayout", ScreenBounds(10, 10, 290, 65), click = true),
+            node("action_jump_contact", "FrameLayout", ScreenBounds(310, 10, 390, 65), click = true)
+        ) else emptyList()
+        val toolbar = node("toolbar_id", "FrameLayout", children = actions)
         val bar = node("appbar_id", "FrameLayout", children = listOf(toolbar))
+        val tabs = top?.let {
+            node("tablayout_id", "FrameLayout", children = listOf(
+                node("tab_title", "TextView", ScreenBounds(10, 10, 80, 65), it, selected = true)
+            ))
+        }
+        val bottomTab = if (bottom) node("maintab_layout_chat", "FrameLayout",
+            ScreenBounds(160, 750, 240, 800), click = true, selected = true) else null
+        val header = if (flat) actions else listOf(bar)
         return PageSnapshot(version, RuntimeGeneration(1), 1, 1,
             WindowSnapshot(1, "com.immomo.momo", 1, screen, true, true), time,
-            node("", "FrameLayout", children = listOfNotNull(bar, pager, overlay)), version,
+            node("", "FrameLayout", children = header + listOfNotNull(tabs, pager, bottomTab, overlay)), version,
             if (partial) ReadRejection.BUDGET_EXCEEDED else null)
     }
     private fun inbox(vararg rows: NodeSnapshot, version: Long = 1, time: Long = 1000,
                       forward: Boolean? = true, backward: Boolean? = true) =
         checkNotNull(Inbox.read(page(*rows, version = version, time = time, forward = forward, backward = backward)))
 
-    @Test fun admissionRequiresSearchAndPositiveAvatarStructureNotNamesOrPreview() {
+    @Test fun admissionUsesIndependentWorkspaceFingerprintsNotRowCompleteness() {
         val real = row(200, "订阅内容", "新成就：火花熄灭")
         val system = row(300, "系统", user = false)
         val result = checkNotNull(Inbox.read(page(real, system)))
-        assertTrue(result.admits)
+        assertTrue(result.hasFullRow)
         assertEquals(1, result.rows.size)
         assertEquals("订阅内容", result.rows.single().hint.name)
-        assertFalse(checkNotNull(Inbox.read(page(system))).admits)
+        assertFalse(checkNotNull(Inbox.read(page(system))).hasFullRow)
+        assertTrue(Inbox.matches(page(system)))
+        assertTrue(Inbox.matches(page(flat = true)))
+        assertTrue(Inbox.matches(page(real, flat = true, search = false, top = "消息")))
+        assertTrue(Inbox.matches(page(real, flat = true, search = false, bottom = true)))
+        assertTrue(Inbox.matches(page(real, flat = true)))
+        assertFalse(Inbox.matches(page(real, flat = true, top = "招呼", bottom = true)))
+        assertFalse(Inbox.matches(page(real, flat = true, search = false)))
+        assertFalse(Inbox.matches(page(real, flat = true).let { original ->
+            original.copy(nodes = node("", "FrameLayout", children =
+                original.nodes.children.filterNot { it.viewId == "com.immomo.momo:id/pagertabcontent" }))
+        }))
         assertNull(Inbox.read(page(real, search = false)))
         assertNull(Inbox.read(page(real, partial = true)))
     }
@@ -72,7 +96,7 @@ class PrivateMessagesBusinessTest {
             Inbox.read(snapshot) { code = it }
             return code
         }
-        assertEquals("INBOX_SEARCH_STRUCTURE", rejection(page(row(200), search = false)))
+        assertEquals("INBOX_ANCHOR_STRUCTURE", rejection(page(row(200), search = false)))
         assertEquals("INBOX_PARTIAL_TREE", rejection(page(row(200), partial = true)))
         assertEquals("INBOX_NO_FULL_ROW:ROW_NON_USER", rejection(page(row(200, user = false))))
         assertEquals("INBOX_NO_FULL_ROW:ROW_TIME_FIRE", rejection(page(row(200, timestamp = false))))
@@ -86,7 +110,7 @@ class PrivateMessagesBusinessTest {
             List(1200) { node("", "View", visible = false) })
         val expanded = original.copy(nodes = root)
         val inbox = checkNotNull(Inbox.read(expanded))
-        assertTrue(inbox.admits)
+        assertTrue(inbox.hasFullRow)
         assertEquals(Badge(Unread.UNREAD, 2), inbox.rows.single().badge)
         assertNull(Inbox.read(expanded.copy(partialReason = ReadRejection.BUDGET_NODES)))
     }

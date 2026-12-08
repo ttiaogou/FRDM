@@ -150,7 +150,7 @@ internal class Traversal {
     ): Decision {
         if (selected != null) return Decision.Wait("CHILD_RETURN_PENDING")
         if (phase == Phase.DONE) return Decision.Done
-        if (!inbox.admits) return Decision.Wait("LIST_USER_EVIDENCE_UNAVAILABLE")
+        if (!inbox.hasFullRow) return Decision.Wait("LIST_USER_EVIDENCE_UNAVAILABLE")
         if (phase == Phase.HISTORY_DOWN) return historical(inbox, history)
         if (phase == Phase.SEEK_READ_BOUNDARY) {
             val boundary = when {
@@ -336,9 +336,11 @@ class PrivateMessagesBusiness(
     override fun canAdmit(page: PageSnapshot): Boolean = admissionRejection(page) == null
 
     override fun admissionRejection(page: PageSnapshot): String? {
-        var reason = "INBOX_NO_FULL_ROW"
-        val inbox = Inbox.read(page) { reason = it }?.takeIf { it.admits } ?: return reason
-        return if (completed?.shouldRescan(inbox) == false) "ADMISSION_IDLE" else null
+        var reason = "INBOX_ANCHOR_STRUCTURE"
+        val previous = completed
+        if (previous == null) return if (Inbox.matches(page) { reason = it }) null else reason
+        val inbox = Inbox.read(page) { reason = it } ?: return reason
+        return if (previous.shouldRescan(inbox)) null else "ADMISSION_IDLE"
     }
 
     override fun onPage(snapshot: PageSnapshot) = Unit
@@ -361,7 +363,7 @@ class PrivateMessagesBusiness(
 
     @Volatile private var flight: Flight? = null
 
-    private fun list(page: PageSnapshot) = Inbox.read(page)?.takeIf { it.admits }
+    private fun list(page: PageSnapshot) = Inbox.read(page)
 
     private fun visits() = data.pendingVisits(id, "com.immomo.momo")
 
@@ -416,8 +418,7 @@ class PrivateMessagesBusiness(
             pending = null;
             selection = null
         }
-        val inbox = Inbox.read(page)?.takeIf { it.admits }
-            ?: return PrivateMessagesStep.Waiting("LIST_UNCONFIRMED")
+        val inbox = list(page) ?: return PrivateMessagesStep.Waiting("LIST_UNCONFIRMED")
         pending?.let { p ->
             if (!p.drained || p.status == null || page.version <= p.pageVersion)
                 return PrivateMessagesStep.Waiting("SCROLL_RESULT_PENDING")
@@ -502,7 +503,7 @@ class PrivateMessagesBusiness(
         page: PageSnapshot
     ): NodeSnapshot? {
         if (selection !== current) return null
-        val inbox = Inbox.read(page)?.takeIf { it.admits } ?: return null
+        val inbox = list(page) ?: return null
         return inbox.rows
             .singleOrNull { it.hint == current.hint }
             ?.takeIf {
@@ -522,7 +523,7 @@ class PrivateMessagesBusiness(
             selection !== current ||
             !runtime.isCurrent(auth) ||
             !runtime.isPageCurrent(auth, page) ||
-            Inbox.read(page)?.admits != true
+            !Inbox.matches(page)
         ) return false
         if (!traversal.returned(current.hint)) return false
         selection = null
@@ -611,7 +612,7 @@ class PrivateMessagesBusiness(
             val request = MessageRequest(visit.replyTaskId ?: visit.taskId, MessageMode.Generated(count, true), resumeOnly)
             val entry = ConversationEntry(
                 selected.peerName, visit.contactId,
-                { list(it) != null },
+                { Inbox.matches(it) },
                 { locateSelectedRow(selected, it) },
                 { contact ->
                     data.bindVisit(visit, contact);

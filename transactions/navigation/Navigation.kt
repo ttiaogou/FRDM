@@ -95,31 +95,21 @@ internal fun backControl(
     source: ReturnSource
 ): ScreenBounds? {
     val w = tree.window
-    return tree.visible
-        .singleOrNull { e ->
-            val p = e.parents.lastOrNull() ?: return@singleOrNull false
-            if (!tree.usable(e) ||
-                !e.node.clickable ||
-                !p.visibleToUser ||
-                !p.enabled ||
-                !p.bounds.contains(e.node.bounds)
-            ) return@singleOrNull false
-            when (source) {
-                ReturnSource.CHAT ->
-                    e.kind == "ImageButton" &&
-                        p.viewId == "$MOMO:id/toolbar_id" &&
-                        e.ancestor("appbar_id") &&
-                        e.node.bounds.right <= w.left + (w.right - w.left) / 3 &&
-                        e.node.bounds.bottom <= w.top + (w.bottom - w.top) / 5
-                ReturnSource.PROFILE ->
-                    e.kind == "ImageView" &&
-                        e.id == "iv_back" &&
-                        p.viewId == "$MOMO:id/rl_toolbar" &&
-                        e.parents.getOrNull(e.parents.size - 2)?.viewId == "$MOMO:id/toolbar_id" &&
-                        e.parents.getOrNull(e.parents.size - 3)?.viewId == "$MOMO:id/collapsingToolbarLayout"
-            }
-        }?.node
-        ?.bounds
+    val visible = tree.visible
+    val profileHeader = visible.any { it.id == "appbar_layout" || it.id == "personal_root_image" }
+    return visible.singleOrNull { e ->
+        if (!tree.usable(e) || !e.node.clickable) return@singleOrNull false
+        when (source) {
+            ReturnSource.CHAT ->
+                e.kind == "ImageButton" &&
+                    (e.ancestor("toolbar_id") || e.ancestor("appbar_id")) &&
+                    e.node.bounds.right <= w.left + (w.right - w.left) / 3 &&
+                    e.node.bounds.bottom <= w.top + (w.bottom - w.top) / 5
+            ReturnSource.PROFILE ->
+                e.kind == "ImageView" && e.id == "iv_back" &&
+                    (profileHeader || e.ancestor("rl_toolbar"))
+        }
+    }?.node?.bounds
 }
 
 /** One action checkpoint per actual transition. Only an explicit not-dispatched fact permits

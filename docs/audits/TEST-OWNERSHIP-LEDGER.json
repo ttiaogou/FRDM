@@ -467,9 +467,9 @@
       "cases": [
         "profileIdRequiresRealLabelOrObservedNameIconHierarchy",
         "profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions",
-        "returnControlsRequireExactPageHierarchyAndUniqueClickableTarget",
+        "returnControlsRequirePageContextAndUniqueClickableTarget",
         "onlyExplicitNotDispatchedReopensAnActionStep",
-        "chatArrivalRequiresTitleComposerAndCanonicalListAndActualLatestEvidence",
+        "chatIdentityIsIndependentOfComposerAndActualLatestEvidence",
         "completeLargePageRetainsNavigationAndComposerEvidence"
       ]
     },
@@ -479,7 +479,7 @@
       "report": "business/private-messages/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.business.privatemessages.PrivateMessagesBusinessTest",
       "cases": [
-        "admissionRequiresSearchAndPositiveAvatarStructureNotNamesOrPreview",
+        "admissionUsesIndependentWorkspaceFingerprintsNotRowCompleteness",
         "unreadCountUsesOwnedBadgeAndFireCannotCreateUnread",
         "boundaryNeedsTwoIndependentStableReadObservations",
         "unknownBadgeAndClippedRowsCannotProveReadBoundary",
