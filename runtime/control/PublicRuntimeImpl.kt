@@ -6,6 +6,7 @@ import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.runtime.api.*
 import java.util.UUID
+import java.security.MessageDigest
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -16,6 +17,7 @@ class PublicRuntimeImpl(
     private val accessibility: AccessibilityClient
 ) : PublicRuntime {
     private val lock = Any()
+    private var observationSink: ((RuntimeFact) -> Unit)? = null
     private val businesses = LinkedHashMap<String, RuntimeBusiness>()
     private val observers = LinkedHashSet<PageObserver>()
     private val worker = ScheduledThreadPoolExecutor(1).apply {
@@ -46,7 +48,7 @@ class PublicRuntimeImpl(
     private class PendingAction(
         val authorization: OperationAuthorization, val transaction: RuntimeTransaction,
         val host: GestureHost, val page: PageSnapshot, val request: GestureIntentRequest,
-        val area: ScreenBounds
+        val area: ScreenBounds, val taskId: String?
     ) {
         var cancelRequested = false
         var reported = false
@@ -61,6 +63,57 @@ class PublicRuntimeImpl(
     private var lastUnavailable: ReadRejection? = null
     private val retryDelays = longArrayOf(500, 1000, 2000, 5000, 10000, 30000)
 
+    /** Composition only. The sink must be nonblocking; failures cannot govern the runtime. */
+    fun installObservationSink(sink: (RuntimeFact) -> Unit) = synchronized(lock) {
+        check(!closed && observationSink == null && !running) { "Observation sink must be installed once before start" }
+        observationSink = sink
+    }
+
+    private fun diagnosticId(value: String?): String? = value?.let {
+        MessageDigest.getInstance("SHA-256").digest(it.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte) }
+    }
+
+    // Only called at existing authority transitions. No new queue, persistence, or decision state.
+    private fun factLocked(kind: RuntimeFactKind, outcome: RuntimeFactOutcome = RuntimeFactOutcome.SUCCESS,
+                           reason: String? = null, evidence: PageSnapshot? = page,
+                           owner: OperationAuthorization? = currentAuthorizationLocked(),
+                           taskId: String? = diagnosticId(lease?.token), actionId: String? = null,
+                           run: Long = owner?.generation?.value ?: evidence?.generation?.value ?: generation,
+                           missing: Boolean = false) {
+        val sink = observationSink ?: return
+        runCatching {
+            sink(RuntimeFact(kind, outcome, run, reason, taskId, diagnosticId(owner?.token),
+                diagnosticId(actionId), evidence?.version, evidence?.window?.windowId,
+                evidence?.connectionGeneration ?: platform?.takeIf { run == generation }?.connectionGeneration,
+                evidence?.configurationGeneration ?: platform?.takeIf { run == generation }?.configurationGeneration,
+                evidence?.windowRevision ?: platform?.takeIf { run == generation }?.windowRevision?.takeIf { it >= 0 }, missing))
+        }
+    }
+
+    private fun actionFactLocked(action: PendingAction, kind: RuntimeFactKind,
+                                 outcome: RuntimeFactOutcome = RuntimeFactOutcome.SUCCESS,
+                                 reason: String? = null, missing: Boolean = false) =
+        factLocked(kind, outcome, reason, action.page, action.authorization, action.taskId,
+            action.request.id, action.authorization.generation.value, missing)
+
+    private fun rejectAdmission(reason: Admission.Reason, attemptedPage: PageSnapshot? = null): Admission.Rejected = synchronized(lock) {
+        if (attemptedPage == null) factLocked(RuntimeFactKind.ADMISSION, RuntimeFactOutcome.FAILURE, reason.name)
+        else factLocked(RuntimeFactKind.ADMISSION, RuntimeFactOutcome.FAILURE, reason.name,
+            evidence = attemptedPage, owner = null, taskId = null)
+        Admission.Rejected(reason)
+    }
+
+    private fun rejectAction(reason: ActionResult.Reason, authorization: OperationAuthorization,
+                             request: GestureIntentRequest, pageVersion: Long): ActionResult.Rejected = synchronized(lock) {
+        factLocked(RuntimeFactKind.ACTION_SUBMISSION, RuntimeFactOutcome.FAILURE, reason.name,
+            evidence = page?.takeIf { it.generation == authorization.generation && it.version == pageVersion },
+            owner = authorization, taskId = diagnosticId(lease?.takeIf {
+                it === authorization || children.any { frame -> frame.authorization === authorization }
+            }?.token), actionId = request.id)
+        ActionResult.Rejected(reason)
+    }
+
     override fun start(): RuntimeGeneration = synchronized(lock) {
         check(!closed) { "Runtime is closed" }
         if (!running) {
@@ -71,16 +124,20 @@ class PublicRuntimeImpl(
             platform = null
             retry = 0
             lastUnavailable = null
+            factLocked(RuntimeFactKind.STARTED)
             scheduleLocked(0)
         }
         RuntimeGeneration(generation)
     }
 
-    override fun stop() = synchronized(lock) {
+    override fun stop() = synchronized(lock) { stopLocked("USER_STOP") }
+
+    private fun stopLocked(reason: String) {
+        if (running) factLocked(RuntimeFactKind.STOPPED, reason = reason)
         running = false
-        generation++
+        clearOwnershipLocked(reason)
         invalidateLocked()
-        clearOwnershipLocked()
+        generation++
         platform = null
         scheduleEpoch++
         pending?.cancel(false)
@@ -102,7 +159,7 @@ class PublicRuntimeImpl(
 
     override fun unregister(id: String): Boolean = synchronized(lock) {
         val removed = businesses.remove(id) != null
-        if (lease?.businessId == id) clearOwnershipLocked()
+        if (lease?.businessId == id) clearOwnershipLocked("BUSINESS_UNREGISTERED")
         if (removed) {
             invalidateLocked()
             scheduleLocked(0)
@@ -118,7 +175,9 @@ class PublicRuntimeImpl(
         AutoCloseable { synchronized(lock) { observers.remove(observer) } }
     }
 
-    private fun clearOwnershipLocked() {
+    private fun clearOwnershipLocked(reason: String = "PLATFORM_SCOPE_CHANGED") {
+        if (lease != null) factLocked(RuntimeFactKind.OWNERSHIP_RELEASED, reason = reason,
+            owner = currentAuthorizationLocked() ?: lease)
         lease = null
         children.clear()
         returning = null
@@ -126,6 +185,7 @@ class PublicRuntimeImpl(
         pendingAction?.let { action ->
             if (!action.cancelRequested) {
                 action.cancelRequested = true
+                actionFactLocked(action, RuntimeFactKind.ACTION_CANCEL_REQUESTED, reason = reason)
                 if (!closed) worker.execute { runCatching { action.host.api.cancel(action.request.id) } }
             }
         }
@@ -135,6 +195,7 @@ class PublicRuntimeImpl(
         if (returning != null) null else children.lastOrNull()?.authorization ?: lease
 
     private fun invalidateLocked() {
+        if (page != null) factLocked(RuntimeFactKind.PAGE_INVALIDATED)
         evidenceEpoch++
         page = null
     }
@@ -172,6 +233,9 @@ class PublicRuntimeImpl(
             invalidateLocked()
         }
         platform = now
+        if (previous?.scope() != now.scope()) factLocked(RuntimeFactKind.PLATFORM_CHANGED,
+            if (now.rejection() == null) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.UNKNOWN,
+            reason = now.rejection()?.name, evidence = null)
     }
 
     /** At most one scheduled recheck; bursts cannot accumulate a queue of tree reads. */
@@ -317,6 +381,7 @@ class PublicRuntimeImpl(
                     if (partial == null) {
                         page = it
                         lastUnavailable = null
+                        factLocked(RuntimeFactKind.PAGE_AVAILABLE, evidence = it)
                     }
                 }
             }
@@ -363,6 +428,8 @@ class PublicRuntimeImpl(
             page = null
             if (lastUnavailable == reason) return
             lastUnavailable = reason
+            factLocked(RuntimeFactKind.PAGE_UNAVAILABLE, RuntimeFactOutcome.UNKNOWN, reason.name,
+                evidence = null, missing = true)
             observers.toList() to recipientsLocked()
         }
         recipients.first.forEach { observer ->
@@ -378,35 +445,36 @@ class PublicRuntimeImpl(
     /** Evaluate every registered main business against the same evidence. No first-wins priority. */
     override fun requestAdmission(id: String): Admission {
         if (!admissionEvaluating.compareAndSet(false, true))
-            return Admission.Rejected(Admission.Reason.CONFLICT)
+            return rejectAdmission(Admission.Reason.CONFLICT)
         try {
             val now = accessibility.status()
             val (currentPage, candidates) = synchronized(lock) {
-                if (!running) return Admission.Rejected(Admission.Reason.NOT_RUNNING)
+                if (!running) return rejectAdmission(Admission.Reason.NOT_RUNNING)
                 reconcileLocked(now)
-                val currentPage = page ?: run { scheduleLocked(0); return Admission.Rejected(Admission.Reason.NO_PAGE) }
-                if (lease != null || pendingAction != null) return Admission.Rejected(Admission.Reason.CONFLICT)
-                if (businesses[id] == null) return Admission.Rejected(Admission.Reason.BUSINESS_REJECTED)
+                val currentPage = page ?: run { scheduleLocked(0); return rejectAdmission(Admission.Reason.NO_PAGE) }
+                if (lease != null || pendingAction != null) return rejectAdmission(Admission.Reason.CONFLICT)
+                if (businesses[id] == null) return rejectAdmission(Admission.Reason.BUSINESS_REJECTED)
                 currentPage to businesses.values.toList()
             }
             // User business code never runs under the authority lock.
             val matching = try { candidates.filter { it.canAdmit(currentPage) } }
-                catch (_: Exception) { return Admission.Rejected(Admission.Reason.BUSINESS_REJECTED) }
+                catch (_: Exception) { return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage) }
             val fresh = accessibility.status()
             return synchronized(lock) {
-                if (!currentRun(currentPage.generation)) return Admission.Rejected(Admission.Reason.STALE)
+                if (!currentRun(currentPage.generation)) return rejectAdmission(Admission.Reason.STALE, currentPage)
                 reconcileLocked(fresh)
                 if (page !== currentPage || candidates.size != businesses.size ||
                     candidates.any { businesses[it.id] !== it }) {
                     scheduleLocked(0)
-                    return Admission.Rejected(Admission.Reason.STALE)
+                    return rejectAdmission(Admission.Reason.STALE, currentPage)
                 }
                 if (lease != null || pendingAction != null || matching.size > 1)
-                    return Admission.Rejected(Admission.Reason.CONFLICT)
+                    return rejectAdmission(Admission.Reason.CONFLICT, currentPage)
                 if (matching.singleOrNull()?.id != id)
-                    return Admission.Rejected(Admission.Reason.BUSINESS_REJECTED)
+                    return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
                 val next = OperationLease(id, currentPage.generation, UUID.randomUUID().toString())
                 lease = next
+                factLocked(RuntimeFactKind.ADMISSION, owner = next, evidence = currentPage)
                 Admission.Granted(next)
             }
         } finally { admissionEvaluating.set(false) }
@@ -436,6 +504,7 @@ class PublicRuntimeImpl(
             val authorization = ChildAuthorization(parent.token, child.id, parent.generation,
                 parent.businessId, UUID.randomUUID().toString())
             children.add(ChildFrame(authorization, child, onResult))
+            factLocked(RuntimeFactKind.CHILD_AUTHORIZED, owner = authorization)
             invalidateLocked()
             lastUnavailable = null
             scheduleLocked(0)
@@ -461,6 +530,14 @@ class PublicRuntimeImpl(
             reconcileLocked(fresh)
             if (returning !== frame || children.lastOrNull() !== frame) return false
             returning = null
+            factLocked(if (consumed) RuntimeFactKind.CHILD_RESULT_CONSUMED else RuntimeFactKind.CHILD_RESULT_REJECTED,
+                if (!consumed) RuntimeFactOutcome.FAILURE else when (result.status) {
+                    ChildResult.Status.COMPLETED -> RuntimeFactOutcome.SUCCESS
+                    ChildResult.Status.FAILED -> RuntimeFactOutcome.FAILURE
+                    ChildResult.Status.CANCELLED -> RuntimeFactOutcome.CANCELLED
+                    ChildResult.Status.UNKNOWN -> RuntimeFactOutcome.UNKNOWN
+                }, reason = if (consumed) result.status.name else "PARENT_CONSUMER_FAILED", owner = child,
+                missing = !result.returnedToParent)
             if (consumed) children.removeAt(children.lastIndex)
             invalidateLocked()
             lastUnavailable = null
@@ -475,7 +552,7 @@ class PublicRuntimeImpl(
             if (!running) return false
             reconcileLocked(now)
             if (currentAuthorizationLocked() !== lease || pendingAction != null) return false
-            clearOwnershipLocked()
+            clearOwnershipLocked("BUSINESS_RELEASED")
             invalidateLocked()
             lastUnavailable = null
             scheduleLocked(0)
@@ -514,13 +591,30 @@ class PublicRuntimeImpl(
     fun gestureGuard(connectionGeneration: Long): GestureRequestGuard = GestureRequestGuard { request, dispatch ->
         val reservation = synchronized(lock) {
             val action = pendingAction
-            if (action == null || action.request !== request || action.host.connection != connectionGeneration ||
-                !validActionLocked(action, accessibility.status())) null else action
+            if (action == null || action.request !== request || action.host.connection != connectionGeneration) null
+            else if (!validActionLocked(action, accessibility.status())) {
+                actionFactLocked(action, RuntimeFactKind.ACTION_GUARD_DENIED, RuntimeFactOutcome.FAILURE, "STALE_AUTHORIZATION", true)
+                null
+            } else action
         } ?: return@GestureRequestGuard false
-        if (accessibility.validateActionWindow(reservation.page.window, reservation.area)
-            !is AccessibilityReadResult.Success) return@GestureRequestGuard false
+        val validation = accessibility.validateActionWindow(reservation.page.window, reservation.area)
+        if (validation !is AccessibilityReadResult.Success) {
+            synchronized(lock) {
+                actionFactLocked(reservation, RuntimeFactKind.ACTION_GUARD_DENIED,
+                    RuntimeFactOutcome.FAILURE, when (validation) {
+                        is AccessibilityReadResult.Partial -> validation.reason.name
+                        is AccessibilityReadResult.Rejected -> validation.reason.name
+                        else -> "WINDOW_CHECK_FAILED"
+                    }, true)
+            }
+            return@GestureRequestGuard false
+        }
         synchronized(lock) {
-            if (!validActionLocked(reservation, accessibility.status())) false else dispatch()
+            if (!validActionLocked(reservation, accessibility.status())) {
+                actionFactLocked(reservation, RuntimeFactKind.ACTION_GUARD_DENIED,
+                    RuntimeFactOutcome.FAILURE, "STALE_AUTHORIZATION", true)
+                false
+            } else dispatch()
         }
     }
 
@@ -558,25 +652,28 @@ class PublicRuntimeImpl(
                               request: GestureIntentRequest): ActionResult {
         val now = accessibility.status()
         val reservation = synchronized(lock) {
-            if (!running) return ActionResult.Rejected(ActionResult.Reason.NOT_RUNNING)
+            if (!running) return rejectAction(ActionResult.Reason.NOT_RUNNING, authorization, request, pageVersion)
             reconcileLocked(now)
             if (lease == null || lease?.businessId != authorization.businessId ||
                 authorization.generation.value != generation)
-                return ActionResult.Rejected(ActionResult.Reason.INVALID_LEASE)
+                return rejectAction(ActionResult.Reason.INVALID_LEASE, authorization, request, pageVersion)
             if (currentAuthorizationLocked() !== authorization)
-                return ActionResult.Rejected(ActionResult.Reason.NOT_CURRENT_OWNER)
-            if (pendingAction != null) return ActionResult.Rejected(ActionResult.Reason.ACTION_PENDING)
+                return rejectAction(ActionResult.Reason.NOT_CURRENT_OWNER, authorization, request, pageVersion)
+            if (pendingAction != null) return rejectAction(ActionResult.Reason.ACTION_PENDING, authorization, request, pageVersion)
             val evidence = page?.takeIf { it.version == pageVersion } ?: run {
                 scheduleLocked(0)
-                return ActionResult.Rejected(ActionResult.Reason.STALE_PAGE)
+                return rejectAction(ActionResult.Reason.STALE_PAGE, authorization, request, pageVersion)
             }
             val host = gestureHost?.takeIf { it.connection == now.connectionGeneration }
-                ?: return ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
+                ?: return rejectAction(ActionResult.Reason.NOT_AVAILABLE, authorization, request, pageVersion)
             val owner = recipientsLocked().singleOrNull()
-                ?: return ActionResult.Rejected(ActionResult.Reason.NOT_CURRENT_OWNER)
+                ?: return rejectAction(ActionResult.Reason.NOT_CURRENT_OWNER, authorization, request, pageVersion)
             val area = actionArea(request, evidence.window)
-                ?: return ActionResult.Rejected(ActionResult.Reason.STALE_PAGE)
-            PendingAction(authorization, owner, host, evidence, request, area).also { pendingAction = it }
+                ?: return rejectAction(ActionResult.Reason.STALE_PAGE, authorization, request, pageVersion)
+            PendingAction(authorization, owner, host, evidence, request, area, diagnosticId(lease?.token)).also {
+                pendingAction = it
+                actionFactLocked(it, RuntimeFactKind.ACTION_REQUESTED)
+            }
         }
         // Never enter the engine under runtime's authority lock (the engine calls our guard).
         val accepted = try {
@@ -586,10 +683,15 @@ class PublicRuntimeImpl(
             })
         } catch (_: RuntimeException) {
             handleActionResult(reservation, GestureResult(request.id, GestureStatus.UNKNOWN, "submission_exception"))
-            return ActionResult.Rejected(ActionResult.Reason.ACTION_PENDING)
+            return rejectAction(ActionResult.Reason.ACTION_PENDING, authorization, request, pageVersion)
         }
-        if (!accepted) synchronized(lock) { if (pendingAction === reservation) pendingAction = null }
-        else if (synchronized(lock) { reservation.cancelRequested })
+        synchronized(lock) {
+            actionFactLocked(reservation, RuntimeFactKind.ACTION_SUBMISSION,
+                if (accepted) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.FAILURE,
+                if (accepted) "ACCEPTED_BY_ENGINE" else "ENGINE_REJECTED")
+            if (!accepted && pendingAction === reservation) pendingAction = null
+        }
+        if (accepted && synchronized(lock) { reservation.cancelRequested })
             runCatching { reservation.host.api.cancel(request.id) }
         return if (accepted) ActionResult.Submitted(request.id) else ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
     }
@@ -599,6 +701,12 @@ class PublicRuntimeImpl(
             if (pendingAction !== action || result.id != action.request.id || action.reported) return
             action.reported = true
             action.unknown = result.status == GestureStatus.UNKNOWN
+            actionFactLocked(action, RuntimeFactKind.ACTION_RESULT, when (result.status) {
+                GestureStatus.COMPLETED -> RuntimeFactOutcome.SUCCESS
+                GestureStatus.CANCELLED -> RuntimeFactOutcome.CANCELLED
+                GestureStatus.UNKNOWN -> RuntimeFactOutcome.UNKNOWN
+                else -> RuntimeFactOutcome.FAILURE
+            }, result.status.name, missing = result.status != GestureStatus.COMPLETED)
             if (!action.unknown) pendingAction = null
             val current = running && currentAuthorizationLocked() === action.authorization &&
                 gestureHost === action.host && generation == action.authorization.generation.value
@@ -607,12 +715,16 @@ class PublicRuntimeImpl(
         }
         if (deliver && isCurrent(action.authorization))
             runCatching { action.transaction.onActionResult(RuntimeActionReceipt(action.authorization, action.page.version, result)) }
+                .onFailure { synchronized(lock) {
+                    actionFactLocked(action, RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE, "ACTION_RESULT_CONSUMER")
+                } }
     }
 
     private fun handleActionDrained(action: PendingAction, id: String) {
         val deliver = synchronized(lock) {
             if (pendingAction !== action || id != action.request.id) return
             pendingAction = null
+            actionFactLocked(action, RuntimeFactKind.ACTION_CHANNEL_RELEASED)
             val current = running && currentAuthorizationLocked() === action.authorization &&
                 gestureHost === action.host && generation == action.authorization.generation.value
             if (running) {
@@ -629,7 +741,7 @@ class PublicRuntimeImpl(
     override fun close() {
         val host = synchronized(lock) {
             if (closed) return
-            stop()
+            stopLocked("RUNTIME_CLOSED")
             closed = true
             observers.clear()
             businesses.clear()

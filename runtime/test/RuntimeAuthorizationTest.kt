@@ -118,7 +118,13 @@ class RuntimeAuthorizationTest {
             override fun cancel(id: String) = false
             override fun close() = Unit
         }
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
         PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { fact ->
+                facts += fact
+                // The observation consumer cannot abort a valid authority transfer.
+                if (fact.kind == RuntimeFactKind.CHILD_AUTHORIZED) error("observation unavailable")
+            }
             runtime.bindGestureHost(source.state.connectionGeneration, api)
             val business = Business("root")
             val child = Transaction("child")
@@ -166,6 +172,23 @@ class RuntimeAuthorizationTest {
             listener!!.onDrained(unknownRequest.id)
             await { nextChild.drained.contains(unknownRequest.id) }
             assertTrue(runtime.isCurrent(next))
+            val granted = facts.first { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS }
+            val childGrant = facts.first { it.kind == RuntimeFactKind.CHILD_AUTHORIZED }
+            val submitted = facts.first { it.kind == RuntimeFactKind.ACTION_REQUESTED }
+            val receipt = facts.first { it.kind == RuntimeFactKind.ACTION_RESULT }
+            assertNotNull(granted.taskId)
+            assertEquals(granted.taskId, childGrant.taskId)
+            assertEquals(granted.taskId, submitted.taskId)
+            assertEquals(childGrant.transactionId, submitted.transactionId)
+            assertEquals(submitted.actionId, receipt.actionId)
+            assertEquals(submitted.pageVersion, receipt.pageVersion)
+            assertEquals(submitted.generation, receipt.generation)
+            assertNotEquals(root.token, granted.taskId)
+            assertNotEquals(request.id, submitted.actionId)
+            assertTrue(facts.any { it.kind == RuntimeFactKind.ACTION_SUBMISSION && it.outcome == RuntimeFactOutcome.FAILURE })
+            assertTrue(facts.any { it.kind == RuntimeFactKind.ACTION_RESULT && it.outcome == RuntimeFactOutcome.UNKNOWN && it.evidenceMissing })
+            runtime.stop()
+            assertTrue(facts.any { it.kind == RuntimeFactKind.STOPPED && it.generation == root.generation.value })
         }
     }
 

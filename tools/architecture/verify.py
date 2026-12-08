@@ -200,7 +200,7 @@ def accessibility_entrypoints(root, paths):
         if path not in {GESTURE_HOST, RUNTIME_HOST}:
             assert not re.search(r"\bAndroidGestureSystem\b", source), f"Gesture factory bypass: {path}"
         if path not in {RUNTIME_HOST, RUNTIME_IMPL}:
-            assert not re.search(r"\b(?:bindGestureHost|gestureGuard)\b", source), f"Runtime gesture authority bypass: {path}"
+            assert not re.search(r"\b(?:bindGestureHost|gestureGuard|installObservationSink)\b", source), f"Runtime host boundary bypass: {path}"
         if path != ACC_QUERY:
             assert not re.search(r"\b(?:AccessibilityNodeInfo|AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId)\b|\.\s*windows\b", source), f"Platform window/node bypass: {path}"
         assert not re.search(r"\b(?:performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL\w*)\b", source), f"Node/global action bypass: {path}"
@@ -329,6 +329,9 @@ def observation(root):
     assert "setDefaultUncaughtExceptionHandler" in api_text and "previous.uncaughtException(" in api_text
     assert "setDefaultUncaughtExceptionHandler" not in activity and "observation.close()" not in activity, "Observation lifetime must not belong to Activity"
     assert "implementation project(':observation')" in (root / "app/build.gradle").read_text(encoding="utf-8")
+    host = (root / RUNTIME_HOST).read_text(encoding="utf-8")
+    assert "runtimeImpl.installObservationSink" in host and '"runtime.foundation"' in host
+    assert "source.submit(ObservationRecord(" in host
     app_manifest = (root / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
     assert not re.search(r"<uses-permission\b[^>]*(?:INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)",
                          app_manifest, re.I), "Observation integration must not add broad storage/network permissions"
@@ -339,12 +342,11 @@ def runtime_page_boundary(root):
     assert module.is_dir(), "Missing independent runtime"
     assert '":runtime"' in (root / "settings.gradle.kts").read_text(encoding="utf-8")
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) <= {":accessibility", ":gesture", ":observation"}, "Runtime reverse dependency"
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) <= {":accessibility", ":gesture"}, "Runtime reverse or optional-observation dependency"
     for source in list((module / "api").rglob("*.kt")) + list((module / "control").rglob("*.kt")):
         for imported in re.findall(r"^import (com\.freedom\.[^\n]+)", source.read_text(encoding="utf-8"), re.M):
             assert imported.startswith(("com.freedom.runtime.", "com.freedom.accessibility.api.",
-                "com.freedom.gesture.api.", "com.freedom.core.accessibility.gesture.",
-                "com.freedom.observation.")), f"Runtime implementation/business dependency: {source}: {imported}"
+                "com.freedom.gesture.api.", "com.freedom.core.accessibility.gesture.")), f"Runtime implementation/business dependency: {source}: {imported}"
     assert (module / "test/RuntimePageObservationTest.kt").is_file(), "Missing runtime page contract protection"
     assert (module / "test/RuntimeAuthorizationTest.kt").is_file(), "Missing runtime authorization contract protection"
     host = (root / RUNTIME_HOST).read_text(encoding="utf-8")

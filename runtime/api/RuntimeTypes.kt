@@ -95,6 +95,32 @@ data class RuntimeEvent(
     val source: NormalizedAccessibilityEvent? = null
 )
 
+/** Non-sensitive facts for the process host's existing observation sink.
+ * Identifiers are diagnostic correlations, never credentials or live authorization objects. */
+enum class RuntimeFactKind {
+    STARTED, STOPPED, PLATFORM_CHANGED, PAGE_AVAILABLE, PAGE_INVALIDATED, PAGE_UNAVAILABLE,
+    ADMISSION, OWNERSHIP_RELEASED, CHILD_AUTHORIZED, CHILD_RESULT_CONSUMED, CHILD_RESULT_REJECTED,
+    ACTION_REQUESTED, ACTION_SUBMISSION, ACTION_GUARD_DENIED, ACTION_RESULT, ACTION_CHANNEL_RELEASED,
+    ACTION_CANCEL_REQUESTED, CALLBACK_FAILED
+}
+enum class RuntimeFactOutcome { SUCCESS, FAILURE, CANCELLED, UNKNOWN }
+
+data class RuntimeFact(
+    val kind: RuntimeFactKind,
+    val outcome: RuntimeFactOutcome,
+    val generation: Long,
+    val reason: String?,
+    val taskId: String?,
+    val transactionId: String?,
+    val actionId: String?,
+    val pageVersion: Long?,
+    val windowId: Int?,
+    val connectionGeneration: Long?,
+    val configurationGeneration: Long?,
+    val windowRevision: Long?,
+    val evidenceMissing: Boolean = false
+)
+
 interface PublicRuntime : AutoCloseable {
     fun start(): RuntimeGeneration
     fun stop()

@@ -9,6 +9,9 @@ import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
 import com.freedom.runtime.api.PublicRuntime
+import com.freedom.runtime.api.RuntimeFactOutcome
+import com.freedom.observation.event.ObservationAttachment
+import com.freedom.observation.event.AttachmentAvailability
 import com.freedom.runtime.control.PublicRuntimeImpl
 import com.freedom.gesture.api.AndroidGestureSystem
 import java.io.File
@@ -28,6 +31,40 @@ class FreedomApplication : Application() {
         }
         val observation = try { Observation.forProcess(File(filesDir, "observation")) }
             catch (_: Exception) { null }
+        // Only the process host knows observation. The runtime remains removable/portable.
+        runtimeImpl.installObservationSink { fact ->
+            val source = observation ?: return@installObservationSink
+            val attributes = mutableMapOf<String, String>()
+            fact.connectionGeneration?.let { attributes["connection_generation"] = it.toString() }
+            fact.configurationGeneration?.let { attributes["configuration_generation"] = it.toString() }
+            fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
+            source.submit(ObservationRecord(
+                if (fact.outcome == RuntimeFactOutcome.FAILURE || fact.outcome == RuntimeFactOutcome.UNKNOWN)
+                    ObservationLevel.WARN else ObservationLevel.INFO,
+                "runtime.foundation", fact.kind.name,
+                when (fact.outcome) {
+                    RuntimeFactOutcome.SUCCESS -> ObservationResult.SUCCESS
+                    RuntimeFactOutcome.FAILURE -> ObservationResult.FAILURE
+                    RuntimeFactOutcome.CANCELLED -> ObservationResult.CANCELLED
+                    RuntimeFactOutcome.UNKNOWN -> ObservationResult.UNKNOWN
+                },
+                reason = fact.reason,
+                correlation = ObservationCorrelation(
+                    runId = "run-${fact.generation}", generation = fact.generation,
+                    taskId = fact.taskId, transactionId = fact.transactionId, actionId = fact.actionId,
+                    pageIdentity = fact.pageVersion?.let { "page-$it" },
+                    windowIdentity = fact.windowId?.let { "window-$it" }
+                ),
+                attributes = attributes,
+                attachments = if (fact.evidenceMissing) listOf(
+                    ObservationAttachment("screenshot", "screenshot.png", "image/png", 0L,
+                        availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "CAPTURE_NOT_IMPLEMENTED"),
+                    ObservationAttachment("node-tree", "node-tree.json", "application/json", 0L,
+                        availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "NO_RETAINED_FAULT_SNAPSHOT")
+                ) else emptyList(),
+                nonSensitiveContentConfirmed = true
+            ))
+        }
         AccessibilityAccess.installDiagnosticSink { fact ->
             val source = observation ?: return@installDiagnosticSink
             val failure = fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED ||

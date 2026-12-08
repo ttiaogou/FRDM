@@ -69,7 +69,7 @@ def retire(root):
 
     gate = "tools/architecture/verify.py"
     edit(root, gate, "    observation(root)\n", "")
-    cut(root, gate, "def observation(root):", "def main():")
+    cut(root, gate, "def observation(root):", "def runtime_page_boundary(root):")
     # Only in the removed-module copy, remove ACC's observation coupling check;
     # keep all other ACC tests/guards, including runtime's real host.
     edit(root, gate, 'assert "AccessibilityAccess.installDiagnosticSink" in host and "Observation.forProcess(" in host and ".submit(ObservationRecord(" in host',
