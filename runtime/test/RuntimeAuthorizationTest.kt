@@ -8,6 +8,7 @@ import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.ReadRejection
+import com.freedom.accessibility.api.CaptureStage
 import com.freedom.gesture.api.*
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.core.accessibility.api.ScreenRect
