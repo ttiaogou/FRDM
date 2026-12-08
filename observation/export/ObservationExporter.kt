@@ -55,8 +55,9 @@ internal class ObservationExporter(private val root: File, private val store: Ob
             var result: ObservationExportResult
             var temporary: File? = null
             var finished: File? = null
+            var snapshots: List<ObservationStore.SnapshotFile> = emptyList()
             try {
-                val snapshots = store.snapshotSessions()
+                snapshots = store.snapshotSessions()
                 val exportDir = exportDirectory
                 if (!exportDir.exists() && !exportDir.mkdirs()) error("EXPORT_STORAGE_UNAVAILABLE")
                 require(exportDir.canonicalFile.parentFile == root.canonicalFile && exportDir.canonicalFile.name == "export")
@@ -79,6 +80,7 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                 result = ObservationExportResult(if (code == "CANCELLED") ObservationExportStatus.CANCELLED else ObservationExportStatus.FAILED,
                     reason = code)
             } finally {
+                snapshots.forEach { runCatching { it.close() } }
                 PROCESS_ACTIVE.set(false)
                 worker = null
             }
@@ -124,14 +126,15 @@ internal class ObservationExporter(private val root: File, private val store: Ob
         var eventCount = 0
         var corruptCount = 0
         var attachmentsMissing = 0
+        var evidenceReferencesMissing = 0
+        var referenceIndexLimited = 0
         val totalBytes = CountingOutputStream(BufferedOutputStream(output.outputStream()))
         ZipOutputStream(totalBytes).use { zip ->
             val eventsDigest = writeEntry(zip, "events.jsonl") { entry ->
                 snapshots.forEach { snapshot ->
                     checkActive(cancelled)
                     var remaining = snapshot.byteLimit
-                    FileInputStream(snapshot.file).use { raw ->
-                        LimitedInputStream(raw, snapshot.byteLimit).use { input ->
+                    LimitedInputStream(snapshot.input, snapshot.byteLimit).use { input ->
                             while (remaining > 0) {
                                 checkActive(cancelled)
                                 val line = readBoundedLine(input, remaining, MAX_EVENT_LINE_BYTES)
@@ -142,10 +145,19 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                                     val decoded = ObservationCodec.decode(String(line.bytes, StandardCharsets.UTF_8))
                                     if (decoded.processSessionId != snapshot.sessionId) error("SESSION_MISMATCH")
                                     val incident = decoded.incident?.let { item ->
+                                        val indexLimited = eventIds.size >= MAX_EXPORTED_EVENTS
                                         val missing = item.evidenceEventIds.filterNot { it == decoded.eventId || it in eventIds }
                                         when {
-                                            missing.isNotEmpty() -> item.copy(captureState = com.freedom.observation.event.ObservationCaptureState.PARTIAL,
-                                                missingReason = "EVIDENCE_EVENT_NOT_PERSISTED")
+                                            indexLimited -> {
+                                                referenceIndexLimited++
+                                                item.copy(captureState = com.freedom.observation.event.ObservationCaptureState.PARTIAL,
+                                                    missingReason = "EXPORT_REFERENCE_INDEX_LIMIT")
+                                            }
+                                            missing.isNotEmpty() -> {
+                                                evidenceReferencesMissing += missing.size
+                                                item.copy(captureState = com.freedom.observation.event.ObservationCaptureState.PARTIAL,
+                                                    missingReason = "EVIDENCE_EVENT_NOT_PERSISTED")
+                                            }
                                             item.evidenceEventIds.size <= 1 -> item.copy(
                                                 captureState = com.freedom.observation.event.ObservationCaptureState.NOT_AVAILABLE,
                                                 missingReason = "NO_PRIOR_EVENTS")
@@ -176,7 +188,6 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                                     corruptCount++
                                 }
                             }
-                        }
                     }
                 }
             }
@@ -195,12 +206,14 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                 append("Sessions in snapshot: ${snapshots.size}\nEvents exported: $eventCount\n")
                 append("Incidents exported: ${incidents.size}\nMetrics exported: ${metrics.size}\n")
                 append("Corrupt or rejected lines: $corruptCount\nUnavailable attachment references: $attachmentsMissing\n")
+                append("Missing evidence references: $evidenceReferencesMissing; reference index limited incidents: $referenceIndexLimited\n")
                 append("Runtime accepted=${stats.accepted}; processed=${stats.processed}; queueDrops=${stats.queueDrops}; ")
                 append("storageDrops=${stats.storageDrops}; persistenceFailures=${stats.persistenceFailures}; internalFailures=${stats.internalFailures}\n")
                 append("Missing: screenshots, OCR, node trees, and external attachments were not supplied to this observation store.\n")
             }
             digests += writeEntry(zip, "summary.txt") { it.write(summary.toByteArray(StandardCharsets.UTF_8)) }
-            val manifest = manifestJson(snapshots, ranges.values.toList(), digests, corruptCount, stats)
+            val manifest = manifestJson(snapshots, ranges.values.toList(), digests, corruptCount,
+                evidenceReferencesMissing, referenceIndexLimited, stats)
             digests += writeEntry(zip, "manifest.json") { it.write(manifest.toByteArray(StandardCharsets.UTF_8)) }
             checkActive(cancelled)
         }
@@ -229,6 +242,8 @@ internal class ObservationExporter(private val root: File, private val store: Ob
         ranges: List<SessionRange>,
         files: List<FileDigest>,
         corrupt: Int,
+        missingEvidenceReferences: Int,
+        referenceIndexLimited: Int,
         stats: ObservationStats
     ): String = buildString {
         append("{\"formatVersion\":1,\"files\":[")
@@ -236,11 +251,13 @@ internal class ObservationExporter(private val root: File, private val store: Ob
         append("],\"sessions\":[")
         append(snapshots.joinToString(",") { snapshot ->
             val range = ranges.first { it.sessionId == snapshot.sessionId }
-            "{\"sessionId\":\"${snapshot.sessionId}\",\"sealed\":${snapshot.sealed},\"firstSequence\":${range.first ?: "null"}," +
+            "{\"sessionId\":\"${snapshot.sessionId}\",\"sealed\":${snapshot.sealed},\"snapshotBytes\":${snapshot.byteLimit}," +
+                "\"firstSequence\":${range.first ?: "null"}," +
                 "\"lastSequence\":${range.last ?: "null"},\"firstWallTimeMillis\":${range.firstWall ?: "null"}," +
                 "\"lastWallTimeMillis\":${range.lastWall ?: "null"},\"eventCount\":${range.count}}"
         })
-        append("],\"corruptLines\":$corrupt,\"lost\":{\"queueDrops\":${stats.queueDrops},\"storageDrops\":${stats.storageDrops},")
+        append("],\"corruptLines\":$corrupt,\"missingEvidenceReferences\":$missingEvidenceReferences,")
+        append("\"referenceIndexLimitedIncidents\":$referenceIndexLimited,\"lost\":{\"queueDrops\":${stats.queueDrops},\"storageDrops\":${stats.storageDrops},")
         append("\"persistenceFailures\":${stats.persistenceFailures},\"internalFailures\":${stats.internalFailures}},")
         append("\"missing\":[\"attachments_without_authorized_payload\",\"screenshots_not_in_scope\",\"node_trees_not_in_scope\"]}\n")
     }

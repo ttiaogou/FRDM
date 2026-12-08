@@ -41,3 +41,12 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 宿主接线：`MainActivity` 记录真实生命周期并以保留原处理器链方式采集 JVM 未捕获异常；现有导出确认界面启动唯一系统 `ACTION_CREATE_DOCUMENT` 流程，后台复制后对用户选定 URI 回读 SHA/长度校验，不申请广泛存储权限；取消/失败不清理源观测数据。与远端 ACC 导出预览合并，保留其界面状态/选项；实际导出回调仅在用户确认后调用。
 - C 测试：异常分类与脱敏、Incident 关联/不合并/会话中断、基础指标、ZIP 清单与真实文件校验及失败/取消清理、未知字段/单事件上限/危险附件名、墙钟跳变、空/缺失/不可读档案区分、唯一写入入口及快速拒绝；当前 B05 测试文件累计21项。`:observation:testDebugUnitTest` 与 `:app:testDebugUnitTest` 通过，`:app:assembleDebug` 通过；设备 SAF 选择器及未捕获异常现场行为仍须真机验证。
 - 未完成：D 批次统一架构检测/CI 注册、全回归、APK、删除模拟及最终治理验收。
+
+
+## OBS-01 D 批次（集成验收待补记）
+
+- 唯一检测入口 `tools/architecture/verify.py` 同时保留 Main 的 gesture 与 accessibility 架构检查，并新增 observation 目录归属、反向依赖禁止、宿主接入集中度、唯一 `submit` 写入方法与权限门禁。
+- 现有工作流保留 ACC 已启用的架构、测试与 Main APK Job，增加 observation 编译、单测、报告上传及 CodeQL 编译任务；CodeQL 和 OCR Job 继续按主线条件禁用。
+- D 变更前本地完整验证：Gradle 命令通过；gesture 6/6、observation 22/22、app 6/6，无失败/错误/跳过。Python 架构交付测试 5/5，唯一检测器及 Gradle 报告核验通过。APK：`app/build/outputs/apk/debug/app-debug.apk`，1,097,472 bytes。
+- T14 删除隔离模拟已在原 main 基线上通过；远端主线集成后的复验、最终 CI 及设备验收仍待补记。实体设备/模拟器不可用，真机授权、SAF 选择器与进程强杀均 NOT_RUN。
+- 最终状态未核销：须在远端 ACC 集成后重跑回归、检测、构建、T14 删除模拟与 CI；设备验证缺失时按 `OBS_BLOCKED`。

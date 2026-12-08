@@ -87,7 +87,8 @@
         "wallClockJumpsDoNotReorderSessionSequenceOrMonotonicElapsedTime",
         "recoveryDistinguishesMissingEmptyAndUnreadableEventFiles",
         "onlySubmitIsExposedAsPublicEventWriteMethodAndClosedCallsRejectQuickly",
-        "exportCancellationStopsAndRemovesTemporaryArchive"
+        "exportCancellationStopsAndRemovesTemporaryArchive",
+        "normalSessionRollsOldestOrdinaryEventsWithinEightMiB"
       ]
     }
   ],

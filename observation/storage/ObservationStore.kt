@@ -15,8 +15,16 @@ import java.util.ArrayDeque
 /** One private, bounded JSONL store used only by the observation writer thread. */
 internal class ObservationStore(root: File) {
     data class Restored(val events: List<ObservationEvent>, val recovery: List<ObservationRecovery>)
-    data class SnapshotFile(val sessionId: String, val file: File, val byteLimit: Long, val sealed: Boolean)
-    enum class AppendResult { WRITTEN, BUDGET_REACHED, FAILED }
+    data class SnapshotFile(val sessionId: String, val input: FileInputStream, val byteLimit: Long, val sealed: Boolean) : java.io.Closeable {
+        override fun close() = input.close()
+    }
+    sealed class AppendResult {
+        object Written : AppendResult()
+        object BudgetReached : AppendResult()
+        object Failed : AppendResult()
+        data class Rolled(val droppedNormalEvents: Int) : AppendResult()
+        data class FailedAfterRoll(val droppedNormalEvents: Int) : AppendResult()
+    }
 
     private val root = root.canonicalFile
     private val sessionsRoot = File(this.root, "sessions")
@@ -91,27 +99,96 @@ internal class ObservationStore(root: File) {
     }
 
     @Synchronized fun append(event: ObservationEvent, normal: Boolean): AppendResult {
-        val directory = current ?: return AppendResult.FAILED
-        if (!writable) return AppendResult.FAILED
+        val directory = current ?: return AppendResult.Failed
+        if (!writable) return AppendResult.Failed
+        var rolled = 0
         return try {
             val file = checkedFile(directory, File(directory, EVENTS))
             val line = ObservationCodec.encode(event) + "\n"
             val bytes = line.toByteArray(StandardCharsets.UTF_8)
             val budget = if (normal) NORMAL_BUDGET else IMPORTANT_BUDGET
             val used = if (normal) normalBytes else importantBytes
-            if (used + bytes.size > budget) return AppendResult.BUDGET_REACHED
+            if (used + bytes.size > budget) {
+                if (!normal) return AppendResult.BudgetReached
+                rolled = rollOldNormalEvents(directory, file, bytes.size) ?: return AppendResult.BudgetReached
+                if (normalBytes + bytes.size > NORMAL_BUDGET) return AppendResult.BudgetReached
+            }
             FileOutputStream(file, true).use { output ->
                 output.write(bytes)
                 output.fd.sync()
             }
             if (normal) normalBytes += bytes.size else importantBytes += bytes.size
             pruneHistory(keepRoomForSession = false)
-            AppendResult.WRITTEN
+            if (rolled > 0) AppendResult.Rolled(rolled) else AppendResult.Written
         } catch (_: Exception) {
             writable = false
-            AppendResult.FAILED
+            if (rolled > 0) AppendResult.FailedAfterRoll(rolled) else AppendResult.Failed
         }
     }
+
+    private fun rollOldNormalEvents(directory: File, file: File, incomingBytes: Int): Int? {
+        val needed = (normalBytes + incomingBytes - NORMAL_BUDGET).coerceAtLeast(0)
+        if (needed == 0L) return 0
+        if (!makeRoomForRoll(file.length())) return null
+        val temporary = checkedFile(directory, File(directory, ROLL_TEMP))
+        if (temporary.exists() && !temporary.delete()) return null
+        var removedBytes = 0L
+        var removedEvents = 0
+        var throughSequence = 0L
+        try {
+            BufferedReader(InputStreamReader(FileInputStream(file), StandardCharsets.UTF_8)).use { reader ->
+                while (removedBytes < needed) {
+                    val line = reader.readLine() ?: break
+                    val old = ObservationCodec.decode(line)
+                    require(old.processSessionId == directory.name)
+                    if (isNormal(old)) {
+                        removedBytes += line.toByteArray(StandardCharsets.UTF_8).size + 1
+                        removedEvents++
+                        throughSequence = old.sequence
+                    }
+                }
+            }
+            if (removedBytes < needed) return null
+            var retainedNormal = 0L
+            var retainedImportant = 0L
+            FileOutputStream(temporary, false).use { output ->
+                BufferedReader(InputStreamReader(FileInputStream(file), StandardCharsets.UTF_8)).use { reader ->
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        val old = ObservationCodec.decode(line)
+                        require(old.processSessionId == directory.name)
+                        if (isNormal(old) && old.sequence <= throughSequence) continue
+                        val encoded = (ObservationCodec.encode(old) + "\n").toByteArray(StandardCharsets.UTF_8)
+                        output.write(encoded)
+                        if (isNormal(old)) retainedNormal += encoded.size else retainedImportant += encoded.size
+                    }
+                }
+                output.fd.sync()
+            }
+            if (!temporary.renameTo(file)) { temporary.delete(); return null }
+            normalBytes = retainedNormal
+            importantBytes = retainedImportant
+            return removedEvents
+        } catch (_: Exception) {
+            temporary.delete()
+            return null
+        }
+    }
+
+    private fun makeRoomForRoll(temporaryBytes: Long): Boolean {
+        val directories = sessionDirectories().sortedBy { it.lastModified() }.toMutableList()
+        var total = directories.sumOf(::directoryBytes) + temporaryBytes
+        while (total > HISTORY_BUDGET) {
+            val victim = directories.firstOrNull { it != current } ?: return false
+            total -= directoryBytes(victim)
+            victim.deleteRecursively()
+            directories.remove(victim)
+        }
+        return true
+    }
+
+    private fun isNormal(event: ObservationEvent) = event.level.ordinal < com.freedom.observation.event.ObservationLevel.WARN.ordinal &&
+        event.exception == null && event.incident == null
 
     @Synchronized fun sealSession() {
         val directory = current ?: return
@@ -121,15 +198,23 @@ internal class ObservationStore(root: File) {
         pruneHistory(keepRoomForSession = false)
     }
 
-    @Synchronized fun snapshotSessions(): List<SnapshotFile> = sessionDirectories()
-        .sortedWith(compareBy<File>({ it.lastModified() }, { it.name }))
-        .mapNotNull { directory ->
-            val file = File(directory, EVENTS)
-            if (!file.isFile) null else {
-                val checked = checkedFile(directory, file)
-                SnapshotFile(directory.name, checked, checked.length(), File(directory, SEALED).isFile)
+    @Synchronized fun snapshotSessions(): List<SnapshotFile> {
+        val snapshots = ArrayList<SnapshotFile>()
+        try {
+            sessionDirectories().sortedWith(compareBy<File>({ it.lastModified() }, { it.name })).forEach { directory ->
+                val file = File(directory, EVENTS)
+                if (file.isFile) {
+                    val checked = checkedFile(directory, file)
+                    val byteLimit = checked.length()
+                    snapshots += SnapshotFile(directory.name, FileInputStream(checked), byteLimit, File(directory, SEALED).isFile)
+                }
             }
+            return snapshots
+        } catch (error: Exception) {
+            snapshots.forEach { runCatching { it.close() } }
+            throw error
         }
+    }
 
     private fun writeMarker(target: File, contents: String) {
         val temporary = File(target.parentFile, target.name + ".tmp")
@@ -173,6 +258,7 @@ internal class ObservationStore(root: File) {
 
     companion object {
         private const val EVENTS = "events.jsonl"
+        private const val ROLL_TEMP = "events.roll"
         private const val OPEN = "session.open"
         private const val SEALED = "session.sealed"
         private const val RECENT_LIMIT = 256

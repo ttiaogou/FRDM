@@ -274,6 +274,40 @@ class ObservationTest {
         root.deleteRecursively()
     }
 
+    @Test fun normalSessionRollsOldestOrdinaryEventsWithinEightMiB() {
+        val root = Files.createTempDirectory("obs-session-roll").toFile()
+        val id = UUID.randomUUID().toString()
+        val session = File(root, "sessions/$id").apply { mkdirs() }
+        val attributes = (0 until 16).associate { "field_$it" to "v".repeat(128) }
+        val attachments = (0 until 8).map { index -> ObservationAttachment("attachment-$index", "a".repeat(128),
+            "application/octet-stream", 0, availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "NOT_IN_SCOPE") }
+        val sample = ObservationEvent(1, UUID.randomUUID().toString(), id, 1, 100, 10, ObservationLevel.INFO,
+            "telemetry", "sample", ObservationResult.SUCCESS, null, "m".repeat(2048), ObservationCorrelation(), null,
+            attributes, null, null, null, attachments)
+        val builder = StringBuilder()
+        var sequence = 0L
+        var totalBytes = 0L
+        while (totalBytes < 8L * 1024 * 1024) {
+            sequence++
+            val line = ObservationCodec.encode(sample.copy(eventId = UUID.randomUUID().toString(), sequence = sequence))
+            builder.append(line).append('\n')
+            totalBytes += line.toByteArray().size + 1
+        }
+        val file = File(session, "events.jsonl")
+        file.writeText(builder.toString())
+        val store = ObservationStore(root)
+        store.openSession(id)
+        val result = store.append(sample.copy(eventId = UUID.randomUUID().toString(), sequence = sequence + 1), normal = true)
+        assertTrue(result is ObservationStore.AppendResult.Rolled)
+        assertTrue((result as ObservationStore.AppendResult.Rolled).droppedNormalEvents > 0)
+        assertTrue(file.length() <= 8L * 1024 * 1024)
+        val lines = file.readLines()
+        assertTrue(lines.size < sequence + 1)
+        assertEquals(sequence + 1, ObservationCodec.decode(lines.last()).sequence)
+        store.sealSession()
+        root.deleteRecursively()
+    }
+
     @Test fun storageRejectsSessionRootPathEscape() {
         val root = Files.createTempDirectory("obs-path-root").toFile()
         val outside = Files.createTempDirectory("obs-path-outside").toFile()

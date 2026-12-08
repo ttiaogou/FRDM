@@ -238,10 +238,16 @@ internal class ObservationPipeline(
             subscriptions.forEach { it.offer(event) }
         }
         try {
-            when (store.append(event, normal)) {
-                ObservationStore.AppendResult.WRITTEN -> Unit
-                ObservationStore.AppendResult.BUDGET_REACHED -> synchronized(lock) { storageDrops++ }
-                ObservationStore.AppendResult.FAILED -> synchronized(lock) { persistenceFailures++ }
+            val result = store.append(event, normal)
+            when (result) {
+                ObservationStore.AppendResult.Written -> Unit
+                ObservationStore.AppendResult.BudgetReached -> synchronized(lock) { storageDrops++ }
+                ObservationStore.AppendResult.Failed -> synchronized(lock) { persistenceFailures++ }
+                is ObservationStore.AppendResult.Rolled -> synchronized(lock) { storageDrops += result.droppedNormalEvents }
+                is ObservationStore.AppendResult.FailedAfterRoll -> synchronized(lock) {
+                    storageDrops += result.droppedNormalEvents
+                    persistenceFailures++
+                }
             }
         } catch (_: Exception) {
             synchronized(lock) { persistenceFailures++ }

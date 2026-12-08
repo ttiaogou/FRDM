@@ -167,6 +167,48 @@ def architecture(root):
         text = source.read_text(encoding="utf-8")
         if re.search(r"import com\.freedom\.(app|gesture|features)\.", text):
             raise AssertionError(f"Accessibility foundation has a reverse dependency: {source}")
+    observation(root)
+
+
+def observation(root):
+    module = root / "observation"
+    assert module.is_dir(), "Missing independent observation module"
+    approved = {"api", "event", "logging", "incident", "metrics", "storage", "export", "presentation", "test"}
+    sources = sorted(module.rglob("*.kt"))
+    assert sources, "No observation sources"
+    for source in sources:
+        relative = source.relative_to(module)
+        assert relative.parts[0] in approved, f"Observation source outside approved ownership: {relative}"
+        if relative.parts[0] != "test":
+            text = source.read_text(encoding="utf-8")
+            for imported in re.findall(r"^import (com\.freedom\.[^\n]+)", text, re.M):
+                assert imported.startswith("com.freedom.observation."), f"Observation reverse dependency: {relative}: {imported}"
+    for directory in (module / name for name in approved if (module / name).exists()):
+        if directory.name != "test":
+            assert any(directory.rglob("*.kt")), f"Empty observation ownership directory: {directory.name}"
+    build = (module / "build.gradle.kts").read_text(encoding="utf-8")
+    assert "implementation(project(" not in build and "api(project(" not in build, "Observation must not depend on host modules"
+    settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
+    assert '":observation"' in settings, "Observation module is not registered"
+    api_sources = sorted((module / "api").rglob("*.kt"))
+    api_text = "\n".join(path.read_text(encoding="utf-8") for path in api_sources)
+    write_entries = re.findall(r"\bfun\s+(submit|write|log|record|emit|track|captureException|submitMetric)\s*\(", api_text)
+    assert write_entries == ["submit"], f"Observation write boundary must be unique: {write_entries}"
+    assert (module / "test" / "ObservationTest.kt").is_file(), "Missing B05 observation contract tests"
+    manifest = module / "src/main/AndroidManifest.xml"
+    if manifest.exists():
+        assert not re.search(r"<uses-permission\b", manifest.read_text(encoding="utf-8"), re.I), "Observation must not add permissions"
+
+    app_sources = list((root / "app/src/main").rglob("*.kt"))
+    connected = [path.relative_to(root).as_posix() for path in app_sources
+                 if "com.freedom.observation" in path.read_text(encoding="utf-8")]
+    assert connected == ["app/src/main/java/com/freedom/MainActivity.kt"], f"Observation host access spread: {connected}"
+    activity = (root / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+    assert "ACTION_CREATE_DOCUMENT" in activity and "setDefaultUncaughtExceptionHandler" in activity
+    assert "implementation project(':observation')" in (root / "app/build.gradle").read_text(encoding="utf-8")
+    app_manifest = (root / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+    assert not re.search(r"<uses-permission\b[^>]*(?:INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)",
+                         app_manifest, re.I), "Observation integration must not add broad storage/network permissions"
 
 
 def main():
