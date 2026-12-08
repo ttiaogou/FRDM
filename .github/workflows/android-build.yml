@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'audit/arch-03-20261208-ed166f8']
   workflow_dispatch:
 
 permissions:
