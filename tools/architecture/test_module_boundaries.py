@@ -288,3 +288,28 @@ class ModuleBoundariesTest(unittest.TestCase):
             (module / "api/AiModels.kt").write_text(content, encoding="utf-8")
             with self.assertRaises(AssertionError):
                 verify.ai_boundary(self.root)
+
+    def test_conversation_rejects_reverse_dependency_and_storage_bypass(self):
+        module = self.root / "conversation"
+        for name in ("api/ConversationModels.kt", "api/ConversationData.kt", "storage/ConversationState.kt",
+                     "storage/EncryptedConversationStorage.kt", "test/ConversationDataTest.kt"):
+            path = module / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("package com.freedom.conversation", encoding="utf-8")
+        (module / "build.gradle.kts").write_text("dependencies { }", encoding="utf-8")
+        (self.root / "settings.gradle.kts").write_text('include(":conversation")', encoding="utf-8")
+        (self.root / "app").mkdir()
+        (self.root / "app/build.gradle").write_text("implementation project(':conversation')", encoding="utf-8")
+        verify.conversation_boundary(self.root)
+        path = module / "api/ConversationData.kt"
+        for source in ("import com.freedom.ai.api.AiModelSystem", "val runtime: PublicRuntime",
+                       "val file = AtomicFile(path)", "fun call() = URL.openConnection()"):
+            path.write_text(source, encoding="utf-8")
+            with self.assertRaises(AssertionError):
+                verify.conversation_boundary(self.root)
+        path.write_text("package com.freedom.conversation", encoding="utf-8")
+        host = self.root / "app/src/main/Other.kt"
+        host.parent.mkdir(parents=True)
+        host.write_text("val store = ConversationData(context)", encoding="utf-8")
+        with self.assertRaises(AssertionError):
+            verify.conversation_boundary(self.root)

@@ -2,6 +2,8 @@ package com.freedom
 
 import android.app.Application
 import com.freedom.ai.api.AiModelSystem
+import com.freedom.conversation.api.ConversationData
+import com.freedom.conversation.api.DataFactKind
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityDiagnosticKind
 import com.freedom.observation.api.Observation
@@ -43,6 +45,23 @@ class FreedomApplication : Application() {
                 reason = fact.code,
                 correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
                 attributes = mapOf("provider" to fact.provider.name, "attempt" to fact.attempt.toString()),
+                nonSensitiveContentConfirmed = true
+            ))
+        }
+    }
+
+    /** Process-owned conversation storage. Observation consumes facts only. */
+    val conversationData: ConversationData by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ConversationData(this) { fact ->
+            val observation = Observation.forProcess(File(filesDir, "observation"))
+            val failure = fact.kind in setOf(DataFactKind.STORAGE_FAILED, DataFactKind.CAPACITY_REACHED, DataFactKind.TASK_FAILED)
+            observation?.submit(ObservationRecord(
+                if (failure) ObservationLevel.WARN else ObservationLevel.INFO,
+                "conversation.storage", fact.kind.name,
+                if (failure) ObservationResult.FAILURE
+                else if (fact.kind == DataFactKind.DISPATCH_RESERVED) ObservationResult.UNKNOWN
+                else ObservationResult.SUCCESS,
+                correlation = ObservationCorrelation(taskId = fact.taskDigest),
                 nonSensitiveContentConfirmed = true
             ))
         }

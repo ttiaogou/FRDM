@@ -3,6 +3,7 @@ package com.freedom.ui.personalization
 import com.freedom.ai.api.AiModelSystem
 import com.freedom.ai.api.AiSettings
 import com.freedom.ai.api.Personalization
+import com.freedom.conversation.api.ConversationData
 import android.os.Handler
 import android.os.Looper
 import android.graphics.Color
@@ -132,7 +133,7 @@ class PersonalizationPage(context: android.content.Context, private val ai: AiMo
         column.addView(label(context, "本地聊天历史保留", 14f, UiColors.forest, true),
             LinearLayout.LayoutParams(-1, context.dp(30)))
         column.addView(label(context,
-            "计划在本机加密保存会话记录 30 天；会话数据模块尚未接入。不影响陌陌内的原始聊天记录。",
+            "本地会话记录加密保存，自首次记录起保留 ${ConversationData.HISTORY_RETENTION_DAYS} 天，到期后在下次访问存储时自动清理；不影响陌陌内的原始聊天记录。",
             11f, UiColors.muted), LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(column, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
     }

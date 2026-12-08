@@ -1,0 +1,198 @@
+package com.freedom.conversation.storage
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import com.freedom.conversation.api.*
+import java.io.*
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** One authenticated snapshot for history, claims and receipts. No separate success ledger. */
+internal class EncryptedConversationStorage(context: Context) : ConversationStorage {
+    private val file = AtomicFile(File(context.noBackupFilesDir, "conversation.v1"))
+    private val alias = "freedom.conversation.v1"
+    private val aad = "com.freedom.conversation/v1".toByteArray(Charsets.UTF_8)
+
+    private fun key(create: Boolean): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        store.getKey(alias, null)?.let { return it as SecretKey }
+        check(create) { "MISSING_CONVERSATION_KEY" }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true).build())
+        }.generateKey()
+    }
+
+    private fun exists() = file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()
+    override fun load(): State {
+        if (!exists()) return State()
+        val encoded = file.openRead().use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                check(out.size() + n <= MAX_BYTES + 29)
+                out.write(buffer, 0, n)
+            }
+            out.toByteArray()
+        }
+        check(encoded.size >= 29 && encoded[0] == 1.toByte())
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, encoded.copyOfRange(1, 13)))
+        cipher.updateAAD(aad)
+        val plain = cipher.doFinal(encoded.copyOfRange(13, encoded.size))
+        return try { ConversationCodec.decode(plain) } finally { plain.fill(0) }
+    }
+
+    override fun save(state: State) {
+        val existing = exists()
+        if (existing) load() // Never overwrite unreadable ciphertext with a new empty store.
+        val plain = ConversationCodec.encode(state)
+        val encoded = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key(!existing))
+            check(cipher.iv.size == 12)
+            cipher.updateAAD(aad)
+            byteArrayOf(1) + cipher.iv + cipher.doFinal(plain)
+        } finally { plain.fill(0) }
+        val output = file.startWrite()
+        try { output.write(encoded); output.fd.sync(); file.finishWrite(output) }
+        catch (e: Exception) { file.failWrite(output); throw e }
+        val expected = ConversationCodec.encode(state)
+        try {
+            val actual = ConversationCodec.encode(load())
+            try { check(expected.contentEquals(actual)) { "CONVERSATION_READBACK_FAILED" } }
+            finally { actual.fill(0) }
+        } finally { expected.fill(0) }
+    }
+}
+
+/** The codec is independent of Android, bounded, versioned, and rejects malformed records. */
+internal object ConversationCodec {
+    fun encode(state: State): ByteArray {
+        val out = object : ByteArrayOutputStream() {
+            override fun write(b: Int) {
+                if (size() >= MAX_BYTES) throw ConversationDataException(DataError.CAPACITY)
+                super.write(b)
+            }
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (len > MAX_BYTES - size()) throw ConversationDataException(DataError.CAPACITY)
+                super.write(b, off, len)
+            }
+        }
+        validate(state)
+        DataOutputStream(out).use { d ->
+            d.writeInt(1); d.writeInt(state.histories.size)
+            state.histories.forEach { h ->
+                d.scope(h.scope); d.writeLong(h.firstRecordedAtMillis); d.writeInt(h.rows.size)
+                h.rows.forEach { m ->
+                    d.writeUTF(m.observationId); d.writeInt(m.rowIndex); d.writeUTF(m.visualIdentity)
+                    d.writeUTF(m.contentRevision); d.nullable(m.stableMessageId)
+                    d.writeUTF(m.direction.name); d.writeUTF(m.directionEvidence)
+                    d.writeUTF(m.kind.name); d.writeUTF(m.quality.name)
+                    d.nullable(m.rawText); d.nullable(m.textProjection); d.writeLong(m.observedAtMillis)
+                    d.writeLong(m.messageAtMillis ?: 0)
+                }
+            }
+            d.writeInt(state.tasks.size)
+            state.tasks.forEach { t ->
+                val r = t.request
+                d.scope(r.scope); d.writeUTF(r.taskId); d.nullable(r.triggerMessageId); d.nullable(r.triggerRevision)
+                d.writeUTF(t.state.name); d.nullable(t.claimId); d.writeInt(t.attempt)
+                d.writeLong(t.createdAtMillis); d.writeLong(t.updatedAtMillis); d.writeLong(t.cooldownUntilMillis)
+                d.writeInt(t.segments.size)
+                t.segments.forEach { s ->
+                    d.writeInt(s.index); d.writeUTF(s.textHash); d.writeUTF(s.state.name)
+                    d.nullable(s.dispatchId); d.nullable(s.receiptId)
+                    d.nullable(s.confirmedMessageId); d.nullable(s.confirmedRevision)
+                }
+            }
+        }
+        return out.toByteArray()
+    }
+
+    fun decode(bytes: ByteArray): State {
+        check(bytes.size <= MAX_BYTES)
+        return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
+            check(d.readInt() == 1)
+            var rows = 0
+            val histories = List(d.count(MAX_CONVERSATIONS)) {
+                val scope = d.scope(); val first = d.readLong()
+                val messages = List(d.count(MAX_MESSAGES - rows).also { rows += it }) {
+                    MessageEvidence(d.readUTF(), d.readInt(), d.readUTF(), d.readUTF(), d.nullable(),
+                        Direction.valueOf(d.readUTF()), d.readUTF(), Kind.valueOf(d.readUTF()),
+                        Quality.valueOf(d.readUTF()), d.nullable(), d.nullable(), d.readLong(),
+                        d.readLong().let { if (it == 0L) null else it })
+                }
+                History(scope, first, messages)
+            }
+            val tasks = List(d.count(MAX_TASKS)) {
+                val request = ReplyRequest(d.scope(), d.readUTF(), d.nullable(), d.nullable())
+                val state = TaskState.valueOf(d.readUTF()); val claim = d.nullable(); val attempt = d.readInt()
+                val created = d.readLong(); val updated = d.readLong(); val cooldown = d.readLong()
+                val segments = List(d.count(MAX_SEGMENTS)) {
+                    ReplySegment(d.readInt(), d.readUTF(), SegmentState.valueOf(d.readUTF()), d.nullable(), d.nullable(), d.nullable(), d.nullable())
+                }
+                ReplyTask(request, state, claim, attempt, created, updated, cooldown, segments)
+            }
+            check(d.read() == -1)
+            State(histories, tasks).also(::validate)
+        }
+    }
+
+    private fun validate(s: State) {
+        check(s.histories.size <= MAX_CONVERSATIONS && s.tasks.size <= MAX_TASKS &&
+            s.histories.sumOf { it.rows.size } <= MAX_MESSAGES)
+        check(s.histories.map { it.scope }.distinct().size == s.histories.size)
+        check(s.tasks.map { it.request.scope to it.request.taskId }.distinct().size == s.tasks.size)
+        check(s.tasks.filter { it.request.triggerMessageId != null }.map {
+            it.request.scope to it.request.triggerMessageId
+        }.distinct().size == s.tasks.count { it.request.triggerMessageId != null })
+        s.histories.forEach { h ->
+            check(h.firstRecordedAtMillis > 0)
+            check(h.rows.map { it.observationId to it.rowIndex }.distinct().size == h.rows.size)
+            val stable = h.rows.mapNotNull { it.stableMessageId }
+            check(stable.distinct().size == stable.size)
+        }
+        s.tasks.forEach { t ->
+            check(t.attempt >= 0 && t.createdAtMillis > 0 && t.updatedAtMillis >= t.createdAtMillis &&
+                t.cooldownUntilMillis >= 0 && t.segments.size <= MAX_SEGMENTS)
+            t.claimId?.let(::requireId)
+            check((t.state != TaskState.PENDING) == (t.claimId != null))
+            check((t.attempt == 0) == (t.state == TaskState.PENDING))
+            check(t.segments.map { it.index } == t.segments.indices.toList())
+            var unconfirmed = false
+            t.segments.forEach { seg ->
+                requireHash(seg.textHash); seg.dispatchId?.let(::requireId); seg.receiptId?.let(::requireId)
+                check(!unconfirmed || seg.state == SegmentState.PREPARED)
+                when (seg.state) {
+                    SegmentState.PREPARED -> check(seg.dispatchId == null && seg.receiptId == null)
+                    SegmentState.SEND_UNKNOWN -> check(seg.dispatchId != null && seg.receiptId == null)
+                    SegmentState.CONFIRMED -> check(seg.dispatchId != null && seg.receiptId != null)
+                }
+                check((seg.state == SegmentState.CONFIRMED) == (seg.confirmedMessageId != null))
+                check((seg.state == SegmentState.CONFIRMED) == (seg.confirmedRevision != null))
+                seg.confirmedMessageId?.let(::requireId)
+                seg.confirmedRevision?.let(::requireHash)
+                if (seg.state != SegmentState.CONFIRMED) unconfirmed = true
+            }
+            check((t.state == TaskState.SEND_UNKNOWN) == t.segments.any { it.state == SegmentState.SEND_UNKNOWN })
+            check(t.state != TaskState.COMPLETED || t.segments.all { it.state == SegmentState.CONFIRMED })
+        }
+    }
+    private fun DataOutputStream.scope(s: ConversationScope) {
+        writeUTF(s.platform); writeUTF(s.accountId); writeUTF(s.contactId); writeUTF(s.conversationId)
+    }
+    private fun DataInputStream.scope() = ConversationScope(readUTF(), readUTF(), readUTF(), readUTF())
+    private fun DataOutputStream.nullable(s: String?) { writeBoolean(s != null); if (s != null) writeUTF(s) }
+    private fun DataInputStream.nullable(): String? = if (readBoolean()) readUTF() else null
+    private fun DataInputStream.count(max: Int): Int = readInt().also { check(it in 0..max) }
+}

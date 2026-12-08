@@ -49,7 +49,7 @@ jobs:
             ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
       - name: Run all current module tests
         # Re-execute each test task, while allowing compilation and resource cache hits.
-        run: gradle --no-daemon --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
+        run: gradle --no-daemon --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
       - name: Require actual registered test results
         run: python3 tools/architecture/verify.py --gradle-results
       - name: Upload Gradle test reports
@@ -72,6 +72,8 @@ jobs:
             message/build/reports/tests/**
             ai/build/test-results/**
             ai/build/reports/tests/**
+            conversation/build/test-results/**
+            conversation/build/reports/tests/**
             ocr-plugin-api/build/test-results/**
             ocr-plugin-api/build/reports/tests/**
             ocr/build/test-results/**
@@ -268,7 +270,7 @@ jobs:
           build-mode: manual
           queries: security-extended,security-and-quality
       - name: Compile current Main modules for CodeQL
-        run: gradle --no-daemon --no-build-cache :accessibility:compileDebugKotlin :accessibility:compileDebugJavaWithJavac :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac :observation:compileDebugKotlin :observation:compileDebugJavaWithJavac :runtime:compileDebugKotlin :runtime:compileDebugJavaWithJavac :input:compileDebugKotlin :input:compileDebugJavaWithJavac :message:compileDebugKotlin :message:compileDebugJavaWithJavac :ocr-plugin-api:compileDebugKotlin :ocr-plugin-api:compileDebugJavaWithJavac :ocr:compileDebugKotlin :ocr:compileDebugJavaWithJavac :ai:compileDebugKotlin :ai:compileDebugJavaWithJavac :app:compileDebugKotlin :app:compileDebugJavaWithJavac :ocr-plugin:compileDebugKotlin :ocr-plugin:compileDebugJavaWithJavac
+        run: gradle --no-daemon --no-build-cache :accessibility:compileDebugKotlin :accessibility:compileDebugJavaWithJavac :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac :observation:compileDebugKotlin :observation:compileDebugJavaWithJavac :runtime:compileDebugKotlin :runtime:compileDebugJavaWithJavac :input:compileDebugKotlin :input:compileDebugJavaWithJavac :message:compileDebugKotlin :message:compileDebugJavaWithJavac :ocr-plugin-api:compileDebugKotlin :ocr-plugin-api:compileDebugJavaWithJavac :ocr:compileDebugKotlin :ocr:compileDebugJavaWithJavac :ai:compileDebugKotlin :ai:compileDebugJavaWithJavac :conversation:compileDebugKotlin :conversation:compileDebugJavaWithJavac :app:compileDebugKotlin :app:compileDebugJavaWithJavac :ocr-plugin:compileDebugKotlin :ocr-plugin:compileDebugJavaWithJavac
       - name: Analyze Kotlin and Java
         uses: github/codeql-action/analyze@v4
         with:

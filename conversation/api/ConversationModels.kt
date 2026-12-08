@@ -1,0 +1,93 @@
+package com.freedom.conversation.api
+
+import java.security.MessageDigest
+import java.util.Collections
+
+/** Values must be verified by the caller; never use a title, window ID or geometry as identity. */
+class ConversationScope(val platform: String, val accountId: String, val contactId: String,
+                        val conversationId: String) {
+    init { listOf(platform, accountId, contactId, conversationId).forEach(::requireId) }
+    override fun equals(other: Any?) = other is ConversationScope && platform == other.platform &&
+        accountId == other.accountId && contactId == other.contactId && conversationId == other.conversationId
+    override fun hashCode() = listOf(platform, accountId, contactId, conversationId).hashCode()
+}
+internal fun requireId(value: String) {
+    require(value.isNotBlank() && value.length <= 256 && value.none { Character.isISOControl(it) })
+}
+internal fun hashText(value: String) = MessageDigest.getInstance("SHA-256")
+    .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+internal fun requireHash(value: String) { require(Regex("[a-f0-9]{64}").matches(value)) }
+internal fun <T> immutable(items: List<T>): List<T> = Collections.unmodifiableList(ArrayList(items))
+
+enum class Direction { INCOMING, OUTGOING, UNKNOWN }
+enum class Kind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, CARD, DYNAMIC, INTERACTIVE, SYSTEM, UNKNOWN }
+enum class Quality { VERIFIED, PARTIAL, UNRESOLVED, NOT_TEXT }
+
+/** observationId is unique for this observation across process restarts.
+ * stableMessageId is optional and requires independent identity evidence.
+ * contentRevision is content evidence, NOT a durable message ID. */
+class MessageEvidence(val observationId: String, val rowIndex: Int, val visualIdentity: String,
+    val contentRevision: String, val stableMessageId: String?, val direction: Direction,
+    val directionEvidence: String, val kind: Kind, val quality: Quality, val rawText: String?,
+    val textProjection: String?, val observedAtMillis: Long, val messageAtMillis: Long? = null) {
+    init {
+        requireId(observationId); requireId(visualIdentity); requireHash(contentRevision)
+        stableMessageId?.let(::requireId)
+        requireId(directionEvidence)
+        require(rowIndex in 0..511 && observedAtMillis > 0 && (messageAtMillis == null || messageAtMillis > 0))
+        require(rawText == null || rawText.length <= 4000)
+        require(textProjection == null || textProjection.length <= 4000)
+    }
+    internal fun sameObservation(other: MessageEvidence) = observationId == other.observationId &&
+        rowIndex == other.rowIndex
+    internal fun qualifiedText(): String? = textProjection?.takeIf {
+        quality == Quality.VERIFIED && kind == Kind.TEXT && direction != Direction.UNKNOWN &&
+            it.isNotBlank() && it.none { c -> Character.isISOControl(c) && c != '\n' && c != '\t' } &&
+            it.codePoints().noneMatch { cp -> cp == 0xFFFC || cp == 0xFFFD || cp in 0xD800..0xDFFF ||
+                Character.getType(cp) == Character.PRIVATE_USE.toInt() } &&
+            listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]").none(it::contains)
+    }?.take(2000)?.let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
+}
+class ContextMessage internal constructor(val direction: Direction, val text: String,
+    val stableMessageId: String?, val contentRevision: String, val current: Boolean)
+
+enum class TaskState { PENDING, EXECUTING, COMPLETED, FAILED, SEND_UNKNOWN }
+enum class SegmentState { PREPARED, SEND_UNKNOWN, CONFIRMED }
+enum class DataError { CAPACITY, STORAGE_FAILED, INVALID_EVIDENCE, CONFLICT, INVALID_STATE, COOLDOWN, NOT_FOUND }
+class ConversationDataException(val code: DataError) : IllegalStateException(code.name)
+
+/** For a fixed message, triggerMessageId and triggerRevision are both null.
+ * Otherwise the caller must supply a verified stable message identity, not the screen row key. */
+class ReplyRequest(val scope: ConversationScope, val taskId: String, val triggerMessageId: String?,
+                   val triggerRevision: String?) {
+    init {
+        requireId(taskId)
+        require((triggerMessageId == null) == (triggerRevision == null))
+        triggerMessageId?.let(::requireId); triggerRevision?.let(::requireHash)
+    }
+}
+class ReplySegment internal constructor(val index: Int, val textHash: String, val state: SegmentState,
+    val dispatchId: String? = null, val receiptId: String? = null,
+    val confirmedMessageId: String? = null, val confirmedRevision: String? = null)
+class ReplyTask internal constructor(val request: ReplyRequest, val state: TaskState,
+    val claimId: String?, val attempt: Int, val createdAtMillis: Long, val updatedAtMillis: Long,
+    val cooldownUntilMillis: Long, segments: List<ReplySegment>) {
+    val segments = immutable(segments)
+}
+class ClaimResult internal constructor(val task: ReplyTask, val acquired: Boolean)
+/** Durable write-ahead ticket; does not authorize a platform action. */
+class DispatchTicket internal constructor(val scope: ConversationScope, val taskId: String,
+    val claimId: String, val index: Int, val textHash: String, val dispatchId: String)
+
+/** Evidence from the authorized sending transaction, not a gesture callback. The observedMessageId
+ * is a proven durable message identity, never a temporary screen fingerprint. */
+class SendReceipt(val receiptId: String, val observedMessageId: String, val observedRevision: String,
+    val confirmedText: String) {
+    init {
+        requireId(receiptId); requireId(observedMessageId); requireHash(observedRevision)
+        require(confirmedText.isNotBlank() && confirmedText.length <= 2000)
+    }
+}
+enum class DataFactKind { OBSERVATION_SAVED, TASK_CLAIMED, DISPATCH_RESERVED, SEND_CONFIRMED,
+    TASK_FAILED, TASK_COMPLETED, STORAGE_FAILED, CAPACITY_REACHED, HISTORY_EXPIRED }
+class DataFact internal constructor(val kind: DataFactKind, val taskDigest: String? = null)

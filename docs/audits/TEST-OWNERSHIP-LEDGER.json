@@ -334,6 +334,29 @@
         "personalizationSaveReachesNextGeneration",
         "settingsLoadFailureDoesNotBecomeDefaults"
       ]
+    },
+    {
+      "path": "conversation/test/ConversationDataTest.kt",
+      "owner": "B06",
+      "report": "conversation/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.conversation.ConversationDataTest",
+      "cases": [
+        "scopesAreIsolatedAndUnprovenRowsAreNotPermanentAnchors",
+        "repeatedObservationAndOcrRevisionAreNotNewMessagesButSameTextCanBeDistinct",
+        "currentRowsWinAndHistoryRequiresChronologicalEvidence",
+        "contextKeepsThirtyQualifiedTextsAndNeverPromotesPartialOrSystemRows",
+        "taskClaimsAreAtomicAndContentRevisionCannotCreateSecondTask",
+        "claimRejectsStaleOrUnqualifiedTriggerAndAllowsNewSameTextMessage",
+        "reservationPersistsBeforeDispatchAndUnknownSurvivesRestart",
+        "receiptIsExactIdempotentAndCannotConfirmAnotherTaskOrChangedRevision",
+        "orderedSegmentsDoNotAdvanceUntilConfirmedAndKnownFailureResumesOnlyRemainder",
+        "preDispatchFailureDoesNotRestartModelAndNoReplyCreatesNoReceipt",
+        "writeFailureDoesNotPublishAndCorruptionDoesNotBecomeEmptyHistory",
+        "historyExpiresFromFirstRecordButUnknownSendIsNeverEvicted",
+        "codecRoundTripRetainsEvidenceAndRejectsTruncatedTrailingOrOversizedData",
+        "uncertainCommitIsReloadedWithoutReplayingPotentialDispatch",
+        "capacityRefusesNewWorkWithoutEvictingUnknownAndHashLookupIsScoped"
+      ]
     }
   ],
   "python": [
@@ -371,7 +394,8 @@
         "test_ocr_plugin_runtime_protection_tests_cannot_be_removed",
         "test_ocr_host_rejects_old_business_diagnostics_ownership",
         "test_screenshot_uses_existing_platform_and_runtime_authority",
-        "test_ai_rejects_reverse_dependency_and_network_bypass"
+        "test_ai_rejects_reverse_dependency_and_network_bypass",
+        "test_conversation_rejects_reverse_dependency_and_storage_bypass"
       ]
     },
     {

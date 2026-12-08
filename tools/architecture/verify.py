@@ -240,6 +240,7 @@ def architecture(root):
     message_boundary(root)
     ocr_module_boundaries(root)
     ai_boundary(root)
+    conversation_boundary(root)
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -533,6 +534,33 @@ def ai_boundary(root):
         assert not re.search(r"import\s+com\.freedom\.ai\.(?:config|generation)\.", source), "App bypasses AI public boundary"
         if name != RUNTIME_HOST:
             assert not re.search(r"\bAiModelSystem\s*\(", source), "Duplicate AI process owner"
+
+def conversation_boundary(root):
+    module = root / "conversation"
+    assert '":conversation"' in (root / "settings.gradle.kts").read_text(encoding="utf-8"), "Conversation module not registered"
+    assert "implementation project(':conversation')" in (root / "app/build.gradle").read_text(encoding="utf-8"), "Conversation module not packaged"
+    build = (module / "build.gradle.kts").read_text(encoding="utf-8")
+    assert not re.search(r"\bproject\s*\(", build), "Conversation reverse dependency"
+    required = {"api/ConversationModels.kt", "api/ConversationData.kt",
+                "storage/ConversationState.kt", "storage/EncryptedConversationStorage.kt"}
+    sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
+    assert required <= {p.relative_to(module).as_posix() for p in sources}, "Missing conversation contract"
+    for path in sources:
+        assert path.relative_to(module).parts[0] in {"api", "storage"}, "Unexpected conversation ownership"
+        source = code_without_comments(path.read_text(encoding="utf-8"))
+        for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
+            assert imp.startswith("com.freedom.conversation."), f"Conversation reverse dependency: {imp}"
+        assert not re.search(r"\b(?:AccessibilityService|AccessibilityNodeInfo|PublicRuntime|OperationAuthorization|GestureIntentRequest|dispatchGesture|operateEditor|MessageParser|OcrManager|AiModelSystem|HttpsURLConnection|openConnection|SharedPreferences|ExecutorService|Log)\b", source), "Conversation must remain a passive data owner"
+        if path.relative_to(module).as_posix() != "storage/EncryptedConversationStorage.kt":
+            assert not re.search(r"\b(?:AtomicFile|FileOutputStream|KeyStore|KeyGenerator)\b", source), "Conversation storage bypass"
+    assert (module / "test/ConversationDataTest.kt").is_file(), "Missing conversation data protection"
+    for path in (root / "app/src/main").rglob("*.kt"):
+        name = path.relative_to(root).as_posix()
+        source = code_without_comments(path.read_text(encoding="utf-8"))
+        assert not re.search(r"import\s+com\.freedom\.conversation\.storage\.", source), "App bypasses conversation entry"
+        if name != RUNTIME_HOST:
+            assert not re.search(r"\bConversationData\s*\(", source), "Duplicate conversation process owner"
+
 
 def main():
     parser = argparse.ArgumentParser()
