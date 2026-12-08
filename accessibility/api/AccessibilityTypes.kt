@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import com.freedom.accessibility.service.FreedomAccessibilityService
 import android.content.Intent
+import java.util.Collections
 
 data class AccessibilityTarget(val packageName: String) {
     init {
@@ -33,40 +34,54 @@ data class NormalizedAccessibilityEvent(
     val sequence: Long,
     val connectionGeneration: Long,
     val configurationGeneration: Long,
-    val contentChangeTypes: Int
+    val contentChangeTypes: Int,
+    val invalidationOnly: Boolean = false
 )
+
+/** Detached screen coordinates; unlike IntArray, cannot be modified by callers. */
+data class ScreenBounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
 data class WindowSnapshot(
     val windowId: Int,
-    val packageName: String?,
+    val packageName: String,
     val type: Int,
-    val bounds: IntArray,
+    val bounds: ScreenBounds,
     val isActive: Boolean,
     val isFocused: Boolean
-) {
-    init { require(bounds.size == 4) }
-}
+)
 
-data class NodeSnapshot(
+class NodeSnapshot(
     val className: String?,
     val viewId: String?,
     val text: String?,
     val contentDescription: String?,
-    val bounds: IntArray,
+    val bounds: ScreenBounds,
     val visibleToUser: Boolean,
     val clickable: Boolean,
-    val children: List<NodeSnapshot>,
+    children: List<NodeSnapshot>,
     val truncated: Boolean
 ) {
-    init { require(bounds.size == 4) }
+    val children: List<NodeSnapshot> = Collections.unmodifiableList(ArrayList(children))
 }
+
+/** Counters belong to the current service instance; overflow is never reported as delivery. */
+data class EventDeliveryStats(
+    val subscribers: Int,
+    val pending: Int,
+    val coalesced: Long,
+    val overflowContent: Long,
+    val overflowWindow: Long,
+    val staleDiscarded: Long,
+    val observerFailures: Long
+)
 
 sealed interface AccessibilityReadResult<out T> {
     data class Success<T>(val value: T) : AccessibilityReadResult<T>
+    data class Partial<T>(val value: T, val reason: ReadRejection) : AccessibilityReadResult<T>
     data class Rejected(val reason: ReadRejection) : AccessibilityReadResult<Nothing>
 }
 
-enum class ReadRejection { NOT_AUTHORIZED, AUTHORIZATION_UNKNOWN, NOT_CONFIGURED, INITIALIZING, CONFIGURATION_PENDING, NOT_TARGET, NO_WINDOW, DISCONNECTED, STALE, BUDGET_EXCEEDED, PLATFORM_ERROR }
+enum class ReadRejection { NOT_AUTHORIZED, AUTHORIZATION_UNKNOWN, NOT_CONFIGURED, INITIALIZING, CONFIGURATION_PENDING, NOT_TARGET, NO_WINDOW, DISCONNECTED, STALE, BUDGET_EXCEEDED, PLATFORM_ERROR, BUSY, CALLER_THREAD, SUBSCRIBER_LIMIT, WINDOW_PACKAGE_UNKNOWN, NODE_UNAVAILABLE }
 
 interface AccessibilityObserver {
     fun onEvent(event: NormalizedAccessibilityEvent)
@@ -76,6 +91,8 @@ interface AccessibilityClient {
     fun status(): AccessibilityStatus
     fun setTarget(target: AccessibilityTarget?): AccessibilityStatus
     fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable>
+    fun eventStats(): AccessibilityReadResult<EventDeliveryStats>
+    /** Synchronous platform reads: call off the Android main thread. Only one read can be in flight. */
     fun activeWindow(): AccessibilityReadResult<WindowSnapshot>
     fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>>
     fun nodeSnapshot(windowId: Int, includeText: Boolean = false): AccessibilityReadResult<NodeSnapshot>

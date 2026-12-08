@@ -151,7 +151,9 @@ def architecture(root):
     manifest = accessibility / "AndroidManifest.xml"
     service = accessibility / "service/FreedomAccessibilityService.kt"
     config = accessibility / "src/main/res/xml/accessibility_service_config.xml"
-    for path in (build, manifest, service, config):
+    query = accessibility / "query/WindowQuery.kt"
+    budget = accessibility / "query/ReadBudget.kt"
+    for path in (build, manifest, service, config, query, budget):
         if not path.is_file():
             raise AssertionError(f"Missing accessibility boundary: {path}")
     build_text = build.read_text(encoding="utf-8")
@@ -160,6 +162,7 @@ def architecture(root):
     service_text = service.read_text(encoding="utf-8")
     if re.search(r"dispatchGesture|performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_SCROLL", service_text):
         raise AssertionError("Accessibility foundation must not execute gestures or node actions")
+    assert not re.search(r"\b(?:AccessibilityNodeInfo|AccessibilityWindowInfo|getRootInActiveWindow|service\.windows)\b", service_text), "Window/node access must stay in query"
     manifest_text = manifest.read_text(encoding="utf-8")
     if manifest_text.count("BIND_ACCESSIBILITY_SERVICE") != 1 or manifest_text.count("FreedomAccessibilityService") != 1:
         raise AssertionError("Accessibility service registration must be unique")

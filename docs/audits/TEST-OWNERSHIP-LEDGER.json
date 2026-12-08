@@ -8,7 +8,11 @@
       "cases": [
         "duplicateContentEventsAreCoalescedPerWindowAndGeneration",
         "windowEventsAreNeverCoalescedAsContentNoise",
-        "staleEventIsNotDeliveredAndReconfigurationStopsRemainingObservers"
+        "staleEventIsNotDeliveredAndReconfigurationStopsRemainingObservers",
+        "slowObserverCannotBlockAnotherAndOverflowPrefersWindowEvents",
+        "canceledRunningObserverKeepsCapacityUntilItsWorkerExits",
+        "observerExceptionIsCountedAndDoesNotEndDelivery",
+        "noSubscriberHistoryAndConfigurationDiscardRemainBounded"
       ]
     },
     {
@@ -103,6 +107,19 @@
         "targetMustBeExplicitAndNonNullAndConfigurationMustBeApplied",
         "configurationAndConnectionChangesInvalidateCapturedEvidence",
         "invalidPackageNamesAreRejected"
+      ]
+    },
+    {
+      "path": "accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt",
+      "owner": "A04",
+      "report": "accessibility/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.accessibility.AccessibilityQueryTest",
+      "cases": [
+        "exactNodeBudgetIsCompleteButExtraAttemptIsExplicitlyPartial",
+        "depthAndMonotonicTimeLimitsRejectFurtherTraversal",
+        "missingNodeAndNormalEmptyValueRemainDistinct",
+        "snapshotChildrenAreDetachedAndCannotBeMutated",
+        "concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure"
       ]
     }
   ],

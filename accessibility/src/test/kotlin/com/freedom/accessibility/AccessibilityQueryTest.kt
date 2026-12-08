@@ -1,0 +1,78 @@
+package com.freedom.accessibility
+
+import com.freedom.accessibility.api.*
+import com.freedom.accessibility.query.QueryAdmission
+import com.freedom.accessibility.query.ReadBudget
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+class AccessibilityQueryTest {
+    @Test fun exactNodeBudgetIsCompleteButExtraAttemptIsExplicitlyPartial() {
+        val budget = ReadBudget(maxNodes = 2, clock = { 0L })
+        assertTrue(budget.visit(0))
+        assertTrue(budget.visit(1))
+        assertEquals(AccessibilityReadResult.Success(2), budget.result(2))
+        assertFalse(budget.visit(1))
+        assertEquals(AccessibilityReadResult.Partial(2, ReadRejection.BUDGET_EXCEEDED), budget.result(2))
+    }
+
+    @Test fun depthAndMonotonicTimeLimitsRejectFurtherTraversal() {
+        var now = 0L
+        val depth = ReadBudget(maxDepth = 2, clock = { now })
+        assertTrue(depth.visit(0))
+        assertTrue(depth.visit(1))
+        assertFalse(depth.visit(2))
+        val time = ReadBudget(maxNanos = 50L, clock = { now })
+        assertTrue(time.visit(0))
+        now = 50L
+        assertFalse(time.timeAvailable())
+        assertFalse(time.visit(1))
+        assertEquals(AccessibilityReadResult.Partial("prefix", ReadRejection.BUDGET_EXCEEDED), time.result("prefix"))
+    }
+
+    @Test fun missingNodeAndNormalEmptyValueRemainDistinct() {
+        val budget = ReadBudget(clock = { 0L })
+        assertEquals(AccessibilityReadResult.Success(emptyList<Int>()), budget.result(emptyList<Int>()))
+        budget.mark(ReadRejection.NODE_UNAVAILABLE)
+        assertEquals(AccessibilityReadResult.Partial(emptyList<Int>(), ReadRejection.NODE_UNAVAILABLE),
+            budget.result(emptyList<Int>()))
+    }
+
+    @Test fun snapshotChildrenAreDetachedAndCannotBeMutated() {
+        val bounds = ScreenBounds(1, 2, 3, 4)
+        val original = arrayListOf(NodeSnapshot("child", null, null, null, bounds, true, false, emptyList(), false))
+        val root = NodeSnapshot("root", null, null, null, bounds, true, false, original, false)
+        original.clear()
+        assertEquals(1, root.children.size)
+        assertTrue(runCatching { (root.children as MutableList<NodeSnapshot>).clear() }.isFailure)
+        assertEquals(1, root.children.size)
+        assertEquals(ScreenBounds(1, 2, 3, 4), root.bounds)
+    }
+
+    @Test fun concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure() {
+        val admission = QueryAdmission()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val result = AtomicReference<AccessibilityReadResult<Int>>()
+        val worker = Thread {
+            result.set(admission.run {
+                entered.countDown()
+                check(release.await(3, TimeUnit.SECONDS))
+                AccessibilityReadResult.Success(1)
+            })
+        }
+        worker.start()
+        try {
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+                admission.run { AccessibilityReadResult.Success(2) })
+        } finally { release.countDown(); worker.join(3000) }
+        assertFalse(worker.isAlive)
+        assertEquals(AccessibilityReadResult.Success(1), result.get())
+        assertTrue(runCatching { admission.run<Int> { error("platform failure") } }.isFailure)
+        assertEquals(AccessibilityReadResult.Success(3), admission.run { AccessibilityReadResult.Success(3) })
+    }
+}

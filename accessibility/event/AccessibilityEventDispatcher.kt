@@ -1,35 +1,158 @@
 package com.freedom.accessibility.event
 
+import android.view.accessibility.AccessibilityEvent
 import com.freedom.accessibility.api.AccessibilityObserver
+import com.freedom.accessibility.api.EventDeliveryStats
 import com.freedom.accessibility.api.NormalizedAccessibilityEvent
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.ArrayDeque
 
-/** Bounded, non-blocking event fan-out. Android event objects never cross this boundary. */
+/**
+ * One bounded mailbox and one serial worker per subscription. No consumer is called on the
+ * Android callback thread or under the mailbox lock. Retiring workers retain their slot until
+ * exit, so even a consumer ignoring interruption cannot create unbounded replacement workers.
+ */
 internal class AccessibilityEventDispatcher(
-    private val observers: CopyOnWriteArrayList<AccessibilityObserver> = CopyOnWriteArrayList(),
+    private val capacity: Int = 64,
+    private val maxSubscribers: Int = 8,
     private val duplicateWindowMillis: Long = 100L
 ) {
+    init { require(capacity > 0 && maxSubscribers > 0 && duplicateWindowMillis >= 0) }
+
+    private data class Pending(val event: NormalizedAccessibilityEvent, val isCurrent: () -> Boolean)
+    private class Slot(val observer: AccessibilityObserver) {
+        val queue = ArrayDeque<Pending>()
+        var closed = false
+        lateinit var worker: Thread
+    }
+    private data class EventKey(val type: Int, val packageName: String?, val windowId: Int,
+        val changes: Int, val connectionGeneration: Long, val configurationGeneration: Long)
+
+    private val lock = java.lang.Object()
+    private val slots = ArrayList<Slot>()
+    private var accepting = false
     private var lastKey: EventKey? = null
     private var lastTime = Long.MIN_VALUE
+    private var coalesced = 0L
+    private var overflowContent = 0L
+    private var overflowWindow = 0L
+    private var staleDiscarded = 0L
+    private var observerFailures = 0L
 
-    fun add(observer: AccessibilityObserver) { observers += observer }
-    fun remove(observer: AccessibilityObserver) { observers -= observer }
-    fun clear() { observers.clear() }
+    fun open() = synchronized(lock) {
+        accepting = true
+        lastKey = null
+    }
 
-    fun dispatch(event: NormalizedAccessibilityEvent, isCurrent: () -> Boolean = { true }) {
-        if (!isCurrent()) return
-        val key = EventKey(event.eventType, event.sourcePackage, event.windowId, event.contentChangeTypes,
-            event.connectionGeneration, event.configurationGeneration)
-        val duplicate = key == lastKey && event.eventTimeMillis - lastTime in 0..duplicateWindowMillis
-        if (duplicate && event.eventType != android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            event.eventType != android.view.accessibility.AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
-        lastKey = key
-        lastTime = event.eventTimeMillis
-        observers.forEach { observer ->
-            if (isCurrent() && observers.contains(observer)) runCatching { observer.onEvent(event) }
+    fun subscribe(observer: AccessibilityObserver): AutoCloseable? = synchronized(lock) {
+        if (!accepting || slots.size >= maxSubscribers) return@synchronized null
+        val slot = Slot(observer)
+        slot.worker = Thread({ drain(slot) }, "freedom-accessibility-subscriber").apply { isDaemon = true }
+        slots.add(slot)
+        try {
+            slot.worker.start()
+        } catch (error: RuntimeException) {
+            slots.remove(slot)
+            throw error
+        }
+        AutoCloseable { cancel(slot) }
+    }
+
+    private fun cancel(slot: Slot) {
+        synchronized(lock) {
+            if (!slot.closed) {
+                slot.closed = true
+                slot.queue.clear()
+                lock.notifyAll()
+                slot.worker.interrupt()
+            }
         }
     }
 
-    private data class EventKey(val type: Int, val packageName: String?, val windowId: Int,
-        val changes: Int, val connectionGeneration: Long, val configurationGeneration: Long)
+    fun close() = synchronized(lock) {
+        accepting = false
+        lastKey = null
+        slots.toList().forEach { cancel(it) }
+    }
+
+    fun discardPending() = synchronized(lock) {
+        lastKey = null
+        for (slot in slots) {
+            staleDiscarded += slot.queue.size.toLong()
+            slot.queue.clear()
+        }
+    }
+
+    private fun isContent(event: NormalizedAccessibilityEvent) =
+        event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && !event.invalidationOnly
+
+    /** Nonblocking bounded offer; window events displace content noise before critical overflow. */
+    fun dispatch(event: NormalizedAccessibilityEvent, isCurrent: () -> Boolean = { true }) {
+        synchronized(lock) {
+            if (!accepting || slots.none { !it.closed }) return
+            val key = EventKey(event.eventType, event.sourcePackage, event.windowId, event.contentChangeTypes,
+                event.connectionGeneration, event.configurationGeneration)
+            val content = isContent(event)
+            if (content && key == lastKey && event.eventTimeMillis - lastTime in 0..duplicateWindowMillis) {
+                coalesced++
+                return
+            }
+            lastKey = if (content) key else null
+            lastTime = event.eventTimeMillis
+            for (slot in slots) {
+                if (slot.closed) continue
+                if (slot.queue.size == capacity) {
+                    if (content) { overflowContent++; continue }
+                    val iterator = slot.queue.iterator()
+                    var evicted = false
+                    while (iterator.hasNext()) {
+                        if (isContent(iterator.next().event)) {
+                            iterator.remove()
+                            overflowContent++
+                            evicted = true
+                            break
+                        }
+                    }
+                    // A finite mailbox cannot retain unlimited critical events. Count the gap
+                    // explicitly; surviving events keep FIFO order and sequence numbers.
+                    if (!evicted) { overflowWindow++; continue }
+                }
+                slot.queue.addLast(Pending(event, isCurrent))
+            }
+            lock.notifyAll()
+        }
+    }
+
+    private fun drain(slot: Slot) {
+        try {
+            while (true) {
+                val next = synchronized(lock) {
+                    while (!slot.closed && slot.queue.isEmpty()) lock.wait()
+                    if (slot.closed) null else slot.queue.removeFirst()
+                } ?: return
+                try {
+                    if (synchronized(lock) { slot.closed } || !next.isCurrent()) {
+                        synchronized(lock) { staleDiscarded++ }
+                        continue
+                    }
+                    slot.observer.onEvent(next.event)
+                } catch (_: Exception) {
+                    synchronized(lock) { if (!slot.closed) observerFailures++ }
+                }
+            }
+        } catch (_: InterruptedException) {
+            // Cancellation interrupts a waiting worker. A running callback may finish on its own.
+        } finally {
+            synchronized(lock) {
+                slot.closed = true
+                slot.queue.clear()
+                slots.remove(slot)
+                lock.notifyAll()
+            }
+        }
+    }
+
+    fun stats(): EventDeliveryStats = synchronized(lock) {
+        EventDeliveryStats(slots.count { !it.closed }, slots.sumOf { it.queue.size },
+            coalesced, overflowContent, overflowWindow, staleDiscarded, observerFailures)
+    }
 }

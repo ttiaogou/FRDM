@@ -1,0 +1,164 @@
+package com.freedom.accessibility.query
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import com.freedom.accessibility.api.*
+import java.util.Collections
+
+/** Only this directory reads platform windows/nodes. Each invocation uses a fresh bounded read. */
+internal class WindowQuery(
+    private val service: AccessibilityService,
+    private val targetPackage: String,
+    private val isCurrent: () -> Boolean
+) {
+    companion object {
+        private const val MAX_WINDOWS = 64
+        private const val MAX_FIELD_CHARS = 512
+    }
+
+    private data class WindowStamp(
+        val id: Int, val type: Int, val layer: Int, val bounds: ScreenBounds,
+        val active: Boolean, val focused: Boolean
+    )
+
+    private fun bounds(rect: Rect) = ScreenBounds(rect.left, rect.top, rect.right, rect.bottom)
+
+    private fun stamp(window: AccessibilityWindowInfo): WindowStamp {
+        val rect = Rect().also { window.getBoundsInScreen(it) }
+        return WindowStamp(window.id, window.type, window.layer, bounds(rect), window.isActive, window.isFocused)
+    }
+
+    private fun snapshot(stamp: WindowStamp) =
+        WindowSnapshot(stamp.id, targetPackage, stamp.type, stamp.bounds, stamp.active, stamp.focused)
+
+    private fun packageOf(window: AccessibilityWindowInfo): String? {
+        val root = window.root ?: return null
+        return try { root.packageName?.toString() } finally { root.recycle() }
+    }
+
+    private inline fun <T> withWindows(block: (List<AccessibilityWindowInfo>) -> T): T {
+        val values = service.windows
+        return try { block(values) } finally { values.forEach { it.recycle() } }
+    }
+
+    /**
+     * The platform has no atomic window+tree snapshot. Check topology and selected target
+     * packages again, in addition to the caller's connection/configuration/window revision.
+     * This single bounded recheck is allowed after the soft traversal time budget expires.
+     */
+    private fun verify(before: List<WindowStamp>, total: Int, selected: List<Int>): Boolean {
+        if (!isCurrent()) return false
+        return withWindows { list ->
+            if (list.size != total || list.take(MAX_WINDOWS).map(::stamp) != before) return@withWindows false
+            selected.all { id ->
+                isCurrent() && list.take(MAX_WINDOWS).firstOrNull { it.id == id }
+                    ?.let { packageOf(it) == targetPackage } == true
+            } && isCurrent()
+        }
+    }
+
+    fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+        val budget = ReadBudget()
+        return withWindows { list ->
+            val prefix = list.take(MAX_WINDOWS)
+            val before = prefix.map(::stamp)
+            val window = prefix.firstOrNull { it.isActive }
+                ?: return@withWindows AccessibilityReadResult.Rejected(
+                    if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW)
+            if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            val pkg = packageOf(window)
+            if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN)
+            if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
+            val value = snapshot(stamp(window))
+            if (!verify(before, list.size, listOf(value.windowId)))
+                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            budget.result(value)
+        }
+    }
+
+    fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> {
+        val budget = ReadBudget()
+        return withWindows { list ->
+            val prefix = list.take(MAX_WINDOWS)
+            val before = prefix.map(::stamp)
+            val result = ArrayList<WindowSnapshot>()
+            if (list.size > MAX_WINDOWS) budget.mark(ReadRejection.BUDGET_EXCEEDED)
+            for (window in prefix) {
+                if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                if (!budget.timeAvailable()) break
+                val pkg = packageOf(window)
+                if (pkg == null) budget.mark(ReadRejection.WINDOW_PACKAGE_UNKNOWN)
+                else if (pkg == targetPackage) result += snapshot(stamp(window))
+            }
+            if (!verify(before, list.size, result.map { it.windowId }))
+                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            budget.result(Collections.unmodifiableList(ArrayList(result)))
+        }
+    }
+
+    fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> {
+        val budget = ReadBudget()
+        return withWindows { list ->
+            val prefix = list.take(MAX_WINDOWS)
+            val before = prefix.map(::stamp)
+            val window = prefix.firstOrNull { it.id == windowId }
+                ?: return@withWindows AccessibilityReadResult.Rejected(
+                    if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW)
+            if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            val root = window.root ?: return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NODE_UNAVAILABLE)
+            val value = try {
+                val pkg = root.packageName?.toString()
+                if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN)
+                if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
+                if (root.windowId != windowId) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                if (!budget.visit(0)) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.BUDGET_EXCEEDED)
+                copyNode(root, windowId, includeText, 0, budget)
+            } finally { root.recycle() }
+            if (!verify(before, list.size, listOf(windowId)))
+                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            budget.result(value)
+        }
+    }
+
+    private fun boundedField(value: CharSequence?, budget: ReadBudget): String? {
+        if (value == null) return null
+        if (value.length > MAX_FIELD_CHARS) budget.mark(ReadRejection.BUDGET_EXCEEDED)
+        return value.subSequence(0, minOf(value.length, MAX_FIELD_CHARS)).toString()
+    }
+
+    private fun copyNode(
+        node: AccessibilityNodeInfo, windowId: Int, includeText: Boolean, depth: Int, budget: ReadBudget
+    ): NodeSnapshot {
+        val rect = Rect().also { node.getBoundsInScreen(it) }
+        // Never read password or editable input text; the restriction also flows to descendants.
+        val textAllowed = includeText && !node.isPassword && !node.isEditable
+        val name = boundedField(node.className, budget)
+        val viewId = boundedField(node.viewIdResourceName, budget)
+        val text = if (textAllowed) boundedField(node.text, budget) else null
+        val description = if (textAllowed) boundedField(node.contentDescription, budget) else null
+        val visible = node.isVisibleToUser
+        val clickable = node.isClickable
+        val children = ArrayList<NodeSnapshot>()
+        for (index in 0 until node.childCount) {
+            if (!isCurrent() || !budget.visit(depth + 1)) break
+            val child = node.getChild(index)
+            if (child == null) {
+                budget.mark(ReadRejection.NODE_UNAVAILABLE)
+                continue
+            }
+            try {
+                // Embedded/cross-package descendants are never copied into the target tree.
+                if (child.windowId != windowId || child.packageName?.toString() != targetPackage) {
+                    budget.mark(ReadRejection.NOT_TARGET)
+                } else if (isCurrent()) {
+                    children += copyNode(child, windowId, textAllowed, depth + 1, budget)
+                }
+            } finally { child.recycle() }
+        }
+        budget.timeAvailable()
+        return NodeSnapshot(name, viewId, text, description, bounds(rect), visible, clickable,
+            children, budget.reason != null)
+    }
+}
