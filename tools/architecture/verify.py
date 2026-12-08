@@ -1141,12 +1141,83 @@ def compile_boundary_probe(root):
     print("Real Kotlin compilation rejected all four forbidden accesses; normal compilation restored", flush=True)
 
 
+def dynamic_retirement_probe(root):
+    """Remove the current unregistered dynamic business in a detached worktree and prove the retained APK."""
+    import sys
+    import tempfile
+    import zipfile
+
+    def run(work, *args):
+        print("+", " ".join(args), flush=True)
+        subprocess.run(args, cwd=work, check=True)
+
+    def retire(work):
+        shutil.rmtree(work / "business/dynamic-browsing")
+        settings = work / "settings.gradle.kts"
+        source = settings.read_text(encoding="utf-8")
+        for line in ('include(":dynamic-browsing")', 'project(":dynamic-browsing").projectDir = file("business/dynamic-browsing")'):
+            assert source.splitlines().count(line) == 1, f"Missing retirement anchor: {line}"
+            source = source.replace(line + "\n", "")
+        settings.write_text(source, encoding="utf-8")
+        ledger = work / LEDGER
+        data = json.loads(ledger.read_text(encoding="utf-8"))
+        data["gradle"] = [entry for entry in data["gradle"]
+                          if not entry["path"].startswith("business/dynamic-browsing/")]
+        ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        workflow = work / ".github/workflows/android-build.yml"
+        source = workflow.read_text(encoding="utf-8")
+        source = re.sub(r" :dynamic-browsing:[A-Za-z0-9_]+(?: --rerun)?", "", source)
+        source = "".join(line for line in source.splitlines(keepends=True)
+                         if "business/dynamic-browsing/build/" not in line)
+        start = source.index("      - name: DB isolated retirement build and regression")
+        end = source.index("      - name: PM isolated retirement build and regression", start)
+        workflow.write_text(source[:start] + source[end:], encoding="utf-8")
+        run(work, "git", "add", "-A")
+        residue = re.compile(r"com[./]freedom[./]business[./]dynamicbrowsing|\\b(?:DynamicBrowsingBusiness|createDynamicBrowsingBusiness)\\b|:dynamic-browsing")
+        for name in tracked_paths(work):
+            file = work / name
+            if name.startswith(("docs/", "tools/architecture/")) or test_source(name):
+                continue
+            if file.is_file() and file.suffix in {".kt", ".java", ".xml", ".gradle", ".kts", ".yml"}:
+                assert not residue.search(file.read_text(encoding="utf-8")), f"Dynamic retirement residue: {name}"
+        run(work, sys.executable, "-m", "unittest", "discover", "-s", "tools/architecture", "-p", "test_*.py", "-v")
+        run(work, sys.executable, "tools/architecture/verify.py")
+        tasks = sorted({f":{Path(module).name}:{report.split('/')[-1]}"
+                        for entry in data["gradle"]
+                        for module, report in [entry["report"].split("/build/", 1)]})
+        run(work, "gradle", "--no-daemon", "--build-cache",
+            f"-PfreedomOcrCacheDir={Path.home() / '.cache/freedom-ocr'}",
+            *tasks, ":app:assembleDebug", ":ocr-plugin:assembleDebug")
+        run(work, sys.executable, "tools/architecture/verify.py", "--gradle-results")
+        apk = work / "app/build/outputs/apk/debug/app-debug.apk"
+        run(work, sys.executable, "tools/architecture/verify.py", "--apk", str(apk))
+        with zipfile.ZipFile(apk) as archive:
+            dex = [name for name in archive.namelist() if re.fullmatch(r"classes\\d*\\.dex", name)]
+            assert dex, "No DEX evidence"
+            for name in dex:
+                assert b"Lcom/freedom/business/dynamicbrowsing/" not in archive.read(name), name
+        print("DB_RETIREMENT_PASS: source removal, retained regression and real APK", flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="db-retirement-") as temp:
+        scratch = Path(temp) / "worktree"
+        run(root, "git", "worktree", "add", "--detach", str(scratch), "HEAD")
+        try:
+            assert scratch.resolve() != root.resolve()
+            retire(scratch)
+        finally:
+            run(root, "git", "worktree", "remove", "--force", str(scratch))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gradle-results", action="store_true")
     parser.add_argument("--compile-boundary-probe", action="store_true")
+    parser.add_argument("--dynamic-retirement", action="store_true")
     parser.add_argument("--apk", type=Path, help="Verify the actual merged accessibility service in a built APK")
     args = parser.parse_args()
+    if args.dynamic_retirement:
+        dynamic_retirement_probe(ROOT)
+        return 0
     if args.compile_boundary_probe:
         compile_boundary_probe(ROOT)
         return 0

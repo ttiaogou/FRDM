@@ -236,6 +236,90 @@ class DynamicFeedTest {
         check(business.admissionRejection(h.page) == null)
     }
 
+    /** Real root and detail implementations, with a controlled runtime and actual fixture transitions. */
+    @Test fun rootAuthorizesVideoChildReturnsAndCompletesRound() {
+        val feed = fixture("feed").transform { if (it.isList()) it.copyNode(forward = false) else it }
+        val first = snapshot(feed)
+        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java).newInstance("dynamic-browsing", first.generation, "root-test")
+        var sequence = 1L
+        var page = first
+        var inVideo = false
+        var released = false
+        var auth: ChildAuthorization? = null
+        var child: com.freedom.runtime.api.RuntimeTransaction? = null
+        var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
+        var grants = 0
+        var returns = 0
+        var taps = 0
+        fun owns(value: Any?) = !released && (auth?.let { value === it } ?: (value === lease))
+        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "isCurrent" -> owns(args[0])
+                "isPageCurrent" -> owns(args[0]) && args[1] === page
+                "refreshPage" -> {
+                    sequence++
+                    page = snapshot(if (inVideo) fixture("video") else feed, sequence, sequence * 600)
+                    AccessibilityReadResult.Success(page)
+                }
+                "authorizeChild" -> {
+                    check(auth == null && args[0] === lease && args[1] == page.version && !inVideo)
+                    val next = args[2] as com.freedom.runtime.api.RuntimeTransaction
+                    child = next
+                    @Suppress("UNCHECKED_CAST")
+                    val result = args[3] as (ChildAuthorization, ChildResult) -> Unit
+                    callback = result
+                    grants++
+                    ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
+                        RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
+                        .newInstance(lease.token, next.id, lease.generation, lease.businessId, "child-$grants", lease.rootTaskId)
+                        .also { auth = it }
+                }
+                "gestureCoordinates" -> {
+                    check(owns(args[0]) && args[1] === page)
+                    GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                }
+                "submitAction" -> {
+                    check(auth != null && owns(args[0]) && args[1] == page.version)
+                    val request = args[2] as GestureIntentRequest
+                    check(request.intent is GestureIntent.Tap)
+                    taps++
+                    inVideo = !inVideo
+                    checkNotNull(child).onActionResult(RuntimeActionReceipt(checkNotNull(auth), page.version,
+                        GestureResult(request.id, GestureStatus.COMPLETED)))
+                    ActionResult.Submitted(request.id)
+                }
+                "completeChild" -> {
+                    val owner = checkNotNull(auth)
+                    check(args[0] === owner && args[1] == page.version && !inVideo)
+                    val result = args[2] as ChildResult
+                    check(result == ChildResult(ChildResult.Status.COMPLETED, true))
+                    returns++
+                    val notify = checkNotNull(callback)
+                    auth = null
+                    child = null
+                    callback = null
+                    notify(owner, result)
+                    true
+                }
+                "release" -> {
+                    check(auth == null && args[0] === lease && args[1] == RuntimeRoundOutcome.COMPLETE)
+                    check(!inVideo && returns == grants)
+                    released = true
+                    true
+                }
+                else -> error("Unexpected closure runtime call: ${method.name}")
+            }
+        } as PublicRuntime
+        val business = DynamicBrowsingBusiness(runtime)
+        check(business.admissionRejection(first) == null)
+        repeat(32) {
+            if (!released) business.execute(lease)
+        }
+        check(released && grants == 2 && returns == 2 && taps == 4)
+        check(business.admissionRejection(page) != null)
+    }
+
     private fun NodeSnapshot.kindForTest(name: String) = className?.substringAfterLast('.') == name
 
     @Test fun ordinaryDetailsRetainIdentityAfterScrollAndDetectRealEnd() {
