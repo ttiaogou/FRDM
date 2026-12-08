@@ -95,6 +95,10 @@ class OcrPluginHost(context: Context, private val hostVersionCode: Long) {
     internal fun isTrustedPackage(packageName: String): Boolean =
         hasTrustedOcrSignature(appContext, packageName)
 
+    internal fun canUninstall(packageName: String, verifiedOcrService: Boolean): Boolean =
+        canManageOcrUninstall(packageName, appContext.packageName, verifiedOcrService,
+            installedVersionCode(packageName) != null, isTrustedPackage(packageName))
+
     fun discoverInstalled(): List<InstalledOcrPlugin> = discoverInstalledWithDiagnostics().plugins
 
     fun discoverInstalledWithDiagnostics(
@@ -752,7 +756,7 @@ internal data class OcrPackageRevision(val versionCode: Long, val lastUpdateTime
 internal fun ocrPackageRevisionMatches(bound: OcrPackageRevision, current: OcrPackageRevision?): Boolean =
     current != null && bound == current
 
-private fun readOcrPackageRevision(context: Context, packageName: String): OcrPackageRevision? = runCatching {
+internal fun readOcrPackageRevision(context: Context, packageName: String): OcrPackageRevision? = runCatching {
     @Suppress("DEPRECATION")
     val info = if (Build.VERSION.SDK_INT >= 33) {
         context.packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))

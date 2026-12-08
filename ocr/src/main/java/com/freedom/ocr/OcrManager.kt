@@ -802,6 +802,9 @@ class OcrManager private constructor(context: android.content.Context, hostVersi
 
     fun installedPluginVersionCode(packageName: String): Long? = host.installedVersionCode(packageName)
 
+    fun canUninstallPlugin(packageName: String, verifiedOcrService: Boolean): Boolean =
+        host.canUninstall(packageName, verifiedOcrService)
+
     override fun close() {
         synchronized(activeRequestLock) { activeRequestGeneration++ }
         synchronized(lock) {

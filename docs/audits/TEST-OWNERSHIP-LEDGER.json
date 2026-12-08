@@ -302,7 +302,9 @@
         "managerConstructionIsRestrictedToItsExistingSharedFactory",
         "diagnosticOutcomesRetainEmptyFailureTimeoutAndCancellationSemantics",
         "pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt",
-        "emptyResultWirePreservesBoundedStageMetricsWithoutRawContent"
+        "emptyResultWirePreservesBoundedStageMetricsWithoutRawContent",
+        "trustedInstalledPluginCanBeUninstalledWithoutCompatibleService",
+        "actualUniversalApkFitsBoundedDownloadAndVersionsCannotDowngrade"
       ]
     },
     {

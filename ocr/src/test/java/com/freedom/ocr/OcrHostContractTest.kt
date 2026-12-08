@@ -16,6 +16,30 @@ import org.junit.Test
 
 class OcrHostContractTest {
     @Test
+    fun trustedInstalledPluginCanBeUninstalledWithoutCompatibleService() {
+        val p = "com.freedom.ocr.plugin"
+        assertTrue(canManageOcrUninstall(p, "com.freedom", false, true, true))
+        assertFalse(canManageOcrUninstall(p, "com.freedom", false, true, false))
+        assertFalse(canManageOcrUninstall(p, "com.freedom", false, false, true))
+        assertFalse(canManageOcrUninstall("com.freedom", "com.freedom", true, true, true))
+        assertFalse(canManageOcrUninstall("other", "com.freedom", false, true, true))
+        assertTrue(canManageOcrUninstall("other", "com.freedom", true, true, true))
+    }
+
+    @Test
+    fun actualUniversalApkFitsBoundedDownloadAndVersionsCannotDowngrade() {
+        assertTrue(isOcrPluginDownloadSizeAllowed(235_220_000L))
+        assertTrue(isOcrPluginDownloadSizeAllowed(MAX_PLUGIN_APK_BYTES))
+        assertFalse(isOcrPluginDownloadSizeAllowed(MAX_PLUGIN_APK_BYTES + 1))
+        assertFalse(isOcrPluginDownloadSizeAllowed(-1))
+        assertTrue(isOcrPluginVersionInstallable(null, 1))
+        assertTrue(isOcrPluginVersionInstallable(2, 2))
+        assertTrue(isOcrPluginVersionInstallable(2, 3))
+        assertFalse(isOcrPluginVersionInstallable(2, 1))
+        assertFalse(isOcrPluginVersionInstallable(null, 0))
+    }
+
+    @Test
     fun diagnosticOutcomesRetainEmptyFailureTimeoutAndCancellationSemantics() {
         assertEquals("EMPTY", ocrDiagnosticOutcome("EMPTY_RESULT"))
         assertEquals("FAILURE", ocrDiagnosticOutcome("FAILED"))

@@ -141,8 +141,8 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 阶段提交 `eb70b547` 已完成；后续 OCR-04 执行了全量回归并覆盖此阶段代码。设备矩阵、在线 catalog、远端 CI 按 OCR-04 记录。
 
 ## MAIN-OCR-01 OCR-04（本地施工和远端工程验收完成；业务设备条件阻塞正式 PASS）
-- OCR-R1：基线 `b168a506ca4d73355ed36f330940484e4eac1de2`；现有进程 shared 工厂收敛构造入口，调用者单次令牌隔离取消，禁用时同一锁内撤销绑定代次与活跃请求，UI 不再跨调用者安排空闲释放；登记 3 项宿主测试。完整 Gradle/CI 与真机并发验证 PENDING；不核销 MAIN-OCR-01，R2/R3 保持待施工。
-- OCR-R2：基于 OCR-R1 候选 `14f18d94fe8ff8831a424acc9da36602a5766756`，移除 OCR UI/Activity 诊断监听与回调接线，由 FreedomApplication 同一进程 OCR 实例接入现有 Observation；核心状态/结果直接生成结构化事实，旧 wire 兼容解码固定性能字段，绑定原请求身份，按观测属性上限分组，新增 5 项回归。Gradle、CI、真机和完整导出验证 PENDING；不核销。
+- OCR-R1 `14f18d94fe8ff8831a424acc9da36602a5766756`：唯一实例、请求隔离、禁用撤销及 3 项回归；OCR-R2 `7d672311ca5f869644168dcd4b6b73c9c3063e0d`：进程级观测、固定请求身份、结构化结果、有界性能数据及 5 项回归。
+- OCR-R3：可信且已安装的旧协议 FRDM 插件可走系统卸载确认，不开放不可信包；安装前及系统确认前拒绝降级及主程序更新，容量上限从 180 MiB 修正为 300 MiB。新增 2 项回归；现有 CI 生成配套 APK 哈希/版本候选目录，读取 FREEDOM_OCR_CATALOG_URL、FREEDOM_OCR_APK_URL、FREEDOM_OCR_VERSION_CODE、FREEDOM_OCR_VERSION_NAME 配置；无真实发行地址不宣称在线可用。保留原有签名校验，候选目录不自动发布。集中 CI PENDING，真机及在线发行 BLOCKED/NOT_RUN，不核销。
 
 - 宿主保护测试 20 项、Main Observation 导出测试 1 项、插件运行保护 34 项均保留；OCR 用例迁移映射逐项登记 PP-DEV 固定源 `OcrProtectionTest.kt` 的全部 151 个 `@Test`，区分迁移/等效与明确范围外，不把业务识别实现迁入 OCR。单测所有权唯一，检查点及审计台账未核销未验证项。
 - CI 已启用 `build-ocr-plugin-apk`，依赖架构和完整测试；同一 runner 构建 app/plugin 配对 APK，核实签名证书一致性并上传候选工件和版本/哈希证据。app 独立任务图不触发插件 SDK/模型准备。CodeQL 仍由现行策略禁用，不能记作通过。

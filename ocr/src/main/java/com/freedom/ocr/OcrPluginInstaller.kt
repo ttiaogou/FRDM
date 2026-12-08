@@ -101,6 +101,7 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
         val release = entry.latestRelease ?: throw OcrPluginException("该 OCR 插件没有可安装的发行版本")
         require(release.versionName.matches(Regex("[A-Za-z0-9._+-]{1,64}"))) { "插件版本号格式不合法" }
         require(release.versionCode > 0L) { "插件发行版缺少有效 versionCode" }
+        requireInstallableVersion(packageName, release.versionCode)
         val (apkUrl, expectedSha256) = release.assetForDevice()
         require(apkUrl.startsWith("https://")) { "插件 APK 下载地址必须使用 HTTPS" }
         require(isValidOcrPluginSha256(expectedSha256)) { "插件 APK SHA-256 格式不合法" }
@@ -140,6 +141,7 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
     /** Starts Android's package installer. Invoke from an Activity's main thread. */
     fun requestSystemInstall(activity: Activity, downloaded: DownloadedOcrPluginApk): OcrPluginInstallAction {
         require(Build.VERSION.SDK_INT >= 26) { "OCR 插件要求 Android API 26 或更高版本" }
+        requireInstallableVersion(downloaded.packageName, downloaded.versionCode)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
             activity.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")),
@@ -158,6 +160,15 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
             },
         )
         return OcrPluginInstallAction.InstallerOpened(downloaded.packageName, downloaded.versionName)
+    }
+
+    private fun requireInstallableVersion(packageName: String, versionCode: Long) {
+        require(packageName != appContext.packageName) { "OCR 插件安装入口不得更新主程序" }
+        val installed = readOcrPackageRevision(appContext, packageName)
+        require(isOcrPluginVersionInstallable(installed?.versionCode, versionCode)) { "拒绝插件版本降级" }
+        if (installed != null) require(hasTrustedOcrSignature(appContext, packageName)) {
+            "已安装插件签名与 Freedom 不匹配，请在系统应用设置中处理旧安装"
+        }
     }
 
     private fun cachedCatalogOrEmpty(): List<OcrPluginCatalogEntry> =
@@ -282,7 +293,7 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
         val connection = openConnection(rawUrl)
         try {
             val length = connection.contentLengthLong
-            require(length > 0L && length <= maxBytes) { "OCR 插件 APK 大小异常" }
+            require(isOcrPluginDownloadSizeAllowed(length, maxBytes)) { "OCR 插件 APK 大小异常" }
             connection.inputStream.use { input ->
                 FileOutputStream(temporary).use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -354,7 +365,6 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
         private const val READ_TIMEOUT_MS = 120_000
         private const val MAX_REDIRECTS = 5
         private const val MAX_CATALOG_BYTES = 256 * 1024
-        private const val MAX_PLUGIN_APK_BYTES = 180L * 1024L * 1024L
     }
 }
 
@@ -377,3 +387,18 @@ internal fun isValidOcrPluginSha256(value: String): Boolean =
 
 internal fun matchesOcrPluginSha256(actual: String, expected: String): Boolean =
     isValidOcrPluginSha256(actual) && isValidOcrPluginSha256(expected) && actual.equals(expected, ignoreCase = true)
+
+// The existing universal OCR APK is approximately 235 MB. Keep a finite limit above it.
+internal const val MAX_PLUGIN_APK_BYTES = 300L * 1024L * 1024L
+
+internal fun isOcrPluginDownloadSizeAllowed(length: Long, limit: Long = MAX_PLUGIN_APK_BYTES): Boolean =
+    length > 0L && length <= limit
+
+internal fun isOcrPluginVersionInstallable(installedVersion: Long?, releaseVersion: Long): Boolean =
+    releaseVersion > 0L && (installedVersion == null || releaseVersion >= installedVersion)
+
+internal fun canManageOcrUninstall(
+    packageName: String, hostPackage: String, verifiedOcrService: Boolean,
+    installed: Boolean, trusted: Boolean,
+): Boolean = packageName != hostPackage && installed && trusted &&
+    (packageName == "com.freedom.ocr.plugin" || verifiedOcrService)

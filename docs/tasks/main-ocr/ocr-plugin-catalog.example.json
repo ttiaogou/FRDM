@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "packageName": "com.freedom.ocr.plugin",
+      "pluginId": "freedom-paddle-ocr-pp-ocrv6-small",
+      "title": "Freedom OCR",
+      "description": "Non-installable example. Use checked candidate evidence and an authorized HTTPS release URL.",
+      "engine": "paddle-onnx",
+      "variant": "v6-small",
+      "releases": [
+        {
+          "versionName": "1.0.0",
+          "versionCode": 1,
+          "apkUrl": "",
+          "sha256": ""
+        }
+      ]
+    }
+  ]
+}

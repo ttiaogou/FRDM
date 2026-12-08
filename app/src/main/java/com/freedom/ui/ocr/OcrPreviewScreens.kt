@@ -88,6 +88,7 @@ class OcrPreviewScreens(
         val catalog: List<OcrPluginCatalogEntry>,
         val catalogError: String?,
         val installedVersions: Map<String, Long?>,
+        val uninstallablePackages: Set<String>,
     )
 
     private fun dismissManager() {
@@ -121,7 +122,9 @@ class OcrPreviewScreens(
             }
             val knownPackages = (report.plugins.map { it.packageName } + catalog.map { it.packageName } + MAIN_PLUGIN_PACKAGE).distinct()
             val versions = knownPackages.associateWith { manager.installedPluginVersionCode(it) }
-            val snapshot = ManagerSnapshot(report, catalog, catalogError, versions)
+            val verified = report.plugins.map { it.packageName }.toSet()
+            val uninstallable = knownPackages.filter { manager.canUninstallPlugin(it, it in verified) }.toSet()
+            val snapshot = ManagerSnapshot(report, catalog, catalogError, versions, uninstallable)
             mainHandler.post {
                 if (!isManagerCurrent(token)) return@post
                 managerSnapshot = snapshot
@@ -587,17 +590,23 @@ class OcrPreviewScreens(
                 }
             }, LinearLayout.LayoutParams(-1, context.dp(44)).apply { bottomMargin = context.dp(8) })
         }
-        if (release != null) {
-            root.addView(actionButton(if (installed == null) "安装插件" else "安装 / 更新插件", pale = true) {
-                confirmPluginAction(if (installed == null) "安装 OCR 插件" else "更新 OCR 插件") {
-                    startPluginInstall(packageName)
-                }
+        if (release != null && (installedVersion == null || release.versionCode >= installedVersion)) {
+            val action = when {
+                installedVersion == null -> "安装插件"
+                release.versionCode > installedVersion -> "更新插件"
+                else -> "重新安装插件"
+            }
+            root.addView(actionButton(action, pale = true) {
+                confirmPluginAction(action) { startPluginInstall(packageName) }
             }, LinearLayout.LayoutParams(-1, context.dp(44)).apply { bottomMargin = context.dp(8) })
         }
-        if (installed != null) {
+        if (snapshot?.uninstallablePackages?.contains(packageName) == true) {
             root.addView(actionButton("卸载插件", pale = true) {
                 confirmPluginAction("卸载 OCR 插件") { requestPluginUninstall(packageName) }
             }, LinearLayout.LayoutParams(-1, context.dp(44)).apply { bottomMargin = context.dp(8) })
+        } else if (installedVersion != null) {
+            root.addView(label(context, "安装身份未通过核验；如需卸载，请使用 Android 系统应用设置。", 11f, UiColors.muted),
+                LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         root.addView(actionButton("重新扫描", pale = true) { closePluginActions(showManager = true) },
             LinearLayout.LayoutParams(-1, context.dp(44)).apply { bottomMargin = context.dp(8) })
@@ -662,6 +671,8 @@ class OcrPreviewScreens(
 
     private fun requestPluginUninstall(packageName: String) {
         try {
+            val verified = managerSnapshot?.report?.plugins?.any { it.packageName == packageName } == true
+            require(manager.canUninstallPlugin(packageName, verified)) { "安装身份已变化，请重新扫描或使用系统设置" }
             activity.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")))
             pluginActionStatus?.text = "已打开 Android 卸载确认界面；返回后将重新扫描。"
         } catch (failure: Exception) {
@@ -699,7 +710,9 @@ class OcrPreviewScreens(
                     val old = managerSnapshot
                     val known = (report.plugins.map { it.packageName } + old?.catalog.orEmpty().map { it.packageName } + MAIN_PLUGIN_PACKAGE).distinct()
                     val versions = known.associateWith { manager.installedPluginVersionCode(it) }
-                    val snapshot = ManagerSnapshot(report, old?.catalog.orEmpty(), old?.catalogError, versions)
+                    val verified = report.plugins.map { it.packageName }.toSet()
+                    val uninstallable = known.filter { manager.canUninstallPlugin(it, it in verified) }.toSet()
+                    val snapshot = ManagerSnapshot(report, old?.catalog.orEmpty(), old?.catalogError, versions, uninstallable)
                     mainHandler.post {
                         if (disposed || previous !== pluginActionsDialog || previous?.isShowing != true) return@post
                         managerSnapshot = snapshot

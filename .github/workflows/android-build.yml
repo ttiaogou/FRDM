@@ -132,7 +132,20 @@ jobs:
             echo "FREEDOM_STABLE_SIGNING=CONFIGURED" >> "$GITHUB_ENV"
           fi
       - name: Build paired Main and OCR debug APKs
-        run: gradle --no-daemon --build-cache -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:assembleDebug :gesture:assembleDebug :observation:assembleDebug :runtime:assembleDebug :input:assembleDebug :message:assembleDebug :ocr-plugin-api:assembleDebug :ai:assembleDebug :ocr:assembleDebug :conversation:assembleDebug :transactions:assembleDebug :app:assembleDebug :ocr-plugin:assembleDebug
+        env:
+          ORG_GRADLE_PROJECT_ocrPluginCatalogUrl: ${{ vars.FREEDOM_OCR_CATALOG_URL }}
+          ORG_GRADLE_PROJECT_ocrPluginVersionCode: ${{ vars.FREEDOM_OCR_VERSION_CODE }}
+          ORG_GRADLE_PROJECT_ocrPluginVersionName: ${{ vars.FREEDOM_OCR_VERSION_NAME }}
+        run: |
+          set -euo pipefail
+          for key in ORG_GRADLE_PROJECT_ocrPluginVersionCode ORG_GRADLE_PROJECT_ocrPluginVersionName; do
+            if [[ -z "${!key}" ]]; then unset "$key"; fi
+          done
+          if [[ -n "${ORG_GRADLE_PROJECT_ocrPluginCatalogUrl:-}" && "$ORG_GRADLE_PROJECT_ocrPluginCatalogUrl" != https://* ]]; then
+            echo "OCR catalog URL must be HTTPS" >&2
+            exit 1
+          fi
+          gradle --no-daemon --build-cache -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:assembleDebug :gesture:assembleDebug :observation:assembleDebug :runtime:assembleDebug :input:assembleDebug :message:assembleDebug :ocr-plugin-api:assembleDebug :ai:assembleDebug :ocr:assembleDebug :conversation:assembleDebug :transactions:assembleDebug :app:assembleDebug :ocr-plugin:assembleDebug
       - name: Verify app graph does not include OCR SDK/model preparation
         shell: bash
         run: |
@@ -223,6 +236,35 @@ jobs:
           plugin_hash="$(sha256sum ocr-plugin-debug.apk | cut -d' ' -f1)"
           grep -Fx "app_sha256=$app_hash" evidence.txt
           grep -Fx "plugin_sha256=$plugin_hash" evidence.txt
+      - name: Generate OCR candidate catalog from checked APK evidence
+        env:
+          OCR_APK_URL: ${{ vars.FREEDOM_OCR_APK_URL }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          from urllib.parse import urlparse
+          root = pathlib.Path("ocr-paired-delivery")
+          evidence = dict(line.split("=", 1) for line in (root / "evidence.txt").read_text().splitlines())
+          package = re.search(r"name='([^']+)'", evidence["plugin"]).group(1)
+          version_code = int(re.search(r"versionCode='([0-9]+)'", evidence["plugin"]).group(1))
+          version_name = re.search(r"versionName='([^']+)'", evidence["plugin"]).group(1)
+          assert package == "com.freedom.ocr.plugin" and version_code > 0
+          assert re.fullmatch(r"[0-9a-f]{64}", evidence["plugin_sha256"])
+          url = os.environ.get("OCR_APK_URL", "").strip()
+          if url and (urlparse(url).scheme != "https" or not urlparse(url).hostname):
+              raise ValueError("OCR APK URL must be HTTPS")
+          # Candidate metadata only: no automatic publication and no runner-local signer promotion.
+          url = url if evidence["stable_signing"] == "CONFIGURED" else ""
+          catalog = {"schemaVersion": 1, "plugins": [{
+              "packageName": package, "pluginId": "freedom-paddle-ocr-pp-ocrv6-small",
+              "title": "Freedom OCR", "engine": "paddle-onnx", "variant": "v6-small",
+              "releases": [{"versionName": version_name, "versionCode": version_code,
+                            "apkUrl": url, "sha256": evidence["plugin_sha256"]}]
+          }]}
+          (root / "ocr-plugin-catalog.candidate.json").write_text(json.dumps(catalog, indent=2) + "\n")
+          if not url:
+              print("::warning::OCR candidate not installable online: stable signing or authorized APK URL missing")
+          PY
       - name: Upload Freedom debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -237,6 +279,7 @@ jobs:
           path: |
             ocr-paired-delivery/*.apk
             ocr-paired-delivery/evidence.txt
+            ocr-paired-delivery/ocr-plugin-catalog.candidate.json
           if-no-files-found: error
           retention-days: 14
 
