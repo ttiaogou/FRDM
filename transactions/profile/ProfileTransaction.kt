@@ -126,7 +126,10 @@ class ProfileTransaction(
             if (readout == null) {
                 if (!entry.submitted) {
                     val source = nav.read(auth, origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                    val target = avatar(source) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val target = avatar(source) ?: run {
+                        runtime.reportPageFault(auth, "PROFILE_AVATAR_UNAVAILABLE")
+                        return ProfileResult(ProfileOutcome.RETRYABLE)
+                    }
                     if (nav.tap(auth, source, target, entry) == GestureStatus.NOT_DISPATCHED)
                         return ProfileResult(ProfileOutcome.RETRYABLE)
                 }
@@ -144,7 +147,10 @@ class ProfileTransaction(
                     profileWindow = current.window.windowId
                     var found = profileId(surface)
                     if (found.value == null && !found.conflict && !scroll.submitted) {
-                        val viewport = profileViewport(surface) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                        val viewport = profileViewport(surface) ?: run {
+                            runtime.reportPageFault(auth, "PROFILE_VIEWPORT_UNAVAILABLE")
+                            return ProfileResult(ProfileOutcome.RETRYABLE)
+                        }
                         if (nav.swipeUp(auth, current, viewport, scroll) == GestureStatus.NOT_DISPATCHED)
                             return ProfileResult(ProfileOutcome.RETRYABLE)
                         val fresh = nav.read(auth) { profileSurface(it) != null && it.window.windowId == profileWindow &&
@@ -162,6 +168,8 @@ class ProfileTransaction(
                 }
             }
             val result = checkNotNull(readout)
+            if (result.outcome in setOf(ProfileOutcome.CONFLICT, ProfileOutcome.MISSING))
+                runCatching { runtime.reportPageFault(auth, "PROFILE_ID_" + result.outcome.name) }
             val returned = nav.returnTo(auth, ReturnSource.PROFILE, back,
                 { it.window.windowId == profileWindow && profileSurface(it) != null }, origin)
                 ?: return result

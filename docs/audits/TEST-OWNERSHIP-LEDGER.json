@@ -104,7 +104,8 @@
         "authorizedAttachmentBytesAreVerifiedStoredAndBadHashIsNotAvailable",
         "onlyPersistedConfirmedNormalCycleReplacesPriorAcrossSessions",
         "exportIncludesVerifiedAttachmentPayloadAndMarksDamagedReference",
-        "snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure"
+        "snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure",
+        "explicitSceneResultLinksFaultAndEndsCollectionWithoutClaimingRecovery"
       ]
     },
     {
@@ -171,6 +172,7 @@
         "stoppedOrRevokedChildrenCannotReturnOrReacquire",
         "editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch",
         "screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture",
+        "explicitFaultSceneUsesOnlyCurrentAuthorizedTargetAndRejectsChangedRevision",
         "coordinatesComeFromCurrentBoundHostAndRejectStaleOrCopiedEvidence"
       ]
     },

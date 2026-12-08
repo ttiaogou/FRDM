@@ -136,7 +136,8 @@ internal class ObservationPipeline(
                 if (pending.normal) normalQueued++
                 accepted++
                 queueHighWater = maxOf(queueHighWater, queue.size)
-                ObservationSubmission.Accepted(event.eventId, event.sequence)
+                ObservationSubmission.Accepted(event.eventId, event.sequence,
+                    event.incident?.takeIf { it.state == com.freedom.observation.event.ObservationIncidentState.OPEN }?.incidentId)
             }
         } catch (_: Exception) {
             synchronized(lock) { internalFailures++ }

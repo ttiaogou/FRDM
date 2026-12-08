@@ -776,6 +776,40 @@ class ObservationTest {
         }
     }
 
+    @Test fun explicitSceneResultLinksFaultAndEndsCollectionWithoutClaimingRecovery() {
+        val root = Files.createTempDirectory("obs-fault-scene-link").toFile()
+        Observation(root, FakeClock(), startWorker = false).use { observation ->
+            val base = ObservationCorrelation(runId = "run-1", taskId = "task-1", transactionId = "transaction-1", generation = 1)
+            val prior = observation.submit(record("before").copy(correlation = base)) as ObservationSubmission.Accepted
+            val correlation = base.copy(requestId = "fault-scope-1")
+            val failure = record("fault", ObservationLevel.WARN).copy(correlation = correlation,
+                result = ObservationResult.FAILURE,
+                exception = ObservationException("runtime.page_fault", "PAGE_MATCH_UNCONFIRMED",
+                    ObservationFailureClass.UNKNOWN, "PAGE_FAULT"))
+            val fault = observation.submit(failure) as ObservationSubmission.Accepted
+            val incidentId = requireNotNull(fault.incidentId)
+            val result = record("scene", ObservationLevel.WARN).copy(correlation = correlation.copy(parentEventId = fault.eventId),
+                result = ObservationResult.UNKNOWN, incidentEndId = incidentId, incidentEndReason = "SCENE_COLLECTION_ENDED",
+                attachments = listOf(ObservationAttachment("screenshot", "screenshot.jpg", "image/jpeg", 0,
+                    availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "STALE")))
+            val accepted = observation.submit(result) as ObservationSubmission.Accepted
+            val event = observation.recent().last()
+            assertEquals(fault.eventId, event.correlation.parentEventId)
+            assertEquals(incidentId, event.incident!!.incidentId)
+            assertEquals(ObservationIncidentState.ENDED, event.incident.state)
+            assertEquals("SCENE_COLLECTION_ENDED", event.incident.finishReason)
+            assertEquals(listOf(prior.eventId, fault.eventId, accepted.eventId), event.incident.evidenceEventIds)
+            assertEquals(ObservationResult.UNKNOWN, event.result)
+            assertEquals(AttachmentAvailability.NOT_AVAILABLE, event.attachments.single().availability)
+            assertEquals("STALE", event.attachments.single().missingReason)
+            assertNull(accepted.incidentId)
+            val next = observation.submit(failure.copy(correlation = base.copy(requestId = "fault-scope-2"))) as ObservationSubmission.Accepted
+            assertNotNull(next.incidentId)
+            assertNotEquals(incidentId, next.incidentId)
+        }
+        root.deleteRecursively()
+    }
+
     private fun retainedEvents(session: File): List<ObservationEvent> =
         session.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".jsonl") }
             .flatMap { file -> file.readLines().map(ObservationCodec::decode) }.sortedBy { it.sequence }

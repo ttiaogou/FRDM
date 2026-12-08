@@ -84,11 +84,74 @@ class PublicRuntimeImpl(
                            missing: Boolean = false) {
         val sink = observationSink ?: return
         runCatching {
+            val sceneRequested = missing && outcome in setOf(RuntimeFactOutcome.FAILURE, RuntimeFactOutcome.UNKNOWN) &&
+                kind in setOf(RuntimeFactKind.PAGE_UNAVAILABLE, RuntimeFactKind.PAGE_FAULT,
+                    RuntimeFactKind.ACTION_GUARD_DENIED, RuntimeFactKind.ACTION_RESULT, RuntimeFactKind.ACTION_SUBMISSION)
+            val scope = if (sceneRequested && running && run == generation && currentAuthorizationLocked() === owner)
+                runCatching { accessibility.status() }.getOrNull() else null
+            val expectedWindow = evidence?.window
+            val exactPage = evidence?.takeIf { value -> scope != null && value.generation.value == run &&
+                value.connectionGeneration == scope.connectionGeneration && value.configurationGeneration == scope.configurationGeneration &&
+                value.windowRevision == scope.windowRevision }?.version
+            val faultAt = System.nanoTime()
+            val actionAtFault = pendingAction
+            val faultScene: (() -> RuntimeFaultScene)? = if (sceneRequested) ({
+                if (scope == null) missingScene(ReadRejection.STALE)
+                else readFaultScene(scope, run, owner, expectedWindow, faultAt, actionAtFault, exactPage)
+            }) else null
             sink(RuntimeFact(kind, outcome, run, reason, taskId, diagnosticId(owner?.token),
                 diagnosticId(actionId), evidence?.version, evidence?.window?.windowId,
-                evidence?.connectionGeneration ?: platform?.takeIf { run == generation }?.connectionGeneration,
-                evidence?.configurationGeneration ?: platform?.takeIf { run == generation }?.configurationGeneration,
-                evidence?.windowRevision ?: platform?.takeIf { run == generation }?.windowRevision?.takeIf { it >= 0 }, missing))
+                scope?.connectionGeneration ?: evidence?.connectionGeneration ?: platform?.takeIf { run == generation }?.connectionGeneration,
+                scope?.configurationGeneration ?: evidence?.configurationGeneration ?: platform?.takeIf { run == generation }?.configurationGeneration,
+                scope?.windowRevision ?: evidence?.windowRevision ?: platform?.takeIf { run == generation }?.windowRevision?.takeIf { it >= 0 }, missing, faultScene))
+        }
+    }
+
+    private fun missingScene(reason: ReadRejection) = RuntimeFaultScene(null,
+        AccessibilityReadResult.Rejected(reason), AccessibilityReadResult.Rejected(reason))
+
+    /** Reuse the one platform client, never block the runtime lock or follow a changed page. */
+    private fun readFaultScene(scope: AccessibilityStatus, run: Long, owner: OperationAuthorization?,
+                               expected: WindowSnapshot?, faultAt: Long, actionAtFault: PendingAction?, pageVersion: Long?): RuntimeFaultScene {
+        fun current() = synchronized(lock) {
+            running && !closed && generation == run && currentAuthorizationLocked() === owner &&
+                (pendingAction == null || pendingAction === actionAtFault)
+        } && accessibility.status() == scope && System.nanoTime() - faultAt <= 3_000_000_000L
+        scope.rejection()?.let { return missingScene(it) }
+        if (!current()) return missingScene(ReadRejection.STALE)
+        val window = when (val read = accessibility.activeWindow()) {
+            is AccessibilityReadResult.Success -> read.value
+            is AccessibilityReadResult.Partial -> return missingScene(read.reason)
+            is AccessibilityReadResult.Rejected -> return missingScene(read.reason)
+        }
+        if (!window.isActive || window.packageName != scope.target?.packageName ||
+            expected != null && expected.windowId != window.windowId || !current()) return missingScene(ReadRejection.STALE)
+        val nodes = accessibility.nodeSnapshot(window.windowId, includeText = false)
+        if (!current()) return missingScene(ReadRejection.STALE)
+        // A partial tree cannot establish a trustworthy screenshot redaction scope.
+        val image = if (nodes is AccessibilityReadResult.Success && !nodes.value.truncated)
+            accessibility.captureWindow(window, scope, window.bounds, ::current)
+        else AccessibilityReadResult.Rejected(ReadRejection.NODE_UNAVAILABLE)
+        var published = false
+        try {
+            val fresh = accessibility.activeWindow()
+            if (!current() || fresh !is AccessibilityReadResult.Success || fresh.value != window)
+                return missingScene(ReadRejection.STALE)
+            published = true
+            return RuntimeFaultScene(window, nodes, image, pageVersion?.takeIf { window == expected })
+        } finally {
+            if (!published) {
+                if (image is AccessibilityReadResult.Success) image.value.close()
+                if (image is AccessibilityReadResult.Partial) image.value.close()
+            }
+        }
+    }
+
+    override fun reportPageFault(authorization: OperationAuthorization, reason: String) {
+        if (!reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
+        synchronized(lock) {
+            if (running && !closed && currentAuthorizationLocked() === authorization && authorization.generation.value == generation)
+                factLocked(RuntimeFactKind.PAGE_FAULT, RuntimeFactOutcome.FAILURE, reason, owner = authorization, missing = true)
         }
     }
 
@@ -678,7 +741,8 @@ class PublicRuntimeImpl(
                             EditorOutcome.Unknown -> "EDITOR_WRITE_UNKNOWN"
                             is EditorOutcome.Rejected -> result.reason.name
                             is EditorOutcome.Text -> "EDITOR_UNEXPECTED_RESULT"
-                        }, evidence = evidence, owner = authorization)
+                        }, evidence = evidence, owner = authorization, missing = result == EditorOutcome.Unknown || result is EditorOutcome.Rejected &&
+                        result.reason in setOf(EditorOutcome.Reason.TARGET_LOST, EditorOutcome.Reason.CONTENT_CONFLICT, EditorOutcome.Reason.NOT_WRITTEN))
                     if (result == EditorOutcome.Accepted || result == EditorOutcome.Unknown) {
                         invalidateLocked()
                         scheduleLocked(0)
@@ -789,7 +853,7 @@ class PublicRuntimeImpl(
         synchronized(lock) {
             actionFactLocked(reservation, RuntimeFactKind.ACTION_SUBMISSION,
                 if (accepted) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.FAILURE,
-                if (accepted) "ACCEPTED_BY_ENGINE" else "ENGINE_REJECTED")
+                if (accepted) "ACCEPTED_BY_ENGINE" else "ENGINE_REJECTED", missing = !accepted)
             if (!accepted && pendingAction === reservation) pendingAction = null
         }
         if (accepted && synchronized(lock) { reservation.cancelRequested })

@@ -45,7 +45,8 @@ internal class ObservationIncidents {
             val candidates = active.values.filter {
                 if (record.incidentEndId != null) it.incidentId == record.incidentEndId &&
                     (correlation == null || correlationKey(it.correlation) == correlation)
-                else correlation != null && correlationKey(it.correlation) == correlation
+                else correlation != null && correlationKey(it.correlation) == correlation &&
+                    (record.correlation.parentEventId == null || record.correlation.parentEventId in it.evidence)
             }
             val item = candidates.singleOrNull() ?: return Prepared(null) {}
             val evidence = ArrayDeque(item.evidence)
@@ -63,7 +64,12 @@ internal class ObservationIncidents {
         val existing = active[key]
         val evidence = ArrayDeque(existing?.evidence.orEmpty())
         if (existing == null && correlation != null) {
-            prior.asSequence().filter { correlationKey(it.correlation) == correlation }
+            val base = correlationKey(record.correlation.copy(requestId = null))
+            prior.asSequence().filter { previous ->
+                correlationKey(previous.correlation) == correlation ||
+                    (record.correlation.requestId != null && previous.correlation.requestId == null &&
+                        base != null && correlationKey(previous.correlation) == base)
+            }
                 .distinctBy { it.eventId }.sortedBy { it.sequence }.toList().takeLast(MAX_EVIDENCE - 1)
                 .forEach { appendEvidence(evidence, it.eventId) }
         }

@@ -241,7 +241,7 @@ internal class ObservationExporter(private val root: File, private val store: Ob
                 append("Runtime accepted=${stats.accepted}; processed=${stats.processed}; queueDrops=${stats.queueDrops}; ")
                 append("storageDrops=${stats.storageDrops}; persistenceFailures=${stats.persistenceFailures}; internalFailures=${stats.internalFailures}; historyEvictions=${stats.historyEvictions}; normalCycleRetired=${stats.normalCycleRetired}; attachmentFailures=${stats.attachmentFailures}\n")
                 append("Verified attachments exported: ${attachmentRefs.size}; bytes: $attachmentBytes\n")
-                append("Missing or unauthorized payloads are explicitly marked. Observation does not capture screenshots, OCR or node trees itself.\n")
+                append("Scene images and node trees are supplied by authorized producers; missing or unauthorized payloads are explicitly marked.\n")
             }
             digests += writeEntry(zip, "summary.txt") { it.write(summary.toByteArray(StandardCharsets.UTF_8)) }
             val manifest = manifestJson(snapshots, ranges.values.toList(), digests, corruptCount,
@@ -299,7 +299,7 @@ internal class ObservationExporter(private val root: File, private val store: Ob
         "incidentIndexOmitted" to incidentIndexOmitted,
         "lossCheckpointColumns" to listOf("queueDrops", "invalidInputs", "internalFailures", "persistenceFailures",
             "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures"),
-        "missing" to listOf("screenshots_not_captured_by_observation", "node_trees_not_captured_by_observation")
+        "missing" to if (attachmentsMissing > 0) listOf("unavailable_attachment_references") else emptyList<String>()
     )) + "\n"
 
     private fun incidentIndex(event: ObservationEvent): Map<String, Any?> {

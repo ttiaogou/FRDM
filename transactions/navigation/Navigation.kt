@@ -109,6 +109,7 @@ internal class Navigation(private val runtime: PublicRuntime) {
             if (page != null && accept(page) && runtime.isPageCurrent(auth, page)) return page
             if (index < 4) Thread.sleep(Random.nextLong(500, 701))
         }
+        if (active(auth)) runtime.reportPageFault(auth, "PAGE_MATCH_UNCONFIRMED")
         return null
     }
 
@@ -148,7 +149,10 @@ internal class Navigation(private val runtime: PublicRuntime) {
                 is ActionResult.Submitted -> Unit
             }
             return try { p.result.get(8, TimeUnit.SECONDS) }
-            catch (_: TimeoutException) { GestureStatus.UNKNOWN }
+            catch (_: TimeoutException) {
+                if (active(auth)) runtime.reportPageFault(auth, "ACTION_RECEIPT_TIMEOUT")
+                GestureStatus.UNKNOWN
+            }
         } finally {
             // Keep a late receipt available until this exact action is replaced. A timed-out
             // action stays reserved; subsequent execution can read but never blindly replay.
@@ -163,8 +167,8 @@ internal class Navigation(private val runtime: PublicRuntime) {
         val page = read(auth) { destinationOnly(it) || sourceMatches(it) && !destination(it) } ?: return null
         if (destinationOnly(page)) return confirmed(auth, destinationOnly)
         if (!step.submitted) {
-            val tree = PageTree.read(page) ?: return null
-            val target = backControl(tree, source) ?: return null
+            val tree = PageTree.read(page) ?: run { runtime.reportPageFault(auth, "RETURN_TREE_UNAVAILABLE"); return null }
+            val target = backControl(tree, source) ?: run { runtime.reportPageFault(auth, "RETURN_CONTROL_UNAVAILABLE"); return null }
             if (tap(auth, page, target, step) == GestureStatus.NOT_DISPATCHED) return null
         }
         // Even completed physical gestures are not a return receipt.

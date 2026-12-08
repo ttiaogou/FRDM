@@ -410,6 +410,16 @@ class MessageTransaction(
                 catch (_: Exception) { MessageResult(MessageOutcome.RETRYABLE, "STORAGE_UNCONFIRMED") }
         } finally { waiting = null }
         try {
+            // Explicit page-related outcomes only; storage, AI and normal cancellations never capture.
+            if (result.reason in setOf("LATEST_IDENTITY_NOT_PROVEN", "COMPOSER_UNAVAILABLE", "REMAINDER_CHECKPOINT_NOT_PROVEN",
+                    "UNREAD_COUNT_NOT_PROVEN", "LATEST_UNREAD_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT",
+                    "BEFORE_INPUT_UNAVAILABLE", "CONVERSATION_CHANGED", "INPUT_CONTENT_CONFLICT",
+                    "BEFORE_SEND_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE", "COORDINATES_UNAVAILABLE",
+                    "FINAL_INPUT_NOT_VERIFIED", "FINAL_EVIDENCE_STALE", "SEND_NOT_CONFIRMED",
+                    "READ_ONLY_RECOVERY_UNCONFIRMED") ||
+                result.reason.startsWith("INPUT_") && result.reason !in setOf("INPUT_CANCELLED", "INPUT_BUSY")) {
+                runCatching { runtime.reportPageFault(auth, result.reason) }
+            }
             // Only same-page handoff. Navigation to the list belongs to the actual conversation child.
             handoff = Handoff(auth, result)
             val returned = try { handBack(auth, result) } catch (_: Exception) { result }

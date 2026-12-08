@@ -107,7 +107,7 @@ enum class RuntimeFactKind {
     STARTED, STOPPED, PLATFORM_CHANGED, PAGE_AVAILABLE, PAGE_INVALIDATED, PAGE_UNAVAILABLE,
     ADMISSION, OWNERSHIP_RELEASED, CHILD_AUTHORIZED, CHILD_RESULT_CONSUMED, CHILD_RESULT_REJECTED,
     ACTION_REQUESTED, ACTION_SUBMISSION, ACTION_GUARD_DENIED, ACTION_RESULT, ACTION_CHANNEL_RELEASED,
-    ACTION_CANCEL_REQUESTED, CALLBACK_FAILED
+    ACTION_CANCEL_REQUESTED, CALLBACK_FAILED, PAGE_FAULT
 }
 enum class RuntimeFactOutcome { SUCCESS, FAILURE, CANCELLED, UNKNOWN }
 
@@ -124,7 +124,17 @@ data class RuntimeFact(
     val connectionGeneration: Long?,
     val configurationGeneration: Long?,
     val windowRevision: Long?,
-    val evidenceMissing: Boolean = false
+    val evidenceMissing: Boolean = false,
+    /** Explicit page-fault request. The read capability is short-lived, never persisted. */
+    val faultScene: (() -> RuntimeFaultScene)? = null
+)
+
+/** Detached, scoped diagnostic read. The consumer owns and closes any successful image. */
+data class RuntimeFaultScene(
+    val window: WindowSnapshot?,
+    val nodes: AccessibilityReadResult<NodeSnapshot>,
+    val screenshot: AccessibilityReadResult<WindowImage>,
+    val pageVersion: Long? = null
 )
 
 interface PublicRuntime : AutoCloseable {
@@ -157,6 +167,8 @@ interface PublicRuntime : AutoCloseable {
         AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
     /** Checks original page evidence, not only continued ownership. */
     fun isPageCurrent(authorization: OperationAuthorization, evidence: PageSnapshot): Boolean = false
+    /** Producer explicitly reports a page-related failure before recovery/return; not a business decision. */
+    fun reportPageFault(authorization: OperationAuthorization, reason: String) = Unit
     /** Uses the existing physical host's coordinate snapshot under current page ownership. */
     fun gestureCoordinates(authorization: OperationAuthorization, evidence: PageSnapshot): GestureCoordinateContext? = null
     override fun close()

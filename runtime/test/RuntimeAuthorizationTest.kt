@@ -351,6 +351,50 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun explicitFaultSceneUsesOnlyCurrentAuthorizedTargetAndRejectsChangedRevision() {
+        val source = RuntimePageObservationTest.Source()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            val business = Business("fault-scene")
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            assertTrue(facts.filter { it.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.PAGE_AVAILABLE, RuntimeFactKind.ADMISSION) }
+                .all { it.faultScene == null })
+            runtime.reportPageFault(lease.copy(), "PAGE_MATCH_UNCONFIRMED")
+            assertTrue(facts.none { it.kind == RuntimeFactKind.PAGE_FAULT })
+            var called = 0
+            source.captureCall = { guard ->
+                called++
+                assertTrue(guard())
+                AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+            }
+            runtime.reportPageFault(lease, "PAGE_MATCH_UNCONFIRMED")
+            val fact = facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }
+            assertEquals(lease.generation.value, fact.generation)
+            val scene = requireNotNull(fact.faultScene).invoke()
+            assertEquals(source.window, scene.window)
+            assertNull((scene.nodes as AccessibilityReadResult.Success<NodeSnapshot>).value.text)
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR), scene.screenshot)
+            assertEquals(1, called)
+            runtime.reportPageFault(lease, "RETURN_CONTROL_UNAVAILABLE")
+            val next = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultScene)
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            val stale = next()
+            assertNull(stale.window)
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), stale.nodes)
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), stale.screenshot)
+            assertEquals(1, called)
+            runtime.stop()
+            val count = facts.count { it.kind == RuntimeFactKind.PAGE_FAULT }
+            runtime.reportPageFault(lease, "PAGE_MATCH_UNCONFIRMED")
+            assertEquals(count, facts.count { it.kind == RuntimeFactKind.PAGE_FAULT })
+            assertTrue(facts.filter { it.kind == RuntimeFactKind.STOPPED }.all { it.faultScene == null })
+        }
+    }
+
     @Test fun coordinatesComeFromCurrentBoundHostAndRejectStaleOrCopiedEvidence() {
         val source = RuntimePageObservationTest.Source()
         PublicRuntimeImpl(source).use { runtime ->

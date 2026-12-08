@@ -18,7 +18,7 @@ enum class ObservationRejectReason {
 }
 
 sealed class ObservationSubmission {
-    data class Accepted(val eventId: String, val sequence: Long) : ObservationSubmission()
+    data class Accepted(val eventId: String, val sequence: Long, val incidentId: String? = null) : ObservationSubmission()
     data class Rejected(val reason: ObservationRejectReason) : ObservationSubmission()
 }
 

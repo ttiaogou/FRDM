@@ -130,9 +130,12 @@ class ConversationTransaction(
                 if (!entry.submitted) {
                     val page = nav.read(auth, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
                     val tree = PageTree.read(page) ?: return retry("SOURCE_INCOMPLETE")
-                    val target = selected.locateSelectedRow(page) ?: return retry("SELECTED_ROW_NOT_FOUND")
+                    val target = selected.locateSelectedRow(page) ?: run {
+                        runtime.reportPageFault(auth, "SELECTED_ROW_NOT_FOUND")
+                        return retry("SELECTED_ROW_NOT_FOUND")
+                    }
                     val exact = tree.entries.singleOrNull { it.node === target && tree.usable(it) && target.clickable }
-                        ?: return retry("SELECTED_ROW_NOT_ACTIONABLE")
+                        ?: run { runtime.reportPageFault(auth, "SELECTED_ROW_NOT_ACTIONABLE"); return retry("SELECTED_ROW_NOT_ACTIONABLE") }
                     if (nav.tap(auth, page, exact.node.bounds, entry) == GestureStatus.NOT_DISPATCHED)
                         return retry("ENTRY_NOT_DISPATCHED")
                 }
