@@ -49,5 +49,6 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 现有工作流保留 ACC 已启用的架构、测试与 Main APK Job，增加 observation 编译、单测、报告上传及 CodeQL 编译任务；CodeQL 和 OCR Job 继续按主线条件禁用。
 - D 整合前本地验证：Gradle 完整回归成功；gesture 6/6、observation 22/22、app 6/6，无失败/错误/跳过。Python 架构交付测试 5/5，唯一检测器及 Gradle 报告核验通过。APK：`app/build/outputs/apk/debug/app-debug.apk`，1,097,472 bytes。
 - T14 删除隔离模拟已通过：在独立 worktree 删除 `observation/`（含测试）、移除模块注册、app 依赖、宿主/导出接线、检测及 CI 接入后，原 gesture 6/6、app 6/6、APK、5 项 Python 架构测试、`verify.py` 与 `--gradle-results` 均通过；临时 worktree 已清理，模拟删除未提交。此模拟针对远端 ACC 合入前基线，需在集成后复验。
-- 尚待：远端 ACC 集成后的完整回归、T14 复验、推送及 CI。设备不可用：没有 emulator，adb daemon 因只读 `/home/agent/.android` 无法启动；真机授权、SAF 文件选择器和进程强杀均 NOT_RUN。
+- 整合最新 main 的完整回归成功：accessibility 2/2、gesture 10/10、observation 22/22、app 6/6；13 项 Python 架构测试通过，`verify.py` 与 `--gradle-results` 均通过。整合版 APK 为 1,130,401 bytes，SHA-256 `5531fac5c31ace55d2d0a6060d63485a9bd096f53bf5ff68ed7e0fff1ae91060`。修复了 ACC 导出界面构造参数与 OBS 回调的集成编译错误（命名参数）。
+- 尚待：最新 main 上 T14 复验、推送及 CI。设备不可用：没有 emulator，adb daemon 因只读 `/home/agent/.android` 无法启动；真机授权、SAF 文件选择器和进程强杀均 NOT_RUN。
 - 最终按任务书定义：设备验证缺失时为 `OBS_BLOCKED`，不得核销。

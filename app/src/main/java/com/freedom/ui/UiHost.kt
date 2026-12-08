@@ -70,5 +70,5 @@ class UiHost(context: Context, private val onExport: () -> Unit) : FrameLayout(c
         ).show()
     }
 
-    private fun showExport() { ExportPreview(context, onExport).show() }
+    private fun showExport() { ExportPreview(context, onExport = onExport).show() }
 }
