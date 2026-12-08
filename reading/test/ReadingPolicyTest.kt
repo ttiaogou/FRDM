@@ -1,0 +1,80 @@
+package com.freedom.reading
+
+import org.junit.Test
+import kotlin.random.Random
+
+class ReadingPolicyTest {
+    @Test fun richnessBoundariesAndSaturation() {
+        check(ReadingPolicy.assess(ReadingContent()).tier == Richness.SIMPLE)
+        check(ReadingPolicy.assess(ReadingContent(0, 0, 0, 0, 0)).score == 0.0)
+        check(ReadingPolicy.assess(ReadingContent(imageCount = 9)).tier == Richness.MODERATE)
+        check(ReadingPolicy.assess(ReadingContent(imageCount = 9, commentCount = 100)).tier == Richness.RICH)
+        check(ReadingPolicy.assess(ReadingContent(commentCharacters = 200, imageCount = 9, commentCount = 100)).tier == Richness.VERY_RICH)
+        check(ReadingPolicy.assess(ReadingContent(300, imageCount = 9)).tier == Richness.RICH)
+        check(ReadingPolicy.assess(ReadingContent(300, 200, 9)).tier == Richness.VERY_RICH)
+        val huge = ReadingContent(Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE)
+        check(ReadingPolicy.assess(huge).score == 100.0)
+        check(runCatching { ReadingContent(bodyCharacters = -1) }.isFailure)
+        check(ReadingContent().bodyCharacters == null)
+    }
+
+    @Test fun commentDecisionUsesSameScore() {
+        check(!ReadingPolicy.assess(ReadingContent(commentCount = 1)).readComments)
+        check(!ReadingPolicy.assess(ReadingContent(bodyCharacters = 300, commentCount = 9)).readComments)
+        check(ReadingPolicy.assess(ReadingContent(imageCount = 9, commentCount = 10)).readComments)
+        check(ReadingPolicy.assess(ReadingContent(300, 200, commentCount = 1)).readComments)
+        check(!ReadingPolicy.assess(ReadingContent(300, 200, 9)).readComments)
+        check(!ReadingPolicy.assess(ReadingContent(300, 200, 9, 0)).readComments)
+    }
+
+    @Test fun verticalBudgetAndRandomTiming() {
+        for (tier in Richness.entries) {
+            val richness = ContentRichness(0.0, tier, false)
+            val samples = (0..999).map { seed -> ReadingPolicy.verticalPlan(richness, 300, Random(seed)) }
+            for (plan in samples) {
+                check(plan.totalMs in tier.minimumMs..tier.maximumMs)
+                check(plan.swipes.size in tier.swipes)
+                checkSchedule(plan.totalMs, plan.swipes)
+            }
+            check(samples.map { it.totalMs }.distinct().size > 1)
+            if (tier != Richness.SIMPLE) check(samples.map { it.swipes.first().startOffsetMs }.distinct().size > 1)
+            check(ReadingPolicy.verticalPlan(richness, Long.MAX_VALUE, Random(1)).swipes.isEmpty())
+        }
+        val rich = ReadingPolicy.assess(ReadingContent(300, 200, 9))
+        check(ReadingPolicy.verticalPlan(rich, 300, Random(9)) == ReadingPolicy.verticalPlan(rich, 300, Random(9)))
+    }
+
+    @Test fun imageBoundsAndUniqueReadingCount() {
+        for (total in listOf(1, 2, 3, 4, 6, 7, 9, 10, 100, Int.MAX_VALUE)) {
+            for (current in listOf(1, (total / 2).coerceAtLeast(1), total)) {
+                for (seed in 0..99) {
+                    val plan = ReadingPolicy.imagePlan(ImagePosition(current, total), 300, Random(seed))
+                    check(plan.targetImages in 1..minOf(8, total))
+                    var previous = current
+                    val visited = mutableSetOf(previous)
+                    for (turn in plan.turns) {
+                        check(turn.expectedIndex in 1..total)
+                        check(turn.expectedIndex == previous + if (turn.direction == ImageDirection.LEFT) 1 else -1)
+                        previous = turn.expectedIndex
+                        visited += previous
+                    }
+                    check(visited.size == plan.targetImages)
+                    checkSchedule(plan.totalMs, plan.turns.map { it.timing })
+                    if (total == 1) check(plan.turns.isEmpty() && plan.totalMs in 2_000..4_000)
+                }
+            }
+        }
+        val limited = ReadingPolicy.imagePlan(ImagePosition(2, 9), Long.MAX_VALUE, Random(4))
+        check(limited.targetImages == 1 && limited.turns.isEmpty())
+        check(runCatching { ImagePosition(0, 1) }.isFailure)
+    }
+
+    private fun checkSchedule(total: Long, swipes: List<TimedSwipe>) {
+        var previousEnd = 0L
+        for (swipe in swipes) {
+            check(swipe.startOffsetMs > previousEnd)
+            previousEnd = swipe.startOffsetMs + swipe.durationMs
+            check(previousEnd < total)
+        }
+    }
+}

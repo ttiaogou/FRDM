@@ -393,3 +393,22 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Reverse private messages dependency"):
             verify.private_messages_boundary(self.root)
 
+    def test_reading_rejects_platform_or_project_dependencies(self):
+        module = self.root / "reading"
+        for name in ("algorithm/ReadingPolicy.kt", "test/ReadingPolicyTest.kt"):
+            path = module / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("package com.freedom.reading", encoding="utf-8")
+        (self.root / "settings.gradle.kts").write_text('include(":reading")', encoding="utf-8")
+        build = module / "build.gradle.kts"
+        build.write_text('plugins { id("org.jetbrains.kotlin.jvm") }', encoding="utf-8")
+        verify.reading_boundary(self.root)
+        build.write_text('plugins { id("org.jetbrains.kotlin.jvm") }\ndependencies { implementation(project(":runtime")) }', encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Reading must not depend"):
+            verify.reading_boundary(self.root)
+        build.write_text('plugins { id("org.jetbrains.kotlin.jvm") }', encoding="utf-8")
+        candidate = module / "algorithm/ReadingPolicy.kt"
+        for code in ("import android.view.View", "import com.freedom.runtime.api.PublicRuntime", "val x = java.io.File(\"x\")"):
+            candidate.write_text(code, encoding="utf-8")
+            with self.subTest(code=code), self.assertRaises(AssertionError):
+                verify.reading_boundary(self.root)

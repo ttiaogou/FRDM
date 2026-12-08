@@ -62,10 +62,12 @@ def retire(root):
     run(root, sys.executable, "tools/architecture/verify.py")
 
     # All retained registered modules, plus actual host and independent OCR APK compilation.
-    modules = sorted({entry["report"].split("/build/")[0] for entry in data["gradle"]})
+    tasks = sorted({f":{module}:{report.split('/')[-1]}"
+                    for entry in data["gradle"]
+                    for module, report in [entry["report"].split("/build/", 1)]})
     run(root, "gradle", "--no-daemon", "--build-cache",
         f"-PfreedomOcrCacheDir={Path.home() / '.cache/freedom-ocr'}",
-        *[f":{module}:testDebugUnitTest" for module in modules],
+        *tasks,
         ":app:assembleDebug", ":ocr-plugin:assembleDebug")
     run(root, sys.executable, "tools/architecture/verify.py", "--gradle-results")
     apk = root / "app/build/outputs/apk/debug/app-debug.apk"

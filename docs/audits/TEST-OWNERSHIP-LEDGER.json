@@ -492,6 +492,18 @@
         "completeLargeInboxIsNotTruncatedAgainByTheBusiness",
         "admissionRejectionExplainsActualStructureWithoutRelaxingRules"
       ]
+    },
+    {
+      "path": "reading/test/ReadingPolicyTest.kt",
+      "owner": "B03",
+      "report": "reading/build/test-results/test",
+      "suite": "com.freedom.reading.ReadingPolicyTest",
+      "cases": [
+        "richnessBoundariesAndSaturation",
+        "commentDecisionUsesSameScore",
+        "verticalBudgetAndRandomTiming",
+        "imageBoundsAndUniqueReadingCount"
+      ]
     }
   ],
   "python": [
@@ -533,7 +545,8 @@
         "test_conversation_rejects_reverse_dependency_and_storage_bypass",
         "test_message_transaction_cannot_create_parallel_authority_or_module_owners",
         "test_private_messages_rejects_reverse_or_implementation_dependencies",
-        "test_private_messages_retirement_rejects_remaining_process_reference"
+        "test_private_messages_retirement_rejects_remaining_process_reference",
+        "test_reading_rejects_platform_or_project_dependencies"
       ]
     },
     {

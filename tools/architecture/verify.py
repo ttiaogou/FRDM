@@ -243,6 +243,7 @@ def architecture(root):
     conversation_boundary(root)
     transaction_boundary(root)
     private_messages_boundary(root)
+    reading_boundary(root)
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -645,6 +646,26 @@ def private_messages_boundary(root):
             if "build" in path.relative_to(root / other).parts or test_source(path.relative_to(root).as_posix()):
                 continue
             assert "com.freedom.business.privatemessages" not in code_without_comments(path.read_text(encoding="utf-8")), f"Reverse private messages dependency: {path}"
+
+
+def reading_boundary(root):
+    module = root / "reading"
+    assert '":reading"' in (root / "settings.gradle.kts").read_text(encoding="utf-8"), "Reading module not registered"
+    build = (module / "build.gradle.kts").read_text(encoding="utf-8")
+    assert 'id("org.jetbrains.kotlin.jvm")' in build, "Reading must remain a pure JVM module"
+    assert not re.search(r"\bproject\s*\(", build), "Reading must not depend on project modules"
+    required = module / "algorithm/ReadingPolicy.kt"
+    assert required.is_file(), "Missing public reading algorithm"
+    assert (module / "test/ReadingPolicyTest.kt").is_file(), "Missing B03 reading protection"
+    for path in module.rglob("*.kt"):
+        relative = path.relative_to(module)
+        if "build" in relative.parts or test_source(path.relative_to(root).as_posix()):
+            continue
+        assert relative.parts[0] == "algorithm", "Reading source ownership"
+        code = code_without_comments(path.read_text(encoding="utf-8"))
+        for imported in re.findall(r"^\s*import\s+([^\n]+)", code, re.M):
+            assert imported.startswith(("kotlin.", "com.freedom.reading.")), f"Reading external dependency: {imported}"
+        assert not re.search(r"\b(?:android\.|androidx\.|java\.(?:io|net|nio|util\.concurrent)\.|com\.freedom\.(?!reading(?:\.|\b)))", code), "Reading platform or reverse dependency"
 
 
 def main():
