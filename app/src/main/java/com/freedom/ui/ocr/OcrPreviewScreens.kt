@@ -112,7 +112,7 @@ class OcrPreviewScreens(
                     allowWake && canWakeFromDialog {
                         isManagerCurrent(token) && managerDialog?.window?.decorView?.hasWindowFocus() == true
                     }
-                })
+                }, correlationId = newOcrUiCorrelation())
             }.getOrElse { failure ->
                     OcrPluginDiscoveryReport(
                         emptyList(), 0, 0, 0, false,
@@ -168,11 +168,7 @@ class OcrPreviewScreens(
         val rows = pluginRows ?: return
         rows.removeAllViews()
         val report = snapshot.report
-        val status = when {
-            report.failureKind != null -> report.diagnosticMessage()
-            report.plugins.isNotEmpty() -> "已发现 ${report.plugins.size} 个兼容插件服务"
-            else -> report.diagnosticMessage()
-        }
+        val status = report.diagnosticMessage()
         val notes = buildList {
             if (report.failures.isNotEmpty()) add(report.failures.first())
             if (snapshot.catalogError != null) add("发行目录读取失败：${snapshot.catalogError}")
@@ -202,7 +198,7 @@ class OcrPreviewScreens(
             addPluginRow(
                 title = entry.title.ifBlank { entry.packageName },
                 detail = when {
-                    installedVersion != null -> "已安装 versionCode=$installedVersion，但服务未通过可信签名/协议兼容核验 · ${report.failureKind ?: "状态未验证"}"
+                    installedVersion != null -> installedOcrFailureDetail(installedVersion, report)
                     release == null -> "未安装 · 发行目录没有有效版本"
                     else -> "未安装 · 可获取 ${release.versionName}"
                 },
@@ -213,7 +209,7 @@ class OcrPreviewScreens(
             snapshot.installedVersions[MAIN_PLUGIN_PACKAGE]?.let { version ->
                 addPluginRow(
                     title = MAIN_PLUGIN_PACKAGE,
-                    detail = "已安装 versionCode=$version，但服务未通过可信签名/协议兼容核验 · ${report.failureKind ?: "状态未验证"}",
+                    detail = installedOcrFailureDetail(version, report),
                     packageName = MAIN_PLUGIN_PACKAGE,
                 )
             }
@@ -618,7 +614,7 @@ class OcrPreviewScreens(
             LinearLayout.LayoutParams(-1, context.dp(32)))
         pluginActionStatus = label(context, buildString {
             if (installed != null) append("已验证安装 ${installed.versionName} · ${if (installed.enabled) "已启用" else "已禁用"}")
-            else if (installedVersion != null) append("检测到安装 versionCode=$installedVersion，但服务未通过信任/协议核验。")
+            else if (installedVersion != null) append(installedOcrFailureDetail(installedVersion, snapshot?.report))
             else append("当前未发现已验证安装。")
             if (release != null) append("\n发行目录版本 ${release.versionName} (${release.versionCode})")
             else if (installer.catalogConfigured.not()) append("\n在线发行目录未配置。")
@@ -746,7 +742,7 @@ class OcrPreviewScreens(
                 val previous = pluginActionsDialog
                 val packageName = selectedPackage
                 worker.submit {
-                    val report = runCatching { manager.discoverInstalledPluginsWithDiagnostics() }
+                    val report = runCatching { manager.discoverInstalledPluginsWithDiagnostics(correlationId = newOcrUiCorrelation()) }
                         .getOrNull() ?: return@submit
                     val old = managerSnapshot
                     val known = (report.plugins.map { it.packageName } + old?.catalog.orEmpty().map { it.packageName } + MAIN_PLUGIN_PACKAGE).distinct()
@@ -830,6 +826,11 @@ internal fun formatOcrLines(lines: List<OcrLineResult>): String {
         if (lines.size > MAX_DISPLAYED_LINES) listOf("其余 ${lines.size - MAX_DISPLAYED_LINES} 行未在预览中展开。") else emptyList())
         .joinToString("\n\n")
 }
+
+internal fun installedOcrFailureDetail(version: Long, report: OcrPluginDiscoveryReport?): String =
+    "已安装 versionCode=$version · " + (report?.let {
+        listOfNotNull(it.failureKind?.name, it.diagnosticMessage()).joinToString(" · ")
+    } ?: "服务状态尚未核验")
 
 private fun newOcrUiCorrelation(): String = "ocr-ui-${UUID.randomUUID()}"
 

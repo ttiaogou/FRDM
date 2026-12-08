@@ -331,6 +331,7 @@
         "lifecyclePublishesOrderedOutcomesAndRejectsLateSuccessAfterTimeout",
         "failureRecoverySeparatesRetryFreshInputCancellationAndDeferral",
         "singlePluginDiscoveryReportsDistinctFailureBoundaries",
+        "managementBindAndWakeFactsRetainOnlyAllowedFields",
         "diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics",
         "fixedPluginSignalsMapToTheirExactFailureKinds",
         "cancellationTokenCannotRetireAnotherCallerOrItsSuccessor",
@@ -357,7 +358,9 @@
         "observationReceivesOnlyStructuredOcrFactsAndNoBusinessContext",
         "structuredOcrDiagnosticIsVisibleThroughExistingObservationExport",
         "observationKeepsFailureCancellationAndIncompleteDiagnosticsDistinct",
-        "completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity"
+        "completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity",
+        "installedBindFailureIsNotDescribedAsSignatureOrProtocolMismatch",
+        "managementBindFactsAreAcceptedByExistingObservation"
       ]
     },
     {

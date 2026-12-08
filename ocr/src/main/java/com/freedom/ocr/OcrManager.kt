@@ -100,6 +100,7 @@ data class OcrDiagnosticEvent(
     val previousState: OcrLifecycleState? = null,
     val stateSequence: Long? = null,
     val stateElapsedRealtimeMs: Long? = null,
+    val hostFacts: Map<String, String> = emptyMap(),
 )
 
 internal fun ocrDiagnosticOutcome(outcome: String): String = when {
@@ -127,6 +128,7 @@ internal fun ocrDiagnosticEventFromMessage(
     elapsedMsOverride: Long? = null,
     receivedRecordsOverride: Int? = null,
     droppedRecordsOverride: Int? = null,
+    trustedHostCallback: Boolean = false,
 ): OcrDiagnosticEvent {
     val code = Regex("^[A-Z][A-Z0-9_]{1,80}").find(message)?.value ?: "OCR_STATE_TRANSITION"
     val requestId = originalRequestId ?: Regex("(?:^|[;； :：])requestId=([A-Za-z0-9_.-]{1,96})(?=$|[;； ])")
@@ -143,7 +145,14 @@ internal fun ocrDiagnosticEventFromMessage(
     }
     val elapsedMs = elapsedMsOverride ?: Regex("(?:^|[; ])(?:durationMs|elapsedMs|pluginElapsedMs)=([0-9]{1,12})(?=$|[; ])")
         .find(message)?.groupValues?.getOrNull(1)?.toLongOrNull()
+    val hostFacts = if (trustedHostCallback) ocrHostDiagnosticFacts(code, message) else emptyMap()
     val outcome = ocrDiagnosticOutcome(reportedOutcome ?: when {
+        code == "OCR_BIND_RESULT" && hostFacts["bind_accepted"] == "false" -> "FAILURE"
+        code == "OCR_BIND_RESULT" && hostFacts["bind_accepted"] == "true" -> "SUCCESS"
+        code == "OCR_WAKE" && hostFacts["wake_result"]?.startsWith("WAKE_ACTIVITY_START_FAILED") == true -> "FAILURE"
+        code == "OCR_WAKE" && hostFacts["wake_result"]?.startsWith("WAKE_REJECTED_") == true -> "FAILURE"
+        code == "OCR_BIND_UNBIND" && hostFacts["unbind_succeeded"] == "false" -> "FAILURE"
+        code == "OCR_BIND_UNBIND" && hostFacts["unbind_succeeded"] == "true" -> "SUCCESS"
         failureKind != null -> failureKind.name
         phase?.endsWith("_FAILED") == true || levelOverride == "ERROR" -> "FAILURE"
         code.contains("EMPTY") -> "EMPTY"
@@ -182,14 +191,43 @@ internal fun ocrDiagnosticEventFromMessage(
         attempt = attempt,
         phase = phase,
         result = outcome,
-        failureKind = failureKind,
+        failureKind = failureKind ?: if (code == "OCR_BIND_RESULT" && hostFacts["bind_accepted"] == "false")
+            OcrPluginFailureKind.BIND_REJECTED else null,
         elapsedMs = elapsedMs,
         correlationId = correlationId,
         level = level,
         receivedRecords = receivedRecordsOverride ?: received,
         droppedRecords = droppedRecordsOverride ?: dropped,
         performanceFields = performance,
+        hostFacts = hostFacts,
     )
+}
+
+/** Only fixed host-produced enums, booleans and bounded counts; never retain raw diagnostic text. */
+internal fun ocrHostDiagnosticFacts(code: String, message: String): Map<String, String> = buildMap {
+    fun read(key: String): String? = Regex("(?:^|[; ])" + key + "=([A-Za-z0-9_]+)(?=$|[; ])")
+        .find(message)?.groupValues?.getOrNull(1)
+    fun bool(key: String, output: String) {
+        read(key)?.takeIf { it == "true" || it == "false" }?.let { put(output, it) }
+    }
+    when (code) {
+        "OCR_DISCOVERY" -> read("candidates")?.takeIf { it == "0" || it == "1" }?.let { put("candidate_count", it) }
+        "OCR_BIND_ATTEMPT" -> {
+            bool("exported", "service_exported")
+            bool("serviceEnabled", "service_enabled")
+            bool("packageEnabled", "package_enabled")
+            bool("stopped", "package_stopped")
+        }
+        "OCR_BIND_RESULT" -> bool("accepted", "bind_accepted")
+        "OCR_BIND_CALLBACK_CONNECTED" -> bool("alive", "binder_alive")
+        "OCR_BIND_UNBIND" -> bool("success", "unbind_succeeded")
+        "OCR_WAKE" -> read("result")?.takeIf { it in setOf(
+            "WAKE_SKIPPED_SERVICE_ONLY", "WAKE_REJECTED_UNTRUSTED_SIGNATURE",
+            "WAKE_REJECTED_DISABLED", "WAKE_SKIPPED_STOPPED_STATE_UNKNOWN",
+            "WAKE_ACTIVITY_START_REQUESTED", "WAKE_ACTIVITY_START_FAILED",
+        ) }?.let { put("wake_result", it) }
+        else -> Unit
+    }
 }
 
 /** Single-use recognition identity. Cancellation before admission cannot retire another request. */
@@ -762,11 +800,39 @@ class OcrManager private constructor(context: android.content.Context, hostVersi
         runCatching { retired?.close() }
     }
 
-    fun discoverInstalledPlugins(): List<InstalledOcrPlugin> = host.discoverInstalled()
+    fun discoverInstalledPlugins(): List<InstalledOcrPlugin> = discoverInstalledPluginsWithDiagnostics().plugins
 
     fun discoverInstalledPluginsWithDiagnostics(
         allowActivityWake: () -> Boolean = { false },
-    ): OcrPluginDiscoveryReport = host.discoverInstalledWithDiagnostics(allowActivityWake = allowActivityWake)
+        correlationId: String? = null,
+    ): OcrPluginDiscoveryReport {
+        val requestId = "scan-${requestSequence.incrementAndGet()}"
+        rememberCorrelation(requestId, correlationId)
+        emitFact("OCR_MANAGEMENT_SCAN_STARTED", requestId, phase = "DISCOVERY")
+        try {
+            val report = host.discoverInstalledWithDiagnostics(
+                allowActivityWake = allowActivityWake,
+                onDiagnostic = { message ->
+                    // Management owns a temporary probe, not the live recognition state machine.
+                    publishDiagnostic(ocrDiagnosticEventFromMessage(message,
+                        originalRequestId = requestId, correlationId = correlationId, trustedHostCallback = true))
+                },
+            )
+            emitFact("OCR_MANAGEMENT_SCAN_FINISHED", requestId, report.attempts.takeIf { it > 0 },
+                phase = "DISCOVERY", result = if (report.plugins.isNotEmpty()) "SUCCESS" else
+                    ocrDiagnosticOutcome((report.failureKind ?: OcrPluginFailureKind.UNKNOWN).name),
+                failureKind = report.failureKind ?: if (report.plugins.isEmpty()) OcrPluginFailureKind.UNKNOWN else null)
+            return report
+        } catch (failure: Exception) {
+            val kind = if (failure is InterruptedException) OcrPluginFailureKind.REQUEST_CANCELLED
+                else failure.asOcrPluginException().failureKind
+            emitFact("OCR_MANAGEMENT_SCAN_FINISHED", requestId, phase = "DISCOVERY",
+                result = ocrDiagnosticOutcome(kind.name), failureKind = kind)
+            throw failure
+        } finally {
+            requestCorrelations.remove(requestId)
+        }
+    }
 
     fun setPluginEnabled(packageName: String, enabled: Boolean) {
         val retired = synchronized(activeRequestLock) {
@@ -1022,7 +1088,7 @@ class OcrManager private constructor(context: android.content.Context, hostVersi
     }
 
     private fun emitDiagnostic(message: String, originalRequestId: String? = null) {
-        val event = ocrDiagnosticEventFromMessage(message, originalRequestId = originalRequestId)
+        val event = ocrDiagnosticEventFromMessage(message, originalRequestId = originalRequestId, trustedHostCallback = true)
         // Existing bounded host diagnostic callbacks retain their own request identity.
         publishDiagnostic(event.copy(correlationId = event.requestId?.let(requestCorrelations::get)))
     }

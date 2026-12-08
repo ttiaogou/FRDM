@@ -435,6 +435,25 @@ class OcrHostContractTest {
     }
 
     @Test
+    fun managementBindAndWakeFactsRetainOnlyAllowedFields() {
+        val bind = ocrDiagnosticEventFromMessage("OCR_BIND_RESULT attempt=2;accepted=false;message=/private/user", trustedHostCallback = true)
+        assertEquals(2, bind.attempt)
+        assertEquals("FAILURE", bind.result)
+        assertEquals(OcrPluginFailureKind.BIND_REJECTED, bind.failureKind)
+        assertEquals(mapOf("bind_accepted" to "false"), bind.hostFacts)
+        val attempt = ocrDiagnosticEventFromMessage("OCR_BIND_ATTEMPT attempt=2;exported=true;serviceEnabled=true;packageEnabled=true;stopped=false;uid=12345;lastUpdateTime=1234567890123", trustedHostCallback = true)
+        assertEquals("false", attempt.hostFacts["package_stopped"])
+        assertEquals(4, attempt.hostFacts.size)
+        val wake = ocrDiagnosticEventFromMessage("OCR_WAKE attempt=2;result=WAKE_ACTIVITY_START_REQUESTED component=ignored", trustedHostCallback = true)
+        assertEquals("WAKE_ACTIVITY_START_REQUESTED", wake.hostFacts["wake_result"])
+        assertEquals("INFO", wake.result)
+        assertTrue(ocrDiagnosticEventFromMessage("OCR_WAKE result=PRIVATE_VALUE", trustedHostCallback = true).hostFacts.isEmpty())
+        assertTrue(ocrDiagnosticEventFromMessage("OCR_STAGE accepted=false", trustedHostCallback = true).hostFacts.isEmpty())
+        assertFalse(bind.toString().contains("/private/user"))
+        assertTrue(ocrDiagnosticEventFromMessage("OCR_BIND_RESULT accepted=false").hostFacts.isEmpty())
+    }
+
+    @Test
     fun diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics() {
         assertTrue(OcrPluginDiagnosticWire.encode("INFO", 5, "OCR_ENGINE_STARTED") != null)
         assertNull(OcrPluginDiagnosticWire.encode("INFO", 5,

@@ -159,6 +159,37 @@ class OcrPreviewScreensContractTest {
         root.deleteRecursively()
     }
 
+    @Test
+    fun installedBindFailureIsNotDescribedAsSignatureOrProtocolMismatch() {
+        val report = com.freedom.ocr.OcrPluginDiscoveryReport(emptyList(), 2, 1, 1, true,
+            emptyList(), OcrPluginFailureKind.BIND_REJECTED)
+        val detail = installedOcrFailureDetail(1L, report)
+        assertTrue(detail.contains("BIND_REJECTED"))
+        assertTrue(detail.contains("绑定被拒绝"))
+        assertFalse(detail.contains("签名"))
+        val incompatible = installedOcrFailureDetail(1L, report.copy(failureKind = OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE))
+        assertTrue(incompatible.contains("不兼容"))
+        assertTrue(installedOcrFailureDetail(1L, null).contains("尚未核验"))
+    }
+
+    @Test
+    fun managementBindFactsAreAcceptedByExistingObservation() {
+        val root = Files.createTempDirectory("ocr-management-facts").toFile()
+        val observation = Observation(root)
+        try {
+            val source = event("FAILURE", "OCR_BIND_RESULT", OcrPluginFailureKind.BIND_REJECTED)
+                .copy(requestId = "scan-1", hostFacts = mapOf("bind_accepted" to "false"))
+            val record = ocrObservationRecord(source)
+            assertEquals("false", record.attributes["bind_accepted"])
+            assertEquals("scan-1", record.correlation.requestId)
+            assertEquals(ObservationResult.FAILURE, record.result)
+            assertTrue(observation.submit(record) is com.freedom.observation.api.ObservationSubmission.Accepted)
+        } finally {
+            observation.close()
+            root.deleteRecursively()
+        }
+    }
+
     private fun event(
         result: String,
         code: String,
