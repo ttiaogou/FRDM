@@ -189,7 +189,7 @@ def accessibility_entrypoints(root, paths):
             assert not re.search(r"\bAccessibilityService\b|android\.accessibilityservice\.\*", source), f"Platform service bypass: {path}"
         # Even the gesture host/dispatcher cannot declare another platform service or callback.
         if path != ACC_SERVICE:
-            assert not re.search(r"(?::|\bextends\s+)\s*(?:android\.accessibilityservice\.)?AccessibilityService\s*(?:\(|\{|,|$)|\b(?:onAccessibilityEvent|onServiceConnected)\s*\(", source, re.M), f"Duplicate accessibility entry: {path}"
+            assert not re.search(r"(?::\s*(?:android\.accessibilityservice\.)?AccessibilityService\s*(?:\(|\{)|\bextends\s+(?:android\.accessibilityservice\.)?AccessibilityService\b)|\b(?:onAccessibilityEvent|onServiceConnected)\s*\(", source, re.M), f"Duplicate accessibility entry: {path}"
         if path not in {ACC_SERVICE, ACC_API}:
             assert not re.search(r"\bFreedomAccessibilityService\b", source), f"Concrete service exposure: {path}"
         if path != ACC_QUERY:

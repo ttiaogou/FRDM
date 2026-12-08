@@ -17,6 +17,7 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 新增 6 个 Kotlin 及 4 个 Python 用例，原 17 项 Kotlin 保护保留；无障碍模块累计 23 项 Kotlin 用例，归属登记同步。覆盖事件范围、节点/敏感输入保护、重连容量、诊断隔离与聚合、全仓入口负例及 Manifest 契约。CI 保留五 Job，正式 APK Job 校验实际合并服务；仅标记 [acc-retirement] 的 push 在同一 Job 执行任务专属 T11 脚本，非每次 push 的新增常驻 Job。
 - T11 方案：`docs/tasks/active/accessibility-unified-entry/verify-retirement.py` 仅在 detached 临时 worktree 删除 accessibility/ 及 Gradle、两处现有 UI 接线、app 诊断宿主与注册、ACC 专属门禁/测试登记/CI/治理接线；保留 observation、gesture、app 和所有非 ACC 测试；重新运行 Python、Gradle 报告核验与 APK 构建，检查最终合并 Manifest 无服务；不提交模拟删除。以实际日志 ACC_T11_PASS 为证，当前 PENDING。
 - 验收矩阵：T01–T09 实现与静态合同/单测覆盖，实际本批 CI 及设备证据待核；T10 本批完整回归、APK PENDING；T11 PENDING；T12 NOT_RUN。真机/签名正式交付未验证，不可核销；现有 50ms 为软预算，Android IPC 和窗口树不具备可强制中断、原子快照保证。未在本地执行 Android Gradle 构建。
+- 首次 R3 CI 47966359302 的架构检查发现新门禁将合法 AccessibilityService 类型参数误判为第二服务；仅精确修正继承识别并补合法参数及真实继承反例，保持唯一服务与读取旁路保护；修复后 CI/T11 待核实。
 - 最终状态 ACC_BLOCKED：保留实际远端 CI 与 T11 结果核验，以及真机安装、授权/撤权、连接/重连、受控目标事件、窗口/节点、非目标隔离、进程重启和真实观测导出验证。RUN-01 实际接入须按当前公开 API；本任务不提前实现业务、手势执行或 runtime。
 
 ## OBS-01 A 批次

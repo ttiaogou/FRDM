@@ -82,12 +82,18 @@ class ModuleBoundariesTest(unittest.TestCase):
             "gesture/android/AndroidGestureDispatcher.kt": "service.dispatchGesture(d, c, h)",
             "gesture/execution/GestureEngine.kt": "platform.dispatchGesture(g, l, id)",
             "gesture/execution/GestureExecutionPort.kt": "fun dispatchGesture(g: Any)",
+            "accessibility/query/WindowQuery.kt": "class WindowQuery(private val service: AccessibilityService, val target: String)",
+            "gesture/android/AndroidGestureSystem.kt": "fun create(service: AccessibilityService, guard: Any) {}",
         }
         for path, content in allowed.items():
             candidate = self.root / path
             candidate.parent.mkdir(parents=True, exist_ok=True)
             candidate.write_text(content, encoding="utf-8")
         verify.accessibility_entrypoints(self.root, list(allowed))
+        query_path = "accessibility/query/WindowQuery.kt"
+        (self.root / query_path).write_text("class Another : AccessibilityService()", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Duplicate accessibility entry"):
+            verify.accessibility_entrypoints(self.root, [query_path])
         path = "gesture/execution/GestureEngine.kt"
         (self.root / path).write_text("other.dispatchGesture(g, l, id)", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Physical dispatch bypass"):
