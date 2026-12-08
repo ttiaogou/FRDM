@@ -3,6 +3,7 @@ package com.freedom.runtime.api
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NormalizedAccessibilityEvent
 import com.freedom.accessibility.api.WindowSnapshot
+import com.freedom.accessibility.api.WindowObstruction
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
@@ -196,7 +197,8 @@ data class RuntimeFact(
     /** Explicit page-fault request. The read capability is short-lived, never persisted. */
     val faultScene: (() -> RuntimeFaultScene)? = null,
     val businessId: String? = null,
-    val roundOutcome: RuntimeRoundOutcome? = null
+    val roundOutcome: RuntimeRoundOutcome? = null,
+    val obstruction: WindowObstruction? = null
 )
 
 /** Detached, scoped diagnostic read. The consumer owns and closes any successful image. */

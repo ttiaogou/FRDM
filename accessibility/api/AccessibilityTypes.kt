@@ -109,8 +109,24 @@ sealed interface AccessibilityReadResult<out T> {
     ) : AccessibilityReadResult<T>
 
     data class Rejected(
-        val reason: ReadRejection
+        val reason: ReadRejection,
+        val obstruction: WindowObstruction? = null
     ) : AccessibilityReadResult<Nothing>
+}
+
+/** Detached obstruction evidence, never a live window, package name or node label. */
+data class WindowObstruction(
+    val windowId: Int,
+    val windowType: Int,
+    val layer: Int,
+    val bounds: ScreenBounds,
+    val actionArea: ScreenBounds,
+    val rootOwner: Owner,
+    val visualizationTitle: Boolean,
+    val visualizationMarker: Boolean,
+    val verifiedVisualization: Boolean
+) {
+    enum class Owner { SELF, OTHER, UNKNOWN }
 }
 
 enum class ReadRejection { NOT_AUTHORIZED, AUTHORIZATION_UNKNOWN, NOT_CONFIGURED, INITIALIZING, CONFIGURATION_PENDING, NOT_TARGET, NO_WINDOW, DISCONNECTED, STALE, BUDGET_EXCEEDED, PLATFORM_ERROR, BUSY, CALLER_THREAD, SUBSCRIBER_LIMIT, WINDOW_PACKAGE_UNKNOWN, NODE_UNAVAILABLE, BUDGET_TIME, BUDGET_NODES, BUDGET_DEPTH, BUDGET_FIELD }

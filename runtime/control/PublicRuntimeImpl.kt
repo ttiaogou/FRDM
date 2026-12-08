@@ -104,7 +104,8 @@ class PublicRuntimeImpl(
         actionId: String? = null,
         run: Long = owner?.generation?.value ?: evidence?.generation?.value ?: generation,
         missing: Boolean = false,
-        roundOutcome: RuntimeRoundOutcome? = null
+        roundOutcome: RuntimeRoundOutcome? = null,
+        obstruction: WindowObstruction? = null
     ) {
         val sink = observationSink ?: return
         runCatching {
@@ -144,7 +145,8 @@ class PublicRuntimeImpl(
                         ?: platform?.takeIf { run == generation }?.configurationGeneration,
                     scope?.windowRevision ?: evidence?.windowRevision
                         ?: platform?.takeIf { run == generation }?.windowRevision?.takeIf { it >= 0 },
-                    missing, faultScene, owner?.businessId ?: lease?.takeIf { it.rootTaskId == taskId }?.businessId, roundOutcome
+                    missing, faultScene, owner?.businessId ?: lease?.takeIf { it.rootTaskId == taskId }?.businessId,
+                    roundOutcome, obstruction
                 )
             )
         }
@@ -226,10 +228,12 @@ class PublicRuntimeImpl(
         kind: RuntimeFactKind,
         outcome: RuntimeFactOutcome = RuntimeFactOutcome.SUCCESS,
         reason: String? = null,
-        missing: Boolean = false
+        missing: Boolean = false,
+        obstruction: WindowObstruction? = null
     ) = factLocked(
         kind, outcome, reason, action.page, action.authorization, action.taskId,
-        action.request.id, action.authorization.generation.value, missing
+        action.request.id, action.authorization.generation.value, missing,
+        obstruction = obstruction
     )
 
     private fun rejectAdmission(
@@ -985,7 +989,8 @@ class PublicRuntimeImpl(
                             is AccessibilityReadResult.Rejected -> validation.reason.name
                             else -> "WINDOW_CHECK_FAILED"
                         },
-                        true
+                        true,
+                        obstruction = (validation as? AccessibilityReadResult.Rejected)?.obstruction
                     )
                 }
                 return@GestureRequestGuard false

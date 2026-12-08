@@ -36,6 +36,26 @@ internal fun editorActualText(
     text: CharSequence?
 ): String? = if (showingHint) "" else text?.toString()?.takeIf { it.length <= 2000 }
 
+private const val VISUALIZATION_MARKER = "FRDM physical gesture visualization"
+
+/** The dedicated own-app root proves identity even if the platform omits the window title.
+ * A title alone, a foreign or absent root, or an interactive window can never grant an exception. */
+internal fun verifiedGestureVisualization(
+    windowId: Int,
+    windowType: Int,
+    active: Boolean,
+    focused: Boolean,
+    rootWindowId: Int?,
+    rootOwner: WindowObstruction.Owner,
+    markerMatches: Boolean,
+    rootInteractive: Boolean
+): Boolean =
+    windowType == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+        !active && !focused &&
+        rootWindowId == windowId &&
+        rootOwner == WindowObstruction.Owner.SELF &&
+        markerMatches && !rootInteractive
+
 /** Only this directory reads platform windows/nodes. Each invocation uses a fresh bounded read. */
 internal class WindowQuery(
     private val service: AccessibilityService,
@@ -166,12 +186,41 @@ internal class WindowQuery(
                     return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 val otherStamp = stamp(other)
                 if (otherStamp.layer <= current.layer || !intersects(otherStamp.bounds, area)) continue
-                // Only the existing app's specifically tagged non-touchable visualization is exempt.
-                val visualization = other.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
-                    android.os.Build.VERSION.SDK_INT >= 24 &&
-                    other.title?.toString() == "FRDM physical gesture visualization" &&
-                    packageOf(other) == service.packageName
-                if (!visualization || !allowVisualization) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
+                // Inspect only the candidate accessibility overlay root. Never copy foreign text.
+                // The sole TrailView uses an explicit identity marker and immutable NOT_TOUCHABLE
+                // and NOT_FOCUSABLE layout flags; other overlays cannot qualify by title alone.
+                val root = if (otherStamp.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY)
+                    other.root else null
+                val owner: WindowObstruction.Owner
+                val markerMatches: Boolean
+                val visualization: Boolean
+                try {
+                    val pkg = root?.packageName?.toString()
+                    owner = when (pkg) {
+                        null -> WindowObstruction.Owner.UNKNOWN
+                        service.packageName -> WindowObstruction.Owner.SELF
+                        else -> WindowObstruction.Owner.OTHER
+                    }
+                    markerMatches = owner == WindowObstruction.Owner.SELF &&
+                        root?.contentDescription?.toString() == VISUALIZATION_MARKER
+                    visualization = verifiedGestureVisualization(
+                        otherStamp.id, otherStamp.type, otherStamp.active, otherStamp.focused,
+                        root?.windowId, owner, markerMatches,
+                        root == null || root.isClickable || root.isLongClickable || root.isFocusable || root.isEditable
+                    )
+                } finally {
+                    root?.recycle()
+                }
+                if (!visualization || !allowVisualization) {
+                    if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    return@withWindows AccessibilityReadResult.Rejected(
+                        ReadRejection.NOT_TARGET,
+                        WindowObstruction(
+                            otherStamp.id, otherStamp.type, otherStamp.layer, otherStamp.bounds, area,
+                            owner, other.title?.toString() == VISUALIZATION_MARKER, markerMatches, visualization
+                        )
+                    )
+                }
             }
             if (!verify(before, list.size, listOf(expected.windowId)))
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)

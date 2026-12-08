@@ -187,6 +187,17 @@ class FreedomApplication : Application() {
             fact.connectionGeneration?.let { attributes["connection_generation"] = it.toString() }
             fact.configurationGeneration?.let { attributes["configuration_generation"] = it.toString() }
             fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
+            fact.obstruction?.let { blocked ->
+                attributes["blocked_window_id"] = blocked.windowId.toString()
+                attributes["blocked_window_type"] = blocked.windowType.toString()
+                attributes["blocked_window_layer"] = blocked.layer.toString()
+                attributes["blocked_window_bounds"] = with(blocked.bounds) { "$left,$top,$right,$bottom" }
+                attributes["action_area_bounds"] = with(blocked.actionArea) { "$left,$top,$right,$bottom" }
+                attributes["blocked_root_owner"] = blocked.rootOwner.name
+                attributes["blocked_visualization_title"] = blocked.visualizationTitle.toString()
+                attributes["blocked_visualization_marker"] = blocked.visualizationMarker.toString()
+                attributes["blocked_verified_visualization"] = blocked.verifiedVisualization.toString()
+            }
             val cycle = if (fact.businessId != null && fact.taskId != null) {
                 val phase = when (fact.kind) {
                     RuntimeFactKind.ADMISSION -> if (fact.outcome == RuntimeFactOutcome.SUCCESS) ObservationCyclePhase.START else ObservationCyclePhase.STEP

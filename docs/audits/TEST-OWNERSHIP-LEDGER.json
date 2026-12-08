@@ -154,7 +154,8 @@
         "foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot",
         "nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs",
         "editorHintIsNotDraftAndUnavailableTextIsNotInvented",
-        "fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit"
+        "fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit",
+        "onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard"
       ]
     },
     {

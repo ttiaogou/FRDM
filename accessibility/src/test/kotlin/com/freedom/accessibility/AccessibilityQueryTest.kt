@@ -6,6 +6,8 @@ import com.freedom.accessibility.query.editorActualText
 import com.freedom.accessibility.query.ReadBudget
 import com.freedom.accessibility.query.matchesTargetNode
 import com.freedom.accessibility.query.nodeTextAllowed
+import com.freedom.accessibility.query.verifiedGestureVisualization
+import android.view.accessibility.AccessibilityWindowInfo
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -116,6 +118,32 @@ class AccessibilityQueryTest {
         assertFalse(matchesTargetNode(null, 4, "target.app", 4))
         assertFalse(matchesTargetNode("foreign.app", 4, "target.app", 4))
         assertFalse(matchesTargetNode("target.app", 5, "target.app", 4))
+    }
+
+    @Test fun onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard() {
+        val self = WindowObstruction.Owner.SELF
+        val other = WindowObstruction.Owner.OTHER
+        val unknown = WindowObstruction.Owner.UNKNOWN
+        val overlay = AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+        fun verified(
+            type: Int = overlay,
+            active: Boolean = false,
+            focused: Boolean = false,
+            rootId: Int? = 7,
+            owner: WindowObstruction.Owner = self,
+            marker: Boolean = true,
+            interactive: Boolean = false
+        ) = verifiedGestureVisualization(7, type, active, focused, rootId, owner, marker, interactive)
+        assertTrue(verified())
+        assertFalse(verified(owner = unknown, rootId = null))
+        assertFalse(verified(owner = other))
+        assertFalse(verified(marker = false))
+        assertFalse(verified(rootId = 8))
+        assertFalse(verified(interactive = true))
+        assertFalse(verified(active = true))
+        assertFalse(verified(focused = true))
+        assertFalse(verified(type = AccessibilityWindowInfo.TYPE_SYSTEM))
+        assertFalse(verified(type = AccessibilityWindowInfo.TYPE_APPLICATION))
     }
 
     @Test fun nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs() {

@@ -288,7 +288,10 @@ internal class GestureTrailOverlay {
         init {
             isClickable = false
             isFocusable = false
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            // Expose only a fixed identity; the WindowManager overlay remains non-touchable.
+            // The final window guard must be able to verify its actual root and owner.
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+            contentDescription = "FRDM physical gesture visualization"
         }
 
         fun showCommand(
