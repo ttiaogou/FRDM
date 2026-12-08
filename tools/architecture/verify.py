@@ -163,6 +163,10 @@ def architecture(root):
     manifest_text = manifest.read_text(encoding="utf-8")
     if manifest_text.count("BIND_ACCESSIBILITY_SERVICE") != 1 or manifest_text.count("FreedomAccessibilityService") != 1:
         raise AssertionError("Accessibility service registration must be unique")
+    for source in accessibility.rglob("*.kt"):
+        text = source.read_text(encoding="utf-8")
+        if re.search(r"import com\.freedom\.(app|gesture|features)\.", text):
+            raise AssertionError(f"Accessibility foundation has a reverse dependency: {source}")
 
 
 def main():

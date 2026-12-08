@@ -1,6 +1,7 @@
 package com.freedom.accessibility.api
 
 import android.content.ComponentName
+import android.content.Intent
 
 data class AccessibilityTarget(val packageName: String) {
     init { require(packageName.isNotBlank() && packageName == packageName.trim()) }
@@ -69,4 +70,5 @@ interface AccessibilityClient {
     fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>>
     fun nodeSnapshot(windowId: Int, includeText: Boolean = false): AccessibilityReadResult<NodeSnapshot>
     fun accessibilitySettingsComponent(): ComponentName
+    fun accessibilitySettingsIntent(): Intent
 }

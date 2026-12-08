@@ -3,6 +3,7 @@ package com.freedom.accessibility.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
+import android.content.Intent
 import android.os.Handler
 import android.os.HandlerThread
 import android.provider.Settings
@@ -14,6 +15,10 @@ import com.freedom.accessibility.event.AccessibilityEventDispatcher
 import java.util.concurrent.atomic.AtomicLong
 
 class FreedomAccessibilityService : AccessibilityService() {
+    companion object {
+        @Volatile private var activeClient: AccessibilityClient? = null
+        fun currentClient(): AccessibilityClient? = activeClient
+    }
     private val connectionGeneration = AtomicLong(0)
     private val sequence = AtomicLong(0)
     private val configurationGeneration = AtomicLong(0)
@@ -38,6 +43,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         workerHandler = Handler(worker!!.looper)
         initialized = true
         connectionGeneration.incrementAndGet()
+        activeClient = client
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -52,11 +58,11 @@ class FreedomAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
-        stopWorker(); initialized = false; connectionGeneration.incrementAndGet(); return super.onUnbind(intent)
+        stopWorker(); initialized = false; activeClient = null; connectionGeneration.incrementAndGet(); return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        dispatcher.clear(); stopWorker(); initialized = false; connectionGeneration.incrementAndGet(); super.onDestroy()
+        dispatcher.clear(); stopWorker(); initialized = false; activeClient = null; connectionGeneration.incrementAndGet(); super.onDestroy()
     }
 
     private fun stopWorker() {
@@ -126,5 +132,6 @@ class FreedomAccessibilityService : AccessibilityService() {
             return try { AccessibilityReadResult.Success(copyNode(root, includeText, 0, Budget())) } finally { root.recycle() }
         }
         override fun accessibilitySettingsComponent() = ComponentName(this@FreedomAccessibilityService, FreedomAccessibilityService::class.java)
+        override fun accessibilitySettingsIntent() = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
     }
 }
