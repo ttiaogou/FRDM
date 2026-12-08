@@ -7,7 +7,6 @@ import com.freedom.ocr.api.OcrPerformanceDiagnostics
 import com.freedom.ocr.api.OcrSlowCallObservation
 import com.freedom.ocr.api.PaddleOcrPluginCapabilityKeys
 import com.freedom.ocr.api.common.PluginCapabilityKeys
-import com.freedom.ocr.api.common.PluginInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,12 +17,11 @@ class OcrHostContractTest {
     @Test
     fun trustedInstalledPluginCanBeUninstalledWithoutCompatibleService() {
         val p = "com.freedom.ocr.plugin"
-        assertTrue(canManageOcrUninstall(p, "com.freedom", false, true, true))
-        assertFalse(canManageOcrUninstall(p, "com.freedom", false, true, false))
-        assertFalse(canManageOcrUninstall(p, "com.freedom", false, false, true))
-        assertFalse(canManageOcrUninstall("com.freedom", "com.freedom", true, true, true))
-        assertFalse(canManageOcrUninstall("other", "com.freedom", false, true, true))
-        assertTrue(canManageOcrUninstall("other", "com.freedom", true, true, true))
+        assertTrue(canManageOcrUninstall(p, "com.freedom", true, true))
+        assertFalse(canManageOcrUninstall(p, "com.freedom", true, false))
+        assertFalse(canManageOcrUninstall(p, "com.freedom", false, true))
+        assertFalse(canManageOcrUninstall("com.freedom", "com.freedom", true, true))
+        assertFalse(canManageOcrUninstall("other", "com.freedom", true, true))
     }
 
     @Test
@@ -253,9 +251,13 @@ class OcrHostContractTest {
     }
 
     @Test
-    fun profileNormalizationRetainsSelectionContract() {
-        assertEquals("v6-small", OcrPluginSelection.normalizeProfile(" V6_small "))
-        assertNull(OcrPluginSelection.normalizeProfile("   "))
+    fun onlyDedicatedFreedomOcrPackageAndServiceAreAdmitted() {
+        assertTrue(isFreedomOcrPackage("com.freedom.ocr.plugin"))
+        assertFalse(isFreedomOcrPackage("com.freedom.ocr.plugin.other"))
+        assertFalse(isFreedomOcrPackage("com.freedom"))
+        assertTrue(isFreedomOcrService("com.freedom.ocr.plugin", "com.freedom.ocr.plugin.OcrPluginService"))
+        assertFalse(isFreedomOcrService("other", "com.freedom.ocr.plugin.OcrPluginService"))
+        assertFalse(isFreedomOcrService("com.freedom.ocr.plugin", "com.freedom.ocr.plugin.OtherService"))
     }
 
     @Test
@@ -303,6 +305,8 @@ class OcrHostContractTest {
             OcrPluginContract.ENGINE_PADDLE, 3, base + (PluginCapabilityKeys.REQUIRES_HOST_VERSION to 4)))
         assertEquals(OcrCompatibilityIssue.UNSUPPORTED_ENGINE,
             evaluateOcrCompatibility("unknown", 3, base))
+        assertEquals(OcrCompatibilityIssue.UNSUPPORTED_ENGINE,
+            evaluateOcrCompatibility("rapid-ocr", 3, base))
         assertEquals(OcrCompatibilityIssue.MISSING_TEXT_DETECTION,
             evaluateOcrCompatibility(OcrPluginContract.ENGINE_PADDLE, 3,
                 base - PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION))
@@ -400,25 +404,7 @@ class OcrHostContractTest {
     }
 
     @Test
-    fun selectionAndDiscoveryRemainDeterministicAndReportDistinctFailureBoundaries() {
-        val v5 = PluginInfo().apply { variant = "v5" }
-        val v6 = PluginInfo().apply { variant = "v6-small" }
-        val candidates = listOf("z-plugin" to v6, "a-plugin" to v6, "v5-plugin" to v5)
-        assertEquals("a-plugin", OcrPluginSelection.selectDefault(candidates, { it.second }, { it.first })?.first)
-        val recommended = PluginInfo().apply { name = "recommended"; variant = "v6" }
-        val ordinary = PluginInfo().apply { name = "ordinary"; variant = "v6" }
-        assertEquals("z-plugin", OcrPluginSelection.selectDefault(
-            listOf("a-plugin" to ordinary, "z-plugin" to recommended), { it.second }, { it.first },
-            recommendedDefaultOf = { it?.name == "recommended" },
-        )?.first)
-        assertTrue(OcrPluginSelection.matches(
-            PluginInfo().apply { id = "plugin-id"; engine = "paddle"; variant = "v6" },
-            engineId = "plugin-id", engine = "paddle", variant = "v6", profile = null,
-        ))
-        assertFalse(OcrPluginSelection.matches(
-            PluginInfo().apply { id = "plugin-id"; engine = "paddle"; variant = "v5" },
-            engineId = "plugin-id", engine = "paddle", variant = "v6", profile = null,
-        ))
+    fun singlePluginDiscoveryReportsDistinctFailureBoundaries() {
         val noService = OcrPluginDiscoveryReport(emptyList(), 1, 0, 0, true, emptyList())
         assertTrue(noService.diagnosticMessage().contains("不等同于确认 APK 未安装"))
         val incompatible = OcrPluginDiscoveryReport(emptyList(), 1, 1, 0, true, emptyList(),

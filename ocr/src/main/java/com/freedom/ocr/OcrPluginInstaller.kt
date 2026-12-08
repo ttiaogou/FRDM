@@ -60,9 +60,8 @@ data class OcrPluginCatalogEntry(
 }
 
 /**
- * AutoJs6-inspired OCR plugin catalog/installer adapter. Catalog entries are package-oriented,
- * allowing Freedom to discover and install more than one OCR engine/profile without baking the
- * plugin list into the host APK. APK bytes are cached under the host app's private files directory
+ * Freedom OCR APK catalog/installer for the dedicated package. APK bytes are cached under
+ * the host app's private files directory
  * and passed to Android's normal package installer (install/uninstall are never silent).
  */
 class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
@@ -163,7 +162,7 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
     }
 
     private fun requireInstallableVersion(packageName: String, versionCode: Long) {
-        require(packageName != appContext.packageName) { "OCR 插件安装入口不得更新主程序" }
+        require(isFreedomOcrPackage(packageName) && packageName != appContext.packageName) { "仅允许安装 Freedom OCR 专属插件" }
         val installed = readOcrPackageRevision(appContext, packageName)
         require(isOcrPluginVersionInstallable(installed?.versionCode, versionCode)) { "拒绝插件版本降级" }
         if (installed != null) require(hasTrustedOcrSignature(appContext, packageName)) {
@@ -179,12 +178,12 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
         val root = JSONObject(content)
         require(root.optInt("schemaVersion", 0) == 1) { "不支持的 OCR 插件目录版本" }
         val array = root.optJSONArray("plugins") ?: JSONArray()
-        return buildList {
+        return buildList<OcrPluginCatalogEntry> {
             for (index in 0 until array.length()) {
                 val obj = array.optJSONObject(index) ?: continue
                 val packageName = obj.optString("packageName").trim()
                 val pluginId = obj.optString("pluginId").trim()
-                if (packageName.isBlank() || pluginId.isBlank()) continue
+                if (!isFreedomOcrPackage(packageName) || pluginId.isBlank()) continue
                 val releaseArray = obj.optJSONArray("releases") ?: JSONArray()
                 val releases = buildList {
                     for (releaseIndex in 0 until releaseArray.length()) {
@@ -226,7 +225,7 @@ class OcrPluginInstaller(context: Context, private val catalogUrl: String) {
                     ),
                 )
             }
-        }
+        }.also { require(it.size <= 1) { "发行目录重复声明 Freedom OCR 插件" } }
     }
 
     @Suppress("DEPRECATION")
@@ -398,7 +397,5 @@ internal fun isOcrPluginVersionInstallable(installedVersion: Long?, releaseVersi
     releaseVersion > 0L && (installedVersion == null || releaseVersion >= installedVersion)
 
 internal fun canManageOcrUninstall(
-    packageName: String, hostPackage: String, verifiedOcrService: Boolean,
-    installed: Boolean, trusted: Boolean,
-): Boolean = packageName != hostPackage && installed && trusted &&
-    (packageName == "com.freedom.ocr.plugin" || verifiedOcrService)
+    packageName: String, hostPackage: String, installed: Boolean, trusted: Boolean,
+): Boolean = isFreedomOcrPackage(packageName) && packageName != hostPackage && installed && trusted

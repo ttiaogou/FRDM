@@ -802,8 +802,7 @@ class OcrManager private constructor(context: android.content.Context, hostVersi
 
     fun installedPluginVersionCode(packageName: String): Long? = host.installedVersionCode(packageName)
 
-    fun canUninstallPlugin(packageName: String, verifiedOcrService: Boolean): Boolean =
-        host.canUninstall(packageName, verifiedOcrService)
+    fun canUninstallPlugin(packageName: String): Boolean = host.canUninstall(packageName)
 
     override fun close() {
         synchronized(activeRequestLock) { activeRequestGeneration++ }
@@ -910,7 +909,7 @@ class OcrManager private constructor(context: android.content.Context, hostVersi
             emitDiagnostic("OCR Binder 缓存验证失败：package=${cached.descriptor.packageName};reason=${admissionFailure ?: OcrPluginFailureKind.BINDER_DIED};丢弃旧连接并重新发现", requestId)
             runCatching { cached.close() }
         }
-        val selected = host.selectDefault(
+        val selected = host.bindPlugin(
             allowActivityWake = { synchronized(lock) { bindingEpoch == epoch } && allowActivityWake() },
             onEvent = { event ->
                 // A late discovery callback cannot reset a retired request's timeout state.
