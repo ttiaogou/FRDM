@@ -4,7 +4,10 @@ import android.content.ComponentName
 import android.content.Intent
 
 data class AccessibilityTarget(val packageName: String) {
-    init { require(packageName.isNotBlank() && packageName == packageName.trim()) }
+    init {
+        require(packageName.isNotBlank() && packageName == packageName.trim())
+        require(packageName.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")))
+    }
 }
 
 enum class AccessibilityAvailability { NOT_AUTHORIZED, DISCONNECTED, INITIALIZING, READY }

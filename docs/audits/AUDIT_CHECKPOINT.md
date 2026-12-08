@@ -13,4 +13,4 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 
 - 基线：main `9f04d58f1f636a27f76b2f921f5b5e6095d50674`；ACC-A 工作区已建立 `accessibility` 独立库、唯一服务 Manifest、授权/连接状态、目标范围、事件入口和原始快照公开合同，并接入 app 依赖。
 - 已验证：`python3 tools/architecture/verify.py` 通过；TSV/Gradle 证据登记已补模块边界用例。未验证：Android 编译、合并 Manifest、真实系统授权、设备事件/窗口/节点查询、CI。
-- ACC-A 已提交 `cc90105c`，ACC-B 已提交 `6435fdff`。当前 ACC-C 继续补可调用状态/设置入口及 CI 接线；架构静态检测通过，Gradle/设备/CI 仍待运行。
+- ACC-A 已提交 `cc90105c`，ACC-B 已提交 `6435fdff`，ACC-C 已提交 `ec40c80c`，ACC-D 资源生命周期与目标包名校验修正待提交。架构静态检测及 13 项 Python 架构测试通过；删除 `accessibility` 的隔离模拟按预期被门禁拒绝。Gradle wrapper 无法解析 `services.gradle.org`（`UnknownHostException`），因此 Android 编译、合并 Manifest、设备授权/事件验证及远端 CI 仍为 NOT_RUN/PENDING，本任务按 ACC_BLOCKED 交付，不宣称 APK 或真机通过。

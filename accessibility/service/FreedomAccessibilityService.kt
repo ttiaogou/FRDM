@@ -71,8 +71,11 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     private fun snapshotWindow(window: android.view.accessibility.AccessibilityWindowInfo): WindowSnapshot {
         val rect = Rect().also { window.getBoundsInScreen(it) }
-        return WindowSnapshot(window.id, window.root?.packageName?.toString(), window.type,
-            intArrayOf(rect.left, rect.top, rect.right, rect.bottom), window.isActive, window.isFocused)
+        val root = window.root
+        return try {
+            WindowSnapshot(window.id, root?.packageName?.toString(), window.type,
+                intArrayOf(rect.left, rect.top, rect.right, rect.bottom), window.isActive, window.isFocused)
+        } finally { root?.recycle() }
     }
 
     private class Budget(private val max: Int = 1000) { var used = 0; val exhausted get() = used >= max }
@@ -93,7 +96,12 @@ class FreedomAccessibilityService : AccessibilityService() {
             intArrayOf(rect.left, rect.top, rect.right, rect.bottom), node.isVisibleToUser, node.isClickable, children, budget.exhausted)
     }
 
-    private fun targetWindow(id: Int) = windows.firstOrNull { it.id == id && it.root?.packageName?.toString() == target?.packageName }
+    private fun windowPackage(window: android.view.accessibility.AccessibilityWindowInfo): String? {
+        val root = window.root
+        return try { root?.packageName?.toString() } finally { root?.recycle() }
+    }
+
+    private fun targetWindow(id: Int) = windows.firstOrNull { it.id == id && windowPackage(it) == target?.packageName }
 
     private inner class Client : AccessibilityClient {
         override fun status(): AccessibilityStatus {
@@ -118,12 +126,12 @@ class FreedomAccessibilityService : AccessibilityService() {
         override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
             if (status().availability != AccessibilityAvailability.READY) return AccessibilityReadResult.Rejected(ReadRejection.NOT_READY)
             val window = windows.firstOrNull { it.isActive } ?: return AccessibilityReadResult.Rejected(ReadRejection.NO_WINDOW)
-            if (window.root?.packageName?.toString() != target?.packageName) return AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
+            if (windowPackage(window) != target?.packageName) return AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
             return AccessibilityReadResult.Success(snapshotWindow(window))
         }
         override fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> {
             if (status().availability != AccessibilityAvailability.READY) return AccessibilityReadResult.Rejected(ReadRejection.NOT_READY)
-            return AccessibilityReadResult.Success(windows.filter { it.root?.packageName?.toString() == target?.packageName }.map(::snapshotWindow))
+            return AccessibilityReadResult.Success(windows.filter { windowPackage(it) == target?.packageName }.map(::snapshotWindow))
         }
         override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> {
             if (status().availability != AccessibilityAvailability.READY) return AccessibilityReadResult.Rejected(ReadRejection.NOT_READY)
