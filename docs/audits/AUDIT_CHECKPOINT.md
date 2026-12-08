@@ -1,5 +1,12 @@
 # Main 检查点
 
+## RUN-R5（显式目标应用唤醒；CI_PENDING）
+- Main 基线 `d36c1c77b0324ac13ad26fc94fc129d6b6e1eb15`，CI 48125659344 success；用户真机发现首页启动未唤醒目标，实际源码仅设置目标并 runtime.start，缺少 Android 启动请求。按用户授权修复，不变更私聊或公共运行层。
+- 首页显式启动读取现有唯一目标配置，用 PackageManager.getLaunchIntentForPackage 查找系统启动入口；缺失时提示且不启动运行，入口存在则沿原先 runtime.start 后调用 context.startActivity。派发失败（ActivityNotFoundException/SecurityException）撤销本次运行并提示；仅记录原 UI 观测入口下的脱敏启动请求事实，不将请求提交当作实际到达或业务成功。停止不唤醒目标，后台恢复不自动重复打开目标。
+- 为既有自定义包名选择兼容 Android 11+，清单只增加 MAIN/LAUNCHER intent 可见性声明，不请求 QUERY_ALL_PACKAGES、不枚举已安装应用、不添加权限或服务。应用确实到达及私聊合法页面仍由原 runtime 和业务准入确认。
+- 无新增生产文件、模块、管理器、调度器或存储。现有 app JVM 测试只有 JUnit，未引入额外 Android UI 框架或以文案断言代替平台验证；完整 CI 待执行；设备需确认默认/自定义目标、未安装/无启动入口、系统拒绝、冷启动子页及停止行为。
+
+
 ## UI-R3（CI_PENDING，设备待验收）
 - Main 基线 `fb031ed51de2c25bbbec57d6688ad986ac541b51`，CI 48118644167 success。用户真机视频确认 AI 全屏配置返回直接退到桌面、OCR 管理跳转风格不协调；用户批准固定原 86% 宽、外框静止，内容水平切换 220ms 平滑减速；系统返回逐级回配置及首页，右上关闭直接回首页。
 - 原 SettingsMenu 唯一拥有内部子页和动画，UiHost 提供现有三个内容视图，Activity 仅转交系统返回；恢复配置时保留已选二级目标，不主动唤醒插件。删除 AI 旧全屏挂载、OCR 管理 Dialog、校准 Dialog 及各自重复标题；一级开关、外框/遮罩和导出路径保持原契约。

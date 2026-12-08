@@ -34,7 +34,8 @@ class UiHost(
             context,
             onOpenMenu = { openMenu() },
             onOpenPersonalization = { openPersonalization() },
-            onOpenExport = { showExport() }
+            onOpenExport = { showExport() },
+            onUiEvent = onUiEvent
         )
         display(homePage)
     }

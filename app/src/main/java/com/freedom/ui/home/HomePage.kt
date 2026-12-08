@@ -1,5 +1,6 @@
 package com.freedom.ui.home
 
+import android.content.ActivityNotFoundException
 import android.content.res.ColorStateList
 import android.text.InputType
 import android.view.Gravity
@@ -32,7 +33,8 @@ class HomePage(
     private val context: android.content.Context,
     private val onOpenMenu: (() -> Unit)? = null,
     private val onOpenPersonalization: (() -> Unit)? = null,
-    private val onOpenExport: (() -> Unit)? = null
+    private val onOpenExport: (() -> Unit)? = null,
+    private val onUiEvent: (String, Boolean, String) -> Unit
 ) : LinearLayout(context) {
     private enum class Field(
         val title: String,
@@ -282,10 +284,7 @@ class HomePage(
                     if (runtime.isRunning()) {
                         runtime.stop()
                     } else {
-                        if (accessibility.status().target == null) {
-                            accessibility.setTarget(AccessibilityTarget(defaultTarget))
-                        }
-                        runtime.start()
+                        startSelectedTarget()
                     }
                     refreshRunState()
                 }
@@ -294,6 +293,37 @@ class HomePage(
             refreshRunState()
             addView(control, LayoutParams(context.dp(68), context.dp(68)).apply { marginStart = context.dp(8) })
         }
+
+    /** Explicit foreground user action only; target page admission stays in the runtime. */
+    private fun startSelectedTarget() {
+        val target = selectedPackage
+        val launch = context.packageManager.getLaunchIntentForPackage(target)
+        if (launch == null) {
+            onUiEvent("target.launch", false, "TARGET_LAUNCH_ENTRY_UNAVAILABLE")
+            Toast.makeText(context, "目标应用未安装或没有可用启动入口", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (accessibility.status().target == null) {
+            accessibility.setTarget(AccessibilityTarget(target))
+        }
+        runtime.start()
+        try {
+            context.startActivity(launch)
+        } catch (_: ActivityNotFoundException) {
+            runtime.stop()
+            onUiEvent("target.launch", false, "TARGET_ACTIVITY_UNAVAILABLE")
+            Toast.makeText(context, "目标应用无法启动", Toast.LENGTH_SHORT).show()
+            return
+        } catch (_: SecurityException) {
+            runtime.stop()
+            onUiEvent("target.launch", false, "TARGET_LAUNCH_DENIED")
+            Toast.makeText(context, "系统不允许启动目标应用", Toast.LENGTH_SHORT).show()
+            return
+        }
+        // Android accepted the request; actual arrival and admission are not yet proved.
+        onUiEvent("target.launch.request", true, "LAUNCH_REQUEST_SUBMITTED")
+    }
 
     private fun chooseTarget() {
         val content = vertical(context).apply {
