@@ -1,5 +1,13 @@
 # Main 检查点
 
+## OBS-S9（职责归位候选；CI_PENDING，设备 NOT_RUN）
+
+- 基线 `fbe6b18d56382193b8d82b4ee1ac165eca332336`，原基线 69d9d960 的 CI 48186761190 success；本候选从更新的 DB-03 基线独立施工，尚未执行候选 Gradle、架构门禁或 T14，设备截图待核销。
+- 公共运行层退役 AdmissionWait、observeAdmissionWait、readFaultScene、missingScene 及 RuntimeFact 取证闭包；保留原故障时刻可验证平台事实及已签发对象来源，业务授权失效不直接丢弃真实故障报告。
+- observation 自主决定取证、有限并发及忙碌重试，承担脱敏编码与附件关联。Application 仅组装、事实转换、提供只读平台能力；不反向引入业务或 runtime 依赖。
+- 继续复用唯一 Android 系统截图，保留原业务截图约束、旧系统遮挡保护及目标和修订一致性；API34+ 已知窗口的取证不依赖窗口焦点。不安全证据如实缺失，节点树不因后续截图失败而被无条件丢弃。
+- A03/A04 修改为保护已签发对象来源、停止后原故障仍可取证、变化的内容修订仍拒绝、业务截图用途不变；B05 新增观测侧持续准入故障取证策略验证。完整工程验证和真机未运行，不核销。
+
 ## GEST-R2（实际手势轨迹遮挡与未派发退避；原候选 CI 48178177075 success；整合 CI 待核）
 - 整合最新 Main `21d3934c72195dabf4dcea4d0ee9b3d84957a1c9`，DB-02 Main CI 48178180363 success；生产与测试文件无冲突，保留 DB-02 模块、工作流、硬检测及登记。原首轮 CI 48177981599 因 runtime 非必要 ScreenRect import 被门禁拦截，删除该 import 后既有授权回调正常推断类型，原候选 CI 48178177075 success；CodeQL 按配置跳过。整合验证待核。
 - 基线 `297e05d1261787de5d53369af42dec882c9f43e7`，Main CI 48175592857 success；GEST-R1 Main CI 48170366865 success。第三次真机无普通浮窗，遮挡诊断定位窗口3/type3、bounds(672,56,720,1572)，原授权区(0,156,720,1356)，115次 NOT_TARGET/1次 STALE，无实际派发。具体系统功能及旧实际路径没有直接证据。

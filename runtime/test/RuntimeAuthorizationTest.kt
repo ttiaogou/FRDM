@@ -2,6 +2,7 @@ package com.freedom.runtime
 
 import com.freedom.runtime.api.*
 import com.freedom.accessibility.api.EditorTarget
+import com.freedom.accessibility.api.readFaultScene
 import com.freedom.accessibility.api.EditorOperation
 import com.freedom.accessibility.api.EditorOutcome
 import com.freedom.accessibility.api.NodeSnapshot
@@ -97,16 +98,17 @@ class RuntimeAuthorizationTest {
             }
             runtime.register(business)
             runtime.start()
-            await { facts.any { it.kind == RuntimeFactKind.ADMISSION && it.faultScene != null } }
-            val fault = facts.first { it.kind == RuntimeFactKind.ADMISSION && it.faultScene != null }
+            await { facts.any { it.kind == RuntimeFactKind.ADMISSION && it.faultContext != null } }
+            val fault = facts.first { it.kind == RuntimeFactKind.ADMISSION && it.faultContext != null }
             assertEquals("automatic:INBOX_SEARCH_STRUCTURE", fault.reason)
             assertNull(fault.taskId)
             assertNull(fault.transactionId)
             assertTrue(facts.none { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS })
-            assertEquals(source.window, requireNotNull(fault.faultScene).invoke().window)
-            assertEquals(1, facts.count { it.kind == RuntimeFactKind.ADMISSION && it.faultScene != null })
+            assertEquals(source.window, source.readFaultScene(requireNotNull(fault.faultContext)).window)
+            // The runtime reports actual rejections; representative capture is the observer's decision.
+            await { facts.count { it.kind == RuntimeFactKind.ADMISSION && it.faultContext != null } >= 2 }
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), requireNotNull(fault.faultScene).invoke().nodes)
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), source.readFaultScene(requireNotNull(fault.faultContext)).nodes)
             ready.set(true)
             source.event()
             await { facts.any { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS } }
@@ -131,7 +133,7 @@ class RuntimeAuthorizationTest {
                 await { source.subscriptions.isNotEmpty() }
                 source.event()
                 await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
-                    it.reason == reason.name && it.faultScene != null } }
+                    it.reason == reason.name && it.faultContext != null } }
             }
             assertTrue(facts.none { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS })
         }
@@ -637,7 +639,7 @@ class RuntimeAuthorizationTest {
             await { business.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             assertTrue(facts.filter { it.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.PAGE_AVAILABLE, RuntimeFactKind.ADMISSION) }
-                .all { it.faultScene == null })
+                .all { it.faultContext == null })
             runtime.reportPageFault(lease.copy(), "PAGE_MATCH_UNCONFIRMED")
             assertTrue(facts.none { it.kind == RuntimeFactKind.PAGE_FAULT })
             var called = 0
@@ -649,25 +651,35 @@ class RuntimeAuthorizationTest {
             runtime.reportPageFault(lease, "PAGE_MATCH_UNCONFIRMED")
             val fact = facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }
             assertEquals(lease.generation.value, fact.generation)
-            val scene = requireNotNull(fact.faultScene).invoke()
+            val scene = source.readFaultScene(requireNotNull(fact.faultContext))
             assertEquals(source.window, scene.window)
             assertNull((scene.nodes as AccessibilityReadResult.Success<NodeSnapshot>).value.text)
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR), scene.screenshot)
             assertEquals(1, called)
             runtime.reportPageFault(lease, "RETURN_CONTROL_UNAVAILABLE")
-            val next = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultScene)
+            val next = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext)
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-            val stale = next()
+            val stale = source.readFaultScene(next)
             assertNull(stale.window)
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), stale.nodes)
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE,
                 captureStage = CaptureStage.FAULT_SCOPE), stale.screenshot)
             assertEquals(1, called)
+            runtime.reportPageFault(lease, "RETURN_CONTROL_UNAVAILABLE")
+            val beforeStop = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext)
             runtime.stop()
+            // Stopping changes write authority, not already proven platform evidence.
+            assertEquals(source.window, source.readFaultScene(beforeStop).window)
             val count = facts.count { it.kind == RuntimeFactKind.PAGE_FAULT }
             runtime.reportPageFault(lease, "PAGE_MATCH_UNCONFIRMED")
-            assertEquals(count, facts.count { it.kind == RuntimeFactKind.PAGE_FAULT })
-            assertTrue(facts.filter { it.kind == RuntimeFactKind.STOPPED }.all { it.faultScene == null })
+            assertEquals(count + 1, facts.count { it.kind == RuntimeFactKind.PAGE_FAULT })
+            val late = facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }
+            assertEquals(lease.rootTaskId, late.taskId)
+            assertEquals(lease.generation.value, late.generation)
+            assertNull(requireNotNull(late.faultContext).status)
+            runtime.reportPageFault(lease.copy(), "PAGE_MATCH_UNCONFIRMED")
+            assertEquals(count + 1, facts.count { it.kind == RuntimeFactKind.PAGE_FAULT })
+            assertTrue(facts.filter { it.kind == RuntimeFactKind.STOPPED }.all { it.faultContext == null })
         }
     }
 
