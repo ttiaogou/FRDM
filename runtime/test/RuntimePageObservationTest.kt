@@ -11,7 +11,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 class RuntimePageObservationTest {
-    private class Source : AccessibilityClient {
+    internal class Source : AccessibilityClient {
         @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
             AccessibilityTarget("com.example.target"), 1, 1, true, 1)
         @Volatile var failure: ReadRejection? = null
@@ -43,9 +43,10 @@ class RuntimePageObservationTest {
         }
     }
 
-    private class Consumer(override val id: String, override val needsPageText: Boolean = false) : RuntimeBusiness {
+    private class Consumer(override val id: String, override val needsPageText: Boolean = false,
+                           private val eligible: Boolean = true) : RuntimeBusiness {
         val pages = CopyOnWriteArrayList<PageSnapshot>()
-        override fun canAdmit(page: PageSnapshot) = page.nodes.viewId == "root-id"
+        override fun canAdmit(page: PageSnapshot) = eligible && page.nodes.viewId == "root-id"
         override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
     }
 
@@ -59,7 +60,8 @@ class RuntimePageObservationTest {
         val source = Source()
         PublicRuntimeImpl(source).use { runtime ->
             val first = Consumer("first", true)
-            val second = Consumer("second")
+            // This existing test protects shared delivery, not conflicting admissions.
+            val second = Consumer("second", eligible = false)
             runtime.register(first)
             runtime.register(second)
             runtime.start()

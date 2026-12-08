@@ -1,0 +1,181 @@
+package com.freedom.runtime
+
+import com.freedom.runtime.api.*
+import com.freedom.gesture.api.*
+import com.freedom.core.accessibility.gesture.*
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.runtime.control.PublicRuntimeImpl
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+
+class RuntimeAuthorizationTest {
+    private open class Transaction(override val id: String) : RuntimeTransaction {
+        val pages = CopyOnWriteArrayList<PageSnapshot>()
+        override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
+        fun version() = pages.last().version
+    }
+
+    private class Business(id: String, private val admit: (PageSnapshot) -> Boolean = { true }) :
+        Transaction(id), RuntimeBusiness {
+        override fun canAdmit(page: PageSnapshot) = admit(page)
+    }
+
+    private fun await(condition: () -> Boolean) {
+        val end = System.nanoTime() + 5_000_000_000L
+        while (!condition() && System.nanoTime() < end) Thread.sleep(10)
+        assertTrue("Expected page delivery", condition())
+    }
+
+    @Test fun conflictingAdmissionsAndChangedEvidenceNeverGrantOwnership() {
+        val source = RuntimePageObservationTest.Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val first = Business("first")
+            val second = Business("second")
+            runtime.register(first)
+            runtime.register(second)
+            runtime.start()
+            await { first.pages.isNotEmpty() && second.pages.isNotEmpty() }
+            assertEquals(Admission.Rejected(Admission.Reason.CONFLICT), runtime.requestAdmission(first.id))
+            assertEquals(Admission.Rejected(Admission.Reason.CONFLICT), runtime.requestAdmission(second.id))
+            runtime.unregister(second.id)
+            val before = first.version()
+            val changing = Business("changing") {
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                false
+            }
+            runtime.register(changing)
+            await { first.version() > before && changing.pages.isNotEmpty() }
+            assertEquals(Admission.Rejected(Admission.Reason.STALE), runtime.requestAdmission(first.id))
+            val latest = first.version()
+            runtime.unregister(changing.id)
+            await { first.version() > latest }
+            val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+            assertTrue(runtime.isCurrent(root))
+            assertFalse(runtime.isCurrent(root.copy()))
+        }
+    }
+
+    @Test fun nestedChildReturnsOnlyToItsDirectParentWithoutReadmission() {
+        val source = RuntimePageObservationTest.Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val rootBusiness = Business("root")
+            val child = Transaction("child")
+            val nested = Transaction("nested")
+            runtime.register(rootBusiness)
+            runtime.start()
+            await { rootBusiness.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(rootBusiness.id) as Admission.Granted).lease
+            val rootResults = mutableListOf<ChildAuthorization>()
+            val childResults = mutableListOf<ChildAuthorization>()
+            val first = runtime.authorizeChild(root, rootBusiness.version(), child) { auth, _ ->
+                assertFalse(runtime.isCurrent(root))
+                rootResults += auth
+            }!!
+            assertFalse(runtime.isCurrent(root))
+            assertTrue(runtime.isCurrent(first))
+            assertFalse(runtime.release(root))
+            await { child.pages.isNotEmpty() }
+            val second = runtime.authorizeChild(first, child.version(), nested) { auth, _ ->
+                assertFalse(runtime.isCurrent(first))
+                childResults += auth
+            }!!
+            assertFalse(runtime.isCurrent(first))
+            assertTrue(runtime.isCurrent(second))
+            assertFalse(runtime.isCurrent(second.copy()))
+            await { nested.pages.isNotEmpty() }
+            val success = ChildResult(ChildResult.Status.COMPLETED, true)
+            assertFalse(runtime.completeChild(first, nested.version(), success))
+            val previousChild = child.version()
+            assertTrue(runtime.completeChild(second, nested.version(), success))
+            assertEquals(listOf(second), childResults)
+            assertTrue(rootResults.isEmpty())
+            assertTrue(runtime.isCurrent(first))
+            assertFalse(runtime.isCurrent(second))
+            await { child.version() > previousChild }
+            val rootVersion = rootBusiness.version()
+            assertTrue(runtime.completeChild(first, child.version(), success))
+            assertEquals(listOf(first), rootResults)
+            assertTrue(runtime.isCurrent(root))
+            assertFalse(runtime.isCurrent(first))
+            await { rootBusiness.version() > rootVersion }
+            assertTrue(runtime.release(root))
+        }
+    }
+
+    @Test fun onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff() {
+        val source = RuntimePageObservationTest.Source()
+        var listener: GestureListener? = null
+        val api = object : GestureApi {
+            override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                listener = callback
+                return true
+            }
+            override fun cancel(id: String) = false
+            override fun close() = Unit
+        }
+        PublicRuntimeImpl(source, api, GestureDispatchGuard { it() }).use { runtime ->
+            val business = Business("root")
+            val child = Transaction("child")
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val authorization = runtime.authorizeChild(root, business.version(), child) { _, _ -> }!!
+            await { child.pages.isNotEmpty() }
+            val rect = ScreenRect(10, 10, 30, 30)
+            val request = GestureIntentRequest("test-action", GestureIntent.Tap(rect, rect, 100),
+                GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+            assertEquals(ActionResult.Rejected(ActionResult.Reason.NOT_CURRENT_OWNER),
+                runtime.submitAction(root, child.version(), request))
+            assertEquals(ActionResult.Rejected(ActionResult.Reason.NOT_CURRENT_OWNER),
+                runtime.submitAction(authorization.copy(), child.version(), request))
+            assertEquals(ActionResult.Submitted(request.id),
+                runtime.submitAction(authorization, child.version(), request))
+            val success = ChildResult(ChildResult.Status.COMPLETED, true)
+            assertFalse(runtime.completeChild(authorization, child.version(), success))
+            val before = child.version()
+            listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+            await { child.version() > before }
+            val rootVersion = business.version()
+            assertTrue(runtime.completeChild(authorization, child.version(), success))
+            assertTrue(runtime.isCurrent(root))
+            await { business.version() > rootVersion }
+            val nextChild = Transaction("next")
+            val next = runtime.authorizeChild(root, business.version(), nextChild) { _, _ -> }!!
+            await { nextChild.pages.isNotEmpty() }
+            val unknownRequest = request.copy(id = "unknown-action")
+            assertEquals(ActionResult.Submitted(unknownRequest.id),
+                runtime.submitAction(next, nextChild.version(), unknownRequest))
+            val unknownVersion = nextChild.version()
+            listener!!.onResult(GestureResult(unknownRequest.id, GestureStatus.UNKNOWN))
+            await { nextChild.version() > unknownVersion }
+            assertFalse(runtime.completeChild(next, nextChild.version(), success))
+            assertFalse(runtime.release(root))
+        }
+    }
+
+    @Test fun stoppedOrRevokedChildrenCannotReturnOrReacquire() {
+        val source = RuntimePageObservationTest.Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val business = Business("root")
+            val child = Transaction("child")
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val authorization = runtime.authorizeChild(root, business.version(), child) { _, _ ->
+                error("revoked child must not report success")
+            }!!
+            await { child.pages.isNotEmpty() }
+            val oldVersion = child.version()
+            source.state = source.state.copy(bound = false, initialized = false, connectionGeneration = 2)
+            assertFalse(runtime.isCurrent(authorization))
+            assertFalse(runtime.completeChild(authorization, oldVersion, ChildResult(ChildResult.Status.COMPLETED, true)))
+            assertNull(runtime.authorizeChild(root, oldVersion, Transaction("other")) { _, _ -> })
+            runtime.stop()
+            assertFalse(runtime.isCurrent(root))
+            assertFalse(runtime.release(root))
+        }
+    }
+}

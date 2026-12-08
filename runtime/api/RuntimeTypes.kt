@@ -27,13 +27,18 @@ fun interface PageObserver {
     fun onUnavailable(reason: ReadRejection) = Unit
 }
 
-interface RuntimeBusiness {
+/** A transaction owns its page interpretation, not the runtime's operation slot. */
+interface RuntimeTransaction {
     val id: String
     /** Explicit opt-in to necessary text on the user-authorized target; never logged here. */
     val needsPageText: Boolean get() = false
     fun onPageUnavailable(reason: ReadRejection) = Unit
-    fun canAdmit(page: PageSnapshot): Boolean
     fun onPage(snapshot: PageSnapshot)
+}
+
+/** Only registered main businesses participate in admission. */
+interface RuntimeBusiness : RuntimeTransaction {
+    fun canAdmit(page: PageSnapshot): Boolean
 }
 
 sealed interface Admission {
@@ -42,22 +47,37 @@ sealed interface Admission {
     enum class Reason { NOT_RUNNING, NO_PAGE, CONFLICT, BUSINESS_REJECTED, STALE }
 }
 
-data class OperationLease(
-    val businessId: String,
-    val generation: RuntimeGeneration,
+/** A capability is valid only as the exact issued instance, in its current slot. */
+sealed interface OperationAuthorization {
+    val businessId: String
+    val generation: RuntimeGeneration
     val token: String
-)
+}
 
-data class ChildAuthorization(
+data class OperationLease internal constructor(
+    override val businessId: String,
+    override val generation: RuntimeGeneration,
+    override val token: String
+) : OperationAuthorization
+
+data class ChildAuthorization internal constructor(
     val parentToken: String,
     val owner: String,
-    val generation: RuntimeGeneration
-)
+    override val generation: RuntimeGeneration,
+    override val businessId: String,
+    override val token: String
+) : OperationAuthorization
+
+/** Business-owned outcome. Runtime never infers that a child has returned or completed. */
+data class ChildResult(val status: Status, val returnedToParent: Boolean) {
+    enum class Status { COMPLETED, FAILED, CANCELLED, UNKNOWN }
+    init { require(status != Status.COMPLETED || returnedToParent) }
+}
 
 sealed interface ActionResult {
     data class Submitted(val actionId: String) : ActionResult
     data class Rejected(val reason: Reason) : ActionResult
-    enum class Reason { NOT_RUNNING, INVALID_LEASE, STALE_PAGE, NOT_CURRENT_OWNER, NOT_AVAILABLE }
+    enum class Reason { NOT_RUNNING, INVALID_LEASE, STALE_PAGE, NOT_CURRENT_OWNER, NOT_AVAILABLE, ACTION_PENDING }
 }
 
 data class RuntimeEvent(
@@ -76,9 +96,17 @@ interface PublicRuntime : AutoCloseable {
     /** Fresh bounded read; caller must be off the Android main thread. */
     fun refreshPage(): AccessibilityReadResult<PageSnapshot>
     fun requestAdmission(id: String): Admission
-    fun authorizeChild(lease: OperationLease, owner: String): ChildAuthorization?
-    fun release(lease: OperationLease)
-    fun submitAction(lease: OperationLease, pageVersion: Long, request: GestureIntentRequest): ActionResult
+    /** Parent chooses the child and its target using current evidence. The child receives the same
+     * root operation scope, never a second main-business lease. Only the direct parent gets the result. */
+    fun authorizeChild(parent: OperationAuthorization, pageVersion: Long, child: RuntimeTransaction,
+                       onResult: (ChildAuthorization, ChildResult) -> Unit): ChildAuthorization?
+    /** Completion is reported by the current child; a confirmed return must use current evidence.
+     * The parent callback consumes the result before the runtime restores its execution slot. */
+    fun completeChild(child: ChildAuthorization, pageVersion: Long, result: ChildResult): Boolean
+    /** Ownership only, not permission to dispatch to an unconfirmed page. */
+    fun isCurrent(authorization: OperationAuthorization): Boolean
+    fun release(lease: OperationLease): Boolean
+    fun submitAction(authorization: OperationAuthorization, pageVersion: Long, request: GestureIntentRequest): ActionResult
     fun onActionResult(result: GestureResult)
     override fun close()
 }

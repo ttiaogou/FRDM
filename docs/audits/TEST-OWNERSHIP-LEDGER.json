@@ -155,6 +155,18 @@
         "failedReadInvalidatesOldPageAndRecoversFromEvent",
         "reconnectionReplacesSubscriptionAndRejectsOldLease"
       ]
+    },
+    {
+      "path": "runtime/test/RuntimeAuthorizationTest.kt",
+      "owner": "A03",
+      "report": "runtime/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.runtime.RuntimeAuthorizationTest",
+      "cases": [
+        "conflictingAdmissionsAndChangedEvidenceNeverGrantOwnership",
+        "nestedChildReturnsOnlyToItsDirectParentWithoutReadmission",
+        "stoppedOrRevokedChildrenCannotReturnOrReacquire",
+        "onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff"
+      ]
     }
   ],
   "python": [

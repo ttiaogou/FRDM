@@ -338,6 +338,7 @@ def runtime_page_boundary(root):
                 "com.freedom.gesture.api.", "com.freedom.core.accessibility.gesture.",
                 "com.freedom.observation.")), f"Runtime implementation/business dependency: {source}: {imported}"
     assert (module / "test/RuntimePageObservationTest.kt").is_file(), "Missing runtime page contract protection"
+    assert (module / "test/RuntimeAuthorizationTest.kt").is_file(), "Missing runtime authorization contract protection"
 
 
 def main():

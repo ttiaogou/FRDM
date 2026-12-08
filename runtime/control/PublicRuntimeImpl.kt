@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class PublicRuntimeImpl(
     private val accessibility: AccessibilityClient,
     private val gestures: GestureApi? = null,
-    private val dispatchGuard: GestureDispatchGuard = GestureDispatchGuard { it() }
+    private val dispatchGuard: GestureDispatchGuard = GestureDispatchGuard { false }
 ) : PublicRuntime {
     private val lock = Any()
     private val businesses = LinkedHashMap<String, RuntimeBusiness>()
@@ -31,7 +31,19 @@ class PublicRuntimeImpl(
     private var version = 0L
     private var evidenceEpoch = 0L
     private var platform: AccessibilityStatus? = null
+    // The root lease and this stack are one operation slot; only the leaf may act.
     private var lease: OperationLease? = null
+    private data class ChildFrame(
+        val authorization: ChildAuthorization,
+        val transaction: RuntimeTransaction,
+        val onResult: (ChildAuthorization, ChildResult) -> Unit
+    )
+    private val children = ArrayList<ChildFrame>()
+    private var returning: ChildFrame? = null
+    private val admissionEvaluating = AtomicBoolean()
+    // One unresolved action blocks handoff; the physical queue remains owned by gesture.
+    private class PendingAction(val authorization: OperationAuthorization, val id: String)
+    private var pendingAction: PendingAction? = null
     private var subscription: AutoCloseable? = null
     private var subscriptionEpoch = 0L
     private var pending: ScheduledFuture<*>? = null
@@ -46,7 +58,7 @@ class PublicRuntimeImpl(
             running = true
             generation++
             invalidateLocked()
-            lease = null
+            clearOwnershipLocked()
             platform = null
             retry = 0
             lastUnavailable = null
@@ -59,7 +71,7 @@ class PublicRuntimeImpl(
         running = false
         generation++
         invalidateLocked()
-        lease = null
+        clearOwnershipLocked()
         platform = null
         scheduleEpoch++
         pending?.cancel(false)
@@ -81,7 +93,7 @@ class PublicRuntimeImpl(
 
     override fun unregister(id: String): Boolean = synchronized(lock) {
         val removed = businesses.remove(id) != null
-        if (lease?.businessId == id) lease = null
+        if (lease?.businessId == id) clearOwnershipLocked()
         if (removed) {
             invalidateLocked()
             scheduleLocked(0)
@@ -96,6 +108,16 @@ class PublicRuntimeImpl(
         scheduleLocked(0)
         AutoCloseable { synchronized(lock) { observers.remove(observer) } }
     }
+
+    private fun clearOwnershipLocked() {
+        lease = null
+        children.clear()
+        returning = null
+        // Do not pretend an already submitted physical action has settled.
+    }
+
+    private fun currentAuthorizationLocked(): OperationAuthorization? =
+        if (returning != null) null else children.lastOrNull()?.authorization ?: lease
 
     private fun invalidateLocked() {
         evidenceEpoch++
@@ -128,7 +150,7 @@ class PublicRuntimeImpl(
         if (previous?.scope() != now.scope() || now.rejection() != null) {
             if (previous != now || subscription != null || lease != null) {
                 invalidateLocked()
-                lease = null
+                clearOwnershipLocked()
                 unsubscribeLocked()
             }
         } else if (previous.windowRevision != now.windowRevision) {
@@ -174,7 +196,7 @@ class PublicRuntimeImpl(
             synchronized(lock) {
                 if (!currentRun(expected)) return
                 invalidateLocked()
-                lease = null
+                clearOwnershipLocked()
                 unsubscribeLocked()
                 platform = null
             }
@@ -243,7 +265,7 @@ class PublicRuntimeImpl(
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 reconcileLocked(before)
                 invalidateLocked()
-                Triple(evidenceEpoch, businesses.values.any { it.needsPageText }, subscription != null)
+                Triple(evidenceEpoch, recipientsLocked().any { it.needsPageText }, subscription != null)
             }
             fun reject(reason: ReadRejection): AccessibilityReadResult.Rejected {
                 reportUnavailable(expected, reason, capture.first)
@@ -298,8 +320,15 @@ class PublicRuntimeImpl(
         }
     }
 
-    private fun recipientsLocked(): List<RuntimeBusiness> =
-        lease?.let { listOfNotNull(businesses[it.businessId]) } ?: businesses.values.toList()
+    private fun recipientsLocked(): List<RuntimeTransaction> = when {
+        returning != null -> emptyList()
+        children.isNotEmpty() -> listOf(children.last().transaction)
+        lease != null -> listOfNotNull(businesses[lease!!.businessId])
+        else -> businesses.values.toList()
+    }
+
+    private fun isRecipientLocked(transaction: RuntimeTransaction): Boolean =
+        recipientsLocked().any { it === transaction }
 
     private fun publish(next: PageSnapshot) {
         val recipients = synchronized(lock) { observers.toList() to recipientsLocked() }
@@ -308,8 +337,7 @@ class PublicRuntimeImpl(
                 runCatching { observer.onPage(next) }
         }
         recipients.second.forEach { business ->
-            if (synchronized(lock) { page === next && businesses[business.id] === business &&
-                    (lease == null || lease?.businessId == business.id) })
+            if (synchronized(lock) { page === next && isRecipientLocked(business) })
                 runCatching { business.onPage(next) }
         }
     }
@@ -327,75 +355,163 @@ class PublicRuntimeImpl(
                 runCatching { observer.onUnavailable(reason) }
         }
         recipients.second.forEach { business ->
-            if (synchronized(lock) { currentRun(expected) && page == null && businesses[business.id] === business &&
-                    (lease == null || lease?.businessId == business.id) })
+            if (synchronized(lock) { currentRun(expected) && page == null && isRecipientLocked(business) })
                 runCatching { business.onPageUnavailable(reason) }
         }
     }
 
-    // R1: consume only current page evidence. Full admission arbitration/child execution is R2.
+    /** Evaluate every registered main business against the same evidence. No first-wins priority. */
     override fun requestAdmission(id: String): Admission {
+        if (!admissionEvaluating.compareAndSet(false, true))
+            return Admission.Rejected(Admission.Reason.CONFLICT)
+        try {
+            val now = accessibility.status()
+            val (currentPage, candidates) = synchronized(lock) {
+                if (!running) return Admission.Rejected(Admission.Reason.NOT_RUNNING)
+                reconcileLocked(now)
+                val currentPage = page ?: run { scheduleLocked(0); return Admission.Rejected(Admission.Reason.NO_PAGE) }
+                if (lease != null || pendingAction != null) return Admission.Rejected(Admission.Reason.CONFLICT)
+                if (businesses[id] == null) return Admission.Rejected(Admission.Reason.BUSINESS_REJECTED)
+                currentPage to businesses.values.toList()
+            }
+            // User business code never runs under the authority lock.
+            val matching = try { candidates.filter { it.canAdmit(currentPage) } }
+                catch (_: Exception) { return Admission.Rejected(Admission.Reason.BUSINESS_REJECTED) }
+            val fresh = accessibility.status()
+            return synchronized(lock) {
+                if (!currentRun(currentPage.generation)) return Admission.Rejected(Admission.Reason.STALE)
+                reconcileLocked(fresh)
+                if (page !== currentPage || candidates.size != businesses.size ||
+                    candidates.any { businesses[it.id] !== it }) {
+                    scheduleLocked(0)
+                    return Admission.Rejected(Admission.Reason.STALE)
+                }
+                if (lease != null || pendingAction != null || matching.size > 1)
+                    return Admission.Rejected(Admission.Reason.CONFLICT)
+                if (matching.singleOrNull()?.id != id)
+                    return Admission.Rejected(Admission.Reason.BUSINESS_REJECTED)
+                val next = OperationLease(id, currentPage.generation, UUID.randomUUID().toString())
+                lease = next
+                Admission.Granted(next)
+            }
+        } finally { admissionEvaluating.set(false) }
+    }
+
+    override fun isCurrent(authorization: OperationAuthorization): Boolean {
         val now = accessibility.status()
-        val (currentPage, business) = synchronized(lock) {
-            if (!running) return Admission.Rejected(Admission.Reason.NOT_RUNNING)
+        return synchronized(lock) {
+            if (!running) return false
             reconcileLocked(now)
-            val currentPage = page ?: run { scheduleLocked(0); return Admission.Rejected(Admission.Reason.NO_PAGE) }
-            if (lease != null) return Admission.Rejected(Admission.Reason.CONFLICT)
-            val business = businesses[id] ?: return Admission.Rejected(Admission.Reason.BUSINESS_REJECTED)
-            currentPage to business
+            currentAuthorizationLocked() === authorization
         }
-        if (!runCatching { business.canAdmit(currentPage) }.getOrDefault(false))
-            return Admission.Rejected(Admission.Reason.BUSINESS_REJECTED)
+    }
+
+    override fun authorizeChild(parent: OperationAuthorization, pageVersion: Long,
+                                child: RuntimeTransaction,
+                                onResult: (ChildAuthorization, ChildResult) -> Unit): ChildAuthorization? {
+        val now = accessibility.status()
+        return synchronized(lock) {
+            if (!running) return null
+            reconcileLocked(now)
+            if (currentAuthorizationLocked() !== parent || pendingAction != null ||
+                page?.version != pageVersion || child is RuntimeBusiness ||
+                child.id.isBlank() || child.id == parent.businessId ||
+                children.any { it.transaction === child || it.transaction.id == child.id } ||
+                children.size >= 32) return null
+            val authorization = ChildAuthorization(parent.token, child.id, parent.generation,
+                parent.businessId, UUID.randomUUID().toString())
+            children.add(ChildFrame(authorization, child, onResult))
+            invalidateLocked()
+            lastUnavailable = null
+            scheduleLocked(0)
+            authorization
+        }
+    }
+
+    override fun completeChild(child: ChildAuthorization, pageVersion: Long, result: ChildResult): Boolean {
+        val now = accessibility.status()
+        val frame = synchronized(lock) {
+            if (!running) return false
+            reconcileLocked(now)
+            if (currentAuthorizationLocked() !== child || pendingAction != null ||
+                (result.returnedToParent && page?.version != pageVersion)) return false
+            children.last().also { returning = it }
+        }
+        // No execution is allowed during result consumption. Callback failure is explicit:
+        // the child remains the owner, and the parent is not prematurely resumed.
+        val consumed = runCatching { frame.onResult(child, result) }.isSuccess
         val fresh = accessibility.status()
         return synchronized(lock) {
-            if (!currentRun(currentPage.generation)) return Admission.Rejected(Admission.Reason.STALE)
+            if (!running || generation != child.generation.value) return false
             reconcileLocked(fresh)
-            if (page !== currentPage || lease != null || businesses[id] !== business) {
-                scheduleLocked(0)
-                return Admission.Rejected(Admission.Reason.STALE)
-            }
-            val next = OperationLease(id, RuntimeGeneration(generation), UUID.randomUUID().toString())
-            lease = next
-            Admission.Granted(next)
-        }
-    }
-
-    override fun authorizeChild(lease: OperationLease, owner: String): ChildAuthorization? = synchronized(lock) {
-        if (this.lease == lease && running && owner.isNotBlank()) ChildAuthorization(lease.token, owner, lease.generation) else null
-    }
-
-    override fun release(lease: OperationLease) = synchronized(lock) {
-        if (this.lease == lease) {
-            this.lease = null
+            if (returning !== frame || children.lastOrNull() !== frame) return false
+            returning = null
+            if (consumed) children.removeAt(children.lastIndex)
             invalidateLocked()
+            lastUnavailable = null
             scheduleLocked(0)
+            consumed
         }
     }
 
-    override fun submitAction(lease: OperationLease, pageVersion: Long, request: GestureIntentRequest): ActionResult {
+    override fun release(lease: OperationLease): Boolean {
         val now = accessibility.status()
-        synchronized(lock) {
+        return synchronized(lock) {
+            if (!running) return false
+            reconcileLocked(now)
+            if (currentAuthorizationLocked() !== lease || pendingAction != null) return false
+            clearOwnershipLocked()
+            invalidateLocked()
+            lastUnavailable = null
+            scheduleLocked(0)
+            true
+        }
+    }
+
+    override fun submitAction(authorization: OperationAuthorization, pageVersion: Long,
+                              request: GestureIntentRequest): ActionResult {
+        val now = accessibility.status()
+        val (api, reservation) = synchronized(lock) {
             if (!running) return ActionResult.Rejected(ActionResult.Reason.NOT_RUNNING)
             reconcileLocked(now)
-            if (this.lease != lease) return ActionResult.Rejected(ActionResult.Reason.INVALID_LEASE)
-            if (page?.version != pageVersion || lease.generation.value != generation) {
+            if (lease == null || lease?.businessId != authorization.businessId ||
+                authorization.generation.value != generation)
+                return ActionResult.Rejected(ActionResult.Reason.INVALID_LEASE)
+            if (currentAuthorizationLocked() !== authorization)
+                return ActionResult.Rejected(ActionResult.Reason.NOT_CURRENT_OWNER)
+            if (pendingAction != null) return ActionResult.Rejected(ActionResult.Reason.ACTION_PENDING)
+            if (page?.version != pageVersion) {
                 scheduleLocked(0)
                 return ActionResult.Rejected(ActionResult.Reason.STALE_PAGE)
             }
             val api = gestures ?: return ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
-            val accepted = dispatchGuard.dispatchIfAllowed {
+            val reservation = PendingAction(authorization, request.id)
+            pendingAction = reservation
+            api to reservation
+        }
+        // Never hold the runtime lock while entering the physical engine. R3 will bind the
+        // exact request to the final platform guard; an unconnected runtime defaults to denial.
+        val accepted = try {
+            dispatchGuard.dispatchIfAllowed {
                 api.submit(request) { result ->
                     synchronized(lock) {
-                        if (running && this.lease == lease && generation == lease.generation.value) {
-                            invalidateLocked()
-                            scheduleLocked(0)
+                        if (pendingAction === reservation && result.id == reservation.id) {
+                            if (result.status != GestureStatus.UNKNOWN) pendingAction = null
+                            if (running && currentAuthorizationLocked() === reservation.authorization) {
+                                invalidateLocked()
+                                scheduleLocked(0)
+                            }
                         }
                     }
                     onActionResult(result)
                 }
             }
-            return if (accepted) ActionResult.Submitted(request.id) else ActionResult.Rejected(ActionResult.Reason.NOT_CURRENT_OWNER)
+        } catch (_: RuntimeException) {
+            // Cannot prove that the platform did not accept; keep the unresolved barrier.
+            return ActionResult.Rejected(ActionResult.Reason.ACTION_PENDING)
         }
+        if (!accepted) synchronized(lock) { if (pendingAction === reservation) pendingAction = null }
+        return if (accepted) ActionResult.Submitted(request.id) else ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
     }
 
     // Actual receipt delivery and dispatch authorization are explicitly reserved for R3.
