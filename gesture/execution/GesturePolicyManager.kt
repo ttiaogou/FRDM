@@ -19,7 +19,7 @@ import com.freedom.core.accessibility.gesture.GestureAxis
 import kotlin.random.Random
 
 /** Runtime-owned feed trajectory settings, loaded from the existing preference/calibration adapter. */
-data class CurvedSwipePolicySettings(
+internal data class CurvedSwipePolicySettings(
     val curveOffsetRatio: Float,
     val microPerturbationFrequencyHz: Float,
     val maxCurveOffsetRatio: Float = 0.04f,
@@ -30,13 +30,13 @@ data class CurvedSwipePolicySettings(
 )
 
 /** Application composition boundary. Implementations can reload all settings for each request. */
-fun interface GesturePolicySettingsProvider {
+internal fun interface GesturePolicySettingsProvider {
     fun loadCurvedSwipeSettings(): CurvedSwipePolicySettings
 
     fun loadDynamicsSettings(): GestureDynamicsSettings = GestureDynamicsSettings()
 }
 
-object DefaultGesturePolicySettingsProvider : GesturePolicySettingsProvider {
+internal object DefaultGesturePolicySettingsProvider : GesturePolicySettingsProvider {
     override fun loadCurvedSwipeSettings() =
         CurvedSwipePolicySettings(
             curveOffsetRatio = 0.012f,

@@ -3,7 +3,7 @@ package com.freedom.core.accessibility.gesture
 import com.freedom.core.accessibility.api.GesturePoint
 
 /** Immutable coordinate envelope shared by the geometry planner and runtime validator. */
-data class GestureCoordinateRegion(
+internal data class GestureCoordinateRegion(
     val left: Float,
     val top: Float,
     val right: Float,

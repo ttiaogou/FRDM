@@ -4,7 +4,7 @@ import android.graphics.Path
 import com.freedom.core.accessibility.api.GesturePathCommand
 
 /** Single Android Path conversion shared by dispatch and gesture visualization. */
-object AndroidGesturePathFactory {
+internal object AndroidGesturePathFactory {
     fun create(commands: List<GesturePathCommand>): Path? {
         if (commands.isEmpty()) return null
         val path = Path()

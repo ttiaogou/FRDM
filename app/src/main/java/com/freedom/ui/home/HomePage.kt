@@ -50,7 +50,7 @@ class HomePage(
     }
 
     private val values = Field.entries.associateWith { 0 }.toMutableMap()
-    private val accessibility = AccessibilityAccess.client(context)
+    private val accessibility = AccessibilityAccess.controls(context)
     private val defaultTarget = "com.immomo.momo"
     private val selectedPackage get() = accessibility.status().target?.packageName ?: defaultTarget
     private val targetName get() = if (selectedPackage == defaultTarget) "陌陌" else selectedPackage

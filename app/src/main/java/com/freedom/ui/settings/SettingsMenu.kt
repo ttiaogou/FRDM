@@ -48,7 +48,7 @@ class SettingsMenu(
     private val scrim = View(context)
     var isClosing = false
         private set
-    private val accessibility = AccessibilityAccess.client(context)
+    private val accessibility = AccessibilityAccess.controls(context)
     private val accessibilityToggle = menuSwitch(context, false)
     private val floatingToggle = menuSwitch(context, floatingEnabled).apply {
         isEnabled = true

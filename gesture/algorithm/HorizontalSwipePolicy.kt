@@ -10,7 +10,7 @@ import kotlin.random.Random
  * Independent horizontal geometry generator. No Android APIs, dispatch, runtime policy
  * selection, or business state. The caller must supply a current safe coordinate region.
  */
-object HorizontalSwipePolicy {
+internal object HorizontalSwipePolicy {
     fun createSwipe(
         config: HorizontalSwipeConfig,
         random: Random = Random.Default

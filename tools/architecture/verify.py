@@ -122,6 +122,28 @@ def gesture_sources(root):
     return sources
 
 
+def execution_public_symbols(path, source):
+    """Only the current cross-module contracts may be exported; implementations stay internal."""
+    allowed = {
+        "gesture/android/AndroidGestureSystem.kt": {"AndroidGestureSystem"},
+        "gesture/api/GestureApi.kt": {"GestureStatus", "GestureResult", "GestureListener", "GestureRequestGuard", "GestureApi"},
+        "gesture/api/GestureIntent.kt": {"GestureIntent", "GestureIntentAxis", "HorizontalPagingDirection",
+                                        "VerticalSwipeDirection", "GestureCoordinateContext", "GestureExecutionContext", "GestureIntentRequest"},
+        "gesture/api/GesturePhysicalTypes.kt": {"ScreenRect"},
+        "input/api/TextInput.kt": {"TextInput", "InputStatus", "InputResult"},
+        "message/api/MessageParser.kt": {"MessageParser", "MessageDirection", "DirectionEvidence", "MessageKind",
+                                        "ContentQuality", "TokenKind", "TokenSource", "ProjectionStatus", "OcrBatchStatus",
+                                        "OcrFailure", "RowStatus", "ObservationStatus", "MessageObservationId",
+                                        "MessageToken", "OcrRegionRead", "OcrLineEvidence", "MessageOcrEvidence",
+                                        "MessageRow", "MessageObservation"},
+    }.get(path, set())
+    exported = set(re.findall(
+        r"^(?:(?:public|open|abstract|sealed|data|enum|annotation|value|final|suspend|inline|tailrec|operator|infix|lateinit|const|expect|actual)\s+)*"
+        r"(?:fun\s+interface|class|object|interface|typealias|fun|val|var)\s+(\w+)",
+        code_without_comments(source), re.M))
+    assert exported <= allowed, f"Unexpected public execution implementation: {path}: {sorted(exported - allowed)}"
+
+
 def module_boundaries(root, sources):
     gesture = root / "gesture"
     allowed = ("com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
@@ -129,6 +151,7 @@ def module_boundaries(root, sources):
                "com.freedom.adapters.accessibility.android.")
     for p in sources:
         source = p.read_text(encoding="utf-8")
+        execution_public_symbols(p.relative_to(root).as_posix(), source)
         for imp in re.findall(r"^import (com\.freedom\.[^\n]+)", source, re.M):
             assert imp.startswith(allowed), f"External dependency: {p}: {imp}"
         assert not re.search(r"\b(TaskLease|TaskCoordinator|TaskScheduler|RunMode|TargetAppReadinessController|InputOriginClassifier|BusinessCycleOrigin)\b", source), p
@@ -294,7 +317,22 @@ def accessibility_entrypoints(root, paths):
         if path not in {ACC_SERVICE, ACC_API}:
             assert not re.search(r"\bFreedomAccessibilityService\b", source), f"Concrete service exposure: {path}"
         if path not in {ACC_SERVICE, ACC_API, RUNTIME_HOST}:
-            assert not re.search(r"\binstallGestureHost\b", source), f"Gesture lifecycle host bypass: {path}"
+            assert not re.search(r"\b(?:installGestureHost|installDiagnosticSink)\b", source), f"Platform lifecycle host bypass: {path}"
+        controls = {
+            "app/src/main/java/com/freedom/ui/home/HomePage.kt",
+            "app/src/main/java/com/freedom/ui/settings/SettingsMenu.kt",
+        }
+        if not path.startswith("accessibility/"):
+            if path not in {RUNTIME_HOST, RUNTIME_IMPL}:
+                assert not re.search(r"\bAccessibilityClient\b", source), f"Full platform client bypass: {path}"
+            if path != RUNTIME_HOST and path not in controls:
+                assert not re.search(r"\bAccessibilityAccess\b", source), f"Platform factory bypass: {path}"
+            if path not in controls:
+                assert not re.search(r"\bAccessibilityControl\b", source), f"Platform control bypass: {path}"
+            if path in controls:
+                assert not re.search(r"\b(?:client|installGestureHost|installDiagnosticSink|activeWindow|targetWindows|nodeSnapshot|validateActionWindow|eventStats)\b", source), f"UI platform-read bypass: {path}"
+        if not path.startswith("gesture/") and path not in {RUNTIME_HOST, RUNTIME_IMPL}:
+            assert not re.search(r"\b(?:GestureApi|GestureRequestGuard|GestureListener|GestureDispatchGuard)\b", source), f"Physical gesture capability bypass: {path}"
         if path not in {GESTURE_HOST, RUNTIME_HOST}:
             assert not re.search(r"\bAndroidGestureSystem\b", source), f"Gesture factory bypass: {path}"
         if path not in {RUNTIME_HOST, RUNTIME_IMPL}:
@@ -383,6 +421,15 @@ def accessibility(root):
     assert "implementation project(':accessibility')" in (root / "app/build.gradle").read_text(encoding="utf-8")
     paths = tracked_paths(root)
     accessibility_entrypoints(root, paths)
+    api = code_without_comments((root / ACC_API).read_text(encoding="utf-8"))
+    for name, allowed in {
+        "AccessibilityControl": {"status", "setTarget", "accessibilitySettingsComponent", "accessibilitySettingsIntent"},
+        "AccessibilityClient": {"status", "subscribe", "eventStats", "activeWindow", "targetWindows", "nodeSnapshot",
+                                "validateActionWindow", "accessEditor", "captureWindow"},
+    }.items():
+        match = re.search(r"\binterface\s+" + name + r"\s*\{([^{}]*)\}", api, re.S)
+        assert match is not None, f"Missing isolated accessibility capability: {name}"
+        assert set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == allowed, f"Accessibility capability expansion: {name}"
     owners = []
     for path in paths:
         if Path(path).name != "AndroidManifest.xml" or test_source(path) or not (root / path).is_file():
@@ -526,6 +573,7 @@ def input_boundary(root):
     for path in sources:
         assert path.relative_to(module).parts[0] in {"api", "execution"}, "Unexpected input source ownership"
         source = code_without_comments(path.read_text(encoding="utf-8"))
+        execution_public_symbols(path.relative_to(root).as_posix(), source)
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.input.", "com.freedom.runtime.api.", "com.freedom.accessibility.api.")), f"Input dependency bypass: {imp}"
         assert not re.search(r"\b(?:GestureIntentRequest|dispatchGesture|AccessibilityAccess|AccessibilityClient|ClipboardManager|RuntimeBusiness)\b", source), "Input must not send or control business"
@@ -547,6 +595,7 @@ def message_boundary(root):
         relative = path.relative_to(module).as_posix()
         assert path.relative_to(module).parts[0] in {"api", "momo", "separation"}, "Unexpected message source ownership"
         source = code_without_comments(path.read_text(encoding="utf-8"))
+        execution_public_symbols(path.relative_to(root).as_posix(), source)
         visual = relative in {"api/MessageParser.kt", "momo/MessageVisualOcr.kt"}
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.message.", "com.freedom.runtime.api.", "com.freedom.accessibility.api.")) or (

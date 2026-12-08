@@ -87,7 +87,7 @@ data class GestureCoordinateContext(
     }
 }
 
-fun DisplayMetricsSnapshot.toGestureCoordinateContext(): GestureCoordinateContext =
+internal fun DisplayMetricsSnapshot.toGestureCoordinateContext(): GestureCoordinateContext =
     GestureCoordinateContext(
         displayId = displayId,
         widthPixels = widthPixels,
@@ -107,4 +107,4 @@ data class GestureIntentRequest(
     val description: String = "gesture"
 )
 
-enum class GestureKind { TAP, DOUBLE_TAP, LONG_PRESS, SWIPE, DRAG, CUSTOM }
+internal enum class GestureKind { TAP, DOUBLE_TAP, LONG_PRESS, SWIPE, DRAG, CUSTOM }

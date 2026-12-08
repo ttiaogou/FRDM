@@ -107,6 +107,39 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Physical dispatch bypass"):
             verify.accessibility_entrypoints(self.root, [path])
 
+    def test_base_execution_rejects_cross_role_platform_and_gesture_access(self):
+        home = "app/src/main/java/com/freedom/ui/home/HomePage.kt"
+        for path, source in (
+            (home, "val access = AccessibilityAccess.client(context)"),
+            (home, "val access: AccessibilityClient = client"),
+            (home, "val nodes = access.nodeSnapshot(window)"),
+            ("business/example/Bypass.kt", "val access = AccessibilityAccess.controls(context)"),
+            ("runtime/control/Other.kt", "val access: AccessibilityControl = controls"),
+            ("business/example/Bypass.kt", "val api: GestureApi"),
+            ("app/src/main/Bypass.kt", "val guard: GestureRequestGuard"),
+        ):
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(source, encoding="utf-8")
+            with self.subTest(path=path, source=source), self.assertRaises(AssertionError):
+                verify.accessibility_entrypoints(self.root, [path])
+        (self.root / home).write_text("val access = AccessibilityAccess.controls(context)", encoding="utf-8")
+        verify.accessibility_entrypoints(self.root, [home])
+
+    def test_base_execution_rejects_reexposed_internal_types(self):
+        for path, declaration in (
+            ("gesture/algorithm/GestureGeometryPolicy.kt", "object GestureGeometryPolicy {}"),
+            ("gesture/api/GesturePhysicalTypes.kt", "data class GesturePoint(val x: Float)"),
+            ("gesture/android/AndroidGesturePathFactory.kt", "object AndroidGesturePathFactory {}"),
+            ("input/execution/InputExecution.kt", "class InputExecution {}"),
+            ("message/momo/MomoMessages.kt", "object MomoMessages {}"),
+            ("message/separation/ContentSeparation.kt", "object ContentSeparation {}"),
+        ):
+            with self.subTest(path=path):
+                verify.execution_public_symbols(path, "internal " + declaration)
+                with self.assertRaisesRegex(AssertionError, "Unexpected public execution implementation"):
+                    verify.execution_public_symbols(path, declaration)
+
     def test_accessibility_manifest_rejects_duplicate_missing_permission_and_metadata(self):
         declaration = """<service android:name=".service.FreedomAccessibilityService"
             android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

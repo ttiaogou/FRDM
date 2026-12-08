@@ -1,7 +1,5 @@
 package com.freedom.runtime
 
-import android.content.ComponentName
-import android.content.Intent
 import com.freedom.accessibility.api.*
 import com.freedom.runtime.api.*
 import com.freedom.runtime.control.PublicRuntimeImpl
@@ -31,7 +29,6 @@ class RuntimePageObservationTest {
         val closedSubscriptions = AtomicInteger()
         val window = WindowSnapshot(3, "com.example.target", 1, ScreenBounds(0, 0, 100, 100), true, true)
         override fun status() = state
-        override fun setTarget(target: AccessibilityTarget?): AccessibilityStatus = error("not used")
         override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> {
             subscriptions += observer
             return AccessibilityReadResult.Success(AutoCloseable { closedSubscriptions.incrementAndGet() })
@@ -49,8 +46,6 @@ class RuntimePageObservationTest {
             return AccessibilityReadResult.Success(NodeSnapshot("root", rootId, if (includeText) "label" else null,
                 null, window.bounds, true, false, listOfNotNull(editorNode), false))
         }
-        override fun accessibilitySettingsComponent(): ComponentName = error("not used")
-        override fun accessibilitySettingsIntent(): Intent = error("not used")
         fun event(observer: AccessibilityObserver = subscriptions.last()) {
             observer.onEvent(NormalizedAccessibilityEvent(2048, window.packageName, window.windowId,
                 1, 1, state.connectionGeneration, state.configurationGeneration, 0))

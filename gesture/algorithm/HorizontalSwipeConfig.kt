@@ -1,12 +1,12 @@
 package com.freedom.core.accessibility.gesture
 
-enum class HorizontalDirection {
+internal enum class HorizontalDirection {
     LEFT_TO_RIGHT,
     RIGHT_TO_LEFT
 }
 
 /** Independent horizontal geometry policy; all coordinates and speeds use physical pixels. */
-data class HorizontalSwipeConfig(
+internal data class HorizontalSwipeConfig(
     val direction: HorizontalDirection,
     val minX: Float,
     val maxX: Float,

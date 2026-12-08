@@ -1,7 +1,7 @@
 package com.freedom.core.accessibility.gesture
 
 /** Ported path families from the supplied examples 1, 2, 3 and 7, 8, 9. */
-enum class GestureTrajectoryKind {
+internal enum class GestureTrajectoryKind {
     FIXED_CUBIC_BEZIER,
     LEFT_BIASED_CUBIC_BEZIER,
     RANDOMIZED_CUBIC_BEZIER,
@@ -11,13 +11,13 @@ enum class GestureTrajectoryKind {
 }
 
 /** Ported easing families from supplied examples 4, 5 and 6. */
-enum class GestureVelocityCurve {
+internal enum class GestureVelocityCurve {
     COSINE_EASE_IN_OUT,
     CUBIC_EASE_OUT,
     QUADRATIC_EASE_IN_OUT
 }
 
-enum class GestureMotionMode {
+internal enum class GestureMotionMode {
     /** Fixed duration; easing curve determines normalized distance over time. */
     DURATION_DRIVEN,
 
@@ -25,13 +25,13 @@ enum class GestureMotionMode {
     KINEMATIC_LIMITED
 }
 
-enum class GestureAxis { HORIZONTAL, VERTICAL, FREE_ANGLE }
+internal enum class GestureAxis { HORIZONTAL, VERTICAL, FREE_ANGLE }
 
-enum class GestureCurveBend { POSITIVE_NORMAL, NEGATIVE_NORMAL, RANDOM }
+internal enum class GestureCurveBend { POSITIVE_NORMAL, NEGATIVE_NORMAL, RANDOM }
 
-enum class GestureToolType { FINGER, STYLUS, MOUSE, UNKNOWN }
+internal enum class GestureToolType { FINGER, STYLUS, MOUSE, UNKNOWN }
 
-data class GesturePlatformCapabilityReport(
+internal data class GesturePlatformCapabilityReport(
     val pressureInjectionSupported: Boolean = false,
     val contactAreaInjectionSupported: Boolean = false,
     val toolTypeInjectionSupported: Boolean = false,
@@ -44,7 +44,7 @@ data class GesturePlatformCapabilityReport(
     }
 }
 
-data class GestureDirectionProfile(
+internal data class GestureDirectionProfile(
     val axis: GestureAxis = GestureAxis.VERTICAL,
     val baseAngleDegrees: Float? = null,
     val directionOffsetDegrees: Float = 0f,
@@ -55,7 +55,7 @@ data class GestureDirectionProfile(
     val curveAmplitudePx: Float = 48f
 )
 
-data class GestureMotionProfile(
+internal data class GestureMotionProfile(
     val mode: GestureMotionMode = GestureMotionMode.DURATION_DRIVEN,
     val velocityCurve: GestureVelocityCurve = GestureVelocityCurve.COSINE_EASE_IN_OUT,
     val initialVelocityPxPerSecond: Float = 0f,
@@ -65,7 +65,7 @@ data class GestureMotionProfile(
     val decelerationPxPerSecondSquared: Float = 5_000f
 )
 
-data class GesturePauseProfile(
+internal data class GesturePauseProfile(
     val enabled: Boolean = false,
     val probability: Float = 0f,
     val progress: Float = 0.4f,
@@ -75,7 +75,7 @@ data class GesturePauseProfile(
 )
 
 /** Per-request independent variation ranges for ordinary screen swipes. */
-data class GestureSwipeRandomizationProfile(
+internal data class GestureSwipeRandomizationProfile(
     val enabled: Boolean = true,
     val startJitterSigmaPx: Float = 16f,
     val startJitterMaxAbsPx: Float = 25f,
@@ -138,7 +138,7 @@ data class GestureSwipeRandomizationProfile(
     }
 }
 
-data class GesturePreDispatchDelayProfile(
+internal data class GesturePreDispatchDelayProfile(
     val enabled: Boolean = false,
     val medianMs: Double = 400.0,
     val sigma: Double = 0.35,
@@ -147,7 +147,7 @@ data class GesturePreDispatchDelayProfile(
 )
 
 /** These are descriptive metadata only; AccessibilityService cannot inject them into MotionEvent. */
-data class GestureTouchProfile(
+internal data class GestureTouchProfile(
     val pressure: Float = 1f,
     val contactWidthPx: Float = 8f,
     val contactHeightPx: Float = 8f,
@@ -162,7 +162,7 @@ data class GestureTouchProfile(
             contactHeightPx in 0f..256f
 }
 
-data class GestureDynamicsSettings(
+internal data class GestureDynamicsSettings(
     val trajectoryCandidates: List<GestureTrajectoryKind> = GestureTrajectoryKind.entries,
     val velocityCurveCandidates: List<GestureVelocityCurve> = GestureVelocityCurve.entries,
     val direction: GestureDirectionProfile = GestureDirectionProfile(),
