@@ -37,8 +37,13 @@ def registered_tests(root):
     if not entries or len(paths) != len(set(paths)):
         raise ValueError("Empty or duplicate test registration")
     for entry in entries:
-        if not entry["cases"] or len(entry["cases"]) != len(set(entry["cases"])):
-            raise ValueError("Empty or duplicate registered cases: " + entry["path"])
+        suites = entry.get("suites") or [{"suite": entry.get("suite", ""), "cases": entry.get("cases", [])}]
+        if not suites:
+            raise ValueError("Empty registered suites: " + entry["path"])
+        for suite in suites:
+            cases = suite.get("cases", [])
+            if not cases or len(cases) != len(set(cases)):
+                raise ValueError("Empty or duplicate registered cases: " + entry["path"])
         owner = entry["owner"]
         if not re.fullmatch(r"B0[1-7]|A0[1-9]|A10|PENDING", owner):
             raise ValueError("Invalid test ownership: " + entry["path"])
@@ -95,10 +100,12 @@ def require_gradle_results(root, data):
     reports = {}
     for entry in data["gradle"]:
         expected = reports.setdefault(entry["report"], set())
-        keys = {(entry["suite"], case) for case in entry["cases"]}
-        if expected & keys:
-            raise ValueError("Duplicate Gradle case registration: " + entry["suite"])
-        expected.update(keys)
+        suites = entry.get("suites") or [{"suite": entry["suite"], "cases": entry["cases"]}]
+        for suite in suites:
+            keys = {(suite["suite"], case) for case in suite["cases"]}
+            if expected & keys:
+                raise ValueError("Duplicate Gradle case registration: " + suite["suite"])
+            expected.update(keys)
     if not reports:
         return ["No registered Gradle report requirements"]
     return [issue for directory, expected in reports.items()
@@ -131,6 +138,73 @@ def module_boundaries(root, sources):
     assert not re.search(r"\bproject\s*\(", build), "External project dependency"
 
 
+
+def ocr_module_boundaries(root):
+    """Enforce OCR's one-way app -> host -> API and plugin -> API module graph."""
+    api = root / "ocr-plugin-api"
+    plugin = root / "ocr-plugin"
+    host = root / "ocr"
+    present = [path for path in (api, plugin, host) if path.exists()]
+    if not present:
+        return
+    assert api.is_dir() and plugin.is_dir(), "OCR API and standalone plugin must be introduced together"
+    settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
+    for module in (api.name, plugin.name):
+        assert f'":{module}"' in settings, f"OCR module is not registered: {module}"
+
+    def dependencies(module):
+        build = module / "build.gradle.kts"
+        assert build.is_file(), f"Missing OCR build contract: {build}"
+        return build.read_text(encoding="utf-8")
+
+    api_build = dependencies(api)
+    assert re.search(r"minSdk\s*=\s*23\b", api_build), "OCR API must support Main's API 23 minimum"
+    assert not re.search(r"project\s*\(", api_build), "OCR API may not depend on project modules"
+    assert not re.search(r"onnxruntime|opencv|paddleocr|com\.freedom\.ocr\.plugin", api_build, re.I), \
+        "OCR API must remain a lightweight protocol module"
+    api_sources = sorted(p for p in api.rglob("*.kt") if "/src/main/" in p.as_posix())
+    aidl_sources = sorted(api.rglob("*.aidl"))
+    assert api_sources and aidl_sources, "OCR API must contain its protocol sources"
+    for path in api_sources + aidl_sources:
+        source = path.read_text(encoding="utf-8")
+        assert "org.autojs." not in source, f"Legacy OCR protocol package remains: {path}"
+        for imported in re.findall(r"^import (com\.freedom\.[^\n]+)", source, re.M):
+            assert imported.startswith("com.freedom.ocr.api"), f"OCR API reverse dependency: {path}: {imported}"
+
+    plugin_build = dependencies(plugin)
+    assert re.search(r"applicationId\s*=\s*\"com\.freedom\.ocr\.plugin\"", plugin_build), \
+        "OCR plugin must retain its independent package identity"
+    assert re.search(r"minSdk\s*=\s*26\b", plugin_build) and re.search(r"targetSdk\s*=\s*35\b", plugin_build), \
+        "OCR plugin Android SDK contract changed"
+    assert 'project(":ocr-plugin-api")' in plugin_build or "project(\":ocr-plugin-api\")" in plugin_build, \
+        "OCR plugin must depend on the shared API"
+    assert not re.search(r'project\s*\(\s*":(?:app|ocr|gesture|accessibility|observation)"', plugin_build), \
+        "OCR plugin must not depend on host or business modules"
+    plugin_sources = sorted(p for p in plugin.rglob("*.kt") if "/src/main/" in p.as_posix())
+    for path in plugin_sources:
+        source = path.read_text(encoding="utf-8")
+        assert "org.autojs." not in source, f"Legacy OCR protocol reference remains: {path}"
+        assert not re.search(r"com\.freedom\.(?:ui|observation|business|gesture|accessibility)", source), \
+            f"OCR plugin has a host/business dependency: {path}"
+    for item in plugin.rglob("*.onnx"):
+        assert item.is_file(), f"Invalid OCR model asset: {item}"
+    runtime_test = plugin / "src/test/java/com/freedom/ocr/plugin/runtime/OcrPluginRuntimeProtectionTest.kt"
+    assert runtime_test.is_file(), "Missing OCR runtime protection tests"
+    test_annotations = len(re.findall(r"@Test\b", runtime_test.read_text(encoding="utf-8")))
+    assert test_annotations >= 34, f"OCR runtime protection test coverage was removed: {test_annotations}"
+
+    if (host / "build.gradle.kts").is_file():
+        assert '":ocr"' in settings, "OCR host module is not registered"
+        host_build = dependencies(host)
+        assert 'project(":ocr-plugin-api")' in host_build, "OCR host must depend on OCR API"
+        assert not re.search(r'project\s*\(\s*":(?:app|gesture|accessibility|observation|ocr-plugin)"', host_build), \
+            "OCR host must not depend on app, execution or plugin APK modules"
+        app_build = (root / "app/build.gradle").read_text(encoding="utf-8")
+        assert "implementation project(':ocr-plugin')" not in app_build, "Main APK may not depend on plugin APK"
+        if "implementation project(':ocr')" in app_build:
+            assert "implementation project(':ocr-plugin-api')" not in app_build, \
+                "App should receive OCR API transitively through its host"
+
 def gesture_safety(root, sources):
     dispatcher = root / "gesture/android/AndroidGestureDispatcher.kt"
     assert dispatcher in sources, "Missing physical dispatch owner"
@@ -151,6 +225,7 @@ def architecture(root):
     runtime_page_boundary(root)
     input_boundary(root)
     message_boundary(root)
+    ocr_module_boundaries(root)
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"

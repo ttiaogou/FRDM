@@ -57,3 +57,21 @@ class EngineeringDeliveryTest(unittest.TestCase):
         (self.root / "TEST-Suite.xml").write_text("<invalid", encoding="utf-8")
         self.assertTrue(any("Unreadable" in issue for issue in
                             verify.report_violations(self.root, self.expected)))
+
+    def test_one_source_can_register_multiple_gradle_suites(self):
+        report_dir = self.root / "reports"
+        report_dir.mkdir()
+        for suite_name, case_name in (("FirstSuite", "alpha"), ("SecondSuite", "beta")):
+            suite = ET.Element("testsuite")
+            ET.SubElement(suite, "testcase", classname=suite_name, name=case_name)
+            ET.ElementTree(suite).write(report_dir / f"TEST-{suite_name}.xml")
+        data = {"gradle": [{
+            "path": "ocr-plugin/src/test/java/Protection.kt",
+            "owner": "A08",
+            "report": "reports",
+            "suites": [
+                {"suite": "FirstSuite", "cases": ["alpha"]},
+                {"suite": "SecondSuite", "cases": ["beta"]},
+            ],
+        }]}
+        self.assertEqual([], verify.require_gradle_results(self.root, data))

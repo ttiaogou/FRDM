@@ -210,6 +210,57 @@
         "clippingAndRowBudgetCannotProduceAConfirmedBody",
         "nestedFormalBodyUsesOnlyUnambiguousStructuralEvidence"
       ]
+    },
+    {
+      "path": "ocr-plugin/src/test/java/com/freedom/ocr/plugin/runtime/OcrPluginRuntimeProtectionTest.kt",
+      "owner": "A08",
+      "report": "ocr-plugin/build/test-results/testDebugUnitTest",
+      "suites": [
+        {
+          "suite": "com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuardTest",
+          "cases": [
+            "lateOwnerRejectsResultWithoutCallingNativeTermination",
+            "lateHotExitCannotSucceedBeforeDelayedWatchdog",
+            "lateHostCapDoesNotReplaceEarlierNoProgressCause",
+            "watchdogSchedulingFailureHasAnExplicitOneShotEscalation",
+            "completedInferenceRemainsGuardedUntilNativeCleanupActuallyExits",
+            "completedProgressExtendsNoProgressWindowButNeverTotalBudget",
+            "blockedNativeTerminationDoesNotBlockChecksOrHardExit",
+            "periodicWatchdogSurvivesCallbackFailure",
+            "blockedColdLoadEscalatesOnceAtHardDeadline",
+            "progressingInferenceCannotExceedTotalBudgetAndLateProgressCannotReviveIt",
+            "delayedWatchdogCannotAuthorizeLateCompletion",
+            "lateWatchdogPreservesFirstExpiredBudgetAndNeverExtendsHardDeadline",
+            "hardEscalationCallbackRunsOutsideGuardLockAndIsClaimedOnce",
+            "duplicateOrRegressingProgressDoesNotRefreshDeadline",
+            "softCancelAndHardRecoveryShareStartAndRetireOnlyAfterCleanup",
+            "failedNativeCleanupIsTypedAndEscalatesOnlyOnce",
+            "timeoutCauseSeparatesNoProgressTotalBudgetAndHostRequestCaps",
+            "normalCompletionRetiresWithoutLateNativeSignal",
+            "hardRecoveryWaitsForSoftBudgetAndExitGrace",
+            "elapsedClockJumpIsObservedByBothRecoveryPhases",
+            "hostDeadlineCapsInferenceAndReservesExitGrace",
+            "progressingImageCompletesBeyondLegacyBudgetAndRetiresGuard"
+          ]
+        },
+        {
+          "suite": "com.freedom.ocr.plugin.runtime.OcrPluginRuntimeProtectionTest",
+          "cases": [
+            "successfulOrRetiredRequestCannotCancelItsSuccessor",
+            "failedRequestRetirementStopsWatchdog",
+            "coldLoadHasIndependentBudgetAndDoesNotConsumeHotInferenceBudget",
+            "blockedNativeTerminationCannotBlockIndependentHardRecovery",
+            "modelVersionThreadsAndOtherConfigStillInvalidateEngineKey",
+            "lateAcquisitionCannotSucceedEvenWhenWatchdogCallbackHasNotRun",
+            "oneImageSharesBudgetAcrossDetectionAndRecognition",
+            "failedReleaseEscalatesImmediatelyAndCannotPublishSuccess",
+            "actualExitAndCleanupRetireOldWatchdog",
+            "requestLimitRetainsOriginalPrecedence",
+            "differentImageSizesReuseTheSameEngineKey",
+            "lateSuccessCannotPublishEvenIfWatchdogWasDelayed"
+          ]
+        }
+      ]
     }
   ],
   "python": [
@@ -221,7 +272,8 @@
         "test_required_results_pass",
         "test_missing_report_or_case_fails",
         "test_failure_error_skip_duplicate_and_unknown_fail",
-        "test_malformed_report_fails"
+        "test_malformed_report_fails",
+        "test_one_source_can_register_multiple_gradle_suites"
       ]
     },
     {
@@ -238,7 +290,12 @@
         "test_accessibility_preserves_only_approved_gesture_dispatch_contract",
         "test_accessibility_manifest_rejects_duplicate_missing_permission_and_metadata",
         "test_accessibility_editor_allows_only_exact_text_write_and_runtime_owner",
-        "test_message_parser_rejects_reverse_dependency_and_platform_control"
+        "test_message_parser_rejects_reverse_dependency_and_platform_control",
+        "test_ocr_api_and_plugin_have_one_way_module_boundary",
+        "test_ocr_api_rejects_heavy_runtime_and_legacy_protocol",
+        "test_ocr_plugin_rejects_host_reverse_dependency",
+        "test_ocr_app_cannot_depend_on_plugin_apk",
+        "test_ocr_plugin_runtime_protection_tests_cannot_be_removed"
       ]
     },
     {

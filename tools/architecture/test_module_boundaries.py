@@ -171,3 +171,66 @@ class ModuleBoundariesTest(unittest.TestCase):
         (module / "build.gradle.kts").write_text('dependencies { implementation(project(":app")) }', encoding="utf-8")
         with self.assertRaises(AssertionError):
             verify.message_boundary(self.root)
+
+    def _ocr_fixture(self):
+        (self.root / "settings.gradle.kts").write_text(
+            'include(":ocr-plugin-api", ":ocr-plugin")\n', encoding="utf-8")
+        api = self.root / "ocr-plugin-api"
+        (api / "src/main/java/com/freedom/ocr/api").mkdir(parents=True)
+        (api / "src/main/aidl/com/freedom/ocr/api").mkdir(parents=True)
+        (api / "build.gradle.kts").write_text(
+            'android { defaultConfig { minSdk = 23 } }\nplugins { }', encoding="utf-8")
+        (api / "src/main/java/com/freedom/ocr/api/Contract.kt").write_text(
+            "package com.freedom.ocr.api\n", encoding="utf-8")
+        (api / "src/main/aidl/com/freedom/ocr/api/IPlugin.aidl").write_text(
+            "package com.freedom.ocr.api; interface IPlugin {}", encoding="utf-8")
+        plugin = self.root / "ocr-plugin"
+        (plugin / "src/main/java/com/freedom/ocr/plugin").mkdir(parents=True)
+        (plugin / "build.gradle.kts").write_text(
+            'android { defaultConfig { applicationId = "com.freedom.ocr.plugin"; minSdk = 26; targetSdk = 35 } }\n'
+            'dependencies { implementation(project(":ocr-plugin-api")) }', encoding="utf-8")
+        (plugin / "src/main/java/com/freedom/ocr/plugin/Service.kt").write_text(
+            "package com.freedom.ocr.plugin\n", encoding="utf-8")
+        tests = plugin / "src/test/java/com/freedom/ocr/plugin/runtime/OcrPluginRuntimeProtectionTest.kt"
+        tests.parent.mkdir(parents=True)
+        tests.write_text("\n".join(f"@Test fun case{i}() {{}}" for i in range(34)), encoding="utf-8")
+
+    def test_ocr_api_and_plugin_have_one_way_module_boundary(self):
+        self._ocr_fixture()
+        verify.ocr_module_boundaries(self.root)
+
+    def test_ocr_api_rejects_heavy_runtime_and_legacy_protocol(self):
+        self._ocr_fixture()
+        (self.root / "ocr-plugin-api/build.gradle.kts").write_text(
+            'android { defaultConfig { minSdk = 23 } }\n'
+            'dependencies { implementation("com.microsoft.onnxruntime:onnxruntime-android:1.21.1") }',
+            encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "lightweight protocol"):
+            verify.ocr_module_boundaries(self.root)
+
+    def test_ocr_plugin_rejects_host_reverse_dependency(self):
+        self._ocr_fixture()
+        (self.root / "ocr-plugin/src/main/java/com/freedom/ocr/plugin/Service.kt").write_text(
+            "import com.freedom.observation.api.Observation\n", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "host/business dependency"):
+            verify.ocr_module_boundaries(self.root)
+
+    def test_ocr_app_cannot_depend_on_plugin_apk(self):
+        self._ocr_fixture()
+        host = self.root / "ocr"
+        (host / "build.gradle.kts").parent.mkdir(parents=True)
+        (host / "build.gradle.kts").write_text(
+            'dependencies { implementation(project(":ocr-plugin-api")) }', encoding="utf-8")
+        (self.root / "settings.gradle.kts").write_text(
+            'include(":ocr-plugin-api", ":ocr-plugin", ":ocr")\n', encoding="utf-8")
+        (self.root / "app").mkdir()
+        (self.root / "app/build.gradle").write_text(
+            "dependencies { implementation project(':ocr-plugin') }", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Main APK may not depend"):
+            verify.ocr_module_boundaries(self.root)
+
+    def test_ocr_plugin_runtime_protection_tests_cannot_be_removed(self):
+        self._ocr_fixture()
+        (self.root / "ocr-plugin/src/test/java/com/freedom/ocr/plugin/runtime/OcrPluginRuntimeProtectionTest.kt").unlink()
+        with self.assertRaisesRegex(AssertionError, "Missing OCR runtime protection tests"):
+            verify.ocr_module_boundaries(self.root)

@@ -112,3 +112,13 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 恢复与导出共用有界分段读取与序列归并，按每个文件的冻结长度读取，保留有效前缀、取消与损坏计数，维持现有 JSONL/ZIP 对外协议。保持 31 项 B05 原测试登记，更新受内部文件布局变更影响的测试夹具与断言：实际写满分段、冻结前后字节不变、旧闭环样本直接删除、快照仍读原长度、原故障/附件/恢复契约保持；旧 JSONL 损坏档案测试继续有效。生产 Kotlin 2057→2013 行（S2 净减44；S1+S2 从2154 净减141），测试766→784行；未新增生产文件/目录、管理器或业务状态机。不把减行数作为唯一验收指标。
 - 截图实际接线核实：FreedomApplication.kt 的运行故障缺失证据明确标记截图 CAPTURE_NOT_IMPLEMENTED、节点树 NO_RETAINED_FAULT_SNAPSHOT；观测只具真实附件接收/保存/校验/导出能力，不具备实际现场截图采集，故障节点树留存同样未接入。本次不扩大 S2 范围建设采集系统。
 - 本地无 Android SDK/Gradle，按已授权 Main 远端 CI 验证；最终提交使用既有 [obs-retirement] 触发 T14，保留最新 MSG-02 的删除模拟接线与回归。当前尚未实际执行 S2 构建、测试、删除模拟，真机 SAF/进程强杀及实测高频性能仍 NOT_RUN，不能核销 OBS_PASS。R3 原 CI 47968187508 因并行 runtime/Manifest 整合失败未执行 T14；最新基线 S1 CI 成功，但不代替本次 T14。
+
+## MAIN-OCR-01 OCR-01（本地阶段完成）
+
+- 基线 main `7eb60417ccd543f8b76839d6155f52eb79961c9e`；固定只读源 PP-DEV `b61a5b7eed16bdbefa381ceb5146ae64a2ac4412`。主线此前已经前进，保留远端 ACC/OBS 治理成果；PP-DEV 工作区未改。
+- `:ocr-plugin-api` 与独立 `:ocr-plugin` 首批模块、API/插件 31 个固定源文件完成接入；复用差异逐文件记录在 `docs/tasks/main-ocr/OCR-01-SOURCE-REUSE-RECORD.md`。Paddle/插件算法与运行源无逻辑差异；包名、AIDL descriptor、旧服务 Action 及两个旧产品域 capability namespace 转为 Freedom；协议为新 v1，旧 descriptor 不兼容；API minSdk 23。固定 SDK revision、20 文件 allowlist、ONNX Runtime 1.21.1、OpenCV 4.9.0、Coroutines 1.9.0、模型版本/哈希保留。
+- 许可核查：MPL-2.0 全文和适配来源说明入库；PaddleOCR Apache-2.0 LICENSE 随插件 APK 实际打包。2026-12-08 官方模型 API 元数据将 PP-OCRv6 Small det/rec 仓库标记为 Apache-2.0；模型 revision、最小大小与 SHA-256 固定。构建时已验证三项模型缓存完整并打进 OCR APK。
+- A01 唯一架构检测器新增 API/插件依赖方向、包名、SDK 边界、API轻量性、运行测试存在/最低用例数及 app 禁止反向依赖检查；A01/A08 工程登记同步。Gradle 报告核验器支持单测试文件多个测试 suite，使固定源全部 34 个运行保护用例均被逐项登记。
+- 验证：`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` 23/23；`python3 tools/architecture/verify.py` PASS；Gradle 8.11.1/JDK17 执行 `:ocr-plugin-api:assembleDebug :ocr-plugin:testDebugUnitTest :ocr-plugin:assembleDebug` 成功，AIDL compile 成功，插件测试 34/34、失败/错误/跳过均为 0。Main 实际 wrapper 是 Gradle 8.11.1，沿用未回退；JDK 使用 17。构建期间 Java 使用环境系统证书仓，未修改工程证书配置。
+- APK 内容核验：`ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk`，235,221,892 bytes，SHA-256 `167cd4f9724cf4ed506d2520859a1dba588283dac2172ad359e2f606bfd43ac8`；包含三项 PP-OCRv6 Small 模型、PaddleOCR LICENSE、ONNX Runtime/OpenCV 原生库；aapt 显示 applicationId `com.freedom.ocr.plugin`、minSdk 26、targetSdk 35、Freedom Action/WAKE、`paddle-ocr` category 与 signature IPC 权限。APK debug 签名可验证；与 Main APK 配套证书须在 OCR-04 成对核对。
+- 仍未验证：独立 API23–25 主程序启动、配套主 APK、真实插件安装/IPC/中文图片推理、真机模型离线首用、插件故障恢复及完整 CI；这些不属于本阶段 PASS。进入 OCR-02 宿主独立管理实施。
