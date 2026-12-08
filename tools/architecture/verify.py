@@ -1173,7 +1173,7 @@ def dynamic_retirement_probe(root):
         end = source.index("      - name: PM isolated retirement build and regression", start)
         workflow.write_text(source[:start] + source[end:], encoding="utf-8")
         run(work, "git", "add", "-A")
-        residue = re.compile(r"com[./]freedom[./]business[./]dynamicbrowsing|\\b(?:DynamicBrowsingBusiness|createDynamicBrowsingBusiness)\\b|:dynamic-browsing")
+        residue = re.compile(r"com[./]freedom[./]business[./]dynamicbrowsing|\b(?:DynamicBrowsingBusiness|createDynamicBrowsingBusiness)\b|:dynamic-browsing")
         for name in tracked_paths(work):
             file = work / name
             if name.startswith(("docs/", "tools/architecture/")) or test_source(name):
@@ -1192,7 +1192,7 @@ def dynamic_retirement_probe(root):
         apk = work / "app/build/outputs/apk/debug/app-debug.apk"
         run(work, sys.executable, "tools/architecture/verify.py", "--apk", str(apk))
         with zipfile.ZipFile(apk) as archive:
-            dex = [name for name in archive.namelist() if re.fullmatch(r"classes\\d*\\.dex", name)]
+            dex = [name for name in archive.namelist() if re.fullmatch(r"classes\d*\.dex", name)]
             assert dex, "No DEX evidence"
             for name in dex:
                 assert b"Lcom/freedom/business/dynamicbrowsing/" not in archive.read(name), name
