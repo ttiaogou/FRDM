@@ -1,5 +1,9 @@
 # Main 检查点
 
+## ARCH-03（架构强制检测；最新 Main 整合验证待核）
+- 原独立候选 `758fc875f7498b4284b35748cb3d43ac71984fb5` CI 48185732680 success；整合基线 `fbe6b18d56382193b8d82b4ee1ac165eca332336`，保留 DB-03、RUN-AUDIT-01 及原有效检测/回归。16模块目录/注册/直接依赖 scope 门禁，公开顶层类型清单扩展，A01 两组反例与真实 Kotlin 四项编译拒绝。按 DB-03 已实现的 reading/transactions/ocr 直接依赖调整动态模块白名单，保留其唯一工厂和 ComponentReturn 接口，不允许公开实现类型。
+- 无生产逻辑变更；整合 CI 待核，临时分支配置不得合入 Main；远端强制合入保护及真机未核销。
+
 ## GEST-R2（实际手势轨迹遮挡与未派发退避；原候选 CI 48178177075 success；整合 CI 待核）
 - 整合最新 Main `21d3934c72195dabf4dcea4d0ee9b3d84957a1c9`，DB-02 Main CI 48178180363 success；生产与测试文件无冲突，保留 DB-02 模块、工作流、硬检测及登记。原首轮 CI 48177981599 因 runtime 非必要 ScreenRect import 被门禁拦截，删除该 import 后既有授权回调正常推断类型，原候选 CI 48178177075 success；CodeQL 按配置跳过。整合验证待核。
 - 基线 `297e05d1261787de5d53369af42dec882c9f43e7`，Main CI 48175592857 success；GEST-R1 Main CI 48170366865 success。第三次真机无普通浮窗，遮挡诊断定位窗口3/type3、bounds(672,56,720,1572)，原授权区(0,156,720,1356)，115次 NOT_TARGET/1次 STALE，无实际派发。具体系统功能及旧实际路径没有直接证据。
