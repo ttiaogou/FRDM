@@ -8,7 +8,6 @@ import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
-import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.control.PublicRuntimeImpl
 import java.io.File
