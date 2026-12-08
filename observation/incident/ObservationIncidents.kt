@@ -34,6 +34,7 @@ internal class ObservationIncidents {
         val stage: String,
         val correlation: ObservationCorrelation,
         val firstSequence: Long,
+        val firstWallTimeMillis: Long,
         val triggerId: String,
         val hasPrior: Boolean,
         val sceneExpected: Boolean,
@@ -50,11 +51,20 @@ internal class ObservationIncidents {
         record: ObservationRecord,
         eventId: String,
         sequence: Long,
+        wallTimeMillis: Long,
         prior: List<ObservationEvent>
     ): Prepared {
         if (record.cycle?.phase in setOf(ObservationCyclePhase.COMPLETE, ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT))
             return Prepared(null) {}
+        // Producer-confirmed failures need an incident even when no Throwable was thrown.
+        // This descriptor is only used for signature/classification, not emitted as a fictitious exception.
         val failure = record.exception?.takeUnless { it.failureClass == ObservationFailureClass.CANCELLED }
+            ?: if (record.exception == null && record.result != ObservationResult.CANCELLED &&
+                (record.result == ObservationResult.FAILURE ||
+                    record.result == ObservationResult.UNKNOWN && record.level.ordinal >= ObservationLevel.ERROR.ordinal))
+                ObservationException(record.component, record.reason ?: record.eventType,
+                    ObservationFailureClass.UNKNOWN, record.stage ?: record.eventType)
+            else null
         val correlation = correlationKey(record.correlation)
         if (failure == null) {
             val candidates = active.values.filter {
@@ -116,7 +126,7 @@ internal class ObservationIncidents {
         appendEvidence(evidence, eventId, existing?.triggerId)
         val item = existing ?: Active(
             key, UUID.randomUUID().toString(), signature, failure.failureClass,
-            failure.stage, record.correlation, sequence, eventId, hasPrior,
+            failure.stage, record.correlation, sequence, wallTimeMillis, eventId, hasPrior,
             record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY"), false, false, sequence, 0, ArrayDeque()
         )
         val count = (item.count + 1).coerceAtMost(1_000_000)
@@ -227,7 +237,7 @@ internal class ObservationIncidents {
             !hasFollowup -> if (state == ObservationIncidentState.OPEN) "POST_EVIDENCE_PENDING" else "NO_POST_EVENTS"
             item.sceneExpected && !item.sceneCaptured -> "SCENE_EVIDENCE_PENDING_OR_MISSING"
             else -> null
-        }
+        }, item.firstWallTimeMillis
     )
 
     private fun appendEvidence(

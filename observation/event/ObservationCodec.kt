@@ -19,7 +19,7 @@ internal object ObservationCodec {
     private val hash = Regex("[a-fA-F0-9]{64}")
     private val lowerHash = Regex("[a-f0-9]{64}")
     private val mediaType = Regex("[a-z0-9.+-]+/[a-z0-9.+-]+")
-    private val archivePath = Regex("attachments/[a-f0-9]{64}\\.bin")
+    private val archivePath = Regex("(?:normal/|incidents/incident_(?:[0-9]{8}_[0-9]{6}_[0-9]{3}|unknown_[a-f0-9]{16})(?:_[0-9]+)?/)?attachments/(?:[a-f0-9]{64}\\.bin|node-tree-[a-f0-9]{64}\\.json|screenshot-[a-f0-9]{64}\\.jpg)")
     private val fieldKey = Regex("[a-z][a-z0-9_]{0,47}")
     private val forbiddenFieldParts =
         setOf("password", "passwd", "token", "secret", "credential", "body", "phone", "email", "contact", "account", "username", "raw", "api_key")
@@ -97,6 +97,7 @@ internal object ObservationCodec {
                 i.evidenceEventIds.any { !isCode(it) } ||
                 (i.firstSequence != null && i.firstSequence <= 0) ||
                 (i.lastSequence != null && i.lastSequence <= 0) ||
+                (i.firstWallTimeMillis != null && i.firstWallTimeMillis < 0) ||
                 (i.finishReason != null && !isCode(i.finishReason)) ||
                 (i.missingReason != null && !isCode(i.missingReason))
             ) return ObservationRejectReason.INVALID_INPUT
@@ -211,7 +212,7 @@ internal object ObservationCodec {
                 map.optionalLong("firstSequence"), map.optionalLong("lastSequence"),
                 map.array("evidenceEventIds").map { it as? String ?: error("evidence id is not text") },
                 ObservationCaptureState.valueOf(map.string("captureState")), map.optionalString("finishReason"),
-                map.optionalString("missingReason")
+                map.optionalString("missingReason"), map.optionalLong("firstWallTimeMillis")
             )
         }
         val metric = root.optionalObj("metric")?.let { map ->
@@ -260,7 +261,8 @@ internal object ObservationCodec {
             "incidentId" to i.incidentId, "signature" to i.signature, "failureClass" to i.failureClass.name,
             "stage" to i.stage, "state" to i.state.name, "occurrenceCount" to i.occurrenceCount,
             "firstSequence" to i.firstSequence, "lastSequence" to i.lastSequence, "evidenceEventIds" to i.evidenceEventIds,
-            "captureState" to i.captureState.name, "finishReason" to i.finishReason, "missingReason" to i.missingReason
+            "captureState" to i.captureState.name, "finishReason" to i.finishReason, "missingReason" to i.missingReason,
+            "firstWallTimeMillis" to i.firstWallTimeMillis
         )
 
     private fun encodeMetric(m: ObservationMetric) = linkedMapOf("name" to m.name, "value" to m.value, "unit" to m.unit)

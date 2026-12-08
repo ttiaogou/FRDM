@@ -114,8 +114,11 @@ internal class ObservationPipeline(
                 }
                 val nextSequence = sequence + 1
                 val eventId = UUID.randomUUID().toString()
-                val prior = if (record.exception != null) timelineLocked() else emptyList()
-                val preparedIncident = incidents.prepare(record, eventId, nextSequence, prior)
+                val wallTime = clock.wallTimeMillis()
+                val prior = if (record.exception != null || record.result == com.freedom.observation.event.ObservationResult.FAILURE ||
+                    record.result == com.freedom.observation.event.ObservationResult.UNKNOWN && record.level.ordinal >= ObservationLevel.ERROR.ordinal)
+                    timelineLocked() else emptyList()
+                val preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)
                 if (record.incidentEndId != null && preparedIncident.snapshot == null) {
                     invalidInputs++
                     return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
@@ -123,7 +126,7 @@ internal class ObservationPipeline(
                 val now = clock.elapsedTimeNanos()
                 val event = ObservationEvent(
                     ObservationCodec.SCHEMA_VERSION, eventId, sessionId, nextSequence,
-                    clock.wallTimeMillis(), (now - sessionStartNanos).coerceAtLeast(0), record.level, record.component,
+                    wallTime, (now - sessionStartNanos).coerceAtLeast(0), record.level, record.component,
                     record.eventType, record.result, record.reason, record.message, record.correlation, record.stage,
                     (
                         (if (record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY") &&

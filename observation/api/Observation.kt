@@ -123,6 +123,10 @@ class Observation internal constructor(
 
     companion object {
         const val SCHEMA_VERSION = ObservationCodec.SCHEMA_VERSION
+
+        /** Name the user-facing export using the local time at export initiation. */
+        fun exportFileName(wallTimeMillis: Long): String = "freedom-observation_" +
+            java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date(wallTimeMillis)) + ".zip"
         /** Maximum combined attachment bytes per event, also used by the producer and reader. */
         const val MAX_ATTACHMENT_BYTES = 6L * 1024 * 1024
         private var processObservation: Observation? = null

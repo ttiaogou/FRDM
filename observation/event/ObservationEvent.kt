@@ -85,7 +85,8 @@ data class ObservationIncident(
     val evidenceEventIds: List<String> = emptyList(),
     val captureState: ObservationCaptureState = ObservationCaptureState.NOT_AVAILABLE,
     val finishReason: String? = null,
-    val missingReason: String? = null
+    val missingReason: String? = null,
+    val firstWallTimeMillis: Long? = null
 )
 
 data class ObservationMetric(

@@ -216,7 +216,7 @@ class MainActivity : Activity() {
                 Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "application/zip"
-                    putExtra(Intent.EXTRA_TITLE, "freedom-observation.zip")
+                    putExtra(Intent.EXTRA_TITLE, Observation.exportFileName(System.currentTimeMillis()))
                 },
                 EXPORT_REQUEST
             )
