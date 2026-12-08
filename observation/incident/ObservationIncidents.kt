@@ -135,6 +135,12 @@ internal class ObservationIncidents {
         }
     }
 
+    /** Active incident identity is kept for in-flight followup, but exported scenes no
+     * longer suppress a later representative capture in a new diagnostic export. */
+    fun afterExport(cutoff: Long) {
+        active.values.filter { it.firstSequence <= cutoff }.forEach { it.sceneCaptured = false }
+    }
+
     fun scenePersisted(event: ObservationEvent) {
         if (!completeScene(event)) return
         active.values.singleOrNull { it.incidentId == event.incident?.incidentId }?.sceneCaptured = true

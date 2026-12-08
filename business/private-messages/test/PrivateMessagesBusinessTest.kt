@@ -66,6 +66,20 @@ class PrivateMessagesBusinessTest {
         assertNull(Inbox.read(page(real, search = false)))
         assertNull(Inbox.read(page(real, partial = true)))
     }
+    @Test fun admissionRejectionExplainsActualStructureWithoutRelaxingRules() {
+        fun rejection(snapshot: PageSnapshot): String? {
+            var code: String? = null
+            Inbox.read(snapshot) { code = it }
+            return code
+        }
+        assertEquals("INBOX_SEARCH_STRUCTURE", rejection(page(row(200), search = false)))
+        assertEquals("INBOX_PARTIAL_TREE", rejection(page(row(200), partial = true)))
+        assertEquals("INBOX_NO_FULL_ROW:ROW_NON_USER", rejection(page(row(200, user = false))))
+        assertEquals("INBOX_NO_FULL_ROW:ROW_TIME_FIRE", rejection(page(row(200, timestamp = false))))
+        assertEquals("INBOX_NO_FULL_ROW:ROW_CLIPPED", rejection(page(row(710))))
+        assertNull(rejection(page(row(200))))
+    }
+
     @Test fun completeLargeInboxIsNotTruncatedAgainByTheBusiness() {
         val original = page(row(200, count = "2"))
         val root = node("", "FrameLayout", children = original.nodes.children +

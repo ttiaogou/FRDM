@@ -80,6 +80,59 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun persistentAutomaticRejectionCapturesReadOnlySceneBeforeAnyLease() {
+        val source = RuntimePageObservationTest.Source()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val ready = java.util.concurrent.atomic.AtomicBoolean(false)
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            val business = object : Transaction("automatic"), RuntimeBusiness {
+                override val automatic = true
+                override fun canAdmit(page: PageSnapshot) = ready.get()
+                override fun admissionRejection(page: PageSnapshot) =
+                    if (canAdmit(page)) null else "INBOX_SEARCH_STRUCTURE"
+            }
+            runtime.register(business)
+            runtime.start()
+            await { facts.any { it.kind == RuntimeFactKind.ADMISSION && it.faultScene != null } }
+            val fault = facts.first { it.kind == RuntimeFactKind.ADMISSION && it.faultScene != null }
+            assertEquals("automatic:INBOX_SEARCH_STRUCTURE", fault.reason)
+            assertNull(fault.taskId)
+            assertNull(fault.transactionId)
+            assertTrue(facts.none { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS })
+            assertEquals(source.window, requireNotNull(fault.faultScene).invoke().window)
+            assertEquals(1, facts.count { it.kind == RuntimeFactKind.ADMISSION && it.faultScene != null })
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), requireNotNull(fault.faultScene).invoke().nodes)
+            ready.set(true)
+            source.event()
+            await { facts.any { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS } }
+        }
+    }
+
+    @Test fun newBudgetRejectionsRequestFaultEvidenceBeforeAdmission() {
+        val source = RuntimePageObservationTest.Source()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            runtime.register(object : Transaction("automatic"), RuntimeBusiness {
+                override val automatic = true
+                override fun canAdmit(page: PageSnapshot) = false
+            })
+            source.failure = ReadRejection.BUDGET_TIME
+            runtime.start()
+            for (reason in listOf(ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
+                ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD)) {
+                source.failure = reason
+                await { source.subscriptions.isNotEmpty() }
+                source.event()
+                await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
+                    it.reason == reason.name && it.faultScene != null } }
+            }
+            assertTrue(facts.none { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS })
+        }
+    }
+
     @Test fun automaticAdmissionEvaluatesEachBusinessOnlyOnce() {
         val source = RuntimePageObservationTest.Source()
         val checks = java.util.concurrent.atomic.AtomicInteger()

@@ -81,6 +81,9 @@ class PublicRuntimeImpl(
     private var scheduleEpoch = 0L
     private var retry = 0
     private var lastUnavailable: ReadRejection? = null
+    // Only observation throttling; never an admission condition.
+    private data class AdmissionWait(val key: List<Any>, val since: Long, var lastScene: Long? = null)
+    private var admissionWait: AdmissionWait? = null
     private val retryDelays = longArrayOf(500, 1000, 2000, 5000, 10000, 30000)
 
     /** Composition only. The sink must be nonblocking; failures cannot govern the runtime. */
@@ -108,7 +111,7 @@ class PublicRuntimeImpl(
             val sceneRequested = missing &&
                 outcome in setOf(RuntimeFactOutcome.FAILURE, RuntimeFactOutcome.UNKNOWN) &&
                 kind in setOf(
-                    RuntimeFactKind.PAGE_UNAVAILABLE, RuntimeFactKind.PAGE_FAULT,
+                    RuntimeFactKind.PAGE_UNAVAILABLE, RuntimeFactKind.PAGE_FAULT, RuntimeFactKind.ADMISSION,
                     RuntimeFactKind.ACTION_GUARD_DENIED, RuntimeFactKind.ACTION_RESULT, RuntimeFactKind.ACTION_SUBMISSION
                 )
             val scope = if (sceneRequested && running && run == generation && currentAuthorizationLocked() === owner)
@@ -126,7 +129,8 @@ class PublicRuntimeImpl(
             val actionAtFault = pendingAction
             val faultScene: (() -> RuntimeFaultScene)? = if (sceneRequested) (
                 {
-                    if (scope == null) missingScene(ReadRejection.STALE)
+                    if (scope == null || (kind == RuntimeFactKind.ADMISSION && exactPage == null))
+                        missingScene(ReadRejection.STALE)
                     else readFaultScene(scope, run, owner, expectedWindow, faultAt, actionAtFault, exactPage)
                 }
             ) else null
@@ -274,6 +278,7 @@ class PublicRuntimeImpl(
                 platform = null
                 retry = 0
                 lastUnavailable = null
+                admissionWait = null
                 factLocked(RuntimeFactKind.STARTED)
                 scheduleLocked(0)
             }
@@ -685,9 +690,12 @@ class PublicRuntimeImpl(
             if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
             page = null
             val repeated = lastUnavailable == reason
-            val pageFault = lease != null && reason in setOf(
-                ReadRejection.PLATFORM_ERROR, ReadRejection.BUDGET_EXCEEDED, ReadRejection.NODE_UNAVAILABLE
+            val budgetFault = reason in setOf(
+                ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
+                ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD
             )
+            val pageFault = (lease != null || businesses.values.any { it.automatic }) &&
+                (budgetFault || reason == ReadRejection.PLATFORM_ERROR || reason == ReadRejection.NODE_UNAVAILABLE)
             if (repeated && !pageFault) return
             lastUnavailable = reason
             factLocked(
@@ -728,13 +736,14 @@ class PublicRuntimeImpl(
                 currentPage to businesses.values.toList()
             }
             // User business code never runs under the authority lock.
-            val matching = try {
-                candidates.filter { it.canAdmit(currentPage) }
+            val evaluated = try {
+                candidates.map { it to it.admissionRejection(currentPage) }
             } catch (
                 _: Exception
             ) {
                 return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
             }
+            val matching = evaluated.filter { it.second == null }.map { it.first }
             val fresh = accessibility.status()
             return synchronized(lock) {
                 if (!currentRun(currentPage.generation)) return rejectAdmission(Admission.Reason.STALE, currentPage)
@@ -750,12 +759,16 @@ class PublicRuntimeImpl(
                     return rejectAdmission(Admission.Reason.CONFLICT, currentPage)
                 val selected = matching.singleOrNull()
                 if (id == null && selected?.automatic != true) {
-                    // No matching automatic business is ordinary read-only observation,
-                    // not an admission fault. Explicit requests still report rejection.
+                    val rejected = evaluated.filter { it.first.automatic && it.second != null && it.second != "ADMISSION_IDLE" }
+                    if (selected == null && rejected.isNotEmpty()) {
+                        val (business, reason) = rejected.first()
+                        observeAdmissionWait(currentPage, business.id, requireNotNull(reason))
+                    } else admissionWait = null
                     return Admission.Rejected(Admission.Reason.BUSINESS_REJECTED)
                 }
                 if (selected == null || (id != null && selected.id != id))
                     return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
+                admissionWait = null
                 val next = OperationLease(selected.id, currentPage.generation, UUID.randomUUID().toString())
                 lease = next
                 factLocked(RuntimeFactKind.ADMISSION, owner = next, evidence = currentPage)
@@ -763,6 +776,26 @@ class PublicRuntimeImpl(
             }
         } finally {
             admissionEvaluating.set(false)
+        }
+    }
+
+    /** First rejection is recorded immediately; persistent same-scope rejection requests a
+     * representative scene after 2s, then at most once per existing long-wait interval. */
+    private fun observeAdmissionWait(page: PageSnapshot, businessId: String, reason: String) {
+        val now = System.nanoTime() / 1_000_000L
+        val code = "$businessId:$reason".take(96)
+        val key = listOf(page.generation, page.connectionGeneration, page.configurationGeneration, page.window.windowId, code)
+        val previous = admissionWait
+        if (previous == null || previous.key != key) {
+            admissionWait = AdmissionWait(key, now)
+            factLocked(RuntimeFactKind.ADMISSION, RuntimeFactOutcome.UNKNOWN, code, evidence = page, owner = null)
+            return
+        }
+        if (now - previous.since >= 2000L &&
+            (previous.lastScene == null || now - checkNotNull(previous.lastScene) >= retryDelays.last())
+        ) {
+            previous.lastScene = now
+            factLocked(RuntimeFactKind.ADMISSION, RuntimeFactOutcome.FAILURE, code, evidence = page, owner = null, missing = true)
         }
     }
 

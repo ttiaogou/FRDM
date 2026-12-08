@@ -280,7 +280,7 @@ class MainActivity : Activity() {
         val archive = result.file
         if (result.status == ObservationExportStatus.SUCCESS && archive != null) {
             uiEvent("export.generated", ObservationResult.SUCCESS, "Verified archive generated")
-            saveExport(archive, uri)
+            saveExport(result, archive, uri)
         } else {
             failExport(
                 uri, archive,
@@ -341,19 +341,22 @@ class MainActivity : Activity() {
     }
 
     private fun saveExport(
+        result: ObservationExportResult,
         archive: File,
         uri: Uri
     ) {
         saving = true
         Thread({
             val succeeded = copyAndVerifyExport(archive, uri)
+            val purged = succeeded && result.confirmSaved()
             // ACTION_CREATE_DOCUMENT creates a new user-selected document; remove incomplete output if possible.
             val cleaned = succeeded || deleteIncompleteDestination(uri)
-            archive.delete()
+            val temporaryRemoved = archive.delete() || !archive.exists()
             uiEvent(
                 "export.saved", if (succeeded) ObservationResult.SUCCESS else ObservationResult.FAILURE,
                 when {
-                    succeeded -> "ZIP saved and read-back verified"
+                    succeeded && purged && temporaryRemoved -> "ZIP saved, verified and exported source records cleared"
+                    succeeded -> "ZIP saved and verified; source cleanup incomplete"
                     cleaned -> "Save or verification failed; incomplete destination removed"
                     else -> "Save or verification failed; incomplete destination may remain"
                 }
@@ -364,7 +367,8 @@ class MainActivity : Activity() {
                     .makeText(
                         this,
                         when {
-                            succeeded -> "观测 ZIP 已保存并校验"
+                            succeeded && purged && temporaryRemoved -> "观测 ZIP 已保存并校验，已导出数据已清理"
+                            succeeded -> "观测 ZIP 已保存并校验，部分原始数据仍保留"
                             cleaned -> "保存或回读校验失败，已清理不完整文件，原始观测数据已保留"
                             else -> "保存或回读校验失败，可能留有不完整文件；原始观测数据已保留"
                         },

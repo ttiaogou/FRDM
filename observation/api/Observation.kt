@@ -63,8 +63,12 @@ enum class ObservationExportStatus { SUCCESS, CANCELLED, FAILED, BUSY }
 data class ObservationExportResult(
     val status: ObservationExportStatus,
     val file: File? = null,
-    val reason: String? = null
-)
+    val reason: String? = null,
+    private val savedAction: (() -> Boolean)? = null
+) {
+    /** Call off the UI thread only after the destination ZIP is written and read-back verified. */
+    fun confirmSaved(): Boolean = savedAction?.invoke() ?: false
+}
 
 class ObservationExportHandle internal constructor(
     private val cancelAction: () -> Unit

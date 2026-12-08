@@ -216,13 +216,27 @@ internal class ObservationPipeline(
 
     fun export(callback: (ObservationExportResult) -> Unit): ObservationExportHandle {
         return try {
-            val handle = exporter.start(stats(), recovery, callback)
+            val handle = exporter.start(stats(), recovery, ::confirmExportSaved, callback)
             ObservationExportHandle(handle.cancel)
         } catch (_: Exception) {
             synchronized(lock) { internalFailures++ }
             runCatching { callback(ObservationExportResult(ObservationExportStatus.FAILED, reason = "EXPORT_START_FAILED")) }
             ObservationExportHandle {}
         }
+    }
+
+    private fun confirmExportSaved(cutoffs: Map<String, Long>): Boolean = synchronized(store) {
+        val purged = store.purgeExported(cutoffs)
+        if (purged) synchronized(lock) {
+            val cutoff = cutoffs[sessionId]
+            if (cutoff != null) {
+                recent.removeAll { it.first.sequence <= cutoff }
+                recentBytes = recent.sumOf { it.second }
+                incidents.afterExport(cutoff)
+            }
+            recovery = recovery.filterNot { it.sessionId in cutoffs }
+        }
+        purged
     }
 
     private fun runWriter() {
@@ -301,7 +315,7 @@ internal class ObservationPipeline(
         normal: Boolean,
         contents: Map<String, ByteArray> = emptyMap(),
         initialBytes: ByteArray = ObservationCodec.encodeLine(pendingEvent)
-    ) {
+    ): Unit = synchronized(store) {
         var event = pendingEvent
         var encodedEvent = pendingEvent
         var encoded = initialBytes

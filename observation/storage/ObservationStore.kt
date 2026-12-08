@@ -668,6 +668,109 @@ internal class ObservationStore(
             event.attachments.none { it.requiresEvidenceRetention() } &&
             event.eventType != "PAGE_FAULT_SCENE"
 
+    @Synchronized fun purgeExported(cutoffs: Map<String, Long>): Boolean {
+        var complete = true
+        for (directory in sessions().filter { it.name in cutoffs }) {
+            if (pinned(directory)) {
+                complete = false
+                continue
+            }
+            val cutoff = cutoffs.getValue(directory.name)
+            for (file in eventFiles(directory)) {
+                val cleaned = runCatching { purgePart(directory, file, cutoff) }.getOrDefault(false)
+                if (!cleaned) complete = false
+            }
+            // A historical directory with no remaining events owns no new records.
+            if (directory != current && eventFiles(directory).isEmpty()) {
+                val children = directory.listFiles().orEmpty()
+                if (children.any {
+                        it.name !in setOf(FORMAT, OPEN, SEALED, "losses.csv") || !it.isFile ||
+                            runCatching { checkedFile(directory, it); false }.getOrDefault(true)
+                    } || !children.all { it.delete() } || !directory.delete()
+                ) complete = false
+            }
+        }
+        historyBytes = sessions().sumOf(::directoryBytes)
+        partCount = sessions().sumOf { eventFiles(it).size }
+        current?.let { directory ->
+            val files = eventFiles(directory)
+            normalBytes = files.filter { it.name.startsWith("normal-") || it.name.startsWith("cycle-") || it.name.startsWith("done-") }.sumOf { it.length() }
+            importantBytes = files.filter { it.name.startsWith("important-") || it.name.startsWith("frozen-") }.sumOf { it.length() }
+            attachmentBytes = directory.listFiles().orEmpty().filter { it.name.startsWith("attachment-") && it.name.endsWith(".bin") }.sumOf { it.length() }
+        }
+        return complete
+    }
+
+    private fun purgePart(directory: File, input: File, cutoff: Long): Boolean {
+        val file = checkedFile(directory, input)
+        if (file.name.substringAfterLast('-').removeSuffix(".jsonl").toLong() > cutoff) return true
+        val temporary = checkedFile(directory, File(directory, file.name + ".export-clean.tmp"))
+        val removed = ArrayList<String>()
+        val payloads = LinkedHashSet<File>()
+        var retained = 0
+        var last = 0L
+        var corrupt = false
+        try {
+            Part(file, file.length()).use { part ->
+                FileOutputStream(temporary).use { output ->
+                    while (true) {
+                        val line = part.next(directory.name, false, {}, { corrupt = true }) ?: break
+                        val event = line.event
+                        if (event.sequence <= cutoff) {
+                            removed += event.eventId
+                            event.attachments.filter { it.availability == AttachmentAvailability.AVAILABLE }.forEach {
+                                payloads += attachmentFile(directory, event.eventId, it.attachmentId)
+                            }
+                        } else {
+                            output.write(line.bytes)
+                            output.write('\n'.code)
+                            retained++
+                            last = event.sequence
+                        }
+                    }
+                    output.fd.sync()
+                }
+            }
+            if (corrupt) return false
+            if (removed.isEmpty()) return true
+            val segments = (ordinary.toList() + listOfNotNull(importantTail) +
+                activeCycles.values.map { it.segment } + recentFiles.values).filter { it.file == file }.distinct()
+            // A cycle with its exported beginning removed is no longer a complete local
+            // sample. Demote before rewriting; a crash during cleanup cannot certify it.
+            var target = file
+            if (retained > 0 && (file.name.startsWith("cycle-") || file.name.startsWith("done-"))) {
+                target = checkedFile(directory, File(directory, "normal-" + file.name.substringAfterLast('-')))
+                if (target.exists() || !file.renameTo(target)) return false
+                segments.forEach { it.file = target }
+                activeCycles.entries.removeAll { it.value.segment in segments }
+                completedCycles.values.forEach { it.remove(file) }
+                retired.remove(file)
+                if (directory == current) segments.forEach { if (it !in ordinary) ordinary.addLast(it) }
+            }
+            val committed = if (retained == 0) target.delete() else temporary.renameTo(target)
+            if (!committed) return false
+            removed.forEach(recentFiles::remove)
+            if (retained == 0) {
+                ordinary.removeAll { it in segments }
+                if (segments.any { it === importantTail }) importantTail = null
+                activeCycles.entries.removeAll { it.value.segment in segments }
+                recentFiles.entries.removeAll { it.value in segments }
+                completedCycles.values.forEach { it.remove(file) }
+                retired.remove(file)
+            } else segments.forEach {
+                it.bytes = target.length()
+                it.count = retained
+                it.lastSequence = last
+            }
+            completedCycles.entries.removeAll { it.value.isEmpty() }
+            var allDeleted = true
+            for (payload in payloads) if (payload.exists() && !payload.delete()) allDeleted = false
+            return allDeleted
+        } finally {
+            temporary.delete()
+        }
+    }
+
     @Synchronized fun sealSession() {
         val directory = current ?: return
         eventFiles(directory).forEach { FileOutputStream(checkedFile(directory, it), true).use { output -> output.fd.sync() } }

@@ -61,6 +61,10 @@ interface RuntimeTransaction {
 interface RuntimeBusiness : RuntimeTransaction {
     fun canAdmit(page: PageSnapshot): Boolean
 
+    /** Null means eligible; a fixed diagnostic code explains a rejection without page content. */
+    fun admissionRejection(page: PageSnapshot): String? =
+        if (canAdmit(page)) null else "BUSINESS_REJECTED"
+
     /** Opt-in to runtime scheduling. Passive observers keep their original contract. */
     val automatic: Boolean get() = false
 

@@ -35,6 +35,7 @@ internal class ObservationExporter(
     fun start(
         stats: ObservationStats,
         recovery: List<ObservationRecovery>,
+        onSaved: (Map<String, Long>) -> Boolean,
         callback: (ObservationExportResult) -> Unit
     ): Handle {
         if (closed.get()) {
@@ -71,11 +72,15 @@ internal class ObservationExporter(
                 snapshots = store.snapshotSessions()
                 temporary = File(exportDir, "export-$PROCESS_ID-${UUID.randomUUID()}.zip.partial")
                 finished = File(exportDir, temporary!!.name.removeSuffix(".partial"))
-                writeArchive(temporary!!, snapshots, stats, recovery, cancelled)
+                val exported = writeArchive(temporary!!, snapshots, stats, recovery, cancelled)
                 check(!cancelled.get() && !Thread.currentThread().isInterrupted) { "CANCELLED" }
                 if (temporary!!.length() > MAX_EXPORT_BYTES) error("EXPORT_TEMP_LIMIT")
                 if (finished!!.exists() || !temporary!!.renameTo(finished!!)) error("EXPORT_PUBLISH_FAILED")
-                result = ObservationExportResult(ObservationExportStatus.SUCCESS, finished)
+                val confirmed = AtomicBoolean(false)
+                result = ObservationExportResult(ObservationExportStatus.SUCCESS, finished, savedAction = {
+                    confirmed.compareAndSet(false, true) && exported != null &&
+                        runCatching { onSaved(exported) }.getOrDefault(false)
+                })
                 temporary = null
             } catch (error: Exception) {
                 temporary?.delete()
@@ -152,7 +157,7 @@ internal class ObservationExporter(
         stats: ObservationStats,
         recovery: List<ObservationRecovery>,
         cancelled: AtomicBoolean
-    ) {
+    ): Map<String, Long>? {
         val digests = ArrayList<FileDigest>()
         val ranges = snapshots.associate { it.sessionId to SessionRange(it.sessionId) }
         val eventIds = HashSet<String>()
@@ -160,6 +165,7 @@ internal class ObservationExporter(
         var attachmentBytes = 0L
         var corruptCount = 0
         var attachmentsMissing = 0
+        var payloadOmitted = false
         var evidenceReferencesMissing = 0
         var referenceIndexLimited = 0
         val totalBytes = CountingOutputStream(BufferedOutputStream(output.outputStream()))
@@ -208,15 +214,15 @@ internal class ObservationExporter(
                                     if (attachmentRefs.size >= MAX_ATTACHMENT_ENTRIES ||
                                         attachmentBytes + item.sizeBytes > MAX_EXPORT_BYTES
                                     ) {
-                                        item
-                                            .copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EXPORT_ATTACHMENT_LIMIT")
+                                        payloadOmitted = true
+                                        item.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EXPORT_ATTACHMENT_LIMIT")
                                     } else {
                                         val bytes = store.readAttachment(decoded, item.attachmentId)
-                                        if (bytes == null) item.copy(
-                                            availability = AttachmentAvailability.CORRUPT,
-                                            missingReason = "ATTACHMENT_MISSING_OR_HASH_MISMATCH"
-                                        )
-                                        else {
+                                        if (bytes == null) {
+                                            payloadOmitted = true
+                                            item.copy(availability = AttachmentAvailability.CORRUPT,
+                                                missingReason = "ATTACHMENT_MISSING_OR_HASH_MISMATCH")
+                                        } else {
                                             val key = MessageDigest
                                                 .getInstance("SHA-256")
                                                 .digest(
@@ -264,6 +270,15 @@ internal class ObservationExporter(
         }
         check(totalBytes.count <= MAX_EXPORT_BYTES) { "EXPORT_TEMP_LIMIT" }
         verifyArchive(output, digests, cancelled)
+        // A successful archive may explicitly report missing evidence. Do not purge data
+        // whose originally available bytes or event records were not actually exported.
+        if (corruptCount > 0 || payloadOmitted) return null
+        val cutoffs = ranges.values.mapNotNull { range -> range.last?.let { range.sessionId to it } }.toMap().toMutableMap()
+        recovery.filter { it.recoveredEvents == 0 && it.corruptLines == 0 &&
+            it.state in setOf(com.freedom.observation.api.ObservationExitState.EMPTY,
+                com.freedom.observation.api.ObservationExitState.EVENT_FILE_MISSING)
+        }.forEach { cutoffs.putIfAbsent(it.sessionId, 0L) }
+        return cutoffs
     }
 
     private fun writeEntry(

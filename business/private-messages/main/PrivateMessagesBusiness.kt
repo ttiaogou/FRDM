@@ -333,9 +333,12 @@ class PrivateMessagesBusiness(
         }
     }
 
-    override fun canAdmit(page: PageSnapshot): Boolean {
-        val inbox = Inbox.read(page)?.takeIf { it.admits } ?: return false
-        return completed?.shouldRescan(inbox) != false
+    override fun canAdmit(page: PageSnapshot): Boolean = admissionRejection(page) == null
+
+    override fun admissionRejection(page: PageSnapshot): String? {
+        var reason = "INBOX_NO_FULL_ROW"
+        val inbox = Inbox.read(page) { reason = it }?.takeIf { it.admits } ?: return reason
+        return if (completed?.shouldRescan(inbox) == false) "ADMISSION_IDLE" else null
     }
 
     override fun onPage(snapshot: PageSnapshot) = Unit

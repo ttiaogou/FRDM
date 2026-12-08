@@ -122,9 +122,14 @@ internal class Inbox(
     )
 
     companion object {
-        fun read(page: PageSnapshot): Inbox? {
+        fun read(page: PageSnapshot, rejected: (String) -> Unit = {}): Inbox? {
+            fun reject(reason: String): Inbox? {
+                rejected(reason)
+                return null
+            }
             val w = page.window
-            if (w.packageName != MOMO || !w.isActive || page.partialReason != null || !w.bounds.valid()) return null
+            if (w.packageName != MOMO || !w.isActive || !w.bounds.valid()) return reject("INBOX_WINDOW_MISMATCH")
+            if (page.partialReason != null) return reject("INBOX_PARTIAL_TREE")
             val entries = ArrayList<Pair<NodeSnapshot, List<NodeSnapshot>>>()
 
             fun walk(
@@ -136,7 +141,7 @@ internal class Inbox(
                 entries += n to parents
                 return n.children.all { walk(it, parents + n) }
             }
-            if (!walk(page.nodes, emptyList())) return null
+            if (!walk(page.nodes, emptyList())) return reject("INBOX_TRUNCATED_TREE")
 
             fun under(
                 p: Pair<NodeSnapshot, List<NodeSnapshot>>,
@@ -148,7 +153,7 @@ internal class Inbox(
                     p.first.visibleIn(w.bounds) &&
                     under(p, "appbar_id") &&
                     under(p, "toolbar_id")
-            } ?: return null
+            } ?: return reject("INBOX_SEARCH_STRUCTURE")
             val list = entries
                 .singleOrNull { p ->
                     p.first.id("recyclerview") &&
@@ -159,9 +164,10 @@ internal class Inbox(
                         under(p, "session_list_page_layout") &&
                         under(p, "session_list_inner_container") &&
                         !under(p, "active_rv")
-                }?.first ?: return null
-            if (search.first.bounds.intersects(list.bounds)) return null
+                }?.first ?: return reject("INBOX_LIST_STRUCTURE")
+            if (search.first.bounds.intersects(list.bounds)) return reject("INBOX_SEARCH_LIST_OVERLAP")
             val rows = ArrayList<InboxRow>()
+            val rowFailures = linkedSetOf<String>()
             var anonymous = false
             for (holder in list.children) {
                 if (!holder.visibleToUser || !holder.bounds.intersects(list.bounds)) continue
@@ -170,8 +176,10 @@ internal class Inbox(
                     .filterNot { p -> p.second.dropWhile { it !== holder }.any { it.kind("RecyclerView") } }
                 val item = fields.map { it.first }.filter { it.id("item_layout") }.singleOrNull()
                 if (item == null) {
-                    if (fields.none { it.first.id("active_rv") || it.first.id("notice_layout_content_root") })
+                    if (fields.none { it.first.id("active_rv") || it.first.id("notice_layout_content_root") }) {
                         anonymous = true
+                        rowFailures += "ROW_ITEM"
+                    }
                     continue
                 }
                 val inside = fields.filter { item in it.second }.map { it.first }
@@ -183,7 +191,8 @@ internal class Inbox(
                 val timestamp = field("chatlist_item_tv_timestamp")
                 val fire = field("session_fire")
                 if (avatar == null || !avatar.kind("FrameLayout")) {
-                    anonymous = true;
+                    rowFailures += "ROW_AVATAR_STRUCTURE"
+                    anonymous = true
                     continue
                 }
                 // Definitive non-user interaction structure; never filter a nickname or preview.
@@ -191,16 +200,25 @@ internal class Inbox(
                     avatar.focusable == false &&
                     avatar.hasClickAction == false &&
                     avatar.visibleIn(item.bounds)
-                ) continue
+                ) {
+                    rowFailures += "ROW_NON_USER"
+                    continue
+                }
                 if (!avatar.clickable ||
                     avatar.focusable != true ||
-                    avatar.hasClickAction != true ||
-                    name == null ||
+                    avatar.hasClickAction != true
+                ) {
+                    rowFailures += "ROW_AVATAR_INTERACTION"
+                    anonymous = true
+                    continue
+                }
+                if (name == null ||
                     !name.kind("TextView") ||
                     preview == null ||
                     !preview.kind("TextView")
                 ) {
-                    anonymous = true;
+                    rowFailures += "ROW_NAME_PREVIEW_STRUCTURE"
+                    anonymous = true
                     continue
                 }
                 val n = name.label()
@@ -212,7 +230,8 @@ internal class Inbox(
                     timestamp.visibleIn(item.bounds)
                 val fireOk = fire != null && fire.visibleIn(item.bounds)
                 if (n.isBlank() || p.isBlank() || (!timeOk && !fireOk)) {
-                    anonymous = true;
+                    rowFailures += if (n.isBlank() || p.isBlank()) "ROW_NAME_PREVIEW_EMPTY" else "ROW_TIME_FIRE"
+                    anonymous = true
                     continue
                 }
                 val full = item.visibleIn(list.bounds) &&
@@ -220,6 +239,7 @@ internal class Inbox(
                     name.visibleIn(item.bounds) &&
                     preview.visibleIn(item.bounds) &&
                     (timeOk || fireOk)
+                if (!full) rowFailures += "ROW_CLIPPED"
                 val badges = inside.filter { it.id("chatlist_item_tv_status_new") }
                 val otherMarker = inside.any {
                     val id = it.viewId
@@ -271,7 +291,10 @@ internal class Inbox(
                     .take(64)
             }
             val region = regions.maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
-            return Inbox(page, list, rows.sortedBy { it.bounds.top }, anonymous, region)
+            val inbox = Inbox(page, list, rows.sortedBy { it.bounds.top }, anonymous, region)
+            if (!inbox.admits) rejected("INBOX_NO_FULL_ROW:" + rowFailures.ifEmpty { setOf("ROW_NOT_VISIBLE") }
+                .take(3).joinToString("/"))
+            return inbox
         }
     }
 }

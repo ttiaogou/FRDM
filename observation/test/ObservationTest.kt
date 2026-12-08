@@ -519,6 +519,63 @@ class ObservationTest {
         root.deleteRecursively()
     }
 
+    @Test fun confirmedExportRemovesOnlySavedPrefixAndItsPayloads() {
+        val root = Files.createTempDirectory("obs-consume-export").toFile()
+        val producer = Observation(root, FakeClock())
+        val payload = byteArrayOf(1, 2, 3)
+        val hash = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
+        val item = ObservationAttachment("scene", "scene.bin", "application/octet-stream", payload.size.toLong(),
+            hash, AttachmentAvailability.AVAILABLE)
+        assertTrue(producer.submit(record("historical").copy(attachments = listOf(item),
+            attachmentContents = mapOf("scene" to payload))).isAccepted())
+        producer.close()
+        assertTrue(producer.awaitTermination())
+        val historical = producer.recent().single()
+        val reader = Observation(root, FakeClock())
+        fun awaitWritten(count: Long) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (reader.stats().processed < count && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(reader.stats().processed >= count)
+        }
+        fun export(): com.freedom.observation.api.ObservationExportResult {
+            val latch = CountDownLatch(1)
+            val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            reader.export { result.set(it); latch.countDown() }
+            assertTrue(latch.await(10, TimeUnit.SECONDS))
+            return result.get().also { assertEquals(ObservationExportStatus.SUCCESS, it.status) }
+        }
+        try {
+            assertTrue(reader.submit(record("before snapshot")).isAccepted())
+            awaitWritten(1)
+            val before = reader.recent().single()
+            val failedSave = export()
+            assertArrayEquals(payload, ObservationStore(root).readAttachment(historical, "scene"))
+            assertTrue(checkNotNull(failedSave.file).delete()) // no destination confirmation
+            assertTrue(retainedEvents(File(root, "sessions/${before.processSessionId}")).any { it.eventId == before.eventId })
+            val saved = export()
+            assertTrue(reader.submit(record("after snapshot")).isAccepted())
+            awaitWritten(2)
+            val later = reader.recent().last()
+            assertTrue(saved.confirmSaved())
+            assertFalse(saved.confirmSaved()) // one-use confirmation
+            assertTrue(checkNotNull(saved.file).delete())
+            assertFalse(File(root, "sessions/${historical.processSessionId}").exists())
+            assertNull(ObservationStore(root).readAttachment(historical, "scene"))
+            assertEquals(listOf(later.eventId), retainedEvents(File(root, "sessions/${later.processSessionId}")).map { it.eventId })
+            assertEquals(listOf(later.eventId), reader.recent().map { it.eventId })
+            val next = export()
+            ZipFile(checkNotNull(next.file)).use { zip ->
+                val events = zip.getInputStream(zip.getEntry("events.jsonl")).bufferedReader().readLines().map(ObservationCodec::decode)
+                assertEquals(listOf(later.eventId), events.map { it.eventId })
+            }
+            assertTrue(checkNotNull(next.file).delete())
+        } finally {
+            reader.close()
+            assertTrue(reader.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun exportFailureDoesNotReportFileAndCleansPartialOutput() {
         val parent = Files.createTempDirectory("obs-export-failure").toFile()
         val rootFile = File(parent, "not-a-directory").apply { writeText("private") }
@@ -846,6 +903,7 @@ class ObservationTest {
             val manifest = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().readText()
             assertTrue(manifest.contains(payload) && manifest.contains(hash) && manifest.contains("\"unavailableAttachments\":1"))
         }
+        assertFalse(result.get().confirmSaved()) // the corrupt available attachment was not exported
         assertTrue(archive.delete())
         reader.close()
         assertTrue(reader.awaitTermination())

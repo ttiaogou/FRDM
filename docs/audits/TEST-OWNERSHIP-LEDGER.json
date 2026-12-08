@@ -121,7 +121,8 @@
         "exportIncludesVerifiedAttachmentPayloadAndMarksDamagedReference",
         "snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure",
         "sceneFailureAllowsRecaptureAndRoundEndLinksWithoutClaimingRecovery",
-        "fullSizeSceneAttachmentsSurviveQueueStorageRestartAndExport"
+        "fullSizeSceneAttachmentsSurviveQueueStorageRestartAndExport",
+        "confirmedExportRemovesOnlySavedPrefixAndItsPayloads"
       ]
     },
     {
@@ -194,7 +195,9 @@
         "coordinatesComeFromCurrentBoundHostAndRejectStaleOrCopiedEvidence",
         "automaticDriverAdmitsOnlyOnMatchingPageResumesChildAndStopsWithRoot",
         "automaticAdmissionEvaluatesEachBusinessOnlyOnce",
-        "blockedBusinessDoesNotDelayPlatformRevocationOrPermitOverlappingSteps"
+        "blockedBusinessDoesNotDelayPlatformRevocationOrPermitOverlappingSteps",
+        "persistentAutomaticRejectionCapturesReadOnlySceneBeforeAnyLease",
+        "newBudgetRejectionsRequestFaultEvidenceBeforeAdmission"
       ]
     },
     {
@@ -486,7 +489,8 @@
         "historyStartsOnlyAfterOrdinaryTopAndCanSelectAnAlreadyReadVisit",
         "completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords",
         "completedRoundWaitsForChangedRowsOrBoundedRecheck",
-        "completeLargeInboxIsNotTruncatedAgainByTheBusiness"
+        "completeLargeInboxIsNotTruncatedAgainByTheBusiness",
+        "admissionRejectionExplainsActualStructureWithoutRelaxingRules"
       ]
     }
   ],
