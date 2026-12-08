@@ -147,3 +147,27 @@ class ModuleBoundariesTest(unittest.TestCase):
                 candidate.write_text(source, encoding="utf-8")
                 with self.assertRaises(AssertionError):
                     verify.accessibility_entrypoints(self.root, [outside])
+
+    def test_message_parser_rejects_reverse_dependency_and_platform_control(self):
+        module = self.root / "message"
+        api = module / "api/MessageParser.kt"
+        parser = module / "momo/MomoMessages.kt"
+        tests = module / "test/MessageParserTest.kt"
+        for path in (api, parser, tests):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("package com.freedom.message", encoding="utf-8")
+        (module / "build.gradle.kts").write_text('dependencies { implementation(project(":runtime")); implementation(project(":accessibility")) }', encoding="utf-8")
+        (self.root / "settings.gradle.kts").write_text('include(":message")', encoding="utf-8")
+        (self.root / "app").mkdir()
+        (self.root / "app/build.gradle").write_text("implementation project(':message')", encoding="utf-8")
+        verify.message_boundary(self.root)
+        for source in ("import com.freedom.ai.Model", "val x: AccessibilityClient",
+                       "val runtime: PublicRuntime", "val queue: ExecutorService"):
+            with self.subTest(source=source):
+                parser.write_text(source, encoding="utf-8")
+                with self.assertRaises(AssertionError):
+                    verify.message_boundary(self.root)
+        parser.write_text("package com.freedom.message", encoding="utf-8")
+        (module / "build.gradle.kts").write_text('dependencies { implementation(project(":app")) }', encoding="utf-8")
+        with self.assertRaises(AssertionError):
+            verify.message_boundary(self.root)

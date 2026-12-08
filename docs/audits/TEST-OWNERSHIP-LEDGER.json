@@ -190,6 +190,26 @@
         "distinguishesKnownPartialAndSupportsExactExplicitResume",
         "invalidDwellDoesNotWriteAndConcurrentEntryIsRejected"
       ]
+    },
+    {
+      "path": "message/test/MessageParserTest.kt",
+      "owner": "A04",
+      "report": "message/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.message.MessageParserTest",
+      "cases": [
+        "rejectsWrongApplicationDuplicateListAndPartialObservation",
+        "usesFourPageStructureCandidatesNotAnActivityName",
+        "keepsFormalTextEvenWhenItEqualsAControlLabelAndExcludesAuxiliary",
+        "appliesSameRootMarkersAndCounterintuitiveAncestorNames",
+        "conflictingMarkersNeverFallbackToGeometryAndMultipleRootsStayUnknown",
+        "geometryIsOnlyUsedWhenExplicitDirectionIsAbsentAndAvatarCanConflict",
+        "nativeTextAndEmojiPreserveOriginalAndUnknownGraphicsNeverBecomeText",
+        "classifiesScopedMediaWithoutReadingItsDecorationAsMessageText",
+        "missingTextCreatesBoundedScreenCropAndDoesNotFakeOcrResult",
+        "identityDoesNotDependOnTextRevisionOrFollowingRow",
+        "clippingAndRowBudgetCannotProduceAConfirmedBody",
+        "nestedFormalBodyUsesOnlyUnambiguousStructuralEvidence"
+      ]
     }
   ],
   "python": [
@@ -217,7 +237,8 @@
         "test_accessibility_rejects_window_node_and_action_bypasses",
         "test_accessibility_preserves_only_approved_gesture_dispatch_contract",
         "test_accessibility_manifest_rejects_duplicate_missing_permission_and_metadata",
-        "test_accessibility_editor_allows_only_exact_text_write_and_runtime_owner"
+        "test_accessibility_editor_allows_only_exact_text_write_and_runtime_owner",
+        "test_message_parser_rejects_reverse_dependency_and_platform_control"
       ]
     },
     {

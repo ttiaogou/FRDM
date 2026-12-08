@@ -150,6 +150,7 @@ def architecture(root):
     observation(root)
     runtime_page_boundary(root)
     input_boundary(root)
+    message_boundary(root)
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -383,6 +384,24 @@ def input_boundary(root):
     query = code_without_comments((root / ACC_QUERY).read_text(encoding="utf-8"))
     assert query.count("node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)") == 1, "Unique authorized editor platform write missing"
     assert (module / "test/TextInputTest.kt").is_file(), "Missing input contract protection"
+
+
+def message_boundary(root):
+    module = root / "message"
+    assert '":message"' in (root / "settings.gradle.kts").read_text(encoding="utf-8"), "Message module not registered"
+    assert "implementation project(':message')" in (root / "app/build.gradle").read_text(encoding="utf-8"), "Message module not packaged"
+    build = (module / "build.gradle.kts").read_text(encoding="utf-8")
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility"}, "Message dependency boundary"
+    required = {module / "api/MessageParser.kt", module / "momo/MomoMessages.kt"}
+    sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
+    assert required <= sources, "Missing message parser contract"
+    for path in sources:
+        assert path.relative_to(module).parts[0] in {"api", "momo"}, "Unexpected message source ownership"
+        source = code_without_comments(path.read_text(encoding="utf-8"))
+        for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
+            assert imp.startswith(("com.freedom.message.", "com.freedom.runtime.api.", "com.freedom.accessibility.api.")), f"Message reverse dependency: {imp}"
+        assert not re.search(r"\b(?:PublicRuntime|RuntimeBusiness|OperationAuthorization|AccessibilityAccess|AccessibilityClient|operateEditor|GestureIntentRequest|dispatchGesture|ClipboardManager|SharedPreferences|Thread|ExecutorService|Log)\b", source), "Message parser must be detached and read-only"
+    assert (module / "test/MessageParserTest.kt").is_file(), "Missing message contract protection"
 
 
 def main():

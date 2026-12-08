@@ -1,0 +1,190 @@
+package com.freedom.message
+
+import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.ReadRejection
+import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.accessibility.api.WindowSnapshot
+import com.freedom.message.api.*
+import com.freedom.runtime.api.PageSnapshot
+import com.freedom.runtime.api.RuntimeGeneration
+import org.junit.Assert.*
+import org.junit.Test
+
+class MessageParserTest {
+    private val full = ScreenBounds(0, 0, 1000, 1000)
+    private val listBounds = ScreenBounds(0, 100, 1000, 900)
+    private fun node(id: String, box: ScreenBounds, cls: String = "android.widget.RelativeLayout",
+                     text: String? = null, children: List<NodeSnapshot> = emptyList(),
+                     visible: Boolean = true, truncated: Boolean = false,
+                     clickable: Boolean = false, password: Boolean = false) =
+        NodeSnapshot(cls, if (id.isEmpty()) null else "com.immomo.momo:id/$id", text, null, box,
+            visible, clickable, children, truncated, enabled = true, password = password)
+    private fun page(rows: List<NodeSnapshot>, version: Long = 1, extra: List<NodeSnapshot> = emptyList(),
+                     packageName: String = "com.immomo.momo", partial: ReadRejection? = null,
+                     listClass: String = "androidx.recyclerview.widget.RecyclerView"): PageSnapshot {
+        val list = node("message_chat_recycler_view", listBounds, listClass, children = rows)
+        val avatar = node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView")
+        val root = node("", full, children = listOf(avatar, list) + extra)
+        return PageSnapshot(version, RuntimeGeneration(1), 1, 1,
+            WindowSnapshot(1, packageName, 1, full, true, true), version * 100L, root, version, partial)
+    }
+    private fun row(y: Int = 120, text: String? = "你好", hint: String = "",
+                    marks: List<String> = listOf("message_iv_avatar_container"), x: Int = 100,
+                    id: String = "message_tv_layouttextview", bodyWidth: Int = 200,
+                    inner: List<NodeSnapshot>? = null, extra: List<NodeSnapshot> = emptyList()): NodeSnapshot {
+        val bounds = ScreenBounds(0, y, 1000, y + 80)
+        val bodyBounds = ScreenBounds(x, y + 10, x + bodyWidth, y + 60)
+        val body = node(id, bodyBounds, "android.widget.TextView", text)
+        val payloadBounds = ScreenBounds((x - 10).coerceAtLeast(0), y + 2, (x + bodyWidth + 10).coerceAtMost(1000), y + 70)
+        val payload = node("message_layout_messagecontainer", payloadBounds, children = inner ?: listOf(body))
+        val content = node("message_content_layout", bounds, children = listOf(node(hint, bounds, children = listOf(payload))))
+        val avatars = marks.map { node(it, ScreenBounds(10, y + 5, 70, y + 65)) }
+        return node("message_root", bounds, children = listOf(content) + avatars + extra)
+    }
+
+    @Test fun rejectsWrongApplicationDuplicateListAndPartialObservation() {
+        assertEquals(ObservationStatus.NOT_CHAT, MessageParser.parse(page(listOf(row()), packageName = "com.example.other")).status)
+        val duplicate = node("message_chat_recycler_view", listBounds, "androidx.recyclerview.widget.RecyclerView")
+        assertEquals(ObservationStatus.NO_UNIQUE_LIST, MessageParser.parse(page(listOf(row()), extra = listOf(duplicate))).status)
+        assertEquals(ObservationStatus.NO_UNIQUE_LIST, MessageParser.parse(page(listOf(row()), listClass = "example.RecyclerView")).status)
+        assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(page(listOf(row()), partial = ReadRejection.BUDGET_EXCEEDED)).status)
+        assertEquals(ObservationStatus.COMPLETE, MessageParser.parse(page(emptyList())).status)
+    }
+
+    @Test fun usesFourPageStructureCandidatesNotAnActivityName() {
+        val edit = node("message_ed_msgeditor", ScreenBounds(20, 920, 700, 990), "android.widget.EditText")
+        val title = node("chat_user_name", ScreenBounds(100, 0, 500, 90), "android.widget.TextView", "名称")
+        val gallery = node("message_editor_gallery", ScreenBounds(0, 910, 1000, 1000),
+            children = listOf(node("message_layout_editor_text", ScreenBounds(0, 910, 1000, 1000), children = listOf(edit))))
+        val bottom = node("paper_single_chat_bottom_container", ScreenBounds(0, 910, 1000, 1000))
+        val original = page(emptyList())
+        val list = original.nodes.children[1]
+        fun withNodes(nodes: List<NodeSnapshot>) = original.copy(nodes = node("", full, children = nodes))
+        assertTrue(MessageParser.parse(withNodes(listOf(title, edit, list))).chatCandidate)
+        assertTrue(MessageParser.parse(withNodes(listOf(original.nodes.children[0], list))).chatCandidate)
+        assertTrue(MessageParser.parse(withNodes(listOf(list, gallery))).chatCandidate)
+        val fourth = MessageParser.parse(withNodes(listOf(bottom, gallery)))
+        assertTrue(fourth.chatCandidate)
+        assertEquals(ObservationStatus.NO_UNIQUE_LIST, fourth.status)
+        assertFalse(MessageParser.parse(withNodes(listOf(list))).chatCandidate)
+    }
+
+    @Test fun keepsFormalTextEvenWhenItEqualsAControlLabelAndExcludesAuxiliary() {
+        val a = node("tv_tips", ScreenBounds(0, 220, 1000, 250), "android.widget.TextView", "发送")
+        val b = node("message_tv_noticemessage", ScreenBounds(0, 260, 1000, 290), "android.widget.TextView", "你们已经成为好友")
+        val r = MessageParser.parse(page(listOf(row(text = "发送"), a, b)))
+        assertEquals(ObservationStatus.COMPLETE, r.status)
+        assertEquals(listOf(MessageKind.TEXT, MessageKind.UNKNOWN, MessageKind.SYSTEM), r.rows.map { it.kind })
+        assertEquals("发送", r.rows[0].textProjection)
+        assertEquals(RowStatus.AUXILIARY, r.rows[1].status)
+        assertEquals(MessageDirection.UNKNOWN, r.rows[2].direction)
+        assertNull(r.rows[2].textProjection)
+    }
+
+    @Test fun appliesSameRootMarkersAndCounterintuitiveAncestorNames() {
+        val r = MessageParser.parse(page(listOf(row(), row(220, marks = emptyList(), hint = "message_layout_leftcontainer"),
+            row(320, marks = emptyList(), hint = "message_layout_rightcontainer"),
+            row(420, marks = listOf("message_layout_avatarcontainer")))))
+        assertEquals(listOf(MessageDirection.INCOMING, MessageDirection.OUTGOING, MessageDirection.INCOMING,
+            MessageDirection.OUTGOING), r.rows.map { it.direction })
+        assertEquals(DirectionEvidence.SAME_ROOT_AVATAR, r.rows[0].directionEvidence)
+        assertEquals(DirectionEvidence.ANCESTOR, r.rows[1].directionEvidence)
+    }
+
+    @Test fun conflictingMarkersNeverFallbackToGeometryAndMultipleRootsStayUnknown() {
+        val conflict = row(marks = listOf("message_iv_avatar_container"), hint = "message_layout_leftcontainer")
+        val multiple = row(220, marks = listOf("message_iv_avatar_container", "message_layout_avatarcontainer"))
+        val second = node("message_root", ScreenBounds(0, 320, 1000, 400))
+        val roots = row(320, extra = listOf(second))
+        val r = MessageParser.parse(page(listOf(conflict, multiple, roots)))
+        assertEquals(ObservationStatus.PARTIAL, r.status)
+        assertTrue(r.rows.all { it.direction == MessageDirection.UNKNOWN && it.textProjection == null })
+        assertEquals(RowStatus.UNRESOLVED, r.rows.last().status)
+    }
+
+    @Test fun geometryIsOnlyUsedWhenExplicitDirectionIsAbsentAndAvatarCanConflict() {
+        val middle = row(220, marks = emptyList(), x = 400)
+        val outgoing = row(320, marks = emptyList(), x = 700)
+        val avatar = node("message_avatar", ScreenBounds(900, 425, 950, 480), "android.widget.ImageView")
+        val conflict = row(420, marks = emptyList(), extra = listOf(avatar))
+        val r = MessageParser.parse(page(listOf(row(marks = emptyList()), middle, outgoing, conflict)))
+        assertEquals(listOf(MessageDirection.INCOMING, MessageDirection.UNKNOWN, MessageDirection.OUTGOING,
+            MessageDirection.UNKNOWN), r.rows.map { it.direction })
+        assertEquals(DirectionEvidence.BUBBLE, r.rows.first().directionEvidence)
+    }
+
+    @Test fun nativeTextAndEmojiPreserveOriginalAndUnknownGraphicsNeverBecomeText() {
+        val raw = "你好👩🏽‍🚀e\u0301🇨🇳"
+        val r = MessageParser.parse(page(listOf(row(text = raw), row(220, "1️⃣"), row(320, "你好\uFFFC"))))
+        val first = r.rows[0]
+        assertEquals(raw, first.rawText)
+        assertEquals(raw, first.tokens.joinToString("") { it.value })
+        assertEquals("你好e\u0301", first.textProjection)
+        assertTrue(first.tokens.any { it.kind == TokenKind.EMOJI && it.value == "👩🏽‍🚀" })
+        assertEquals(MessageKind.EMOJI, r.rows[1].kind)
+        assertNull(r.rows[1].textProjection)
+        assertEquals(ContentQuality.AMBIGUOUS, r.rows[2].quality)
+        assertNull(r.rows[2].textProjection)
+    }
+
+    @Test fun classifiesScopedMediaWithoutReadingItsDecorationAsMessageText() {
+        val image = node("message_image", ScreenBounds(110, 130, 280, 180), "android.widget.ImageView")
+        val nestedImage = node("message_image", ScreenBounds(110, 230, 280, 280), "android.widget.ImageView")
+        val card = node("share_card", ScreenBounds(100, 225, 300, 290), children = listOf(nestedImage))
+        val outside = node("message_image", ScreenBounds(110, 330, 280, 380), "android.widget.ImageView")
+        val r = MessageParser.parse(page(listOf(row(text = null, inner = listOf(image)),
+            row(220, text = null, inner = listOf(card)), row(320, text = null, inner = emptyList(), extra = listOf(outside)))))
+        assertEquals(MessageKind.IMAGE, r.rows[0].kind)
+        assertEquals(MessageKind.CARD, r.rows[1].kind)
+        assertEquals(MessageKind.UNKNOWN, r.rows[2].kind)
+        assertTrue(r.rows.all { it.textProjection == null })
+    }
+
+    @Test fun missingTextCreatesBoundedScreenCropAndDoesNotFakeOcrResult() {
+        val r = MessageParser.parse(page(listOf(row(text = null))))
+        val item = r.rows.single()
+        assertEquals(ObservationStatus.OCR_REQUIRED, r.status)
+        assertEquals(RowStatus.OCR_REQUIRED, item.status)
+        assertEquals(ScreenBounds(92, 122, 308, 188), item.ocrRegion)
+        assertNull(item.rawText); assertNull(item.textProjection)
+        val missingId = MessageParser.parse(page(listOf(row(text = "未证实", hint = "message_layout_rightcontainer", id = ""))))
+        assertEquals(RowStatus.OCR_REQUIRED, missingId.rows.single().status)
+        assertNull(missingId.rows.single().rawText)
+    }
+
+    @Test fun identityDoesNotDependOnTextRevisionOrFollowingRow() {
+        val first = MessageParser.parse(page(listOf(row(text = "甲")))).rows.single()
+        val second = MessageParser.parse(page(listOf(row(text = "乙"), row(220, "甲")), version = 2))
+        assertEquals(first.visualIdentity, second.rows[0].visualIdentity)
+        assertNotEquals(first.contentRevision, second.rows[0].contentRevision)
+        assertNotEquals(first.visualIdentity, second.rows[1].visualIdentity)
+        assertEquals(2L, second.id.version)
+        val ordered = MessageParser.parse(page(listOf(row(320), row(120), row(220))))
+        assertEquals(listOf(120, 220, 320), ordered.rows.map { it.rowBounds.top })
+    }
+
+    @Test fun nestedFormalBodyUsesOnlyUnambiguousStructuralEvidence() {
+        val leaf = node("", ScreenBounds(110, 130, 280, 180), "android.widget.TextView", "正文")
+        val wrapper = node("message_tv_layouttextview", ScreenBounds(100, 125, 300, 185),
+            children = listOf(leaf))
+        val result = MessageParser.parse(page(listOf(row(inner = listOf(wrapper))))).rows.single()
+        assertEquals("正文", result.rawText)
+        assertEquals(RowStatus.CONFIRMED, result.status)
+        val other = node("", ScreenBounds(115, 140, 285, 185), "android.widget.TextView", "正文")
+        val ambiguous = node("message_tv_layouttextview", ScreenBounds(100, 125, 300, 185),
+            children = listOf(leaf, other))
+        val conflict = MessageParser.parse(page(listOf(row(inner = listOf(ambiguous))))).rows.single()
+        assertEquals(ContentQuality.AMBIGUOUS, conflict.quality)
+        assertNull(conflict.textProjection)
+    }
+
+    @Test fun clippingAndRowBudgetCannotProduceAConfirmedBody() {
+        val clipped = MessageParser.parse(page(listOf(row(850))))
+        assertEquals(RowStatus.UNRESOLVED, clipped.rows.single().status)
+        val many = List(49) { row() }
+        assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(page(many)).status)
+        val nodes = List(64) { node("", ScreenBounds(0, 120, 50, 180)) }
+        val oversized = MessageParser.parse(page(listOf(row(extra = nodes))))
+        assertEquals(RowStatus.UNRESOLVED, oversized.rows.single().status)
+    }
+}
