@@ -49,15 +49,19 @@ object OcrPerformanceDiagnostics {
     }
 
     /** Older plugins and empty-result AIDL responses must not be interpreted as zero. */
+    fun fields(number: (String) -> Long?, series: (String) -> String?): Map<String, String> = buildMap {
+        numericFields.forEach { (label, key) ->
+            put(label, number(key)?.takeIf { it >= 0 }?.toString() ?: "UNAVAILABLE")
+        }
+        seriesFields.forEach { (label, key) ->
+            put(label, series(key)?.takeIf { value ->
+                value.isNotEmpty() && value.length <= 2048 && value.all { it in '0'..'9' || it in "[],()+-" }
+            } ?: "UNAVAILABLE")
+        }
+    }
+
     fun formatFields(number: (String) -> Long?, series: (String) -> String?): String =
-        (numericFields.map { (label, key) -> "$label=${number(key) ?: "UNAVAILABLE"}" } +
-            seriesFields.map { (label, key) ->
-                // Accept only bounded numeric diagnostics, not arbitrary strings from plugins.
-                val value = series(key)?.takeIf { it.length <= 2048 && it.all { c ->
-                    c in '0'..'9' || c in "[],()+-"
-                } && it.isNotEmpty() }
-                "$label=${value ?: "UNAVAILABLE"}"
-            }).joinToString(";")
+        fields(number, series).entries.joinToString(";") { (label, value) -> "$label=$value" }
 }
 
 /** A per-attempt observation token. Late callbacks cannot report a completed call as running. */

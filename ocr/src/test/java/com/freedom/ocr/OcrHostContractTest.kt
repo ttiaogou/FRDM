@@ -395,6 +395,15 @@ class OcrHostContractTest {
             OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.toLifecycleState())
         assertTrue(OcrPluginFailureKind.OCR_TIMEOUT.isOcrTimeoutKind())
         assertFalse(OcrPluginFailureKind.REMOTE_CALL_FAILED.isOcrTimeoutKind())
+        val timeoutKinds = setOf(
+            OcrPluginFailureKind.OCR_TIMEOUT, OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
+            OcrPluginFailureKind.OCR_NO_PROGRESS, OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
+            OcrPluginFailureKind.OCR_CLEANUP_FAILED, OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
+            OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT, OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
+        )
+        assertEquals(timeoutKinds, OcrPluginFailureKind.entries.filter { it.isOcrTimeoutKind() }.toSet())
+        assertEquals(setOf(OcrPluginFailureKind.REMOTE_CALL_FAILED),
+            OcrPluginFailureKind.entries.filter { it.recoveryAction() == OcrRecoveryAction.RETRY_CURRENT_REQUEST }.toSet())
         assertTrue(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.requiresFreshOcrObservation())
         assertFalse(OcrPluginFailureKind.REMOTE_CALL_FAILED.requiresFreshOcrObservation())
         assertTrue(isColdLoadTimeoutSignal(IllegalStateException(OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL)))
@@ -435,6 +444,19 @@ class OcrHostContractTest {
         assertTrue(formatted.contains("detInputShape=[640,640](+1)"))
         assertTrue(formatted.contains("recInputShapes=UNAVAILABLE"))
         assertTrue(OcrPerformanceDiagnostics.formatLineTimes((0L..18L).toList()).endsWith("(+3)"))
+        val fields = OcrPerformanceDiagnostics.fields(
+            number = { key -> if (key == decodeKey) -1L else if (key == detectionKey) 2L else null },
+            series = { if (it == seriesKey) "[640,640](+1)" else "/private/path" },
+        )
+        assertEquals("UNAVAILABLE", fields["decodeMs"])
+        assertEquals("2", fields["detectionMs"])
+        assertEquals("UNAVAILABLE", fields["recognitionMs"])
+        assertEquals("UNAVAILABLE", fields["recInputShapes"])
+        assertEquals(fields.entries.joinToString(";") { (label, value) -> "$label=$value" },
+            OcrPerformanceDiagnostics.formatFields(
+                { key -> if (key == decodeKey) -1L else if (key == detectionKey) 2L else null },
+                { if (it == seriesKey) "[640,640](+1)" else "/private/path" },
+            ))
 
         val slow = OcrSlowCallObservation(100)
         assertNull(slow.claimSlowWarning(1_099))

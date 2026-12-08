@@ -51,7 +51,7 @@ class OcrPluginService : Service() {
     private val imageRequestLock = Any()
     private val requestSequence = AtomicLong(0L)
 
-    private val autoJsBinder = object : IOcrPlugin.Stub() {
+    private val binder = object : IOcrPlugin.Stub() {
         override fun getInfo(): PluginInfo = createPluginInfo()
 
         override fun recognizeText(
@@ -83,9 +83,10 @@ class OcrPluginService : Service() {
                     logStage(requestId, "IMAGE_DECODED", "width=${bitmap.width};height=${bitmap.height};config=${bitmap.config};byteCount=${bitmap.byteCount}")
                     val runResult = recognizeBitmap(bitmap, options, requestId, timings)
                     val performance = performanceExtras(runResult, timings)
-                    val results = runResult.results.map { item ->
+                    val results = runResult.results.mapIndexed { index, item ->
                         item.toPluginResult().apply {
-                            extras?.putAll(performance)
+                            // Request metrics belong to the first result only; each row retains its own quad.
+                            if (index == 0) extras?.putAll(performance)
                         }
                     }.toMutableList()
                     // Empty results have no OcrResult.extras carrier; log the same evidence locally.
@@ -111,17 +112,6 @@ class OcrPluginService : Service() {
                             throw IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)
                         failure is IllegalArgumentException ->
                             throw IllegalStateException(OcrPluginContract.INPUT_INVALID_SIGNAL)
-                        failure is IllegalStateException && failure.message?.let { it in setOf(
-                            OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL,
-                            OcrPluginContract.INFERENCE_TOTAL_TIMEOUT_SIGNAL,
-                            OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL,
-                            OcrPluginContract.HOST_REQUEST_TIMEOUT_SIGNAL,
-                            OcrPluginContract.NATIVE_EXIT_TIMEOUT_SIGNAL,
-                            OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL,
-                            OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL,
-                            OcrPluginContract.WATCHDOG_FAILURE_SIGNAL,
-                            OcrPluginContract.INPUT_INVALID_SIGNAL,
-                        ) } == true -> throw failure
                         else -> throw failure
                     }
                 } finally {
@@ -135,7 +125,7 @@ class OcrPluginService : Service() {
     override fun onBind(intent: Intent?): IBinder? {
         if (intent?.action != OcrPluginContract.ACTION_OCR) return null
         lifecycleGeneration.incrementAndGet()
-        return autoJsBinder
+        return binder
     }
 
     override fun onRebind(intent: Intent?) {

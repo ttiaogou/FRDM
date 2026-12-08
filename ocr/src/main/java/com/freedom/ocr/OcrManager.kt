@@ -64,7 +64,7 @@ internal fun isNativeInferenceTimeoutSignal(failure: Exception): Boolean =
     )
 
 internal fun isColdLoadTimeoutSignal(failure: Exception): Boolean =
-    failure is IllegalStateException && failure.message == OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL
+    ocrPluginFailureKindFromSignal(failure) == OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT
 
 /** Shared host-side input contract for recognition and the FD writer's final boundary check. */
 internal fun isOcrImageWithinBudget(
@@ -111,21 +111,6 @@ internal fun ocrDiagnosticOutcome(outcome: String): String = when {
     else -> OcrPluginFailureKind.entries.firstOrNull { it.name == outcome }?.let {
         if (it.isOcrTimeoutKind()) "TIMEOUT" else "FAILURE"
     } ?: outcome
-}
-
-/** Fixed performance keys only; absence is never converted into zero. */
-internal fun ocrPerformanceFields(
-    number: (String) -> Long?,
-    series: (String) -> String?,
-): Map<String, String> = buildMap {
-    OcrPerformanceDiagnostics.numericFields.forEach { (label, key) ->
-        put(label, number(key)?.takeIf { it >= 0 }?.toString() ?: "UNAVAILABLE")
-    }
-    OcrPerformanceDiagnostics.seriesFields.forEach { (label, key) ->
-        put(label, series(key)?.takeIf { value ->
-            value.isNotEmpty() && value.length <= 2048 && value.all { it in '0'..'9' || it in "[],()+-" }
-        } ?: "UNAVAILABLE")
-    }
 }
 
 /** The pipe is owned by the host request, not by identity strings supplied by its peer. */
@@ -186,7 +171,7 @@ internal fun ocrDiagnosticEventFromMessage(
         }.toMap()
         val numericLabels = OcrPerformanceDiagnostics.numericFields.associate { (label, key) -> key to label }
         val seriesLabels = OcrPerformanceDiagnostics.seriesFields.associate { (label, key) -> key to label }
-        ocrPerformanceFields(
+        OcrPerformanceDiagnostics.fields(
             { key -> fields[numericLabels[key]]?.toLongOrNull() },
             { key -> fields[seriesLabels[key]] },
         ) + ("metricsCarrier" to "DIAGNOSTIC_PIPE")
@@ -469,6 +454,18 @@ class OcrManager private constructor(context: android.content.Context, hostVersi
                     )
                 }
                 emitFact("OCR_CLIENT_IMAGE_PIPE_CREATED", requestId, attempt, "IMAGE_TRANSFER")
+                val callLease = plugin.acquireCallLease(callProxy) ?: run {
+                    val staleProxy = OcrPluginException(
+                        "OCR Binder 代理已退休，拒绝发起新请求",
+                        failureKind = OcrPluginFailureKind.BINDER_DIED,
+                    )
+                    try {
+                        transfer.finish()
+                    } catch (cleanup: Throwable) {
+                        staleProxy.addSuppressed(cleanup)
+                    }
+                    throw staleProxy
+                }
                 var detectFailure: Throwable? = null
                 val binderCallStartedAt = SystemClock.elapsedRealtime()
                 emitFact("OCR_CLIENT_BINDER_CALL_START", requestId, attempt, "BINDER_IN_FLIGHT")
@@ -497,40 +494,29 @@ class OcrManager private constructor(context: android.content.Context, hostVersi
                         }
                     } else null
                 }.getOrNull()
-                val callLease = plugin.acquireCallLease(callProxy) ?: run {
-                    val staleProxy = OcrPluginException(
-                        "OCR Binder 代理已退休，拒绝发起新请求",
-                        failureKind = OcrPluginFailureKind.BINDER_DIED,
-                    )
-                    try {
-                        transfer.finish()
-                    } catch (cleanup: Throwable) {
-                        staleProxy.addSuppressed(cleanup)
-                    }
-                    throw staleProxy
-                }
                 val result = try {
-                    requireCurrentRead()
-                    diagnosticChannel?.let {
-                        runCatching { options.extras?.putParcelable(OcrPluginContract.EXTRA_DIAGNOSTIC_WRITE_FD, it.writeEnd) }
+                    val reply = try {
+                        requireCurrentRead()
+                        diagnosticChannel?.let {
+                            runCatching { options.extras?.putParcelable(OcrPluginContract.EXTRA_DIAGNOSTIC_WRITE_FD, it.writeEnd) }
+                        }
+                        // The call uses exactly the leased, verified proxy.
+                        callProxy.service.detect(transfer.readEnd, options)
+                    } finally {
+                        slowObservation.finish()
+                        idleHandler.removeCallbacks(slowWarning)
                     }
-                    run {
-                        // Keep the static recovery contract anchored to this exact leased proxy.
-                        val plugin = callProxy
-                        plugin.service.detect(transfer.readEnd, options)
-                    }.also {
+                    reply.also {
                         requireCurrentRead()
                         if (!plugin.isProxyCurrent(callProxy) || !isActiveBinding(plugin, requestBindingEpoch)) {
                             throw OcrPluginException("OCR 响应来自已退休 Binder 代理", failureKind = OcrPluginFailureKind.BINDER_DIED)
                         }
-                        slowObservation.finish()
-                        idleHandler.removeCallbacks(slowWarning)
                         emitFact("OCR_CLIENT_BINDER_CALL_SUCCESS", requestId, attempt, "BINDER_IN_FLIGHT",
                             result = "SUCCESS", elapsedMs = SystemClock.elapsedRealtime() - binderCallStartedAt)
                         val extras = it.firstOrNull()?.extras
                         // Optional diagnostics must never turn a successful recognition into a failure.
                         runCatching {
-                            val metrics = ocrPerformanceFields(
+                            val metrics = OcrPerformanceDiagnostics.fields(
                                 { key -> runCatching { extras?.takeIf { bundle -> bundle.containsKey(key) }?.getLong(key) }.getOrNull() },
                                 { key -> runCatching { extras?.getString(key) }.getOrNull() },
                             ) + ("metricsCarrier" to if (extras == null) "UNAVAILABLE" else "RESULT_EXTRAS")
@@ -538,8 +524,6 @@ class OcrManager private constructor(context: android.content.Context, hostVersi
                         }
                     }
                 } catch (failure: Throwable) {
-                    slowObservation.finish()
-                    idleHandler.removeCallbacks(slowWarning)
                     detectFailure = failure
                     val kind = (failure as? Exception)?.let {
                         when (it) {
@@ -553,8 +537,6 @@ class OcrManager private constructor(context: android.content.Context, hostVersi
                         failureKind = kind, elapsedMs = SystemClock.elapsedRealtime() - binderCallStartedAt)
                     throw failure
                 } finally {
-                    slowObservation.finish()
-                    idleHandler.removeCallbacks(slowWarning)
                     runCatching { options.extras?.remove(OcrPluginContract.EXTRA_DIAGNOSTIC_WRITE_FD) }
                     runCatching { diagnosticChannel?.close() }
                     fallbackPerformance?.let { metrics ->
@@ -731,7 +713,7 @@ class OcrManager private constructor(context: android.content.Context, hostVersi
                     throw typed
                 }
                 if (!alreadyTimedOut && isRequestCurrent() && phase == RequestPhase.RECOGNIZE &&
-                    attempt < MAX_REQUEST_ATTEMPTS && typed.failureKind.isRetryable()) {
+                    attempt < MAX_REQUEST_ATTEMPTS && typed.failureKind.recoveryAction() == OcrRecoveryAction.RETRY_CURRENT_REQUEST) {
                     emitDiagnostic(
                         "OCR 自动恢复：requestId=$requestId;attempt=$attempt;" +
                             "failure=${typed.failureKind};delayMs=$REQUEST_RETRY_DELAY_MS;重新发现并绑定"
