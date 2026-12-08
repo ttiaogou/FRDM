@@ -49,7 +49,7 @@ class GestureStandaloneTest {
         val done = CountDownLatch(1)
         val engine: GestureApi = GestureEngine(
             { if (stale) metrics.copy(rotationDegrees = 90) else metrics },
-            port, visual, GestureDispatchGuard { action -> authorized && action() },
+            port, visual, GestureRequestGuard { _, action -> authorized && action() },
             DefaultGesturePolicySettingsProvider, Random(3))
         try {
             assertTrue(engine.submit(request()) { result[0] = it; done.countDown() })
@@ -165,6 +165,11 @@ class GestureStandaloneTest {
     @Test fun queuedCancellationAndPlatformReceiptKeepExecutionSerial() {
         val calls = java.util.concurrent.LinkedBlockingQueue<Pair<String, GestureResultListener>>()
         val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()
+        val drained = java.util.concurrent.LinkedBlockingQueue<String>()
+        fun listener() = object : GestureListener {
+            override fun onResult(result: GestureResult) { results.add(result) }
+            override fun onDrained(id: String) { drained.add(id) }
+        }
         val port = object : GestureExecutionPort {
             override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener,
                 commandId: String?, guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit): GestureSubmission {
@@ -177,17 +182,17 @@ class GestureStandaloneTest {
             }
         }
         val engine: GestureApi = GestureEngine(
-            { metrics }, port, Visual(true), GestureDispatchGuard { it() },
+            { metrics }, port, Visual(true), GestureRequestGuard { _, action -> action() },
             DefaultGesturePolicySettingsProvider, Random(3))
         fun nextResult() = results.poll(8, TimeUnit.SECONDS) ?: error("Missing terminal receipt")
         fun nextCall() = calls.poll(8, TimeUnit.SECONDS) ?: error("Missing platform submission")
         try {
-            assertTrue(engine.submit(request("first")) { results.add(it) })
+            assertTrue(engine.submit(request("first"), listener()))
             val first = nextCall()
             assertEquals("first", first.first)
             assertFalse(engine.submit(request("first")) { results.add(it) })
-            assertTrue(engine.submit(request("discard")) { results.add(it) })
-            assertTrue(engine.submit(request("second")) { results.add(it) })
+            assertTrue(engine.submit(request("discard"), listener()))
+            assertTrue(engine.submit(request("second"), listener()))
             assertTrue(engine.cancel("discard"))
             val discarded = nextResult()
             assertEquals("discard", discarded.id)
@@ -205,6 +210,43 @@ class GestureStandaloneTest {
             assertEquals("second", completed.id)
             assertEquals(GestureStatus.COMPLETED, completed.status)
             assertTrue("Late callback produced another result", results.isEmpty())
+            assertEquals(listOf("discard", "first", "second"),
+                List(3) { drained.poll(8, TimeUnit.SECONDS) })
+            assertTrue(drained.isEmpty())
+        } finally { engine.close() }
+    }
+    
+    @Test fun unknownReceiptKeepsPhysicalSlotUntilLateTerminalDrain() {
+        val callbacks = java.util.concurrent.LinkedBlockingQueue<GestureResultListener>()
+        val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()
+        val drained = java.util.concurrent.LinkedBlockingQueue<String>()
+        val port = object : GestureExecutionPort {
+            override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener,
+                commandId: String?, guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit): GestureSubmission {
+                val attempted = guard.dispatchIfAllowed {
+                    onPlatformDispatch()
+                    callbacks.add(listener)
+                    true
+                }
+                return if (attempted) GestureSubmission.REJECTED else GestureSubmission.DEFERRED_NOT_READY
+            }
+        }
+        val engine: GestureApi = GestureEngine(
+            { metrics }, port, Visual(true), GestureRequestGuard { _, action -> action() },
+            DefaultGesturePolicySettingsProvider, Random(3))
+        try {
+            assertTrue(engine.submit(request("unknown"), object : GestureListener {
+                override fun onResult(result: GestureResult) { results.add(result) }
+                override fun onDrained(id: String) { drained.add(id) }
+            }))
+            val callback = callbacks.poll(8, TimeUnit.SECONDS) ?: error("Missing dispatch")
+            assertEquals(GestureStatus.UNKNOWN, results.poll(8, TimeUnit.SECONDS)?.status)
+            assertTrue(drained.isEmpty())
+            callback.onResult(GestureCompletion.CANCELLED)
+            assertEquals("unknown", drained.poll(8, TimeUnit.SECONDS))
+            assertTrue(results.isEmpty())
+            callback.onResult(GestureCompletion.COMPLETED)
+            assertTrue(drained.isEmpty())
         } finally { engine.close() }
     }
 

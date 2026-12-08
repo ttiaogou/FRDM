@@ -33,7 +33,7 @@ object AndroidGestureSystem {
 
     /** No autonomous operation; only submit() can initiate a gesture. */
     @Synchronized
-    fun create(service: AccessibilityService, guard: GestureDispatchGuard,
+    fun create(service: AccessibilityService, guard: GestureRequestGuard,
         settings: GestureDynamicsSettings = GestureDynamicsSettings(),
         curveSettings: CurvedSwipePolicySettings = CurvedSwipePolicySettings(
             curveOffsetRatio = 0.012f, microPerturbationFrequencyHz = 10f
@@ -54,6 +54,17 @@ object AndroidGestureSystem {
             settings = provider
         )
         bound[service] = true
-        return engine
+        return object : GestureApi by engine {
+            private var closed = false
+            override fun close() {
+                synchronized(AndroidGestureSystem) {
+                    if (!closed) {
+                        closed = true
+                        engine.close()
+                        bound.remove(service)
+                    }
+                }
+            }
+        }
     }
 }

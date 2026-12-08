@@ -31,7 +31,8 @@
         "tapUsesOnlyTheInwardIntersectionAndRejectsUnsafeStroke",
         "verticalSwipeKeepsDirectionAndContinuousPointer",
         "boundedWaitsRejectInvalidProfiles",
-        "queuedCancellationAndPlatformReceiptKeepExecutionSerial"
+        "queuedCancellationAndPlatformReceiptKeepExecutionSerial",
+        "unknownReceiptKeepsPhysicalSlotUntilLateTerminalDrain"
       ]
     },
     {
@@ -165,7 +166,8 @@
         "conflictingAdmissionsAndChangedEvidenceNeverGrantOwnership",
         "nestedChildReturnsOnlyToItsDirectParentWithoutReadmission",
         "stoppedOrRevokedChildrenCannotReturnOrReacquire",
-        "onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff"
+        "onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff",
+        "finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt"
       ]
     }
   ],

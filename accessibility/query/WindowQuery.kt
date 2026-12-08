@@ -84,6 +84,41 @@ internal class WindowQuery(
         }
     }
 
+    /** Verify actual window topology and action region, never business page identity. */
+    fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> {
+        val budget = ReadBudget()
+        fun contains(outer: ScreenBounds, inner: ScreenBounds) =
+            inner.left < inner.right && inner.top < inner.bottom && inner.left >= outer.left &&
+                inner.top >= outer.top && inner.right <= outer.right && inner.bottom <= outer.bottom
+        fun intersects(a: ScreenBounds, b: ScreenBounds) =
+            a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+        return withWindows { list ->
+            if (list.size > MAX_WINDOWS) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.BUDGET_EXCEEDED)
+            val before = list.map(::stamp)
+            val target = list.firstOrNull { it.id == expected.windowId && it.isActive }
+                ?: return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            val current = stamp(target)
+            if (!isCurrent() || packageOf(target) != targetPackage || snapshot(current) != expected ||
+                !contains(current.bounds, area))
+                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            for (other in list) {
+                if (!budget.timeAvailable() || !isCurrent())
+                    return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                val otherStamp = stamp(other)
+                if (otherStamp.layer <= current.layer || !intersects(otherStamp.bounds, area)) continue
+                // Only the existing app's specifically tagged non-touchable visualization is exempt.
+                val visualization = other.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+                    android.os.Build.VERSION.SDK_INT >= 24 &&
+                    other.title?.toString() == "FRDM physical gesture visualization" &&
+                    packageOf(other) == service.packageName
+                if (!visualization) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
+            }
+            if (!verify(before, list.size, listOf(expected.windowId)))
+                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            budget.result(Unit)
+        }
+    }
+
     fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> {
         val budget = ReadBudget()
         return withWindows { list ->

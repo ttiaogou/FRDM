@@ -34,6 +34,8 @@ interface RuntimeTransaction {
     val needsPageText: Boolean get() = false
     fun onPageUnavailable(reason: ReadRejection) = Unit
     fun onPage(snapshot: PageSnapshot)
+    fun onActionResult(receipt: RuntimeActionReceipt) = Unit
+    fun onActionChannelReleased(actionId: String) = Unit
 }
 
 /** Only registered main businesses participate in admission. */
@@ -74,6 +76,13 @@ data class ChildResult(val status: Status, val returnedToParent: Boolean) {
     init { require(status != Status.COMPLETED || returnedToParent) }
 }
 
+/** Actual engine receipt tied to the original operation and submitted page, not a business result. */
+data class RuntimeActionReceipt(
+    val authorization: OperationAuthorization,
+    val pageVersion: Long,
+    val result: GestureResult
+)
+
 sealed interface ActionResult {
     data class Submitted(val actionId: String) : ActionResult
     data class Rejected(val reason: Reason) : ActionResult
@@ -107,6 +116,5 @@ interface PublicRuntime : AutoCloseable {
     fun isCurrent(authorization: OperationAuthorization): Boolean
     fun release(lease: OperationLease): Boolean
     fun submitAction(authorization: OperationAuthorization, pageVersion: Long, request: GestureIntentRequest): ActionResult
-    fun onActionResult(result: GestureResult)
     override fun close()
 }

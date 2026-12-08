@@ -23,6 +23,14 @@ class FreedomAccessibilityService : AccessibilityService() {
         // Process-wide capacity also covers retiring callbacks from a replaced service.
         private val dispatcher = AccessibilityEventDispatcher()
         private val diagnostics = AccessibilityDiagnostics()
+        @Volatile private var gestureHostFactory: ((AccessibilityService, Long) -> AutoCloseable)? = null
+        // Main-thread connection lifecycle owns this resource handle, not operation rights.
+        private var gestureHost: AutoCloseable? = null
+
+        internal fun installGestureHost(factory: (AccessibilityService, Long) -> AutoCloseable) {
+            check(gestureHostFactory == null) { "Gesture host already installed" }
+            gestureHostFactory = factory
+        }
 
         internal fun installDiagnosticSink(sink: (AccessibilityDiagnostic) -> Unit) = diagnostics.install(sink)
         private const val EVENT_TYPES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
@@ -59,6 +67,16 @@ class FreedomAccessibilityService : AccessibilityService() {
         report(AccessibilityDiagnosticKind.CONNECTED)
         windowRevision.incrementAndGet()
         applyConfiguration()
+        runCatching { gestureHost?.close() }
+        gestureHost = null
+        val scope = connection.snapshot()
+        if (scope.owner === this) {
+            gestureHost = try { gestureHostFactory?.invoke(this, scope.connectionGeneration) }
+            catch (_: RuntimeException) {
+                report(AccessibilityDiagnosticKind.CONFIGURATION_FAILED, ReadRejection.PLATFORM_ERROR)
+                null
+            }
+        }
     }
 
     private val configurationUpdate = Runnable { applyConfiguration() }
@@ -152,6 +170,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(configurationUpdate)
         val ending = connection.snapshot()
         if (connection.detach(this)) {
+            runCatching { gestureHost?.close() }
+            gestureHost = null
             val stats = dispatcher.stats()
             dispatcher.close()
             diagnostics.emit(AccessibilityDiagnostic(AccessibilityDiagnosticKind.DISCONNECTED,
@@ -253,6 +273,9 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
             read { it.activeWindow() }
+
+        override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
+            read { it.validateActionWindow(expected, area) }
 
         override fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> =
             read { it.targetWindows() }

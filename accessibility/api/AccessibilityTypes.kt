@@ -1,5 +1,6 @@
 package com.freedom.accessibility.api
 
+import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
 import com.freedom.accessibility.service.FreedomAccessibilityService
@@ -98,6 +99,9 @@ interface AccessibilityClient {
     fun activeWindow(): AccessibilityReadResult<WindowSnapshot>
     fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>>
     fun nodeSnapshot(windowId: Int, includeText: Boolean = false): AccessibilityReadResult<NodeSnapshot>
+    /** Bounded off-main check of current action-window topology. */
+    fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
+        AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
     fun accessibilitySettingsComponent(): ComponentName
     fun accessibilitySettingsIntent(): Intent
 }
@@ -122,6 +126,10 @@ object AccessibilityAccess {
     /** The process host installs the existing nonblocking observation submission adapter once. */
     fun installDiagnosticSink(sink: (AccessibilityDiagnostic) -> Unit) =
         FreedomAccessibilityService.installDiagnosticSink(sink)
+
+    /** Composition-only resource hook, separate from the business client. */
+    fun installGestureHost(factory: (AccessibilityService, Long) -> AutoCloseable) =
+        FreedomAccessibilityService.installGestureHost(factory)
 
     fun client(context: Context): AccessibilityClient =
         FreedomAccessibilityService.createClient(context.applicationContext)

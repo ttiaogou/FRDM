@@ -129,6 +129,7 @@ internal class GestureTrailOverlay {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
+            setTitle("FRDM physical gesture visualization")
             gravity = Gravity.TOP or Gravity.START
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =

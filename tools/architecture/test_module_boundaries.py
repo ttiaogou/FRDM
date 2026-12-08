@@ -71,6 +71,9 @@ class ModuleBoundariesTest(unittest.TestCase):
             "service.performGlobalAction(1)",
             "s.dispatchGesture(d, c, h)",
             "import com.freedom.accessibility.service.FreedomAccessibilityService",
+            "AccessibilityAccess.installGestureHost { service, generation -> resource }",
+            "AndroidGestureSystem.create(service, guard)",
+            "runtime.bindGestureHost(generation, engine)",
         ):
             with self.subTest(source=source):
                 candidate.write_text(source, encoding="utf-8")

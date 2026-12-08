@@ -12,6 +12,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 class RuntimeAuthorizationTest {
     private open class Transaction(override val id: String) : RuntimeTransaction {
         val pages = CopyOnWriteArrayList<PageSnapshot>()
+        val receipts = CopyOnWriteArrayList<RuntimeActionReceipt>()
+        val drained = CopyOnWriteArrayList<String>()
+        override fun onActionResult(receipt: RuntimeActionReceipt) { receipts += receipt }
+        override fun onActionChannelReleased(actionId: String) { drained += actionId }
         override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
         fun version() = pages.last().version
     }
@@ -114,7 +118,8 @@ class RuntimeAuthorizationTest {
             override fun cancel(id: String) = false
             override fun close() = Unit
         }
-        PublicRuntimeImpl(source, api, GestureDispatchGuard { it() }).use { runtime ->
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.bindGestureHost(source.state.connectionGeneration, api)
             val business = Business("root")
             val child = Transaction("child")
             runtime.register(business)
@@ -135,8 +140,13 @@ class RuntimeAuthorizationTest {
             val success = ChildResult(ChildResult.Status.COMPLETED, true)
             assertFalse(runtime.completeChild(authorization, child.version(), success))
             val before = child.version()
+            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request) { true })
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
-            await { child.version() > before }
+            listener!!.onDrained(request.id)
+            await { child.version() > before && child.receipts.size == 1 }
+            assertEquals(GestureStatus.COMPLETED, child.receipts.single().result.status)
+            assertSame(authorization, child.receipts.single().authorization)
+            assertTrue(business.receipts.isEmpty())
             val rootVersion = business.version()
             assertTrue(runtime.completeChild(authorization, child.version(), success))
             assertTrue(runtime.isCurrent(root))
@@ -152,6 +162,48 @@ class RuntimeAuthorizationTest {
             await { nextChild.version() > unknownVersion }
             assertFalse(runtime.completeChild(next, nextChild.version(), success))
             assertFalse(runtime.release(root))
+            assertFalse(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(unknownRequest) { true })
+            listener!!.onDrained(unknownRequest.id)
+            await { nextChild.drained.contains(unknownRequest.id) }
+            assertTrue(runtime.isCurrent(next))
+        }
+    }
+
+    @Test fun finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt() {
+        val source = RuntimePageObservationTest.Source()
+        var listener: GestureListener? = null
+        val api = object : GestureApi {
+            override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                listener = callback
+                return true
+            }
+            override fun cancel(id: String) = true
+            override fun close() = Unit
+        }
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.bindGestureHost(source.state.connectionGeneration, api)
+            val business = Business("root")
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val rect = ScreenRect(10, 10, 30, 30)
+            val request = GestureIntentRequest("guarded", GestureIntent.Tap(rect, rect, 100),
+                GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, business.version(), request))
+            val guard = runtime.gestureGuard(source.state.connectionGeneration)
+            assertFalse(guard.dispatchIfAllowed(request.copy()) { error("forged request") })
+            source.actionWindowAllowed = false
+            assertFalse(guard.dispatchIfAllowed(request) { error("obscured window") })
+            source.actionWindowAllowed = true
+            assertTrue(guard.dispatchIfAllowed(request) { true })
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            assertFalse(guard.dispatchIfAllowed(request) { error("stale evidence") })
+            runtime.stop()
+            assertFalse(guard.dispatchIfAllowed(request) { error("revoked authorization") })
+            listener!!.onResult(GestureResult(request.id, GestureStatus.CANCELLED))
+            listener!!.onDrained(request.id)
+            assertTrue(business.receipts.isEmpty())
         }
     }
 

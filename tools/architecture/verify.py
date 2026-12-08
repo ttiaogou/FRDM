@@ -158,6 +158,8 @@ ACC_QUERY = "accessibility/query/WindowQuery.kt"
 ACC_API = "accessibility/api/AccessibilityTypes.kt"
 GESTURE_DISPATCH = "gesture/android/AndroidGestureDispatcher.kt"
 GESTURE_HOST = "gesture/android/AndroidGestureSystem.kt"
+RUNTIME_HOST = "app/src/main/java/com/freedom/FreedomApplication.kt"
+RUNTIME_IMPL = "runtime/control/PublicRuntimeImpl.kt"
 
 
 def tracked_paths(root):
@@ -186,13 +188,19 @@ def accessibility_entrypoints(root, paths):
             assert p.parts[1] in {"api", "service", "event", "query", "src"}, f"Unapproved accessibility directory: {path}"
             for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
                 assert imp.startswith("com.freedom.accessibility."), f"Accessibility reverse dependency: {path}: {imp}"
-        if path not in {ACC_SERVICE, ACC_QUERY, GESTURE_DISPATCH, GESTURE_HOST}:
+        if path not in {ACC_SERVICE, ACC_QUERY, ACC_API, GESTURE_DISPATCH, GESTURE_HOST}:
             assert not re.search(r"\bAccessibilityService\b|android\.accessibilityservice\.\*", source), f"Platform service bypass: {path}"
         # Even the gesture host/dispatcher cannot declare another platform service or callback.
         if path != ACC_SERVICE:
             assert not re.search(r"(?::\s*(?:android\.accessibilityservice\.)?AccessibilityService\s*(?:\(|\{)|\bextends\s+(?:android\.accessibilityservice\.)?AccessibilityService\b)|\b(?:onAccessibilityEvent|onServiceConnected)\s*\(", source, re.M), f"Duplicate accessibility entry: {path}"
         if path not in {ACC_SERVICE, ACC_API}:
             assert not re.search(r"\bFreedomAccessibilityService\b", source), f"Concrete service exposure: {path}"
+        if path not in {ACC_SERVICE, ACC_API, RUNTIME_HOST}:
+            assert not re.search(r"\binstallGestureHost\b", source), f"Gesture lifecycle host bypass: {path}"
+        if path not in {GESTURE_HOST, RUNTIME_HOST}:
+            assert not re.search(r"\bAndroidGestureSystem\b", source), f"Gesture factory bypass: {path}"
+        if path not in {RUNTIME_HOST, RUNTIME_IMPL}:
+            assert not re.search(r"\b(?:bindGestureHost|gestureGuard)\b", source), f"Runtime gesture authority bypass: {path}"
         if path != ACC_QUERY:
             assert not re.search(r"\b(?:AccessibilityNodeInfo|AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId)\b|\.\s*windows\b", source), f"Platform window/node bypass: {path}"
         assert not re.search(r"\b(?:performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL\w*)\b", source), f"Node/global action bypass: {path}"
@@ -273,7 +281,7 @@ def accessibility(root):
     assert owners == [ACC_MANIFEST], f"Duplicate or misplaced service registration: {owners}"
     config = ET.parse(required[-1]).getroot()
     assert config.get(ANDROID + "canRetrieveWindowContent") == "true"
-    assert config.get(ANDROID + "canPerformGestures", "false") == "false"
+    assert config.get(ANDROID + "canPerformGestures") == "true", "Approved runtime gesture host requires capability"
     assert not config.get(ANDROID + "accessibilityEventTypes"), "Unconfigured service must not subscribe to events"
     assert "flagRetrieveInteractiveWindows" in config.get(ANDROID + "accessibilityFlags", "")
     assert "flagReportViewIds" in config.get(ANDROID + "accessibilityFlags", "")
@@ -339,6 +347,11 @@ def runtime_page_boundary(root):
                 "com.freedom.observation.")), f"Runtime implementation/business dependency: {source}: {imported}"
     assert (module / "test/RuntimePageObservationTest.kt").is_file(), "Missing runtime page contract protection"
     assert (module / "test/RuntimeAuthorizationTest.kt").is_file(), "Missing runtime authorization contract protection"
+    host = (root / RUNTIME_HOST).read_text(encoding="utf-8")
+    assert "AccessibilityAccess.installGestureHost" in host and "AndroidGestureSystem.create(" in host
+    assert "runtimeImpl.gestureGuard(" in host and "runtimeImpl.bindGestureHost(" in host
+    api = (module / "api/RuntimeTypes.kt").read_text(encoding="utf-8")
+    assert "fun onActionResult(result: GestureResult)" not in api, "Untrusted action-result injection"
 
 
 def main():

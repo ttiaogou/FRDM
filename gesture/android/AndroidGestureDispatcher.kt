@@ -3,7 +3,7 @@ package com.freedom.adapters.accessibility.android
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import com.freedom.core.accessibility.api.GestureCompletion
 import com.freedom.core.accessibility.api.GestureExecutionPort
 import com.freedom.gesture.api.GestureDispatchGuard
@@ -15,7 +15,10 @@ import com.freedom.core.accessibility.api.GestureSubmission
 
 /** Only physical Android dispatch and continuation management. */
 internal class AndroidGestureDispatcher(private val service: AccessibilityService) : GestureExecutionPort {
-    private val mainHandler = Handler(Looper.getMainLooper())
+    // Continuations also run off main: target validation can require a bounded platform read.
+    private val callbacks = HandlerThread("freedom-gesture-receipts").apply { start() }
+    private val callbackHandler = Handler(callbacks.looper)
+    override fun close() { callbacks.quitSafely() }
 
     override fun dispatchGesture(
         spec: GestureSpec,
@@ -89,7 +92,7 @@ internal class AndroidGestureDispatcher(private val service: AccessibilityServic
                     service.dispatchGesture(description, object : AccessibilityService.GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) = finish(true)
                     override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
-                }, mainHandler)
+                }, callbackHandler)
                 }
             }.getOrDefault(false)
             return if (accepted) GestureSubmission.ACCEPTED else if (dispatchTimestampReported)
@@ -118,7 +121,7 @@ internal class AndroidGestureDispatcher(private val service: AccessibilityServic
                 AndroidGesturePathFactory.create(listOf(GesturePathCommand.MoveTo(it)))
             }
             if (releasePath == null || !previousStroke.willContinue()) {
-                finish(false)
+                // Cannot establish a terminal platform receipt for the retained pointer.
                 return
             }
             val releaseAccepted = runCatching {
@@ -127,9 +130,10 @@ internal class AndroidGestureDispatcher(private val service: AccessibilityServic
                 service.dispatchGesture(releaseDescription, object : AccessibilityService.GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) = finish(false)
                     override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
-                }, mainHandler)
+                }, callbackHandler)
             }.getOrDefault(false)
-            if (!releaseAccepted) finish(false)
+            // A refused release does not establish pointer termination; engine timeout remains UNKNOWN.
+            if (!releaseAccepted) return
         }
 
         fun dispatchSegment(index: Int, previousStroke: GestureDescription.StrokeDescription?): Boolean {
@@ -176,7 +180,7 @@ internal class AndroidGestureDispatcher(private val service: AccessibilityServic
                     }
 
                     override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
-                }, mainHandler)
+                }, callbackHandler)
                 }
             }.getOrDefault(false)
             if (!accepted && previousStroke != null) {

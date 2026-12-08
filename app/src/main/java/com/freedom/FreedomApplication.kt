@@ -10,6 +10,7 @@ import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.control.PublicRuntimeImpl
+import com.freedom.gesture.api.AndroidGestureSystem
 import java.io.File
 
 /** Composition only: starts before either the Activity or the system accessibility service. */
@@ -19,7 +20,12 @@ class FreedomApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        runtime = PublicRuntimeImpl(AccessibilityAccess.client(this))
+        val runtimeImpl = PublicRuntimeImpl(AccessibilityAccess.client(this))
+        runtime = runtimeImpl
+        AccessibilityAccess.installGestureHost { service, connectionGeneration ->
+            val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
+            runtimeImpl.bindGestureHost(connectionGeneration, engine)
+        }
         val observation = try { Observation.forProcess(File(filesDir, "observation")) }
             catch (_: Exception) { null }
         AccessibilityAccess.installDiagnosticSink { fact ->

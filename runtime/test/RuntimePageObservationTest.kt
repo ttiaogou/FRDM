@@ -15,6 +15,7 @@ class RuntimePageObservationTest {
         @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
             AccessibilityTarget("com.example.target"), 1, 1, true, 1)
         @Volatile var failure: ReadRejection? = null
+        @Volatile var actionWindowAllowed = true
         val reads = AtomicInteger()
         val subscriptions = CopyOnWriteArrayList<AccessibilityObserver>()
         val closedSubscriptions = AtomicInteger()
@@ -28,6 +29,9 @@ class RuntimePageObservationTest {
         override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
         override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
             failure?.let { AccessibilityReadResult.Rejected(it) } ?: AccessibilityReadResult.Success(window)
+        override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
+            if (actionWindowAllowed && expected == window) AccessibilityReadResult.Success(Unit)
+            else AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
         override fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> = error("not used")
         override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> {
             reads.incrementAndGet()

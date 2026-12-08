@@ -14,7 +14,7 @@ internal class GestureEngine(
     private val metrics: () -> DisplayMetricsSnapshot,
     private val platform: GestureExecutionPort,
     private val visualizer: GestureVisualizationPort,
-    private val authorization: GestureDispatchGuard,
+    private val authorization: GestureRequestGuard,
     settings: GesturePolicySettingsProvider,
     random: Random = Random.Default
 ) : GestureApi {
@@ -92,7 +92,7 @@ internal class GestureEngine(
                     // The actual platform call is enclosed by the supplied current authorization.
                     var invoked = false
                     var accepted = false
-                    authorization.dispatchIfAllowed {
+                    authorization.dispatchIfAllowed(entry.request) {
                         if (invoked || !current(entry)) false
                         else {
                             invoked = true
@@ -170,8 +170,11 @@ internal class GestureEngine(
             }
             notify(entry, status, reason)
         }
+        drained(entry)
         pump()
     }
+
+    private fun drained(entry: Entry) { runCatching { entry.listener.onDrained(entry.request.id) } }
 
     private fun notify(entry: Entry, status: GestureStatus, reason: String) {
         runCatching { entry.listener.onResult(GestureResult(entry.request.id, status, reason)) }
@@ -182,7 +185,7 @@ internal class GestureEngine(
         val queued = pending.firstOrNull { it.request.id == id }
         if (queued != null) {
             pending.remove(queued)
-            worker.execute { notify(queued, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch") }
+            worker.execute { notify(queued, GestureStatus.NOT_DISPATCHED, "cancelled_before_dispatch"); drained(queued) }
             return true
         }
         val entry = active?.takeIf { it.request.id == id && !it.settled } ?: return false
@@ -209,10 +212,12 @@ internal class GestureEngine(
             }
         }
         worker.execute {
-            discarded.filterNot { it.settled }.forEach {
-                notify(it, if (it.attempted) GestureStatus.UNKNOWN else GestureStatus.NOT_DISPATCHED, "closed")
+            discarded.forEach {
+                if (!it.settled) notify(it, if (it.attempted) GestureStatus.UNKNOWN else GestureStatus.NOT_DISPATCHED, "closed")
+                drained(it)
             }
             runCatching { visualizer.clear() }
+            runCatching { platform.close() }
         }
         worker.shutdown()
     }
