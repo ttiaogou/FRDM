@@ -93,7 +93,10 @@
         "recoveryDistinguishesMissingEmptyAndUnreadableEventFiles",
         "onlySubmitIsExposedAsPublicEventWriteMethodAndClosedCallsRejectQuickly",
         "exportCancellationStopsAndRemovesTemporaryArchive",
-        "normalSessionRollsOldestOrdinaryEventsWithinEightMiB"
+        "normalSessionRollsOldestOrdinaryEventsWithinEightMiB",
+        "closeRequestsShutdownWithoutWaitingForBlockedWriter",
+        "fatalEvidenceNeverSealsAsNormalAndRecoveryDistinguishesConfirmedCrash",
+        "processHostReusesObservationAcrossActivityOwners"
       ]
     },
     {

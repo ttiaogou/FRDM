@@ -5,7 +5,7 @@ import com.freedom.observation.api.ObservationStats
 import com.freedom.observation.api.ObservationSubmission
 import com.freedom.observation.api.ObservationSubscription
 import com.freedom.observation.api.ObservationRecovery
-import com.freedom.observation.api.ObservationExitState
+import com.freedom.observation.api.ObservationExportStatus
 import com.freedom.observation.api.ObservationExportHandle
 import com.freedom.observation.api.ObservationExportResult
 import com.freedom.observation.event.ObservationCodec
@@ -61,33 +61,31 @@ internal class ObservationPipeline(
     private var persistenceFailures = 0L
     private var storageDrops = 0L
     private var queueHighWater = 0
-    private var terminalIncidentsWritten = false
+    private var crashClosing = false
     private val sessionId = UUID.randomUUID().toString()
     private val sessionStartNanos = clock.elapsedTimeNanos()
     private val store = ObservationStore(rootDirectory)
     private val exporter = ObservationExporter(rootDirectory, store)
     @Volatile private var recovered = emptyList<ObservationEvent>()
     @Volatile private var recovery = emptyList<ObservationRecovery>()
-    private var worker: Thread? = null
+    private val worker: Thread?
 
     init {
         require(normalCapacity in 1..512 && reservedCapacity in 1..128)
         require(rootDirectory.path.isNotBlank())
         this.normalCapacity = normalCapacity
         queue = ArrayBlockingQueue(normalCapacity + reservedCapacity)
-        if (startWorker) worker = Thread(::runWriter, "Freedom-Observation-Events").apply {
-            isDaemon = true
-            start()
-        }
+        worker = if (startWorker) Thread(::runWriter, "Freedom-Observation-Events").apply { isDaemon = true } else null
+        worker?.start()
     }
 
     fun submit(record: ObservationRecord): ObservationSubmission {
-        val invalid = ObservationCodec.validate(record)
-        if (invalid != null) {
-            synchronized(lock) { invalidInputs++ }
-            return ObservationSubmission.Rejected(invalid)
-        }
         return try {
+            val invalid = ObservationCodec.validate(record)
+            if (invalid != null) {
+                synchronized(lock) { invalidInputs++ }
+                return ObservationSubmission.Rejected(invalid)
+            }
             synchronized(lock) {
                 if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
                 val highPriority = record.level.ordinal >= ObservationLevel.WARN.ordinal || record.exception != null || record.incident != null
@@ -167,8 +165,14 @@ internal class ObservationPipeline(
     fun recoveryReport(): List<ObservationRecovery> = recovery
 
     fun export(callback: (ObservationExportResult) -> Unit): ObservationExportHandle {
-        val handle = exporter.start(stats(), callback)
-        return ObservationExportHandle(handle.cancel)
+        return try {
+            val handle = exporter.start(stats(), callback)
+            ObservationExportHandle(handle.cancel)
+        } catch (_: Exception) {
+            synchronized(lock) { internalFailures++ }
+            runCatching { callback(ObservationExportResult(ObservationExportStatus.FAILED, reason = "EXPORT_START_FAILED")) }
+            ObservationExportHandle {}
+        }
     }
 
     private fun unsubscribe(subscription: ObservationSubscription) {
@@ -176,6 +180,7 @@ internal class ObservationPipeline(
     }
 
     private fun runWriter() {
+        var drainedNormally = false
         try {
             try {
                 val restored = store.openSession(sessionId)
@@ -193,19 +198,16 @@ internal class ObservationPipeline(
                     }
                 }
                 if (pending == null) {
+                    val stopping = synchronized(lock) { !accepting && queue.isEmpty() }
+                    if (!stopping) continue
                     val terminalEvents = synchronized(lock) {
-                        if (!accepting && queue.isEmpty() && !terminalIncidentsWritten) {
-                            terminalIncidentsWritten = true
-                            incidents.interruptOpen(sessionId, sequence + 1, clock.wallTimeMillis(),
-                                (clock.elapsedTimeNanos() - sessionStartNanos).coerceAtLeast(0)).also { sequence += it.size }
-                        } else emptyList()
+                        incidents.interruptOpen(sessionId, sequence + 1, clock.wallTimeMillis(),
+                            (clock.elapsedTimeNanos() - sessionStartNanos).coerceAtLeast(0)).also { sequence += it.size }
                     }
-                    if (terminalEvents.isNotEmpty()) {
-                        terminalEvents.forEach { persistEvent(it, normal = false) }
-                        continue
-                    }
-                    if (!synchronized(lock) { accepting || queue.isNotEmpty() }) break
-                    continue
+                    terminalEvents.forEach { persistEvent(it, normal = false) }
+                    // The shutdown wake-up was consumed. Do not wait for another permit.
+                    drainedNormally = true
+                    break
                 }
                 persistEvent(pending.event, pending.normal)
                 synchronized(lock) { inFlight = null }
@@ -216,15 +218,24 @@ internal class ObservationPipeline(
         } catch (_: Exception) {
             synchronized(lock) { internalFailures++; accepting = false }
         } finally {
-            try {
-                store.sealSession()
-            } catch (_: Exception) {
-                synchronized(lock) { persistenceFailures++ }
+            // A crash, interrupted writer or failed persistence must not be marked as a clean exit.
+            if (synchronized(lock) { drainedNormally && !crashClosing && persistenceFailures == 0L }) {
+                try {
+                    store.sealSession()
+                } catch (_: Exception) {
+                    synchronized(lock) { persistenceFailures++ }
+                }
             }
             synchronized(lock) {
+                accepting = false
+                if (!drainedNormally) storageDrops += queue.size + if (inFlight != null) 1 else 0
+                queue.clear()
+                inFlight = null
+                normalQueued = 0
                 subscriptions.forEach { it.finish() }
                 subscriptions.clear()
             }
+            exporter.cancel()
         }
     }
 
@@ -254,24 +265,37 @@ internal class ObservationPipeline(
         }
     }
 
-    override fun close() {
-        exporter.cancel()
+    override fun close() = requestClose(crashed = false)
+
+    internal fun closeAfterCrash() = requestClose(crashed = true)
+
+    private fun requestClose(crashed: Boolean) {
         val wakeWorker = synchronized(lock) {
+            if (crashed) crashClosing = true
             val wasAccepting = accepting
             accepting = false
             if (worker == null) {
+                queue.clear()
+                normalQueued = 0
                 subscriptions.forEach { it.finish() }
                 subscriptions.clear()
             }
             wasAccepting
         }
+        exporter.cancel()
         if (wakeWorker) available.release()
-        if (worker !== Thread.currentThread()) {
-            try {
-                worker?.join(5_000)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
+    }
+
+    /** Only tests and the bounded fatal-path handler wait; ordinary callers never join the writer. */
+    internal fun awaitTermination(timeoutMillis: Long): Boolean {
+        val thread = worker ?: return true
+        if (thread === Thread.currentThread()) return false
+        return try {
+            thread.join(timeoutMillis.coerceIn(1L, 5_000L))
+            !thread.isAlive
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
         }
     }
 }

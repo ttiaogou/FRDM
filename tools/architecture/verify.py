@@ -207,7 +207,9 @@ def observation(root):
                  if "com.freedom.observation" in path.read_text(encoding="utf-8")]
     assert connected == ["app/src/main/java/com/freedom/MainActivity.kt"], f"Observation host access spread: {connected}"
     activity = (root / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
-    assert "ACTION_CREATE_DOCUMENT" in activity and "setDefaultUncaughtExceptionHandler" in activity
+    assert "ACTION_CREATE_DOCUMENT" in activity and "Observation.forProcess(" in activity
+    assert "setDefaultUncaughtExceptionHandler" in api_text and "previous.uncaughtException(" in api_text
+    assert "setDefaultUncaughtExceptionHandler" not in activity and "observation.close()" not in activity, "Observation lifetime must not belong to Activity"
     assert "implementation project(':observation')" in (root / "app/build.gradle").read_text(encoding="utf-8")
     app_manifest = (root / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
     assert not re.search(r"<uses-permission\b[^>]*(?:INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)",

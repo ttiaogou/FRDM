@@ -110,6 +110,7 @@ class ObservationTest {
         subscription.close()
         assertNull(subscription.poll())
         observation.close()
+        assertTrue("observation writer did not terminate", observation.awaitTermination())
         dir.deleteRecursively()
     }
 
@@ -126,6 +127,7 @@ class ObservationTest {
         assertEquals(accepted.map(ObservationEvent::sequence).sorted(), accepted.map(ObservationEvent::sequence))
         assertEquals(320L, observation.stats().accepted)
         observation.close()
+        assertTrue("observation writer did not terminate", observation.awaitTermination())
         dir.deleteRecursively()
     }
 
@@ -161,6 +163,7 @@ class ObservationTest {
             ObservationCodec.encode(event) + "\n{broken-tail\n" + ObservationCodec.encode(afterCorruption) + "\n"
         )
         source.close()
+        assertTrue("source writer did not terminate", source.awaitTermination())
 
         val store = ObservationStore(dir)
         val restored = store.openSession(UUID.randomUUID().toString())
@@ -176,6 +179,7 @@ class ObservationTest {
         val first = Observation(dir, FakeClock())
         assertTrue(first.submit(record()).isAccepted())
         first.close()
+        assertTrue("first writer did not terminate", first.awaitTermination())
         val firstSession = File(dir, "sessions").listFiles()!!.single()
         assertTrue(File(firstSession, "session.sealed").isFile)
         assertFalse(File(firstSession, "session.open").exists())
@@ -187,6 +191,7 @@ class ObservationTest {
         assertEquals(ObservationExitState.NORMAL, second.recoveryReport().single().state)
         assertEquals(1, second.recoveredEvents().size)
         second.close()
+        assertTrue("second writer did not terminate", second.awaitTermination())
         assertEquals(2, File(dir, "sessions").listFiles()!!.size)
         dir.deleteRecursively()
     }
@@ -202,6 +207,7 @@ class ObservationTest {
         assertEquals(1, observation.stats().accepted)
         assertEquals(1, observation.recent().size)
         observation.close()
+        assertTrue("observation writer did not terminate", observation.awaitTermination())
         parent.deleteRecursively()
     }
 
@@ -254,6 +260,7 @@ class ObservationTest {
             (observation.submit(record("two")) as ObservationSubmission.Rejected).reason)
         assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(1))
         observation.close()
+        assertTrue("observation writer did not terminate", observation.awaitTermination())
         assertEquals(ObservationRejectReason.CLOSED,
             (observation.submit(record("closed")) as ObservationSubmission.Rejected).reason)
         root.deleteRecursively()
@@ -369,7 +376,12 @@ class ObservationTest {
             message = "operation failed", correlation = correlation,
             exception = ObservationException.capture(IllegalStateException("hidden"), "execute")))
         observation.close()
+        assertTrue("observation writer did not terminate", observation.awaitTermination())
         val ending = observation.recent().last()
+        assertEquals(0, observation.stats().subscribers)
+        val session = File(dir, "sessions/${ending.processSessionId}")
+        assertTrue(File(session, "session.sealed").isFile)
+        assertFalse(File(session, "session.open").exists())
         assertEquals("incident.interrupted", ending.eventType)
         assertEquals(ObservationIncidentState.INTERRUPTED, ending.incident!!.state)
         assertEquals("OBSERVATION_SESSION_CLOSED", ending.incident.finishReason)
@@ -404,6 +416,7 @@ class ObservationTest {
             exception = ObservationException.capture(IllegalStateException("secret"), "read")))
         producer.submit(ObservationRecord.elapsedMetric("profile", "read.duration", System.nanoTime() - 500_000))
         producer.close()
+        assertTrue("producer writer did not terminate", producer.awaitTermination())
 
         val reader = Observation(root, FakeClock())
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
@@ -429,6 +442,7 @@ class ObservationTest {
         }
         assertTrue(archive.delete())
         reader.close()
+        assertTrue("reader writer did not terminate", reader.awaitTermination())
         root.deleteRecursively()
     }
 
@@ -443,6 +457,7 @@ class ObservationTest {
         assertEquals(ObservationExportStatus.FAILED, result.get().status)
         assertNull(result.get().file)
         observation.close()
+        assertTrue("observation writer did not terminate", observation.awaitTermination())
         parent.deleteRecursively()
     }
 
@@ -468,7 +483,76 @@ class ObservationTest {
         assertEquals(ObservationExportStatus.CANCELLED, result.get().status)
         assertTrue(File(root, "export").listFiles().orEmpty().none { it.name.endsWith(".partial") })
         observation.close()
+        assertTrue("observation writer did not terminate", observation.awaitTermination())
         root.deleteRecursively()
+    }
+
+    @Test fun closeRequestsShutdownWithoutWaitingForBlockedWriter() {
+        val root = Files.createTempDirectory("obs-async-close").toFile()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val clock = object : ObservationPipeline.Clock {
+            private val calls = AtomicLong(0)
+            override fun wallTimeMillis(): Long {
+                if (calls.incrementAndGet() == 2L) {
+                    entered.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+                return 100L
+            }
+            override fun elapsedTimeNanos() = System.nanoTime()
+        }
+        val observation = Observation(root, clock)
+        observation.submit(ObservationRecord(ObservationLevel.ERROR, "test", "failure", ObservationResult.FAILURE,
+            exception = ObservationException.capture(IllegalStateException(), "execute")))
+        val sub = observation.subscribe()
+        try {
+            val caller = Thread { observation.close() }.apply { start() }
+            caller.join(1_000)
+            assertFalse("close waited for worker", caller.isAlive)
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            assertFalse(sub.isActive)
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun fatalEvidenceNeverSealsAsNormalAndRecoveryDistinguishesConfirmedCrash() {
+        val root = Files.createTempDirectory("obs-fatal-recovery").toFile()
+        val observation = Observation(root, FakeClock())
+        observation.recordUncaught(IllegalStateException("not persisted"))
+        assertTrue(observation.awaitTermination())
+        val session = File(root, "sessions").listFiles()!!.single()
+        assertTrue(File(session, "session.open").isFile)
+        assertFalse(File(session, "session.sealed").exists())
+        val store = ObservationStore(root)
+        val restored = store.openSession(UUID.randomUUID().toString())
+        assertEquals(ObservationExitState.CRASH, restored.recovery.single().state)
+        assertTrue(restored.events.any { it.exception?.failureClass == ObservationFailureClass.CRASH })
+        store.sealSession()
+        root.deleteRecursively()
+    }
+
+    @Test fun processHostReusesObservationAcrossActivityOwners() {
+        val root = Files.createTempDirectory("obs-process-owner").toFile()
+        val original = Thread.getDefaultUncaughtExceptionHandler()
+        try {
+            val first = Observation.forProcess(root)!!
+            val second = Observation.forProcess(root)!!
+            assertSame(first, second)
+            val a = first.submit(record("activity one"))
+            val b = second.submit(record("activity two"))
+            assertTrue(a.isAccepted() && b.isAccepted())
+            assertEquals(1, first.recent().map { it.processSessionId }.distinct().size)
+            first.close()
+            assertTrue(first.awaitTermination())
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(original)
+            root.deleteRecursively()
+        }
     }
 
     private fun ObservationSubmission.isAccepted() = this is ObservationSubmission.Accepted

@@ -10,6 +10,6 @@
 | accessibility/service | 唯一 AccessibilityService、进程内连接/配置代次、窗口证据失效版本和显式目标所有者、系统授权查询 |
 | accessibility/event | 归一化事件的入队前有限去重、每订阅者有界邮箱及隔离分发；范围由服务入口核验 |
 | accessibility/query | 唯一窗口及节点平台读取、单在途预算、目标复核和不可变快照；不识别页面、不执行动作 |
-| observation/api, event, logging, incident, metrics, storage, export | 独立的结构化事实记录、有限时间线、异常证据、基础指标、受限归档及导出；不得调用应用、手势或业务运行能力 |
+| observation/api, event, logging, incident, metrics, storage, export | 进程内唯一观测实例、独立的结构化事实记录、有限时间线、异常证据、基础指标、受限归档及导出；不得调用应用、手势或业务运行能力 |
 
 手势实际授权与手势宿主接线尚未建设；无障碍服务已注册，实际设备未验收。无其他业务模块。

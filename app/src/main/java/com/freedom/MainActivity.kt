@@ -9,7 +9,6 @@ import android.widget.Toast
 import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationExportResult
 import com.freedom.observation.api.ObservationExportStatus
-import com.freedom.observation.event.ObservationException
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
@@ -20,16 +19,13 @@ import java.io.FileInputStream
 import java.security.MessageDigest
 
 class MainActivity : Activity() {
-    private lateinit var observation: Observation
-    private var previousExceptionHandler: Thread.UncaughtExceptionHandler? = null
-    private var installedExceptionHandler: Thread.UncaughtExceptionHandler? = null
+    private var observation: Observation? = null
     private var pendingExport: File? = null
     private var destroyed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        observation = Observation(File(filesDir, "observation"))
-        installExceptionEvidence()
+        observation = try { Observation.forProcess(File(filesDir, "observation")) } catch (_: Exception) { null }
         lifecycleEvent("created")
         window.statusBarColor = getColor(UiColors.background)
         window.navigationBarColor = getColor(UiColors.background)
@@ -51,36 +47,20 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         destroyed = true
         lifecycleEvent("destroyed")
-        if (Thread.getDefaultUncaughtExceptionHandler() === installedExceptionHandler) {
-            Thread.setDefaultUncaughtExceptionHandler(previousExceptionHandler)
-        }
-        observation.close()
+        // Activity recreation is not a process exit; the process owns the observation session.
         pendingExport?.delete()
         pendingExport = null
         super.onDestroy()
     }
 
     private fun lifecycleEvent(name: String) {
-        if (!::observation.isInitialized) return
-        observation.submit(ObservationRecord(ObservationLevel.INFO, "app.lifecycle", name,
+        observation?.submit(ObservationRecord(ObservationLevel.INFO, "app.lifecycle", name,
             ObservationResult.SUCCESS, message = "Main host lifecycle: $name"))
     }
 
-    private fun installExceptionEvidence() {
-        val previous = Thread.getDefaultUncaughtExceptionHandler() ?: return
-        previousExceptionHandler = previous
-        installedExceptionHandler = Thread.UncaughtExceptionHandler { thread, error ->
-            observation.submit(ObservationRecord(ObservationLevel.FATAL, "app.uncaught", "thread.uncaught",
-                ObservationResult.FAILURE, reason = "UNCAUGHT_EXCEPTION", message = "Uncaught exception captured",
-                exception = ObservationException.capture(error, "uncaught", uncaught = true)))
-            observation.close()
-            previous.uncaughtException(thread, error)
-        }
-        Thread.setDefaultUncaughtExceptionHandler(installedExceptionHandler)
-    }
-
     private fun exportObservation() {
-        observation.export(::onExportReady)
+        val source = observation ?: return showExportFailure()
+        source.export(::onExportReady)
     }
 
     private fun onExportReady(result: ObservationExportResult) {

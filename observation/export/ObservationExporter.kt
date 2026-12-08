@@ -25,10 +25,15 @@ import java.util.zip.ZipOutputStream
 /** Single bounded background ZIP exporter over a length-frozen persisted snapshot. */
 internal class ObservationExporter(private val root: File, private val store: ObservationStore) {
     @Volatile private var worker: Thread? = null
+    private val closed = AtomicBoolean(false)
 
     data class Handle(val cancel: () -> Unit)
 
     fun start(stats: ObservationStats, callback: (ObservationExportResult) -> Unit): Handle {
+        if (closed.get()) {
+            safeCallback(callback, ObservationExportResult(ObservationExportStatus.CANCELLED, reason = "OBSERVATION_CLOSED"))
+            return Handle {}
+        }
         if (!PROCESS_ACTIVE.compareAndSet(false, true)) {
             safeCallback(callback, ObservationExportResult(ObservationExportStatus.BUSY, reason = "EXPORT_ALREADY_RUNNING"))
             return Handle {}
@@ -57,6 +62,8 @@ internal class ObservationExporter(private val root: File, private val store: Ob
             var finished: File? = null
             var snapshots: List<ObservationStore.SnapshotFile> = emptyList()
             try {
+                if (closed.get()) cancelled.set(true)
+                checkActive(cancelled)
                 snapshots = store.snapshotSessions()
                 val exportDir = exportDirectory
                 if (!exportDir.exists() && !exportDir.mkdirs()) error("EXPORT_STORAGE_UNAVAILABLE")
@@ -87,20 +94,21 @@ internal class ObservationExporter(private val root: File, private val store: Ob
             safeCallback(callback, result)
         }, "Freedom-Observation-Export").apply { isDaemon = true }
         worker = thread
-        thread.start()
+        try { thread.start() } catch (_: Exception) {
+            worker = null
+            PROCESS_ACTIVE.set(false)
+            safeCallback(callback, ObservationExportResult(ObservationExportStatus.FAILED, reason = "EXPORT_START_FAILED"))
+            return Handle {}
+        }
         return Handle {
             cancelled.set(true)
             stop(thread)
         }
     }
 
-    fun cancel() { worker?.let(::stop) }
+    fun cancel() { closed.set(true); worker?.let(::stop) }
 
-    private fun stop(thread: Thread) {
-        thread.interrupt()
-        if (thread === Thread.currentThread()) return
-        try { thread.join(1_000) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
-    }
+    private fun stop(thread: Thread) { thread.interrupt() }
 
     private data class FileDigest(val path: String, val bytes: Long, val sha256: String)
     private data class SessionRange(

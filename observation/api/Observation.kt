@@ -2,6 +2,9 @@ package com.freedom.observation.api
 
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
+import com.freedom.observation.event.ObservationException
+import com.freedom.observation.event.ObservationLevel
+import com.freedom.observation.event.ObservationResult
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.detached
 import com.freedom.observation.logging.ObservationPipeline
@@ -34,7 +37,7 @@ data class ObservationStats(
     val subscribers: Int
 )
 
-enum class ObservationExitState { NORMAL, UNKNOWN_EXIT, CORRUPT_TAIL, EMPTY, EVENT_FILE_MISSING, UNREADABLE }
+enum class ObservationExitState { NORMAL, CRASH, UNKNOWN_EXIT, CORRUPT_TAIL, EMPTY, EVENT_FILE_MISSING, UNREADABLE }
 data class ObservationRecovery(
     val sessionId: String,
     val state: ObservationExitState,
@@ -54,10 +57,11 @@ class ObservationSubscription internal constructor(
     private val streamAfterSequence: Long,
     private val cancelAction: (ObservationSubscription) -> Unit,
     initialEvents: List<ObservationEvent>,
-    val isActive: Boolean,
+    initiallyActive: Boolean,
     val inactiveReason: ObservationRejectReason? = null
 ) : Closeable {
-    @Volatile private var cancelled = !isActive
+    @Volatile private var cancelled = !initiallyActive
+    val isActive: Boolean get() = !cancelled
     @Volatile var droppedEvents: Long = 0
         private set
 
@@ -66,7 +70,8 @@ class ObservationSubscription internal constructor(
     fun poll(): ObservationEvent? = if (cancelled) null else queue.poll()?.detached()
 
     fun poll(timeout: Long, unit: TimeUnit): ObservationEvent? =
-        if (cancelled) null else queue.poll(timeout.coerceIn(0, 5_000), unit)?.detached()
+        if (cancelled) null else queue.poll(unit.toMillis(timeout).coerceIn(0, 5_000), TimeUnit.MILLISECONDS)
+            ?.takeUnless { cancelled }?.detached()
 
     fun drain(): List<ObservationEvent> {
         if (cancelled) return emptyList()
@@ -85,7 +90,8 @@ class ObservationSubscription internal constructor(
         enqueue(event)
     }
 
-    private fun enqueue(event: ObservationEvent) {
+    @Synchronized private fun enqueue(event: ObservationEvent) {
+        if (cancelled) return
         if (!queue.offer(event)) {
             queue.poll()
             droppedEvents++
@@ -93,13 +99,13 @@ class ObservationSubscription internal constructor(
         }
     }
 
-    internal fun finish() { cancelled = true; queue.clear() }
+    @Synchronized internal fun finish() { cancelled = true; queue.clear() }
 
     override fun close() {
-        if (cancelled) return
-        cancelled = true
-        queue.clear()
-        cancelAction(this)
+        val wasActive = synchronized(this) {
+            if (cancelled) false else { finish(); true }
+        }
+        if (wasActive) cancelAction(this)
     }
 }
 
@@ -132,9 +138,45 @@ class Observation internal constructor(
     /** Creates one verified archive asynchronously in app-private storage for a user-directed SAF save. */
     fun export(callback: (ObservationExportResult) -> Unit): ObservationExportHandle = pipeline.export(callback)
 
+    /** Requests shutdown; the writer drains and releases its own resources off the caller thread. */
     override fun close() = pipeline.close()
+
+    internal fun awaitTermination(timeoutMillis: Long = 5_000): Boolean = pipeline.awaitTermination(timeoutMillis)
+
+    internal fun recordUncaught(error: Throwable) {
+        try {
+            submit(ObservationRecord(ObservationLevel.FATAL, "app.uncaught", "thread.uncaught",
+                ObservationResult.FAILURE, reason = "UNCAUGHT_EXCEPTION", message = "Uncaught exception captured",
+                exception = ObservationException.capture(error, "uncaught", uncaught = true)))
+        } finally {
+            pipeline.closeAfterCrash()
+        }
+    }
 
     companion object {
         const val SCHEMA_VERSION = ObservationCodec.SCHEMA_VERSION
+        private var processObservation: Observation? = null
+
+        /** One observation session per Android process, never owned by an Activity. */
+        @Synchronized fun forProcess(rootDirectory: File): Observation? {
+            processObservation?.let { return it }
+            val observation = try { Observation(rootDirectory) } catch (_: Exception) { return null }
+            processObservation = observation
+            try {
+                val previous = Thread.getDefaultUncaughtExceptionHandler()
+                if (previous != null) Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                    try {
+                        observation.recordUncaught(error)
+                        // Best effort only on the fatal path, never on ordinary lifecycle callbacks.
+                        observation.awaitTermination(200)
+                    } catch (_: Throwable) {
+                        // The original crash handler must still receive the original error.
+                    } finally {
+                        previous.uncaughtException(thread, error)
+                    }
+                }
+            } catch (_: Exception) { /* Handler installation is optional; ordinary events remain usable. */ }
+            return observation
+        }
     }
 }

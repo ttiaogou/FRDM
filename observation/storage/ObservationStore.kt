@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
 
 /** One private, bounded JSONL store used only by the observation writer thread. */
-internal class ObservationStore(root: File) {
+internal class ObservationStore(private val rootPath: File) {
     data class Restored(val events: List<ObservationEvent>, val recovery: List<ObservationRecovery>)
     data class SnapshotFile(val sessionId: String, val input: FileInputStream, val byteLimit: Long, val sealed: Boolean) : java.io.Closeable {
         override fun close() = input.close()
@@ -26,8 +26,8 @@ internal class ObservationStore(root: File) {
         data class FailedAfterRoll(val droppedNormalEvents: Int) : AppendResult()
     }
 
-    private val root = root.canonicalFile
-    private val sessionsRoot = File(this.root, "sessions")
+    private val root by lazy { rootPath.canonicalFile }
+    private val sessionsRoot by lazy { File(root, "sessions") }
     private var current: File? = null
     private var normalBytes = 0L
     private var importantBytes = 0L
@@ -45,6 +45,8 @@ internal class ObservationStore(root: File) {
         sessionDirectories().filter { it.name != sessionId }.forEach { directory ->
             var corrupt = 0
             var valid = 0
+            var previousSequence = 0L
+            var confirmedCrash = false
             var unreadable: String? = null
             val file = File(directory, EVENTS)
             try {
@@ -54,7 +56,10 @@ internal class ObservationStore(root: File) {
                             val line = reader.readLine() ?: break
                             try {
                                 val event = ObservationCodec.decode(line)
-                                if (event.processSessionId != directory.name) error("session mismatch")
+                                if (event.processSessionId != directory.name || event.sequence <= previousSequence) error("session or sequence mismatch")
+                                previousSequence = event.sequence
+                                if (event.component == "app.uncaught" && event.eventType == "thread.uncaught" &&
+                                    event.exception?.failureClass == com.freedom.observation.event.ObservationFailureClass.CRASH) confirmedCrash = true
                                 valid++
                                 val size = line.toByteArray(StandardCharsets.UTF_8).size + 1
                                 events.addLast(event to size)
@@ -74,6 +79,7 @@ internal class ObservationStore(root: File) {
                 corrupt > 0 -> ObservationExitState.CORRUPT_TAIL
                 !file.exists() -> ObservationExitState.EVENT_FILE_MISSING
                 valid == 0 -> ObservationExitState.EMPTY
+                confirmedCrash -> ObservationExitState.CRASH
                 !File(directory, SEALED).isFile -> ObservationExitState.UNKNOWN_EXIT
                 else -> ObservationExitState.NORMAL
             }
