@@ -1,5 +1,11 @@
 # Main 检查点
 
+## FLOAT-01（FLOAT-R1/R2 合并施工，CI_PENDING）
+- 初始 Main 基线 `8040d53dcc666059dbb07355fc5cc82f5fefe6ef`，并行 OBS-S3 更新到 `d24fb3d5988ac10a014beabc979faba05558750e`；保留其全部有效改动，仅在最新进程宿主和治理文件增加浮窗接线。PP-DEV `b61a5b7` 仅只读参考：54dp、240ms、25% 向外隐藏、0.42 初始垂直比例、60dp/92dp 快捷项；独立闲置 3 秒是本次新增决定。
+- 退役唯一应用内 FloatingPreview；非导出 specialUse 前台宿主按用户显式开启与悬浮权限创建小型 WindowManager 窗口，关闭/权限撤销/服务销毁清理。不得依赖无障碍授权、主程序页面或运行意图。仅可见按钮区域触摸，菜单收起恢复闲置计时。
+- 配置开关查询实际窗口状态；系统授权返回保留面板；快捷导出复用已验收链路，节点检查保留原合成预览，不声明真实外部节点可视化。统一观测由现有进程宿主接线。
+- 新增独立 A05 浮窗布局几何契约回归（左右边缘/裁切触摸面积/纵向边界）；现有 UI、业务及测试门禁不变。Android 编译、CI 和真机交互待核；不核销。正式 APK 交付仍受设备验收约束。
+
 ## CD-S1 会话管理模块精简（CI_PENDING）
 - Main 基线 `e705135cda539a966c903e0abd5510483e57d455`，AI-S1 CI 48066405765 success；本次只操作 main，未改规范、AI、业务流程、模块边界、文件/目录数。
 - 生产唯一调用者 transactions/message 已使用 reconcileLatest；退役 record、context、history 原始历史查询及 matchingReplyTasks 预留查词接口，消息证据和话术哈希仍存原加密快照，任务按作用域/触发 ID/回执哈希/状态/冷却联合保护不降低。旧测试通过真实 reconcileLatest、实际生成 ID 及加密 codec 快照检查，不再借生产旁路注入 ID。

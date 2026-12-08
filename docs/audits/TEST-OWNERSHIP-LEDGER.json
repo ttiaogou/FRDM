@@ -36,6 +36,17 @@
       ]
     },
     {
+      "path": "app/src/test/java/com/freedom/ui/floating/FloatingWindowContractTest.kt",
+      "owner": "A05",
+      "report": "app/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.ui.floating.FloatingWindowContractTest",
+      "cases": [
+        "idleTuckKeepsOnlyVisibleWidthAtEitherEdge",
+        "fullButtonRestoresToTheSameEdge",
+        "verticalPlacementRespectsInsetsAndSmallScreens"
+      ]
+    },
+    {
       "path": "app/src/test/java/com/freedom/ui/home/HomeInputValidationTest.kt",
       "owner": "PENDING",
       "report": "app/build/test-results/testDebugUnitTest",

@@ -48,6 +48,15 @@ import java.io.File
 
 /** Composition only: starts before either the Activity or the system accessibility service. */
 class FreedomApplication : Application() {
+    internal fun reportFloating(event: String, success: Boolean, reason: String) {
+        runCatching {
+            Observation.forProcess(File(filesDir, "observation"))?.submit(ObservationRecord(
+                if (success) ObservationLevel.INFO else ObservationLevel.WARN,
+                "app.floating", event, if (success) ObservationResult.SUCCESS else ObservationResult.FAILURE,
+                reason = reason, nonSensitiveContentConfirmed = true))
+        }
+    }
+
     lateinit var runtime: PublicRuntime
         private set
     /** Process-owned OCR manager and one observation subscription; no Activity lifetime coupling. */

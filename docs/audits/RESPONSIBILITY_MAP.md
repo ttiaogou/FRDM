@@ -11,6 +11,7 @@
 | accessibility/event | 归一化事件的入队前有限去重、进程级订阅容量、每订阅者有界邮箱及隔离分发；范围由服务入口核验 |
 | accessibility/query | 唯一窗口及节点平台读取、单在途预算、目标复核和不可变快照；仅在 runtime 现有授权锁内执行指定编辑器精确读写；同一目标窗口/区域校验下提供有界截图（API30+，API34+ 窗口截图）；不识别业务页面、不执行其他节点动作、不留存图片 |
 | app/FreedomApplication | 进程宿主组装唯一无障碍连接、手势引擎与运行层，并将无障碍/运行层事实转换到既有 Observation.submit；明确页面故障才单在途采集、脱敏并将附件关联原故障；仅持有有界取证去重/资源状态，不拥有业务/运行权威或另行持久化 |
+| app/ui/floating | 用户显式开启、独立系统悬浮权限、唯一非导出前台 Service 持有真实浮窗、拖动吸附/闲置隐藏/唤醒与释放；配置仅查询实际窗口状态并请求启停；快捷项复用 Main 既有导出/节点预览入口，不持有页面采集或业务操作权，观测通过 FreedomApplication 接入 |
 | observation/api, event, logging, incident, metrics, storage, export | 进程内唯一观测实例、独立的结构化事实记录、有限时间线、异常证据、基础指标、受限归档及导出；不得调用应用、手势或业务运行能力 |
 | ocr-plugin-api | OCR v1 AIDL/Parcelable、能力键、诊断 wire 合同；不拥有识别引擎、模型或插件状态，不依赖其他项目模块 |
 | ocr-plugin | 独立 Freedom OCR APK：Binder 服务、APK 唯一内置模型（离线提取/完整性校验/原子替换，随 APK 更新卸载，无运行时联网）与 PaddleOCR 引擎、插件内部生命周期/恢复；只依赖 `ocr-plugin-api`，不依赖主程序及业务、手势、无障碍或 observation |

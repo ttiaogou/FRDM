@@ -38,6 +38,12 @@ class SettingsMenu(
         private set
     private val accessibility = AccessibilityAccess.client(context)
     private val accessibilityToggle = menuSwitch(context, false)
+    private val floatingToggle = menuSwitch(context, floatingEnabled).apply {
+        isEnabled = true
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onFloatingChanged(isChecked) }
+    }
 
     init {
         isClickable = true
@@ -61,11 +67,7 @@ class SettingsMenu(
         val toggleRow = horizontal(context).apply {
             minimumHeight = context.dp(60)
             addView(label(context, "悬浮按钮", 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
-            val toggle = menuSwitch(context, floatingEnabled) { enabled ->
-                onFloatingChanged(enabled)
-                onUiEvent("settings.floating", true, "Floating preview enabled: $enabled")
-            }
-            addView(toggle)
+            addView(floatingToggle)
         }
         body.addView(toggleRow, LinearLayout.LayoutParams(-1, context.dp(60)))
         body.addView(line(context))
@@ -108,6 +110,8 @@ class SettingsMenu(
             onUiEvent("settings.opened", true, "Side panel restored without animation")
         }
     }
+
+    fun refreshFloatingState(enabled: Boolean) { floatingToggle.isChecked = enabled }
 
     fun onHostResumed() {
         if (!isClosing) refreshAuthorization()

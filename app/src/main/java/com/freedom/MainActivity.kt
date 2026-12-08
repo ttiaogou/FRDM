@@ -6,6 +6,8 @@ import android.os.Bundle
 import android.view.WindowManager
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.Settings
+import com.freedom.ui.floating.FloatingWindowService
 import com.freedom.observation.api.ObservationExportHandle
 import android.widget.Toast
 import com.freedom.observation.api.Observation
@@ -29,11 +31,15 @@ class MainActivity : Activity() {
     @Volatile private var destroyed = false
     @Volatile private var foregroundResumed = false
     private var uiHost: UiHost? = null
+    private var awaitingOverlayPermission = false
+    private var overlayAction: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         observation = try { Observation.forProcess(File(filesDir, "observation")) } catch (_: Exception) { null }
         choosingExportPath = savedInstanceState?.getBoolean("choosing_export_path") == true
+        awaitingOverlayPermission = savedInstanceState?.getBoolean("awaiting_overlay_permission") == true
+        acceptOverlayAction(intent)
         lifecycleEvent("created")
         window.statusBarColor = getColor(UiColors.background)
         window.navigationBarColor = getColor(UiColors.background)
@@ -47,7 +53,8 @@ class MainActivity : Activity() {
         uiHost = UiHost(
             this,
             onExport = ::exportObservation,
-            initialFloatingEnabled = savedInstanceState?.getBoolean("floating_enabled", true) ?: true,
+            isFloatingEnabled = { FloatingWindowService.isShowing(this) },
+            onFloatingChanged = ::setFloatingEnabled,
             onUiEvent = { event, success, detail ->
                 uiEvent(event, if (success) ObservationResult.SUCCESS else ObservationResult.FAILURE, detail)
             },
@@ -58,10 +65,79 @@ class MainActivity : Activity() {
         if (savedInstanceState?.getBoolean("settings_open") == true) uiHost?.restoreSettings()
     }
 
-    override fun onStart() { super.onStart(); lifecycleEvent("started") }
-    override fun onResume() { super.onResume(); foregroundResumed = true; lifecycleEvent("resumed"); uiHost?.onHostResumed() }
+    override fun onStart() {
+        super.onStart()
+        lifecycleEvent("started")
+        FloatingWindowService.stateChanged = { uiHost?.refreshFloatingState() }
+    }
+    override fun onResume() {
+        super.onResume()
+        foregroundResumed = true
+        lifecycleEvent("resumed")
+        if (awaitingOverlayPermission) {
+            awaitingOverlayPermission = false
+            if (Settings.canDrawOverlays(this)) setFloatingEnabled(true)
+            else uiEvent("floating.permission", ObservationResult.CANCELLED, "Overlay permission not granted")
+        }
+        uiHost?.onHostResumed()
+        overlayAction?.let { action ->
+            overlayAction = null
+            uiHost?.openFloatingAction(action)
+        }
+    }
     override fun onPause() { foregroundResumed = false; lifecycleEvent("paused"); super.onPause() }
-    override fun onStop() { lifecycleEvent("stopped"); super.onStop() }
+    override fun onStop() {
+        FloatingWindowService.stateChanged = null
+        lifecycleEvent("stopped")
+        super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        acceptOverlayAction(intent)
+        setIntent(intent)
+        if (foregroundResumed) overlayAction?.let { action ->
+            overlayAction = null
+            uiHost?.openFloatingAction(action)
+        }
+    }
+
+    private fun acceptOverlayAction(intent: Intent?) {
+        val action = intent?.action
+        if (action == FloatingWindowService.ACTION_EXPORT || action == FloatingWindowService.ACTION_INSPECT) {
+            overlayAction = action
+            intent?.action = null
+        }
+    }
+
+    private fun setFloatingEnabled(enabled: Boolean) {
+        if (!enabled) {
+            awaitingOverlayPermission = false
+            stopService(Intent(this, FloatingWindowService::class.java))
+            uiHost?.refreshFloatingState()
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            if (awaitingOverlayPermission) return
+            awaitingOverlayPermission = true
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                uiEvent("floating.permission", ObservationResult.SUCCESS, "Overlay permission settings launched")
+            } catch (_: Exception) {
+                awaitingOverlayPermission = false
+                uiEvent("floating.permission", ObservationResult.FAILURE, "Overlay permission settings unavailable")
+                Toast.makeText(this, "无法打开悬浮窗授权设置", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            try {
+                startForegroundService(Intent(this, FloatingWindowService::class.java))
+            } catch (_: Exception) {
+                uiEvent("floating.start", ObservationResult.FAILURE, "Floating window service start rejected")
+                Toast.makeText(this, "无法启动悬浮窗", Toast.LENGTH_SHORT).show()
+            }
+        }
+        uiHost?.refreshFloatingState()
+    }
 
     override fun onDestroy() {
         destroyed = true
@@ -85,7 +161,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("choosing_export_path", choosingExportPath)
         outState.putBoolean("settings_open", uiHost?.isSettingsOpen == true)
-        outState.putBoolean("floating_enabled", uiHost?.isFloatingEnabled ?: true)
+        outState.putBoolean("awaiting_overlay_permission", awaitingOverlayPermission)
         super.onSaveInstanceState(outState)
     }
 

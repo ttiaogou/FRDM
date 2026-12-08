@@ -9,7 +9,7 @@ import com.freedom.ui.personalization.PersonalizationPage
 import com.freedom.ui.home.HomePage
 import com.freedom.ui.ocr.OcrPreviewScreens
 import com.freedom.ui.export.ExportPreview
-import com.freedom.ui.floating.FloatingPreview
+import com.freedom.ui.floating.FloatingWindowService
 import com.freedom.ui.inspector.InspectorPreview
 import com.freedom.ui.settings.MenuDestination
 import com.freedom.ui.settings.SettingsMenu
@@ -18,13 +18,12 @@ import com.freedom.ui.settings.SettingsMenu
 class UiHost(
     context: Context,
     private val onExport: () -> Unit,
-    initialFloatingEnabled: Boolean,
+    private val isFloatingEnabled: () -> Boolean,
+    private val onFloatingChanged: (Boolean) -> Unit,
     private val onUiEvent: (String, Boolean, String) -> Unit,
     private val onOcrImagePicker: () -> Boolean,
     private val allowOcrActivityWake: () -> Boolean,
 ) : FrameLayout(context) {
-    private var floatingPreviewEnabled = initialFloatingEnabled
-    val isFloatingEnabled: Boolean get() = floatingPreviewEnabled
     private lateinit var homePage: HomePage
     private var currentPage: android.view.View? = null
     private var ocrScreens: OcrPreviewScreens? = null
@@ -42,27 +41,30 @@ class UiHost(
         removeAllViews()
         currentPage = view
         addView(view, LayoutParams(-1, -1))
-        if (floatingPreviewEnabled && view !is InspectorPreview) attachFloatingPreview()
-    }
-
-    private fun attachFloatingPreview() {
-        addView(FloatingPreview(context,
-            onExport = { showExport() },
-            onInspect = { openInspector() }
-        ), LayoutParams(-1, -1))
     }
 
     private fun openInspector() {
+        if (currentPage is InspectorPreview) return
         val previous = currentPage ?: homePage
         lateinit var inspector: InspectorPreview
         inspector = InspectorPreview(context) {
             removeView(inspector)
             currentPage = previous
-            if (floatingPreviewEnabled) attachFloatingPreview()
         }
-        if (childCount > 1) removeViewAt(1)
+        currentPage = inspector
         addView(inspector, LayoutParams(-1, -1))
     }
+
+    fun openFloatingAction(action: String) {
+        settingsMenu?.let { removeView(it) }
+        settingsMenu = null
+        when (action) {
+            FloatingWindowService.ACTION_EXPORT -> showExport()
+            FloatingWindowService.ACTION_INSPECT -> openInspector()
+        }
+    }
+
+    fun refreshFloatingState() { settingsMenu?.refreshFloatingState(isFloatingEnabled()) }
 
     private fun openPersonalization() {
         display(PersonalizationPage(context, (context.applicationContext as com.freedom.FreedomApplication).aiModel) { display(homePage) })
@@ -81,20 +83,13 @@ class UiHost(
     private fun openMenu(animate: Boolean = true) {
         if (settingsMenu != null) return
         val panelWidth = ((width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels) * 0.86f).toInt()
-        val menu = SettingsMenu(context, floatingPreviewEnabled, panelWidth,
+        val menu = SettingsMenu(context, isFloatingEnabled(), panelWidth,
             onUiEvent = onUiEvent,
             onClosed = { closed ->
                 removeView(closed)
                 if (settingsMenu === closed) settingsMenu = null
             },
-            onFloatingChanged = { enabled ->
-                floatingPreviewEnabled = enabled
-                val floating = getChildAt(1) as? FloatingPreview
-                if (enabled && floating == null && currentPage !is InspectorPreview) {
-                    attachFloatingPreview()
-                    settingsMenu?.bringToFront()
-                } else if (!enabled && floating != null) removeView(floating)
-            },
+            onFloatingChanged = onFloatingChanged,
             onDestination = { destination ->
                 when (destination) {
                     MenuDestination.AI_MODEL -> display(AiModelPage(context, (context.applicationContext as com.freedom.FreedomApplication).aiModel) { display(homePage) })
@@ -122,6 +117,7 @@ class UiHost(
     fun onOcrImageSelected(uri: Uri?) { ocrScreens?.onImageSelected(uri) }
 
     fun onHostResumed() {
+        refreshFloatingState()
         settingsMenu?.onHostResumed()
         ocrScreens?.onHostResumed()
     }
