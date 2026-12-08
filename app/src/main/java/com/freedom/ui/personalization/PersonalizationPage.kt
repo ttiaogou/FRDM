@@ -1,5 +1,10 @@
 package com.freedom.ui.personalization
 
+import com.freedom.ai.api.AiModelSystem
+import com.freedom.ai.api.AiSettings
+import com.freedom.ai.api.Personalization
+import android.os.Handler
+import android.os.Looper
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.text.InputFilter
@@ -23,15 +28,54 @@ import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
 import com.freedom.ui.theme.roundedBackground
 
-class PersonalizationPage(context: android.content.Context, private val onBack: () -> Unit) : LinearLayout(context) {
+class PersonalizationPage(context: android.content.Context, private val ai: AiModelSystem, private val onBack: () -> Unit) : LinearLayout(context) {
     private val selected = PersonalizationCatalog.groups.map { it.defaultIndex }.toMutableList()
     private var customText = ""
+    private var busy = false
+    private val main = Handler(Looper.getMainLooper())
+
+    private fun replaceContent(view: View) {
+        if (childCount > 1) removeViewAt(1)
+        addView(view, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
+    private fun loadOrSave(operation: () -> AiSettings, saved: Boolean = false) {
+        if (busy) return
+        busy = true
+        replaceContent(label(context, if (saved) "正在保存…" else "正在读取配置…", 13f, UiColors.secondary))
+        Thread {
+            val result = runCatching(operation)
+            main.post {
+                busy = false
+                if (isAttachedToWindow) {
+                    result.onSuccess { settings ->
+                        val value = settings.personalization
+                        PersonalizationCatalog.groups.forEachIndexed { index, group ->
+                            selected[index] = group.ids.indexOf(value.ids[index])
+                        }
+                        customText = value.custom
+                        replaceContent(content())
+                        if (saved) Toast.makeText(context, "个性化设置已保存", Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        replaceContent(label(context, "配置读取或保存失败，点击重试", 13f, UiColors.secondary).apply {
+                            setOnClickListener { loadOrSave(ai::settings) }
+                        })
+                    }
+                }
+            }
+        }.start()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        loadOrSave(ai::settings)
+    }
 
     init {
         orientation = VERTICAL
         setBackgroundColor(context.color(UiColors.background))
         addView(header(), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(54)))
-        addView(content(), LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        replaceContent(label(context, "正在读取配置…", 13f, UiColors.secondary))
     }
 
     private fun header(): View = FrameLayout(context).apply {
@@ -78,16 +122,17 @@ class PersonalizationPage(context: android.content.Context, private val onBack: 
         save.background = gradientBackground(context, UiColors.limeDark, UiColors.forest, 12f)
         column.addView(save, LinearLayout.LayoutParams(-1, context.dp(46)).apply { topMargin = context.dp(6) })
         save.setOnClickListener {
-            customText = custom.text.toString().filter { it == '\n' || it == '\t' || it >= ' ' }.trim()
-            status.text = "仅更新本页预览，没有保存配置。"
-            Toast.makeText(context, "仅更新本页预览，没有保存配置", Toast.LENGTH_SHORT).show()
+            val value = Personalization(PersonalizationCatalog.groups.mapIndexed { index, group ->
+                group.ids[selected[index]]
+            }, custom.text.toString())
+            loadOrSave({ ai.savePersonalization(value) }, saved = true)
         }
         column.addView(label(context, "本地记录说明", 13f, UiColors.forest, true),
             LinearLayout.LayoutParams(-1, context.dp(32)).apply { topMargin = context.dp(18) })
         column.addView(label(context, "本地聊天历史保留", 14f, UiColors.forest, true),
             LinearLayout.LayoutParams(-1, context.dp(30)))
         column.addView(label(context,
-            "会话记录在本机加密保存，自首次记录起保留 30 天，到期后在下次访问存储时自动清理；不影响陌陌内的原始聊天记录。",
+            "计划在本机加密保存会话记录 30 天；会话数据模块尚未接入。不影响陌陌内的原始聊天记录。",
             11f, UiColors.muted), LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(column, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
     }

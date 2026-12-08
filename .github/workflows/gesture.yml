@@ -48,7 +48,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Run all current module tests
-        run: gradle --no-daemon --rerun-tasks --continue :accessibility:assembleDebug :accessibility:testDebugUnitTest :gesture:assembleDebug :gesture:testDebugUnitTest :observation:assembleDebug :observation:testDebugUnitTest :runtime:assembleDebug :runtime:testDebugUnitTest :input:assembleDebug :input:testDebugUnitTest :message:assembleDebug :message:testDebugUnitTest :ocr-plugin-api:assembleDebug :ocr:testDebugUnitTest :ocr-plugin:testDebugUnitTest :app:testDebugUnitTest
+        run: gradle --no-daemon --rerun-tasks --continue :accessibility:assembleDebug :accessibility:testDebugUnitTest :gesture:assembleDebug :gesture:testDebugUnitTest :observation:assembleDebug :observation:testDebugUnitTest :runtime:assembleDebug :runtime:testDebugUnitTest :input:assembleDebug :input:testDebugUnitTest :message:assembleDebug :message:testDebugUnitTest :ocr-plugin-api:assembleDebug :ocr:testDebugUnitTest :ocr-plugin:testDebugUnitTest :ai:assembleDebug :ai:testDebugUnitTest :app:testDebugUnitTest
       - name: Require actual registered test results
         run: python3 tools/architecture/verify.py --gradle-results
       - name: Upload Gradle test reports
@@ -69,6 +69,8 @@ jobs:
             input/build/reports/tests/**
             message/build/test-results/**
             message/build/reports/tests/**
+            ai/build/test-results/**
+            ai/build/reports/tests/**
             ocr-plugin-api/build/test-results/**
             ocr-plugin-api/build/reports/tests/**
             ocr/build/test-results/**
@@ -101,7 +103,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build Freedom debug APK
-        run: gradle --no-daemon --build-cache :accessibility:assembleDebug :observation:assembleDebug :runtime:assembleDebug :input:assembleDebug :message:assembleDebug :app:assembleDebug
+        run: gradle --no-daemon --build-cache :accessibility:assembleDebug :observation:assembleDebug :runtime:assembleDebug :input:assembleDebug :message:assembleDebug :ai:assembleDebug :app:assembleDebug
       - name: Verify merged accessibility registration
         run: python3 tools/architecture/verify.py --apk app/build/outputs/apk/debug/app-debug.apk
       # T11 runs only for an explicitly requested ACC retirement probe, not every push.
@@ -254,7 +256,7 @@ jobs:
           build-mode: manual
           queries: security-extended,security-and-quality
       - name: Compile current Main modules for CodeQL
-        run: gradle --no-daemon --no-build-cache :accessibility:compileDebugKotlin :accessibility:compileDebugJavaWithJavac :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac :observation:compileDebugKotlin :observation:compileDebugJavaWithJavac :runtime:compileDebugKotlin :runtime:compileDebugJavaWithJavac :input:compileDebugKotlin :input:compileDebugJavaWithJavac :message:compileDebugKotlin :message:compileDebugJavaWithJavac :ocr-plugin-api:compileDebugKotlin :ocr-plugin-api:compileDebugJavaWithJavac :ocr:compileDebugKotlin :ocr:compileDebugJavaWithJavac :app:compileDebugKotlin :app:compileDebugJavaWithJavac :ocr-plugin:compileDebugKotlin :ocr-plugin:compileDebugJavaWithJavac
+        run: gradle --no-daemon --no-build-cache :accessibility:compileDebugKotlin :accessibility:compileDebugJavaWithJavac :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac :observation:compileDebugKotlin :observation:compileDebugJavaWithJavac :runtime:compileDebugKotlin :runtime:compileDebugJavaWithJavac :input:compileDebugKotlin :input:compileDebugJavaWithJavac :message:compileDebugKotlin :message:compileDebugJavaWithJavac :ocr-plugin-api:compileDebugKotlin :ocr-plugin-api:compileDebugJavaWithJavac :ocr:compileDebugKotlin :ocr:compileDebugJavaWithJavac :ai:compileDebugKotlin :ai:compileDebugJavaWithJavac :app:compileDebugKotlin :app:compileDebugJavaWithJavac :ocr-plugin:compileDebugKotlin :ocr-plugin:compileDebugJavaWithJavac
       - name: Analyze Kotlin and Java
         uses: github/codeql-action/analyze@v4
         with:

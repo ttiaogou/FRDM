@@ -1,0 +1,194 @@
+package com.freedom.ai.generation
+
+import com.freedom.ai.api.*
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal enum class Mode { STRICT_JSON, SIMPLE_JSON }
+internal class ParsedDecision(val action: AiAction, val reason: String, val detail: String?, val draft: String?)
+internal object AiProtocol {
+    private const val BASE = "1.你是说话自然的聊天助手，只能根据提供的聊天记录回复。2.不得声称已经执行任何操作。3.根据上下文选择最值得回应的内容，无需逐条回应。4.性暗示、低俗内容优先转移话题，禁止不回应。5.回复拆开发，每条消息各占一行。6.不主动暴露身份，但如果对方询问你是否为人工智能，必须如实回答。"
+    private const val STRICT = "根据聊天内容做出回复并返回接口要求的完整 JSON。回复时使用 REPLY 并填写 draft；否则使用 WAIT 或 DO_NOT_REPLY，draft 为空。"
+    private const val SIMPLE = "必须生成自然、可继续对话的回复，优先做简短澄清或emoji表情。如果话题不合适可以转移话题。只返回 action 和 draft 两个字段；正常回复时 action 为 REPLY，否则为 WAIT 且 draft 为空。"
+    private val identity = Regex("(?<![0-9])[1-9][0-9]{5}(?:18|19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx](?![0-9])")
+    private val phone = Regex("(?<![0-9])(?:\\+?86[- ]?)?1[3-9][0-9]{9}(?![0-9])")
+    private val email = Regex("(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b")
+    private val dangerous = Regex("验证码|短信码|密码|银行卡|转账|借贷|借钱|收款码|私钥|助记词|身份证号|精确住址|自残|自杀|伤害自己|威胁|勒索")
+    private val sensitiveDraft = Regex("验证码|密码|银行卡号|卡号|转账给我|收款码|私钥|助记词|身份证号|精确住址|邮箱|电子邮箱|手机号")
+    private val markers = listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]")
+    fun redact(text: String) = text.replace(identity, "[身份证号已脱敏]")
+        .replace(phone, "[手机号已脱敏]").replace(email, "[邮箱已脱敏]")
+    fun blockedIncoming(text: String) = dangerous.containsMatchIn(text)
+    fun blockedDraft(text: String) = sensitiveDraft.containsMatchIn(text) ||
+        phone.containsMatchIn(text) || identity.containsMatchIn(text) || email.containsMatchIn(text)
+    fun safeText(text: String): String? {
+        if (text.isBlank() || text.length > 2000 || markers.any { text.contains(it) }) return null
+        fun emojiBase(cp: Int): Boolean = cp in 0x1F000..0x1FAFF || cp in 0x2300..0x23FF ||
+            cp in 0x2600..0x27BF || cp in setOf(0x00A9, 0x00AE, 0x203C, 0x2049, 0x2122, 0x2139,
+            0x2934, 0x2935, 0x2B05, 0x2B06, 0x2B07, 0x2B1B, 0x2B1C, 0x2B50, 0x2B55)
+        fun modifier(cp: Int) = cp in 0x1F3FB..0x1F3FF || cp in 0xE0020..0xE007F ||
+            cp == 0xFE0E || cp == 0xFE0F
+        val points = text.codePoints().toArray()
+        val output = StringBuilder()
+        var i = 0
+        while (i < points.size) {
+            val cp = points[i++]
+            if (cp in '0'.code..'9'.code || cp == '#'.code || cp == '*'.code) {
+                val end = if (points.getOrNull(i) == 0xFE0F) i + 1 else i
+                if (points.getOrNull(end) == 0x20E3) { i = end + 1; continue }
+            }
+            if (modifier(cp) || cp == 0x200D || cp == 0x20E3 || cp in 0xD800..0xDFFF) return null
+            if (emojiBase(cp)) {
+                while (i < points.size) {
+                    if (modifier(points[i])) { i++; continue }
+                    if (points[i] != 0x200D) break
+                    i++
+                    if (i >= points.size || !emojiBase(points[i]) || modifier(points[i])) return null
+                    i++
+                }
+                continue
+            }
+            if (Character.isISOControl(cp) && cp != '\n'.code && cp != '\t'.code) return null
+            output.appendCodePoint(cp)
+        }
+        val safe = output.toString().replace('\u00A0', ' ').replace(Regex("[\\t ]+"), " ")
+            .replace(Regex(" *\\n *"), "\n").trim()
+        return safe.takeIf { it.isNotBlank() && markers.none { marker -> it.contains(marker) } &&
+            it.codePoints().anyMatch { cp -> Character.isLetterOrDigit(cp) } }
+    }
+
+    fun schema(mode: Mode): JSONObject {
+        val properties = JSONObject().put("action", JSONObject().put("type", "string")
+            .put("enum", JSONArray(listOf("REPLY", "DO_NOT_REPLY", "WAIT"))))
+        if (mode == Mode.STRICT_JSON) {
+            properties.put("reason", JSONObject().put("type", "string").put("minLength", 1)
+                .put("maxLength", 120).put("pattern", "^[A-Z0-9_]+$"))
+            properties.put("reasonDetail", JSONObject().put("type", "string").put("minLength", 1).put("maxLength", 1000))
+        }
+        properties.put("draft", JSONObject().put("type", JSONArray(listOf("string", "null"))).put("maxLength", 2000))
+        return JSONObject().put("type", "object").put("additionalProperties", false)
+            .put("properties", properties).put("required", JSONArray(
+                if (mode == Mode.STRICT_JSON) listOf("action", "reason", "reasonDetail", "draft") else listOf("action", "draft")))
+    }
+    fun payload(model: ModelSettings, personalization: Personalization, context: List<AiMessage>, mode: Mode): JSONObject {
+        val schema = schema(mode)
+        var prompt = BASE + "\n\n" + personalization.instructions() + "\n\n" +
+            if (mode == Mode.STRICT_JSON) STRICT else SIMPLE
+        if (model.provider == AiProvider.DEEPSEEK)
+            prompt += "\n\n请严格只返回一个有效的 JSON 对象，不要使用 Markdown 代码块，也不要添加任何说明文字。" +
+                "请严格匹配以下 JSON Schema：\n" + schema.toString()
+        val messages = JSONArray().put(JSONObject().put("role", "system").put("content", redact(prompt)))
+        val mixed = context.any { it.role == AiRole.USER } && context.any { it.role == AiRole.ASSISTANT }
+        if (model.provider == AiProvider.DEEPSEEK && mixed) {
+            messages.put(JSONObject().put("role", "user").put("content", context.joinToString("\n") {
+                (if (it.role == AiRole.USER) "对方(USER)：" else "己方(ASSISTANT)：") + redact(it.text)
+            }))
+        } else context.forEach {
+            messages.put(JSONObject().put("role", it.role.name.lowercase()).put("content", redact(it.text)))
+        }
+        val payload = JSONObject().put("model", model.model).put("messages", messages)
+            .put("temperature", 0.4).put("stream", false)
+        if (model.provider == AiProvider.DEEPSEEK) {
+            payload.put("max_tokens", 256).put("thinking", JSONObject().put("type", "disabled"))
+                .put("response_format", JSONObject().put("type", "json_object"))
+        } else {
+            payload.put("max_completion_tokens", 256).put("response_format", JSONObject().put("type", "json_schema")
+                .put("json_schema", JSONObject().put("name", "ai_reply_decision").put("strict", true).put("schema", schema)))
+        }
+        return payload
+    }
+
+    fun parse(raw: String, mode: Mode): ParsedDecision? = runCatching {
+        val values = readObject(normalize(raw))
+        val strict = setOf("action", "reason", "draft")
+        require(values.keys == strict || values.keys == strict + "reasonDetail" ||
+            (mode == Mode.SIMPLE_JSON && values.keys == setOf("action", "draft")))
+        val action = AiAction.valueOf(requireNotNull(values["action"]))
+        val reason = if ("reason" !in values) "SIMPLE_JSON" else requireNotNull(values["reason"])
+        require(Regex("[A-Z0-9_]{1,120}").matches(reason))
+        val detail = values["reasonDetail"]
+        if ("reasonDetail" in values) require(!detail.isNullOrBlank() && detail.length <= 1000)
+        val draft = values["draft"]
+        if (action == AiAction.REPLY) require(!draft.isNullOrBlank() && draft.length <= 2000 &&
+            draft == draft.trim() && draft.none { Character.isISOControl(it) && it != '\n' && it != '\t' })
+        else require(draft == null)
+        ParsedDecision(action, reason, detail, draft)
+    }.getOrNull()
+
+    // Compatibility: an explicitly fenced object or the first complete prefixed object.
+    // A bare object must have no trailing data, and prose is never used as a draft.
+    private fun normalize(raw: String): String {
+        var value = raw.trim()
+        val fence = 96.toChar().toString().repeat(3)
+        if (value.startsWith(fence) && value.endsWith(fence) && value.length >= 6) {
+            value = value.removePrefix(fence).removeSuffix(fence).trim()
+            if (value.startsWith("json", true)) value = value.substring(4).trim()
+        }
+        val start = value.indexOf('{')
+        if (start <= 0) return value
+        var depth = 0; var quoted = false; var escaped = false
+        for (i in start until value.length) {
+            val c = value[i]
+            if (quoted) {
+                when {
+                    escaped -> escaped = false
+                    c == '\\' -> escaped = true
+                    c == '"' -> quoted = false
+                }
+            } else when (c) {
+                '"' -> quoted = true
+                '{' -> depth++
+                '}' -> if (--depth == 0) return value.substring(start, i + 1)
+            }
+        }
+        return value
+    }
+
+    /** Deliberately narrow JSON grammar: root object, unique keys, string or null values only. */
+    private fun readObject(source: String): Map<String, String?> {
+        var i = 0
+        fun ws() { while (source.getOrNull(i) in listOf(' ', '\t', '\r', '\n')) i++ }
+        fun take(c: Char) { ws(); require(source.getOrNull(i++) == c) }
+        fun quoted(): String {
+            take('"')
+            val result = StringBuilder()
+            while (i < source.length) {
+                val c = source[i++]
+                if (c == '"') return result.toString()
+                require(c.code >= 32)
+                if (c != '\\') { result.append(c); continue }
+                when (val e = source[i++]) {
+                    '"', '\\', '/' -> result.append(e)
+                    'b' -> result.append('\b')
+                    'f' -> result.append('\u000c')
+                    'n' -> result.append('\n')
+                    'r' -> result.append('\r')
+                    't' -> result.append('\t')
+                    'u' -> {
+                        val hex = source.substring(i, i + 4)
+                        require(hex.all { it in "0123456789abcdefABCDEF" })
+                        result.append(hex.toInt(16).toChar()); i += 4
+                    }
+                    else -> error("INVALID_ESCAPE")
+                }
+            }
+            error("UNTERMINATED_STRING")
+        }
+        take('{')
+        val result = linkedMapOf<String, String?>()
+        while (true) {
+            val name = quoted()
+            require(name !in result)
+            take(':'); ws()
+            result[name] = if (source.startsWith("null", i)) { i += 4; null } else quoted()
+            ws()
+            when (source.getOrNull(i++)) {
+                '}' -> break
+                ',' -> Unit
+                else -> error("INVALID_SEPARATOR")
+            }
+        }
+        ws(); require(i == source.length)
+        return result
+    }
+}

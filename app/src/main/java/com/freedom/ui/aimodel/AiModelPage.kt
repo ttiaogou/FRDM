@@ -1,6 +1,14 @@
 package com.freedom.ui.aimodel
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.freedom.ai.api.AiCatalog
+import com.freedom.ai.api.AiModelSystem
+import com.freedom.ai.api.AiSettings
+import com.freedom.ai.api.AiProvider
+import com.freedom.ai.api.ModelSettings
+import com.freedom.ai.api.KeyChange
 import android.os.Build
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -24,28 +32,56 @@ import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
 import com.freedom.ui.theme.roundedBackground
 
-/** AI configuration presentation only. No key value or network request is retained by this page. */
-class AiModelPage(context: Context, private val onBack: () -> Unit) : LinearLayout(context) {
-    private val services = listOf("OpenAI", "DeepSeek", "自定义兼容接口（高级）")
-    private val models = mapOf(
-        "OpenAI" to listOf("gpt-6.1-sol"),
-        "DeepSeek" to listOf("DeepSeek Flash · 日常推荐", "DeepSeek Chat"),
-        "自定义兼容接口（高级）" to emptyList()
-    )
-    private var selectedService = "DeepSeek"
-    private var address = "https://api.deepseek.com"
-    private var modelName = "deepseek-flash"
-    private var selectedModel = "DeepSeek Flash · 日常推荐"
-    private lateinit var modelSelector: LinearLayout
-    private lateinit var modelListNotice: TextView
-    private lateinit var addressValue: android.widget.TextView
-    private lateinit var modelNameValue: android.widget.TextView
+/** Existing model page, backed by the single process AI configuration boundary. */
+class AiModelPage(context: Context, private val ai: AiModelSystem, private val onBack: () -> Unit) : LinearLayout(context) {
+    private val main = Handler(Looper.getMainLooper())
+    private var busy = false
+    private var dialog: android.app.Dialog? = null
 
     init {
         orientation = VERTICAL
         setBackgroundColor(context.color(UiColors.background))
         addView(header(), LayoutParams(-1, context.dp(58)))
-        addView(fields(), LayoutParams(-1, 0, 1f))
+        replaceContent(label(context, "正在读取配置…", 13f, UiColors.secondary))
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        change(ai::settings)
+    }
+
+    override fun onDetachedFromWindow() {
+        dialog?.dismiss()
+        dialog = null
+        super.onDetachedFromWindow()
+    }
+
+    private fun replaceContent(view: View) {
+        if (childCount > 1) removeViewAt(1)
+        addView(view, LayoutParams(-1, 0, 1f))
+    }
+
+    private fun change(operation: () -> AiSettings, saved: Boolean = false) {
+        if (busy) return
+        busy = true
+        replaceContent(label(context, if (saved) "正在保存…" else "正在读取配置…", 13f, UiColors.secondary))
+        Thread {
+            val result = runCatching(operation)
+            main.post {
+                busy = false
+                if (isAttachedToWindow) {
+                    result.onSuccess { value ->
+                        replaceContent(fields(value))
+                        if (saved) Toast.makeText(context, "配置已保存", Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        replaceContent(label(context, "配置读取或保存失败，点击重新读取", 13f, UiColors.secondary).apply {
+                            setOnClickListener { change(ai::settings) }
+                        })
+                        if (saved) Toast.makeText(context, "未确认保存成功，请重新读取配置", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun header(): View = FrameLayout(context).apply {
@@ -56,84 +92,82 @@ class AiModelPage(context: Context, private val onBack: () -> Unit) : LinearLayo
             FrameLayout.LayoutParams(-1, context.dp(58)))
     }
 
-    private fun fields(): View = ScrollView(context).apply {
+    private fun fields(settings: AiSettings): View = ScrollView(context).apply {
         isVerticalScrollBarEnabled = false
+        val model = settings.model
         val column = vertical(context).apply { setPadding(context.dp(20), context.dp(16), context.dp(20), context.dp(20)) }
-        column.addView(label(context, "模型服务", 14f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(30)))
-        column.addView(label(context, "选择模型服务商", 12f, UiColors.secondary),
-            LinearLayout.LayoutParams(-1, context.dp(28)))
-        modelSelector = vertical(context)
-        val service = spinner(services, services.indexOf(selectedService))
-        (service.getChildAt(0) as Spinner).onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    selectedService = services[position]
-                    when (selectedService) {
-                        "OpenAI" -> { address = "https://api.openai.com/v1"; modelName = "gpt-6.1-sol" }
-                        "DeepSeek" -> { address = "https://api.deepseek.com"; modelName = "deepseek-flash" }
-                        else -> { address = ""; modelName = "" }
-                    }
-                    addressValue.text = address
-                    modelNameValue.text = modelName
-                    refreshModelSelector()
-                }
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        fun caption(value: String) {
+            column.addView(label(context, value, 12f, UiColors.secondary), LinearLayout.LayoutParams(-1, context.dp(34)))
         }
-        column.addView(service, LinearLayout.LayoutParams(-1, context.dp(48)))
-        column.addView(modelSelector, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
-        modelListNotice = label(context, "模型列表仅为界面示例，未连接服务端。", 11f, UiColors.muted)
-        column.addView(modelListNotice, LinearLayout.LayoutParams(-1, context.dp(24)))
-        refreshModelSelector()
-        column.addView(label(context, "API 地址", 12f, UiColors.secondary),
-            LinearLayout.LayoutParams(-1, context.dp(34)).apply { topMargin = context.dp(4) })
-        addressValue = valueBox(address)
-        column.addView(addressValue, LinearLayout.LayoutParams(-1, context.dp(52)))
-        addressValue.setOnClickListener { editText("API 地址", address, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI) {
-            address = it; addressValue.text = it
-        } }
-        column.addView(label(context, "模型名称", 12f, UiColors.secondary),
-            LinearLayout.LayoutParams(-1, context.dp(34)).apply { topMargin = context.dp(4) })
-        modelNameValue = valueBox(modelName)
-        column.addView(modelNameValue, LinearLayout.LayoutParams(-1, context.dp(52)))
-        modelNameValue.setOnClickListener { editText("模型名称", modelName, InputType.TYPE_CLASS_TEXT) {
-            modelName = it; modelNameValue.text = it
-        } }
-        column.addView(label(context, "API Key", 14f, UiColors.forest, true),
-            LinearLayout.LayoutParams(-1, context.dp(34)).apply { topMargin = context.dp(12) })
-        column.addView(label(context, "当前状态：未设置 · 本阶段不会保存 API Key。", 12f, UiColors.muted),
-            LinearLayout.LayoutParams(-1, context.dp(28)))
-        val key = valueBox("未设置 · 点击编辑")
-        column.addView(key, LinearLayout.LayoutParams(-1, context.dp(52)))
-        key.setOnClickListener { editApiKey() }
-        column.addView(label(context, "点击编辑 API Key；输入内容不会保存或发送。", 11f, UiColors.muted),
-            LinearLayout.LayoutParams(-1, context.dp(28)))
-        column.addView(label(context, "模型配置为界面预览，不会发起网络请求。", 11f, UiColors.muted),
-            LinearLayout.LayoutParams(-1, context.dp(26)))
-        addView(column, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
-    }
+        fun field(value: String, action: () -> Unit) {
+            column.addView(valueBox(value).apply { setOnClickListener { if (!busy) action() } },
+                LinearLayout.LayoutParams(-1, context.dp(52)))
+        }
+        fun save(address: String = model.address, name: String = model.model, key: KeyChange = KeyChange.Keep) {
+            change({ ai.saveModel(ModelSettings(model.provider, address, name, model.temperature,
+                model.maxTokens, model.timeoutMillis), key) }, true)
+        }
 
-    private fun refreshModelSelector() {
-        modelSelector.removeAllViews()
-        val options = models[selectedService].orEmpty()
-        if (options.isEmpty()) {
-            modelSelector.visibility = View.GONE
-            modelListNotice.visibility = View.GONE
-            selectedModel = ""
-            return
-        }
-        modelSelector.visibility = View.VISIBLE
-        modelListNotice.visibility = View.VISIBLE
-        selectedModel = options.first()
-        modelSelector.addView(label(context, "选择模型", 12f, UiColors.secondary),
-            LinearLayout.LayoutParams(-1, context.dp(28)))
-        val chooser = spinner(options, 0)
-        val widget = chooser.getChildAt(0) as Spinner
-        widget.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+        column.addView(label(context, "模型服务", 14f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(30)))
+        caption("选择模型服务商")
+        val providers = AiProvider.entries
+        val service = spinner(providers.map { it.label }, providers.indexOf(model.provider))
+        (service.getChildAt(0) as Spinner).onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                selectedModel = options[position]
+                val provider = providers[position]
+                if (provider != model.provider && !busy && service.isAttachedToWindow)
+                    change({ ai.saveModel(ModelSettings(provider)) }, true)
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
-        modelSelector.addView(chooser, LinearLayout.LayoutParams(-1, context.dp(48)))
+        column.addView(service, LinearLayout.LayoutParams(-1, context.dp(48)))
+        val presets = AiCatalog.models(model.provider)
+        if (presets.isNotEmpty()) {
+            caption("选择模型")
+            val options = presets.map { it.label } + "手动配置模型"
+            val selected = presets.indexOfFirst { it.id == model.model }.let { if (it < 0) presets.size else it }
+            val chooser = spinner(options, selected)
+            (chooser.getChildAt(0) as Spinner).onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    val preset = presets.getOrNull(position) ?: return
+                    if (preset.id != model.model && !busy && chooser.isAttachedToWindow) save(name = preset.id)
+                }
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            }
+            column.addView(chooser, LinearLayout.LayoutParams(-1, context.dp(48)))
+            caption("本地模型预设，实际可用性以服务商接口为准。")
+        }
+        caption("API 地址")
+        field(model.address.ifBlank { "点击填写 HTTPS 地址" }) {
+            editText("API 地址", model.address, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, 2048) { save(address = it) }
+        }
+        caption("模型名称")
+        field(model.model.ifBlank { "点击填写模型 ID" }) {
+            editText("模型名称", model.model, InputType.TYPE_CLASS_TEXT, 256) { save(name = it) }
+        }
+        column.addView(label(context, "API Key", 14f, UiColors.forest, true),
+            LinearLayout.LayoutParams(-1, context.dp(34)).apply { topMargin = context.dp(12) })
+        caption(if (settings.hasKey) "当前状态：已加密保存" else "当前状态：未设置")
+        field(if (settings.hasKey) "•••••••• · 点击编辑" else "未设置 · 点击编辑") {
+            editText("API Key（留空保存将清除）", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, 8192, true) {
+                save(key = if (it.isBlank()) KeyChange.Clear else KeyChange.Replace(it))
+            }
+        }
+        caption("密钥不回显；更换服务商或地址会清除旧密钥及授权。")
+        caption("云端对话处理授权")
+        column.addView(label(context,
+            "启用后，合格聊天文字和提示词将经脱敏发送至上述 HTTPS 服务商生成草稿。默认关闭，可随时撤回。保存配置本身不会发起模型请求。",
+            12f, UiColors.secondary), LinearLayout.LayoutParams(-1, -2))
+        field(if (settings.cloudGranted) "已授权 · 点击撤回" else "未授权 · 点击授权") {
+            if (settings.cloudGranted) change({ ai.setCloudConsent(false) }, true)
+            else android.app.AlertDialog.Builder(context)
+                .setTitle("授权云端模型处理")
+                .setMessage("同意将合格聊天文字及提示词发送给当前配置的模型服务商？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("同意") { _, _ -> change({ ai.setCloudConsent(true) }, true) }
+                .show().also { dialog = it }
+        }
+        addView(column, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
     }
 
     private fun spinner(items: List<String>, selected: Int) = FrameLayout(context).apply {
@@ -160,57 +194,18 @@ class AiModelPage(context: Context, private val onBack: () -> Unit) : LinearLayo
         isClickable = true
     }
 
-    private fun editText(title: String, initial: String, type: Int, onPreview: (String) -> Unit) {
+    private fun editText(title: String, initial: String, type: Int, limit: Int,
+                         secret: Boolean = false, onSave: (String) -> Unit) {
         val content = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(10)) }
         content.addView(label(context, title, 19f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(44)))
         val input = EditText(context).apply {
-            setText(initial)
             inputType = type
+            setText(initial)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(limit))
+            isSaveEnabled = false
+            if (secret) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             textSize = 16f
             setTextColor(context.color(UiColors.forest))
-            setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
-            background = context.roundedBackground(context.color(UiColors.surface), 10f, context.color(UiColors.divider))
-        }
-        content.addView(input, LinearLayout.LayoutParams(-1, context.dp(52)))
-        val actions = horizontal(context).apply {
-            gravity = Gravity.END
-            addView(label(context, "取消", 14f, UiColors.muted, gravity = Gravity.CENTER).apply {
-                minWidth = context.dp(68); minHeight = context.dp(44); setOnClickListener { dialog?.dismiss() }
-            })
-            addView(label(context, "保存", 14f, UiColors.accentDark, true, Gravity.CENTER).apply {
-                minWidth = context.dp(72); minHeight = context.dp(44)
-                setOnClickListener {
-                    onPreview(input.text.toString().trim())
-                    dialog?.dismiss()
-                    Toast.makeText(context, "仅更新本页预览，没有保存配置", Toast.LENGTH_SHORT).show()
-                }
-            })
-        }
-        content.addView(actions, LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) })
-        dialog = showUiDialog(context, content)
-        input.post {
-            input.requestFocus()
-            dialog?.window?.setSoftInputMode(
-                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
-                    android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-            )
-        }
-    }
-
-    private var dialog: android.app.Dialog? = null
-
-    private fun editApiKey() {
-        val content = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(10)) }
-        content.addView(label(context, "API Key", 19f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(44)))
-        content.addView(label(context, "留空并保存将清除界面中的 Key 状态；本阶段不保存密钥。", 12f, UiColors.muted),
-            LinearLayout.LayoutParams(-1, context.dp(34)))
-        val input = EditText(context).apply {
-            hint = "输入 API Key"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            }
-            textSize = 16f
             setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
             background = context.roundedBackground(context.color(UiColors.surface), 10f, context.color(UiColors.divider))
         }
@@ -218,24 +213,26 @@ class AiModelPage(context: Context, private val onBack: () -> Unit) : LinearLayo
         content.addView(horizontal(context).apply {
             gravity = Gravity.END
             addView(label(context, "取消", 14f, UiColors.muted, gravity = Gravity.CENTER).apply {
-                minWidth = context.dp(68); minHeight = context.dp(44); setOnClickListener { dialog?.dismiss() }
+                minWidth = context.dp(68); minHeight = context.dp(44)
+                setOnClickListener { input.text.clear(); dialog?.dismiss() }
             })
             addView(label(context, "保存", 14f, UiColors.accentDark, true, Gravity.CENTER).apply {
                 minWidth = context.dp(72); minHeight = context.dp(44)
                 setOnClickListener {
+                    val value = input.text.toString()
                     input.text.clear()
                     dialog?.dismiss()
-                    Toast.makeText(context, "本阶段不会保存或发送 API Key", Toast.LENGTH_SHORT).show()
+                    onSave(value.trim())
                 }
             })
-        }, LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) })
+        }, LinearLayout.LayoutParams(-1, context.dp(48)))
         dialog = showUiDialog(context, content)
+        if (secret) dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        dialog?.setOnDismissListener { input.text.clear() }
         input.post {
             input.requestFocus()
-            dialog?.window?.setSoftInputMode(
-                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
-                    android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-            )
+            dialog?.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
     }
 }

@@ -49,6 +49,7 @@ dependencies {
     implementation project(':runtime')
     implementation project(':input')
     implementation project(':message')
+    implementation project(':ai')
     implementation project(':gesture')
     implementation project(':ocr')
     testImplementation 'junit:junit:4.13.2'

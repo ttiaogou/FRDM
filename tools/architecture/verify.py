@@ -239,6 +239,7 @@ def architecture(root):
     input_boundary(root)
     message_boundary(root)
     ocr_module_boundaries(root)
+    ai_boundary(root)
 
 
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -505,6 +506,33 @@ def message_boundary(root):
         assert not re.search(r"\bOcrManager\s*\(", source), "Message cannot create a second OCR manager"
     assert (module / "test/MessageParserTest.kt").is_file(), "Missing message contract protection"
 
+
+def ai_boundary(root):
+    module = root / "ai"
+    assert '":ai"' in (root / "settings.gradle.kts").read_text(encoding="utf-8"), "AI module not registered"
+    assert "implementation project(':ai')" in (root / "app/build.gradle").read_text(encoding="utf-8"), "AI module not packaged"
+    build = (module / "build.gradle.kts").read_text(encoding="utf-8")
+    assert not re.search(r"\bproject\s*\(", build), "AI must not depend on project modules"
+    required = {"api/AiModels.kt", "api/AiModelSystem.kt", "config/AiSettingsStore.kt",
+                "generation/AiProtocol.kt", "generation/AiHttp.kt"}
+    sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
+    assert required <= {p.relative_to(module).as_posix() for p in sources}, "Missing AI boundary"
+    for path in sources:
+        relative = path.relative_to(module).as_posix()
+        assert path.relative_to(module).parts[0] in {"api", "config", "generation"}, "Unexpected AI ownership"
+        source = code_without_comments(path.read_text(encoding="utf-8"))
+        for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
+            assert imp.startswith("com.freedom.ai."), f"AI reverse dependency: {imp}"
+        assert not re.search(r"\b(?:AccessibilityService|AccessibilityNodeInfo|AccessibilityAccess|PublicRuntime|OperationAuthorization|GestureIntentRequest|dispatchGesture|operateEditor|MessageParser|OcrManager|ClipboardManager|SharedPreferences|Log)\b", source), "AI must not read pages, control actions or own business state"
+        if relative != "generation/AiHttp.kt":
+            assert not re.search(r"\b(?:openConnection|HttpsURLConnection)\b", source), "AI network entry bypass"
+    assert (module / "test/AiModelSystemTest.kt").is_file(), "Missing AI contract protection"
+    for path in (root / "app/src/main").rglob("*.kt"):
+        name = path.relative_to(root).as_posix()
+        source = code_without_comments(path.read_text(encoding="utf-8"))
+        assert not re.search(r"import\s+com\.freedom\.ai\.(?:config|generation)\.", source), "App bypasses AI public boundary"
+        if name != RUNTIME_HOST:
+            assert not re.search(r"\bAiModelSystem\s*\(", source), "Duplicate AI process owner"
 
 def main():
     parser = argparse.ArgumentParser()

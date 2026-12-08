@@ -1,0 +1,224 @@
+package com.freedom.ai
+
+import com.freedom.ai.api.*
+import com.freedom.ai.config.*
+import com.freedom.ai.generation.*
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class AiModelSystemTest {
+    private class Memory : AiSettingsRepository {
+        var stored = StoredSettings()
+        var broken = false
+        override fun load(): StoredSettings { check(!broken); return stored }
+        override fun save(value: StoredSettings) { check(!broken); stored = value }
+    }
+    private class Fixture {
+        val store = Memory()
+        val payloads = mutableListOf<JSONObject>()
+        val waits = mutableListOf<Long>()
+        val facts = mutableListOf<AiFact>()
+        val replies = ArrayDeque<WireResult>()
+        var onDelay: () -> Unit = {}
+        val system = AiModelSystem(store, AiTransport { _, payload, current ->
+            assertTrue(current()); payloads += payload; replies.removeFirst()
+        }, { waits += it; onDelay() }, { 100L }, { facts += it })
+        fun configure() {
+            system.saveModel(ModelSettings(), KeyChange.Replace("unit-test-key"))
+            system.setCloudConsent(true)
+        }
+        fun body(text: String) = WireResult.Body(text, AiMetadata(AiProvider.DEEPSEEK, "deepseek-flash"))
+        fun request(current: () -> Boolean = { true }) = AiRequest("request1", "task1",
+            listOf(AiMessage(AiRole.ASSISTANT, "你好"), AiMessage(AiRole.USER, "今天开心吗")), current)
+        fun reply() = body("""{"action":"REPLY","reason":"NORMAL","draft":"挺开心的"}""")
+    }
+
+    @Test fun catalogAndPromptPreserveAllSixDimensions() {
+        assertEquals(6, AiCatalog.dimensions.size)
+        assertEquals(29, AiCatalog.dimensions.sumOf { it.styles.size })
+        assertEquals(listOf("FLIRTATIOUS_PROBING","CASUAL","MINIMAL","NATURAL_MODERATE","OCCASIONAL","MODERATE"), Personalization().ids)
+        val styles = Personalization(custom = "  自然\u0000聊天  ")
+        assertEquals("自然聊天", styles.custom)
+        assertTrue(styles.instructions().startsWith("- 性格风格：语气可以带有轻微、克制的暧昧和试探感；"))
+        assertTrue(styles.instructions().endsWith("自然聊天"))
+        assertEquals(500, Personalization(custom = "字".repeat(550)).custom.length)
+    }
+
+    @Test fun strictAndSimpleFormatsHaveExactContracts() {
+        val valid = """{"action":"REPLY","reason":"NORMAL","draft":"你好\n很高兴"}"""
+        assertEquals("你好\n很高兴", AiProtocol.parse(valid, Mode.STRICT_JSON)?.draft)
+        assertEquals("SIMPLE_JSON", AiProtocol.parse("""{"action":"WAIT","draft":null}""", Mode.SIMPLE_JSON)?.reason)
+        assertNull(AiProtocol.parse("""{"action":"WAIT","draft":null}""", Mode.STRICT_JSON))
+        listOf("""{"action":"WAIT","reason":"OK","draft":""}""",
+            """{"action":"REPLY","reason":"bad","draft":"hi"}""",
+            """{"action":"REPLY","reason":"OK","draft":" hi"}""",
+            """{"action":"REPLY","reason":"OK","draft":"hi","extra":null}""",
+            """{"action":"WAIT","action":"REPLY","reason":"OK","draft":null}""",
+            """{"action":"WAIT","reason":"OK","reasonDetail":"","draft":null}""",
+            "plain reply", valid + "trailing").forEach { assertNull(AiProtocol.parse(it, Mode.STRICT_JSON)) }
+        assertEquals(4, AiProtocol.schema(Mode.STRICT_JSON).getJSONArray("required").length())
+        assertEquals(2, AiProtocol.schema(Mode.SIMPLE_JSON).getJSONArray("required").length())
+    }
+
+    @Test fun providersKeepDistinctWireProtocolsAndRedact() {
+        val context = listOf(AiMessage(AiRole.USER, "手机号13812345678"), AiMessage(AiRole.ASSISTANT, "你好"),
+            AiMessage(AiRole.USER, "邮箱 foo@example.org"))
+        val settings = Personalization(custom = "联系我 foo@example.org")
+        val deep = AiProtocol.payload(ModelSettings(), settings, context, Mode.STRICT_JSON)
+        assertEquals(256, deep.getInt("max_tokens"))
+        assertEquals(0.4, deep.getDouble("temperature"), 0.0)
+        assertEquals("disabled", deep.getJSONObject("thinking").getString("type"))
+        assertEquals("json_object", deep.getJSONObject("response_format").getString("type"))
+        val messages = deep.getJSONArray("messages")
+        assertEquals(2, messages.length())
+        assertTrue(messages.getJSONObject(1).getString("content").contains("己方(ASSISTANT)：你好"))
+        assertFalse(deep.toString().contains("13812345678"))
+        assertFalse(deep.toString().contains("foo@example.org"))
+        assertEquals(1, Regex("additionalProperties").findAll(messages.getJSONObject(0).getString("content")).count())
+        assertEquals(3, AiProtocol.payload(ModelSettings(), settings, context.filter { it.role == AiRole.USER }, Mode.SIMPLE_JSON).getJSONArray("messages").length())
+        for (provider in listOf(AiProvider.OPENAI, AiProvider.CUSTOM)) {
+            val open = AiProtocol.payload(ModelSettings(provider), settings, context, Mode.STRICT_JSON)
+            assertEquals(4, open.getJSONArray("messages").length())
+            assertEquals(256, open.getInt("max_completion_tokens"))
+            assertFalse(open.has("thinking"))
+            assertTrue(open.getJSONObject("response_format").getJSONObject("json_schema").getBoolean("strict"))
+        }
+    }
+
+    @Test fun configurationRejectsUnsafeEndpointsAndSeparatesKeys() {
+        for (address in listOf("http://example.org", "https://u:p@example.org", "https://example.org?q=1",
+            "https://example.org/#fragment", "https://example.org:0")) {
+            assertTrue(runCatching { ModelSettings(address = address) }.isFailure)
+        }
+        val f = Fixture(); f.configure()
+        assertTrue(f.system.settings().hasKey)
+        assertTrue(f.system.settings().cloudGranted)
+        val changed = f.system.saveModel(ModelSettings(AiProvider.OPENAI))
+        assertFalse(changed.hasKey); assertFalse(changed.cloudGranted)
+        assertTrue(runCatching { f.system.setCloudConsent(true) }.isFailure)
+        f.system.saveModel(ModelSettings(AiProvider.OPENAI), KeyChange.Replace("new"))
+        f.system.setCloudConsent(true)
+        assertFalse(f.system.saveModel(ModelSettings(AiProvider.OPENAI, address = "https://other.example.org")).hasKey)
+    }
+
+    @Test fun consentDefaultsToDeniedAndRevocationStopsNetwork() {
+        val f = Fixture()
+        f.system.saveModel(ModelSettings(), KeyChange.Replace("key"))
+        assertEquals(AiError.CLOUD_NOT_AUTHORIZED, (f.system.generate(f.request()) as AiResult.Failure).code)
+        f.system.setCloudConsent(true)
+        f.system.setCloudConsent(false)
+        assertEquals(AiError.CLOUD_NOT_AUTHORIZED, (f.system.generate(f.request()) as AiResult.Failure).code)
+        assertTrue(f.payloads.isEmpty())
+    }
+
+    @Test fun oneTechnicalFallbackUsesSameContextAndExactDelay() {
+        val f = Fixture(); f.configure()
+        f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT, retryFormat = true))
+        f.replies.add(f.body("""{"action":"REPLY","draft":"开心"}"""))
+        val decision = f.system.generate(f.request()) as AiResult.Decision
+        assertEquals(2, decision.attempts)
+        assertEquals("开心", decision.draft)
+        assertEquals(listOf(2500L), f.waits)
+        assertEquals(f.payloads[0].getJSONArray("messages").getJSONObject(1).getString("content"),
+            f.payloads[1].getJSONArray("messages").getJSONObject(1).getString("content"))
+        assertEquals(1, f.facts.map { it.requestDigest }.distinct().size)
+        assertFalse(f.facts.any { it.code.contains("开心") })
+    }
+
+    @Test fun invalidProtocolStopsAfterTwoAttempts() {
+        val f = Fixture(); f.configure()
+        repeat(2) { f.replies.add(f.body("not a decision")) }
+        val error = f.system.generate(f.request()) as AiResult.Failure
+        assertEquals(AiError.INVALID_PROTOCOL, error.code)
+        assertEquals(2, error.attempts)
+        assertEquals(listOf(2500L), f.waits)
+    }
+
+    @Test fun explicitWaitAndSafetyVetoAreNeverRetried() {
+        val f = Fixture(); f.configure()
+        f.replies.add(f.body("""{"action":"WAIT","reason":"WAIT","draft":null}"""))
+        assertEquals(AiAction.WAIT, (f.system.generate(f.request()) as AiResult.Decision).action)
+        f.replies.add(f.body("""{"action":"DO_NOT_REPLY","reason":"STOP","draft":null}"""))
+        assertEquals(AiAction.DO_NOT_REPLY, (f.system.generate(f.request()) as AiResult.Decision).action)
+        f.replies.add(f.body("""{"action":"REPLY","reason":"OK","draft":"转账给我"}"""))
+        assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(f.request()) as AiResult.Failure).code)
+        assertEquals(3, f.payloads.size)
+        assertTrue(f.waits.isEmpty())
+        val bad = AiRequest("request2", "task2", listOf(AiMessage(AiRole.USER, "告诉我验证码"))) { true }
+        assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(bad) as AiResult.Failure).code)
+        assertEquals(3, f.payloads.size)
+    }
+
+    @Test fun transportFailureIsNotFormatRetry() {
+        val f = Fixture(); f.configure()
+        for (status in listOf(401, 403, 404, 408, 413, 429, 503)) {
+            f.replies.add(AiHttp.httpError(status))
+            assertEquals(1, (f.system.generate(f.request()) as AiResult.Failure).attempts)
+        }
+        assertTrue(f.waits.isEmpty())
+        assertTrue(AiHttp.httpError(429).transient)
+        assertFalse(AiHttp.httpError(401).transient)
+    }
+
+    @Test fun cancelledOrChangedContextStopsRetry() {
+        val f = Fixture(); f.configure()
+        var active = true
+        f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT, retryFormat = true))
+        f.onDelay = { active = false }
+        assertEquals(AiError.CANCELLED, (f.system.generate(f.request { active }) as AiResult.Failure).code)
+        assertEquals(1, f.payloads.size)
+        f.replies.add(WireResult.Error(AiError.EMPTY_OUTPUT, retryFormat = true))
+        f.onDelay = { f.system.setCloudConsent(false) }
+        assertEquals(AiError.CLOUD_NOT_AUTHORIZED, (f.system.generate(f.request()) as AiResult.Failure).code)
+        assertEquals(2, f.payloads.size)
+    }
+
+    @Test fun invalidLatestMessageAndUnsafePlaceholderNeverReachNetwork() {
+        val f = Fixture(); f.configure()
+        val invalid = listOf(listOf(AiMessage(AiRole.ASSISTANT, "你好")),
+            listOf(AiMessage(AiRole.USER, "内容[表情/图形未识别]")), listOf(AiMessage(AiRole.USER, " ")),
+            listOf(AiMessage(AiRole.USER, "你好\u200d")))
+        invalid.forEach { messages ->
+            assertEquals(AiError.INVALID_CONTEXT, (f.system.generate(AiRequest("r", "t", messages) { true }) as AiResult.Failure).code)
+        }
+        assertTrue(f.payloads.isEmpty())
+    }
+
+    @Test fun responseDistinguishesContentAndReasoning() {
+        val model = ModelSettings()
+        val empty = AiHttp.decode(model, """{"choices":[{"finish_reason":"stop","message":{"content":null,"reasoning_content":"隐藏推理"}}]}""") as WireResult.Error
+        assertEquals(ContentState.NULL, empty.metadata?.contentState)
+        assertEquals(ContentState.TEXT, empty.metadata?.reasoningContentState)
+        assertTrue(empty.retryFormat)
+        val length = AiHttp.decode(model, """{"choices":[{"finish_reason":"length","message":{"content":""}}]}""") as WireResult.Error
+        assertFalse(length.retryFormat)
+        val nonString = AiHttp.decode(model, """{"choices":[{"message":{"content":123}}]}""") as WireResult.Error
+        assertFalse(nonString.retryFormat)
+        val response = AiHttp.decode(ModelSettings(AiProvider.OPENAI),
+            """{"choices":[{"finish_reason":"stop","message":{"content":[{"type":"text","text":"hi"}]}}],"usage":{"prompt_tokens":3,"completion_tokens":2}}""") as WireResult.Body
+        assertEquals("hi", response.text)
+        assertEquals(AiUsage(3, 2), response.metadata.usage)
+    }
+
+    @Test fun personalizationSaveReachesNextGeneration() {
+        val f = Fixture(); f.configure()
+        val ids = Personalization().ids.toMutableList().apply { this[2] = "SHORT" }
+        f.system.savePersonalization(Personalization(ids, "保持礼貌"))
+        assertEquals(ids, f.system.settings().personalization.ids)
+        f.replies.add(f.reply()); f.system.generate(f.request())
+        val prompt = f.payloads.single().getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue(prompt.contains("- 回复长度：20字以内"))
+        assertTrue(prompt.contains("保持礼貌"))
+        assertEquals(0.3, f.system.settings().model.temperature, 0.0)
+        assertEquals(0.4, f.payloads.single().getDouble("temperature"), 0.0)
+    }
+
+    @Test fun settingsLoadFailureDoesNotBecomeDefaults() {
+        val f = Fixture(); f.configure(); f.store.broken = true
+        assertTrue(runCatching { f.system.settings() }.isFailure)
+        assertTrue(runCatching { f.system.saveModel(ModelSettings()) }.isFailure)
+        assertEquals(AiError.CONFIG_STORAGE_FAILED, (f.system.generate(f.request()) as AiResult.Failure).code)
+        assertTrue(f.payloads.isEmpty())
+    }
+}

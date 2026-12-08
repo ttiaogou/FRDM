@@ -149,3 +149,10 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 最新基线隔离删除模拟在独立临时 worktree 实际撤除 OCR 三模块、app OCR 接线、CI、架构准入、登记及专属测试。Python 架构单测 19/19、架构准入 PASS；非 OCR Gradle 回归 104/104（accessibility 24、gesture 11、observation 31、runtime 9、input 11、message 12、app 6；失败/错误/跳过均为 0）；报告门禁、Main APK 构建及合并无障碍 Manifest 检查 PASS。退休 APK DEX 与 ZIP 不含 OCR/Paddle/ONNX/OpenCV 类、库或资源。模拟 worktree 已清理，未提交删除。
 - **未验证/阻塞**：任务要求主程序支持 API 23–25/minSdk 23，但实际主 APK minSdk 26，且现有 gesture 模块要求 26；没有绕过或降低既有最低版本约束，故 D09/API 23–25 BLOCKED。D01–D11 真机/模拟器矩阵 NOT_RUN（没有可用设备）；线上 catalog URL 未配置；GitHub CI 已确认固定开发签名 secret 已配置，配对签名校验通过；CodeQL 依现行策略禁用。上述外部验收未核销，最终状态只能为 `OCR_BLOCKED`。
 - 最新远端整合基线 `e8f24259dd14035c5b9cdcf3266702162904ebb6` 保留 `69d500a8` 的 OBS-S2 全部源码成果及远端 MSG-02 `PARTIAL_DEFERRED` 记录。其后 OCR-01 至 OCR-04 安全 rebase，提交分别为 `65a3ccb9`、`56f8a6b8`、`eb70b547`；OCR-04 为本阶段最终提交（SHA 在最终交付记录报告，避免自引用）。在这一整合树上重新完成上述全部本地测试和构建。实现提交 `1784dea7b572a780b98f6cde3fc86a42bc110e8b` 已正常推送至 `main`，fetch 回读本地/远端 HEAD 一致；GitHub Actions run `47984390230` 对应该 SHA 完整 success（架构、全量测试及准入、主 APK 构建、配对 OCR APK 构建/隔离/固定签名校验/工件上传）。CodeQL 依策略 skipped。
+
+## MSG-03 独立 AI 模块及现有页面接入
+
+- 前置 MSG-02 提交 c1a73fa37fb4fd81492bfc77352afa36573f7be9 对应 CI 47986681061 完整 success；实际设备截图/OCR 验证仍 NOT_RUN。
+- 从零实现 :ai 模块，依赖方向 app -> ai，无其他工程依赖；进程唯一 AiModelSystem 暴露模型配置/授权/个性化与 generate，已有页面直接读写。六维 29 项、稳定 ID、默认和原始提示词保持，配置默认 0.3/256/30s 与实际生成 0.4/256 区分；DeepSeek 与 OpenAI 兼容 wire 分离；PP-DEV 仅固定需求事实，不迁移旧类。DeepSeek 供应商 schema 提示两句之间按固定源码实际拼接无额外换行，修正需求附录转述差异。
+- 默认拒绝云端请求，用户授权、撤权、配置变更和上下文有效性均参与实际出口复核；仅 HTTPS/禁跳转/有界响应，AES-256-GCM AndroidKeyStore 原子存储、缺失密钥不替换密文；结构化结果/程序失败/本地安全 veto 分离，最多 STRICT + 2500ms + SIMPLE 两次技术请求，绝无 6000ms 第三次、固定兜底、发送或业务重试。
+- 新增 A07 14 项与 A01 1 项；纳入现有 CI 与登记。真实 API key、供应商可用性、设备 Keystore、真实 UI 操作与恢复 NOT_RUN。用户已有页面模型预设作为配置事实保留，不声明现行供应商一定支持。会话记录页面对 MSG-04 尚未施工的存储明确标注待接入。CI 待验收。

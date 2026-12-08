@@ -63,7 +63,7 @@ class UiHost(
     }
 
     private fun openPersonalization() {
-        display(PersonalizationPage(context) { display(homePage) })
+        display(PersonalizationPage(context, (context.applicationContext as com.freedom.FreedomApplication).aiModel) { display(homePage) })
     }
 
     private fun openMenu() {
@@ -71,7 +71,7 @@ class UiHost(
             onFloatingChanged = { floatingPreviewEnabled = it; currentPage?.let(::display) },
             onDestination = { destination ->
                 when (destination) {
-                    MenuDestination.AI_MODEL -> display(AiModelPage(context) { display(homePage) })
+                    MenuDestination.AI_MODEL -> display(AiModelPage(context, (context.applicationContext as com.freedom.FreedomApplication).aiModel) { display(homePage) })
                     MenuDestination.CALIBRATION -> CalibrationPreview.show(context)
                     MenuDestination.OCR -> {
                         ocrScreens?.dispose()

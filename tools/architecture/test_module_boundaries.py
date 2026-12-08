@@ -269,3 +269,22 @@ class ModuleBoundariesTest(unittest.TestCase):
             with self.subTest(call=call):
                 with self.assertRaises(AssertionError):
                     verify.accessibility_entrypoints(self.root, [path.relative_to(self.root).as_posix()])
+
+    def test_ai_rejects_reverse_dependency_and_network_bypass(self):
+        module = self.root / "ai"
+        (module / "api").mkdir(parents=True)
+        (module / "config").mkdir()
+        (module / "generation").mkdir()
+        (module / "test").mkdir()
+        (module / "build.gradle.kts").write_text("dependencies { }", encoding="utf-8")
+        for name in ("api/AiModels.kt", "api/AiModelSystem.kt", "config/AiSettingsStore.kt",
+                     "generation/AiProtocol.kt", "generation/AiHttp.kt", "test/AiModelSystemTest.kt"):
+            (module / name).write_text("package com.freedom.ai", encoding="utf-8")
+        (self.root / "settings.gradle.kts").write_text('include(":ai")', encoding="utf-8")
+        (self.root / "app").mkdir()
+        (self.root / "app/build.gradle").write_text("implementation project(':ai')", encoding="utf-8")
+        verify.ai_boundary(self.root)
+        for content in ("import com.freedom.runtime.api.PublicRuntime\n", "fun send() = URL.openConnection()"):
+            (module / "api/AiModels.kt").write_text(content, encoding="utf-8")
+            with self.assertRaises(AssertionError):
+                verify.ai_boundary(self.root)

@@ -12,5 +12,7 @@
 
 | MSG-01 | Main 独立文本输入首次建设；IN01–04，唯一授权编辑器读写、输入安全与回读 | CI 47978453216 已通过（架构、登记测试、Freedom debug APK）；真实 Android/陌陌输入设备 NOT_RUN，不核销 |
 
-| MSG-02 | Main 独立消息解析；OCR 真实接口补齐 | CI_PENDING；原节点源码 82995457 的 CI 47981464077 通过；本批目标截图/MP09–12 识别及像素分离、投影、附加识别、动态互动类型补齐，完整回归待 CI；API26–29 无平台截图能力明确失败，API30+ 真机坐标/安全窗口/实际陌陌 OCR NOT_RUN；不核销。 |
+| MSG-02 | Main 独立消息解析；OCR 真实接口补齐 | 工程 CI 47986681061 success（含配对 OCR APK）；原节点源码 82995457 的 CI 47981464077 通过；目标截图/MP09–12 识别及像素分离、投影、附加识别、动态互动类型补齐；API26–29 无平台截图能力明确失败，API30+ 真机坐标/安全窗口/实际陌陌 OCR NOT_RUN；不核销。 |
 | MAIN-OCR-01 | Main 独立 OCR 插件、宿主及现有 UI/观测接线 | OCR_BLOCKED；OCR-01 `65a3ccb9`、OCR-02 `56f8a6b8`、OCR-03 `eb70b547`、OCR-04 本地实现/回归/构建/签名/隔离退役验证全部完成；实现 SHA `1784dea7` 已正常推送，GitHub CI `47984390230` success（含固定签名配对与候选工件上传），CodeQL 按现行策略 skipped；主 APK minSdk 26 与任务要求 API 23–25 冲突，D01–D11 NOT_RUN，在线 catalog URL 未配置 |
+
+| MSG-03 | Main 独立 AI 模块及现有页面接入 | CI_PENDING；AI01–09 源码/配置/UI/保护测试已施工，真实服务商请求、真机密钥与页面保存/重启 NOT_RUN；不核销 |

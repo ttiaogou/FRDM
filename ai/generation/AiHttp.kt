@@ -1,0 +1,135 @@
+package com.freedom.ai.generation
+
+import com.freedom.ai.api.*
+import com.freedom.ai.config.StoredSettings
+import org.json.JSONObject
+import org.json.JSONArray
+import java.net.URL
+import java.net.SocketTimeoutException
+import java.io.ByteArrayOutputStream
+import javax.net.ssl.HttpsURLConnection
+
+internal sealed interface WireResult {
+    class Body(val text: String, val metadata: AiMetadata) : WireResult
+    class Error(val code: AiError, val transient: Boolean = false, val retryFormat: Boolean = false,
+                val metadata: AiMetadata? = null) : WireResult
+}
+internal fun interface AiTransport {
+    fun call(settings: StoredSettings, payload: JSONObject, current: () -> Boolean): WireResult
+}
+internal class AiHttp : AiTransport {
+    override fun call(settings: StoredSettings, payload: JSONObject, current: () -> Boolean): WireResult {
+        val model = settings.model
+        if (!current()) return WireResult.Error(AiError.CANCELLED)
+        val connection = try { URL(model.endpoint()).openConnection() as HttpsURLConnection }
+            catch (_: Exception) { return WireResult.Error(AiError.TRANSPORT, true) }
+        try {
+            connection.requestMethod = "POST"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = model.timeoutMillis
+            connection.readTimeout = model.timeoutMillis
+            connection.doOutput = true
+            connection.setRequestProperty("Authorization", "Bearer " + settings.key)
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("Accept", "application/json")
+            val bytes = payload.toString().toByteArray(Charsets.UTF_8)
+            if (bytes.size > LIMIT) return WireResult.Error(AiError.HTTP_413)
+            connection.setFixedLengthStreamingMode(bytes.size)
+            if (!current()) return WireResult.Error(AiError.CANCELLED)
+            connection.outputStream.use { out ->
+                if (!current()) return WireResult.Error(AiError.CANCELLED)
+                out.write(bytes)
+            }
+            if (!current()) return WireResult.Error(AiError.CANCELLED)
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                connection.errorStream?.close()
+                return httpError(status)
+            }
+            val body = connection.inputStream.use { input ->
+                val result = ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                val start = System.nanoTime()
+                while (true) {
+                    if (!current()) return WireResult.Error(AiError.CANCELLED)
+                    if ((System.nanoTime() - start) / 1_000_000 > model.timeoutMillis)
+                        return WireResult.Error(AiError.TIMEOUT, true)
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    if (result.size() + n > LIMIT) return WireResult.Error(AiError.RESPONSE_TOO_LARGE)
+                    result.write(buffer, 0, n)
+                }
+                result.toString("UTF-8")
+            }
+            return if (current()) decode(model, body) else WireResult.Error(AiError.CANCELLED)
+        } catch (_: SocketTimeoutException) {
+            return WireResult.Error(AiError.TIMEOUT, true)
+        } catch (_: Exception) {
+            return WireResult.Error(if (current()) AiError.TRANSPORT else AiError.CANCELLED, current())
+        } finally {
+            connection.disconnect()
+        }
+    }
+    companion object {
+        const val LIMIT = 1_048_576
+        fun httpError(status: Int): WireResult.Error = WireResult.Error(when (status) {
+            401 -> AiError.HTTP_401; 403 -> AiError.HTTP_403; 404 -> AiError.HTTP_404
+            408 -> AiError.HTTP_408; 413 -> AiError.HTTP_413; 429 -> AiError.HTTP_429
+            in 500..599 -> AiError.HTTP_5XX
+            else -> AiError.HTTP_OTHER
+        }, status == 408 || status == 429 || status in 500..599)
+
+        fun decode(model: ModelSettings, raw: String): WireResult {
+            val fallback = AiMetadata(model.provider, model.model)
+            return try {
+                val root = JSONObject(raw)
+                val first = root.getJSONArray("choices").getJSONObject(0)
+                val message = first.getJSONObject("message")
+                val finishRaw = first.opt("finish_reason") as? String
+                val finish = finishRaw?.takeIf { it in setOf("stop", "length", "content_filter", "tool_calls", "function_call", "insufficient_system_resource") }
+                val usage = root.optJSONObject("usage")?.let { u ->
+                    fun tokens(key: String, alternate: String): Int? =
+                        ((u.opt(key) ?: u.opt(alternate)) as? Number)?.toLong()?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
+                    val input = tokens("prompt_tokens", "input_tokens"); val output = tokens("completion_tokens", "output_tokens")
+                    if (input != null && output != null) AiUsage(input, output) else null
+                }
+                val content = message.opt("content")
+                val text = when {
+                    content is String -> content
+                    model.provider != AiProvider.DEEPSEEK && content is JSONArray -> {
+                        (0 until content.length()).mapNotNull { i ->
+                            val part = content.optJSONObject(i)
+                            if (part?.optString("type") == "text") part.opt("text") as? String else null
+                        }.joinToString("")
+                    }
+                    else -> null
+                }
+                val state = when {
+                    !message.has("content") -> ContentState.ABSENT
+                    content == null || content == JSONObject.NULL -> ContentState.NULL
+                    text == null -> ContentState.NON_STRING
+                    text.isBlank() -> ContentState.BLANK
+                    else -> ContentState.TEXT
+                }
+                val reportedModel = (root.opt("model") as? String)?.takeIf {
+                    it.isNotBlank() && it.length <= 256 && it.none { c -> Character.isISOControl(c) }
+                } ?: model.model
+                val reasoning = message.opt("reasoning_content")
+                val reasoningState = when {
+                    !message.has("reasoning_content") -> ContentState.ABSENT
+                    reasoning == null || reasoning == JSONObject.NULL -> ContentState.NULL
+                    reasoning !is String -> ContentState.NON_STRING
+                    reasoning.isBlank() -> ContentState.BLANK
+                    else -> ContentState.TEXT
+                }
+                val metadata = AiMetadata(model.provider, reportedModel, usage, finish, state, reasoningState)
+                if (text.isNullOrBlank())
+                    WireResult.Error(AiError.EMPTY_OUTPUT, retryFormat = state != ContentState.NON_STRING &&
+                        (finishRaw == null || finishRaw == "stop"), metadata = metadata)
+                else if (finishRaw != null && finishRaw != "stop")
+                    WireResult.Error(AiError.INVALID_PROTOCOL, metadata = metadata)
+                else WireResult.Body(text, metadata)
+            } catch (_: Exception) { WireResult.Error(AiError.INVALID_PROTOCOL, retryFormat = true, metadata = fallback) }
+        }
+    }
+}

@@ -312,6 +312,28 @@
         "observationReceivesOnlyStructuredOcrFactsAndNoBusinessContext",
         "structuredOcrDiagnosticIsVisibleThroughExistingObservationExport"
       ]
+    },
+    {
+      "path": "ai/test/AiModelSystemTest.kt",
+      "owner": "A07",
+      "report": "ai/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.ai.AiModelSystemTest",
+      "cases": [
+        "catalogAndPromptPreserveAllSixDimensions",
+        "strictAndSimpleFormatsHaveExactContracts",
+        "providersKeepDistinctWireProtocolsAndRedact",
+        "configurationRejectsUnsafeEndpointsAndSeparatesKeys",
+        "consentDefaultsToDeniedAndRevocationStopsNetwork",
+        "oneTechnicalFallbackUsesSameContextAndExactDelay",
+        "invalidProtocolStopsAfterTwoAttempts",
+        "explicitWaitAndSafetyVetoAreNeverRetried",
+        "transportFailureIsNotFormatRetry",
+        "cancelledOrChangedContextStopsRetry",
+        "invalidLatestMessageAndUnsafePlaceholderNeverReachNetwork",
+        "responseDistinguishesContentAndReasoning",
+        "personalizationSaveReachesNextGeneration",
+        "settingsLoadFailureDoesNotBecomeDefaults"
+      ]
     }
   ],
   "python": [
@@ -348,7 +370,8 @@
         "test_ocr_app_cannot_depend_on_plugin_apk",
         "test_ocr_plugin_runtime_protection_tests_cannot_be_removed",
         "test_ocr_host_rejects_old_business_diagnostics_ownership",
-        "test_screenshot_uses_existing_platform_and_runtime_authority"
+        "test_screenshot_uses_existing_platform_and_runtime_authority",
+        "test_ai_rejects_reverse_dependency_and_network_bypass"
       ]
     },
     {

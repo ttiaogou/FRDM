@@ -1,6 +1,7 @@
 package com.freedom
 
 import android.app.Application
+import com.freedom.ai.api.AiModelSystem
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityDiagnosticKind
 import com.freedom.observation.api.Observation
@@ -24,6 +25,27 @@ class FreedomApplication : Application() {
     /** Lazily created, process-owned OCR Binder/request manager shared by every OCR UI entry. */
     val ocrManager: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         OcrManager(this, BuildConfig.VERSION_CODE.toLong())
+    }
+
+    /** One process-owned AI boundary; neither UI nor future business constructs another store. */
+    val aiModel: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AiModelSystem(this) { fact ->
+            val observation = Observation.forProcess(File(filesDir, "observation"))
+            observation.submit(ObservationRecord(
+                if (fact.code in setOf("ATTEMPT", "REPLY", "WAIT", "DO_NOT_REPLY")) ObservationLevel.INFO else ObservationLevel.WARN,
+                "ai.generation", "MODEL_ATTEMPT",
+                when (fact.code) {
+                    "ATTEMPT" -> ObservationResult.UNKNOWN
+                    "REPLY", "WAIT", "DO_NOT_REPLY" -> ObservationResult.SUCCESS
+                    "CANCELLED" -> ObservationResult.CANCELLED
+                    else -> ObservationResult.FAILURE
+                },
+                reason = fact.code,
+                correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
+                attributes = mapOf("provider" to fact.provider.name, "attempt" to fact.attempt.toString()),
+                nonSensitiveContentConfirmed = true
+            ))
+        }
     }
 
     override fun onCreate() {
