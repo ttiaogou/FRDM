@@ -282,7 +282,26 @@ private fun NodeSnapshot.toObservationNode(): ObservationFaultNode = Observation
     className, viewId, bounds.toObservationBounds(), visibleToUser, clickable,
     children.map { it.toObservationNode() }, truncated, editable, enabled, password,
     longClickable, scrollable, selected, canScrollForward, canScrollBackward, focusable, hasClickAction,
-    text, contentDescription
+    text, contentDescription,
+    originalChildCount = originalChildCount,
+    indexInParent = indexInParent,
+    depth = depth,
+    boundsInParent = boundsInParent?.toObservationBounds(),
+    focused = focused,
+    accessibilityFocused = accessibilityFocused,
+    checkable = checkable,
+    checked = checked,
+    contextClickable = contextClickable,
+    dismissable = dismissable,
+    drawingOrder = drawingOrder,
+    importantForAccessibility = importantForAccessibility,
+    rowCount = rowCount,
+    columnCount = columnCount,
+    rowIndex = rowIndex,
+    columnIndex = columnIndex,
+    rowSpan = rowSpan,
+    columnSpan = columnSpan,
+    actionIds = actionIds
 )
 
 private fun AccessibilityFaultScene.toObservationScene(): ObservationFaultScene {

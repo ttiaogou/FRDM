@@ -15,6 +15,7 @@ import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.freedom.accessibility.api.*
+import com.freedom.accessibility.capture.captureNodeTree
 import java.util.Collections
 
 internal fun matchesTargetNode(
@@ -23,12 +24,6 @@ internal fun matchesTargetNode(
     targetPackage: String,
     targetWindowId: Int
 ): Boolean = packageName != null && packageName == targetPackage && windowId == targetWindowId
-
-internal fun nodeTextAllowed(
-    requested: Boolean,
-    password: Boolean,
-    editable: Boolean
-): Boolean = requested && !password && !editable
 
 /** A missing actual value is not guessed empty; a platform-confirmed hint is not a draft. */
 internal fun editorActualText(
@@ -432,7 +427,7 @@ internal class WindowQuery(
                 if (!matchesTargetNode(pkg, root.windowId, targetPackage, windowId))
                     return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 if (!budget.visit(0)) return@withWindows AccessibilityReadResult.Rejected(checkNotNull(budget.reason))
-                copyNode(root, windowId, includeText, 0, budget)
+                captureNodeTree(root, targetPackage, windowId, includeText, budget, isCurrent)
             } finally {
                 root.recycle()
             }
@@ -571,52 +566,5 @@ internal class WindowQuery(
                 root.recycle()
             }
         }
-    }
-
-    private fun copyNode(
-        node: AccessibilityNodeInfo,
-        windowId: Int,
-        includeText: Boolean,
-        depth: Int,
-        budget: ReadBudget
-    ): NodeSnapshot {
-        val rect = Rect().also { node.getBoundsInScreen(it) }
-        // Never read password or editable input text; the restriction also flows to descendants.
-        val textAllowed = nodeTextAllowed(includeText, node.isPassword, node.isEditable)
-        val name = budget.field(node.className)
-        val viewId = budget.field(node.viewIdResourceName)
-        val text = if (textAllowed) budget.field(node.text) else null
-        val description = if (textAllowed) budget.field(node.contentDescription) else null
-        val visible = node.isVisibleToUser
-        val clickable = node.isClickable
-        val children = ArrayList<NodeSnapshot>()
-        for (index in 0 until node.childCount) {
-            if (!isCurrent() || !budget.visit(depth + 1)) break
-            val child = node.getChild(index)
-            if (child == null) {
-                budget.mark(ReadRejection.NODE_UNAVAILABLE)
-                continue
-            }
-            try {
-                // Embedded/cross-package descendants are never copied into the target tree.
-                if (!matchesTargetNode(child.packageName?.toString(), child.windowId, targetPackage, windowId)) {
-                    budget.mark(ReadRejection.NOT_TARGET)
-                } else if (isCurrent()) {
-                    children += copyNode(child, windowId, textAllowed, depth + 1, budget)
-                }
-            } finally {
-                child.recycle()
-            }
-        }
-        budget.timeAvailable()
-        return NodeSnapshot(
-            name, viewId, text, description, bounds(rect), visible, clickable,
-            children, budget.reason != null, node.isEditable, node.isEnabled, node.isPassword,
-            node.isLongClickable, node.isScrollable, node.isSelected,
-            node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id },
-            node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id },
-            node.isFocusable,
-            node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK.id }
-        )
     }
 }

@@ -101,7 +101,26 @@ data class ObservationFaultNode(
     val longClickable: Boolean, val scrollable: Boolean, val selected: Boolean,
     val canScrollForward: Boolean?, val canScrollBackward: Boolean?,
     val focusable: Boolean?, val hasClickAction: Boolean?,
-    val text: String? = null, val contentDescription: String? = null
+    val text: String? = null, val contentDescription: String? = null,
+    val originalChildCount: Int? = null,
+    val indexInParent: Int? = null,
+    val depth: Int? = null,
+    val boundsInParent: ObservationFaultBounds? = null,
+    val focused: Boolean? = null,
+    val accessibilityFocused: Boolean? = null,
+    val checkable: Boolean? = null,
+    val checked: Boolean? = null,
+    val contextClickable: Boolean? = null,
+    val dismissable: Boolean? = null,
+    val drawingOrder: Int? = null,
+    val importantForAccessibility: Boolean? = null,
+    val rowCount: Int? = null,
+    val columnCount: Int? = null,
+    val rowIndex: Int? = null,
+    val columnIndex: Int? = null,
+    val rowSpan: Int? = null,
+    val columnSpan: Int? = null,
+    val actionIds: List<Int> = emptyList()
 )
 
 class ObservationFaultImage(
@@ -297,6 +316,48 @@ class Observation internal constructor(
                 n.canScrollBackward?.let { writer.value(it) } ?: writer.nullValue()
                 writer.name("selected").value(n.selected)
                 writer.name("truncated").value(n.truncated)
+                writer.name("originalChildCount")
+                n.originalChildCount?.let { writer.value(it.toLong()) } ?: writer.nullValue()
+                writer.name("indexInParent")
+                n.indexInParent?.let { writer.value(it.toLong()) } ?: writer.nullValue()
+                writer.name("depth")
+                n.depth?.let { writer.value(it.toLong()) } ?: writer.nullValue()
+                writer.name("boundsInParent")
+                n.boundsInParent?.let { b ->
+                    writer.beginArray().value(b.left.toLong()).value(b.top.toLong())
+                        .value(b.right.toLong()).value(b.bottom.toLong()).endArray()
+                } ?: writer.nullValue()
+                writer.name("focused")
+                n.focused?.let { writer.value(it) } ?: writer.nullValue()
+                writer.name("accessibilityFocused")
+                n.accessibilityFocused?.let { writer.value(it) } ?: writer.nullValue()
+                writer.name("checkable")
+                n.checkable?.let { writer.value(it) } ?: writer.nullValue()
+                writer.name("checked")
+                n.checked?.let { writer.value(it) } ?: writer.nullValue()
+                writer.name("contextClickable")
+                n.contextClickable?.let { writer.value(it) } ?: writer.nullValue()
+                writer.name("dismissable")
+                n.dismissable?.let { writer.value(it) } ?: writer.nullValue()
+                writer.name("drawingOrder")
+                n.drawingOrder?.let { writer.value(it.toLong()) } ?: writer.nullValue()
+                writer.name("importantForAccessibility")
+                n.importantForAccessibility?.let { writer.value(it) } ?: writer.nullValue()
+                writer.name("rowCount")
+                n.rowCount?.let { writer.value(it.toLong()) } ?: writer.nullValue()
+                writer.name("columnCount")
+                n.columnCount?.let { writer.value(it.toLong()) } ?: writer.nullValue()
+                writer.name("rowIndex")
+                n.rowIndex?.let { writer.value(it.toLong()) } ?: writer.nullValue()
+                writer.name("columnIndex")
+                n.columnIndex?.let { writer.value(it.toLong()) } ?: writer.nullValue()
+                writer.name("rowSpan")
+                n.rowSpan?.let { writer.value(it.toLong()) } ?: writer.nullValue()
+                writer.name("columnSpan")
+                n.columnSpan?.let { writer.value(it.toLong()) } ?: writer.nullValue()
+                writer.name("actionIds").beginArray()
+                n.actionIds.forEach { writer.value(it.toLong()) }
+                writer.endArray()
                 writer.name("children").beginArray()
                 n.children.forEach { node(it, sensitive) }
                 writer.endArray().endObject()

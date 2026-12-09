@@ -140,6 +140,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             "gesture/execution/GestureEngine.kt": "platform.dispatchGesture(g, l, id)",
             "gesture/execution/GestureExecutionPort.kt": "fun dispatchGesture(g: Any)",
             "accessibility/query/WindowQuery.kt": "class WindowQuery(private val service: AccessibilityService, val target: String)",
+            "accessibility/capture/NodeCapture.kt": "fun read(node: AccessibilityNodeInfo) = node.childCount",
             "gesture/android/AndroidGestureSystem.kt": "fun create(service: AccessibilityService, guard: Any) {}",
         }
         for path, content in allowed.items():
@@ -147,6 +148,12 @@ class ModuleBoundariesTest(unittest.TestCase):
             candidate.parent.mkdir(parents=True, exist_ok=True)
             candidate.write_text(content, encoding="utf-8")
         verify.accessibility_entrypoints(self.root, list(allowed))
+        capture = "accessibility/capture/NodeCapture.kt"
+        candidate = self.root / capture
+        candidate.write_text("node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Node capture authority bypass"):
+            verify.accessibility_entrypoints(self.root, [capture])
+        candidate.write_text(allowed[capture], encoding="utf-8")
         binder_callback = self.root / "new_module/src/main/BinderCallback.kt"
         binder_callback.parent.mkdir(parents=True, exist_ok=True)
         binder_callback.write_text("override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {}", encoding="utf-8")

@@ -5,7 +5,7 @@ import com.freedom.accessibility.query.QueryAdmission
 import com.freedom.accessibility.query.editorActualText
 import com.freedom.accessibility.query.ReadBudget
 import com.freedom.accessibility.query.matchesTargetNode
-import com.freedom.accessibility.query.nodeTextAllowed
+import com.freedom.accessibility.capture.nodeTextAllowed
 import com.freedom.accessibility.query.verifiedGestureVisualization
 import android.view.accessibility.AccessibilityWindowInfo
 import org.junit.Assert.*
@@ -73,7 +73,14 @@ class AccessibilityQueryTest {
     @Test fun missingNodeAndNormalEmptyValueRemainDistinct() {
         val budget = ReadBudget(clock = { 0L })
         assertEquals(AccessibilityReadResult.Success(emptyList<Int>()), budget.result(emptyList<Int>()))
+        val rootIssues = budget.issueCount
         budget.mark(ReadRejection.NODE_UNAVAILABLE)
+        val siblingIssues = budget.issueCount
+        assertTrue(budget.visit(1))
+        assertEquals(siblingIssues, budget.issueCount)
+        budget.mark(ReadRejection.NODE_UNAVAILABLE)
+        assertNotEquals(siblingIssues, budget.issueCount)
+        assertNotEquals(rootIssues, budget.issueCount)
         assertEquals(AccessibilityReadResult.Partial(emptyList<Int>(), ReadRejection.NODE_UNAVAILABLE),
             budget.result(emptyList<Int>()))
     }
@@ -81,8 +88,17 @@ class AccessibilityQueryTest {
     @Test fun snapshotChildrenAreDetachedAndCannotBeMutated() {
         val bounds = ScreenBounds(1, 2, 3, 4)
         val original = arrayListOf(NodeSnapshot("child", null, null, null, bounds, true, false, emptyList(), false))
-        val root = NodeSnapshot("root", null, null, null, bounds, true, false, original, false)
+        val actions = arrayListOf(16, 4096)
+        val root = NodeSnapshot("root", null, null, null, bounds, true, false, original, false,
+            originalChildCount = 1, indexInParent = -1, depth = 0, boundsInParent = bounds, actionIds = actions)
         original.clear()
+        actions.clear()
+        assertEquals(listOf(16, 4096), root.actionIds)
+        assertTrue(runCatching { (root.actionIds as MutableList<Int>).clear() }.isFailure)
+        assertEquals(1, root.originalChildCount)
+        assertEquals(0, root.depth)
+        assertEquals(-1, root.indexInParent)
+        assertEquals(bounds, root.boundsInParent)
         assertEquals(1, root.children.size)
         assertTrue(runCatching { (root.children as MutableList<NodeSnapshot>).clear() }.isFailure)
         assertEquals(1, root.children.size)

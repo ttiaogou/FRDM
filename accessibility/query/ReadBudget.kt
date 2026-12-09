@@ -34,8 +34,11 @@ internal class ReadBudget(
     private var attempts = 0
     var reason: ReadRejection? = null
         private set
+    var issueCount: Int = 0
+        private set
 
     fun mark(reason: ReadRejection) {
+        issueCount++
         if (this.reason == null || reason == ReadRejection.BUDGET_EXCEEDED) this.reason = reason
     }
 

@@ -86,9 +86,29 @@ class NodeSnapshot(
     val canScrollBackward: Boolean? = null,
     /** Read-only interaction structure; not a grant of platform node actions. */
     val focusable: Boolean? = null,
-    val hasClickAction: Boolean? = null
+    val hasClickAction: Boolean? = null,
+    val originalChildCount: Int? = null,
+    val indexInParent: Int? = null,
+    val depth: Int? = null,
+    val boundsInParent: ScreenBounds? = null,
+    val focused: Boolean? = null,
+    val accessibilityFocused: Boolean? = null,
+    val checkable: Boolean? = null,
+    val checked: Boolean? = null,
+    val contextClickable: Boolean? = null,
+    val dismissable: Boolean? = null,
+    val drawingOrder: Int? = null,
+    val importantForAccessibility: Boolean? = null,
+    val rowCount: Int? = null,
+    val columnCount: Int? = null,
+    val rowIndex: Int? = null,
+    val columnIndex: Int? = null,
+    val rowSpan: Int? = null,
+    val columnSpan: Int? = null,
+    actionIds: List<Int> = emptyList()
 ) {
     val children: List<NodeSnapshot> = Collections.unmodifiableList(ArrayList(children))
+    val actionIds: List<Int> = Collections.unmodifiableList(ArrayList(actionIds))
 }
 
 /** Counters belong to the current process; overflow is never reported as delivery. */

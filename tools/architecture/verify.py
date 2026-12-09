@@ -339,6 +339,7 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 ACC_SERVICE = "accessibility/service/FreedomAccessibilityService.kt"
 ACC_MANIFEST = "accessibility/AndroidManifest.xml"
 ACC_QUERY = "accessibility/query/WindowQuery.kt"
+ACC_CAPTURE = "accessibility/capture/NodeCapture.kt"
 ACC_API = "accessibility/api/AccessibilityTypes.kt"
 GESTURE_DISPATCH = "gesture/android/AndroidGestureDispatcher.kt"
 GESTURE_HOST = "gesture/android/AndroidGestureSystem.kt"
@@ -369,7 +370,7 @@ def accessibility_entrypoints(root, paths):
             continue
         source = code_without_comments((root / p).read_text(encoding="utf-8"))
         if path.startswith("accessibility/"):
-            assert p.parts[1] in {"api", "service", "event", "query", "src"}, f"Unapproved accessibility directory: {path}"
+            assert p.parts[1] in {"api", "service", "event", "query", "capture", "src"}, f"Unapproved accessibility directory: {path}"
             for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
                 assert imp.startswith("com.freedom.accessibility."), f"Accessibility reverse dependency: {path}: {imp}"
         if path not in {ACC_SERVICE, ACC_QUERY, ACC_API, GESTURE_DISPATCH, GESTURE_HOST}:
@@ -403,8 +404,13 @@ def accessibility_entrypoints(root, paths):
             assert not re.search(r"\bAndroidGestureSystem\b", source), f"Gesture factory bypass: {path}"
         if path not in {RUNTIME_HOST, RUNTIME_IMPL}:
             assert not re.search(r"\b(?:bindGestureHost|gestureGuard|installObservationSink)\b", source), f"Runtime host boundary bypass: {path}"
-        if path != ACC_QUERY:
+        if path not in {ACC_QUERY, ACC_CAPTURE}:
             assert not re.search(r"\b(?:AccessibilityNodeInfo|AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId)\b|\.\s*windows\b", source), f"Platform window/node bypass: {path}"
+        if path == ACC_CAPTURE:
+            assert not re.search(r"\b(?:AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId|performAction|performGlobalAction|takeScreenshot|takeScreenshotOfWindow)\b|\.\s*windows\b", source), f"Node capture authority bypass: {path}"
+            source = re.sub(r"\bAccessibilityNodeInfo\.AccessibilityAction\.ACTION_(?:CLICK|SCROLL_FORWARD|SCROLL_BACKWARD)\.id\b", "approvedActionMetadata", source)
+        if path != ACC_CAPTURE and path.startswith("accessibility/"):
+            assert not re.search(r"(?<!class )\bNodeSnapshot\s*\(", source), f"Duplicate node snapshot construction: {path}"
         # The only approved node write is the exact text-only platform operation.
         if path == ACC_QUERY:
             source = re.sub(r"\bnode\.performAction\(AccessibilityNodeInfo\.ACTION_SET_TEXT, arguments\)", "approvedTextWrite()", source)
@@ -480,7 +486,7 @@ def accessibility(root):
     required = [module / name for name in ("build.gradle.kts", "AndroidManifest.xml",
                 "service/FreedomAccessibilityService.kt", "service/AccessibilityConnection.kt",
                 "event/AccessibilityEventDispatcher.kt", "api/AccessibilityTypes.kt",
-                "query/WindowQuery.kt", "query/ReadBudget.kt",
+                "query/WindowQuery.kt", "query/ReadBudget.kt", "capture/NodeCapture.kt",
                 "src/main/res/xml/accessibility_service_config.xml")]
     for path in required:
         assert path.is_file(), f"Missing accessibility boundary: {path}"
@@ -513,6 +519,8 @@ def accessibility(root):
     assert config.get(ANDROID + "canTakeScreenshot") == "true", "Target-window capture capability missing"
     assert not config.get(ANDROID + "accessibilityEventTypes"), "Unconfigured service must not subscribe to events"
     assert "flagRetrieveInteractiveWindows" in config.get(ANDROID + "accessibilityFlags", "")
+    assert "flagIncludeNotImportantViews" in config.get(ANDROID + "accessibilityFlags", ""), "Full node visibility missing from XML"
+    assert "FLAG_INCLUDE_NOT_IMPORTANT_VIEWS" in (root / ACC_SERVICE).read_text(encoding="utf-8"), "Full node visibility missing from runtime configuration"
     assert "flagReportViewIds" in config.get(ANDROID + "accessibilityFlags", "")
     host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")
     assert "AccessibilityAccess.installDiagnosticSink" in host and "Observation.forProcess(" in host and ".submit(ObservationRecord(" in host

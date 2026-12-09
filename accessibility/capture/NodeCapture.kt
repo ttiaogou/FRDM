@@ -1,0 +1,124 @@
+package com.freedom.accessibility.capture
+
+import android.graphics.Rect
+import android.os.Build
+import android.view.accessibility.AccessibilityNodeInfo
+import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.ReadRejection
+import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.accessibility.query.ReadBudget
+import com.freedom.accessibility.query.matchesTargetNode
+
+internal fun nodeTextAllowed(requested: Boolean, password: Boolean, editable: Boolean): Boolean =
+    requested && !password && !editable
+
+/** Single whole-tree reader. The window owner releases the root; this reader releases
+ * each acquired child. No filtering by visibility or importance. */
+internal fun captureNodeTree(
+    root: AccessibilityNodeInfo,
+    targetPackage: String,
+    windowId: Int,
+    includeText: Boolean,
+    budget: ReadBudget,
+    isCurrent: () -> Boolean
+): NodeSnapshot {
+    fun bounds(rect: Rect) = ScreenBounds(rect.left, rect.top, rect.right, rect.bottom)
+
+    fun read(node: AccessibilityNodeInfo, textRequested: Boolean, depth: Int, index: Int): NodeSnapshot {
+        val issuesBefore = budget.issueCount
+        val password = node.isPassword
+        val editable = node.isEditable
+        val textAllowed = nodeTextAllowed(textRequested, password, editable)
+        val name = budget.field(node.className)
+        val viewId = budget.field(node.viewIdResourceName)
+        val text = if (textAllowed) budget.field(node.text) else null
+        val description = if (textAllowed) budget.field(node.contentDescription) else null
+        val screenBounds = bounds(Rect().also { node.getBoundsInScreen(it) })
+        val parentBounds = bounds(Rect().also { node.getBoundsInParent(it) })
+        val visible = node.isVisibleToUser
+        val clickable = node.isClickable
+        val enabled = node.isEnabled
+        val longClickable = node.isLongClickable
+        val scrollable = node.isScrollable
+        val selected = node.isSelected
+        val focusable = node.isFocusable
+        val focused = node.isFocused
+        val accessibilityFocused = node.isAccessibilityFocused
+        val checkable = node.isCheckable
+        val checked = node.isChecked
+        val contextClickable = node.isContextClickable
+        val dismissable = node.isDismissable
+        val drawingOrder = if (Build.VERSION.SDK_INT >= 24) node.drawingOrder else null
+        val important = if (Build.VERSION.SDK_INT >= 24) node.isImportantForAccessibility else null
+        val collection = node.collectionInfo
+        val item = node.collectionItemInfo
+        val actionIds = node.actionList.map { it.id }
+        val childCount = node.childCount
+        val children = ArrayList<NodeSnapshot>()
+        for (childIndex in 0 until childCount) {
+            if (!isCurrent()) {
+                budget.mark(ReadRejection.STALE)
+                break
+            }
+            if (!budget.visit(depth + 1)) break
+            val child = node.getChild(childIndex)
+            if (child == null) {
+                budget.mark(ReadRejection.NODE_UNAVAILABLE)
+                continue
+            }
+            try {
+                if (!matchesTargetNode(child.packageName?.toString(), child.windowId, targetPackage, windowId)) {
+                    budget.mark(ReadRejection.NOT_TARGET)
+                } else if (isCurrent()) {
+                    children += read(child, textAllowed, depth + 1, childIndex)
+                } else {
+                    budget.mark(ReadRejection.STALE)
+                }
+            } finally {
+                child.recycle()
+            }
+        }
+        budget.timeAvailable()
+        return NodeSnapshot(
+            className = name,
+            viewId = viewId,
+            text = text,
+            contentDescription = description,
+            bounds = screenBounds,
+            visibleToUser = visible,
+            clickable = clickable,
+            children = children,
+            truncated = budget.issueCount != issuesBefore || children.size != childCount,
+            editable = editable,
+            enabled = enabled,
+            password = password,
+            longClickable = longClickable,
+            scrollable = scrollable,
+            selected = selected,
+            canScrollForward = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id in actionIds,
+            canScrollBackward = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id in actionIds,
+            focusable = focusable,
+            hasClickAction = AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK.id in actionIds,
+            originalChildCount = childCount,
+            indexInParent = index,
+            depth = depth,
+            boundsInParent = parentBounds,
+            focused = focused,
+            accessibilityFocused = accessibilityFocused,
+            checkable = checkable,
+            checked = checked,
+            contextClickable = contextClickable,
+            dismissable = dismissable,
+            drawingOrder = drawingOrder,
+            importantForAccessibility = important,
+            rowCount = collection?.rowCount,
+            columnCount = collection?.columnCount,
+            rowIndex = item?.rowIndex,
+            columnIndex = item?.columnIndex,
+            rowSpan = item?.rowSpan,
+            columnSpan = item?.columnSpan,
+            actionIds = actionIds
+        )
+    }
+    return read(root, includeText, 0, -1)
+}

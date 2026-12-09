@@ -89,16 +89,25 @@ class ObservationTest {
                     "android.widget.TextView", "com.example.target:id/title", bounds,
                     true, true, emptyList(), false, false, true, false,
                     false, false, false, null, null, true, true, "消息", "打开会话")
-                val root = node.copy(children = listOf(node.copy(editable = true, text = "draft"),
+                val root = node.copy(originalChildCount = 4, depth = 0, indexInParent = -1,
+                    boundsInParent = bounds, checkable = false, focused = true, actionIds = listOf(16, 4096),
+                    children = listOf(node.copy(editable = true, text = "draft", indexInParent = 0),
                     node.copy(password = true, text = "secret123"),
                     node.copy(text = "password: abc123"),
-                    node.copy(text = "下一页", truncated = true)))
+                    node.copy(text = "下一页", truncated = true, originalChildCount = 2, indexInParent = 3)))
                 val bytes = observation.sceneNodes(root)
                 val json = com.google.gson.JsonParser.parseString(bytes.toString(Charsets.UTF_8)).asJsonObject
                 assertEquals("消息", json.get("text").asString)
                 assertEquals("打开会话", json.get("contentDescription").asString)
                 val children = json.getAsJsonArray("children")
                 assertEquals(4, children.size())
+                assertEquals(4, json.get("originalChildCount").asInt)
+                assertEquals(0, json.get("depth").asInt)
+                assertEquals(-1, json.get("indexInParent").asInt)
+                assertTrue(json.get("focused").asBoolean)
+                assertEquals(4096, json.getAsJsonArray("actionIds")[1].asInt)
+                assertEquals(2, children[3].asJsonObject.get("originalChildCount").asInt)
+                assertEquals(3, children[3].asJsonObject.get("indexInParent").asInt)
                 assertTrue(children[0].asJsonObject.get("text").isJsonNull)
                 assertTrue(children[1].asJsonObject.get("text").isJsonNull)
                 assertEquals("[REDACTED]", children[2].asJsonObject.get("text").asString)
