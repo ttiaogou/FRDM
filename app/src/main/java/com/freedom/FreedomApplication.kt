@@ -167,14 +167,7 @@ class FreedomApplication : Application() {
         runtimeImpl = PublicRuntimeImpl(platform)
         check(runtimeImpl.register(createPrivateMessagesBusiness(runtimeImpl, conversationData, ::conversationTransaction)))
         check(runtimeImpl.register(createDynamicBrowsingBusiness(runtimeImpl, runtimeImpl, ocrOwner)))
-        // A single optional process-start connection preparation; no inference, no Activity
-        // activation and no business admission dependency. Both business callers reuse ocrOwner.
-        Thread({
-            runCatching { ocrOwner.preflight() }
-        }, "Freedom-OCR-Background-Preflight").apply {
-            isDaemon = true
-            start()
-        }
+        ocrOwner.startBackgroundPreflight()
         AccessibilityAccess.installGestureHost { service, connectionGeneration ->
             val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
             runtimeImpl.bindGestureHost(connectionGeneration, engine)

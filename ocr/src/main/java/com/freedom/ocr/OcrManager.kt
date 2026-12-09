@@ -359,6 +359,8 @@ class OcrManager private constructor(
     private val operationLock = ReentrantLock(true)
     private val idleHandler = Handler(Looper.getMainLooper())
     private var idleUnbindRunnable: Runnable? = null
+    private var backgroundPreflightStarted = false
+    private var backgroundPreflightThread: Thread? = null
     private val requestSequence = AtomicLong(0L)
 
     private val stateMachine = OcrLifecycleStateMachine(nowElapsedRealtimeMs = SystemClock::elapsedRealtime)
@@ -370,6 +372,39 @@ class OcrManager private constructor(
     private var activeRequestId: String? = null
 
     fun currentState(): OcrLifecycleState = stateMachine.current()
+
+    /** One optional process-start preparation; never grants Activity activation or business admission. */
+    fun startBackgroundPreflight() {
+        synchronized(lock) {
+            if (backgroundPreflightStarted) return
+            backgroundPreflightStarted = true
+            val worker = Thread({
+                try {
+                    // Use the existing serial operation owner, with cancellable admission.
+                    operationLock.lockInterruptibly()
+                    try {
+                        if (!Thread.currentThread().isInterrupted) {
+                            runCatching { preflight() }
+                        }
+                    } finally {
+                        operationLock.unlock()
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                } finally {
+                    synchronized(lock) {
+                        if (backgroundPreflightThread === Thread.currentThread()) {
+                            backgroundPreflightThread = null
+                        }
+                    }
+                }
+            }, "Freedom-OCR-Background-Preflight").apply {
+                isDaemon = true
+            }
+            backgroundPreflightThread = worker
+            worker.start()
+        }
+    }
 
     /**
      * Performs a real Binder + PluginInfo handshake and retains that exact connection for OCR.
@@ -389,7 +424,9 @@ class OcrManager private constructor(
                 } else {
                     emitFact(origin, "OCR_PREFLIGHT_CACHED_BINDING_CHECK", requestId, phase = "BIND")
                 }
-                val plugin = getOrBindPlugin(origin, requestId, 1, allowActivityWake)
+                val plugin = getOrBindPlugin(origin, requestId, 1, allowActivityWake, checkCurrent = {
+                    if (Thread.currentThread().isInterrupted) throw OcrRequestCancelledException()
+                })
                 synchronized(activeRequestLock) {
                     synchronized(lock) {
                         if (activePlugin !== plugin || !host.isEnabled(plugin.descriptor.packageName)) {
@@ -945,6 +982,8 @@ class OcrManager private constructor(
     override fun close() {
         synchronized(activeRequestLock) { activeRequestGeneration++ }
         synchronized(lock) {
+            backgroundPreflightStarted = true
+            backgroundPreflightThread?.interrupt()
             idleUnbindRunnable?.let(idleHandler::removeCallbacks)
             idleUnbindRunnable = null
         }

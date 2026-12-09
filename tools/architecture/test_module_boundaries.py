@@ -565,6 +565,8 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("app/src/main/java/com/freedom/ui/Other.kt", "val business = createPrivateMessagesBusiness(runtime, data, factory)"),
             ("app/src/main/java/com/freedom/ui/Other.kt", "val child: ConversationTransaction"),
             (verify.RUNTIME_HOST, "child.execute(auth, request)"),
+            (verify.RUNTIME_HOST, "Thread({ ocrOwner.preflight() }).start()"),
+            ("app/src/main/java/com/freedom/ui/Other.kt", "ocrOwner.startBackgroundPreflight()"),
             (verify.RUNTIME_HOST, "fun messageTransaction(target: MessageTarget): MessageTransaction = factory(target)"),
             ("app/src/main/java/com/freedom/ui/home/HomePage.kt", "(context.applicationContext as FreedomApplication).ocrManager"),
         )
@@ -580,7 +582,8 @@ class ModuleBoundariesTest(unittest.TestCase):
                 "    fun returnTo(): PageSnapshot?\n}\ninternal class ComponentReturnImpl : ComponentReturn"),
             "app/src/main/java/com/freedom/ui/home/HomePage.kt": "(context.applicationContext as FreedomApplication).runtime",
             "business/example/Example.kt": "val child: ConversationTransaction",
-            verify.RUNTIME_HOST: "private fun messageTransaction(target: MessageTarget): MessageTransaction = createMessageTransaction(target)",
+            verify.RUNTIME_HOST: ("private fun messageTransaction(target: MessageTarget): MessageTransaction = createMessageTransaction(target)\n"
+                                  "ocrOwner.startBackgroundPreflight()"),
         }
         for path, source in positives.items():
             candidate = self.root / path

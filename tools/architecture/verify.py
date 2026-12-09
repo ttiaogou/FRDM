@@ -922,7 +922,12 @@ def independent_capability_boundary(root, paths):
                 assert not re.search(r"\bConversationVisits\b", source), f"Visit data capability bypass: {path}"
             assert not re.search(r"com\.freedom\.conversation\.storage\.", source), f"Conversation storage bypass: {path}"
         if not path.startswith("ocr/"):
-            if path != RUNTIME_HOST:
+            if path == RUNTIME_HOST:
+                # The process host may trigger preparation, not own its worker or synchronous handshake.
+                remaining = re.sub(r"(?m)^\s*ocrOwner\.startBackgroundPreflight\(\)\s*$", "", source)
+                assert not re.search(r"\b(?:startBackgroundPreflight|preflight)\s*\(|Freedom-OCR-Background-Preflight", remaining), "OCR preparation belongs to OCR owner"
+            else:
+                assert not re.search(r"\bstartBackgroundPreflight\b", source), f"OCR startup ownership bypass: {path}"
                 assert not re.search(r"\bOcrManager\b", source), f"OCR owner bypass: {path}"
             if path not in parser_paths | {message_child, RUNTIME_HOST, "business/dynamic-browsing/main/DynamicText.kt", "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"}:
                 assert not re.search(r"\bOcrRecognition\b", source), f"OCR recognition capability bypass: {path}"
