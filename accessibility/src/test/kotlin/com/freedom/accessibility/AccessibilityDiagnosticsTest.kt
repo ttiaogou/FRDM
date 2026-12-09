@@ -21,15 +21,15 @@ class AccessibilityDiagnosticsTest {
         assertEquals(listOf(connected), recorded)
     }
 
-    @Test fun repeatedReadFailuresAndPartialResultsAggregateIndependently() {
+    @Test fun repeatedReadFailuresAndPartialResultsKeepEveryAuthoritativeFact() {
         val diagnostics = AccessibilityDiagnostics()
         val recorded = mutableListOf<AccessibilityDiagnostic>()
         diagnostics.install { recorded.add(it) }
-        repeat(65) { diagnostics.readOutcome(fact(AccessibilityDiagnosticKind.QUERY_REJECTED, ReadRejection.STALE)) }
-        repeat(65) { diagnostics.readOutcome(fact(AccessibilityDiagnosticKind.QUERY_PARTIAL, ReadRejection.BUDGET_EXCEEDED)) }
-        assertEquals(listOf(1L, 64L, 1L, 64L), recorded.map { it.count })
-        assertEquals(listOf(AccessibilityDiagnosticKind.QUERY_REJECTED, AccessibilityDiagnosticKind.QUERY_REJECTED,
-            AccessibilityDiagnosticKind.QUERY_PARTIAL, AccessibilityDiagnosticKind.QUERY_PARTIAL), recorded.map { it.kind })
-        assertEquals(listOf(2L, 2L, 2L, 2L), recorded.map { it.connectionGeneration })
+        repeat(65) { diagnostics.emit(fact(AccessibilityDiagnosticKind.QUERY_REJECTED, ReadRejection.STALE)) }
+        repeat(65) { diagnostics.emit(fact(AccessibilityDiagnosticKind.QUERY_PARTIAL, ReadRejection.BUDGET_EXCEEDED)) }
+        assertEquals(130, recorded.size)
+        assertTrue(recorded.all { it.count == 1L && it.connectionGeneration == 2L })
+        assertEquals(65, recorded.count { it.kind == AccessibilityDiagnosticKind.QUERY_REJECTED && it.reason == ReadRejection.STALE })
+        assertEquals(65, recorded.count { it.kind == AccessibilityDiagnosticKind.QUERY_PARTIAL && it.reason == ReadRejection.BUDGET_EXCEEDED })
     }
 }

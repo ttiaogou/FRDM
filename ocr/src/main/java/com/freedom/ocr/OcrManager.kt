@@ -692,14 +692,22 @@ class OcrManager private constructor(
                             throw failure
                         } finally {
                             runCatching { options.extras?.remove(OcrPluginContract.EXTRA_DIAGNOSTIC_WRITE_FD) }
-                            runCatching { diagnosticChannel?.close() }
-                            fallbackPerformance?.let { metrics ->
-                                if (performanceReported.compareAndSet(false, true)) {
-                                    emitFact(
-                                        "OCR_CLIENT_PLUGIN_TIMINGS", requestId, attempt, "REQUEST_PERFORMANCE",
-                                        performanceFields = metrics
-                                    )
+                            val reportFallback = {
+                                fallbackPerformance?.let { metrics ->
+                                    if (performanceReported.compareAndSet(false, true)) {
+                                        // Preserve the original request identity after recognition has returned.
+                                        publishDiagnostic(OcrDiagnosticEvent(
+                                            "OCR_CLIENT_PLUGIN_TIMINGS", requestId, attempt, "REQUEST_PERFORMANCE",
+                                            "INFO", null, null, correlationId, "INFO",
+                                            performanceFields = metrics, diagnosticScope = diagnosticScope
+                                        ))
+                                    }
                                 }
+                                Unit
+                            }
+                            runCatching {
+                                if (diagnosticChannel == null) reportFallback()
+                                else diagnosticChannel.finishAsync(idleHandler, reportFallback)
                             }
                             try {
                                 transfer.finish()

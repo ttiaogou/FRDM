@@ -172,7 +172,7 @@
       "suite": "com.freedom.accessibility.AccessibilityDiagnosticsTest",
       "cases": [
         "missingOrFailingObservationSinkDoesNotInterruptPlatformFacts",
-        "repeatedReadFailuresAndPartialResultsAggregateIndependently"
+        "repeatedReadFailuresAndPartialResultsKeepEveryAuthoritativeFact"
       ]
     },
     {

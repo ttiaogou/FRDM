@@ -286,13 +286,13 @@ class FreedomAccessibilityService : AccessibilityService() {
             val scope = connection.snapshot()
             val result = readCurrent(scope, topologyOnly, block)
             when (result) {
-                is AccessibilityReadResult.Rejected -> diagnostics.readOutcome(
+                is AccessibilityReadResult.Rejected -> diagnostics.emit(
                     AccessibilityDiagnostic(
                         AccessibilityDiagnosticKind.QUERY_REJECTED, scope.connectionGeneration,
                         scope.configurationGeneration, reason = result.reason
                     )
                 )
-                is AccessibilityReadResult.Partial -> diagnostics.readOutcome(
+                is AccessibilityReadResult.Partial -> diagnostics.emit(
                     AccessibilityDiagnostic(
                         AccessibilityDiagnosticKind.QUERY_PARTIAL, scope.connectionGeneration,
                         scope.configurationGeneration, reason = result.reason

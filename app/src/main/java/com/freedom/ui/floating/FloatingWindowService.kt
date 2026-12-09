@@ -1,7 +1,5 @@
 package com.freedom.ui.floating
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.AppOpsManager
 import android.app.Notification
@@ -190,7 +188,6 @@ class FloatingWindowService : Service() {
                 tucked = false
                 animation?.cancel()
                 applyPosition(floatingEdgeX(screen.x, size, 0, right), layout.y, size)
-                report("button.revealed", true, "USER_TOUCH")
                 scheduleIdle()
             } else if (wasTucked) {
                 wasTucked = false
@@ -222,7 +219,6 @@ class FloatingWindowService : Service() {
                 if (tucked) {
                     tucked = false
                     applyPosition(floatingEdgeX(screen.x, size, 0, right), p.y, size)
-                    report("button.revealed", true, "USER_TOUCH")
                 }
                 image?.alpha = 1f
                 downX = event.rawX
@@ -301,21 +297,6 @@ class FloatingWindowService : Service() {
                     (startWidth + (endWidth - startWidth) * f).roundToInt()
                 )
             }
-            addListener(object : AnimatorListenerAdapter() {
-                private var cancelled = false
-
-                override fun onAnimationCancel(animation: Animator) {
-                    cancelled = true
-                }
-
-                override fun onAnimationEnd(animation: Animator) {
-                    if (cancelled) return
-                    report(
-                        if (hide) "button.tucked" else "button.docked", true,
-                        if (hide) "IDLE_TIMEOUT" else if (right) "RIGHT_EDGE" else "LEFT_EDGE"
-                    )
-                }
-            })
             start()
         }
     }
@@ -342,7 +323,6 @@ class FloatingWindowService : Service() {
                 UiColors.floatingExportEnd, 1, ACTION_EXPORT
             )
             image?.alpha = 1f
-            report("menu.opened", true, "USER_TOUCH")
         } catch (e: RuntimeException) {
             closeMenu()
             report("menu.failed", false, e.javaClass.simpleName)
@@ -370,7 +350,6 @@ class FloatingWindowService : Service() {
                         .setAction(action)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 )
-                report("menu.action", true, if (action == ACTION_EXPORT) "EXPORT" else "INSPECT_PREVIEW")
             } catch (e: RuntimeException) {
                 report("menu.failed", false, e.javaClass.simpleName)
                 Toast.makeText(this, "无法打开 Freedom 功能界面", Toast.LENGTH_SHORT).show()
@@ -388,11 +367,9 @@ class FloatingWindowService : Service() {
     }
 
     private fun closeMenu(restartIdle: Boolean = true) {
-        val wasOpen = actions.isNotEmpty()
         actions.forEach(::removeWindow)
         actions.clear()
         image?.alpha = RESTING_ALPHA
-        if (wasOpen) report("menu.closed", true, "MENU_COLLAPSED")
         if (restartIdle) scheduleIdle()
     }
 

@@ -1,8 +1,8 @@
 package com.freedom.ocr
 
+import android.os.Handler
 import android.os.ParcelFileDescriptor
 import com.freedom.ocr.api.OcrPluginDiagnosticWire
-import java.io.Closeable
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -12,7 +12,7 @@ internal class OcrPluginDiagnosticChannel private constructor(
     val writeEnd: ParcelFileDescriptor,
     private val record: (OcrDiagnosticEvent) -> Unit,
     requestStartedAtMs: Long,
-) : Closeable {
+) {
     private val drain = OcrPluginDiagnosticDrain(requestStartedAtMs, record)
     private val reader = thread(isDaemon = true, name = "Freedom-OCR-DiagnosticPipe") {
         var interrupted = false
@@ -25,13 +25,10 @@ internal class OcrPluginDiagnosticChannel private constructor(
         }
     }
 
-    override fun close() {
+    /** Close the sender now; let the existing reader drain independently of recognition. */
+    fun finishAsync(handler: Handler, afterDrain: () -> Unit) {
         runCatching { writeEnd.close() }
-        try {
-            reader.join(150L)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-        } finally {
+        val finish = Runnable {
             if (reader.isAlive) {
                 runCatching { readEnd.close() }
                 record(
@@ -42,6 +39,11 @@ internal class OcrPluginDiagnosticChannel private constructor(
                     )
                 )
             }
+            afterDrain()
+        }
+        if (!handler.postDelayed(finish, 150L)) {
+            runCatching { readEnd.close() }
+            afterDrain()
         }
     }
 

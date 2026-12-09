@@ -9,15 +9,15 @@
 | gesture/execution | 命令编译校验、唯一队列、同一命令连续段序、计时、取消、回执 |
 | gesture/android | Android 物理派发、前段真实回执供给连续段序、连续指针原地释放及同源可视化 |
 | accessibility/api | 唯一 AccessibilityAccess 入口；用户 AccessibilityControl 与 runtime 专属 AccessibilityClient 分权、状态、事件、诊断事实合同、分发统计与不可变原始读取合同；不拥有业务准入或写权 |
-| accessibility/service | 唯一 AccessibilityService、进程内连接/配置代次、内容证据失效版本、窗口拓扑/状态修订证据和显式目标所有者、系统授权查询、脱敏基础事实出口 |
+| accessibility/service | 唯一 AccessibilityService、进程内连接/配置代次、内容证据失效版本、窗口拓扑/状态修订证据和显式目标所有者、系统授权查询、脱敏基础事实出口；仅传递实际读取结果，不维护观测抽样计数 |
 | accessibility/event | 归一化事件的入队前有限去重、进程级订阅容量、每订阅者有界邮箱及隔离分发；范围由服务入口核验 |
 | accessibility/query | 唯一窗口及节点平台读取、单在途预算（整页5000节点/64层/1500ms/4096字符；轻量查询原预算）、具体超限原因、目标复核和不可变快照；仅在 runtime 现有授权锁内执行指定编辑器精确读写；同一目标窗口/区域校验下提供有界截图（API30+，API34+ 窗口截图）；不识别业务页面、不执行其他节点动作、不留存图片 |
-| app/FreedomApplication | 进程宿主独占业务注册及事务工厂接线；三个 UI 能力入口仅 App internal；进程宿主组装唯一无障碍连接、手势引擎与运行层，并将无障碍/运行层事实转换到既有 Observation.submit；明确页面故障才单在途采集、脱敏并将附件关联原故障；仅持有单在途取证资源状态（Incident 唯一聚合，宿主按原始根租约诊断作用域接线），不拥有业务/运行权威或另行持久化 |
-| app/ui/floating | 用户显式开启、独立系统悬浮权限、唯一非导出前台 Service 持有真实浮窗、拖动吸附/闲置隐藏/唤醒与释放；配置仅查询实际窗口状态并请求启停；快捷项复用 Main 既有导出/节点预览入口，不持有页面采集或业务操作权，观测通过 FreedomApplication 接入 |
+| app/FreedomApplication | 进程宿主独占业务注册及事务工厂接线；三个 UI 能力入口仅 App internal；进程宿主组装唯一无障碍连接、手势引擎与运行层，并将无障碍/运行层事实转换到既有 Observation.submit；仅转换故障时刻原始事实、接入只读平台查询；取证管理、脱敏与附件关联归 observation（宿主按原始根租约诊断作用域接线），不拥有业务/运行权威或另行持久化 |
+| app/ui/floating | 用户显式开启、独立系统悬浮权限、唯一非导出前台 Service 持有真实浮窗、拖动吸附/闲置隐藏/唤醒与释放；配置仅查询实际窗口状态并请求启停；快捷项复用 Main 既有导出/节点预览入口，不持有页面采集或业务操作权，仅窗口生命周期、权限及实际失败经 FreedomApplication 接入 |
 | observation/api, event, logging, incident, metrics, storage, export | 进程内唯一观测工厂、外部构造关闭、内部时间线/统计/恢复类型封闭、独立的结构化事实记录、有限内部证据时间线、异常证据、基础指标、全局唯一正常滚动池（8MiB）、各根业务最近完整样本、按首次故障时间命名的独立 Incident 归档（全局16MiB）、时间命名的唯一 AI 结构化 ZIP 及真实目的地回读确认后消费已导出事件与附件（单事件及待写载荷6MiB、历史/导出总预算64MiB，无实时订阅或重复索引）；独立决定故障取证时机、并发、脱敏编码、附件关联及留存，仅消费宿主提供的只读平台能力；不得调用应用、手势或业务运行能力 |
 | ocr-plugin-api | OCR v1 AIDL/Parcelable、能力键、诊断 wire 合同；不拥有识别引擎、模型或插件状态，不依赖其他项目模块 |
 | ocr-plugin | 独立 Freedom OCR APK：Binder 服务、APK 唯一内置模型（离线提取/完整性校验/原子替换，随 APK 更新卸载，无运行时联网）与 PaddleOCR 引擎、插件内部生命周期/恢复；只依赖 `ocr-plugin-api`，不依赖主程序及业务、手势、无障碍或 observation |
-| ocr | Main 专属 OCR 宿主 library：唯一进程 shared 工厂；OcrRecognition 与 OcrManagement 分权、绑定及设置内部封闭； Binder/请求代次/失效与连接生命周期所有者（调用者一次性取消令牌，禁用原子撤销旧请求及绑定）、唯一 Freedom OCR 包/服务发现、绑定及信任校验（管理扫描与识别共享核验路径）、OCR 配置存储、限定专属 APK 安装管理和最小诊断事件；只依赖轻量 `ocr-plugin-api`，不依赖 app/业务/手势/无障碍 |
+| ocr | Main 专属 OCR 宿主 library：唯一进程 shared 工厂；OcrRecognition 与 OcrManagement 分权、绑定及设置内部封闭； Binder/请求代次/失效与连接生命周期所有者（调用者一次性取消令牌，禁用原子撤销旧请求及绑定）、唯一 Freedom OCR 包/服务发现、绑定及信任校验（管理扫描与识别共享核验路径）、OCR 配置存储、限定专属 APK 安装管理和最小诊断事件；诊断管道独立有界收尾，不等待识别调用者；只依赖轻量 `ocr-plugin-api`，不依赖 app/业务/手势/无障碍 |
 | app/ui/settings, UiHost, MainActivity | 配置唯一 86% 侧滑容器及一级/二级内容切换、返回关系与实际权限状态展示；UiHost 提供现有 AI/OCR/校准内容并释放离开页面的 UI 资源；Activity 仅分派系统返回及系统结果回调，不持有业务状态 |
 | app/ui/ocr | OCR 管理与用户发起单图测试界面、当前实际窗口焦点及 UI 代次；系统图片选择/安装结果回调复用 Activity；复用 app 进程的唯一 OcrManager，不持有诊断监听、识别、插件或业务权威状态；OCR 观测由 FreedomApplication 进程宿主接入唯一 Observation |
 | runtime/api, control | 最小权限运行控制/业务/编辑器/截图接口、公共运行意图、运行代次、唯一页面证据采集/版本/失效/分发、连接重检、唯一事件唤醒、业务请求的正常唤醒间隔及公共重检退避，单在途串行阻塞事务执行与调度隔离，统一准入一次匹配及冲突协调、异主页面正向证据撤销旧根及子授权、固定原因运行事实、唯一根租约及逐级子事务当前执行权、直接父事务结果交接；业务规则仍归业务，持有真实动作预约、首次新鲜证据与连续段共同授权/拓扑复核、最终派发授权与原事务回执供给；文本读写及目标截图复用同一当前授权、页面版本与动作互斥边界；仅输出脱敏运行事实及不可变根任务摘要（子授权继承），提供原故障时刻的脱离写权平台事实及可证明的历史来源；不依赖观测实现 |

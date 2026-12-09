@@ -116,7 +116,6 @@ class SettingsMenu(
     }
 
     fun open(animate: Boolean) {
-        onUiEvent("settings.open", true, if (animate) "Side panel opening" else "Side panel restored")
         refreshAuthorization()
         if (animate) {
             scrim
@@ -128,13 +127,10 @@ class SettingsMenu(
                 .animate()
                 .translationX(0f)
                 .setDuration(220L)
-                .withEndAction {
-                    onUiEvent("settings.opened", true, "Side panel animation completed")
-                }.start()
+                .start()
         } else {
             root.translationX = 0f
             scrim.alpha = 0.24f
-            onUiEvent("settings.opened", true, "Side panel restored without animation")
         }
     }
 
@@ -159,7 +155,6 @@ class SettingsMenu(
         switching = animate
         page.translationX = if (animate) panelWidth.toFloat() else 0f
         root.addView(page, LayoutParams(-1, -1))
-        onUiEvent("settings.destination.open", true, next.name)
         if (animate) {
             primary.animate().translationX(-panelWidth.toFloat()).setDuration(220L)
                 .setInterpolator(DecelerateInterpolator()).start()
@@ -167,12 +162,10 @@ class SettingsMenu(
                 .setInterpolator(DecelerateInterpolator()).withEndAction {
                     primary.visibility = View.INVISIBLE
                     switching = false
-                    onUiEvent("settings.destination.opened", true, next.name)
                 }.start()
         } else {
             primary.translationX = -panelWidth.toFloat()
             primary.visibility = View.INVISIBLE
-            onUiEvent("settings.destination.opened", true, next.name)
         }
     }
 
@@ -184,9 +177,7 @@ class SettingsMenu(
             return
         }
         switching = true
-        val previous = requireNotNull(destination)
         destination = null
-        onUiEvent("settings.destination.back", true, previous.name)
         onLeaveDestination()
         primary.visibility = View.VISIBLE
         primary.animate().translationX(0f).setDuration(220L)
@@ -197,7 +188,6 @@ class SettingsMenu(
                 secondary = null
                 switching = false
                 refreshAuthorization()
-                onUiEvent("settings.destination.returned", true, previous.name)
             }.start()
     }
 
@@ -211,7 +201,6 @@ class SettingsMenu(
         destination = null
         primary.animate().cancel()
         secondary?.animate()?.cancel()
-        onUiEvent("settings.close", true, "User closed side panel")
         root.animate().cancel()
         scrim.animate().cancel()
         scrim
@@ -225,7 +214,6 @@ class SettingsMenu(
             .setDuration(220L)
             .withEndAction {
                 onClosed(this)
-                onUiEvent("settings.closed", true, "Side panel removed")
             }.start()
     }
 
@@ -356,7 +344,6 @@ class SettingsMenu(
                 refreshAuthorization()
                 try {
                     context.startActivity(accessibility.accessibilitySettingsIntent())
-                    onUiEvent("settings.accessibility.open", true, "System accessibility settings launched")
                 } catch (_: android.content.ActivityNotFoundException) {
                     onUiEvent("settings.accessibility.open", false, "System accessibility settings unavailable")
                     Toast.makeText(context, "无法打开系统无障碍设置", Toast.LENGTH_SHORT).show()
