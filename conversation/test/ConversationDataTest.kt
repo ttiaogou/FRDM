@@ -57,6 +57,73 @@ class ConversationDataTest {
         catch (e: ConversationDataException) { assertEquals(expected, e.code) }
     }
 
+    @Test fun roundCheckpointAndCompletedVisitCommitAtomicallyAcrossRestartAndLostAcknowledgement() {
+        val f = Fixture()
+        val owner = "business"
+        val scope = ConversationScope("momo", "contact")
+        val round = VisitRoundCheckpoint(owner, scope.platform, "round-1", "caller-state-0")
+        val next = round.copy(payload = "caller-state-1")
+        assertTrue(f.data.commitRound(null, round))
+        val other = VisitRoundCheckpoint("other-business", scope.platform, "other-round", "opaque")
+        assertTrue(f.data.commitRound(null, other))
+        val original = f.data.rememberVisit(VisitCheckpoint(owner, scope.platform, "visit",
+            hashText("name"), hashText("row"), null))
+        val visit = f.data.bindVisit(original, scope.contactId)
+        f.data.enqueue(ReplyRequest(scope, visit.taskId, null, null))
+        val claim = f.data.claim(scope, visit.taskId).task
+        f.data.prepare(scope, visit.taskId, claim.claimId!!, listOf("回复"))
+        val ticket = f.data.reserveDispatch(scope, visit.taskId, claim.claimId!!, 0, "回复", "dispatch-round")
+        assertFalse(f.restart().commitRound(round, next, visit))
+        assertEquals(round, f.restart().roundCheckpoint(owner, scope.platform))
+        assertEquals(listOf(visit), f.restart().pendingVisits(owner, scope.platform))
+        val recovering = f.restart()
+        recovering.confirm(ticket, f.receipt("round-receipt", "round-message"))
+        f.disk.failSave = true
+        fails(DataError.STORAGE_FAILED) { recovering.commitRound(round, next, visit) }
+        f.disk.failSave = false
+        assertEquals(round, f.restart().roundCheckpoint(owner, scope.platform))
+        assertEquals(listOf(visit), f.restart().pendingVisits(owner, scope.platform))
+        f.disk.failAfterSave = true
+        fails(DataError.STORAGE_FAILED) { recovering.commitRound(round, next, visit) }
+        f.disk.failAfterSave = false
+        val restarted = f.restart()
+        assertEquals(next, restarted.roundCheckpoint(owner, scope.platform))
+        assertTrue(restarted.pendingVisits(owner, scope.platform).isEmpty())
+        assertTrue(restarted.commitRound(round, next, visit))
+        assertEquals(other, restarted.roundCheckpoint("other-business", scope.platform))
+        assertEquals(TaskState.COMPLETED, restarted.task(scope, visit.taskId)?.state)
+        assertFalse(restarted.commitRound(round, null))
+        assertTrue(restarted.commitRound(next, null))
+        assertNull(f.restart().roundCheckpoint(owner, scope.platform))
+        assertEquals(other, f.restart().roundCheckpoint("other-business", scope.platform))
+    }
+
+    @Test fun roundCodecReadsLegacyV7AndProtectsReferencedCompletedTaskUntilVisitRetired() {
+        val legacy = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(legacy).use { d ->
+            d.writeInt(7); d.writeInt(0); d.writeInt(0); d.writeInt(0)
+        }
+        assertTrue(ConversationCodec.decode(legacy.toByteArray()).rounds.isEmpty())
+        val f = Fixture()
+        val scope = ConversationScope("momo", "contact")
+        val visit = f.data.bindVisit(f.data.rememberVisit(VisitCheckpoint("business", "momo", "visit",
+            hashText("name"), hashText("row"), null)), scope.contactId)
+        val checkpoint = VisitRoundCheckpoint("business", "momo", "round", "state")
+        assertTrue(f.data.commitRound(null, checkpoint))
+        f.data.enqueue(ReplyRequest(scope, visit.taskId, null, null))
+        val claim = f.data.claim(scope, visit.taskId).task
+        f.data.prepare(scope, visit.taskId, claim.claimId!!, listOf("回复"))
+        val ticket = f.data.reserveDispatch(scope, visit.taskId, claim.claimId!!, 0, "回复", "dispatch")
+        f.data.confirm(ticket, f.receipt())
+        f.time += RETENTION_MS + 1
+        val restored = f.restart()
+        assertEquals(TaskState.COMPLETED, restored.task(scope, visit.taskId)?.state)
+        assertEquals(checkpoint, restored.roundCheckpoint("business", "momo"))
+        assertTrue(restored.commitRound(checkpoint, checkpoint.copy(payload = "counted"), visit))
+        assertNull(f.restart().task(scope, visit.taskId))
+        assertTrue(f.restart().pendingVisits("business", "momo").isEmpty())
+    }
+
     @Test fun storageFactsUseActualTaskAndDispatchIdentityWithoutCallerScope() {
         val f = Fixture()
         val task = f.prepared("scoped-task")
@@ -682,4 +749,32 @@ class ConversationDataTest {
         }
     }
 
+
+    @Test fun mergedCodecPreservesBothLegacyV8LayoutsAndCombinedV9Records() {
+        fun legacy(write: (java.io.DataOutputStream) -> Unit): ByteArray {
+            val output = java.io.ByteArrayOutputStream()
+            java.io.DataOutputStream(output).use { d ->
+                d.writeInt(8); d.writeInt(0); d.writeInt(0); d.writeInt(0)
+                d.writeInt(1); write(d)
+            }
+            return output.toByteArray()
+        }
+        val identity = ContactIdentity("momo", "12345678", "昵称")
+        val round = VisitRoundCheckpoint("received-greetings", "momo", "round-1", "0,0,0,0,5\n-")
+        val pm = ConversationCodec.decode(legacy { d ->
+            d.writeUTF(identity.platform); d.writeUTF(identity.contactId); d.writeUTF(identity.nickname)
+        })
+        val rg = ConversationCodec.decode(legacy { d ->
+            d.writeUTF(round.owner); d.writeUTF(round.platform); d.writeUTF(round.roundId)
+            val bytes = round.payload.toByteArray(Charsets.UTF_8)
+            d.writeInt(bytes.size); d.write(bytes)
+        })
+        assertEquals(listOf(identity), pm.identities)
+        assertTrue(pm.rounds.isEmpty())
+        assertEquals(listOf(round), rg.rounds)
+        assertTrue(rg.identities.isEmpty())
+        val combined = ConversationCodec.decode(ConversationCodec.encode(pm.copy(rounds = rg.rounds)))
+        assertEquals(listOf(identity), combined.identities)
+        assertEquals(listOf(round), combined.rounds)
+    }
 }

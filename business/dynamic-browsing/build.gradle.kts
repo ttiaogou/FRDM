@@ -14,14 +14,13 @@ android {
     sourceSets {
         getByName("main").java.srcDir("main")
         getByName("test").java.srcDir("test")
-        getByName("test").resources.srcDir("test/fixtures")
+        getByName("test").resources.srcDirs("test/fixtures", "../../transactions/test/fixtures")
     }
 }
 dependencies {
     implementation(project(":runtime"))
     implementation(project(":accessibility"))
     implementation(project(":gesture"))
-    implementation(project(":reading"))
     implementation(project(":transactions"))
     implementation(project(":ocr"))
     testImplementation("junit:junit:4.13.2")

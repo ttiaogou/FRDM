@@ -684,10 +684,11 @@ class PublicRuntimeImpl(
      * Unknown/transition pages alone never revoke an authorized parent-child chain.
      * No business-specific page rules or priority are held here. */
     private fun handoffOnPage(evidence: PageSnapshot) {
-        val (owner, alternatives) = synchronized(lock) {
+        val (owner, alternatives, reporter) = synchronized(lock) {
             val current = lease ?: return
             if (page !== evidence || businesses.size < 2) return
-            current to businesses.values.filter { it.id != current.businessId }
+            Triple(current, businesses.values.filter { it.id != current.businessId },
+                businesses[current.businessId]?.takeIf { children.isEmpty() && pendingAction == null && returning == null })
         }
         val matched = alternatives.any { business ->
             runCatching { business.admissionRejection(evidence) }.let {
@@ -695,12 +696,18 @@ class PublicRuntimeImpl(
             }
         }
         if (!matched) return
+        val reported = reporter?.let { runCatching { it.roundOutcomeOnHandoff(owner, evidence) }.getOrNull() }
         synchronized(lock) {
             if (!currentRun(evidence.generation)) return
-            reconcileLocked(accessibility.status())
+            val status = accessibility.status()
+            reconcileLocked(status)
             if (page !== evidence || lease !== owner) return
             if (alternatives.any { businesses[it.id] !== it }) return
-            clearOwnershipLocked("MAIN_PAGE_CHANGED")
+            val outcome = reported.takeIf {
+                reporter != null && businesses[owner.businessId] === reporter &&
+                    ownsLocked(owner) && pendingAction == null && freshEvidenceLocked(evidence, status)
+            }
+            clearOwnershipLocked("MAIN_PAGE_CHANGED", outcome)
             lastUnavailable = null
             retry = 0
             scheduleLocked(0)

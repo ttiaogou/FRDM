@@ -55,7 +55,8 @@
       "suite": "com.freedom.ui.home.HomeInputValidationTest",
       "cases": [
         "emptyIntegerUsesZeroAndRejectsOverflow",
-        "packageNameFeedbackChecksOnlyTheEnteredFormat"
+        "packageNameFeedbackChecksOnlyTheEnteredFormat",
+        "greetingCardChangesOnlyOnDirectionalHorizontalSwipe"
       ],
       "reason": "Existing UI preview contract; fixed B/A categories do not explicitly cover standalone UI behavior. Preserve execution; ownership requires decision."
     },
@@ -218,7 +219,8 @@
         "continuousDispatchDefersPageReadsUntilResult",
         "continuationRejectsTopologyChangeDuringFinalValidation",
         "establishedChildGestureSurvivesContentButHandoffWaitsForPhysicalDrain",
-        "sameLeafMayChooseDifferentActionDuringUndispatchedBackoff"
+        "sameLeafMayChooseDifferentActionDuringUndispatchedBackoff",
+        "handoffReportsFinishedRoundOnlyForCurrentRootWithoutOutstandingChild"
       ]
     },
     {
@@ -434,9 +436,6 @@
       "report": "conversation/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.conversation.ConversationDataTest",
       "cases": [
-        "identityRecordSurvivesVisitCleanupHistoryExpiryAndRestart",
-        "identityLookupPreservesSameNameAmbiguityAndUpdatesById",
-        "identityCodecReadsVersionSevenAndDoesNotPublishFailedWrites",
         "scopesAreIsolatedAndUnprovenRowsAreNotPermanentAnchors",
         "latestLocalIdentityUsesOrderedOverlapAndRejectsAmbiguousRepeatedContent",
         "repeatedObservationAndOcrRevisionAreNotNewMessagesButSameTextCanBeDistinct",
@@ -465,7 +464,13 @@
         "visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates",
         "directConversationUsesPeerIdentityWithoutLoginAndPreservesLegacyPartition",
         "unknownUnreadVisitPersistsAndVersionSixExactCountsStillDecode",
-        "explicitLatestIncomingRowReconcilesWithoutInventingAnUnreadCount"
+        "explicitLatestIncomingRowReconcilesWithoutInventingAnUnreadCount",
+        "roundCheckpointAndCompletedVisitCommitAtomicallyAcrossRestartAndLostAcknowledgement",
+        "roundCodecReadsLegacyV7AndProtectsReferencedCompletedTaskUntilVisitRetired",
+        "identityRecordSurvivesVisitCleanupHistoryExpiryAndRestart",
+        "identityLookupPreservesSameNameAmbiguityAndUpdatesById",
+        "identityCodecReadsVersionSevenAndDoesNotPublishFailedWrites",
+        "mergedCodecPreservesBothLegacyV8LayoutsAndCombinedV9Records"
       ]
     },
     {
@@ -474,7 +479,6 @@
       "report": "transactions/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.transactions.message.MessageTransactionTest",
       "cases": [
-        "knownUnreadRangeCannotBeShortenedAfterDirectionUncertainty",
         "sendConfirmationRequiresNewStableOutgoingAfterExactTail",
         "verifiedOcrWrapOnlyJoinsIndependentCompleteLines",
         "sameTextIsNotConfirmationWithoutStableIdentityAndExactRevision",
@@ -485,7 +489,8 @@
         "changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend",
         "actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText",
         "modelRequestRebindsFreshSameConversationButRejectsChangedTargetOrRevocation",
-        "numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview"
+        "numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview",
+        "knownUnreadRangeCannotBeShortenedAfterDirectionUncertainty"
       ]
     },
     {
@@ -494,8 +499,6 @@
       "report": "transactions/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.transactions.navigation.PublicTransactionTest",
       "cases": [
-        "cachedEntryCannotReplaceAnAlreadyBoundContact",
-        "profileEntryUsesOwnedListAvatarWithoutConversationMessages",
         "profileIdRequiresRealLabelOrObservedNameIconHierarchy",
         "profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions",
         "returnControlsRequirePageContextAndUniqueClickableTarget",
@@ -503,7 +506,9 @@
         "ambiguousSubmissionKeepsActionReservedUntilVerifiedReturnRecovery",
         "unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl",
         "chatIdentityIsIndependentOfComposerAndActualLatestEvidence",
-        "completeLargePageRetainsNavigationAndComposerEvidence"
+        "completeLargePageRetainsNavigationAndComposerEvidence",
+        "cachedEntryCannotReplaceAnAlreadyBoundContact",
+        "profileEntryUsesOwnedListAvatarWithoutConversationMessages"
       ]
     },
     {
@@ -512,9 +517,6 @@
       "report": "business/private-messages/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.business.privatemessages.PrivateMessagesBusinessTest",
       "cases": [
-        "returnedSelectionContinuesUpwardWhenVisibleContentChanges",
-        "nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows",
-        "listAvatarBelongsToItsOwnCompleteSelectedRow",
         "admissionUsesIndependentWorkspaceFingerprintsNotRowCompleteness",
         "unreadCountUsesOwnedBadgeAndFireCannotCreateUnread",
         "readBoundaryImmediatelyReversesEvenAtStartup",
@@ -535,7 +537,10 @@
         "emptyOrSystemOnlyViewportCanContinueButCannotClearHistoryWithoutCoverage",
         "coverageCapacityDoesNotFreezeTraversalOrRetireAbsentVisit",
         "drainedUnknownScrollUsesFreshEvidenceWithoutBlindReplay",
-        "ownedRedPointAndLargeCountAreUnreadWithoutASelectionCapacityGate"
+        "ownedRedPointAndLargeCountAreUnreadWithoutASelectionCapacityGate",
+        "returnedSelectionContinuesUpwardWhenVisibleContentChanges",
+        "nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows",
+        "listAvatarBelongsToItsOwnCompleteSelectedRow"
       ]
     },
     {
@@ -547,7 +552,8 @@
         "richnessBoundariesAndSaturation",
         "commentDecisionUsesSameScore",
         "verticalBudgetAndRandomTiming",
-        "imageBoundsAndUniqueReadingCount"
+        "imageBoundsAndUniqueReadingCount",
+        "personalListBudgetIsLogarithmicAndActionPlanIsFinite"
       ]
     },
     {
@@ -563,13 +569,51 @@
         "endRequiresFreshStableForwardEvidenceAndNonemptyList",
         "authorizedScrollWaitsForReceiptAndFreshViewport",
         "completedVisitDoesNotImmediatelyReadmit",
-        "rootAuthorizesVideoChildReturnsAndCompletesRound",
+        "rootAuthorizesVideoChildReturnsAndCompletesRound"
+      ]
+    },
+    {
+      "path": "transactions/test/DynamicReadingTest.kt",
+      "owner": "B03",
+      "report": "transactions/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.transactions.dynamic.DynamicReadingTest",
+      "cases": [
         "ordinaryDetailsRetainIdentityAfterScrollAndDetectRealEnd",
         "imageCommentAndVideoContainersUseTheirOwnControls",
         "videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe",
         "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay",
         "ocrPreparationDoesNotConsumeApprovedReadingInterval",
-        "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero"
+        "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",
+        "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
+        "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime"
+      ]
+    },
+    {
+      "path": "business/received-greetings/test/GreetingListTest.kt",
+      "owner": "B02",
+      "report": "business/received-greetings/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.business.receivedgreetings.GreetingListTest",
+      "cases": [
+        "realListBindsSameRowAndDoesNotUseRecommendationCardsOrSummaryCount",
+        "historicalRowsAreReadAndActivityDoesNotUseGreetingClock",
+        "enabledConditionsAreInclusiveAndUnknownNeverBecomesZero",
+        "numericBadgeAndConflictingMarkersKeepSharedUnreadMeaning",
+        "normalRoundStopsAtFiveOrActualBottomAndZeroHasNoCountLimit",
+        "skippedReadAndFilteredRowsNeverOpenAndUnknownSendDoesNotCount",
+        "interruptedRoundRestoresOriginalFivePersonTargetAndCountsRemainingTwo",
+        "normalTraversalRestoresReadVisitWithoutPrioritySearchOrDuplicateSend",
+        "durableCountLostAcknowledgementReloadsWithoutOpeningAnotherConversation",
+        "pendingVisitNotEncounteredIsRetainedAndClosingRoundDoesNotRestart",
+        "changedPreviewRequiresVerifiedBindingAndUnboundOrAmbiguousNameIsNotRecovered"
+      ]
+    },
+    {
+      "path": "business/received-greetings/test/GreetingConfigurationTest.kt",
+      "owner": "B06",
+      "report": "business/received-greetings/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.business.receivedgreetings.GreetingConfigurationTest",
+      "cases": [
+        "savedValuesAreReadByNewConfigurationAndZeroRemainsUnlimited"
       ]
     }
   ],
@@ -622,7 +666,8 @@
         "test_business_capability_rejects_implementation_and_host_bypass",
         "test_dynamic_browsing_rejects_private_implementation_and_platform_ownership",
         "test_whole_module_graph_rejects_new_edges_and_scope_changes",
-        "test_public_contracts_cannot_expand_outside_existing_entrypoints"
+        "test_public_contracts_cannot_expand_outside_existing_entrypoints",
+        "test_greetings_parser_cannot_own_execution_or_leak_into_runtime"
       ]
     },
     {

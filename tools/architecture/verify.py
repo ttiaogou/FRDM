@@ -142,8 +142,8 @@ def execution_public_symbols(path, source):
         "ai/api/AiModels.kt": {"AiProvider", "ModelPreset", "AiCatalog", "Personalization", "ModelSettings", "KeyChange",
             "AiSettings", "AiRole", "AiMessage", "AiRequest", "AiError", "ContentState", "AiUsage", "AiMetadata",
             "AiResult", "AiFact"},
-        "conversation/api/ConversationData.kt": {"ConversationVisits", "ConversationReplies", "ConversationData"},
-        "conversation/api/ConversationModels.kt": {"ConversationScope", "VisitCheckpoint", "Unread", "Badge", "Direction", "Kind", "Quality",
+        "conversation/api/ConversationData.kt": {"ConversationVisits", "VisitRounds", "ConversationReplies", "ConversationData"},
+        "conversation/api/ConversationModels.kt": {"ConversationScope", "VisitCheckpoint", "VisitRoundCheckpoint", "Unread", "Badge", "Direction", "Kind", "Quality",
             "ProjectionCoverage", "MessageEvidence", "LatestObservation", "ContextMessage", "TaskState", "SegmentState",
             "DataError", "ConversationDataException", "ReplyRequest", "BaselineRow", "SendBaseline", "ReplySegment",
             "ReplyTask", "ClaimResult", "DispatchTicket", "SendReceipt", "DataFactKind", "DataFact"},
@@ -177,13 +177,18 @@ def execution_public_symbols(path, source):
         "ocr-plugin/src/main/java/com/paddle/ocr/model/ModelConfig.kt": {"ModelConfig"},
         "ocr-plugin/src/main/java/com/paddle/ocr/util/OpenCVUtils.kt": {"OpenCVUtils"},
         "reading/algorithm/ReadingPolicy.kt": {"ReadingContent", "Richness", "ContentRichness", "TimedSwipe", "ReadingPlan",
-            "ImagePosition", "ImageDirection", "ImageTurn", "ImageReadingPlan", "ReadingPolicy"},
+            "ImagePosition", "ImageDirection", "ImageTurn", "ImageReadingPlan", "ReadingPolicy", "ListReadingAction", "TimedListAction", "ListReadingPlan"},
+        "transactions/dynamic/DynamicContent.kt": {"ScreenBounds", "dynamicContentRegions", "dynamicObstacles"},
+        "transactions/dynamic/DynamicReadingTransaction.kt": {"DynamicDetailTransaction", "createDynamicDetailTransaction"},
         "gesture/android/AndroidGestureSystem.kt": {"AndroidGestureSystem"},
         "gesture/api/GestureApi.kt": {"GestureStatus", "GestureResult", "GestureListener", "GestureRequestGuard", "GestureApi"},
         "gesture/api/GestureIntent.kt": {"GestureIntent", "GestureIntentAxis", "HorizontalPagingDirection",
                                         "VerticalSwipeDirection", "GestureCoordinateContext", "GestureExecutionContext", "GestureIntentRequest"},
         "gesture/api/GesturePhysicalTypes.kt": {"ScreenRect"},
         "input/api/TextInput.kt": {"TextInput", "InputStatus", "InputResult"},
+        "business/received-greetings/main/GreetingConfiguration.kt": {"GreetingSetting", "GreetingSettings", "GreetingConfiguration"},
+        "business/received-greetings/main/ReceivedGreetingsBusiness.kt": {"createReceivedGreetingsBusiness"},
+        "transactions/navigation/MessageInbox.kt": {"messageInboxWorkspace"},
         "business/private-messages/main/PrivateMessagesBusiness.kt": {"createPrivateMessagesBusiness"},
         "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt": {"createDynamicBrowsingBusiness"},
         "transactions/navigation/Navigation.kt": {"ComponentReturn", "createComponentReturn"},
@@ -330,6 +335,7 @@ def architecture(root):
     reading_boundary(root)
     dynamic_browsing_boundary(root)
     paths = tracked_paths(root)
+    received_greetings_boundary(root, paths)
     module_graph_boundary(root, paths)
     independent_capability_boundary(root, paths)
     business_capability_boundary(root, paths)
@@ -430,7 +436,7 @@ def accessibility_entrypoints(root, paths):
             assert not re.search(r"\b(?:takeScreenshot|takeScreenshotOfWindow|TakeScreenshotCallback)\b", source), f"Screenshot platform bypass: {path}"
         if path not in {ACC_QUERY, ACC_SCREENSHOT}:
             assert not re.search(r"\bcaptureScreenshot\s*\(", source), f"Screenshot reader bypass: {path}"
-        if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "message/momo/MessageVisualOcr.kt", "business/dynamic-browsing/main/DynamicText.kt"}:
+        if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "message/momo/MessageVisualOcr.kt", "transactions/dynamic/DynamicText.kt"}:
             assert not re.search(r"\bcapturePage\b", source), f"Screenshot runtime authority bypass: {path}"
         if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "input/api/TextInput.kt"}:
             assert not re.search(r"\boperateEditor\b", source), f"Editor runtime authority bypass: {path}"
@@ -632,7 +638,7 @@ def runtime_capability_boundary(root, paths):
             assert not re.search(r"\bRuntimeControl\b", code), f"User run-control bypass: {path}"
         if path != RUNTIME_HOST and not path.startswith("input/"):
             assert not re.search(r"\bEditorRuntime\b", code), f"Editor capability bypass: {path}"
-        if path not in {RUNTIME_HOST, "transactions/message/MessageTransaction.kt", "business/dynamic-browsing/main/DynamicText.kt", "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"} and not path.startswith("message/"):
+        if path not in {RUNTIME_HOST, "transactions/message/MessageTransaction.kt", "transactions/dynamic/DynamicText.kt", "transactions/dynamic/DynamicReadingTransaction.kt", "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"} and not path.startswith("message/"):
             assert not re.search(r"\bCaptureRuntime\b", code), f"Capture capability bypass: {path}"
         if path != RUNTIME_HOST and not path.startswith(("business/", "transactions/")):
             assert not re.search(r"\bPublicRuntime\b", code), f"Business capability bypass: {path}"
@@ -751,31 +757,41 @@ def transaction_boundary(root):
     assert "implementation project(':transactions')" in (root / "app/build.gradle").read_text(encoding="utf-8")
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
     assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {
-        ":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr"
+        ":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"
     }, "Public transaction dependency boundary"
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert {module / name for name in (
-        "message/MessageTransaction.kt", "message/MomoComposer.kt", "navigation/Navigation.kt",
-        "profile/ProfileTransaction.kt", "conversation/ConversationTransaction.kt"
+        "message/MessageTransaction.kt", "message/MomoComposer.kt", "navigation/Navigation.kt", "navigation/MessageInbox.kt",
+        "profile/ProfileTransaction.kt", "conversation/ConversationTransaction.kt",
+        "dynamic/DynamicContent.kt", "dynamic/DynamicReadingPage.kt", "dynamic/DynamicReadingTransaction.kt",
+        "dynamic/DynamicText.kt", "dynamic/PersonalDynamicTransaction.kt"
     )} <= sources, "Missing public transaction implementation"
     for path in sources:
         ownership = path.relative_to(module).parts[0]
-        assert ownership in {"message", "navigation", "profile", "conversation"}, "Unexpected transaction ownership"
+        assert ownership in {"message", "navigation", "profile", "conversation", "dynamic"}, "Unexpected transaction ownership"
         source = code_without_comments(path.read_text(encoding="utf-8"))
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.transactions.", "com.freedom.runtime.api.",
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.",
                 "com.freedom.core.accessibility.gesture.", "com.freedom.input.api.", "com.freedom.message.api.",
-                "com.freedom.ai.api.", "com.freedom.conversation.api.")) or imp == "com.freedom.ocr.OcrRecognition", \
+                "com.freedom.ai.api.", "com.freedom.conversation.api.")) or imp == "com.freedom.ocr.OcrRecognition" or (ownership == "dynamic" and imp.startswith("com.freedom.reading.")), \
                 f"Transaction implementation dependency: {imp}"
-        assert not re.search(r"\b(?:RuntimeBusiness|requestAdmission|AccessibilityAccess|AccessibilityClient|operateEditor|capturePage|dispatchGesture|AndroidGestureSystem|GestureEngine|AtomicFile|SharedPreferences|openConnection|ExecutorService|ScheduledExecutorService)\b", source), "Public message child must not own admission, platform actions, storage or scheduling"
-        if ownership != "conversation":
-            assert not re.search(r"\bauthorizeChild\b", source), "Only the detail parent may authorize these children"
+        assert not re.search(r"\b(?:RuntimeBusiness|requestAdmission|AccessibilityAccess|AccessibilityClient|operateEditor|dispatchGesture|AndroidGestureSystem|GestureEngine|AtomicFile|SharedPreferences|openConnection|ExecutorService|ScheduledExecutorService)\b", source), "Public message child must not own admission, platform actions, storage or scheduling"
+        if path == module / "dynamic/DynamicText.kt":
+            assert not re.search(r"\b(?:PublicRuntime|EditorRuntime|RuntimeControl|submitAction|authorizeChild|OcrManagement|OcrManager)\b", source), "Dynamic OCR must remain read-only"
+            assert all(imp == "android.os.SystemClock" for imp in re.findall(r"^\s*import\s+(android\.[^\n]+)", source, re.M)), "Dynamic OCR platform bypass"
+        else:
+            assert not re.search(r"\bcapturePage\b", source), "Only dynamic text adapter may read OCR crops"
+        if path.relative_to(module).as_posix() not in {"conversation/ConversationTransaction.kt", "profile/ProfileTransaction.kt", "dynamic/PersonalDynamicTransaction.kt"}:
+            assert not re.search(r"\bauthorizeChild\b", source), "Only the direct parent may authorize these children"
         if ownership in {"profile", "conversation"}:
             assert not re.search(r"\bsubmitAction\b", source), "Profile/detail navigation must reuse shared navigation"
         assert not re.search(r"\b(?:TextInput|AiModelSystem|ConversationData|OcrManager|OcrRecognition|OcrManagement)\s*\(", source), "Public child must consume existing shared owners"
     assert (module / "test/MessageTransactionTest.kt").is_file(), "Missing shared message transaction protection"
     assert (module / "test/PublicTransactionTest.kt").is_file(), "Missing public navigation/profile protection"
+    assert (module / "test/DynamicReadingTest.kt").is_file(), "Missing shared dynamic reading protection"
+    for name in ("feed.tsv", "detail-empty.tsv", "detail-few.tsv", "detail-many.tsv", "detail-text.tsv", "detail-scrolled.tsv", "detail-bottom.tsv", "image-empty.tsv", "image-rich.tsv", "image-comments.tsv", "video.tsv"):
+        assert (module / "test/fixtures" / name).is_file(), f"Missing shared dynamic sample: {name}"
 
 
 def private_messages_boundary(root):
@@ -812,7 +828,7 @@ def private_messages_boundary(root):
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
                 "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
                 "com.freedom.conversation.api.", "com.freedom.transactions.conversation.",
-                "com.freedom.transactions.message.")), f"Private messages implementation dependency: {imp}"
+                "com.freedom.transactions.message.")) or imp == "com.freedom.transactions.navigation.messageInboxWorkspace", f"Private messages implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|capturePage|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Private messages cannot own platform, storage or scheduler"
     assert (module / "test/PrivateMessagesBusinessTest.kt").is_file(), "Missing B01 list protection"
     for other in ("accessibility", "gesture", "runtime", "transactions", "message", "input", "ai", "conversation", "ocr", "observation"):
@@ -868,6 +884,7 @@ def independent_capability_boundary(root, paths):
             "conversation/api/ConversationData.kt": {
                 "ConversationVisits": {"pendingVisits", "rememberVisit", "bindVisit", "clearVisit",
                     "lookupContactId", "rememberIdentity"},
+                "VisitRounds : ConversationVisits": {"roundCheckpoint", "commitRound"},
                 "ConversationReplies": {"reconcileLatest", "enqueue", "task", "unknownTasks", "claim",
                     "resumeKnownFailure", "prepare", "recordInputProgress", "reserveDispatch", "confirm",
                     "unresolvedDispatch", "confirmNotDispatched", "failBeforeDispatch"},
@@ -921,6 +938,8 @@ def independent_capability_boundary(root, paths):
                 assert not re.search(r"\bConversationReplies\b", source), f"Reply data capability bypass: {path}"
             if path != RUNTIME_HOST and not path.startswith("business/"):
                 assert not re.search(r"\bConversationVisits\b", source), f"Visit data capability bypass: {path}"
+            if path not in {RUNTIME_HOST, "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
+                assert not re.search(r"\b(?:VisitRounds|VisitRoundCheckpoint)\b", source), f"Round data capability bypass: {path}"
             assert not re.search(r"com\.freedom\.conversation\.storage\.", source), f"Conversation storage bypass: {path}"
         if not path.startswith("ocr/"):
             if path == RUNTIME_HOST:
@@ -930,7 +949,7 @@ def independent_capability_boundary(root, paths):
             else:
                 assert not re.search(r"\bstartBackgroundPreflight\b", source), f"OCR startup ownership bypass: {path}"
                 assert not re.search(r"\bOcrManager\b", source), f"OCR owner bypass: {path}"
-            if path not in parser_paths | {message_child, RUNTIME_HOST, "business/dynamic-browsing/main/DynamicText.kt", "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"}:
+            if path not in parser_paths | {message_child, RUNTIME_HOST, "transactions/dynamic/DynamicText.kt", "transactions/dynamic/DynamicReadingTransaction.kt", "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"}:
                 assert not re.search(r"\bOcrRecognition\b", source), f"OCR recognition capability bypass: {path}"
             if path not in ocr_ui | {RUNTIME_HOST}:
                 assert not re.search(r"\b(?:OcrManagement|OcrPluginInstaller)\b", source), f"OCR management capability bypass: {path}"
@@ -964,11 +983,10 @@ def dynamic_browsing_boundary(root):
     assert len(re.findall(r"\bcreateDynamicBrowsingBusiness\s*\(", host_code)) == 1, "Dynamic browsing must have one process registration"
     assert re.search(r"runtimeImpl\.register\(\s*createDynamicBrowsingBusiness\(runtimeImpl,\s*runtimeImpl,\s*ocrOwner\)\s*\)", host_code), "Dynamic browsing not registered with existing capabilities"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture", ":reading", ":transactions", ":ocr"}, "Dynamic browsing dependency boundary"
-    required = {module / "main" / name for name in ("DynamicFeed.kt", "DynamicBrowsingBusiness.kt",
-        "DynamicReadingPage.kt", "DynamicReadingTransaction.kt", "DynamicText.kt")}
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture", ":transactions", ":ocr"}, "Dynamic browsing dependency boundary"
+    required = {module / "main" / name for name in ("DynamicFeed.kt", "DynamicBrowsingBusiness.kt")}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
-    assert required <= sources, "Missing dynamic browsing list implementation"
+    assert required == sources, "Dynamic browsing must own only list implementation"
     for path in sources:
         assert path.relative_to(module).parts[0] == "main", "Dynamic browsing source ownership"
         code = code_without_comments(path.read_text(encoding="utf-8"))
@@ -976,29 +994,74 @@ def dynamic_browsing_boundary(root):
             assert imp.startswith(("com.freedom.business.dynamicbrowsing.", "com.freedom.runtime.api.",
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
                 "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
-                "com.freedom.reading.")) or (path.name == "DynamicReadingTransaction.kt" and imp == "com.freedom.transactions.navigation.createComponentReturn") or (
-                path.name in {"DynamicText.kt", "DynamicBrowsingBusiness.kt"} and imp == "com.freedom.ocr.OcrRecognition"), f"Dynamic browsing implementation dependency: {imp}"
+                )) or imp in {
+                    "com.freedom.transactions.dynamic.dynamicContentRegions", "com.freedom.transactions.dynamic.dynamicObstacles",
+                    "com.freedom.transactions.dynamic.intersect", "com.freedom.transactions.dynamic.subtract",
+                    "com.freedom.transactions.dynamic.valid", "com.freedom.transactions.dynamic.DynamicDetailTransaction",
+                    "com.freedom.transactions.dynamic.createDynamicDetailTransaction"
+                } or (path.name == "DynamicBrowsingBusiness.kt" and imp == "com.freedom.ocr.OcrRecognition"), f"Dynamic browsing implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Dynamic browsing cannot own platform, storage or scheduler"
-        if path.name == "DynamicText.kt":
-            assert not re.search(r"\b(?:PublicRuntime|EditorRuntime|RuntimeControl|submitAction|authorizeChild|OcrManagement|OcrManager)\b", code), "Dynamic OCR must remain read-only"
-            assert all(imp == "android.os.SystemClock" for imp in re.findall(r"^\s*import\s+(android\.[^\n]+)", code, re.M)), "Dynamic OCR platform bypass"
-        else:
-            if path.name == "DynamicBrowsingBusiness.kt":
-                # The single host factory may pass the two narrow roles to the internal adapter.
-                # It may not retain or invoke either role itself.
-                code = re.sub(r"^import com\.freedom\.(?:runtime\.api\.CaptureRuntime|ocr\.OcrRecognition)\s*$", "", code, flags=re.M)
-                code = re.sub(r"^fun createDynamicBrowsingBusiness\(\s*runtime: PublicRuntime,\s*capture: CaptureRuntime,\s*ocr: OcrRecognition\s*\): RuntimeBusiness = DynamicBrowsingBusiness\(runtime, DynamicText\(capture, ocr\)\)", "", code, flags=re.M)
-            assert not re.search(r"^\s*import\s+android\.|\b(?:CaptureRuntime|OcrRecognition|capturePage)\b", code, re.M), "Only dynamic text adapter may read OCR crops"
+        if path.name == "DynamicBrowsingBusiness.kt":
+            code = re.sub(r"^import com\.freedom\.(?:runtime\.api\.CaptureRuntime|ocr\.OcrRecognition)\s*$", "", code, flags=re.M)
+            code = re.sub(r"^fun createDynamicBrowsingBusiness\(\s*runtime: PublicRuntime,\s*capture: CaptureRuntime,\s*ocr: OcrRecognition\s*\): RuntimeBusiness = DynamicBrowsingBusiness\(runtime\)\s*\{\s*source, locate ->\s*createDynamicDetailTransaction\(runtime, capture, ocr, source, locate\)\s*\}", "", code, flags=re.M)
+        assert not re.search(r"^\s*import\s+android\.|\b(?:CaptureRuntime|OcrRecognition|capturePage)\b", code, re.M), "Only dynamic text adapter may read OCR crops"
     assert (module / "test/DynamicFeedTest.kt").is_file(), "Missing B03 dynamic list protection"
-    for name in ("feed.tsv", "mixed-ad.tsv", "mixed-room.tsv", "detail-empty.tsv", "detail-few.tsv",
-                 "detail-many.tsv", "detail-text.tsv", "detail-scrolled.tsv", "detail-bottom.tsv",
-                 "image-empty.tsv", "image-rich.tsv", "image-comments.tsv", "video.tsv"):
+    for name in ("mixed-ad.tsv", "mixed-room.tsv"):
         assert (module / "test/fixtures" / name).is_file(), f"Missing anonymized feed sample: {name}"
     for other in ("accessibility", "gesture", "runtime", "transactions", "message", "input", "ai", "conversation", "ocr", "observation", "reading", "business/private-messages"):
         for path in (root / other).rglob("*.kt"):
             if "build" in path.relative_to(root / other).parts or test_source(path.relative_to(root).as_posix()):
                 continue
             assert "com.freedom.business.dynamicbrowsing" not in code_without_comments(path.read_text(encoding="utf-8")), f"Reverse dynamic browsing dependency: {path}"
+
+
+def received_greetings_boundary(root, paths):
+    directory = "business/received-greetings"
+    module = root / directory
+    ui = "app/src/main/java/com/freedom/ui/home/HomePage.kt"
+    marker = "com.freedom.business.receivedgreetings"
+    for path in paths:
+        file = root / path
+        if file.suffix not in {".kt", ".java"} or test_source(path) or not file.is_file():
+            continue
+        code = code_without_comments(file.read_text(encoding="utf-8"))
+        if not path.startswith(directory + "/"):
+            assert not re.search(r"\b(?:GreetingList|GreetingRow|GreetingFacts|GreetingRound|ReceivedGreetingsBusiness)\b", code), f"Greeting implementation bypass: {path}"
+            if path not in {ui, RUNTIME_HOST}:
+                assert marker not in code and not re.search(r"\b(?:GreetingSetting|GreetingSettings|GreetingConfiguration|createReceivedGreetingsBusiness)\b", code), f"Greeting configuration bypass: {path}"
+            elif not module.exists():
+                assert marker not in code and not re.search(r"\b(?:GreetingSetting|GreetingSettings|GreetingConfiguration|createReceivedGreetingsBusiness)\b", code), "Greeting removal leaves production reference"
+            elif path == ui:
+                assert not re.search(r"\bcreateReceivedGreetingsBusiness\b", code), "UI must not create a main business"
+            else:
+                assert len(re.findall(r"\bcreateReceivedGreetingsBusiness\s*\(", code)) == 1, "Greeting registration must be unique"
+                assert re.search(r"runtimeImpl\.register\(\s*createReceivedGreetingsBusiness\(runtimeImpl,\s*conversationData,\s*GreetingConfiguration\(this\),\s*::conversationTransaction\)\s*\)", code), "Greeting registration must reuse process capabilities"
+    if not module.exists():
+        return
+    required = {"main/GreetingList.kt", "main/GreetingConfiguration.kt", "main/ReceivedGreetingsBusiness.kt"}
+    sources = {p.relative_to(module).as_posix() for p in module.rglob("*.kt")
+               if "build" not in p.relative_to(module).parts and not test_source(p.relative_to(root).as_posix())}
+    assert sources == required, "Greeting module source ownership"
+    for name in sources:
+        code = code_without_comments((module / name).read_text(encoding="utf-8"))
+        execution_public_symbols(directory + "/" + name, code)
+        assert not re.search(r"\b(?:requestAdmission|completeChild|GestureEngine|AndroidGestureSystem|AccessibilityAccess|AccessibilityClient|operateEditor|capturePage|dispatchGesture|OcrRecognition|AiReplyGenerator|ConversationReplies|ExecutorService|ScheduledExecutorService|AtomicFile)\b", code), "Greetings cannot own shared capabilities"
+        imports = re.findall(r"^\s*import\s+([^\n]+)", code, re.M)
+        if name == "main/GreetingConfiguration.kt":
+            assert not re.search(r"\b(?:RuntimeBusiness|PublicRuntime|submitAction|authorizeChild)\b", code), "Configuration cannot execute business"
+            assert all(i in {"android.content.Context", "android.content.SharedPreferences"} for i in imports), "Greeting configuration dependency"
+        elif name == "main/GreetingList.kt":
+            assert not re.search(r"\b(?:RuntimeBusiness|PublicRuntime|submitAction|authorizeChild|SharedPreferences)\b", code), "Greeting parser cannot execute business"
+            assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.runtime.api.", "kotlin.")) for i in imports), "Greeting parser dependency"
+        else:
+            assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.runtime.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.", "com.freedom.transactions.conversation.", "com.freedom.transactions.message.", "kotlin."))
+                       or i in {"java.util.UUID", "com.freedom.transactions.navigation.createComponentReturn", "com.freedom.transactions.navigation.messageInboxWorkspace"} for i in imports), "Greeting main business dependency"
+            assert not re.search(r"\b(?:SharedPreferences|PrivateMessagesBusiness|createPrivateMessagesBusiness)\b|com\.freedom\.business\.privatemessages\.", code), "Greeting main business must not own configuration storage or other business"
+            assert re.search(r"^internal class ReceivedGreetingsBusiness\b", code, re.M) and re.search(r"^fun createReceivedGreetingsBusiness\([\s\S]*?\): RuntimeBusiness\s*=", code, re.M), "Greeting main business capability must remain internal"
+    assert (module / "test/GreetingListTest.kt").is_file(), "Missing B02 protection"
+    assert (module / "test/GreetingConfigurationTest.kt").is_file(), "Missing configuration protection"
+    assert (module / "test/fixtures/greeting-list.tsv").is_file(), "Missing anonymized greeting sample"
+    assert (module / "test/fixtures/greeting-history.tsv").is_file(), "Missing anonymized greeting history sample"
 
 
 def business_capability_boundary(root, paths):
@@ -1019,17 +1082,23 @@ def business_capability_boundary(root, paths):
             assert re.search(r"^internal class DynamicBrowsingBusiness\b", source, re.M), "Dynamic browsing implementation exposed"
             assert re.search(r"^fun createDynamicBrowsingBusiness\([\s\S]*?\): RuntimeBusiness\s*=", source, re.M), "Dynamic browsing entry must return runtime contract"
         if not path.startswith("business/dynamic-browsing/"):
-            assert not re.search(r"\b(?:DynamicBrowsingBusiness|DynamicReadingTransaction|DynamicText|DynamicReadingPage|DynamicFeed|DynamicCard)\b", source), f"Dynamic browsing implementation bypass: {path}"
+            assert not re.search(r"\b(?:DynamicBrowsingBusiness|DynamicFeed|DynamicCard)\b", source), f"Dynamic browsing implementation bypass: {path}"
             if path != RUNTIME_HOST:
                 assert not re.search(r"\bcreateDynamicBrowsingBusiness\b|com\.freedom\.business\.dynamicbrowsing\.", source), f"Dynamic browsing entry bypass: {path}"
+        if not path.startswith("transactions/"):
+            assert not re.search(r"\b(?:DynamicReadingTransaction|DynamicText|DynamicReadingPage|PersonalDynamicTransaction|PersonalFeed|ListActiveTime)\b", source), f"Shared dynamic implementation bypass: {path}"
+        if not path.startswith("transactions/") and path not in {RUNTIME_HOST, "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"}:
+            assert not re.search(r"\b(?:DynamicDetailTransaction|createDynamicDetailTransaction)\b", source), f"Shared dynamic capability bypass: {path}"
         if path == "transactions/navigation/Navigation.kt":
             match = re.search(r"^interface ComponentReturn\s*\{([\s\S]*?)^\}", source, re.M)
             assert match is not None and set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == {"onActionResult", "returnTo"}, "Component return capability expansion"
             assert re.search(r"^internal class ComponentReturnImpl\b", source, re.M), "Component return implementation exposed"
         else:
             assert not re.search(r"\bComponentReturnImpl\b", source), f"Navigation implementation bypass: {path}"
-            if path != "business/dynamic-browsing/main/DynamicReadingTransaction.kt":
+            if path not in {"transactions/dynamic/DynamicReadingTransaction.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
                 assert not re.search(r"\b(?:ComponentReturn|createComponentReturn)\b", source), f"Component return access bypass: {path}"
+        if path not in {"transactions/navigation/MessageInbox.kt", "business/private-messages/main/Inbox.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
+            assert not re.search(r"\bmessageInboxWorkspace\b", source), f"Message inbox recognition bypass: {path}"
         if path == pm:
             assert re.search(r"^internal class PrivateMessagesBusiness\b", source, re.M), "Private messages implementation exposed"
             assert re.search(r"^fun createPrivateMessagesBusiness\([\s\S]*?\): RuntimeBusiness\s*=", source, re.M), "Private messages entry must return runtime contract"
@@ -1075,18 +1144,20 @@ MODULE_DEPENDENCIES = {
     ":message": (":runtime", ":accessibility", ":ocr"),
     ":ai": (),
     ":conversation": (),
-    ":transactions": (":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr"),
+    ":transactions": (":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"),
     ":private-messages": (":runtime", ":accessibility", ":gesture", ":transactions", ":conversation"),
-    ":dynamic-browsing": (":runtime", ":accessibility", ":gesture", ":reading", ":transactions", ":ocr"),
+    ":received-greetings": (":runtime", ":accessibility", ":conversation", ":gesture", ":transactions"),
+    ":dynamic-browsing": (":runtime", ":accessibility", ":gesture", ":transactions", ":ocr"),
     ":reading": (),
     ":ocr-plugin-api": (),
     ":ocr-plugin": (":ocr-plugin-api",),
     ":ocr": (":ocr-plugin-api",),
     ":app": (":accessibility", ":observation", ":runtime", ":input", ":message", ":ai", ":conversation",
-             ":transactions", ":private-messages", ":dynamic-browsing", ":gesture", ":ocr"),
+             ":transactions", ":private-messages", ":dynamic-browsing", ":received-greetings", ":gesture", ":ocr"),
 }
 BUSINESS_DIRECTORIES = {
     ":private-messages": "business/private-messages",
+    ":received-greetings": "business/received-greetings",
     ":dynamic-browsing": "business/dynamic-browsing",
 }
 

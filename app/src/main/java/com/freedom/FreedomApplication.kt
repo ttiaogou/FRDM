@@ -24,8 +24,11 @@ import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.conversation.createConversationTransaction
+import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import com.freedom.business.privatemessages.createPrivateMessagesBusiness
 import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness
+import com.freedom.business.receivedgreetings.createReceivedGreetingsBusiness
+import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityDiagnosticKind
 import com.freedom.observation.api.Observation
@@ -159,7 +162,9 @@ class FreedomApplication : Application() {
     private fun conversationTransaction(
         entry: ConversationEntry,
         request: MessageRequest
-    ): ConversationTransaction = createConversationTransaction(runtimeImpl, entry, request, ::messageTransaction)
+    ): ConversationTransaction = createConversationTransaction(runtimeImpl, entry, request, ::messageTransaction) { source, locate ->
+        createDynamicDetailTransaction(runtimeImpl, runtimeImpl, ocrOwner, source, locate)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -167,6 +172,7 @@ class FreedomApplication : Application() {
         runtimeImpl = PublicRuntimeImpl(platform)
         check(runtimeImpl.register(createPrivateMessagesBusiness(runtimeImpl, conversationData, ::conversationTransaction)))
         check(runtimeImpl.register(createDynamicBrowsingBusiness(runtimeImpl, runtimeImpl, ocrOwner)))
+        check(runtimeImpl.register(createReceivedGreetingsBusiness(runtimeImpl, conversationData, GreetingConfiguration(this), ::conversationTransaction)))
         ocrOwner.startBackgroundPreflight()
         AccessibilityAccess.installGestureHost { service, connectionGeneration ->
             val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
