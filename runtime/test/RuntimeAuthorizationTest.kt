@@ -351,7 +351,7 @@ class RuntimeAuthorizationTest {
             val success = ChildResult(ChildResult.Status.COMPLETED, true)
             assertFalse(runtime.completeChild(authorization, child.version(), success))
             val before = child.version()
-            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect) { true })
+            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { true })
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
             listener!!.onDrained(request.id)
             await { child.version() > before && child.receipts.size == 1 }
@@ -373,7 +373,7 @@ class RuntimeAuthorizationTest {
             await { nextChild.version() > unknownVersion }
             assertFalse(runtime.completeChild(next, nextChild.version(), success))
             assertFalse(runtime.release(root))
-            assertFalse(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(unknownRequest, rect) { true })
+            assertFalse(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(unknownRequest, rect, 0) { true })
             listener!!.onDrained(unknownRequest.id)
             await { nextChild.drained.contains(unknownRequest.id) }
             assertTrue(runtime.isCurrent(next))
@@ -443,20 +443,110 @@ class RuntimeAuthorizationTest {
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
             assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, business.version(), request))
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
-            assertFalse(guard.dispatchIfAllowed(request.copy(), rect) { error("forged request") })
+            assertFalse(guard.dispatchIfAllowed(request.copy(), rect, 0) { error("forged request") })
             source.actionWindowAllowed = false
-            assertFalse(guard.dispatchIfAllowed(request, rect) { error("obscured window") })
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("obscured window") })
             source.actionWindowAllowed = true
             // A side obstruction overlaps the authorized target region, not the actual tap.
             source.actionAreaAllowed = { it.right <= 25 }
-            assertFalse(guard.dispatchIfAllowed(request, rect) { error("actual path intersects obstruction") })
-            assertFalse(guard.dispatchIfAllowed(request, ScreenRect(9, 12, 20, 20)) { error("outside authorization") })
-            assertFalse(guard.dispatchIfAllowed(request, ScreenRect(20, 20, 20, 21)) { error("empty trajectory") })
-            assertTrue(guard.dispatchIfAllowed(request, ScreenRect(15, 15, 20, 20)) { true })
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("actual path intersects obstruction") })
+            assertFalse(guard.dispatchIfAllowed(request, ScreenRect(9, 12, 20, 20), 0) { error("outside authorization") })
+            assertFalse(guard.dispatchIfAllowed(request, ScreenRect(20, 20, 20, 21), 0) { error("empty trajectory") })
+            assertTrue(guard.dispatchIfAllowed(request, ScreenRect(15, 15, 20, 20), 0) { true })
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-            assertFalse(guard.dispatchIfAllowed(request, rect) { error("stale evidence") })
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("stale evidence") })
             runtime.stop()
-            assertFalse(guard.dispatchIfAllowed(request, rect) { error("revoked authorization") })
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("revoked authorization") })
+            listener!!.onResult(GestureResult(request.id, GestureStatus.CANCELLED))
+            listener!!.onDrained(request.id)
+            assertTrue(business.receipts.isEmpty())
+        }
+    }
+
+    @Test fun continuousDispatchKeepsOriginalReservationAcrossContentRefresh() {
+        val source = RuntimePageObservationTest.Source()
+        var listener: GestureListener? = null
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                    listener = callback
+                    return true
+                }
+                override fun cancel(id: String) = true
+                override fun close() = Unit
+            })
+            val business = Business("root")
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val rect = ScreenRect(10, 10, 90, 90)
+            val trajectory = ScreenRect(40, 20, 50, 80)
+            val request = GestureIntentRequest("continuous",
+                GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520),
+                GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+            val originalVersion = business.version()
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, originalVersion, request))
+            val guard = runtime.gestureGuard(source.state.connectionGeneration)
+            assertFalse(guard.dispatchIfAllowed(request, trajectory, 1) { error("unstarted continuation") })
+            assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { true })
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event()
+            await { business.version() > originalVersion }
+            assertTrue(runtime.isCurrent(root))
+            assertFalse(guard.dispatchIfAllowed(request, trajectory, 0) { error("stale first dispatch") })
+            assertFalse(guard.dispatchIfAllowed(request.copy(), trajectory, 1) { error("copied reservation") })
+            assertTrue(guard.dispatchIfAllowed(request, trajectory, 1) { true })
+            listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+            listener!!.onDrained(request.id)
+            await { business.receipts.size == 1 }
+            assertEquals(GestureStatus.COMPLETED, business.receipts.single().result.status)
+            assertEquals(originalVersion, business.receipts.single().pageVersion)
+            assertSame(root, business.receipts.single().authorization)
+            assertTrue(runtime.isCurrent(root))
+        }
+    }
+
+    @Test fun continuationRejectsTopologyChangeDuringFinalValidation() {
+        val source = RuntimePageObservationTest.Source()
+        var listener: GestureListener? = null
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                    listener = callback
+                    return true
+                }
+                override fun cancel(id: String) = true
+                override fun close() = Unit
+            })
+            val business = Business("root")
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val rect = ScreenRect(10, 10, 90, 90)
+            val trajectory = ScreenRect(40, 20, 50, 80)
+            val request = GestureIntentRequest("topology",
+                GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520),
+                GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, business.version(), request))
+            val guard = runtime.gestureGuard(source.state.connectionGeneration)
+            assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { true })
+            source.actionAreaAllowed = {
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                true
+            }
+            assertTrue(guard.dispatchIfAllowed(request, trajectory, 1) { true })
+            source.actionAreaAllowed = {
+                source.state = source.state.copy(
+                    windowRevision = source.state.windowRevision + 1,
+                    windowTopologyRevision = source.state.windowTopologyRevision + 1
+                )
+                true
+            }
+            assertFalse(guard.dispatchIfAllowed(request, trajectory, 2) { error("topology changed at final dispatch") })
+            runtime.stop()
+            assertFalse(guard.dispatchIfAllowed(request, trajectory, 2) { error("revoked continuation") })
             listener!!.onResult(GestureResult(request.id, GestureStatus.CANCELLED))
             listener!!.onDrained(request.id)
             assertTrue(business.receipts.isEmpty())
@@ -474,7 +564,7 @@ class RuntimeAuthorizationTest {
                 override fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean {
                     submissions += System.nanoTime()
                     val dispatched = runtime.gestureGuard(source.state.connectionGeneration)
-                        .dispatchIfAllowed(request, trajectory) { true }
+                        .dispatchIfAllowed(request, trajectory, 0) { true }
                     listener.onResult(GestureResult(request.id,
                         if (dispatched) GestureStatus.COMPLETED else GestureStatus.NOT_DISPATCHED))
                     listener.onDrained(request.id)

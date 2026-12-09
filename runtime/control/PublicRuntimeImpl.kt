@@ -72,6 +72,8 @@ class PublicRuntimeImpl(
         var cancelRequested = false
         var reported = false
         var unknown = false
+        // Only recorded after the first actual platform dispatch is accepted.
+        var dispatchTopologyRevision: Long? = null
     }
 
     private var pendingAction: PendingAction? = null
@@ -409,7 +411,7 @@ class PublicRuntimeImpl(
             else -> null
         }
 
-    private fun AccessibilityStatus.scope() = copy(windowRevision = 0L)
+    private fun AccessibilityStatus.scope() = copy(windowRevision = 0L, windowTopologyRevision = 0L)
 
     /** Platform scope changes revoke old evidence/lease, ordinary page changes do not. */
     private fun reconcileLocked(now: AccessibilityStatus) {
@@ -998,78 +1000,90 @@ class PublicRuntimeImpl(
     /** The actual dispatch shares the authority lock with stop/revocation/owner handoff.
      * The potentially expensive topology read occurs outside that lock. */
     fun gestureGuard(connectionGeneration: Long): GestureRequestGuard =
-        GestureRequestGuard { request, trajectoryBounds, dispatch ->
-            val reservation = synchronized(lock) {
+        GestureRequestGuard { request, trajectoryBounds, segmentIndex, dispatch ->
+            val phase = if (segmentIndex == 0) "FIRST" else "CONTINUATION_$segmentIndex"
+            fun denied(action: PendingAction, reason: String, obstruction: WindowObstruction? = null) {
+                actionFactLocked(
+                    action, RuntimeFactKind.ACTION_GUARD_DENIED,
+                    RuntimeFactOutcome.FAILURE, "${phase}_$reason", true, obstruction
+                )
+            }
+            val (reservation, checkedTopology) = synchronized(lock) {
                 val action = pendingAction
                 if (action == null || action.request !== request || action.host.connection != connectionGeneration) null
-                else if (!validActionLocked(action, accessibility.status())) {
-                    actionFactLocked(action, RuntimeFactKind.ACTION_GUARD_DENIED, RuntimeFactOutcome.FAILURE, "STALE_AUTHORIZATION", true)
-                    null
-                } else action
+                else {
+                    val now = accessibility.status()
+                    val rejection = actionGuardRejectionLocked(action, now, segmentIndex)
+                    if (rejection != null) {
+                        denied(action, rejection)
+                        null
+                    } else action to now.windowTopologyRevision
+                }
             } ?: return@GestureRequestGuard false
             val actual = ScreenBounds(
                 trajectoryBounds.left, trajectoryBounds.top, trajectoryBounds.right, trajectoryBounds.bottom
             )
-            // The engine supplies the exact approved geometry's conservative envelope.
-            // The original semantic action region still limits it; never expand the authorization.
+            // Never expand the original authorized region of the approved command.
             if (actual.left >= actual.right || actual.top >= actual.bottom ||
                 actual.left < reservation.area.left || actual.top < reservation.area.top ||
                 actual.right > reservation.area.right || actual.bottom > reservation.area.bottom
             ) {
-                synchronized(lock) {
-                    actionFactLocked(
-                        reservation, RuntimeFactKind.ACTION_GUARD_DENIED,
-                        RuntimeFactOutcome.FAILURE, "TRAJECTORY_OUTSIDE_AUTHORIZED_AREA", true
-                    )
-                }
+                synchronized(lock) { denied(reservation, "TRAJECTORY_OUTSIDE_AUTHORIZED_AREA") }
                 return@GestureRequestGuard false
             }
             val validation = accessibility.validateActionWindow(reservation.page.window, actual)
             if (validation !is AccessibilityReadResult.Success) {
                 synchronized(lock) {
-                    actionFactLocked(
-                        reservation, RuntimeFactKind.ACTION_GUARD_DENIED,
-                        RuntimeFactOutcome.FAILURE,
-                        when (validation) {
-                            is AccessibilityReadResult.Partial -> validation.reason.name
-                            is AccessibilityReadResult.Rejected -> validation.reason.name
-                            else -> "WINDOW_CHECK_FAILED"
-                        },
-                        true,
-                        obstruction = (validation as? AccessibilityReadResult.Rejected)?.obstruction
-                    )
+                    denied(reservation, when (validation) {
+                        is AccessibilityReadResult.Partial -> validation.reason.name
+                        is AccessibilityReadResult.Rejected -> validation.reason.name
+                        else -> "WINDOW_CHECK_FAILED"
+                    }, (validation as? AccessibilityReadResult.Rejected)?.obstruction)
                 }
                 return@GestureRequestGuard false
             }
             synchronized(lock) {
-                if (!validActionLocked(reservation, accessibility.status())) {
-                    actionFactLocked(
-                        reservation, RuntimeFactKind.ACTION_GUARD_DENIED,
-                        RuntimeFactOutcome.FAILURE, "STALE_AUTHORIZATION", true
-                    )
+                val now = accessibility.status()
+                val rejection = actionGuardRejectionLocked(reservation, now, segmentIndex)
+                    ?: "WINDOW_TOPOLOGY_CHANGED".takeIf { now.windowTopologyRevision != checkedTopology }
+                if (rejection != null) {
+                    denied(reservation, rejection)
                     false
-                } else dispatch()
+                } else dispatch().also { accepted ->
+                    if (accepted && segmentIndex == 0) reservation.dispatchTopologyRevision = checkedTopology
+                }
             }
         }
 
-    private fun validActionLocked(
+    private fun actionGuardRejectionLocked(
         action: PendingAction,
-        now: AccessibilityStatus
-    ): Boolean =
-        running &&
-            !closed &&
-            pendingAction === action &&
-            !action.cancelRequested &&
-            !action.reported &&
-            gestureHost === action.host &&
-            currentAuthorizationLocked() === action.authorization &&
-            action.authorization.generation.value == generation &&
-            now.rejection() == null &&
-            now.connectionGeneration == action.host.connection &&
-            now.configurationGeneration == action.page.configurationGeneration &&
-            now.windowRevision == action.page.windowRevision &&
-            now.target?.packageName == action.page.window.packageName &&
-            page === action.page
+        now: AccessibilityStatus,
+        segmentIndex: Int
+    ): String? {
+        if (!running || closed || pendingAction !== action || action.cancelRequested || action.reported ||
+            gestureHost !== action.host || currentAuthorizationLocked() !== action.authorization ||
+            action.authorization.generation.value != generation || now.rejection() != null ||
+            now.connectionGeneration != action.host.connection ||
+            now.configurationGeneration != action.page.configurationGeneration ||
+            now.interruptCount != platform?.interruptCount ||
+            now.target?.packageName != action.page.window.packageName
+        ) return "STALE_AUTHORIZATION"
+
+        if (segmentIndex == 0) {
+            if (now.windowRevision != action.page.windowRevision || page !== action.page)
+                return "STALE_PAGE"
+            if (action.dispatchTopologyRevision != null) return "FIRST_ALREADY_DISPATCHED"
+        } else {
+            // The trusted adapter's continuation belongs to the original reservation.
+            // Window/state signals can indicate a same-window route change. Stop
+            // spatial movement on that ambiguity and let the owner re-observe.
+            if (segmentIndex < 0 || action.dispatchTopologyRevision == null)
+                return "CONTINUATION_WITHOUT_ACCEPTED_FIRST"
+            if (now.windowTopologyRevision != action.dispatchTopologyRevision)
+                return "WINDOW_TOPOLOGY_CHANGED"
+        }
+        return null
+    }
 
     /** Editor operations consume the current leaf authorization, never a second lease.
      * The caller selects the editor on a fresh page; the platform re-resolves it before writing. */

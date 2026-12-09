@@ -98,7 +98,7 @@ internal class AndroidGestureDispatcher(
                 return GestureSubmission.DEFERRED_NOT_READY
             }
             val accepted = runCatching {
-                guard.dispatchIfAllowed {
+                guard.dispatchIfAllowed(0) {
                     reportPlatformDispatch()
                     service.dispatchGesture(
                         description,
@@ -191,13 +191,16 @@ internal class AndroidGestureDispatcher(
             // transition or revoked task lease can happen while Android is completing the
             // preceding segment. If a pointer is retained, close it in place without moving
             // it; never submit the next segment after the guard fails.
+            var receiptDelivered = false
             val accepted = runCatching {
-                guard.dispatchIfAllowed {
+                guard.dispatchIfAllowed(index) {
                     if (index == 0) reportPlatformDispatch()
                     service.dispatchGesture(
                         description,
                         object : AccessibilityService.GestureResultCallback() {
                             override fun onCompleted(gestureDescription: GestureDescription?) {
+                                if (terminalDelivered || receiptDelivered) return
+                                receiptDelivered = true
                                 if (index == strokes.lastIndex) {
                                     finish(true)
                                 } else {
@@ -205,7 +208,11 @@ internal class AndroidGestureDispatcher(
                                 }
                             }
 
-                            override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
+                            override fun onCancelled(gestureDescription: GestureDescription?) {
+                                if (terminalDelivered || receiptDelivered) return
+                                receiptDelivered = true
+                                finish(false)
+                            }
                         },
                         callbackHandler
                     )
