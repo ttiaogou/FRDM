@@ -33,11 +33,14 @@ internal object ObservationCodec {
         submitting: Boolean = false,
         authorizedFaultEvidence: Boolean = false
     ): ObservationRejectReason? {
-        if (authorizedFaultEvidence && (!submitting || record.eventType != "PAGE_FAULT_SCENE" ||
+        if (authorizedFaultEvidence && (!submitting || record.eventType !in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") ||
                 record.attachments.any {
                     (it.attachmentId to it.mediaType) !in setOf(
                         "node-tree" to "application/json", "screenshot" to "image/jpeg")
                 })) return ObservationRejectReason.INVALID_INPUT
+        if (submitting && record.eventType == "PAGE_PREPRESERVED_SCENE" &&
+            (!authorizedFaultEvidence || record.faultClass != null || record.correlation.parentEventId == null))
+            return ObservationRejectReason.INVALID_INPUT
         if (submitting &&
             (
                 (
@@ -51,7 +54,8 @@ internal object ObservationCodec {
         )
             return ObservationRejectReason.SENSITIVE_INPUT
         if (submitting && record.attributes.keys.any { it.startsWith("obs_cycle_") || it == "node_ref_seq" }) return ObservationRejectReason.INVALID_INPUT
-        val attributeLimit = if (record.eventType == "PAGE_FAULT_SCENE" && (!submitting || authorizedFaultEvidence)) 24 else MAX_ATTRIBUTES
+        val attributeLimit = if (record.eventType in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") &&
+            (!submitting || authorizedFaultEvidence)) 24 else MAX_ATTRIBUTES
         if (submitting &&
             record.attributes.keys.any { key -> key in forbiddenFieldParts || key.split('_').any { it in forbiddenFieldParts } }
         )

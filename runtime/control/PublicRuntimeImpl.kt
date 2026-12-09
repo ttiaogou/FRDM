@@ -112,6 +112,22 @@ class PublicRuntimeImpl(
             observationSink = sink
         }
 
+    /** Host-only read of existing immutable evidence; never refreshes a page or obtains write authority. */
+    fun observationSceneContext(run: Long, task: String, transaction: String, occurredAtNanos: Long):
+        Pair<AccessibilityFaultContext, PageSnapshot?>? = synchronized(lock) {
+        val owner = currentAuthorizationLocked() ?: return@synchronized null
+        if (!running || closed || generation != run || owner.rootTaskId != task ||
+            diagnosticId(owner.token) != transaction) return@synchronized null
+        val scope = platform
+        val snapshot = page?.takeIf {
+            scope != null && it.generation.value == run &&
+                it.connectionGeneration == scope.connectionGeneration &&
+                it.configurationGeneration == scope.configurationGeneration &&
+                it.windowRevision == scope.windowRevision
+        }
+        AccessibilityFaultContext(scope, snapshot?.window, occurredAtNanos, snapshot?.version) to snapshot
+    }
+
     // Only called at existing authority transitions. No new queue, persistence, or decision state.
     private fun factLocked(
         kind: RuntimeFactKind,

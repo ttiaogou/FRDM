@@ -96,6 +96,8 @@
         "waitObservationFollowsLeafAndIgnoresRepeatedDriverCalls",
         "waitObservationUsesActualLimitAndDeduplicatesPhysicalAction",
         "waitObservationFiresWithoutFurtherSourceFacts",
+        "waitThresholdPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault",
+        "latePrepreservationKeepsItsTriggerAndRequiresExactFaultOperation",
         "waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults",
         "structuredEventRoundTripsAndRejectsSensitiveText",
         "accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection",

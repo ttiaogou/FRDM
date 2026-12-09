@@ -40,7 +40,8 @@ internal class ObservationPipeline(
     private val clock: Clock,
     normalCapacity: Int,
     reservedCapacity: Int,
-    startWorker: Boolean
+    startWorker: Boolean,
+    private val onWaitThreshold: (ObservationRecord, ObservationSubmission.Accepted, Long) -> Unit = { _, _, _ -> }
 ) : Closeable {
     internal interface Clock {
         fun wallTimeMillis(): Long
@@ -398,38 +399,50 @@ internal class ObservationPipeline(
     }
 
     /** Also driven by an injected clock in tests; no periodic polling or business callback. */
-    internal fun observeElapsedWaits() = synchronized(lock) {
-        if (!accepting) return@synchronized
-        val now = clock.elapsedTimeNanos()
-        fun emit(watch: WaitWatch) {
-            val threshold = TimeUnit.NANOSECONDS.toMillis(watch.dueAt - watch.startedAt)
-            val elapsed = TimeUnit.NANOSECONDS.toMillis((now - watch.startedAt).coerceAtLeast(0L))
-            submit(ObservationRecord(
-                ObservationLevel.WARN, "observation.wait", "WAIT_OBSERVATION_THRESHOLD",
-                ObservationResult.UNKNOWN, reason = "EVIDENCE_PRESERVATION_THRESHOLD",
-                correlation = watch.correlation, nonSensitiveContentConfirmed = true,
-                attributes = buildMap {
-                    put("observed_object", watch.objectCode)
-                    put("observed_elapsed_ms", elapsed.toString())
-                    put("observation_threshold_ms", threshold.toString())
-                    watch.limitMs?.let { put("declared_limit_ms", it.toString()) }
-                }, cycle = leafCycle
-            ))
-        }
-        for (group in waits.values) {
-            val watch = group.members.values.minByOrNull { it.dueAt } ?: continue
-            if (!group.observed && now >= watch.dueAt) {
-                group.observed = true
-                emit(watch)
+    internal fun observeElapsedWaits() {
+        val triggers = synchronized(lock) {
+            if (!accepting) return
+            val now = clock.elapsedTimeNanos()
+            val acceptedTriggers = ArrayList<Triple<ObservationRecord, ObservationSubmission.Accepted, Long>>()
+            fun emit(watch: WaitWatch) {
+                val threshold = TimeUnit.NANOSECONDS.toMillis(watch.dueAt - watch.startedAt)
+                val elapsed = TimeUnit.NANOSECONDS.toMillis((now - watch.startedAt).coerceAtLeast(0L))
+                val record = ObservationRecord(
+                    ObservationLevel.WARN, "observation.wait", "WAIT_OBSERVATION_THRESHOLD",
+                    ObservationResult.UNKNOWN, reason = "EVIDENCE_PRESERVATION_THRESHOLD",
+                    correlation = watch.correlation, nonSensitiveContentConfirmed = true,
+                    attributes = buildMap {
+                        put("observed_object", watch.objectCode)
+                        put("observed_elapsed_ms", elapsed.toString())
+                        put("observation_threshold_ms", threshold.toString())
+                        watch.limitMs?.let { put("declared_limit_ms", it.toString()) }
+                    }, cycle = leafCycle
+                )
+                val accepted = submit(record) as? ObservationSubmission.Accepted
+                if (accepted != null) acceptedTriggers += Triple(record, accepted, now)
             }
-        }
-        fallback?.let {
-            if (!fallbackObserved && now >= it.dueAt) {
-                fallbackObserved = true
-                emit(it)
+            for (group in waits.values) {
+                val watch = group.members.values.minByOrNull { it.dueAt } ?: continue
+                if (!group.observed && now >= watch.dueAt) {
+                    group.observed = true
+                    emit(watch)
+                }
             }
+            fallback?.let {
+                if (!fallbackObserved && now >= it.dueAt) {
+                    fallbackObserved = true
+                    emit(it)
+                }
+            }
+            armWaitLocked()
+            acceptedTriggers
         }
-        armWaitLocked()
+        // Platform evidence may acquire the runtime lock. Never call it under
+        // the observation lock (the runtime also submits facts in the reverse direction).
+        for ((record, accepted, at) in triggers) {
+            runCatching { onWaitThreshold(record, accepted, at) }
+                .onFailure { synchronized(lock) { internalFailures++ } }
+        }
     }
 
     private fun stopWaitObservationLocked() {

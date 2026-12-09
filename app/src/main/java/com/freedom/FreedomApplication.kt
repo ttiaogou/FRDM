@@ -191,6 +191,24 @@ class FreedomApplication : Application() {
             null
         }
         // Only the process host knows observation. The runtime remains removable/portable.
+        observation?.installSceneSource { origin, at, executor ->
+            val run = origin.generation
+            val task = origin.taskId
+            val transaction = origin.transactionId
+            val context = if (run != null && task != null && transaction != null)
+                runtimeImpl.observationSceneContext(run, task, transaction, at) else null
+            if (context == null) {
+                ObservationFaultScene(nodeReason = "ORIGIN_ENDED", screenshotReason = "ORIGIN_ENDED")
+            } else {
+                val scene = platform.readFaultScreenshot(context.first, executor).toObservationScene(context.second)
+                // A different task may have acquired the target during the asynchronous capture.
+                if (runtimeImpl.observationSceneContext(requireNotNull(run), requireNotNull(task),
+                        requireNotNull(transaction), at) == null) {
+                    scene.image?.close()
+                    ObservationFaultScene(nodeReason = "ORIGIN_ENDED", screenshotReason = "ORIGIN_ENDED")
+                } else scene
+            }
+        }
         runtimeImpl.installObservationSink { fact ->
             val source = observation ?: return@installObservationSink
             val attributes = mutableMapOf<String, String>()
