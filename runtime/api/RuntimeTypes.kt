@@ -234,7 +234,14 @@ data class RuntimeFact(
     val waitObject: String? = null,
     val waitLimitMs: Long? = null,
     /** The existing ingress explicitly reported an invalidation-only event. */
-    val unknownEvent: NormalizedAccessibilityEvent? = null
+    val unknownEvent: NormalizedAccessibilityEvent? = null,
+    /** Requested intent, not a claim about the actual generated trajectory. */
+    val gestureKind: String? = null,
+    val gestureDirection: String? = null,
+    val gestureBounds: ScreenBounds? = null,
+    val gestureDurationMs: Long? = null,
+    val gestureStatus: com.freedom.gesture.api.GestureStatus? = null,
+    val gestureReason: String? = null
 )
 
 /** User-facing run intent only. No business registration or action authority. */
