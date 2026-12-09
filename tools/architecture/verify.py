@@ -191,6 +191,7 @@ def execution_public_symbols(path, source):
         "transactions/navigation/MessageInbox.kt": {"messageInboxWorkspace"},
         "business/private-messages/main/PrivateMessagesBusiness.kt": {"createPrivateMessagesBusiness"},
         "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt": {"createDynamicBrowsingBusiness"},
+        "business/nearby-browse/main/NearbyBrowseBusiness.kt": {"createNearbyBrowseBusiness"},
         "transactions/navigation/Navigation.kt": {"ComponentReturn", "createComponentReturn"},
         "transactions/conversation/ConversationTransaction.kt": {"ConversationEntry", "ConversationOutcome", "ConversationResult",
                                                                   "ConversationTransaction", "createConversationTransaction"},
@@ -424,6 +425,7 @@ def architecture(root):
     private_messages_boundary(root)
     reading_boundary(root)
     dynamic_browsing_boundary(root)
+    nearby_browse_boundary(root)
     paths = tracked_paths(root)
     received_greetings_boundary(root, paths)
     module_graph_boundary(root, paths)
@@ -1161,6 +1163,39 @@ def received_greetings_boundary(root, paths):
     assert (module / "test/fixtures/greeting-history.tsv").is_file(), "Missing anonymized greeting history sample"
 
 
+def nearby_browse_boundary(root):
+    """Nearby entry remains physically independent and is registered only by the process host."""
+    module = root / "business/nearby-browse"
+    settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
+    app = (root / "app/build.gradle").read_text(encoding="utf-8")
+    host = root / RUNTIME_HOST
+    outside = [path for path in root.rglob("*.kt")
+               if "build" not in path.relative_to(root).parts and not test_source(path.relative_to(root).as_posix())
+               and not path.is_relative_to(module)
+               and re.search(r"\b(?:NearbyBrowseBusiness|createNearbyBrowseBusiness|NearbyPage)\b|com\.freedom\.business\.nearbybrowse\.",
+                             code_without_comments(path.read_text(encoding="utf-8")))]
+    if not module.exists():
+        assert '":nearby-browse"' not in settings and "project(':nearby-browse')" not in app, "Nearby removal leaves build registration"
+        assert not outside, "Nearby removal leaves production references"
+        return
+    assert outside == [host], "Nearby may be referenced only by the process host"
+    host_code = code_without_comments(host.read_text(encoding="utf-8"))
+    assert len(re.findall(r"\bcreateNearbyBrowseBusiness\s*\(", host_code)) == 1, "Nearby must have one process registration"
+    assert re.search(r"runtimeImpl\.register\(\s*createNearbyBrowseBusiness\(\)\s*\)", host_code), "Nearby not registered"
+    required = {module / "main/NearbyPage.kt", module / "main/NearbyBrowseBusiness.kt"}
+    sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
+    assert required <= sources, "Missing nearby entry"
+    for path in sources:
+        assert path.relative_to(module).parts[0] == "main", "Nearby source ownership"
+        source = code_without_comments(path.read_text(encoding="utf-8"))
+        for imported in re.findall(r"^import\s+([\w.]+)", source, re.M):
+            assert imported.startswith(("com.freedom.accessibility.api.", "com.freedom.runtime.api.",
+                                        "com.freedom.business.nearbybrowse.")), f"Nearby dependency bypass: {path}: {imported}"
+        if path.name == "NearbyPage.kt":
+            assert not re.search(r"\b(?:PublicRuntime|OperationLease|submitAction|authorizeChild)\b", source), "Nearby page parser must remain read-only"
+    assert (module / "test/NearbyPageTest.kt").is_file(), "Missing nearby admission protection"
+
+
 def business_capability_boundary(root, paths):
     """Keep the host's construction-only role and hide business/transaction implementations."""
     pm = "business/private-messages/main/PrivateMessagesBusiness.kt"
@@ -1245,17 +1280,19 @@ MODULE_DEPENDENCIES = {
     ":private-messages": (":runtime", ":accessibility", ":gesture", ":transactions", ":conversation"),
     ":received-greetings": (":runtime", ":accessibility", ":conversation", ":gesture", ":transactions"),
     ":dynamic-browsing": (":runtime", ":accessibility", ":gesture", ":transactions", ":ocr"),
+    ":nearby-browse": (":runtime", ":accessibility"),
     ":reading": (),
     ":ocr-plugin-api": (),
     ":ocr-plugin": (":ocr-plugin-api",),
     ":ocr": (":ocr-plugin-api",),
     ":app": (":accessibility", ":observation", ":runtime", ":input", ":message", ":ai", ":conversation",
-             ":transactions", ":private-messages", ":dynamic-browsing", ":received-greetings", ":gesture", ":ocr"),
+             ":transactions", ":private-messages", ":dynamic-browsing", ":received-greetings", ":nearby-browse", ":gesture", ":ocr"),
 }
 BUSINESS_DIRECTORIES = {
     ":private-messages": "business/private-messages",
     ":received-greetings": "business/received-greetings",
     ":dynamic-browsing": "business/dynamic-browsing",
+    ":nearby-browse": "business/nearby-browse",
 }
 
 

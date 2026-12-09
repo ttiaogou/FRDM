@@ -646,6 +646,18 @@
       "cases": [
         "savedValuesAreReadByNewConfigurationAndZeroRemainsUnlimited"
       ]
+    },
+    {
+      "path": "business/nearby-browse/test/NearbyPageTest.kt",
+      "owner": "B03",
+      "report": "business/nearby-browse/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.business.nearbybrowse.NearbyPageTest",
+      "cases": [
+        "nearbyEntryIgnoresRowsAndAdvertisement",
+        "otherMainTabsAndMissingListCannotAdmit",
+        "coldStartOnPersonalPagesCannotAdmit",
+        "incompleteOrForeignEvidenceCannotAdmit"
+      ]
     }
   ],
   "python": [

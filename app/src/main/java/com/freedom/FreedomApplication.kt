@@ -29,6 +29,7 @@ import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import com.freedom.business.privatemessages.createPrivateMessagesBusiness
 import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness
 import com.freedom.business.receivedgreetings.createReceivedGreetingsBusiness
+import com.freedom.business.nearbybrowse.createNearbyBrowseBusiness
 import com.freedom.business.receivedgreetings.GreetingConfiguration
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityDiagnosticKind
@@ -183,6 +184,7 @@ class FreedomApplication : Application() {
         check(runtimeImpl.register(createPrivateMessagesBusiness(runtimeImpl, conversationData, ::conversationTransaction)))
         check(runtimeImpl.register(createDynamicBrowsingBusiness(runtimeImpl, runtimeImpl, ocrOwner)))
         check(runtimeImpl.register(createReceivedGreetingsBusiness(runtimeImpl, conversationData, GreetingConfiguration(this), ::conversationTransaction)))
+        check(runtimeImpl.register(createNearbyBrowseBusiness()))
         AccessibilityAccess.installGestureHost { service, connectionGeneration ->
             val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
             runtimeImpl.bindGestureHost(connectionGeneration, engine)
