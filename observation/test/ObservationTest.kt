@@ -78,6 +78,47 @@ class ObservationTest {
         }
     }
 
+    @Test fun generatedIncidentUuidDoesNotBecomeSensitivePhoneText() {
+        val dir = Files.createTempDirectory("obs-incident-uuid").toFile()
+        try {
+            Observation(dir, FakeClock(), startWorker = false).use { observation ->
+                // Valid generated UUIDv4 whose numeric prefix matches the phone detector.
+                val id = "12345678-1234-4abc-8def-abcdefabcdef"
+                val parent = observation.submit(record()) as ObservationSubmission.Accepted
+                val scene = ObservationRecord(
+                    ObservationLevel.WARN, "runtime.foundation", "PAGE_FAULT_SCENE",
+                    ObservationResult.UNKNOWN,
+                    correlation = ObservationCorrelation(parentEventId = parent.eventId),
+                    attributes = mapOf("scene_incident_id" to id),
+                    nonSensitiveContentConfirmed = true
+                )
+                assertTrue(observation.submit(scene).isAccepted())
+                val event = observation.recent().last()
+                assertEquals(id, event.attributes["scene_incident_id"])
+                assertEquals(parent.eventId, event.correlation.parentEventId)
+                assertEquals(event, ObservationCodec.decode(ObservationCodec.encode(event)))
+                // No exception for untyped values, missing parent, another field/event,
+                // or sensitive free text even on a correctly typed scene.
+                val rejected = listOf(
+                    scene.copy(attributes = mapOf("scene_incident_id" to "415-555-0123")),
+                    scene.copy(attributes = mapOf("scene_incident_id" to "token=do-not-store")),
+                    scene.copy(correlation = ObservationCorrelation()),
+                    scene.copy(eventType = "other"),
+                    scene.copy(attributes = mapOf("mode" to id)),
+                    scene.copy(message = "Call 415 555 0123"),
+                    scene.copy(nonSensitiveContentConfirmed = false)
+                )
+                rejected.forEach { invalid ->
+                    assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                        (observation.submit(invalid) as ObservationSubmission.Rejected).reason)
+                }
+                assertEquals(2L, observation.stats().accepted)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun structuredEventRoundTripsAndRejectsSensitiveText() {
         val dir = Files.createTempDirectory("obs-codec").toFile()
         Observation(dir, FakeClock(), startWorker = false).use { observation ->

@@ -88,6 +88,7 @@
       "suite": "com.freedom.observation.ObservationTest",
       "cases": [
         "persistentAdmissionEvidenceIsDecidedByObservationNotRuntime",
+        "generatedIncidentUuidDoesNotBecomeSensitivePhoneText",
         "structuredEventRoundTripsAndRejectsSensitiveText",
         "accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection",
         "queueReservesCapacityForImportantEventsAndBoundsTimeline",
