@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main, 'work/gest-r1-dynamic-reading-20261209']
+    branches: [main]
   workflow_dispatch:
 
 permissions:

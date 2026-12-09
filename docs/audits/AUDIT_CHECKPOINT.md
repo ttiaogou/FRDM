@@ -1,7 +1,7 @@
 # Main 检查点
 
-## READ-R5 / GEST-R5 二次整合（CI_PENDING）
-- 已验证联合提交 `4a494b4ffbaa4fe7bf8c30d5279a45f7fc386fae` CI 48415243469 success。提交前 Main 新增 NODE-R2 三个提交，最新 `e2abdcd6e142e0f6e4f2b9654fcd9d4575c8bfbb`。保留全部 NODE-R2 源码、三项回归及治理记录；重新执行联合 CI，Main 尚未写入，真机 NOT_RUN。临时工作流不进入 Main。
+## READ-R5 / GEST-R5 二次整合（CI_PASS，Main CI_PENDING）
+- 已验证联合提交 `4a494b4ffbaa4fe7bf8c30d5279a45f7fc386fae` CI 48415243469 success。提交前 Main 新增 NODE-R2 三个提交，最新 `e2abdcd6e142e0f6e4f2b9654fcd9d4575c8bfbb`。保留全部 NODE-R2 源码、三项回归及治理记录；二次整合 `a3eb30500c05682c710fa2adccadbbd9d51d2850` CI 48416296450 success：架构门禁、业务及动作安全回归、主程序与 OCR APK 构建和发布检查通过，CodeQL 按原配置跳过。用户授权合入，正式交付树恢复 Main 原 workflow（blob `07555b81b40e4e920f7143737487b5ff2ad0e82a`），生产代码及测试与已验证版本完全相同。正式 Main CI_PENDING，真机 NOT_RUN，不核销。
 
 ## NODE-R2 普通节点树与普通日志存储隔离（候选 CI_PENDING）
 - Main 基线 `67b3b501b0f2ea4ceeccc072ff97bde32fbdacdd`，基线 CI 48410104153 success。完整阅读 AGENTS、00/01/03/11/12/13/14/15、持续架构治理与业务保护规范；未修改规范、业务流程、截图采集或手势。
@@ -9,7 +9,7 @@
 - 单一故障归档、时间线、事件ID/序号和统一ZIP不变。故障冻结/迟到转移、导出快照与清理、初始化封存等共享操作固定先取日志锁后取节点锁，不在节点锁内逆向获取日志锁；只有已确认故障的迟到节点才进入原故障归档。原会话级导出保护及导出可能阻止滚动尚未解除，属于NODE-R3；磁盘物理I/O仍共享，不声称每份节点都保存或设备压力完全隔离。
 - B05 新增3项独立失败边界：普通附件容量压力不淘汰节点、节点容量压力不淘汰普通证据且重启保留、双方正常写入在对方持锁时均可完成。原B05及所有门禁保留。源码候选CI_PENDING；真机NOT_RUN，未核销。临时验证配置不进入Main。
 
-## READ-R5 / GEST-R5 联合整合验证（CI_PENDING）
+## READ-R5 / GEST-R5 首次联合整合验证（CI_PASS：4a494b4 / 48415243469）
 - 固定 Main `67b3b501b0f2ea4ceeccc072ff97bde32fbdacdd`（并行21提交），施工 `4634bf06461afb490ff7f1f88eb3dde5f6b115d6`（独立14提交，R4 CI 48413766937 success），共同基线 `8283f93aac5551bc3a9ac58be4c25edabd01855d`。基于 Main 保留 CAP-G/CAP-R/NODE-R 全部成果，仅合入 GEST 与 READ 差异。无障碍选定窗口复核、查询诊断与截图诊断并存；不复活已退役 targetWindows/截图查询准入槽；保留 Main 当前截图结果、独立观测存储和原隐私规则。测试登记按三方增删合并；临时 workflow 仅用于施工分支，最终合入时恢复 Main 原文件。
 - GEST-R1/R2 CI 48395967905、R3 48397378818、R4 48400078455、R4A 48401231914 success；READ-R1 48408850884、R2 48409745122、R3 48411276266、底部退役 48412476142、R4 48413766937 success。最终整合重新执行原架构门禁、全部登记回归、独立退役构建及 APK 配对构建签名。真机 NOT_RUN、附近业务未接入，Main 尚未写入。
 
