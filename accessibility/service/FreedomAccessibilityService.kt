@@ -21,7 +21,6 @@ class FreedomAccessibilityService : AccessibilityService() {
     companion object {
         private val connection = AccessibilityConnection<FreedomAccessibilityService>()
         private val queryAdmission = QueryAdmission()
-        private val screenshotAdmission = QueryAdmission()
 
         // Process-wide capacity also covers retiring callbacks from a replaced service.
         private val dispatcher = AccessibilityEventDispatcher()
@@ -285,11 +284,11 @@ class FreedomAccessibilityService : AccessibilityService() {
         private fun <T> read(
             topologyOnly: Boolean = false,
             purpose: CapturePurpose = CapturePurpose.BUSINESS,
-            admission: QueryAdmission = queryAdmission,
+            screenshotRequest: Boolean = false,
             block: (WindowQuery) -> AccessibilityReadResult<T>
         ): AccessibilityReadResult<T> {
             val scope = connection.snapshot()
-            val result = readCurrent(scope, topologyOnly, purpose, admission, block)
+            val result = readCurrent(scope, topologyOnly, purpose, screenshotRequest, block)
             when (result) {
                 is AccessibilityReadResult.Rejected -> diagnostics.emit(
                     AccessibilityDiagnostic(
@@ -312,7 +311,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             scope: AccessibilityConnection.Snapshot<FreedomAccessibilityService>,
             topologyOnly: Boolean,
             purpose: CapturePurpose,
-            admission: QueryAdmission,
+            screenshotRequest: Boolean,
             block: (WindowQuery) -> AccessibilityReadResult<T>
         ): AccessibilityReadResult<T> {
             scope.rejection(authorization(context))?.let { return AccessibilityReadResult.Rejected(it) }
@@ -320,7 +319,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 return AccessibilityReadResult.Rejected(ReadRejection.CALLER_THREAD)
             val service = scope.owner ?: return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
             val target = scope.target ?: return AccessibilityReadResult.Rejected(ReadRejection.NOT_CONFIGURED)
-            return admission.run {
+            return queryAdmission.run(purpose, screenshotRequest) {
                 // The actual WindowQuery still checks topology, package and obstruction.
                 val revisionSource = if (topologyOnly) service.windowTopologyRevision else service.windowRevision
                 val revision = revisionSource.get()
@@ -379,7 +378,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                         now.windowTopologyRevision == start.windowTopologyRevision)
             }
             var image: WindowImage? = null
-            val result = read(purpose = purpose, admission = screenshotAdmission) { query ->
+            val result = read(purpose = purpose, screenshotRequest = true) { query ->
                 val value = query.captureWindow(expected, region, purpose, ::currentCaptureScope)
                 if (value is AccessibilityReadResult.Success) image = value.value
                 value

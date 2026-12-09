@@ -1,12 +1,9 @@
 # Main 检查点
 
-## CAP-02 截图能力独立化（CI_PENDING）
-- 基线 `4ab9ee68d7c9adfcc77a97977f6c8e59347b015b`，CAP-01 CI 48231759247 success，设备完整树未验收。独立 `accessibility/screenshot/ScreenshotCapture.kt` 为唯一平台截图位置，原 WindowQuery 平台截图实现退役，保留真实目标与业务截图校验。Android 12 系统显示截图对局部未知/外部遮挡范围先遮蔽再交付，全部遮挡或捕获期间隐私范围变更明确拒绝；无业务动作权、无新重试，保留系统安全和超时。
-- 截图单在途槽与原普通读槽分开，不因等待截图回调占用业务查询；原 A04/A01 测试增加范围裁剪、独立槽及禁止旧位置截图断言。观测记录实际遮蔽区域数量，部分截图不标完整。CI_PENDING，真机截图、CAP-03 全链路验证及剩余取证节点竞争待核；临时 CI 配置禁止合入 main。
-
-## CAP-01 节点采集能力独立化（CI_PENDING）
-- 基线 `327be5349f187cc6cc3aa5125f1fc457ebf34d7e`，Main CI 48222003990 success；不基于被撤销的 OBS-R1 候选。参考 AutoJs6 370节点/25层 vs 旧 FRDM 140节点/6层，PP-DEV 配置含非重要视图标志；Main XML 与运行配置均缺失该标志。候选修正两处；唯一整树遍历迁入 `accessibility/capture/NodeCapture.kt`，删除 WindowQuery 原递归实现。保留目标、权限、修订、预算、文本隐私及编辑器原校验；原始子节点数量、索引、深度、父坐标、焦点、勾选、动作 ID 和集合属性通过既有宿主传递并序列化；不新增线程、插件、模块或重试。
-- 原 A04/B05 断言扩充，A01 原入口门禁增补专属目录、配置与禁止采集写入；CI_PENDING，Android 12 真实同页完整树对照、业务兼容及节点动态变化 NOT_RUN；截图及资源隔离留 CAP-02/03，未核销。
+## CAP-01–03 基础采集能力独立化（CAP-03 CI_PENDING）
+- CAP-01 候选 4ab9ee68d7c9adfcc77a97977f6c8e59347b015b，CI 48231759247 success；CAP-02 候选 f298a4c379ea2a826e8954b30ceec06e962cd074，CI 48233347214 success；均未合入 Main，设备 NOT_RUN。修复 XML 与动态非重要视图配置，唯一整树遍历及原始结构属性位于 capture；唯一系统截图位于 screenshot，API30–33 目标范围与局部遮蔽、API34+窗口截图；旧实现同步退役。
+- CAP-03 收敛原 QueryAdmission 为业务查询/编辑器、故障窗口及节点查询、系统截图三条进程级单在途槽；原权限、连接、目标、业务页面及动作校验不变；不新增重试、线程或管理器。A04 原并发用例增加实际准入选择、双向隔离、同槽 BUSY 及异常释放验证；系统截图仍共享平台资源，不承诺并发截图成功。
+- 真实调用链：runtime 页面观察 -> AccessibilityClient.nodeSnapshot -> WindowQuery -> capture；runtime 授权 OCR 截图 -> captureWindow -> screenshot；App 故障上下文 -> readFaultScene -> 相同两采集入口 -> observation 附件。InspectorPreview 仍为既有纯视觉示例，未接入真实节点，不属于本次基础采集验收，不擅改 UI。现有 A01 唯一入口/旧位置禁止规则保留。CI_PENDING；Android 12 同静止页与 AutoJs6 对照、开关悬浮窗截图及业务运行下取证不阻断待真机验证，未核销。
 
 ## MAIN-OBS-001 / OBS-F01–07 故障现场取证根因修复候选
 - 基线 `3adb982e7c97dd5d3b24dcc6d4becb863a0155d8`；真机 ZIP 20261209_102324：7次现场记录，2份独立节点树（无文本），0张截图；3次 PRE_CAPTURE/NOT_TARGET、1次 TARGET_WINDOW/STALE、3次 FAULT_SCOPE/STALE；无容量或写入丢失。

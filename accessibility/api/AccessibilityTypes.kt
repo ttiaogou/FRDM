@@ -243,7 +243,8 @@ interface AccessibilityClient {
 
     fun eventStats(): AccessibilityReadResult<EventDeliveryStats>
 
-    /** Synchronous platform reads: call off the Android main thread. Node/window queries and screenshots have separate bounded in-flight slots. */
+    /** Synchronous platform reads: call off the Android main thread. Business queries,
+     * fault-evidence queries and the shared platform screenshot channel each have a bounded slot. */
     fun activeWindow(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<WindowSnapshot>
 
     fun targetWindows(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<List<WindowSnapshot>>

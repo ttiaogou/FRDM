@@ -122,14 +122,36 @@ class AccessibilityQueryTest {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
                 admission.run { AccessibilityReadResult.Success(2) })
-            val independent = QueryAdmission()
+            // Exercise the same process-wide admission selection as the real service.
             assertEquals(AccessibilityReadResult.Success(4),
-                independent.run { AccessibilityReadResult.Success(4) })
+                admission.run(CapturePurpose.FAULT_EVIDENCE) {
+                    assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+                        admission.run(CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(0) })
+                    assertEquals(AccessibilityReadResult.Success(5),
+                        admission.run(CapturePurpose.FAULT_EVIDENCE, screenshotRequest = true) {
+                            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+                                admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(0) })
+                            AccessibilityReadResult.Success(5)
+                        })
+                    AccessibilityReadResult.Success(4)
+                })
         } finally { release.countDown(); worker.join(3000) }
         assertFalse(worker.isAlive)
         assertEquals(AccessibilityReadResult.Success(1), result.get())
         assertTrue(runCatching { admission.run<Int> { error("platform failure") } }.isFailure)
         assertEquals(AccessibilityReadResult.Success(3), admission.run { AccessibilityReadResult.Success(3) })
+        assertEquals(AccessibilityReadResult.Success(6),
+            admission.run(CapturePurpose.FAULT_EVIDENCE) {
+                assertEquals(AccessibilityReadResult.Success(7), admission.run { AccessibilityReadResult.Success(7) })
+                AccessibilityReadResult.Success(6)
+            })
+        assertTrue(runCatching {
+            admission.run<Int>(CapturePurpose.FAULT_EVIDENCE) { error("evidence failure") }
+        }.isFailure)
+        assertEquals(AccessibilityReadResult.Success(8),
+            admission.run(CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(8) })
+        assertEquals(AccessibilityReadResult.Success(9),
+            admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(9) })
     }
 
     @Test fun foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot() {

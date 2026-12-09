@@ -1,14 +1,28 @@
 package com.freedom.accessibility.query
 
 import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.CapturePurpose
 import com.freedom.accessibility.api.ReadRejection
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** No waiting queue: one platform query for the entire process, including reconnects. */
+/** Process-wide bounded admission, including reconnects. Read-only evidence never
+ * occupies the business query/editor slot. The platform screenshot channel remains
+ * single in-flight across purposes. No waiting queue or automatic retry. */
 internal class QueryAdmission {
-    private val busy = AtomicBoolean(false)
+    private val business = AtomicBoolean(false)
+    private val evidence = AtomicBoolean(false)
+    private val screenshot = AtomicBoolean(false)
 
-    fun <T> run(block: () -> AccessibilityReadResult<T>): AccessibilityReadResult<T> {
+    fun <T> run(
+        purpose: CapturePurpose = CapturePurpose.BUSINESS,
+        screenshotRequest: Boolean = false,
+        block: () -> AccessibilityReadResult<T>
+    ): AccessibilityReadResult<T> {
+        val busy = when {
+            screenshotRequest -> screenshot
+            purpose == CapturePurpose.FAULT_EVIDENCE -> evidence
+            else -> business
+        }
         if (!busy.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
         return try {
             block()
