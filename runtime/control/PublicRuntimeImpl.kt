@@ -79,6 +79,31 @@ class PublicRuntimeImpl(
 
     private var pendingAction: PendingAction? = null
 
+    /** A bounded two-action closing route belongs to the existing root operation slot. */
+    private class ClosingNavigation(
+        val owner: OperationLease,
+        val sourceWindow: WindowSnapshot,
+        val connectionGeneration: Long,
+        val configurationGeneration: Long,
+        val destination: String,
+        val locate: (PageSnapshot) -> ScreenBounds?,
+        val firstId: String,
+        val expiresAt: Long
+    ) {
+        var firstCompleted = false
+        var destinationVersion: Long? = null
+        var secondId: String? = null
+        var secondCompleted = false
+        fun expired() = System.nanoTime() - expiresAt >= 0L
+        fun sameWindow(evidence: PageSnapshot) =
+            evidence.window.windowId == sourceWindow.windowId &&
+                evidence.window.packageName == sourceWindow.packageName &&
+                evidence.connectionGeneration == connectionGeneration &&
+                evidence.configurationGeneration == configurationGeneration
+    }
+
+    private var closingNavigation: ClosingNavigation? = null
+
     // One bounded retry checkpoint for a genuinely undispatched action, scoped to its
     // original leaf and window. Own visualization events are not evidence of recovery.
     private data class UndispatchedRetry(
@@ -435,6 +460,7 @@ class PublicRuntimeImpl(
             executionThread?.interrupt()
         }
         lease = null
+        closingNavigation = null
         undispatchedRetry = null
         children.clear()
         returning = null
@@ -501,6 +527,10 @@ class PublicRuntimeImpl(
             invalidateLocked()
         }
         platform = now
+        if (closingNavigation?.expired() == true) {
+            clearOwnershipLocked("CLOSING_NAVIGATION_EXPIRED", RuntimeRoundOutcome.DEFERRED)
+            invalidateLocked()
+        }
         if (previous?.scope() != now.scope()) factLocked(
             RuntimeFactKind.PLATFORM_CHANGED,
             if (now.rejection() == null) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.UNKNOWN,
@@ -848,14 +878,14 @@ class PublicRuntimeImpl(
             val current = lease ?: return
             if (page !== evidence || businesses.size < 2) return
             Triple(current, businesses.values.filter { it.id != current.businessId },
-                businesses[current.businessId]?.takeIf { children.isEmpty() && pendingAction == null && returning == null })
+                businesses[current.businessId]?.takeIf { children.isEmpty() && pendingAction == null && returning == null && closingNavigation == null })
         }
-        val matched = alternatives.any { business ->
+        val matched = alternatives.filter { business ->
             runCatching { business.admissionRejection(evidence) }.let {
                 it.isSuccess && (it.getOrNull() == null || it.getOrNull() == "ADMISSION_IDLE")
             }
         }
-        if (!matched) return
+        if (matched.isEmpty()) return
         val reported = reporter?.let { runCatching { it.roundOutcomeOnHandoff(owner, evidence) }.getOrNull() }
         synchronized(lock) {
             if (!currentRun(evidence.generation)) return
@@ -863,6 +893,23 @@ class PublicRuntimeImpl(
             reconcileLocked(status)
             if (page !== evidence || lease !== owner) return
             if (alternatives.any { businesses[it.id] !== it }) return
+            val closing = closingNavigation
+            if (closing != null && closing.owner === owner && !closing.expired() &&
+                closing.firstCompleted && closing.sameWindow(evidence) &&
+                matched.singleOrNull()?.id == closing.destination &&
+                ownsLocked(owner) && pendingAction == null && freshEvidenceLocked(evidence, status)
+            ) {
+                if (!closing.secondCompleted) {
+                    // Only the next exact declared control can consume this version.
+                    closing.destinationVersion = evidence.version
+                    return
+                }
+                clearOwnershipLocked("CLOSING_NAVIGATION_COMPLETE", RuntimeRoundOutcome.COMPLETE)
+                lastUnavailable = null
+                retry = 0
+                scheduleLocked(0)
+                return
+            }
             val outcome = reported.takeIf {
                 reporter != null && businesses[owner.businessId] === reporter &&
                     ownsLocked(owner) && pendingAction == null && freshEvidenceLocked(evidence, status)
@@ -1021,6 +1068,7 @@ class PublicRuntimeImpl(
             if (!running) return null
             reconcileLocked(now)
             if (!ownsLocked(parent) ||
+                closingNavigation != null ||
                 pendingAction != null ||
                 page?.version != pageVersion ||
                 child is RuntimeBusiness ||
@@ -1203,6 +1251,8 @@ class PublicRuntimeImpl(
             now.target?.packageName != action.page.window.packageName
         ) return "STALE_AUTHORIZATION"
 
+        if (closingNavigation?.let { it.owner === action.authorization && it.expired() } == true)
+            return "CLOSING_NAVIGATION_EXPIRED"
         if (segmentIndex == 0) {
             if (!freshEvidenceLocked(action.page, now))
                 return "STALE_PAGE"
@@ -1400,7 +1450,33 @@ class PublicRuntimeImpl(
         authorization: OperationAuthorization,
         pageVersion: Long,
         request: GestureIntentRequest
+    ): ActionResult = submit(authorization, pageVersion, request, null)
+
+    override fun submitClosingNavigation(
+        lease: OperationLease,
+        pageVersion: Long,
+        request: GestureIntentRequest,
+        destinationBusinessId: String,
+        locateContinuation: (PageSnapshot) -> ScreenBounds?
+    ): ActionResult = submit(lease, pageVersion, request, destinationBusinessId to locateContinuation)
+
+    private fun submit(
+        authorization: OperationAuthorization,
+        pageVersion: Long,
+        request: GestureIntentRequest,
+        route: Pair<String, (PageSnapshot) -> ScreenBounds?>?
     ): ActionResult {
+        // Business-owned component projection runs outside the authority lock.
+        val candidate = synchronized(lock) {
+            closingNavigation?.let { closing ->
+                closing to page?.takeIf { it.version == pageVersion && closing.destinationVersion == it.version }
+            }
+        }
+        val expected = if (route != null && request.intent is GestureIntent.DoubleTap) {
+            candidate?.let { (closing, evidence) ->
+                evidence?.let { runCatching { closing.locate(it) }.getOrNull() }
+            }
+        } else null
         val reservation = synchronized(lock) {
             val now = accessibility.status()
             if (!running) return rejectAction(ActionResult.Reason.NOT_RUNNING, authorization, request, pageVersion)
@@ -1423,6 +1499,22 @@ class PublicRuntimeImpl(
                 ?: return rejectAction(ActionResult.Reason.NOT_CURRENT_OWNER, authorization, request, pageVersion)
             val area = actionArea(request, evidence.window)
                 ?: return rejectAction(ActionResult.Reason.STALE_PAGE, authorization, request, pageVersion)
+            val closing = closingNavigation
+            if (closing != null) {
+                val intent = request.intent as? GestureIntent.DoubleTap
+                if (route == null || closing.owner !== authorization || route.first != closing.destination ||
+                    candidate == null || candidate.first !== closing || candidate.second !== evidence ||
+                    !closing.firstCompleted || closing.secondId != null || closing.expired() ||
+                    closing.destinationVersion != evidence.version || !closing.sameWindow(evidence) ||
+                    intent == null || expected == null || area != expected ||
+                    intent.preferredBounds != intent.targetBounds
+                ) return rejectAction(ActionResult.Reason.NOT_AVAILABLE, authorization, request, pageVersion)
+            } else if (route != null) {
+                if (authorization !is OperationLease || request.intent !is GestureIntent.Tap ||
+                    route.first == authorization.businessId || route.first !in businesses ||
+                    candidate != null
+                ) return rejectAction(ActionResult.Reason.NOT_AVAILABLE, authorization, request, pageVersion)
+            }
             val wait = undispatchedRetry
             if (wait != null && wait.owner === authorization && wait.window == evidence.window &&
                 wait.intent == request.intent && remainingRetryMillis(wait) > 0L
@@ -1432,6 +1524,15 @@ class PublicRuntimeImpl(
                 return ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
             }
             if (executionThread === Thread.currentThread()) deferredRetry = null
+            if (route != null) {
+                if (closing == null) {
+                    closingNavigation = ClosingNavigation(authorization as OperationLease, evidence.window,
+                        evidence.connectionGeneration, evidence.configurationGeneration, route.first,
+                        route.second, request.id, System.nanoTime() + TimeUnit.SECONDS.toNanos(30))
+                } else {
+                    closing.secondId = request.id
+                }
+            }
             PendingAction(authorization, owner, host, evidence, request, area, authorization.rootTaskId).also {
                 pendingAction = it
                 actionFactLocked(it, RuntimeFactKind.ACTION_REQUESTED)
@@ -1466,11 +1567,32 @@ class PublicRuntimeImpl(
                 reservation, RuntimeFactKind.ACTION_SUBMISSION,
                 RuntimeFactOutcome.FAILURE, "ENGINE_REJECTED", missing = true
             )
-            if (!accepted && pendingAction === reservation) pendingAction = null
+            if (!accepted && pendingAction === reservation) {
+                pendingAction = null
+                settleClosingNavigationLocked(reservation, GestureStatus.NOT_DISPATCHED)
+            }
         }
         if (accepted && synchronized(lock) { reservation.cancelRequested })
             runCatching { reservation.host.api.cancel(request.id) }
         return if (accepted) ActionResult.Submitted(request.id) else ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
+    }
+
+    private fun settleClosingNavigationLocked(action: PendingAction, result: GestureStatus) {
+        val closing = closingNavigation ?: return
+        if (closing.owner !== action.authorization) return
+        val completed = result == GestureStatus.COMPLETED && action.dispatchTopologyRevision != null
+        when (action.request.id) {
+            closing.firstId -> if (completed) closing.firstCompleted = true
+                else closingNavigation = null
+            closing.secondId -> when {
+                completed -> closing.secondCompleted = true
+                result == GestureStatus.NOT_DISPATCHED && action.dispatchTopologyRevision == null -> {
+                    closing.secondId = null
+                    closing.destinationVersion = null
+                }
+                else -> closingNavigation = null
+            }
+        }
     }
 
     private fun handleActionResult(
@@ -1481,6 +1603,7 @@ class PublicRuntimeImpl(
             if (pendingAction !== action || result.id != action.request.id || action.reported) return
             action.reported = true
             action.unknown = result.status == GestureStatus.UNKNOWN
+            settleClosingNavigationLocked(action, result.status)
             val confirmed = result.faultConfirmed
             actionFactLocked(
                 action, RuntimeFactKind.ACTION_RESULT,

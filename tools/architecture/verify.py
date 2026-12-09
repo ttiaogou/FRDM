@@ -191,7 +191,9 @@ def execution_public_symbols(path, source):
         "transactions/navigation/MessageInbox.kt": {"messageInboxWorkspace"},
         "business/private-messages/main/PrivateMessagesBusiness.kt": {"createPrivateMessagesBusiness"},
         "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt": {"createDynamicBrowsingBusiness"},
+        "business/nearby-browse/main/NearbyBrowseBusiness.kt": {"createNearbyBrowseBusiness"},
         "transactions/navigation/Navigation.kt": {"ComponentReturn", "createComponentReturn"},
+        "transactions/profile/ProfileTransaction.kt": {"ProfileVisitTransaction", "createProfileVisitTransaction"},
         "transactions/conversation/ConversationTransaction.kt": {"ConversationEntry", "ConversationOutcome", "ConversationResult",
                                                                   "ConversationTransaction", "createConversationTransaction"},
         "transactions/message/MessageTransaction.kt": {"ConversationProof", "MessageTarget", "MessageMode", "MessageRequest",
@@ -424,6 +426,7 @@ def architecture(root):
     private_messages_boundary(root)
     reading_boundary(root)
     dynamic_browsing_boundary(root)
+    nearby_browse_boundary(root)
     paths = tracked_paths(root)
     received_greetings_boundary(root, paths)
     module_graph_boundary(root, paths)
@@ -713,7 +716,7 @@ def runtime_capability_boundary(root, paths):
         "PageAccess": {"refreshPage", "isCurrent"},
         "EditorRuntime": {"operateEditor"},
         "CaptureRuntime": {"capturePage"},
-        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "reportPageFact", "reportWaitFact", "gestureCoordinates"},
+        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "submitClosingNavigation", "reportPageFact", "reportWaitFact", "gestureCoordinates"},
     }.items():
         match = re.search(r"\binterface\s+" + contract + r"\b[^{}]*\{([^{}]*)\}", api, re.S)
         assert match is not None, f"Missing runtime capability: {contract}"
@@ -742,6 +745,8 @@ def runtime_capability_boundary(root, paths):
             assert not re.search(r"\bPublicRuntime\b", code), f"Business capability bypass: {path}"
         if path.startswith("business/"):
             assert not re.search(r"\boverride\s+val\s+automatic\b", code), f"Production business cannot opt out of execution: {path}"
+        if path != "business/nearby-browse/main/NearbyBrowseBusiness.kt":
+            assert not re.search(r"\bsubmitClosingNavigation\b", code), f"Unapproved closing-navigation consumer: {path}"
         if path != RUNTIME_HOST:
             assert not re.search(r"\b(?:PageAccess|PageEvidence)\b", code), f"Direct shared runtime base capability bypass: {path}"
 
@@ -1163,6 +1168,39 @@ def received_greetings_boundary(root, paths):
     assert (module / "test/fixtures/greeting-history.tsv").is_file(), "Missing anonymized greeting history sample"
 
 
+def nearby_browse_boundary(root):
+    """Nearby entry remains physically independent and is registered only by the process host."""
+    module = root / "business/nearby-browse"
+    settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
+    app = (root / "app/build.gradle").read_text(encoding="utf-8")
+    host = root / RUNTIME_HOST
+    outside = [path for path in root.rglob("*.kt")
+               if "build" not in path.relative_to(root).parts and not test_source(path.relative_to(root).as_posix())
+               and not path.is_relative_to(module)
+               and re.search(r"\b(?:NearbyBrowseBusiness|createNearbyBrowseBusiness|NearbyPage)\b|com\.freedom\.business\.nearbybrowse\.",
+                             code_without_comments(path.read_text(encoding="utf-8")))]
+    if not module.exists():
+        assert '":nearby-browse"' not in settings and "project(':nearby-browse')" not in app, "Nearby removal leaves build registration"
+        assert not outside, "Nearby removal leaves production references"
+        return
+    assert outside == [host], "Nearby may be referenced only by the process host"
+    host_code = code_without_comments(host.read_text(encoding="utf-8"))
+    assert len(re.findall(r"\bcreateNearbyBrowseBusiness\s*\(", host_code)) == 1, "Nearby must have one process registration"
+    assert re.search(r"runtimeImpl\.register\(\s*createNearbyBrowseBusiness\(runtimeImpl\)\s*\{", host_code), "Nearby not registered"
+    required = {module / "main/NearbyPage.kt", module / "main/NearbyBrowseBusiness.kt"}
+    sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
+    assert required <= sources, "Missing nearby entry"
+    for path in sources:
+        assert path.relative_to(module).parts[0] == "main", "Nearby source ownership"
+        source = code_without_comments(path.read_text(encoding="utf-8"))
+        for imported in re.findall(r"^import\s+([\w.]+)", source, re.M):
+            assert imported.startswith(("com.freedom.accessibility.api.", "com.freedom.runtime.api.",
+                                        "com.freedom.business.nearbybrowse.")) or (path.name == "NearbyBrowseBusiness.kt" and (imported.startswith(("com.freedom.core.accessibility.gesture.", "com.freedom.gesture.api.")) or imported in {"com.freedom.core.accessibility.api.ScreenRect", "com.freedom.transactions.navigation.ComponentReturn", "com.freedom.transactions.navigation.createComponentReturn", "com.freedom.transactions.profile.ProfileVisitTransaction", "java.util.UUID", "kotlin.random.Random"})), f"Nearby dependency bypass: {path}: {imported}"
+        if path.name == "NearbyPage.kt":
+            assert not re.search(r"\b(?:PublicRuntime|OperationLease|submitAction|authorizeChild)\b", source), "Nearby page parser must remain read-only"
+    assert (module / "test/NearbyPageTest.kt").is_file(), "Missing nearby admission protection"
+
+
 def business_capability_boundary(root, paths):
     """Keep the host's construction-only role and hide business/transaction implementations."""
     pm = "business/private-messages/main/PrivateMessagesBusiness.kt"
@@ -1188,6 +1226,15 @@ def business_capability_boundary(root, paths):
             assert not re.search(r"\b(?:DynamicReadingTransaction|DynamicText|DynamicReadingPage|PersonalDynamicTransaction|PersonalFeed|ListActiveTime)\b", source), f"Shared dynamic implementation bypass: {path}"
         if not path.startswith("transactions/") and path not in {RUNTIME_HOST, "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"}:
             assert not re.search(r"\b(?:DynamicDetailTransaction|createDynamicDetailTransaction)\b", source), f"Shared dynamic capability bypass: {path}"
+        if path == "transactions/profile/ProfileTransaction.kt":
+            match = re.search(r"^interface ProfileVisitTransaction\s*:\s*RuntimeTransaction\s*\{([\s\S]*?)^\}", source, re.M)
+            assert match is not None and set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == {"advance"}, "Profile visit capability expansion"
+            assert re.search(r"^internal class ProfileTransaction\b", source, re.M), "Profile implementation exposed"
+        elif not path.startswith("transactions/"):
+            if path != RUNTIME_HOST:
+                assert not re.search(r"\bcreateProfileVisitTransaction\b", source), f"Profile factory bypass: {path}"
+            if path != "business/nearby-browse/main/NearbyBrowseBusiness.kt":
+                assert not re.search(r"\bProfileVisitTransaction\b", source), f"Profile visit execution bypass: {path}"
         if path == "transactions/navigation/Navigation.kt":
             match = re.search(r"^interface ComponentReturn\s*\{([\s\S]*?)^\}", source, re.M)
             assert match is not None and set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == {"onActionResult", "returnTo"}, "Component return capability expansion"
@@ -1195,7 +1242,7 @@ def business_capability_boundary(root, paths):
         else:
             assert not re.search(r"\bComponentReturnImpl\b", source), f"Navigation implementation bypass: {path}"
             if path not in {"transactions/dynamic/DynamicReadingTransaction.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt",
-                            "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"}:
+                            "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt", "business/nearby-browse/main/NearbyBrowseBusiness.kt"}:
                 assert not re.search(r"\b(?:ComponentReturn|createComponentReturn)\b", source), f"Component return access bypass: {path}"
         if path not in {"transactions/navigation/MessageInbox.kt", "business/private-messages/main/Inbox.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
             assert not re.search(r"\bmessageInboxWorkspace\b", source), f"Message inbox recognition bypass: {path}"
@@ -1248,17 +1295,19 @@ MODULE_DEPENDENCIES = {
     ":private-messages": (":runtime", ":accessibility", ":gesture", ":transactions", ":conversation"),
     ":received-greetings": (":runtime", ":accessibility", ":conversation", ":gesture", ":transactions"),
     ":dynamic-browsing": (":runtime", ":accessibility", ":gesture", ":transactions", ":ocr", ":reading"),
+    ":nearby-browse": (":runtime", ":accessibility", ":transactions", ":gesture"),
     ":reading": (),
     ":ocr-plugin-api": (),
     ":ocr-plugin": (":ocr-plugin-api",),
     ":ocr": (":ocr-plugin-api",),
     ":app": (":accessibility", ":observation", ":runtime", ":input", ":message", ":ai", ":conversation",
-             ":transactions", ":private-messages", ":dynamic-browsing", ":received-greetings", ":gesture", ":ocr"),
+             ":transactions", ":private-messages", ":dynamic-browsing", ":received-greetings", ":nearby-browse", ":gesture", ":ocr"),
 }
 BUSINESS_DIRECTORIES = {
     ":private-messages": "business/private-messages",
     ":received-greetings": "business/received-greetings",
     ":dynamic-browsing": "business/dynamic-browsing",
+    ":nearby-browse": "business/nearby-browse",
 }
 
 
