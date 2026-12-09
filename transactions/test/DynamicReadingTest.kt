@@ -118,6 +118,40 @@ class DynamicReadingTest {
         check(video.viewport == null && video.body.isEmpty())
     }
 
+    @Test fun detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers() {
+        val image = fixture("image-rich")
+        val hiddenControls = image.transform { node ->
+            if (node.viewId?.substringAfterLast('/') in setOf("include_feed_top", "include_feed_img_close",
+                    "include_feed_tv_index", "include_feed_function_layout", "include_feed_comment_container"))
+                node.copyNode(visible = false, enabled = false, bounds = ScreenBounds(0, 0, 0, 0))
+            else node
+        }
+        val surface = checkNotNull(DynamicReadingPage.read(snapshot(hiddenControls)))
+        check(surface.kind == ReadingKind.IMAGE && surface.close == null && surface.commentControl == null)
+        check(surface.position?.current == 8 && surface.viewport != null)
+        val noSwipe = hiddenControls.transform { node ->
+            if (node.viewId?.endsWith("/viewpager") == true) node.copyNode(enabled = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(noSwipe))?.let { it.kind == ReadingKind.IMAGE && it.viewport == null } == true)
+        val video = fixture("video").transform { node ->
+            if (node.viewId?.endsWith("/lua_global_media_view") == true)
+                node.copyNode(visible = false, enabled = false, bounds = ScreenBounds(0, 0, 0, 0))
+            else node
+        }
+        check(DynamicReadingPage.read(snapshot(video))?.kind == ReadingKind.VIDEO)
+        val ordinary = fixture("detail-many").transform { node ->
+            if (node.bounds == ScreenBounds(30, 72, 92, 144))
+                node.copyNode(visible = false, enabled = false, bounds = ScreenBounds(0, 0, 0, 0))
+            else node
+        }
+        check(DynamicReadingPage.read(snapshot(ordinary))?.let { it.kind == ReadingKind.ORDINARY && it.close == null } == true)
+        val bare = image.transform { node ->
+            if (node.viewId?.endsWith("/imagebrowser_iv_switcher") == true) node.copyNode(children = emptyList()) else node
+        }
+        check(DynamicReadingPage.read(snapshot(bare)) == null)
+        check(DynamicReadingPage.read(snapshot(image, partial = ReadRejection.BUDGET_NODES)) == null)
+    }
+
     /** The real child and shared return consume a controlled runtime capability; no platform actions. */
     private inner class DetailHarness(private val detail: String, private val captureDelay: Long = 0L) {
         var now = 1_000L
@@ -131,6 +165,8 @@ class DynamicReadingTest {
         }
         var active = true
         var outcome: ChildResult? = null
+        var modifyDetail: (NodeSnapshot) -> NodeSnapshot = { it }
+        val faults = mutableListOf<String>()
         val requests = mutableListOf<GestureIntentRequest>()
         lateinit var child: DynamicReadingTransaction
         lateinit var auth: ChildAuthorization
@@ -139,7 +175,8 @@ class DynamicReadingTest {
                 "isCurrent" -> active && args[0] === auth
                 "isPageCurrent" -> active && args[0] === auth && args[1] === evidence
                 "refreshPage" -> {
-                    val page = snapshot(fixture(scene), ++sequence, now)
+                    val raw = fixture(scene)
+                    val page = snapshot(if (scene == "feed") raw else modifyDetail(raw), ++sequence, now)
                     evidence = page
                     AccessibilityReadResult.Success(page)
                 }
@@ -173,7 +210,7 @@ class DynamicReadingTest {
                     active = false
                     true
                 }
-                "reportPageFault" -> Unit
+                "reportPageFault" -> { faults += args[1] as String; Unit }
                 else -> error("Unexpected detail runtime call")
             }
         } as PublicRuntime
@@ -245,6 +282,26 @@ class DynamicReadingTest {
         check(noComments.requests.size == 2)
     }
 
+    @Test fun imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable() {
+        val h = DetailHarness("image-rich")
+        h.advance()
+        h.modifyDetail = { root -> root.transform { node ->
+            if (node.viewId?.substringAfterLast('/') in setOf("include_feed_top", "include_feed_img_close",
+                    "include_feed_tv_index")) node.copyNode(visible = false, enabled = false,
+                bounds = ScreenBounds(0, 0, 0, 0)) else node
+        } }
+        h.advance()
+        check(h.faults.all { it == "DYNAMIC_CAPTURE_UNAVAILABLE" } && h.outcome == null)
+        h.modifyDetail = { it }
+        h.now += 60_000
+        h.advance()
+        h.advance()
+        h.now += 20_000
+        h.advance()
+        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.faults.all { it == "DYNAMIC_CAPTURE_UNAVAILABLE" })
+    }
+
     @Test fun ocrPreparationDoesNotConsumeApprovedReadingInterval() {
         val h = DetailHarness("detail-many", captureDelay = 60_001L)
         h.advance()
@@ -256,6 +313,29 @@ class DynamicReadingTest {
         check(h.requests.size == 2)
     }
 
+    @Test fun captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops() {
+        val h = DetailHarness("video")
+        val page = snapshot(fixture("image-comments"))
+        val missing = listOf(
+            ReadingTextSample(ScreenBounds(0, 0, 10, 10), null),
+            ReadingTextSample(ScreenBounds(10, 0, 20, 10), null)
+        )
+        val failures = mutableListOf<String>()
+        var captures = 0
+        val capture = Proxy.newProxyInstance(CaptureRuntime::class.java.classLoader,
+            arrayOf(CaptureRuntime::class.java)) { _, method, _ ->
+            check(method.name == "capturePage")
+            captures++
+            AccessibilityReadResult.Rejected(if (captures == 1) ReadRejection.BUSY else ReadRejection.STALE)
+        } as CaptureRuntime
+        val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
+            arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("No valid image was acquired") } as OcrRecognition
+        check(DynamicText(capture, ocr, elapsedMs = { 0L }).count(
+            h.auth, page, missing, emptyList()) { failures += it } == (null to null))
+        check(captures == 2)
+        check(failures == listOf("DYNAMIC_CAPTURE_BUSY", "DYNAMIC_CAPTURE_STALE"))
+    }
+
     @Test fun nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero() {
         val h = DetailHarness("video")
         val page = snapshot(fixture("image-comments"))
@@ -265,11 +345,12 @@ class DynamicReadingTest {
         val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
             arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Native text must not recognize") } as OcrRecognition
         val adapter = DynamicText(capture, ocr, elapsedMs = { error("Native text needs no OCR deadline") })
-        check(adapter.count(h.auth, page, samples, emptyList()) == (5 to null))
+        check(adapter.count(h.auth, page, samples, emptyList()) { error(it) } == (5 to null))
         val unavailable = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), null))
-        check(DynamicText().count(h.auth, page, unavailable, samples) == (null to 5))
+        val failures = mutableListOf<String>()
+        check(DynamicText().count(h.auth, page, unavailable, samples) { failures += it } == (null to 5))
+        check(failures == listOf("DYNAMIC_CAPTURE_UNAVAILABLE"))
     }
-
 
     private fun profileSnapshot(label: String, selected: Boolean, terminal: String? = null, outside: Boolean = false): PageSnapshot {
         fun node(kind: String, bounds: ScreenBounds, id: String? = null, text: String? = null,

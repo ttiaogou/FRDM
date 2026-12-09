@@ -191,7 +191,7 @@ internal class ProfileTransaction(
     private val avatar: (PageSnapshot) -> ScreenBounds?,
     private val expectedId: String? = null,
     private val browseDynamics: Boolean = false,
-    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>) -> DynamicDetailTransaction =
+    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(runtime, null, null, source, locate) }
 ) : RuntimeTransaction {
     override val id = "profile-" + UUID.randomUUID()

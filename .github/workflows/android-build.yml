@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, work/db-ocr-final-integration-20261209]
   workflow_dispatch:
 
 permissions:

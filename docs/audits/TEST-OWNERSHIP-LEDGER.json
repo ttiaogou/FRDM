@@ -351,8 +351,6 @@
       "cases": [
         "api23Through25AreRejectedBeforePluginPlatformCalls",
         "v1AdmissionRequiresExplicitProtocolAndRejectsIncompatibleVersion",
-        "wakeRequiresExplicitActivationTrustAndEnabledState",
-        "wakeIsLimitedToOneAttemptForConnectionFailures",
         "disabledSystemComponentsAreNotEligible",
         "diagnosticFactsKeepRequestIdentityAndDropRawFailureText",
         "lateRequestDiagnosticsCannotBorrowNewCorrelation",
@@ -362,17 +360,18 @@
         "onlyDedicatedFreedomOcrPackageAndServiceAreAdmitted",
         "packageRevisionRejectsSameVersionReinstallAndRemovedPlugin",
         "failedAndSuccessfulBindingRegistrationsUnbindExactlyOnce",
+        "terminalBindingRetirementCanReleaseWhileInitializationIsWaitingWithoutDoubleUnbind",
         "compatibilityRequiresSupportedEngineHostVersionAndBothRecognitionCapabilities",
         "packageVersionHashAndSignerIdentityChecksRejectMismatches",
         "imageAndRecognitionInputBudgetsRejectMalformedOrOversizedValues",
         "lifecyclePublishesOrderedOutcomesAndRejectsLateSuccessAfterTimeout",
         "failureRecoverySeparatesRetryFreshInputCancellationAndDeferral",
         "singlePluginDiscoveryReportsDistinctFailureBoundaries",
-        "managementBindAndWakeFactsRetainOnlyAllowedFields",
+        "managementBindFactsRetainOnlyAllowedFields",
+        "bindingFactsRetainExactInstallationAndRegistrationIdentityWithoutRawText",
         "diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics",
         "fixedPluginSignalsMapToTheirExactFailureKinds",
         "cancellationTokenCannotRetireAnotherCallerOrItsSuccessor",
-        "disableRetiresOnlyMatchingOrUnpublishedSelection",
         "managerConstructionIsRestrictedToItsExistingSharedFactory",
         "diagnosticOutcomesRetainEmptyFailureTimeoutAndCancellationSemantics",
         "pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt",
@@ -400,6 +399,7 @@
         "completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity",
         "installedBindFailureIsNotDescribedAsSignatureOrProtocolMismatch",
         "managementBindFactsAreAcceptedByExistingObservation",
+        "restoredBindingFactsSurviveExistingScopedObservationAndExport",
         "ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy"
       ]
     },
@@ -564,6 +564,7 @@
       "cases": [
         "realFeedAndMixedRowsUsePositiveStructure",
         "admissionDoesNotRequireTextCardsOrScrollability",
+        "homeIdentityDoesNotDependOnNavigationOrListUsability",
         "positiveRegionsExcludeIndependentControlsAndScaleWithEvidence",
         "cursorAdvancesOnlyAfterReturnAndDoesNotDeduplicateNewViewport",
         "endRequiresFreshStableForwardEvidenceAndNonemptyList",
@@ -585,7 +586,10 @@
         "ocrPreparationDoesNotConsumeApprovedReadingInterval",
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",
         "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
-        "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime"
+        "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime",
+        "detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers",
+        "imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable",
+        "captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops"
       ]
     },
     {
@@ -667,7 +671,11 @@
         "test_dynamic_browsing_rejects_private_implementation_and_platform_ownership",
         "test_whole_module_graph_rejects_new_edges_and_scope_changes",
         "test_public_contracts_cannot_expand_outside_existing_entrypoints",
-        "test_greetings_parser_cannot_own_execution_or_leak_into_runtime"
+        "test_greetings_parser_cannot_own_execution_or_leak_into_runtime",
+        "test_ocr_service_only_contract_rejects_retired_activity_activation",
+        "test_ocr_internal_enablement_switch_cannot_return",
+        "test_ocr_plugin_cannot_terminate_its_service_or_process",
+        "test_ocr_host_rejects_external_page_state_callback"
       ]
     },
     {

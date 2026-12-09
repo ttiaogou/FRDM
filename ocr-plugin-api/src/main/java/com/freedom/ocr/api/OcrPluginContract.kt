@@ -4,7 +4,6 @@ package com.freedom.ocr.api
 object OcrPluginContract {
     const val ACTION_OCR = "com.freedom.ocr.action.RECOGNIZE"
     const val CATEGORY_OCR = "paddle-ocr"
-    const val ACTION_WAKE = "com.freedom.ocr.plugin.action.WAKE"
     const val HOST_PERMISSION = "com.freedom.permission.BIND_OCR_PLUGIN"
 
     // Wire protocol, independent of either APK version. Keep v1 AIDL/Parcelable layout stable.

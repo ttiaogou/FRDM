@@ -28,7 +28,7 @@ internal class OcrEngineRecoveryGuard(
                 escalationReason = it
             }
         } ?: return false
-        // Process isolation is an external side effect: never run it under the guard lock.
+        // Failure reporting and engine isolation run outside the guard lock.
         escalate(reason)
         return true
     }

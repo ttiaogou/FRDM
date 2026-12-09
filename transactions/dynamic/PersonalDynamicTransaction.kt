@@ -68,7 +68,7 @@ internal class PersonalDynamicTransaction(
     private val count: Int,
     private val windowId: Int,
     private val origin: (PageSnapshot) -> Boolean,
-    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>) -> DynamicDetailTransaction,
+    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) : RuntimeTransaction {
     override val id = "personal-dynamic-" + UUID.randomUUID()
@@ -165,7 +165,7 @@ internal class PersonalDynamicTransaction(
             }
             ListReadingAction.CLICK -> {
                 if (list.regions.isEmpty()) { index++; return }
-                val detail = createDetail({ feed(it) != null }, { feed(it)?.regions.orEmpty() })
+                val detail = createDetail({ feed(it) != null }, { feed(it)?.regions?.takeIf { regions -> regions.isNotEmpty() } })
                 val granted = runtime.authorizeChild(auth, page.version, detail) { _, result -> childResult = result }
                     ?: return
                 time.pause(clock())

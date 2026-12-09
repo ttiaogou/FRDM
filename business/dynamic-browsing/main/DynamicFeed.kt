@@ -4,16 +4,17 @@ import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.transactions.dynamic.dynamicContentRegions
-import com.freedom.transactions.dynamic.intersect
-import com.freedom.transactions.dynamic.valid
 import com.freedom.transactions.dynamic.dynamicObstacles
+import com.freedom.transactions.dynamic.intersect
 import com.freedom.transactions.dynamic.subtract
+import com.freedom.transactions.dynamic.valid
 
 private const val MOMO = "com.immomo.momo"
 
 private fun NodeSnapshot.kind(name: String) = className?.substringAfterLast('.') == name
 private fun NodeSnapshot.id(name: String) = viewId == "$MOMO:id/$name"
-private fun NodeSnapshot.usable() = visibleToUser && enabled && bounds.valid()
+private fun NodeSnapshot.visibleRegion() = visibleToUser && bounds.valid()
+private fun NodeSnapshot.usable() = visibleRegion() && enabled
 private fun NodeSnapshot.nodes(): Sequence<NodeSnapshot> = sequence {
     yield(this@nodes)
     for (child in children) yieldAll(child.nodes())
@@ -35,71 +36,88 @@ internal data class DynamicFeed(
     val loading: Boolean
 ) {
     companion object {
-        /** Admission deliberately does not depend on the existence or readability of any card. */
-        fun read(page: PageSnapshot): DynamicFeed? {
+        // The selected main tab and selected dynamic category establish the
+        // foreground business, not the usability of their controls.
+        private fun homePager(page: PageSnapshot): NodeSnapshot? {
             if (page.partialReason != null || !page.window.isActive || page.window.packageName != MOMO ||
-                !page.window.bounds.valid() || page.nodes.nodes().any { it.truncated }) return null
-            val root = page.nodes
-            val home = root.nodes().singleOrNull { it.id("home_page_layout") && it.usable() } ?: return null
-            val bottom = root.nodes().singleOrNull { it.id("maintab_bottom_container") && it.usable() } ?: return null
-            val homeTab = bottom.nodes().singleOrNull { it.id("maintab_layout_nearby") && it.selected && it.usable() }
-                ?: return null
-            if (homeTab.nodes().none { it.id("tab_item_tv_label") && it.usable() }) return null
-            val bar = home.nodes().singleOrNull { it.id("appbar_id") && it.usable() } ?: return null
-            val tabs = bar.nodes().singleOrNull { it.id("tablayout_id") && it.usable() } ?: return null
-            val titles = tabs.nodes().filter { it.id("tab_title") && it.usable() }.toList()
+                page.nodes.nodes().any { it.truncated }) return null
+            val nodes = page.nodes.nodes().toList()
+            val home = nodes.singleOrNull { it.id("home_page_layout") && it.kind("ViewGroup") } ?: return null
+            val mainTab = nodes.singleOrNull { it.id("maintab_layout_nearby") } ?: return null
+            if (!mainTab.selected) return null
+            val tabs = home.nodes().singleOrNull { it.id("tablayout_id") } ?: return null
+            val titles = tabs.nodes().filter { it.id("tab_title") && it.kind("TextView") }.toList()
             val active = titles.singleOrNull { it.selected } ?: return null
-            if (active.text?.takeIf { it.isNotBlank() }?.let { it != "动态" } == true) return null
-            // Initial runtime evidence can omit text. The observed first tab and its
-            // selected ActionBar tab supply a structural anchor, not a screen coordinate.
-            val tabItems = tabs.nodes().filter { it.kind("ActionBar\$Tab") && it.usable() }.toList()
-            if (titles.firstOrNull() !== active || tabItems.firstOrNull()?.let {
-                    it.nodes().any { node -> node === active }
-                } != true) return null
-            val pager = home.nodes().singleOrNull { it.id("pagertabcontent") && it.kind("ViewPager") && it.usable() }
-                ?: return null
-            val visible = page.window.bounds.intersect(home.bounds)?.intersect(pager.bounds) ?: return null
-            val listSpace = visible.intersect(ScreenBounds(visible.left, bar.bounds.bottom, visible.right, bottom.bounds.top))
-                ?: return null
+            val label = active.text?.takeIf { it.isNotBlank() }
+            if (label != null) {
+                if (label != "动态") return null
+            } else {
+                // A textless snapshot still has the observed selected first-tab structure.
+                val firstTab = tabs.nodes().firstOrNull { it.kind("ActionBar\$Tab") }
+                if (titles.firstOrNull() !== active || firstTab?.nodes()?.any { it === active } != true) return null
+            }
+            return home.nodes().singleOrNull { it.id("pagertabcontent") && it.kind("ViewPager") }
+        }
+
+        fun matches(page: PageSnapshot): Boolean = homePager(page) != null
+
+        /** Operational geometry; absence never revokes the structural page identity. */
+        fun read(page: PageSnapshot): DynamicFeed? {
+            val pager = homePager(page) ?: return null
+            val root = page.nodes
+            val w = page.window.bounds.takeIf(ScreenBounds::valid) ?: return null
+            val visible = pager.bounds.intersect(w) ?: return null
+            val bar = root.nodes().singleOrNull { it.id("appbar_id") && it.visibleRegion() }
+            val bottom = root.nodes().singleOrNull { it.id("maintab_bottom_container") && it.visibleRegion() }
+            val listSpace = visible.intersect(ScreenBounds(visible.left, bar?.bounds?.bottom ?: visible.top,
+                visible.right, bottom?.bounds?.top ?: visible.bottom)) ?: return null
             // Descendant media may itself use a RecyclerView. Only the outer feed
             // list belongs to the page; nested content must not alter admission.
             fun outerLists(node: NodeSnapshot): Sequence<NodeSnapshot> = sequence {
                 if (node.kind("RecyclerView")) yield(node)
                 else for (child in node.children) yieldAll(outerLists(child))
             }
-            val list = outerLists(pager).filter { it.usable() && it.bounds.intersect(listSpace) != null }
+            val list = outerLists(pager).filter { it.visibleRegion() && it.bounds.intersect(listSpace) != null }
                 .singleOrNull() ?: return null
             val viewport = list.bounds.intersect(listSpace) ?: return null
             val outside = dynamicObstacles(root, list, viewport)
-            fun uncovered(rect: ScreenBounds): List<ScreenBounds> = outside.fold(listOf(rect)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
-            val rows = list.children.filter { it.usable() && it.bounds.intersect(viewport) != null }
+            fun uncovered(rect: ScreenBounds): List<ScreenBounds> = outside.fold(listOf(rect)) { regions, cut ->
+                regions.flatMap { it.subtract(cut) }
+            }
+            val rows = list.children.filter { it.visibleRegion() && it.bounds.intersect(viewport) != null }
                 .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
             val cards = rows.mapIndexedNotNull { index, row ->
                 val bounds = row.bounds.intersect(viewport) ?: return@mapIndexedNotNull null
+                if (!row.usable()) return@mapIndexedNotNull null
                 val areas = dynamicContentRegions(row).mapNotNull { it.intersect(bounds) }.flatMap(::uncovered)
                     .filter { it.right - it.left > 2 && it.bottom - it.top > 2 }
                 if (areas.isEmpty()) null else DynamicCard(index, bounds, areas.distinct())
             }
-            val scroll = uncovered(viewport).maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
+            val scroll = if (list.enabled && list.scrollable)
+                uncovered(viewport).maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) } else null
             return DynamicFeed(viewport, scroll, cards, FeedShape(viewport, rows.map { it.bounds }, rows.map { row ->
                     row.nodes().fold(1) { hash, node ->
                         31 * hash + listOf(node.className, node.bounds,
                             node.text.takeIf { node.clickable && node.kind("TextView") }).hashCode()
                     }
                 }),
-                list.canScrollForward, list.scrollable,
-                list.nodes().any { it.kind("ProgressBar") && it.usable() })
+                list.canScrollForward.takeIf { list.enabled }, list.scrollable && list.enabled,
+                list.nodes().any { it.kind("ProgressBar") && it.visibleRegion() })
         }
 
         fun confirmedDeparture(page: PageSnapshot): Boolean {
             if (page.partialReason != null || !page.window.isActive || page.nodes.nodes().any { it.truncated }) return false
             if (page.window.packageName != MOMO) return true
-            val bottom = page.nodes.nodes().singleOrNull { it.id("maintab_bottom_container") && it.usable() }
-            val homeTab = bottom?.nodes()?.singleOrNull { it.id("maintab_layout_nearby") && it.usable() }
-            if (homeTab != null && !homeTab.selected && bottom.nodes().any { it.selected && it.usable() && it.id("tab_item_tv_label") }) return true
-            val tabs = page.nodes.nodes().singleOrNull { it.id("tablayout_id") && it.usable() } ?: return false
-            val titles = tabs.nodes().filter { it.id("tab_title") && it.usable() }.toList()
-            return titles.singleOrNull { it.selected }?.let { it !== titles.firstOrNull() } == true
+            val bottom = page.nodes.nodes().singleOrNull { it.id("maintab_bottom_container") }
+            val homeTab = bottom?.nodes()?.singleOrNull { it.id("maintab_layout_nearby") }
+            if (homeTab != null && !homeTab.selected && bottom.nodes().any {
+                    it.selected && it.id("tab_item_tv_label")
+                }) return true
+            val home = page.nodes.nodes().singleOrNull { it.id("home_page_layout") && it.kind("ViewGroup") } ?: return false
+            val tabs = home.nodes().singleOrNull { it.id("tablayout_id") } ?: return false
+            val titles = tabs.nodes().filter { it.id("tab_title") && it.kind("TextView") }.toList()
+            val selected = titles.singleOrNull { it.selected } ?: return false
+            return selected.text?.takeIf { it.isNotBlank() }?.let { it != "动态" } ?: (selected !== titles.firstOrNull())
         }
 
     }
