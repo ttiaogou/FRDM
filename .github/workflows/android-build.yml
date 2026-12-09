@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "work/nearby-nb01-20261209"]
   workflow_dispatch:
 
 permissions:
@@ -250,6 +250,7 @@ jobs:
 
   # No delivery artifacts until all current required gates pass.
   publish-apks:
+    if: ${{ github.ref == 'refs/heads/main' }}
     name: "Group 4 — Publish checked APKs"
     needs: [arch-guard, test, build-paired-apks]
     runs-on: ubuntu-latest
