@@ -58,8 +58,9 @@ class DynamicReadingTest {
         children: List<NodeSnapshot> = this.children, text: String? = this.text,
         bounds: ScreenBounds = this.bounds, selected: Boolean = this.selected,
         forward: Boolean? = this.canScrollForward, scrollable: Boolean = this.scrollable,
-        editable: Boolean = this.editable
-    ) = NodeSnapshot(className, viewId, text, contentDescription, bounds, visibleToUser, clickable, children,
+        editable: Boolean = this.editable, visible: Boolean = this.visibleToUser,
+        enabled: Boolean = this.enabled
+    ) = NodeSnapshot(className, viewId, text, contentDescription, bounds, visible, clickable, children,
         truncated, editable, enabled, password, longClickable, scrollable, selected, forward, canScrollBackward,
         focusable, hasClickAction)
 

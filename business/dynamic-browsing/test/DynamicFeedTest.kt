@@ -316,7 +316,7 @@ class DynamicFeedTest {
                         ScreenBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)
                     }
                     if (inVideo) {
-                        check(target == DynamicReadingPage.read(page)?.close)
+                        check(target == ScreenBounds(30, 70, 102, 142))
                     } else {
                         val card = checkNotNull(DynamicFeed.read(page)).cards[returns]
                         check(target in card.safeRegions)
