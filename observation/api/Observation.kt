@@ -3,6 +3,7 @@ package com.freedom.observation.api
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationException
+import com.freedom.observation.event.ObservationFailureClass
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationResult
 import com.freedom.observation.event.ObservationRecord
@@ -139,7 +140,9 @@ data class ObservationFaultScene(
     val screenshotStage: String? = null, val screenshotErrorCode: Int? = null,
     val captureDelayMillis: Long? = null, val capturedRevision: Long? = null,
     val finishedRevision: Long? = null,
-    val screenshotMaskedAreaCount: Int = 0
+    val screenshotMaskedAreaCount: Int = 0,
+    val nodeCapturedElapsedMillis: Long? = null,
+    val screenshotUptimeMillis: Long? = null
 )
 
 class ObservationFaultRequest(val occurredAtNanos: Long, val read: (Executor) -> ObservationFaultScene)
@@ -163,21 +166,30 @@ class Observation internal constructor(
     // a node read or creates another screenshot worker.
     private val screenshotWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
         SynchronousQueue(), { task -> Thread(task, "Freedom-Fault-Screenshot").apply { isDaemon = true } })
-    fun submit(record: ObservationRecord, fault: ObservationFaultRequest? = null): ObservationSubmission {
-        // The producer supplies the actual fault request. Do not reinterpret its outcome,
-        // wait for an arbitrary duration, or decide business admission in the observer.
-        if (fault == null || record.result !in setOf(ObservationResult.FAILURE, ObservationResult.UNKNOWN))
+    fun submit(
+        record: ObservationRecord,
+        fault: ObservationFaultRequest? = null,
+        nodes: (() -> ObservationFaultNode)? = null
+    ): ObservationSubmission {
+        if (record.eventType == "PAGE_SNAPSHOT" && nodes == null)
+            return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
+        if (nodes != null) {
+            if (record.eventType != "PAGE_SNAPSHOT" || record.faultClass != null || fault != null ||
+                record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty())
+                return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
+            return pipeline.submit(record, nodeEvidence = { sceneNodes(nodes()) })
+        }
+        // A fault declaration and optional scene request are separate.
+        // Neither a result, level, exception nor a scene request declares a fault.
+        if (fault == null || record.faultClass == null)
             return pipeline.submit(record)
         return observePageFault(record, fault)
     }
 
     private fun observePageFault(original: ObservationRecord, request: ObservationFaultRequest): ObservationSubmission {
-        val key = sceneDigest(listOf(original.correlation.generation, original.correlation.taskId,
-            original.correlation.transactionId, original.eventType, original.reason,
-            original.correlation.windowIdentity, original.attributes["connection_generation"],
-            original.attributes["configuration_generation"], original.attributes["window_revision"]
-        ).joinToString("|").toByteArray(Charsets.UTF_8))
-        val correlation = original.correlation.copy(requestId = key)
+        // A capture is identified by its parent event and incident, not by
+        // overwriting the producer's request identity with a scene hash.
+        val correlation = original.correlation
         val fault = original.copy(
             correlation = correlation,
             attributes = original.attributes + ("scene_state" to "REQUESTED")
@@ -189,7 +201,16 @@ class Observation internal constructor(
         fun finish(scene: ObservationFaultScene?, missing: String, startedAt: Long? = null) {
             val contents = linkedMapOf<String, ByteArray>()
             val attachments = ArrayList<ObservationAttachment>()
-            val attributes = mutableMapOf("scene_state" to "FINISHED")
+            val attributes = mutableMapOf(
+                "scene_state" to "FINISHED",
+                "fault_seq" to "seq${accepted.sequence}",
+                "fault_elapsed_ms" to "ms${request.occurredAtNanos / 1_000_000L}"
+            )
+            scene?.nodeCapturedElapsedMillis?.let {
+                attributes["node_capture_elapsed_ms"] = "ms$it"
+                attributes["node_origin"] = "PRIOR_SNAPSHOT"
+            }
+            scene?.screenshotUptimeMillis?.let { attributes["screenshot_uptime_ms"] = "ms$it" }
             accepted.incidentId?.let { attributes["scene_incident_id"] = it }
             fun add(id: String, name: String, media: String, bytes: ByteArray?, reason: String) {
                 if (bytes != null && bytes.isNotEmpty() &&
@@ -447,7 +468,8 @@ class Observation internal constructor(
                 ObservationRecord(
                     ObservationLevel.FATAL, "app.uncaught", "thread.uncaught",
                     ObservationResult.FAILURE, reason = "UNCAUGHT_EXCEPTION", message = "Uncaught exception captured",
-                    exception = ObservationException.capture(error, "uncaught", uncaught = true), nonSensitiveContentConfirmed = true
+                    exception = ObservationException.capture(error, "uncaught", uncaught = true),
+                    faultClass = ObservationFailureClass.CRASH, nonSensitiveContentConfirmed = true
                 )
             )
         } finally {

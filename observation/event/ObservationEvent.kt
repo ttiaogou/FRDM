@@ -1,7 +1,5 @@
 package com.freedom.observation.event
 
-import java.io.IOException
-import java.util.concurrent.CancellationException
 import java.security.MessageDigest
 
 enum class ObservationLevel { DEBUG, INFO, WARN, ERROR, FATAL }
@@ -38,18 +36,13 @@ data class ObservationException(
         fun capture(
             error: Throwable,
             stage: String,
-            uncaught: Boolean = false
+            uncaught: Boolean = false,
+            failureClass: ObservationFailureClass = ObservationFailureClass.UNKNOWN
         ): ObservationException {
             fun code(value: String) = value.replace(Regex("[^A-Za-z0-9_.:/-]"), "_").take(96).ifBlank { "unknown" }
             val simple = error.javaClass.simpleName.ifBlank { "UnknownException" }
-            val failure = when {
-                uncaught -> ObservationFailureClass.CRASH
-                error is CancellationException || error is InterruptedException -> ObservationFailureClass.CANCELLED
-                error is VirtualMachineError || error is LinkageError -> ObservationFailureClass.SEVERE
-                error is IOException -> ObservationFailureClass.TRANSIENT
-                error is IllegalArgumentException || error is SecurityException -> ObservationFailureClass.PERMANENT
-                else -> ObservationFailureClass.UNKNOWN
-            }
+            // Record the actual type; classification belongs to the source.
+            val failure = if (uncaught) ObservationFailureClass.CRASH else failureClass
             return ObservationException(
                 code(error.javaClass.name), code(simple), failure, code(stage),
                 error.cause
@@ -139,7 +132,8 @@ data class ObservationRecord(
     val nonSensitiveContentConfirmed: Boolean = false,
     val attachmentContents: Map<String, ByteArray> = emptyMap(),
     val cycle: ObservationCycle? = null,
-    val followsFailure: Boolean = false
+    /** Non-null is a source-owned fault declaration; UNKNOWN is a reported fault with unknown classification. */
+    val faultClass: ObservationFailureClass? = null
 )
 
 /** Exact queued repetitions represented by one stable evidence ID and the latest occurrence. */

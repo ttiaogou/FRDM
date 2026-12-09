@@ -2,8 +2,8 @@ package com.freedom
 
 import android.app.Application
 import com.freedom.accessibility.api.AccessibilityReadResult
-import com.freedom.accessibility.api.AccessibilityFaultScene
-import com.freedom.accessibility.api.readFaultScene
+import com.freedom.accessibility.api.AccessibilityFaultScreenshot
+import com.freedom.accessibility.api.readFaultScreenshot
 import com.freedom.observation.api.ObservationFaultBounds
 import com.freedom.observation.api.ObservationFaultNode
 import com.freedom.observation.api.ObservationFaultImage
@@ -35,9 +35,11 @@ import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.ObservationCycle
 import com.freedom.observation.event.ObservationCyclePhase
+import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeFactKind
 import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.observation.event.ObservationLevel
+import com.freedom.observation.event.ObservationFailureClass
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrManager
@@ -101,7 +103,11 @@ class FreedomApplication : Application() {
                     },
                     reason = fact.code,
                     correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
-                    attributes = mapOf("provider" to fact.provider.name, "attempt" to fact.attempt.toString()),
+                    attributes = buildMap {
+                        fact.provider?.let { put("provider", it.name) }
+                        put("attempt", fact.attempt.toString())
+                    },
+                    faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
                     nonSensitiveContentConfirmed = true
                 ).inRound(fact.diagnosticScope)
             if (observation != null) groupedObservationFields(record, fact.attributes.entries.map { diagnosticKey(it.key) to it.value })
@@ -122,6 +128,7 @@ class FreedomApplication : Application() {
                     else if (fact.kind == DataFactKind.DISPATCH_RESERVED) ObservationResult.UNKNOWN
                     else ObservationResult.SUCCESS,
                     correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.dispatchDigest),
+                    faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
                     nonSensitiveContentConfirmed = true
                 )
             )
@@ -192,6 +199,8 @@ class FreedomApplication : Application() {
             fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
             fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
             fact.childResultStatus?.let { attributes["child_result_status"] = it.name }
+            fact.faultSeries?.let { attributes["fault_series"] = it }
+            fact.faultBoundary?.let { attributes["fault_boundary"] = it }
             fact.obstruction?.let { blocked ->
                 attributes["blocked_window_id"] = blocked.windowId.toString()
                 attributes["blocked_window_type"] = blocked.windowType.toString()
@@ -202,7 +211,11 @@ class FreedomApplication : Application() {
                 attributes["blocked_visualization"] =
                     "title=${blocked.visualizationTitle};marker=${blocked.visualizationMarker};verified=${blocked.verifiedVisualization}"
             }
-            val cycle = if (fact.businessId != null && fact.taskId != null) {
+            fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
+                // Prefix distinguishes monotonic time from unstructured sensitive numeric text.
+                attributes["captured_elapsed_ms"] = "ms${snapshot.capturedAtMillis}"
+            }
+            val cycle = if (fact.kind != RuntimeFactKind.PAGE_SNAPSHOT && fact.businessId != null && fact.taskId != null) {
                 val phase = when (fact.kind) {
                     RuntimeFactKind.ADMISSION -> if (fact.outcome == RuntimeFactOutcome.SUCCESS) ObservationCyclePhase.START else ObservationCyclePhase.STEP
                     RuntimeFactKind.OWNERSHIP_RELEASED -> when (fact.roundOutcome) {
@@ -238,14 +251,16 @@ class FreedomApplication : Application() {
                 attributes = attributes,
                 nonSensitiveContentConfirmed = true,
                 cycle = cycle,
-                followsFailure = (fact.kind == RuntimeFactKind.ACTION_RESULT && fact.reason == "NOT_DISPATCHED" && fact.actionId != null) ||
-                    (fact.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED && fact.outcome != RuntimeFactOutcome.SUCCESS &&
-                        fact.transactionId != null)
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed }
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) { screenshotExecutor ->
-                    platform.readFaultScene(context, screenshotExecutor).toObservationScene()
+                    platform.readFaultScreenshot(context, screenshotExecutor).toObservationScene(fact.pageSnapshot)
                 }
+            }, nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
+                // The snapshot is immutable. Conversion and privacy encoding run on the
+                // existing observation writer, not under the runtime authority lock.
+                { snapshot.nodes.toObservationNode() }
             })
         }
         AccessibilityAccess.installDiagnosticSink { fact ->
@@ -275,6 +290,7 @@ class FreedomApplication : Application() {
                     else ObservationResult.SUCCESS,
                     reason = fact.reason?.name,
                     correlation = ObservationCorrelation(generation = fact.connectionGeneration),
+                    faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
                     attributes = attributes,
                     nonSensitiveContentConfirmed = true // only fixed diagnostic codes and numeric counters
                 )
@@ -313,27 +329,23 @@ private fun NodeSnapshot.toObservationNode(): ObservationFaultNode = Observation
     actionIds = actionIds
 )
 
-private fun AccessibilityFaultScene.toObservationScene(): ObservationFaultScene {
-    val nodeResult = nodes
+private fun AccessibilityFaultScreenshot.toObservationScene(prior: PageSnapshot?): ObservationFaultScene {
     val imageResult = screenshot
     val image = (imageResult as? AccessibilityReadResult.Success)?.value
     val partial = (imageResult as? AccessibilityReadResult.Partial)?.value
     try {
-        val node = when (nodeResult) {
-            is AccessibilityReadResult.Success -> nodeResult.value
-            is AccessibilityReadResult.Partial -> nodeResult.value
-            is AccessibilityReadResult.Rejected -> null
+        // Only an already observed tree from the exact proven screenshot revision
+        // may contribute field masking. Never substitute a newer or unrelated query.
+        val exact = prior?.takeIf {
+            pageVersion == it.version && window?.windowId == it.window.windowId &&
+                capturedRevision == it.windowRevision && finishedRevision == it.windowRevision
         }
         val rejected = imageResult as? AccessibilityReadResult.Rejected
         return ObservationFaultScene(
             windowId = window?.windowId, windowBounds = window?.bounds?.toObservationBounds(),
-            pageVersion = pageVersion, nodes = node?.toObservationNode(),
-            nodeReason = when (nodeResult) {
-                is AccessibilityReadResult.Rejected -> nodeResult.reason.name
-                is AccessibilityReadResult.Partial -> nodeResult.reason.name
-                else -> null
-            },
-            nodePartial = nodeResult is AccessibilityReadResult.Partial,
+            pageVersion = pageVersion, nodes = exact?.nodes?.toObservationNode(),
+            nodeReason = exact?.partialReason?.name ?: if (exact == null) "NO_EXACT_PRIOR_NODE" else null,
+            nodePartial = exact?.partialReason != null,
             image = image?.let { ObservationFaultImage(it.bitmap, it.bounds.toObservationBounds(), it::close) },
             screenshotReason = rejected?.reason?.name
                 ?: (imageResult as? AccessibilityReadResult.Partial)?.reason?.name,
@@ -342,7 +354,9 @@ private fun AccessibilityFaultScene.toObservationScene(): ObservationFaultScene 
             captureDelayMillis = captureDelayMillis,
             capturedRevision = capturedRevision,
             finishedRevision = finishedRevision,
-            screenshotMaskedAreaCount = image?.maskedAreaCount ?: 0
+            screenshotMaskedAreaCount = image?.maskedAreaCount ?: 0,
+            nodeCapturedElapsedMillis = exact?.capturedAtMillis,
+            screenshotUptimeMillis = image?.frameUptimeMillis
         )
     } catch (failure: Throwable) {
         image?.close()
@@ -378,7 +392,8 @@ private fun groupedObservationFields(record: ObservationRecord, fields: List<Pai
         record.attributes.filterKeys { it in setOf("provider", "attempt", "ocr_result", "phase", "failure_kind") }
     val remaining = (record.attributes - base.keys).toList() + fields
     return remaining.chunked(minOf(8, limit - base.size - 1)).mapIndexed { index, group ->
-        record.copy(attributes = base + ("metric_group" to (index + 1).toString()) + group.toMap())
+        record.copy(attributes = base + ("metric_group" to (index + 1).toString()) + group.toMap(),
+            faultClass = record.faultClass.takeIf { index == 0 })
     }
 }
 
@@ -429,6 +444,7 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
             pageIdentity = page?.let { "page-$it" }
         ),
         stage = event.phase,
+        faultClass = ObservationFailureClass.UNKNOWN.takeIf { event.faultConfirmed },
         attributes = attributes,
         nonSensitiveContentConfirmed = true,
     ).inRound(event.diagnosticScope)

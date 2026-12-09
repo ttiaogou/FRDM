@@ -185,7 +185,7 @@ internal class GestureEngine(
         }
         if (notify) {
             entry.command?.let { runCatching { visualizer.onFailed(it, reason) } }
-            notify(entry, GestureStatus.UNKNOWN, reason)
+            notify(entry, GestureStatus.UNKNOWN, reason, faultConfirmed = !synchronized(lock) { entry.cancelled })
         }
         // Do not free the active slot until a real platform terminal callback or host disposal.
     }
@@ -226,9 +226,10 @@ internal class GestureEngine(
     private fun notify(
         entry: Entry,
         status: GestureStatus,
-        reason: String
+        reason: String,
+        faultConfirmed: Boolean = false
     ) {
-        runCatching { entry.listener.onResult(GestureResult(entry.request.id, status, reason)) }
+        runCatching { entry.listener.onResult(GestureResult(entry.request.id, status, reason, faultConfirmed)) }
     }
 
     override fun cancel(id: String): Boolean =

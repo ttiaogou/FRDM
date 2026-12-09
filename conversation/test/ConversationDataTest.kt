@@ -138,6 +138,9 @@ class ConversationDataTest {
         f.disk.failSave = true
         fails(DataError.STORAGE_FAILED) { f.claim("failed-task") }
         assertEquals(hashText("failed-task"), f.facts.last().taskDigest)
+        assertTrue(f.facts.last().faultConfirmed)
+        assertFalse(reserved.faultConfirmed)
+        assertFalse(confirmed.faultConfirmed)
         f.disk.failSave = false
         f.claim("independent-task")
         assertEquals(hashText("independent-task"), f.facts.last().taskDigest)

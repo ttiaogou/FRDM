@@ -107,6 +107,7 @@ data class OcrDiagnosticEvent(
     val pluginRequestOffsetMs: Long? = null,
     val hostFacts: Map<String, String> = emptyMap(),
     val diagnosticScope: String? = null,
+    val faultConfirmed: Boolean = false,
 )
 
 internal fun ocrDiagnosticOutcome(outcome: String): String =
@@ -934,7 +935,16 @@ class OcrManager private constructor(
                 val requestMs = SystemClock.elapsedRealtime() - receivedAt
                 emitFact(origin,
                     "OCR_CLIENT_REQUEST_FINISHED", requestId, attemptsUsed.takeIf { it > 0 },
-                    result = requestOutcome, failureKind = requestFailureKind, elapsedMs = requestMs
+                    result = requestOutcome, failureKind = requestFailureKind, elapsedMs = requestMs,
+                    faultConfirmed = requestFailureKind?.let { kind ->
+                        // Terminal outcome of the recognition owner, not an individual retry.
+                        requestOutcome in setOf("FAILURE", "TIMEOUT") &&
+                            (kind.isOcrTimeoutKind() || kind in setOf(
+                                OcrPluginFailureKind.BINDER_DIED, OcrPluginFailureKind.REMOTE_CALL_FAILED,
+                                OcrPluginFailureKind.SERVICE_DISCONNECTED, OcrPluginFailureKind.IMAGE_TRANSFER_FAILED,
+                                OcrPluginFailureKind.BIND_TIMEOUT
+                            ))
+                    } == true
                 )
                 if (requestGeneration >= 0L) scheduleIdleUnbind()
             }
@@ -1274,13 +1284,14 @@ class OcrManager private constructor(
         performanceFields: Map<String, String> = emptyMap(),
         previousState: OcrLifecycleState? = null,
         stateSequence: Long? = null,
+        faultConfirmed: Boolean = false,
     ) {
         publishDiagnostic(
             OcrDiagnosticEvent(
                 code, requestId, attempt, phase, result,
                 failureKind, elapsedMs, origin?.first, level,
                 performanceFields = performanceFields, previousState = previousState,
-                stateSequence = stateSequence, diagnosticScope = origin?.second
+                stateSequence = stateSequence, diagnosticScope = origin?.second, faultConfirmed = faultConfirmed
             )
         )
     }

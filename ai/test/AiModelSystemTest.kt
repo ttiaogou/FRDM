@@ -433,6 +433,8 @@ class AiModelSystemTest {
         assertTrue(runCatching { f.system.saveModel(ModelSettings()) }.isFailure)
         assertEquals(AiError.CONFIG_STORAGE_FAILED, (f.system.generate(f.request()) as AiResult.Failure).code)
         assertTrue(f.payloads.isEmpty())
+        assertTrue(f.facts.single().faultConfirmed)
+        assertNull(f.facts.single().provider)
     }
 
     @Test fun parserAdmittedTextIsNotReinterpretedAndPrivacyChecksRemainAtProviderBoundary() {
