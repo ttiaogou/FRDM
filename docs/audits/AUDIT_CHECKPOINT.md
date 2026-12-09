@@ -1,7 +1,14 @@
 # Main 检查点
 
-## CAP-R3 重复验证收敛（组合候选 CI_PENDING）
-- R2 8a7a59fd CI 48398078066 success；最新 Main e7f58648 CI 48398077085 success，整合父树 f5f35c57f20676068b7a36d88e0e9c4d006998fa，保留 CAP-G1～G4 及最新第12节授权修订，不恢复遮挡检查、目标窗口替代搜索、第三读取槽或旧截图线程。组合 CI_PENDING；T14 在 R5，真机 NOT_RUN。
+## CAP-R4 现场采集与证据加工分离（候选 CI_PENDING）
+- Main e7f586487aa8be30ced7f267c7db870136f83b71；R3 候选 54591989486258cb1b1eec9a3db900e8043c3aab，组合 CI 48399863086 架构、全模块回归、双 APK 构建发布 success（CodeQL 按原配置跳过），未合入 Main。
+- Observation 原 captureScene 内 request.read→parent.join→节点转码/脱敏/JPEG/摘要/入队，改为现有无排队单采集线程只获取并移交已脱离的现场，单证据加工线程有界一在途一待加工（不是截图请求队列）。原宿主只传已有不可变节点快照的惰性转换，不再递归转换占用采集槽；加工线程复用原编码、脱敏、容量、聚合、父事件关联、存储和导出。加工超限/失败释放图片、原子累计 sceneProcessingDrops，不回退到采集或业务线程、不重试、不补采；该计数纳入统一损失检查点及 ZIP manifest，旧8列历史检查点可读，新9列尾部追加。极端拥塞只有聚合损失计数，不能保证逐个丢弃场景的附件记录或无限保存。
+- 原 capture_delay_ms、截图帧 uptime、节点原采集时间、窗口代次及场景关系字段保留；新增 capture_read_ms 记录实际 request.read 的耗时（含源端核验，不含后续加工/归档）。原触发和关联身份不变；不新增时间系统。
+- R4 的采集线程不再 join 父日志或执行证据加工、提交。加工线程仍需真实父日志结果才能关联，原事务 Runtime 权威锁与 factLocked 同步 sink 的间接等待未消除；未擅自引入新的运行状态或改变运行事实顺序，此项仍 OPEN，不宣称全链路物理隔离。正常节点树保存仍在旧日志链，NODE-R1.1/R1.2 待施工。
+- B05 一项压力回归（阻塞加工、继续采集、正常日志独立、超限计数与导出）；原安全、关联、隐私、存储断言保留。已阅读 AGENTS、00/01/02/03/11/12/13/14/15、持续治理及业务回归规则，未修改规范。CI_PENDING，最终 T14、真机 NOT_RUN。
+
+## CAP-R3 重复验证收敛（组合候选 CI_PASS）
+- R2 8a7a59fd CI 48398078066 success；最新 Main e7f58648 CI 48398077085 success，整合父树 f5f35c57f20676068b7a36d88e0e9c4d006998fa，保留 CAP-G1～G4 及最新第12节授权修订，不恢复遮挡检查、目标窗口替代搜索、第三读取槽或旧截图线程。组合 CI 48399863086 success（架构、全模块回归、双 APK 构建及发布；CodeQL 按原配置跳过）；T14 在 R5，真机 NOT_RUN。
 - AccessibilityTypes.readFaultScreenshot 原连续 status()/sameCaptureScope 重复读取及向 captureWindow 传递同一平台谓词：复用一次前状态与一次后状态，底层 Client.captureWindow 唯一负责实际平台边界的 scope 检查；保留历史权限/配置拒绝原因、明确目标包名/窗口、实际前后状态检查、原错误码；后状态失去 scope 时释放成功/部分图像，不将真实平台失败改写成其他原因。ScreenshotCapture 与 WindowQuery 前后实际窗口/范围/回调/资源保护及共享截图槽不动。
 - PublicRuntimeImpl.capturePage 原 isPageCurrent→status→isPageCurrent 重复读取，收敛原谓词为同一锁内返回已核验 status，isPageCurrent 复用；实际派发前后的写权/新鲜页面/未决动作保护不变。FreedomApplication 复用既有未知事件归属检查至有事务归属的显式故障截图，落实用户方案A（原事务结束则丢弃图片、不冒充现场）；保留未知事件已取得的旧节点，阈值原检查不变，无新增权威状态。
 - Runtime 锁并非重复验证：同一权威状态的实际同步读取不可安全删除。factLocked 同步提交观测记录时持锁的间接等待仍存在；须在后续采集/日志执行隔离时以原责任位置核实解决，不引入平行运行状态或绕过必要归属保护。本阶段未宣称彻底解耦。R4 还须处理采集后 parent.join、加工与结果提交占用采集槽。

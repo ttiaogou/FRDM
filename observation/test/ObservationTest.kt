@@ -430,6 +430,96 @@ class ObservationTest {
         }
     }
 
+    @Test fun blockedEvidenceProcessingDoesNotDelayCaptureAndPressureIsReported() {
+        val root = Files.createTempDirectory("obs-capture-processing-isolation").toFile()
+        val processingEntered = CountDownLatch(1)
+        val releaseProcessing = CountDownLatch(1)
+        val captureThread = AtomicReference<Thread>()
+        val captures = AtomicLong(0)
+        val conversions = AtomicLong(0)
+        val observation = Observation(root, FakeClock())
+        val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10)
+        val node = com.freedom.observation.api.ObservationFaultNode("android.view.View", null, bounds,
+            true, false, emptyList(), false, false, true, false, false, false, false,
+            null, null, null, null, text = "safe node")
+        fun awaitCaptureIdle() {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (captureThread.get()?.state != Thread.State.WAITING && System.nanoTime() < deadline)
+                Thread.sleep(5)
+            assertEquals(Thread.State.WAITING, captureThread.get()?.state)
+        }
+        fun capture(index: Int): ObservationSubmission.Accepted {
+            val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "task-1",
+                transactionId = "leaf-1", actionId = "action-$index")
+            val trigger = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "UNKNOWN_EVENT",
+                ObservationResult.UNKNOWN, correlation = scope,
+                attributes = mapOf("event_origin" to "UNKNOWN"), nonSensitiveContentConfirmed = true)
+            val entered = CountDownLatch(1)
+            val accepted = observation.submit(trigger, ObservationFaultRequest(System.nanoTime()) {
+                captureThread.set(Thread.currentThread())
+                captures.incrementAndGet()
+                entered.countDown()
+                ObservationFaultScene(windowId = 3, windowBounds = bounds, pageVersion = 1,
+                    nodes = {
+                        conversions.incrementAndGet()
+                        if (index == 1) {
+                            processingEntered.countDown()
+                            check(releaseProcessing.await(10, TimeUnit.SECONDS))
+                        }
+                        node
+                    }, screenshotReason = "PLATFORM_ERROR", captureDelayMillis = 4,
+                    capturedRevision = 1, finishedRevision = 1, nodeCapturedElapsedMillis = 3)
+            }) as ObservationSubmission.Accepted
+            assertTrue("capture must start independently", entered.await(3, TimeUnit.SECONDS))
+            awaitCaptureIdle()
+            return accepted
+        }
+        try {
+            val first = capture(1)
+            assertTrue(processingEntered.await(3, TimeUnit.SECONDS))
+            val second = capture(2)
+            val third = capture(3)
+            assertEquals(3L, captures.get())
+            assertEquals(1L, conversions.get())
+            assertEquals(1L, observation.stats().sceneProcessingDrops)
+            // Ordinary logs remain writable while evidence processing is stalled.
+            val ordinary = observation.submit(record("independent log")) as ObservationSubmission.Accepted
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (observation.recent().none { it.eventId == ordinary.eventId } &&
+                System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(observation.recent().any { it.eventId == ordinary.eventId })
+            releaseProcessing.countDown()
+            val finished = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (observation.recent().count { it.eventType == "PAGE_PREPRESERVED_SCENE" } < 2 &&
+                System.nanoTime() < finished) Thread.sleep(5)
+            val scenes = observation.recent().filter { it.eventType == "PAGE_PREPRESERVED_SCENE" }
+            assertEquals(setOf(first.eventId, second.eventId), scenes.map { it.correlation.parentEventId }.toSet())
+            assertTrue(scenes.none { it.correlation.parentEventId == third.eventId })
+            assertEquals(2L, conversions.get())
+            for (scene in scenes) {
+                assertEquals("4", scene.attributes["capture_delay_ms"])
+                assertNotNull(scene.attributes["capture_read_ms"]?.toLongOrNull())
+                assertEquals("ms3", scene.attributes["node_capture_elapsed_ms"])
+                assertEquals("PLATFORM_ERROR", scene.attachments.single { it.attachmentId == "screenshot" }.missingReason)
+            }
+            val done = CountDownLatch(1)
+            val exported = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            observation.export { exported.set(it); done.countDown() }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            val result = exported.get()
+            assertEquals(ObservationExportStatus.SUCCESS, result.status)
+            ZipFile(checkNotNull(result.file)).use { zip ->
+                val manifest = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().use { it.readText() }
+                assertTrue(Regex("\"sceneProcessingDrops\"\\s*:\\s*1").containsMatchIn(manifest))
+            }
+        } finally {
+            releaseProcessing.countDown()
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun thresholdDispatchIsIndependentOfRejectedLogAdmission() {
         val root = Files.createTempDirectory("obs-threshold-full").toFile()
         val elapsed = AtomicLong(0)

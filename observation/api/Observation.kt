@@ -371,7 +371,11 @@ class Observation internal constructor(
                     evidenceWorker.execute {
                         // Only the bounded evidence path waits for association.
                         // The capture worker never waits for admission, encoding or storage.
-                        finish(scene, missing, parent.join(), startedAt, readMillis)
+                        try {
+                            finish(scene, missing, parent.join(), startedAt, readMillis)
+                        } catch (_: Exception) {
+                            pipeline.recordSceneProcessingDrop()
+                        }
                     }
                 } catch (_: RejectedExecutionException) {
                     // No caller-runs fallback, no queueing of later captures, no

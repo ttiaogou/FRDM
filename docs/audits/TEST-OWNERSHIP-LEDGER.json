@@ -96,6 +96,7 @@
         "captureStartsWhileTriggerLogAdmissionIsStillRunning",
         "representativeRetentionDoesNotSuppressExplicitCaptureAttempt",
         "busyCaptureRejectsWithoutQueueingOrRetrying",
+        "blockedEvidenceProcessingDoesNotDelayCaptureAndPressureIsReported",
         "thresholdDispatchIsIndependentOfRejectedLogAdmission",
         "faultNodeTreePreservesLabelsHierarchyAndSensitiveFieldBoundary",
         "generatedIncidentUuidDoesNotBecomeSensitivePhoneText",
