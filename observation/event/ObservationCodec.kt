@@ -103,7 +103,18 @@ internal object ObservationCodec {
         ) {
             return ObservationRejectReason.INVALID_INPUT
         }
-        if (record.attributes.size > attributeLimit || record.attributes.keys.any { !fieldKey.matches(it) })
+        // These two storage-owned markers are derived after source admission,
+        // not an increase in the producer's permitted attribute budget.
+        val storedNodeFields = if (submitting) 0 else record.attributes.count { (key, value) ->
+            value == "CONTENT_HASH" && (
+                key == "node_payload" && record.eventType == "PAGE_SNAPSHOT" ||
+                key == "node_ref_payload" && record.eventType == "PAGE_FAULT_SCENE" &&
+                    record.attributes["node_ref_seq"] != null
+            ) && record.attachments.any { it.attachmentId == "node-tree" && it.sha256 != null }
+        }
+        if (record.attributes.size - storedNodeFields > attributeLimit ||
+            record.attributes.keys.any { !fieldKey.matches(it) } ||
+            (!submitting && storedNodeFields != record.attributes.keys.count { it in setOf("node_payload", "node_ref_payload") }))
             return ObservationRejectReason.INVALID_INPUT
         // A source-owned wait is an ordinary fact, never an inferred failure.
         // Reuse the original transaction and request/action identities rather than

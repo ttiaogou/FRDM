@@ -90,6 +90,8 @@
       "cases": [
         "rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes",
         "nodeWriterRetainsLatestPendingWhileLogsContinueAndExportKeepsLateNode",
+        "repeatedNodeBytesSharePhysicalStorageAndSurviveRollingAndExportPrefixCleanup",
+        "sharedNodeFreezeKeepsOtherOwnersAndRestartPreservesBothArchives",
         "pendingNodeCanFreezeWithOriginalFaultAfterLogPersistence",
         "faultFreezesRetainedPriorNodesAndReusesExactPayloadWithoutAbsorbingLaterPages",
         "explicitFaultEvidencePreservesOutcomeAndReadsOnce",

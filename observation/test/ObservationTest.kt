@@ -102,6 +102,120 @@ class ObservationTest {
         }
     }
 
+    @Test fun repeatedNodeBytesSharePhysicalStorageAndSurviveRollingAndExportPrefixCleanup() {
+        val root = Files.createTempDirectory("obs-shared-normal-nodes").toFile()
+        val observation = Observation(root, FakeClock())
+        val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10)
+        val node = com.freedom.observation.api.ObservationFaultNode(
+            "android.view.View", null, bounds, true, false, emptyList(),
+            false, false, true, false, false, false, false, null, null, null, null, text = "same node")
+        var submitted = 0L
+        fun page(index: Int, label: String = "same node"): ObservationSubmission.Accepted {
+            val accepted = observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                "PAGE_SNAPSHOT", ObservationResult.SUCCESS, correlation = ObservationCorrelation(runId = "run-1",
+                    generation = 1, pageIdentity = "page-$index", windowIdentity = "window-3"),
+                attributes = mapOf("window_revision" to index.toString(), "captured_elapsed_ms" to "ms$index"),
+                nonSensitiveContentConfirmed = true), nodes = { node.copy(text = label) }) as ObservationSubmission.Accepted
+            submitted++
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (observation.stats().processed < submitted && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(observation.stats().processed >= submitted)
+            return accepted
+        }
+        fun payloads() = File(root, "normal").listFiles().orEmpty().filter { it.name.startsWith("attachment-") }
+        try {
+            for (index in 1..36) page(index)
+            assertEquals(1, payloads().size)
+            assertEquals(32, File(root, "normal").listFiles().orEmpty().count { it.name.contains("--nodes-") })
+            val different = page(37, "changed node")
+            assertEquals(2, payloads().size)
+            val done = CountDownLatch(1)
+            val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            observation.export { result.set(it); done.countDown() }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            val archive = result.get()
+            assertEquals(ObservationExportStatus.SUCCESS, archive.status)
+            ZipFile(checkNotNull(archive.file)).use { zip ->
+                val events = archiveLines(zip).map(ObservationCodec::decode)
+                assertEquals((6..37).map { "page-$it" }, events.map { it.correlation.pageIdentity })
+                assertEquals(32, events.map { it.eventId }.distinct().size)
+                assertEquals((6..37).map { "ms$it" }, events.map { it.attributes["captured_elapsed_ms"] })
+                assertTrue(events.all { it.attachments.single().availability == AttachmentAvailability.AVAILABLE })
+                assertEquals(2, events.map { it.attachments.single().path }.distinct().size)
+                assertEquals(different.eventId, events.last().eventId)
+            }
+            val later = page(38)
+            assertTrue(archive.confirmSaved())
+            assertEquals(1, payloads().size)
+            val stored = ObservationStore(root)
+            val retained = stored.snapshotSessions().flatMap { snap ->
+                snap.use { it.records().map { line -> line.event }.toList() }
+            }.single()
+            assertEquals(later.eventId, retained.eventId)
+            assertTrue(String(checkNotNull(stored.readAttachment(retained, "node-tree")), Charsets.UTF_8).contains("same node"))
+        } finally {
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun sharedNodeFreezeKeepsOtherOwnersAndRestartPreservesBothArchives() {
+        val root = Files.createTempDirectory("obs-shared-node-freeze").toFile()
+        val store = ObservationStore(root)
+        val session = UUID.randomUUID().toString()
+        store.openSession(session)
+        val bytes = """{"text":"safe node"}""".toByteArray()
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val attachment = ObservationAttachment("node-tree", "node-tree.json", "application/json",
+            bytes.size.toLong(), hash, AttachmentAvailability.AVAILABLE)
+        val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
+            transactionId = "child-1", windowIdentity = "window-3")
+        fun page(seq: Long, owner: ObservationCorrelation): ObservationEvent {
+            val event = ObservationEvent(1, UUID.randomUUID().toString(), session, seq,
+                1_700_000_000_000L, seq, ObservationLevel.INFO, "runtime.foundation",
+                "PAGE_SNAPSHOT", ObservationResult.SUCCESS, null, "", owner.copy(pageIdentity = "page-$seq"), null,
+                mapOf("captured_elapsed_ms" to "ms$seq"), null, null, null, listOf(attachment))
+            val persisted = store.persistAttachments(event, mapOf("node-tree" to bytes))
+            assertEquals(AttachmentAvailability.AVAILABLE, persisted.attachments.single().availability)
+            assertTrue(store.append(persisted, true) is ObservationStore.AppendResult.Written)
+            return persisted
+        }
+        try {
+            val first = page(1, scope)
+            val second = page(2, scope)
+            val unrelated = page(3, scope.copy(taskId = "other-task", transactionId = "other-child"))
+            assertEquals(1, File(root, "normal").listFiles().orEmpty().count { it.name.startsWith("attachment-") })
+            val incident = ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64),
+                ObservationFailureClass.UNKNOWN, "PAGE_FAULT", firstSequence = 4,
+                firstWallTimeMillis = 1_700_000_000_000L)
+            val fault = ObservationEvent(1, UUID.randomUUID().toString(), session, 4,
+                1_700_000_000_000L, 4, ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_FAULT", ObservationResult.FAILURE, null, "", scope, null, emptyMap(),
+                null, incident, null, emptyList())
+            assertTrue(store.append(store.prepareCycle(fault), false) is ObservationStore.AppendResult.Written)
+            val frozen = File(root, "incidents").listFiles().orEmpty().single()
+            assertEquals(2, frozen.listFiles().orEmpty().count { it.name.contains("--nodes-") })
+            assertEquals(1, frozen.listFiles().orEmpty().count { it.name.startsWith("attachment-") })
+            assertEquals(1, File(root, "normal").listFiles().orEmpty().count { it.name.startsWith("attachment-") })
+            for (event in listOf(first, second, unrelated)) assertArrayEquals(bytes, store.readAttachment(event, "node-tree"))
+            assertTrue(store.purgeExported(mapOf(session to ObservationStore.ExportCutoff(nodeSequence = 1))))
+            assertEquals(1, frozen.listFiles().orEmpty().count { it.name.startsWith("attachment-") })
+            assertArrayEquals(bytes, store.readAttachment(second, "node-tree"))
+            store.sealSession()
+            val restored = ObservationStore(root)
+            restored.openSession(UUID.randomUUID().toString())
+            assertArrayEquals(bytes, restored.readAttachment(second, "node-tree"))
+            assertArrayEquals(bytes, restored.readAttachment(unrelated, "node-tree"))
+            assertTrue(restored.purgeExported(mapOf(session to ObservationStore.ExportCutoff(nodeSequence = 3))))
+            assertTrue(File(root, "normal").listFiles().orEmpty().none { it.name.startsWith("attachment-") })
+            assertTrue(frozen.listFiles().orEmpty().none { it.name.startsWith("attachment-") })
+            restored.sealSession()
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun nodeWriterRetainsLatestPendingWhileLogsContinueAndExportKeepsLateNode() {
         val root = Files.createTempDirectory("obs-node-independent").toFile()
         val observation = Observation(root, FakeClock())

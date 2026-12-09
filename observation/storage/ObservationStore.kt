@@ -286,7 +286,8 @@ internal class ObservationStore(
         // Existing normal segments remain part of the one global rolling pool.
         normalFiles().filter { it.isFile && (partName(it).startsWith("normal-") || isPayloadPart(it)) }
             .sortedBy { it.lastModified() }.forEach { file ->
-                ordinary.addLast(Segment(file, count = countPart(file), bytes = file.length()))
+                ordinary.addLast(Segment(file, count = countPart(file), bytes = file.length(),
+                    lastSequence = if (isNodePart(file)) nodePartEvent(file)?.sequence ?: 0L else 0L))
             }
         // A previous process cannot publish an unfinished cycle as a complete sample.
         normalFiles().filter { it.isFile && partName(it).startsWith("cycle-") }.forEach { file ->
@@ -799,8 +800,15 @@ internal class ObservationStore(
                     })
                     // The existing payload is protected while making room for
                     // the new snapshot record, even if its last old owner rolls out.
-                    if (normalNode && !makeNodeRoom(ObservationCodec.MAX_EVENT_BYTES + 1L, target))
+                    if (normalNode && !makeNodeRoom(ObservationCodec.MAX_EVENT_BYTES + 1L, target)) {
+                        val size = target.length()
+                        if (!deleteUnreferencedPayload(target)) attachmentFailures++
+                        else if (!target.exists()) {
+                            normalBytes -= size
+                            historyBytes -= size
+                        }
                         return@map missing("NODE_ROLLING_BUDGET")
+                    }
                     return@map item.copy(availability = AttachmentAvailability.AVAILABLE, missingReason = null)
                 }
                 val incoming = bytes.size.toLong() + ObservationCodec.MAX_EVENT_BYTES + 1
@@ -838,7 +846,10 @@ internal class ObservationStore(
     @Synchronized fun discardAttachments(event: ObservationEvent) {
         event.attachments.filter { it.availability == AttachmentAvailability.AVAILABLE }.forEach { item ->
             runCatching {
-                val file = findAttachmentFile(event, item) ?: return@runCatching
+                val file = if (event.eventType == "PAGE_SNAPSHOT" && item.attachmentId == "node-tree")
+                    snapshotPayload(normalRoot, event, item).takeIf { it.isFile }
+                else findAttachmentFile(event, item)
+                if (file == null) return@runCatching
                 val size = file.length()
                 if (deleteUnreferencedPayload(file) && !file.exists()) {
                     if (file.parentFile == normalRoot) normalBytes -= size else attachmentBytes -= size
@@ -1229,10 +1240,10 @@ internal class ObservationStore(
         if (event.eventType == "PAGE_SNAPSHOT" && item.attachmentId == "node-tree") {
             val directories = listOf(normalRoot) + incidentDirectories()
             // Locate the owning snapshot part, never borrow another incident's
-            // same-content file. Uncommitted normal writes can be discarded here.
+            // same-content file or a file belonging to an already-retired snapshot.
             val owner = directories.firstOrNull {
                 partFile(it, event.processSessionId, "nodes-${number(event.sequence)}.jsonl").isFile
-            } ?: normalRoot
+            } ?: return null
             return snapshotPayload(owner, event, item).takeIf { it.isFile }
         }
         val ordinaryPayload = attachmentFile(normalRoot, event.eventId, item.attachmentId)
