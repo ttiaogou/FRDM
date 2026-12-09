@@ -485,8 +485,9 @@ class ObservationTest {
             // Ordinary logs remain writable while evidence processing is stalled.
             val ordinary = observation.submit(record("independent log")) as ObservationSubmission.Accepted
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            while (observation.recent().none { it.eventId == ordinary.eventId } &&
+            while (observation.stats().processed < ordinary.sequence &&
                 System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(observation.stats().processed >= ordinary.sequence)
             assertTrue(observation.recent().any { it.eventId == ordinary.eventId })
             releaseProcessing.countDown()
             val finished = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
