@@ -2,8 +2,8 @@ package com.freedom
 
 import android.app.Application
 import com.freedom.accessibility.api.AccessibilityReadResult
-import com.freedom.accessibility.api.AccessibilityFaultScene
-import com.freedom.accessibility.api.readFaultScene
+import com.freedom.accessibility.api.AccessibilityFaultScreenshot
+import com.freedom.accessibility.api.readFaultScreenshot
 import com.freedom.observation.api.ObservationFaultBounds
 import com.freedom.observation.api.ObservationFaultNode
 import com.freedom.observation.api.ObservationFaultImage
@@ -32,6 +32,7 @@ import com.freedom.observation.api.Observation
 import com.freedom.observation.event.ObservationCorrelation
 import com.freedom.observation.event.ObservationCycle
 import com.freedom.observation.event.ObservationCyclePhase
+import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeFactKind
 import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.observation.event.ObservationLevel
@@ -246,7 +247,7 @@ class FreedomApplication : Application() {
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) { screenshotExecutor ->
-                    platform.readFaultScene(context, screenshotExecutor).toObservationScene()
+                    platform.readFaultScreenshot(context, screenshotExecutor).toObservationScene(fact.pageSnapshot)
                 }
             }, nodes = fact.pageSnapshot?.let { snapshot ->
                 // The snapshot is immutable. Conversion and privacy encoding run on the
@@ -320,27 +321,23 @@ private fun NodeSnapshot.toObservationNode(): ObservationFaultNode = Observation
     actionIds = actionIds
 )
 
-private fun AccessibilityFaultScene.toObservationScene(): ObservationFaultScene {
-    val nodeResult = nodes
+private fun AccessibilityFaultScreenshot.toObservationScene(prior: PageSnapshot?): ObservationFaultScene {
     val imageResult = screenshot
     val image = (imageResult as? AccessibilityReadResult.Success)?.value
     val partial = (imageResult as? AccessibilityReadResult.Partial)?.value
     try {
-        val node = when (nodeResult) {
-            is AccessibilityReadResult.Success -> nodeResult.value
-            is AccessibilityReadResult.Partial -> nodeResult.value
-            is AccessibilityReadResult.Rejected -> null
+        // Only an already observed tree from the exact proven screenshot revision
+        // may contribute field masking. Never substitute a newer or unrelated query.
+        val exact = prior?.takeIf {
+            pageVersion == it.version && window?.windowId == it.window.windowId &&
+                capturedRevision == it.windowRevision && finishedRevision == it.windowRevision
         }
         val rejected = imageResult as? AccessibilityReadResult.Rejected
         return ObservationFaultScene(
             windowId = window?.windowId, windowBounds = window?.bounds?.toObservationBounds(),
-            pageVersion = pageVersion, nodes = node?.toObservationNode(),
-            nodeReason = when (nodeResult) {
-                is AccessibilityReadResult.Rejected -> nodeResult.reason.name
-                is AccessibilityReadResult.Partial -> nodeResult.reason.name
-                else -> null
-            },
-            nodePartial = nodeResult is AccessibilityReadResult.Partial,
+            pageVersion = pageVersion, nodes = exact?.nodes?.toObservationNode(),
+            nodeReason = exact?.partialReason?.name ?: if (exact == null) "NO_EXACT_PRIOR_NODE" else null,
+            nodePartial = exact?.partialReason != null,
             image = image?.let { ObservationFaultImage(it.bitmap, it.bounds.toObservationBounds(), it::close) },
             screenshotReason = rejected?.reason?.name
                 ?: (imageResult as? AccessibilityReadResult.Partial)?.reason?.name,

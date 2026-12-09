@@ -166,7 +166,7 @@ class PublicRuntimeImpl(
                         kind in setOf(RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.CHILD_RESULT_CONSUMED,
                             RuntimeFactKind.CHILD_RESULT_REJECTED)
                     }?.let(::diagnosticId), childResultStatus, faultConfirmed,
-                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT }
+                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || (context != null && exactPage == it?.version) }
                 )
             )
         }

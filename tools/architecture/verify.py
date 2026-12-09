@@ -130,7 +130,7 @@ def execution_public_symbols(path, source):
             "AccessibilityReadResult", "CapturePurpose", "CaptureStage", "WindowObstruction", "ReadRejection",
             "AccessibilityObserver", "EditorTarget", "EditorOperation", "EditorOutcome", "EditorDispatchGuard",
             "WindowImage", "AccessibilityControl", "AccessibilityClient", "AccessibilityDiagnosticKind",
-            "AccessibilityDiagnostic", "AccessibilityAccess", "AccessibilityFaultContext", "AccessibilityFaultScene"},
+            "AccessibilityDiagnostic", "AccessibilityAccess", "AccessibilityFaultContext", "AccessibilityFaultScreenshot"},
         "accessibility/service/FreedomAccessibilityService.kt": {"FreedomAccessibilityService"},
         "runtime/api/RuntimeTypes.kt": {"RuntimeGeneration", "PageSnapshot", "RuntimeTransaction", "RuntimeBusiness",
             "Admission", "OperationAuthorization", "OperationLease", "ChildAuthorization", "ChildResult",
@@ -425,7 +425,7 @@ def accessibility_entrypoints(root, paths):
         if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, RUNTIME_IMPL}:
             assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard|captureWindow)\b", source), f"Editor/capture platform authority bypass: {path}"
         if path not in {ACC_API, RUNTIME_HOST}:
-            assert not re.search(r"\breadFaultScene\b", source), f"Fault read capability bypass: {path}"
+            assert not re.search(r"\breadFaultScreenshot\b", source), f"Fault read capability bypass: {path}"
         if path != ACC_SCREENSHOT:
             assert not re.search(r"\b(?:takeScreenshot|takeScreenshotOfWindow|TakeScreenshotCallback)\b", source), f"Screenshot platform bypass: {path}"
         if path not in {ACC_QUERY, ACC_SCREENSHOT}:

@@ -149,7 +149,7 @@ sealed interface AccessibilityReadResult<out T> {
 enum class CapturePurpose { BUSINESS, FAULT_EVIDENCE }
 
 enum class CaptureStage {
-    FAULT_SCOPE, TARGET_WINDOW, NODE_TREE, READ_ADMISSION, PRE_CAPTURE,
+    FAULT_SCOPE, TARGET_WINDOW, READ_ADMISSION, PRE_CAPTURE,
     PLATFORM_UNSUPPORTED, PLATFORM_REQUEST, PLATFORM_CALLBACK, PLATFORM_TIMEOUT,
     FRAME_VALIDATION, IMAGE_CONVERSION, POST_CAPTURE, PRIVACY_SCOPE
 }
@@ -249,15 +249,14 @@ interface AccessibilityClient {
     fun eventStats(): AccessibilityReadResult<EventDeliveryStats>
 
     /** Synchronous platform reads: call off the Android main thread. Business queries,
-     * fault-evidence queries and the shared platform screenshot channel each have a bounded slot. */
+     * screenshot window-scope checks and the shared platform screenshot channel each have a bounded slot. */
     fun activeWindow(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<WindowSnapshot>
 
     fun targetWindows(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<List<WindowSnapshot>>
 
     fun nodeSnapshot(
         windowId: Int,
-        includeText: Boolean = false,
-        purpose: CapturePurpose = CapturePurpose.BUSINESS
+        includeText: Boolean = false
     ): AccessibilityReadResult<NodeSnapshot>
 
     /** Bounded off-main check of current action-window topology. */
@@ -318,9 +317,8 @@ data class AccessibilityFaultContext(
     val pageVersion: Long?
 )
 
-data class AccessibilityFaultScene(
+data class AccessibilityFaultScreenshot(
     val window: WindowSnapshot?,
-    val nodes: AccessibilityReadResult<NodeSnapshot>,
     val screenshot: AccessibilityReadResult<WindowImage>,
     val pageVersion: Long? = null,
     val captureDelayMillis: Long? = null,
@@ -337,13 +335,12 @@ internal fun AccessibilityStatus.sameCaptureScope(expected: AccessibilityStatus,
 
 /** The observer reads the currently configured target. Historical page identity is
  * retained only when actually proven; a later page is identified as later evidence. */
-fun AccessibilityClient.readFaultScene(
+fun AccessibilityClient.readFaultScreenshot(
     context: AccessibilityFaultContext,
     screenshotExecutor: Executor
-): AccessibilityFaultScene {
+): AccessibilityFaultScreenshot {
     fun missing(reason: ReadRejection, stage: CaptureStage = CaptureStage.FAULT_SCOPE) =
-        AccessibilityFaultScene(null, AccessibilityReadResult.Rejected(reason),
-            AccessibilityReadResult.Rejected(reason, captureStage = stage))
+        AccessibilityFaultScreenshot(null, AccessibilityReadResult.Rejected(reason, captureStage = stage))
     val scope = context.status ?: return missing(ReadRejection.STALE)
     fun current() = status().sameCaptureScope(scope, CapturePurpose.FAULT_EVIDENCE)
     val rejection = when {
@@ -380,8 +377,7 @@ fun AccessibilityClient.readFaultScene(
         return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
     val started = status()
     val delay = ((System.nanoTime() - context.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
-    // Dispatch the screenshot before traversing nodes. Both reads complete independently;
-    // the scene joins detached results only for association and privacy-aware persistence.
+    // Only the screenshot is acquired. Node evidence comes from already completed normal reads.
     val screenshot = CompletableFuture<AccessibilityReadResult<WindowImage>>()
     try {
         screenshotExecutor.execute {
@@ -403,11 +399,6 @@ fun AccessibilityClient.readFaultScene(
         screenshot.complete(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
             captureStage = CaptureStage.READ_ADMISSION))
     }
-    val nodes = try {
-        nodeSnapshot(window.windowId, includeText = true, purpose = purpose)
-    } catch (_: RuntimeException) {
-        AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
-    }
     // Native callback wait is bounded by the screenshot reader; also bound the join.
     // A late detached bitmap is released by its producer rather than replacing evidence.
     fun finishMissing(reason: ReadRejection, stage: CaptureStage): AccessibilityReadResult<WindowImage> {
@@ -427,7 +418,7 @@ fun AccessibilityClient.readFaultScene(
         expected?.windowId == window.windowId && scope.windowRevision == started.windowRevision &&
             started.windowRevision == finished.windowRevision && current()
     }
-    return AccessibilityFaultScene(window, nodes, image, exactPage, delay,
+    return AccessibilityFaultScreenshot(window, image, exactPage, delay,
         started.windowRevision, finished.windowRevision)
 }
 
