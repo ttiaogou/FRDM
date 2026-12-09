@@ -550,6 +550,7 @@
       "cases": [
         "realFeedAndMixedRowsUsePositiveStructure",
         "admissionDoesNotRequireTextCardsOrScrollability",
+        "homeIdentityDoesNotDependOnNavigationOrListUsability",
         "positiveRegionsExcludeIndependentControlsAndScaleWithEvidence",
         "cursorAdvancesOnlyAfterReturnAndDoesNotDeduplicateNewViewport",
         "endRequiresFreshStableForwardEvidenceAndNonemptyList",
@@ -558,8 +559,10 @@
         "rootAuthorizesVideoChildReturnsAndCompletesRound",
         "ordinaryDetailsRetainIdentityAfterScrollAndDetectRealEnd",
         "imageCommentAndVideoContainersUseTheirOwnControls",
+        "detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers",
         "videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe",
         "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay",
+        "imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable",
         "ocrPreparationDoesNotConsumeApprovedReadingInterval",
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero"
       ]

@@ -58,8 +58,9 @@ class DynamicFeedTest {
         children: List<NodeSnapshot> = this.children, text: String? = this.text,
         bounds: ScreenBounds = this.bounds, selected: Boolean = this.selected,
         forward: Boolean? = this.canScrollForward, scrollable: Boolean = this.scrollable,
-        editable: Boolean = this.editable
-    ) = NodeSnapshot(className, viewId, text, contentDescription, bounds, visibleToUser, clickable, children,
+        editable: Boolean = this.editable, visible: Boolean = this.visibleToUser,
+        enabled: Boolean = this.enabled
+    ) = NodeSnapshot(className, viewId, text, contentDescription, bounds, visible, clickable, children,
         truncated, editable, enabled, password, longClickable, scrollable, selected, forward, canScrollBackward,
         focusable, hasClickAction)
 
@@ -109,6 +110,30 @@ class DynamicFeedTest {
         check(DynamicFeed.read(snapshot(wrongTab)) == null)
         check(DynamicFeed.confirmedDeparture(snapshot(wrongTab)))
         check(DynamicFeed.read(snapshot(fixture("feed"), partial = ReadRejection.BUDGET_NODES)) == null)
+    }
+
+    @Test fun homeIdentityDoesNotDependOnNavigationOrListUsability() {
+        val raw = fixture("feed")
+        val disabled = raw.transform { node ->
+            if (node.viewId?.substringAfterLast('/') in setOf("appbar_id", "tablayout_id",
+                    "maintab_bottom_container", "maintab_layout_nearby", "tab_title"))
+                node.copyNode(visible = false, enabled = false, bounds = ScreenBounds(0, 0, 0, 0))
+            else node
+        }
+        check(DynamicFeed.matches(snapshot(disabled)))
+        val hiddenList = disabled.transform { node ->
+            if (node.isList()) node.copyNode(visible = false, enabled = false) else node
+        }
+        check(DynamicFeed.matches(snapshot(hiddenList)))
+        check(DynamicFeed.read(snapshot(hiddenList)) == null)
+        val wrong = disabled.transform { node ->
+            if (node.viewId?.endsWith("/tab_title") == true)
+                node.copyNode(selected = node.text == "附近") else node
+        }
+        check(!DynamicFeed.matches(snapshot(wrong)))
+        check(DynamicFeed.confirmedDeparture(snapshot(wrong)))
+        check(!DynamicFeed.matches(snapshot(fixture("video"))))
+        check(!DynamicFeed.matches(snapshot(raw, partial = ReadRejection.BUDGET_NODES)))
     }
 
     @Test fun positiveRegionsExcludeIndependentControlsAndScaleWithEvidence() {
@@ -390,6 +415,40 @@ class DynamicFeedTest {
         check(video.viewport == null && video.body.isEmpty())
     }
 
+    @Test fun detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers() {
+        val image = fixture("image-rich")
+        val hiddenControls = image.transform { node ->
+            if (node.viewId?.substringAfterLast('/') in setOf("include_feed_top", "include_feed_img_close",
+                    "include_feed_tv_index", "include_feed_function_layout", "include_feed_comment_container"))
+                node.copyNode(visible = false, enabled = false, bounds = ScreenBounds(0, 0, 0, 0))
+            else node
+        }
+        val surface = checkNotNull(DynamicReadingPage.read(snapshot(hiddenControls)))
+        check(surface.kind == ReadingKind.IMAGE && surface.close == null && surface.commentControl == null)
+        check(surface.position?.current == 8 && surface.viewport != null)
+        val noSwipe = hiddenControls.transform { node ->
+            if (node.viewId?.endsWith("/viewpager") == true) node.copyNode(enabled = false) else node
+        }
+        check(DynamicReadingPage.read(snapshot(noSwipe))?.let { it.kind == ReadingKind.IMAGE && it.viewport == null } == true)
+        val video = fixture("video").transform { node ->
+            if (node.viewId?.endsWith("/lua_global_media_view") == true)
+                node.copyNode(visible = false, enabled = false, bounds = ScreenBounds(0, 0, 0, 0))
+            else node
+        }
+        check(DynamicReadingPage.read(snapshot(video))?.kind == ReadingKind.VIDEO)
+        val ordinary = fixture("detail-many").transform { node ->
+            if (node.bounds == ScreenBounds(30, 72, 92, 144))
+                node.copyNode(visible = false, enabled = false, bounds = ScreenBounds(0, 0, 0, 0))
+            else node
+        }
+        check(DynamicReadingPage.read(snapshot(ordinary))?.let { it.kind == ReadingKind.ORDINARY && it.close == null } == true)
+        val bare = image.transform { node ->
+            if (node.viewId?.endsWith("/imagebrowser_iv_switcher") == true) node.copyNode(children = emptyList()) else node
+        }
+        check(DynamicReadingPage.read(snapshot(bare)) == null)
+        check(DynamicReadingPage.read(snapshot(image, partial = ReadRejection.BUDGET_NODES)) == null)
+    }
+
     /** The real child and shared return consume a controlled runtime capability; no platform actions. */
     private inner class DetailHarness(private val detail: String, private val captureDelay: Long = 0L) {
         var now = 1_000L
@@ -399,6 +458,8 @@ class DynamicFeedTest {
         private val origin = checkNotNull(DynamicFeed.read(snapshot(fixture("feed"))))
         var active = true
         var outcome: ChildResult? = null
+        var modifyDetail: (NodeSnapshot) -> NodeSnapshot = { it }
+        val faults = mutableListOf<String>()
         val requests = mutableListOf<GestureIntentRequest>()
         lateinit var child: DynamicReadingTransaction
         lateinit var auth: ChildAuthorization
@@ -407,7 +468,8 @@ class DynamicFeedTest {
                 "isCurrent" -> active && args[0] === auth
                 "isPageCurrent" -> active && args[0] === auth && args[1] === evidence
                 "refreshPage" -> {
-                    val page = snapshot(fixture(scene), ++sequence, now)
+                    val raw = fixture(scene)
+                    val page = snapshot(if (scene == "feed") raw else modifyDetail(raw), ++sequence, now)
                     evidence = page
                     AccessibilityReadResult.Success(page)
                 }
@@ -441,7 +503,7 @@ class DynamicFeedTest {
                     active = false
                     true
                 }
-                "reportPageFault" -> Unit
+                "reportPageFault" -> { faults += args[1] as String; Unit }
                 else -> error("Unexpected detail runtime call")
             }
         } as PublicRuntime
@@ -510,6 +572,26 @@ class DynamicFeedTest {
         noComments.advance()
         check(noComments.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
         check(noComments.requests.size == 2)
+    }
+
+    @Test fun imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable() {
+        val h = DetailHarness("image-rich")
+        h.advance()
+        h.modifyDetail = { root -> root.transform { node ->
+            if (node.viewId?.substringAfterLast('/') in setOf("include_feed_top", "include_feed_img_close",
+                    "include_feed_tv_index")) node.copyNode(visible = false, enabled = false,
+                bounds = ScreenBounds(0, 0, 0, 0)) else node
+        } }
+        h.advance()
+        check(h.faults.isEmpty() && h.outcome == null)
+        h.modifyDetail = { it }
+        h.now += 60_000
+        h.advance()
+        h.advance()
+        h.now += 20_000
+        h.advance()
+        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.faults.isEmpty())
     }
 
     @Test fun ocrPreparationDoesNotConsumeApprovedReadingInterval() {

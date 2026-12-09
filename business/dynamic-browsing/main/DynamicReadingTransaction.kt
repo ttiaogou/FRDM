@@ -54,6 +54,7 @@ internal class DynamicReadingTransaction(
     private var started = 0L
     private var deadline = 0L
     private var actions = emptyList<Turn>()
+    private var awaitingImagePosition = false
     private var index = 0
     private var commentWanted = false
     private var commentAttempted = false
@@ -74,8 +75,7 @@ internal class DynamicReadingTransaction(
 
     private fun owns(surface: ReadingSurface?) =
         surface != null && when (entered) {
-            ReadingKind.IMAGE -> surface.kind == ReadingKind.IMAGE ||
-                (commentAttempted && surface.kind == ReadingKind.IMAGE_COMMENTS)
+            ReadingKind.IMAGE -> surface.kind == ReadingKind.IMAGE || surface.kind == ReadingKind.IMAGE_COMMENTS
             else -> surface.kind == entered
         }
 
@@ -84,8 +84,9 @@ internal class DynamicReadingTransaction(
         owner = auth
         val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
             ?.takeIf { runtime.isPageCurrent(auth, it) } ?: return null
-        val feed = DynamicFeed.read(page)
-        val observed = DynamicReadingPage.read(page)
+        val home = DynamicFeed.matches(page)
+        val feed = if (home) DynamicFeed.read(page) else null
+        val observed = if (home) null else DynamicReadingPage.read(page)
         pending?.let { p ->
             val status = p.status ?: return null
             if (page.version <= p.version) return null
@@ -93,12 +94,12 @@ internal class DynamicReadingTransaction(
                 Kind.ENTRY -> when {
                     status == GestureStatus.NOT_DISPATCHED && feed?.shape == origin -> pending = null
                     status != GestureStatus.NOT_DISPATCHED && observed != null &&
-                        observed.kind != ReadingKind.IMAGE_COMMENTS && feed == null -> {
+                        observed.kind != ReadingKind.IMAGE_COMMENTS && !home -> {
                         entered = observed.kind
                         pending = null
                     }
-                    feed != null -> {
-                        if (!stable(p, page)) return 500L
+                    home -> {
+                        if (feed == null || !stable(p, page)) return 500L
                         runtime.reportPageFault(auth, "DYNAMIC_ENTRY_NO_PROGRESS", page)
                         pending = null
                         result = ChildResult.Status.FAILED
@@ -107,13 +108,20 @@ internal class DynamicReadingTransaction(
                     else -> return fault(auth, "DYNAMIC_ENTRY_UNCONFIRMED", page)
                 }
                 Kind.VERTICAL, Kind.HORIZONTAL -> {
-                    if (feed != null) {
+                    if (home) {
                         runtime.reportPageFault(auth, "DYNAMIC_READING_RETURNED_EARLY", page)
                         pending = null
                         result = ChildResult.Status.FAILED
                         returnRequested = true
                     } else {
-                        if (!owns(observed) || observed?.kind != phase) return fault(auth, "DYNAMIC_READING_PHASE_CHANGED", page)
+                        if (!owns(observed)) return fault(auth, "DYNAMIC_READING_PHASE_CHANGED", page)
+                        if (observed?.kind != phase || (p.kind == Kind.HORIZONTAL && observed.position == null)) {
+                            // Missing local progress evidence is not a failed page identity.
+                            if (clock() < deadline) return 250L
+                            pending = null
+                            returnRequested = true
+                            return finish(auth)
+                        }
                         val progressed = if (p.kind == Kind.HORIZONTAL)
                             observed?.position?.current == p.expectedImage && observed?.position?.total == p.before?.position?.total
                         else observed?.progress != p.before?.progress
@@ -121,14 +129,15 @@ internal class DynamicReadingTransaction(
                         else {
                             if (status != GestureStatus.NOT_DISPATCHED && clock() < deadline &&
                                 observed?.bottom != true && !stable(p, page)) return 250L
-                            index = actions.size
+                            index++
                         }
                         pending = null
                     }
                 }
                 Kind.COMMENTS -> when {
                     observed?.kind == ReadingKind.IMAGE_COMMENTS &&
-                        status != GestureStatus.NOT_DISPATCHED && observed.position == p.before?.position -> {
+                        status != GestureStatus.NOT_DISPATCHED &&
+                        (observed.position == null || p.before?.position == null || observed.position == p.before.position) -> {
                         pending = null
                         phase = null
                     }
@@ -137,7 +146,7 @@ internal class DynamicReadingTransaction(
                         pending = null
                         returnRequested = true
                     }
-                    feed != null -> {
+                    home -> {
                         runtime.reportPageFault(auth, "DYNAMIC_COMMENT_RETURNED_EARLY", page)
                         pending = null
                         result = ChildResult.Status.FAILED
@@ -150,17 +159,17 @@ internal class DynamicReadingTransaction(
         if (returnRequested) return finish(auth)
         if (entered == null) {
             if (feed == null) return null
-            val target = feed.cards.singleOrNull { it.slot == slot }?.takeIf { feed.shape == origin }
-            if (target == null) {
+            if (feed.shape != origin) {
                 runtime.reportPageFault(auth, "DYNAMIC_SELECTED_CARD_UNAVAILABLE", page)
                 result = ChildResult.Status.FAILED
                 returnRequested = true
                 return finish(auth)
             }
+            val target = feed.cards.singleOrNull { it.slot == slot } ?: return null
             val region = target.safeRegions.randomOrNull(random) ?: return null
             return submit(auth, page, Kind.ENTRY, tap(region), null)
         }
-        if (feed != null) {
+        if (home) {
             runtime.reportPageFault(auth, "DYNAMIC_READING_RETURNED_EARLY", page)
             result = ChildResult.Status.FAILED
             returnRequested = true
@@ -172,9 +181,13 @@ internal class DynamicReadingTransaction(
             return finish(auth)
         }
         if (phase == null && !plan(auth, page, surface)) return null
-        if (phase != surface.kind) return fault(auth, "DYNAMIC_READING_PHASE_CHANGED", page)
-        if (surface.bottom) index = actions.size
         val now = clock()
+        if (phase != surface.kind) {
+            if (now < deadline) return 250L
+            returnRequested = true
+            return finish(auth)
+        }
+        if (surface.bottom) index = actions.size
         if (now >= deadline) {
             val comment = surface.commentControl
             if (phase == ReadingKind.IMAGE && commentWanted && !commentAttempted && comment != null) {
@@ -184,21 +197,33 @@ internal class DynamicReadingTransaction(
             returnRequested = true
             return finish(auth)
         }
-        val next = actions.getOrNull(index) ?: return (deadline - now).coerceAtLeast(1L)
+        // If the index was absent at plan creation, use the existing image
+        // algorithm when it returns, without extending the approved interval.
+        if (awaitingImagePosition && surface.position != null) {
+            val offset = now - started
+            actions = ReadingPolicy.imagePlan(surface.position, 2_400L, random).turns
+                .map { Turn(it.timing.copy(startOffsetMs = it.timing.startOffsetMs + offset), it.direction, it.expectedIndex) }
+                .filter { started + it.timing.startOffsetMs + it.timing.durationMs <= deadline }
+            awaitingImagePosition = false
+        }
+        val next = actions.getOrNull(index) ?: return if (awaitingImagePosition)
+            minOf(250L, deadline - now) else (deadline - now).coerceAtLeast(1L)
         val due = started + next.timing.startOffsetMs
         if (now < due) return (due - now).coerceAtLeast(1L)
         val viewport = surface.viewport
-        if (deadline - now < next.timing.durationMs || viewport == null) {
-            index = actions.size
-            return (deadline - now).coerceAtLeast(1L)
+        if (deadline - now < next.timing.durationMs) {
+            index++
+            return 1L
         }
+        if (viewport == null) return minOf(250L, deadline - now)
         if (next.direction != null) {
             val pos = surface.position
             val expected = next.expected
             val delta = if (next.direction == ImageDirection.LEFT) 1 else -1
-            if (pos == null || expected == null || expected != pos.current + delta || expected !in 1..pos.total) {
-                index = actions.size
-                return (deadline - now).coerceAtLeast(1L)
+            if (pos == null) return minOf(250L, deadline - now)
+            if (expected == null || expected != pos.current + delta || expected !in 1..pos.total) {
+                index++
+                return 1L
             }
             val direction = if (next.direction == ImageDirection.LEFT) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
             return submit(auth, page, Kind.HORIZONTAL, GestureIntent.HorizontalPagingSwipe(rect(viewport), direction), surface, expected)
@@ -216,6 +241,7 @@ internal class DynamicReadingTransaction(
         phase = surface.kind
         index = 0
         val position = surface.position
+        awaitingImagePosition = surface.kind == ReadingKind.IMAGE && position == null
         if (surface.kind == ReadingKind.IMAGE && position != null) {
             commentWanted = richness.readComments
             val plan = ReadingPolicy.imagePlan(position, 2_400L, random)
@@ -246,8 +272,8 @@ internal class DynamicReadingTransaction(
         val coordinates = runtime.gestureCoordinates(auth, page) ?: return null
         if ((kind == Kind.VERTICAL || kind == Kind.HORIZONTAL) &&
             deadline - clock() < (actions.getOrNull(index)?.timing?.durationMs ?: Long.MAX_VALUE)) {
-            index = actions.size
-            return (deadline - clock()).coerceAtLeast(1L)
+            index++
+            return 1L
         }
         val request = GestureIntentRequest(UUID.randomUUID().toString(), intent,
             GestureExecutionContext(coordinates), "dynamic-" + kind.name.lowercase())
@@ -260,7 +286,7 @@ internal class DynamicReadingTransaction(
                     if (step.status == null) step.status = GestureStatus.UNKNOWN
                 } else {
                     pending = null
-                    if (kind == Kind.VERTICAL || kind == Kind.HORIZONTAL) index = actions.size
+                    if (kind == Kind.VERTICAL || kind == Kind.HORIZONTAL) index++
                     if (kind == Kind.COMMENTS) returnRequested = true
                 }
                 null
@@ -272,7 +298,7 @@ internal class DynamicReadingTransaction(
         if (!active(auth)) return null
         val page = returning.returnTo(auth,
             sourceMatches = { owns(DynamicReadingPage.read(it)) },
-            destination = { DynamicFeed.read(it) != null },
+            destination = DynamicFeed::matches,
             control = { DynamicReadingPage.read(it)?.takeIf(::owns)?.close }) ?: return null
         if (!runtime.isPageCurrent(auth, page)) return null
         return if (runtime.completeChild(auth, page.version, ChildResult(result, true))) 500L else null
