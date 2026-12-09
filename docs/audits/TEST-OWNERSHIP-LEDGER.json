@@ -158,7 +158,9 @@
         "identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences",
         "ordinaryLogEvidencePressureCannotEvictRollingNodes",
         "nodeCapacityPressureCannotEvictOrdinaryEvidenceAcrossRestart",
-        "normalLogAndNodePersistenceDoNotAcquireEachOthersStorageLock"
+        "normalLogAndNodePersistenceDoNotAcquireEachOthersStorageLock",
+        "rollingNodesContinueWhileExportSnapshotIsOpen",
+        "exportOfNormalNodeCannotConsumeItsLaterFaultArchive"
       ]
     },
     {
