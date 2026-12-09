@@ -22,7 +22,8 @@ class PrivateMessagesBusinessTest {
             canScrollBackward = backward, focusable = focus, hasClickAction = action, selected = selected)
     private fun row(y: Int, name: String = "联系人", preview: String = "消息", count: String? = "1",
                     fire: Boolean = false, user: Boolean = true, badgeVisible: Boolean = true,
-                    timestamp: Boolean = !fire): NodeSnapshot {
+                    timestamp: Boolean = !fire, truncated: Boolean = false,
+                    bounds: ScreenBounds = ScreenBounds(0, y, 400, y + 65)): NodeSnapshot {
         fun field(id: String, text: String, x: Int, top: Int) =
             node(id, "TextView", ScreenBounds(x, y + top, x + 70, y + top + 20), text)
         val fields = mutableListOf(
@@ -34,7 +35,7 @@ class PrivateMessagesBusinessTest {
         if (fire) fields += node("session_fire", "ImageView", ScreenBounds(290, y + 5, 325, y + 30))
         if (count != null) fields += node("chatlist_item_tv_status_new", "TextView",
             ScreenBounds(350, y + 5, 380, y + 25), count, visible = badgeVisible)
-        return node("item_layout", "FrameLayout", ScreenBounds(0, y, 400, y + 65), click = true, children = fields)
+        return node("item_layout", "FrameLayout", bounds, click = true, children = fields, truncated = truncated)
     }
     private fun page(vararg rows: NodeSnapshot, version: Long = 1, time: Long = 1000,
                      forward: Boolean? = true, backward: Boolean? = true,
@@ -147,7 +148,7 @@ class PrivateMessagesBusinessTest {
         assertEquals(VerticalSwipeDirection.DOWN,
             (traversal.next(inbox(read, version = 2, time = 1010)) as Decision.Scroll).direction)
         assertNull(Inbox.read(page(read, partial = true)))
-        assertNull(Inbox.read(page(read.copy(truncated = true))))
+        assertNull(Inbox.read(page(row(200, count = null, truncated = true))))
     }
     @Test fun unreadDirectionDoesNotDependOnRowIdentityOrActionability() {
         val read = row(200, "同名", count = null)
@@ -189,9 +190,8 @@ class PrivateMessagesBusinessTest {
         assertFalse(knownUnread.readBoundary)
         assertEquals(VerticalSwipeDirection.UP, (Traversal().next(knownUnread) as Decision.Scroll).direction)
         assertTrue(inbox(upper).readBoundary)
-        val sevenPixels = row(35, "裁切", count = null).let {
-            it.copy(bounds = ScreenBounds(0, 100, 400, 107))
-        }
+        val sevenPixels = row(35, "裁切", count = null,
+            bounds = ScreenBounds(0, 100, 400, 107))
         val clamped = inbox(sevenPixels, read)
         assertTrue(clamped.anonymous)
         assertTrue(clamped.readBoundary)
