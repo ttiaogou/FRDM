@@ -32,14 +32,6 @@ def strip_lines(root, name, predicate):
                             if not predicate(line)), encoding="utf-8")
 
 
-def cut(root, name, start, end):
-    path = root / name
-    source = path.read_text(encoding="utf-8")
-    a = source.index(start)
-    b = source.index(end, a + len(start))
-    path.write_text(source[:a] + source[b:], encoding="utf-8")
-
-
 def replace_span(root, name, start, end, replacement=""):
     path = root / name
     source = path.read_text(encoding="utf-8")
@@ -58,7 +50,8 @@ def retire(root):
 
     activity = "app/src/main/java/com/freedom/MainActivity.kt"
     replace_span(root, activity, "    private var observation:", "    @Volatile private var foregroundResumed")
-    replace_span(root, activity, "        observation = try", "        awaitingOverlayPermission =")
+    replace_span(root, activity, "        observation = try",
+                 '        awaitingOverlayPermission = savedInstanceState?.getBoolean("awaiting_overlay_permission") == true')
     edit(root, activity, "            onExport = ::exportObservation,", "            onExport = {},")
     replace_span(root, activity, "            onUiEvent = { event, success, detail ->",
                  "            onOcrImagePicker =", "            onUiEvent = { _, _, _ -> },\n")
