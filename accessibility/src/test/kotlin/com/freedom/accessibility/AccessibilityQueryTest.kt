@@ -177,9 +177,8 @@ class AccessibilityQueryTest {
 
     @Test fun isolatedWindowFaultCaptureDoesNotRequireActionObstructionGuard() {
         for (sdk in listOf(29, 30, 31, 32, 33, 34, 35)) {
-            assertTrue(com.freedom.accessibility.screenshot.requiresDisplayScopeCheck(sdk, CapturePurpose.BUSINESS))
             assertEquals(sdk < 34,
-                com.freedom.accessibility.screenshot.requiresDisplayScopeCheck(sdk, CapturePurpose.FAULT_EVIDENCE))
+                com.freedom.accessibility.screenshot.requiresDisplayScopeCheck(sdk))
         }
         // Fault read scope already ignores topology notifications, but business scope does not.
         val expected = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,

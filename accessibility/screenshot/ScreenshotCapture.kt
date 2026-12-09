@@ -16,10 +16,9 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 
-/** Business images retain action-window validation. Older display fault images require
- * a verified target region and exclusion of unrelated or unidentified window pixels. */
-internal fun requiresDisplayScopeCheck(sdk: Int, purpose: CapturePurpose): Boolean =
-    sdk < 34 || purpose != CapturePurpose.FAULT_EVIDENCE
+/** A platform window image is isolated by Android. Display images still require
+ * the existing target-pixel protection until the legacy scope contract is resolved. */
+internal fun requiresDisplayScopeCheck(sdk: Int): Boolean = sdk < 34
 
 internal fun intersectScreenshotBounds(a: ScreenBounds, b: ScreenBounds): ScreenBounds? {
     val result = ScreenBounds(maxOf(a.left, b.left), maxOf(a.top, b.top),
@@ -44,7 +43,7 @@ internal fun captureScreenshot(
 
     if (Build.VERSION.SDK_INT < 30) return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.PLATFORM_UNSUPPORTED)
     if (!current()) return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
-    val checkObstructions = requiresDisplayScopeCheck(Build.VERSION.SDK_INT, purpose)
+    val checkObstructions = requiresDisplayScopeCheck(Build.VERSION.SDK_INT)
     val masks = ArrayList<ScreenBounds>()
     val validation = validate(masks)
     if (validation !is AccessibilityReadResult.Success)

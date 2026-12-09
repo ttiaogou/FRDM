@@ -261,7 +261,7 @@ internal class WindowQuery(
         stillOwned: () -> Boolean
     ): AccessibilityReadResult<WindowImage> =
         captureScreenshot(service, expected, region, purpose, { isCurrent() && stillOwned() }) { masks ->
-            validateWindow(expected, region, requiresDisplayScopeCheck(Build.VERSION.SDK_INT, purpose),
+            validateWindow(expected, region, requiresDisplayScopeCheck(Build.VERSION.SDK_INT),
                 allowVisualization = false, faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE,
                 maskAreas = masks.takeIf { purpose == CapturePurpose.FAULT_EVIDENCE })
         }
