@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, work/pm-r2-read-boundary-20261209]
   workflow_dispatch:
 
 permissions:
