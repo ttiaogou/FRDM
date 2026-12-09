@@ -332,6 +332,161 @@ class ObservationTest {
         }
     }
 
+    @Test fun waitObservationFollowsLeafAndIgnoresRepeatedDriverCalls() {
+        val root = Files.createTempDirectory("obs-leaf-watch").toFile()
+        val elapsed = AtomicLong(0)
+        val clock = object : ObservationPipeline.Clock {
+            override fun wallTimeMillis() = 1_700_000_000_000L
+            override fun elapsedTimeNanos() = elapsed.get()
+        }
+        try {
+            ObservationPipeline(root, clock, 128, 16, false).use { pipeline ->
+                val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
+                    transactionId = "parent-1")
+                val child = scope.copy(transactionId = "child-1")
+                fun fact(type: String, owner: ObservationCorrelation, fields: Map<String, String> = emptyMap()) {
+                    assertTrue(pipeline.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                        type, ObservationResult.SUCCESS, correlation = owner, attributes = fields,
+                        nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
+                }
+                fun tick(ms: Long) {
+                    elapsed.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms))
+                    pipeline.observeElapsedWaits()
+                }
+                fun thresholds() = pipeline.recent(0, 256).filter { it.eventType == "WAIT_OBSERVATION_THRESHOLD" }
+                fact("ADMISSION", scope)
+                tick(6000)
+                fact("CHILD_AUTHORIZED", child, mapOf("parent_transaction_id" to "parent-1"))
+                tick(5000)
+                fact("EXECUTION_STARTED", child.copy(requestId = "call-1"))
+                fact("EXECUTION_ENDED", child.copy(requestId = "call-1"))
+                fact("PAGE_AVAILABLE", child)
+                fact("WAIT_STARTED", scope.copy(requestId = "parent-wait"), mapOf(
+                    "wait_phase" to "STARTED", "wait_object" to "PARENT_RESULT", "wait_reason" to "WAITING"))
+                tick(4999)
+                assertTrue(thresholds().isEmpty())
+                tick(1)
+                val first = thresholds().single()
+                assertEquals("child-1", first.correlation.transactionId)
+                assertEquals("LEAF_PROGRESS_UNCONFIRMED", first.attributes["observed_object"])
+                assertEquals("10000", first.attributes["observed_elapsed_ms"])
+                assertNull(first.incident)
+                assertEquals(ObservationResult.UNKNOWN, first.result)
+                tick(30000)
+                assertEquals(1, thresholds().size)
+                fact("CHILD_RESULT_CONSUMED", child, mapOf("parent_transaction_id" to "parent-1"))
+                fact("EXECUTION_ENDED", child.copy(requestId = "late-call"))
+                tick(10000)
+                assertEquals(listOf("child-1", "parent-1"), thresholds().map { it.correlation.transactionId })
+                fact("OWNERSHIP_RELEASED", scope)
+                tick(60000)
+                assertEquals(2, thresholds().size)
+                val next = scope.copy(runId = "run-2", generation = 2, taskId = "root-2", transactionId = "parent-2")
+                fact("ADMISSION", next)
+                fact("STOPPED", scope) // delayed old-generation fact cannot stop the current watch
+                tick(10000)
+                assertEquals("parent-2", thresholds().last().correlation.transactionId)
+                fact("STOPPED", next)
+                tick(60000)
+                assertEquals(3, thresholds().size)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun waitObservationUsesActualLimitAndDeduplicatesPhysicalAction() {
+        val root = Files.createTempDirectory("obs-real-wait").toFile()
+        val elapsed = AtomicLong(0)
+        val clock = object : ObservationPipeline.Clock {
+            override fun wallTimeMillis() = 1_700_000_000_000L
+            override fun elapsedTimeNanos() = elapsed.get()
+        }
+        try {
+            ObservationPipeline(root, clock, 128, 16, false).use { pipeline ->
+                val leaf = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1", transactionId = "leaf-1")
+                val physical = leaf.copy(actionId = "action-1")
+                val caller = physical.copy(requestId = "navigation-1")
+                fun fact(type: String, scope: ObservationCorrelation, fields: Map<String, String> = emptyMap(),
+                         component: String = "runtime.foundation") {
+                    assertTrue(pipeline.submit(ObservationRecord(ObservationLevel.INFO, component, type,
+                        ObservationResult.SUCCESS, correlation = scope, attributes = fields,
+                        nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
+                }
+                fun start(scope: ObservationCorrelation, obj: String, limit: String? = null) {
+                    fact("WAIT_STARTED", scope, mapOf("wait_phase" to "STARTED",
+                        "wait_object" to obj, "wait_reason" to "REQUESTED") +
+                        (limit?.let { mapOf("wait_limit_ms" to it) } ?: emptyMap()))
+                }
+                fun end(scope: ObservationCorrelation) = fact("WAIT_ENDED", scope,
+                    mapOf("wait_phase" to "ENDED", "wait_end_reason" to "RESULT_RECEIVED"))
+                fun tick(ms: Long) {
+                    elapsed.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms))
+                    pipeline.observeElapsedWaits()
+                }
+                fun thresholds() = pipeline.recent(0, 256).filter { it.eventType == "WAIT_OBSERVATION_THRESHOLD" }
+                fact("ADMISSION", leaf)
+                start(physical, "GESTURE_RESULT")
+                start(caller, "NAVIGATION_RECEIPT", "8000")
+                tick(1000)
+                val budget = mapOf("wait_phase" to "CHANGED", "wait_stage" to "PLATFORM_CALLBACK_WAIT",
+                    "wait_limit_ms" to "3000")
+                fact("ACTION_RECEIPT_WAIT_STARTED", physical, budget)
+                tick(1000)
+                fact("ACTION_RECEIPT_WAIT_STARTED", physical, budget)
+                tick(1999)
+                assertTrue(thresholds().isEmpty())
+                tick(1)
+                val first = thresholds().single()
+                assertEquals("action-1", first.correlation.actionId)
+                assertEquals("3000", first.attributes["declared_limit_ms"])
+                assertEquals("4000", first.attributes["observed_elapsed_ms"])
+                end(physical)
+                tick(8000)
+                assertEquals(1, thresholds().size)
+                end(caller)
+                val ocr = leaf.copy(requestId = "ocr-1")
+                val ai = leaf.copy(requestId = "ai-1")
+                start(ocr, "OCR_RECOGNITION", "60000")
+                start(ai, "AI_GENERATION")
+                tick(9999)
+                assertEquals(1, thresholds().size)
+                tick(1)
+                assertEquals(setOf("ocr-1", "ai-1"), thresholds().drop(1).map { it.correlation.requestId }.toSet())
+                assertEquals("60000", thresholds().single { it.correlation.requestId == "ocr-1" }.attributes["declared_limit_ms"])
+                assertNull(thresholds().single { it.correlation.requestId == "ai-1" }.attributes["declared_limit_ms"])
+                assertTrue(thresholds().all { it.incident == null && it.result == ObservationResult.UNKNOWN })
+                end(ocr)
+                end(ai)
+                start(leaf.copy(requestId = "quick"), "OCR_RECOGNITION", "1000")
+                end(leaf.copy(requestId = "quick"))
+                tick(1000)
+                assertEquals(3, thresholds().size)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun waitObservationFiresWithoutFurtherSourceFacts() {
+        val root = Files.createTempDirectory("obs-timer-wake").toFile()
+        try {
+            Observation(root, ObservationPipeline.SystemClock).use { observation ->
+                val leaf = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1", transactionId = "leaf-1")
+                assertTrue(observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                    "ADMISSION", ObservationResult.SUCCESS, correlation = leaf)) is ObservationSubmission.Accepted)
+                assertTrue(observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                    "WAIT_STARTED", ObservationResult.UNKNOWN, correlation = leaf.copy(requestId = "short"),
+                    attributes = mapOf("wait_phase" to "STARTED", "wait_object" to "OCR_RECOGNITION",
+                        "wait_reason" to "REQUESTED", "wait_limit_ms" to "20"),
+                    nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (observation.recent().none { it.eventType == "WAIT_OBSERVATION_THRESHOLD" } &&
+                    System.nanoTime() < deadline) Thread.sleep(5)
+                val event = observation.recent().single { it.eventType == "WAIT_OBSERVATION_THRESHOLD" }
+                assertEquals("short", event.correlation.requestId)
+                assertNull(event.incident)
+                assertTrue(event.attributes.getValue("observed_elapsed_ms").toLong() >= 20)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults() {
         val root = Files.createTempDirectory("obs-wait-contract").toFile()
         try {
