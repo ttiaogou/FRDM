@@ -35,6 +35,20 @@ internal data class DynamicFeed(
     val scrollable: Boolean,
     val loading: Boolean
 ) {
+    /** Reconfirm only the selected row in this viewport. Never match a different slot
+     * or reuse old touch geometry, and never turn this evidence into content history. */
+    fun regionsFor(selected: DynamicCard, selectedShape: FeedShape): List<ScreenBounds>? {
+        val slot = selected.slot
+        val previousRow = selectedShape.rows.getOrNull(slot) ?: return null
+        val previousProjection = selectedShape.projection.getOrNull(slot) ?: return null
+        if (shape.rows.getOrNull(slot) != previousRow ||
+            shape.projection.getOrNull(slot) != previousProjection
+        ) {
+            return if (loading) emptyList() else null
+        }
+        return cards.singleOrNull { it.slot == slot }?.safeRegions.orEmpty()
+    }
+
     companion object {
         // The selected main tab and selected dynamic category establish the
         // foreground business, not the usability of their controls.

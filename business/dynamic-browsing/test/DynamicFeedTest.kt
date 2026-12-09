@@ -160,6 +160,35 @@ class DynamicFeedTest {
         check(DynamicFeed.read(snapshot(textOnly))?.cards?.first()?.safeRegions == listOf(ScreenBounds(30, 302, 690, 343)))
     }
 
+    @Test fun selectedRowReconfirmationIgnoresOtherRowsButNeverSubstitutesTarget() {
+        val raw = fixture("feed")
+        val original = checkNotNull(DynamicFeed.read(snapshot(raw)))
+        val selected = original.cards.first()
+
+        fun changedRow(slot: Int): DynamicFeed {
+            val changed = raw.transform { node ->
+                if (node.isList()) node.copyNode(children = node.children.mapIndexed { i, row ->
+                    if (i == slot) row.copyNode(bounds = row.bounds.let {
+                        ScreenBounds(it.left, it.top, it.right, it.bottom - 1)
+                    }) else row
+                }) else node
+            }
+            return checkNotNull(DynamicFeed.read(snapshot(changed, 2)))
+        }
+
+        val otherChanged = changedRow(1)
+        check(otherChanged.shape != original.shape)
+        check(otherChanged.regionsFor(selected, original.shape) == selected.safeRegions)
+        val targetChanged = changedRow(selected.slot)
+        check(targetChanged.regionsFor(selected, original.shape) == null)
+
+        val cover = NodeSnapshot("android.widget.FrameLayout", null, null, null,
+            window, true, true, emptyList(), false, enabled = true)
+        val covered = checkNotNull(DynamicFeed.read(snapshot(raw.copyNode(children = raw.children + cover), 3)))
+        check(covered.regionsFor(selected, original.shape) == emptyList<ScreenBounds>())
+        check(targetChanged.copy(loading = true).regionsFor(selected, original.shape) == emptyList<ScreenBounds>())
+    }
+
     @Test fun cursorAdvancesOnlyAfterReturnAndDoesNotDeduplicateNewViewport() {
         val feed = checkNotNull(DynamicFeed.read(snapshot(fixture("feed"))))
         val cursor = FeedCursor()

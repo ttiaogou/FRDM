@@ -73,7 +73,7 @@ internal class DynamicReadingTransaction(
     private var commentWanted = false
     private var commentAttempted = false
     private var returnRequested = false
-    private var result = ChildResult.Status.COMPLETED
+    private var failureReason: String? = null
 
     override fun onActionResult(receipt: RuntimeActionReceipt) {
         pending?.let {
@@ -112,11 +112,13 @@ internal class DynamicReadingTransaction(
                         pending = null
                     }
                     atSource -> {
-                        if (locateRegions(page)?.isEmpty() == true || !stable(p, page)) return 500L
-                        runtime.reportPageFact(auth, "DYNAMIC_ENTRY_NO_PROGRESS",
+                        val regions = locateRegions(page)
+                        if (regions?.isEmpty() == true || !stable(p, page)) return 500L
+                        failureReason = if (regions == null) "DYNAMIC_ENTRY_TARGET_CHANGED"
+                            else "DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
+                        if (regions != null) runtime.reportPageFact(auth, "DYNAMIC_ENTRY_NO_PROGRESS",
                             faultConfirmed = status == GestureStatus.COMPLETED)
                         pending = null
-                        result = ChildResult.Status.FAILED
                         returnRequested = true
                     }
                     else -> return pageUnconfirmed(auth, "DYNAMIC_ENTRY_UNCONFIRMED")
@@ -124,7 +126,7 @@ internal class DynamicReadingTransaction(
                 Kind.VERTICAL, Kind.HORIZONTAL -> {
                     if (atSource) {
                         pending = null
-                        result = ChildResult.Status.FAILED
+                        failureReason = "DYNAMIC_${p.kind.name}_UNEXPECTED_SOURCE"
                         returnRequested = true
                     } else {
                         val surface = observed?.takeIf(::owns)
@@ -166,7 +168,7 @@ internal class DynamicReadingTransaction(
                     }
                     atSource -> {
                         pending = null
-                        result = ChildResult.Status.FAILED
+                        failureReason = "DYNAMIC_COMMENT_UNEXPECTED_SOURCE"
                         returnRequested = true
                     }
                     else -> return pageUnconfirmed(auth, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED")
@@ -178,7 +180,7 @@ internal class DynamicReadingTransaction(
             if (!atSource) return null
             val regions = locateRegions(page)
             if (regions == null) {
-                result = ChildResult.Status.FAILED
+                failureReason = "DYNAMIC_ENTRY_TARGET_CHANGED"
                 returnRequested = true
                 return finish(auth)
             }
@@ -186,7 +188,7 @@ internal class DynamicReadingTransaction(
             return submit(auth, page, Kind.ENTRY, tap(region), null)
         }
         if (atSource) {
-            result = ChildResult.Status.FAILED
+            failureReason = "DYNAMIC_DETAIL_UNEXPECTED_SOURCE"
             returnRequested = true
             return finish(auth)
         }
@@ -321,7 +323,9 @@ internal class DynamicReadingTransaction(
             destination = sourceMatches,
             control = { DynamicReadingPage.read(it)?.takeIf(::owns)?.close }) ?: return null
         if (!runtime.isPageCurrent(auth, page)) return null
-        return if (runtime.completeChild(auth, page.version, ChildResult(result, true))) 500L else null
+        val reason = failureReason
+        val status = if (reason == null) ChildResult.Status.COMPLETED else ChildResult.Status.FAILED
+        return if (runtime.completeChild(auth, page.version, ChildResult(status, true, reason))) 500L else null
     }
 
     private fun pageUnconfirmed(auth: ChildAuthorization, code: String): Long? {

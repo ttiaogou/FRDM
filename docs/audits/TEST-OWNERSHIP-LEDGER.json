@@ -582,7 +582,8 @@
         "endRequiresFreshStableForwardEvidenceAndNonemptyList",
         "authorizedScrollWaitsForReceiptAndFreshViewport",
         "completedVisitDoesNotImmediatelyReadmit",
-        "rootAuthorizesVideoChildReturnsAndCompletesRound"
+        "rootAuthorizesVideoChildReturnsAndCompletesRound",
+        "selectedRowReconfirmationIgnoresOtherRowsButNeverSubstitutesTarget"
       ]
     },
     {
@@ -603,7 +604,9 @@
         "imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable",
         "captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops",
         "undispatchedReadingActionRetainsCurrentTimeSlot",
-        "unchangedImageDoesNotInvalidateLaterScheduledTurns"
+        "unchangedImageDoesNotInvalidateLaterScheduledTurns",
+        "changedTargetReportsFailureWithoutDispatchAndTemporaryAbsenceDoesNotFail",
+        "completedEntryWithoutArrivalPreservesActualFailureReason"
       ]
     },
     {

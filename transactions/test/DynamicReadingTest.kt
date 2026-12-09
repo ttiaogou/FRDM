@@ -165,6 +165,8 @@ class DynamicReadingTest {
             return hasHome(page.nodes)
         }
         var active = true
+        var entryArrives = true
+        var targetRegions: List<ScreenBounds>? = listOf(ScreenBounds(30, 302, 690, 343))
         var outcome: ChildResult? = null
         var modifyDetail: (NodeSnapshot) -> NodeSnapshot = { it }
         val faults = mutableListOf<String>()
@@ -192,7 +194,7 @@ class DynamicReadingTest {
                     if (intent is GestureIntent.Tap) {
                         val source = evidence?.let(DynamicReadingPage::read)
                         scene = when {
-                            scene == "feed" -> detail
+                            scene == "feed" -> if (entryArrives) detail else "feed"
                             source?.commentControl?.let {
                                 intent.targetBounds.left == it.left && intent.targetBounds.top == it.top &&
                                     intent.targetBounds.right == it.right && intent.targetBounds.bottom == it.bottom
@@ -243,7 +245,7 @@ class DynamicReadingTest {
                 DynamicText(capture, ocr, elapsedMs = { now })
             }
             child = DynamicReadingTransaction(runtime, text, ::atOrigin,
-                { page -> if (atOrigin(page)) listOf(ScreenBounds(30, 302, 690, 343)) else emptyList() },
+                { page -> if (atOrigin(page)) targetRegions else emptyList() },
                 clock = { now }, random = Random(7))
             auth = ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
                 RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
@@ -361,6 +363,30 @@ class DynamicReadingTest {
         h.now += 60_000L
         h.advance()
         check(h.swipes().size == 2)
+    }
+
+    @Test fun changedTargetReportsFailureWithoutDispatchAndTemporaryAbsenceDoesNotFail() {
+        val h = DetailHarness("video")
+        h.targetRegions = emptyList()
+        h.advance()
+        check(h.requests.isEmpty() && h.outcome == null)
+        h.targetRegions = null
+        h.advance()
+        check(h.requests.isEmpty())
+        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_CHANGED"))
+    }
+
+    @Test fun completedEntryWithoutArrivalPreservesActualFailureReason() {
+        val h = DetailHarness("video")
+        h.entryArrives = false
+        h.advance()
+        h.advance()
+        check(h.requests.size == 1 && h.outcome == null)
+        h.now += 600L
+        h.advance()
+        check(h.requests.size == 1)
+        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_COMPLETED_NO_PROGRESS"))
+        check("DYNAMIC_ENTRY_NO_PROGRESS" in h.faults)
     }
 
     @Test fun ocrPreparationDoesNotConsumeApprovedReadingInterval() {

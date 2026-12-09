@@ -241,11 +241,8 @@ internal class DynamicBrowsingBusiness(
                     DynamicFeed::matches,
                     { page ->
                         val current = DynamicFeed.read(page)
-                        when {
-                            current == null -> emptyList()
-                            current.shape != feed.shape -> null
-                            else -> current.cards.singleOrNull { it.slot == next.card.slot }?.safeRegions.orEmpty()
-                        }
+                        if (current == null) emptyList()
+                        else current.regionsFor(next.card, feed.shape)
                     }
                 )
                 var holder: Flight? = null
