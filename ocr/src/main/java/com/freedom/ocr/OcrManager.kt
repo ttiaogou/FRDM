@@ -21,7 +21,6 @@ import com.freedom.ocr.api.OcrResult
 import com.freedom.ocr.api.PaddleOcrOptionExtraKeys
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -343,7 +342,8 @@ interface OcrManagement : OcrRecognition {
 
 class OcrManager private constructor(
     context: android.content.Context,
-    hostVersionCode: Long
+    hostVersionCode: Long,
+    private val diagnosticSink: ((OcrDiagnosticEvent) -> Unit)?
 ) : Closeable, OcrManagement {
     private val host = OcrPluginHost(context.applicationContext, hostVersionCode)
     private val lock = Any()
@@ -359,7 +359,6 @@ class OcrManager private constructor(
     /** Serializes startup preflight and OCR requests so one request cannot invalidate another's state. */
     private val operationLock = ReentrantLock(true)
     private val idleHandler = Handler(Looper.getMainLooper())
-    private val diagnosticListeners = CopyOnWriteArrayList<(OcrDiagnosticEvent) -> Unit>()
     private val requestCorrelations = java.util.concurrent.ConcurrentHashMap<String, Pair<String?, String?>>()
     private var idleUnbindRunnable: Runnable? = null
     private val requestSequence = AtomicLong(0L)
@@ -392,11 +391,6 @@ class OcrManager private constructor(
 
     @Volatile
     private var activeRequestId: String? = null
-
-    fun addDiagnosticListener(listener: (OcrDiagnosticEvent) -> Unit): Closeable {
-        diagnosticListeners += listener
-        return Closeable { diagnosticListeners -= listener }
-    }
 
     fun currentState(): OcrLifecycleState = stateMachine.current()
 
@@ -622,12 +616,13 @@ class OcrManager private constructor(
                         idleHandler.postDelayed(slowWarning, OcrPerformanceDiagnostics.SLOW_REQUEST_MS)
                         val performanceReported = AtomicBoolean(false)
                         var fallbackPerformance: Map<String, String>? = null
+                        val originalPerformanceCorrelation = requestCorrelations[requestId]?.first
                         val diagnosticChannel = runCatching {
                             val supported = plugin.descriptor.info.capabilities
                                 ?.getBoolean(OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE) == true
-                            if (diagnosticListeners.isNotEmpty()) {
+                            if (diagnosticSink != null) {
                                 // Capture immutable identity before the async drain; never look up a later request.
-                                val originalCorrelation = correlationId
+                                val originalCorrelation = requestCorrelations[requestId]?.first
                                 OcrPluginDiagnosticChannel.open(supported, binderCallStartedAt) { event ->
                                     // Prefer the actual pipe evidence (including empty results). Emit the
                                     // extras fallback only when no performance fact arrived for this attempt.
@@ -698,7 +693,7 @@ class OcrManager private constructor(
                                         // Preserve the original request identity after recognition has returned.
                                         publishDiagnostic(OcrDiagnosticEvent(
                                             "OCR_CLIENT_PLUGIN_TIMINGS", requestId, attempt, "REQUEST_PERFORMANCE",
-                                            "INFO", null, null, correlationId, "INFO",
+                                            "INFO", null, null, originalPerformanceCorrelation, "INFO",
                                             performanceFields = metrics, diagnosticScope = diagnosticScope
                                         ))
                                     }
@@ -1254,8 +1249,9 @@ class OcrManager private constructor(
         diagnosticScope: String? = null
     ) {
         if (correlationId == null && diagnosticScope == null) return
-        require(correlationId == null || correlationId.matches(Regex("[A-Za-z0-9._-]{1,96}"))) { "OCR correlation ID must be an opaque bounded token" }
-        requestCorrelations[requestId] = correlationId to diagnosticScope
+        // Optional observation metadata is never an OCR input or admission condition.
+        val safeCorrelation = correlationId?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,96}")) }
+        requestCorrelations[requestId] = safeCorrelation to diagnosticScope
     }
 
     private fun emitFact(
@@ -1292,7 +1288,7 @@ class OcrManager private constructor(
     }
 
     private fun publishDiagnostic(event: OcrDiagnosticEvent) {
-        diagnosticListeners.forEach { listener -> runCatching { listener(event) } }
+        runCatching { diagnosticSink?.invoke(event) }
     }
 
     private fun Exception.asOcrPluginException(): OcrPluginException {
@@ -1455,11 +1451,12 @@ class OcrManager private constructor(
         /** One host owner is shared by OCR management, preflight, and image recognition. */
         fun shared(
             context: android.content.Context,
-            hostVersionCode: Long
+            hostVersionCode: Long,
+            diagnosticSink: ((OcrDiagnosticEvent) -> Unit)? = null
         ): OcrManager {
             sharedInstance?.let { return it }
             return synchronized(sharedLock) {
-                sharedInstance ?: OcrManager(context.applicationContext, hostVersionCode).also { sharedInstance = it }
+                sharedInstance ?: OcrManager(context.applicationContext, hostVersionCode, diagnosticSink).also { sharedInstance = it }
             }
         }
     }

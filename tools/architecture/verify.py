@@ -853,7 +853,7 @@ def independent_capability_boundary(root, paths):
                 "AiConfiguration": {"settings", "saveModel", "savePersonalization"},
             },
             "conversation/api/ConversationData.kt": {
-                "ConversationVisits": {"withDiagnosticScope", "pendingVisits", "rememberVisit", "bindVisit", "clearVisit"},
+                "ConversationVisits": {"pendingVisits", "rememberVisit", "bindVisit", "clearVisit"},
                 "ConversationReplies": {"reconcileLatest", "enqueue", "task", "unknownTasks", "claim",
                     "resumeKnownFailure", "prepare", "recordInputProgress", "reserveDispatch", "confirm",
                     "unresolvedDispatch", "confirmNotDispatched", "failBeforeDispatch"},

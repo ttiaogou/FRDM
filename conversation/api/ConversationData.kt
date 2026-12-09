@@ -6,8 +6,6 @@ import java.util.UUID
 
 /** Main business owns visit selection only, not reply task state or dispatch receipts. */
 interface ConversationVisits {
-    fun <T> withDiagnosticScope(scope: String, block: () -> T): T
-
     fun pendingVisits(
         owner: String,
         platform: String
@@ -124,22 +122,12 @@ class ConversationData internal constructor(
 
     private val lock = Any()
     private var loaded: State? = null
-    private val diagnosticScope = ThreadLocal<String>()
-
-    /** Only synchronous calls made inside this caller-owned scope inherit its opaque diagnostic ID. */
-    override fun <T> withDiagnosticScope(scope: String, block: () -> T): T {
-        val previous = diagnosticScope.get()
-        diagnosticScope.set(scope)
-        return try { block() } finally {
-            if (previous == null) diagnosticScope.remove() else diagnosticScope.set(previous)
-        }
-    }
-
     private fun fact(
         value: DataFactKind,
-        task: ReplyTask? = null
+        taskId: String? = null,
+        dispatchId: String? = null
     ) {
-        runCatching { observation(DataFact(value, task?.request?.taskId?.let(::hashText), diagnosticScope.get())) }
+        runCatching { observation(DataFact(value, taskId?.let(::hashText), dispatchId?.let(::hashText))) }
     }
 
     private fun fail(code: DataError): Nothing = throw ConversationDataException(code)
@@ -151,24 +139,24 @@ class ConversationData internal constructor(
         then: Long
     ) = now >= then && now - then >= RETENTION_MS
 
-    private fun persist(next: State) {
+    private fun persist(next: State, taskId: String? = null) {
         if (next.histories.size > MAX_CONVERSATIONS ||
             next.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
             next.tasks.size > MAX_TASKS ||
             next.visits.size > MAX_VISITS
         ) {
-            fact(DataFactKind.CAPACITY_REACHED);
+            fact(DataFactKind.CAPACITY_REACHED, taskId);
             fail(DataError.CAPACITY)
         }
         try {
             storage.save(next)
         } catch (e: ConversationDataException) {
             loaded = null
-            fact(if (e.code == DataError.CAPACITY) DataFactKind.CAPACITY_REACHED else DataFactKind.STORAGE_FAILED)
+            fact(if (e.code == DataError.CAPACITY) DataFactKind.CAPACITY_REACHED else DataFactKind.STORAGE_FAILED, taskId)
             throw e
         } catch (_: Exception) {
             loaded = null // outcome may be unknown; reload actual disk on next access
-            fact(DataFactKind.STORAGE_FAILED);
+            fact(DataFactKind.STORAGE_FAILED, taskId);
             fail(DataError.STORAGE_FAILED)
         }
         loaded = next
@@ -231,7 +219,7 @@ class ConversationData internal constructor(
                 return@synchronized old
             }
             if (visit.contactId != null || visit.replyTaskId != null) fail(DataError.INVALID_EVIDENCE)
-            persist(State(s.histories, s.tasks, s.visits + visit))
+            persist(State(s.histories, s.tasks, s.visits + visit), visit.taskId)
             visit
         }
 
@@ -250,7 +238,7 @@ class ConversationData internal constructor(
             ) fail(DataError.CONFLICT)
             if (old.contactId == contactId) return@synchronized old
             val next = old.copy(contactId = contactId)
-            persist(State(s.histories, s.tasks, s.visits.map { if (it === old) next else it }))
+            persist(State(s.histories, s.tasks, s.visits.map { if (it === old) next else it }), visit.taskId)
             next
         }
 
@@ -260,7 +248,7 @@ class ConversationData internal constructor(
             val s = state(now())
             val old = s.visits.singleOrNull { it.sameKey(visit) } ?: return@synchronized true
             if (old != visit) return@synchronized false
-            persist(State(s.histories, s.tasks, s.visits.filterNot { it === old }))
+            persist(State(s.histories, s.tasks, s.visits.filterNot { it === old }), visit.taskId)
             true
         }
 
@@ -446,7 +434,7 @@ class ConversationData internal constructor(
                             State(
                                 s.histories, s.tasks,
                                 s.visits.map { if (it === visit) it.copy(replyTaskId = existing.request.taskId) else it }
-                            )
+                            ), visit.taskId
                         )
                     }
                 }
@@ -454,7 +442,7 @@ class ConversationData internal constructor(
             }
             verifyTrigger(s, request)
             val task = ReplyTask(request, TaskState.PENDING, null, 0, at, at, 0, emptyList())
-            persist(State(s.histories, s.tasks + task, s.visits));
+            persist(State(s.histories, s.tasks + task, s.visits), request.taskId);
             task
         }
 
@@ -516,7 +504,7 @@ class ConversationData internal constructor(
         verifyTrigger(s, t.request)
         val next = change(t, TaskState.EXECUTING, at, UUID.randomUUID().toString(), t.attempt + 1)
         replace(s, t, next);
-        fact(DataFactKind.TASK_CLAIMED, next)
+        fact(DataFactKind.TASK_CLAIMED, next.request.taskId)
         return ClaimResult(next, true)
     }
 
@@ -620,7 +608,7 @@ class ConversationData internal constructor(
                 }
             )
             replace(s, t, next);
-            fact(DataFactKind.DISPATCH_RESERVED, next)
+            fact(DataFactKind.DISPATCH_RESERVED, next.request.taskId, dispatchId)
             DispatchTicket(scope, taskId, claimId, index, segment.textHash, dispatchId, baseline)
         }
 
@@ -675,8 +663,8 @@ class ConversationData internal constructor(
                 projection = if (status == TaskState.COMPLETED) null else projection
             )
             replace(s, t, next);
-            fact(DataFactKind.SEND_CONFIRMED, next)
-            if (status == TaskState.COMPLETED) fact(DataFactKind.TASK_COMPLETED, next)
+            fact(DataFactKind.SEND_CONFIRMED, next.request.taskId, ticket.dispatchId)
+            if (status == TaskState.COMPLETED) fact(DataFactKind.TASK_COMPLETED, next.request.taskId)
             next
         }
 
@@ -737,7 +725,7 @@ class ConversationData internal constructor(
     ): ReplyTask {
         val next = change(t, TaskState.FAILED, at, cooldown = cooldown, segments = segments)
         replace(s, t, next);
-        fact(DataFactKind.TASK_FAILED, next)
+        fact(DataFactKind.TASK_FAILED, next.request.taskId)
         return next
     }
 
@@ -805,5 +793,5 @@ class ConversationData internal constructor(
         s: State,
         old: ReplyTask,
         next: ReplyTask
-    ) = persist(State(s.histories, s.tasks.map { if (it === old) next else it }, s.visits))
+    ) = persist(State(s.histories, s.tasks.map { if (it === old) next else it }, s.visits), next.request.taskId)
 }

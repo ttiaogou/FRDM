@@ -127,6 +127,8 @@ class RuntimePageObservationTest {
         PublicRuntimeImpl(source).use { runtime ->
             val consumer = Consumer("reader")
             val reasons = CopyOnWriteArrayList<ReadRejection>()
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts += it }
             runtime.register(consumer)
             runtime.subscribe(object : PageObserver {
                 override fun onPage(snapshot: PageSnapshot) = Unit
@@ -135,6 +137,11 @@ class RuntimePageObservationTest {
             runtime.start()
             await { consumer.pages.isNotEmpty() }
             val first = consumer.pages.last()
+            assertEquals(1, facts.count { it.kind == RuntimeFactKind.PAGE_AVAILABLE })
+            source.event()
+            await { consumer.pages.last().version > first.version }
+            assertEquals(1, facts.count { it.kind == RuntimeFactKind.PAGE_AVAILABLE })
+            val beforeFailure = consumer.pages.last().version
             source.failure = ReadRejection.NO_WINDOW
             source.state = source.state.copy(windowRevision = 2)
             source.event()
@@ -143,8 +150,10 @@ class RuntimePageObservationTest {
             source.failure = null
             source.state = source.state.copy(windowRevision = 3)
             source.event()
-            await { consumer.pages.last().version > first.version }
+            await { consumer.pages.last().version > beforeFailure }
             assertEquals(3L, consumer.pages.last().windowRevision)
+            assertEquals(2, facts.count { it.kind == RuntimeFactKind.PAGE_AVAILABLE })
+            assertTrue(facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE && it.reason == ReadRejection.NO_WINDOW.name })
         }
     }
 

@@ -72,14 +72,12 @@ class FreedomApplication : Application() {
 
     private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
-        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong()).also { manager ->
-            manager.addDiagnosticListener { event ->
-                // The listener lives with the process; observation never determines recognition success.
-                observation?.let { source ->
-                    runCatching { ocrObservationRecords(event).forEach { source.submit(it) } }
-                }
+        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong(), observation?.let { source ->
+            { event: OcrDiagnosticEvent ->
+                runCatching { ocrObservationRecords(event).forEach { source.submit(it) } }
+                Unit
             }
-        }
+        })
     }
 
     /** One process-owned AI boundary; neither UI nor future business constructs another store. */
@@ -120,9 +118,9 @@ class FreedomApplication : Application() {
                     if (failure) ObservationResult.FAILURE
                     else if (fact.kind == DataFactKind.DISPATCH_RESERVED) ObservationResult.UNKNOWN
                     else ObservationResult.SUCCESS,
-                    correlation = ObservationCorrelation(taskId = fact.taskDigest),
+                    correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.dispatchDigest),
                     nonSensitiveContentConfirmed = true
-                ).inRound(fact.diagnosticScope)
+                )
             )
         }
     }

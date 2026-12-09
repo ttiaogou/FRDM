@@ -57,14 +57,24 @@ class ConversationDataTest {
         catch (e: ConversationDataException) { assertEquals(expected, e.code) }
     }
 
-    @Test fun diagnosticScopeIsLexicalAndRestoredEvenWhenSynchronousCallFails() {
+    @Test fun storageFactsUseActualTaskAndDispatchIdentityWithoutCallerScope() {
         val f = Fixture()
-        val scope = "private-messages/1/" + "a".repeat(64)
-        f.data.withDiagnosticScope(scope) { f.claim("scoped-task") }
-        assertTrue(f.facts.any { it.diagnosticScope == scope && it.kind == DataFactKind.TASK_CLAIMED })
-        runCatching { f.data.withDiagnosticScope(scope) { error("test") } }
+        val task = f.prepared("scoped-task")
+        val ticket = f.data.reserveDispatch(f.scope, task.request.taskId, task.claimId!!, 0, "回复", "dispatch-one")
+        val reserved = f.facts.last { it.kind == DataFactKind.DISPATCH_RESERVED }
+        assertEquals(hashText("scoped-task"), reserved.taskDigest)
+        assertEquals(hashText("dispatch-one"), reserved.dispatchDigest)
+        f.data.confirm(ticket, f.receipt())
+        val confirmed = f.facts.last { it.kind == DataFactKind.SEND_CONFIRMED }
+        assertEquals(reserved.taskDigest, confirmed.taskDigest)
+        assertEquals(reserved.dispatchDigest, confirmed.dispatchDigest)
+        f.disk.failSave = true
+        fails(DataError.STORAGE_FAILED) { f.claim("failed-task") }
+        assertEquals(hashText("failed-task"), f.facts.last().taskDigest)
+        f.disk.failSave = false
         f.claim("independent-task")
-        assertNull(f.facts.last().diagnosticScope)
+        assertEquals(hashText("independent-task"), f.facts.last().taskDigest)
+        assertNull(f.facts.last().dispatchDigest)
     }
 
     @Test fun visitIntentSurvivesRestartBindsOnceAndClearsWithoutDeletingMessageState() {

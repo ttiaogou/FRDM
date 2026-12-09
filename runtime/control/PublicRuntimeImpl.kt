@@ -339,7 +339,6 @@ class PublicRuntimeImpl(
             now.target?.packageName == evidence.window.packageName
 
     private fun invalidateLocked() {
-        if (page != null) factLocked(RuntimeFactKind.PAGE_INVALIDATED)
         evidenceEpoch++
         page = null
     }
@@ -649,8 +648,10 @@ class PublicRuntimeImpl(
                 ).also {
                     if (partial == null) {
                         page = it
+                        val recovered = lastUnavailable != null
                         lastUnavailable = null
-                        factLocked(RuntimeFactKind.PAGE_AVAILABLE, evidence = it)
+                        // Routine fresh snapshots are not separate diagnostic milestones.
+                        if (recovered || it.version == 1L) factLocked(RuntimeFactKind.PAGE_AVAILABLE, evidence = it)
                     }
                 }
             } ?: return reject(ReadRejection.STALE)
@@ -998,7 +999,10 @@ class PublicRuntimeImpl(
                     denied(reservation, rejection)
                     false
                 } else dispatch().also { accepted ->
-                    if (accepted && segmentIndex == 0) reservation.dispatchTopologyRevision = checkedTopology
+                    if (accepted && segmentIndex == 0) {
+                        reservation.dispatchTopologyRevision = checkedTopology
+                        actionFactLocked(reservation, RuntimeFactKind.ACTION_DISPATCHED)
+                    }
                 }
             }
         }
@@ -1242,10 +1246,9 @@ class PublicRuntimeImpl(
             return rejectAction(ActionResult.Reason.ACTION_PENDING, authorization, request, pageVersion)
         }
         synchronized(lock) {
-            actionFactLocked(
+            if (!accepted) actionFactLocked(
                 reservation, RuntimeFactKind.ACTION_SUBMISSION,
-                if (accepted) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.FAILURE,
-                if (accepted) "ACCEPTED_BY_ENGINE" else "ENGINE_REJECTED", missing = !accepted
+                RuntimeFactOutcome.FAILURE, "ENGINE_REJECTED", missing = true
             )
             if (!accepted && pendingAction === reservation) pendingAction = null
         }

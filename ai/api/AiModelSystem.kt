@@ -145,7 +145,10 @@ class AiModelSystem internal constructor(
         }
         val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext)
         for (attempt in 1..3) {
-            validity()?.let { return AiResult.Failure(it, attempt - 1) }
+            validity()?.let {
+                fact(attempt - 1, it.name)
+                return AiResult.Failure(it, attempt - 1)
+            }
             // Retain the proven strict-to-simple protocol; the third submission uses
             // the same simple contract, never treats unvalidated prose as a draft.
             val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.SIMPLE_JSON
@@ -163,6 +166,7 @@ class AiModelSystem internal constructor(
                 transport.call(snapshot, payload) { validity() == null }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
+                fact(attempt, AiError.CANCELLED.name, mapOf("elapsedMs" to (now() - started).coerceAtLeast(0).toString()))
                 return AiResult.Failure(AiError.CANCELLED, attempt)
             } catch (_: Exception) {
                 WireResult.Error(AiError.TRANSPORT, true)
@@ -223,7 +227,10 @@ class AiModelSystem internal constructor(
                 }
             }
             if (attempt == 3) {
-                validity()?.let { return AiResult.Failure(it, attempt) }
+                validity()?.let {
+                    fact(attempt, it.name)
+                    return AiResult.Failure(it, attempt)
+                }
                 fact(attempt, "LOCAL_FALLBACK")
                 // Local text policy, not another provider or a successful remote response.
                 return AiResult.Decision(
@@ -236,6 +243,7 @@ class AiModelSystem internal constructor(
                 delay(2500L)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
+                fact(attempt, AiError.CANCELLED.name)
                 return AiResult.Failure(AiError.CANCELLED, attempt)
             }
         }

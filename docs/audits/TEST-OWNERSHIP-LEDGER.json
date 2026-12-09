@@ -450,7 +450,7 @@
         "admittedPartialProjectionSurvivesRestartWithoutPromotingRawQuality",
         "partialCoverageDoesNotAuthorizeUnknownDirectionMediaOrMissingProof",
         "legacyHistoryRetainsRawAndProjectionButRequiresFreshAdmission",
-        "diagnosticScopeIsLexicalAndRestoredEvenWhenSynchronousCallFails",
+        "storageFactsUseActualTaskAndDispatchIdentityWithoutCallerScope",
         "visitIntentSurvivesRestartBindsOnceAndClearsWithoutDeletingMessageState",
         "visitWriteFailureDoesNotAuthorizeAnUnpersistedIntent",
         "visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates",

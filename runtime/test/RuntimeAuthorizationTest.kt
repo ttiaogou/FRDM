@@ -382,7 +382,12 @@ class RuntimeAuthorizationTest {
             val granted = facts.first { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS }
             val childGrant = facts.first { it.kind == RuntimeFactKind.CHILD_AUTHORIZED }
             val submitted = facts.first { it.kind == RuntimeFactKind.ACTION_REQUESTED }
+            val dispatched = facts.single { it.kind == RuntimeFactKind.ACTION_DISPATCHED }
             val receipt = facts.first { it.kind == RuntimeFactKind.ACTION_RESULT }
+            assertEquals(submitted.actionId, dispatched.actionId)
+            assertEquals(submitted.transactionId, dispatched.transactionId)
+            assertTrue(facts.indexOf(submitted) < facts.indexOf(dispatched))
+            assertTrue(facts.indexOf(dispatched) < facts.indexOf(receipt))
             assertNotNull(granted.taskId)
             assertEquals(granted.taskId, childGrant.taskId)
             assertEquals(root.rootTaskId, granted.taskId)

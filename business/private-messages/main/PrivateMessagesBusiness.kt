@@ -301,9 +301,7 @@ internal class PrivateMessagesBusiness(
     @Volatile private var completed: CompletedInbox? = null
 
     override fun execute(lease: OperationLease): Long? =
-        data.withDiagnosticScope(lease.diagnosticScope) {
-            if (drive(lease)) 500L else null
-        }
+        if (drive(lease)) 500L else null
 
     override fun admissionRejection(page: PageSnapshot): String? {
         var reason = "INBOX_ANCHOR_STRUCTURE"
