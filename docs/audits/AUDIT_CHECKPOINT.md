@@ -1,5 +1,10 @@
 # Main 检查点
 
+## OCR-B3 启动激活兼容退化修复（候选 CI_PENDING）
+- Main 基线 `58ab04eeaa713cc524521e2e5fcdd3787749fcb4`；退役前 Main d961567 真机导出 20261210_020134 显示绑定拒绝后请求 Activity 激活，422ms 后绑定成功，后续 OCR 成功；退役后真机绑定持续拒绝。系统内部拒绝原因未知。
+- 本批仅恢复首次前台启动一次激活，复用签名权限及专属组件核验，启动无界面 Activity 后执行原后台 Binder 预检；主程序只转发前台时机，状态与连接归 OCR。保留原识别、权限、资源生命周期，不恢复业务、周期、失败补偿唤醒、内部启用开关、主动终止或保活。
+- A01 原全面退役检测按授权收敛为启动激活唯一正反例；其他保护不变。候选 CI_PENDING、设备 NOT_RUN、未核销；临时验证配置不得进入 Main。
+
 ## OBS-G8 最新 Main 整合（整合 CI_PASS，T14_PASS，Main CI_PENDING）
 - 本次基线 Main `1ee38957b8f78d6d4cc71235ca0a69ef2e10eea4`；观测成果 `b2ea06a57d047f0dd2a8d473f4accb0e742f9f28`；用户排除 OBS-R `01e98974`，A12 与 CAP-R1～R5 未施工。保留 RG、DB-R、OCR-R/B1–B5；动态事务沿用 Main 迁移位置与等待算法，只收敛显式事实接口；旧动态测试迁移位置同步。T14 旧 CI 48337090703 failure：删除观测后 OCR 适配测试无法编译；修正仅作用于 detached 副本，普通 CI 全部原断言保留；整合 CI 48356859632 success，T14 输出 OBS_T14_PASS；普通架构、全模块测试及登记、负向真实编译、主程序与 OCR APK 构建签名及发布均通过；CodeQL 按原条件跳过。
 - 历史整合 CI 48335832493 success；旧 T14 CI 48337090703 failure 已由当前脚本修复并在最新整合树验证通过。验证提交 b8a0685ce68d60c10e81809fc41fffbaedfd4cfc 与正式候选 7cebd445b378c9667f1da80f5c265963fa66356a 仅临时 workflow 不同。

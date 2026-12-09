@@ -411,7 +411,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "old business diagnostics ownership"):
             verify.ocr_module_boundaries(self.root)
 
-    def test_ocr_service_only_contract_rejects_retired_activity_activation(self):
+    def test_ocr_startup_activation_is_exclusive_and_preserves_retired_paths(self):
         self._ocr_host_fixture()
         verify.ocr_module_boundaries(self.root)
         for path, source in (
@@ -424,9 +424,71 @@ class ModuleBoundariesTest(unittest.TestCase):
             candidate = self.root / path
             candidate.parent.mkdir(parents=True, exist_ok=True)
             candidate.write_text(source, encoding="utf-8")
-            with self.assertRaisesRegex(AssertionError, "Retired OCR Activity activation|must not launch an Activity"):
+            with self.assertRaises(AssertionError):
                 verify.ocr_module_boundaries(self.root)
             candidate.unlink()
+
+        activation_sources = {
+            "ocr-plugin/src/main/AndroidManifest.xml": """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".OcrPluginWakeActivity" android:exported="true"
+            android:excludeFromRecents="true" android:finishOnTaskLaunch="true"
+            android:permission="com.freedom.permission.BIND_OCR_PLUGIN"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="com.freedom.ocr.plugin.action.WAKE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>""",
+            "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginWakeActivity.kt": """class OcrPluginWakeActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        finish()
+    }
+}""",
+            "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt": """    internal fun activateStartupPlugin(activity: Activity) {
+        check(installedVersionCode(FREEDOM_OCR_PACKAGE) != null)
+        check(serviceIneligibility(service) == null)
+        val component = ComponentName(FREEDOM_OCR_PACKAGE, "$FREEDOM_OCR_PACKAGE.OcrPluginWakeActivity")
+        if (info.permission != OcrPluginContract.HOST_PERMISSION) return
+        val intent = Intent("com.freedom.ocr.plugin.action.WAKE").setComponent(component)
+        activity.startActivity(intent)
+    }""",
+            "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": """    fun startBackgroundPreflight(activity: Activity) {
+        synchronized(lock) {
+            if (backgroundPreflightStarted) return
+            backgroundPreflightStarted = true
+            host.activateStartupPlugin(activity)
+            runCatching { preflight(correlationId = requestId) }
+        }
+    }""",
+            verify.RUNTIME_HOST: "internal fun prepareOcrAtStartup(activity: Activity) = ocrOwner.startBackgroundPreflight(activity)",
+            "app/src/main/java/com/freedom/MainActivity.kt": """    override fun onResume() {
+        (application as FreedomApplication).prepareOcrAtStartup(this)
+    }""",
+        }
+        for path, source in activation_sources.items():
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(source, encoding="utf-8")
+        verify.ocr_module_boundaries(self.root)
+        for path, before, after in (
+            ("ocr-plugin/src/main/AndroidManifest.xml", 'android:permission="com.freedom.permission.BIND_OCR_PLUGIN"', 'android:permission="other"'),
+            ("ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginWakeActivity.kt", "finish()", "startService(intent)"),
+            ("ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt", "activity.startActivity(intent)", "activity.startActivity(intent)\n        activity.startActivity(intent)"),
+            ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt", "host.activateStartupPlugin(activity)", "preflight()\n            host.activateStartupPlugin(activity)"),
+            ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt", "if (backgroundPreflightStarted) return", ""),
+            ("ocr/src/main/java/com/freedom/ocr/OcrManager.kt", "    }", "    }\n    fun recognize() { host.activateStartupPlugin(activity) }"),
+            ("app/src/main/java/com/freedom/MainActivity.kt", "override fun onResume()", "fun openOcrManagement()"),
+        ):
+            candidate = self.root / path
+            original = activation_sources[path]
+            candidate.write_text(original.replace(before, after, 1), encoding="utf-8")
+            with self.subTest(path=path, before=before), self.assertRaises(AssertionError):
+                verify.ocr_module_boundaries(self.root)
+            candidate.write_text(original, encoding="utf-8")
 
     def test_ocr_internal_enablement_switch_cannot_return(self):
         self._ocr_host_fixture()
@@ -577,6 +639,8 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("business/private-messages/main/PrivateMessagesBusiness.kt", "val data: VisitRounds"),
             ("runtime/control/PublicRuntimeImpl.kt", "val checkpoint: VisitRoundCheckpoint"),
             ("business/example/Example.kt", "val ocr: OcrManagement"),
+            ("business/example/Example.kt", "host.activateStartupPlugin(activity)"),
+            ("app/src/main/java/com/freedom/ui/Other.kt", "app.prepareOcrAtStartup(activity)"),
             ("message/api/MessageParser.kt", "val ocr = OcrManager.shared(context, 1)"),
             ("app/src/main/Other.kt", "val host: OcrPluginHost"),
             (verify.RUNTIME_HOST, "Thread({ ocrOwner.preflight() }).start()"),
@@ -595,7 +659,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             "app/src/main/IndependentImageReader.kt": "val recognizer: OcrRecognition",
             "business/received-greetings/main/ReceivedGreetingsBusiness.kt": "val visits: VisitRounds; val round: VisitRoundCheckpoint",
             "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt": "val manager: OcrManagement",
-            verify.RUNTIME_HOST: "ocrOwner.startBackgroundPreflight()",
+            verify.RUNTIME_HOST: "internal fun prepareOcrAtStartup(activity: Activity) = ocrOwner.startBackgroundPreflight(activity)",
         }
         for path, source in allowed.items():
             candidate = self.root / path

@@ -1,5 +1,6 @@
 package com.freedom
 
+import android.app.Activity
 import android.app.Application
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.AccessibilityFaultScreenshot
@@ -74,6 +75,8 @@ class FreedomApplication : Application() {
 
     /** Process-owned OCR manager and one diagnostic listener; no Activity lifetime coupling. */
     internal val ocrManager: OcrManagement get() = ocrOwner
+
+    internal fun prepareOcrAtStartup(activity: Activity) = ocrOwner.startBackgroundPreflight(activity)
 
     private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
@@ -180,7 +183,6 @@ class FreedomApplication : Application() {
         check(runtimeImpl.register(createPrivateMessagesBusiness(runtimeImpl, conversationData, ::conversationTransaction)))
         check(runtimeImpl.register(createDynamicBrowsingBusiness(runtimeImpl, runtimeImpl, ocrOwner)))
         check(runtimeImpl.register(createReceivedGreetingsBusiness(runtimeImpl, conversationData, GreetingConfiguration(this), ::conversationTransaction)))
-        ocrOwner.startBackgroundPreflight()
         AccessibilityAccess.installGestureHost { service, connectionGeneration ->
             val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
             runtimeImpl.bindGestureHost(connectionGeneration, engine)

@@ -1,5 +1,6 @@
 package com.freedom.ocr
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -109,6 +110,41 @@ internal class OcrPluginHost(
 
     internal fun isTrustedPackage(packageName: String): Boolean =
         isFreedomOcrPackage(packageName) && hasTrustedOcrSignature(appContext, packageName)
+
+    /** Only the process-start preparation may request foreground plugin activation. */
+    internal fun activateStartupPlugin(activity: Activity) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (activity.isFinishing || activity.isDestroyed) {
+            throw OcrPluginException("OCR 初始化前台入口已失效", failureKind = OcrPluginFailureKind.REQUEST_CANCELLED)
+        }
+        if (ocrHostPlatformFailure(Build.VERSION.SDK_INT) != null) {
+            throw OcrPluginUnavailableException("OCR 插件要求 Android API 26 或更高版本", OcrPluginFailureKind.UNSUPPORTED_PLATFORM)
+        }
+        if (installedVersionCode(FREEDOM_OCR_PACKAGE) == null) {
+            throw OcrPluginUnavailableException("未安装 OCR 插件 APK", OcrPluginFailureKind.PLUGIN_NOT_INSTALLED)
+        }
+        val service = queryOcrService()?.let { refreshServiceInfo(it) }
+            ?: throw OcrPluginUnavailableException("未发现 Freedom OCR 服务", OcrPluginFailureKind.SERVICE_NOT_DISCOVERED)
+        serviceIneligibility(service)?.let { throw OcrPluginUnavailableException(it.message, it.kind) }
+
+        val component = ComponentName(FREEDOM_OCR_PACKAGE, "$FREEDOM_OCR_PACKAGE.OcrPluginWakeActivity")
+        val info = try {
+            @Suppress("DEPRECATION")
+            appContext.packageManager.getActivityInfo(component, 0)
+        } catch (failure: PackageManager.NameNotFoundException) {
+            throw OcrPluginUnavailableException("未发现 OCR 启动激活入口", OcrPluginFailureKind.BIND_REJECTED, failure)
+        }
+        if (!info.exported || !info.enabled || !info.applicationInfo.enabled ||
+            info.permission != OcrPluginContract.HOST_PERMISSION
+        ) {
+            throw OcrPluginUnavailableException("OCR 激活入口身份或权限不匹配", OcrPluginFailureKind.PERMISSION_DENIED)
+        }
+        val intent = Intent("com.freedom.ocr.plugin.action.WAKE")
+            .addCategory(Intent.CATEGORY_DEFAULT)
+            .setComponent(component)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        activity.startActivity(intent)
+    }
 
     internal fun canUninstall(packageName: String): Boolean =
         canManageOcrUninstall(

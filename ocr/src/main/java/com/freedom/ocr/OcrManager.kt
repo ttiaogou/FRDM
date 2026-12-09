@@ -1,5 +1,6 @@
 package com.freedom.ocr
 
+import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Bundle
@@ -408,18 +409,31 @@ class OcrManager private constructor(
 
     fun currentState(): OcrLifecycleState = stateMachine.current()
 
-    /** One optional process-start preparation; does not grant business admission. */
-    fun startBackgroundPreflight() {
+    /** Once per process, at first foreground startup; does not grant business admission. */
+    fun startBackgroundPreflight(activity: Activity) {
         synchronized(lock) {
             if (backgroundPreflightStarted) return
             backgroundPreflightStarted = true
+            val requestId = "startup-${requestSequence.incrementAndGet()}"
+            try {
+                host.activateStartupPlugin(activity)
+                emitFact(null, "OCR_STARTUP_ACTIVATION_REQUESTED", requestId, phase = "BIND")
+            } catch (failure: Exception) {
+                val kind = failure.asOcrPluginException().failureKind
+                emitFact(null, "OCR_STARTUP_ACTIVATION_FAILED", requestId, phase = "BIND",
+                    result = ocrDiagnosticOutcome(kind.name), failureKind = kind)
+                return
+            }
             val worker = Thread({
                 try {
                     // Use the existing serial operation owner, with cancellable admission.
                     operationLock.lockInterruptibly()
                     try {
                         if (!Thread.currentThread().isInterrupted) {
-                            runCatching { preflight() }
+                            // The previous device-verified activation path allowed 400 ms to settle.
+                            // The subsequent Binder handshake, not the launch request, proves readiness.
+                            Thread.sleep(400L)
+                            runCatching { preflight(correlationId = requestId) }
                         }
                     } finally {
                         operationLock.unlock()

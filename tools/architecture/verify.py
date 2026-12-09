@@ -169,6 +169,7 @@ def execution_public_symbols(path, source):
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginCapabilityKeys.kt": {"PluginCapabilityKeys"},
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginInfo.kt": {"PluginInfo"},
         "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt": {"OcrPluginService"},
+        "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginWakeActivity.kt": {"OcrPluginWakeActivity"},
         "ocr-plugin/src/main/java/com/paddle/ocr/PaddleOCR.kt": {"PaddleOCR"},
         "ocr-plugin/src/main/java/com/paddle/ocr/engine/DetectionEngine.kt": {"DetectionEngine"},
         "ocr-plugin/src/main/java/com/paddle/ocr/engine/OCREngine.kt": {"OCREngine"},
@@ -236,18 +237,89 @@ def ocr_module_boundaries(root):
     if not present:
         return
     assert api.is_dir() and plugin.is_dir(), "OCR API and standalone plugin must be introduced together"
-    # The retired OCR-specific Activity launch must not re-enter the service-only contract.
-    retired = re.compile(r"\b(?:OcrPluginWakeActivity|ACTION_WAKE|allowActivityWake|allowOcrActivityWake|allowWake|wakePlugin|ocrProbeMayWake|ocrActivityWakeRejection|canWakeFromFocusedWindow|WAKE_RESULT|OCR_WAKE)\b|com\.freedom\.ocr\.plugin\.action\.WAKE")
+    # Permit only one signature-protected, foreground startup activation; the
+    # retired retry, management and business activation contracts remain forbidden.
+    retired = re.compile(r"\b(?:ACTION_WAKE|allowActivityWake|allowOcrActivityWake|allowWake|wakePlugin|ocrProbeMayWake|ocrActivityWakeRejection|canWakeFromFocusedWindow|WAKE_RESULT|OCR_WAKE)\b")
+    activation = re.compile(r"\b(?:OcrPluginWakeActivity|activateStartupPlugin|prepareOcrAtStartup)\b|com\.freedom\.ocr\.plugin\.action\.WAKE")
+    approved = {
+        "ocr-plugin/src/main/AndroidManifest.xml",
+        "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginWakeActivity.kt",
+        "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt",
+        "ocr/src/main/java/com/freedom/ocr/OcrManager.kt",
+        RUNTIME_HOST,
+        "app/src/main/java/com/freedom/MainActivity.kt",
+    }
+    seen = set()
     for module in (api, plugin, host, root / "app"):
         for path in (module / "src/main").rglob("*"):
-            if path.is_file() and path.suffix in {".kt", ".java", ".xml", ".aidl"}:
-                source = path.read_text(encoding="utf-8")
-                assert not retired.search(code_without_comments(source)), f"Retired OCR Activity activation: {path}"
-                assert not re.search(r"\b(?:OcrPluginSettingsStore|setPluginEnabled|shouldRetireOcrBindingOnDisable|ocr_plugin_manager)\b", code_without_comments(source)), \
-                    f"Retired FRDM OCR enablement switch: {path}"
-                if path.name in {"OcrPluginHost.kt", "OcrManager.kt"}:
-                    assert not re.search(r"\bstartActivity\s*\(", code_without_comments(source)), \
-                        f"OCR service owner must not launch an Activity: {path}"
+            if not path.is_file() or path.suffix not in {".kt", ".java", ".xml", ".aidl"}:
+                continue
+            source = code_without_comments(path.read_text(encoding="utf-8"))
+            relative = path.relative_to(root).as_posix()
+            assert not retired.search(source), f"Retired OCR Activity activation: {path}"
+            assert not re.search(r"\b(?:OcrPluginSettingsStore|setPluginEnabled|shouldRetireOcrBindingOnDisable|ocr_plugin_manager)\b", source), \
+                f"Retired FRDM OCR enablement switch: {path}"
+            if activation.search(source):
+                assert relative in approved, f"Retired OCR Activity activation: {path}"
+                seen.add(relative)
+                if relative == "ocr-plugin/src/main/AndroidManifest.xml":
+                    try:
+                        manifest = ET.fromstring(source)
+                    except ET.ParseError as error:
+                        raise AssertionError("OCR activation manifest must be valid") from error
+                    android = "{http://schemas.android.com/apk/res/android}"
+                    activities = manifest.findall("./application/activity")
+                    assert len(activities) == 1, "OCR activation must have exactly one Activity"
+                    entry = activities[0]
+                    assert entry.attrib == {
+                        android + "name": ".OcrPluginWakeActivity",
+                        android + "exported": "true",
+                        android + "excludeFromRecents": "true",
+                        android + "finishOnTaskLaunch": "true",
+                        android + "permission": "com.freedom.permission.BIND_OCR_PLUGIN",
+                        android + "theme": "@android:style/Theme.NoDisplay",
+                    }, "OCR activation must preserve signature permission and no-display entry"
+                    assert [item.get(android + "name") for item in entry.findall("./intent-filter/action")] == ["com.freedom.ocr.plugin.action.WAKE"], "OCR activation action mismatch"
+                    assert [item.get(android + "name") for item in entry.findall("./intent-filter/category")] == ["android.intent.category.DEFAULT"], "OCR activation category mismatch"
+                    assert source.count("OcrPluginWakeActivity") == source.count("com.freedom.ocr.plugin.action.WAKE") == 1, "Duplicate OCR activation declaration"
+                elif relative.endswith("/OcrPluginWakeActivity.kt"):
+                    assert re.search(r"class OcrPluginWakeActivity : Activity\(\)\s*\{\s*override fun onCreate\(savedInstanceState: Bundle\?\)\s*\{\s*super\.onCreate\(savedInstanceState\)\s*finish\(\)\s*\}\s*\}\s*$", source), "OCR activation Activity must only finish its own empty screen"
+                    assert len(activation.findall(source)) == 1, "Duplicate OCR activation entry"
+                elif relative.endswith("/OcrPluginHost.kt"):
+                    method = re.search(r"(?ms)^    internal fun activateStartupPlugin\(activity: Activity\) \{.*?^    \}", source)
+                    assert method is not None, "OCR activation must belong to connection owner"
+                    body = method.group()
+                    markers = ("installedVersionCode(FREEDOM_OCR_PACKAGE)", "serviceIneligibility(service)",
+                               "info.permission != OcrPluginContract.HOST_PERMISSION", "activity.startActivity(intent)")
+                    assert all(body.count(marker) == 1 for marker in markers), "OCR activation must preserve service admission and launch once"
+                    assert [body.index(marker) for marker in markers] == sorted(body.index(marker) for marker in markers), "OCR activation admission order changed"
+                    assert 'ComponentName(FREEDOM_OCR_PACKAGE, "$FREEDOM_OCR_PACKAGE.OcrPluginWakeActivity")' in body, "OCR activation target must be fixed"
+                    assert 'Intent("com.freedom.ocr.plugin.action.WAKE")' in body and '.setComponent(component)' in body, "OCR activation intent must be explicit"
+                    assert len(re.findall(r"\bstartActivity\s*\(", body)) == 1, "OCR activation must request exactly one Activity launch"
+                    source = source[:method.start()] + source[method.end():]
+                    assert not activation.search(source), "OCR activation outside startup host entry"
+                elif relative.endswith("/OcrManager.kt"):
+                    method = re.search(r"(?ms)^    fun startBackgroundPreflight\(activity: Activity\) \{.*?^    \}", source)
+                    assert method is not None, "OCR activation must remain within startup preparation"
+                    body = method.group()
+                    markers = ("if (backgroundPreflightStarted) return", "backgroundPreflightStarted = true",
+                               "host.activateStartupPlugin(activity)", "runCatching { preflight(correlationId = requestId) }")
+                    assert all(body.count(marker) == 1 for marker in markers), "OCR startup activation must be once before binding"
+                    assert [body.index(marker) for marker in markers] == sorted(body.index(marker) for marker in markers), "OCR startup activation order changed"
+                    assert len(re.findall(r"\b(?:preflight|getOrBindPlugin|bindPlugin)\s*\(", body)) == 1, "OCR startup must not bind before activation"
+                    source = source[:method.start()] + source[method.end():]
+                    assert not activation.search(source), "OCR activation outside process-start preparation"
+                elif relative == RUNTIME_HOST:
+                    entry = "internal fun prepareOcrAtStartup(activity: Activity) = ocrOwner.startBackgroundPreflight(activity)"
+                    assert source.count(entry) == 1 and len(activation.findall(source)) == 1, "Process host may only forward OCR startup"
+                else:
+                    call = "(application as FreedomApplication).prepareOcrAtStartup(this)"
+                    resumed = re.search(r"(?ms)^    override fun onResume\(\) \{.*?^    \}", source)
+                    assert resumed is not None and resumed.group().count(call) == 1 and len(activation.findall(source)) == 1, "OCR activation must be triggered only at foreground startup"
+            if path.name in {"OcrPluginHost.kt", "OcrManager.kt"}:
+                assert not re.search(r"\bstartActivity\s*\(", source), f"OCR service owner must not launch an Activity outside startup: {path}"
+    if seen:
+        assert seen == approved, f"Incomplete OCR startup activation path: {sorted(approved - seen)}"
     settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
     for module in (api.name, plugin.name):
         assert f'":{module}"' in settings, f"OCR module is not registered: {module}"
@@ -966,11 +1038,13 @@ def independent_capability_boundary(root, paths):
         if not path.startswith("ocr/"):
             if path == RUNTIME_HOST:
                 # The process host may trigger preparation, not own its worker or synchronous handshake.
-                remaining = re.sub(r"(?m)^\s*ocrOwner\.startBackgroundPreflight\(\)\s*$", "", source)
+                remaining = re.sub(r"(?m)^\s*internal fun prepareOcrAtStartup\(activity: Activity\) = ocrOwner\.startBackgroundPreflight\(activity\)\s*$", "", source)
                 assert not re.search(r"\b(?:startBackgroundPreflight|preflight)\s*\(|Freedom-OCR-Background-Preflight", remaining), "OCR preparation belongs to OCR owner"
             else:
                 assert not re.search(r"\bstartBackgroundPreflight\b", source), f"OCR startup ownership bypass: {path}"
                 assert not re.search(r"\bOcrManager\b", source), f"OCR owner bypass: {path}"
+                if path != "app/src/main/java/com/freedom/MainActivity.kt":
+                    assert not re.search(r"\b(?:activateStartupPlugin|prepareOcrAtStartup)\b", source), f"OCR startup ownership bypass: {path}"
             # Detached-image recognition is public; owner/management/internals remain isolated.
             if path not in ocr_ui | {RUNTIME_HOST}:
                 assert not re.search(r"\b(?:OcrManagement|OcrPluginInstaller)\b", source), f"OCR management capability bypass: {path}"

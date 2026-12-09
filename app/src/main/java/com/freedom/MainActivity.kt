@@ -82,6 +82,7 @@ class MainActivity : Activity() {
         super.onResume()
         foregroundResumed = true
         lifecycleEvent("resumed")
+        (application as FreedomApplication).prepareOcrAtStartup(this)
         if (awaitingOverlayPermission) {
             awaitingOverlayPermission = false
             if (Settings.canDrawOverlays(this)) setFloatingEnabled(true)

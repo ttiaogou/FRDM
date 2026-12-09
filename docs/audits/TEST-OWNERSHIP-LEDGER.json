@@ -676,7 +676,7 @@
         "test_whole_module_graph_rejects_new_edges_and_scope_changes",
         "test_public_contracts_cannot_expand_outside_existing_entrypoints",
         "test_greetings_parser_cannot_own_execution_or_leak_into_runtime",
-        "test_ocr_service_only_contract_rejects_retired_activity_activation",
+        "test_ocr_startup_activation_is_exclusive_and_preserves_retired_paths",
         "test_ocr_internal_enablement_switch_cannot_return",
         "test_ocr_plugin_cannot_terminate_its_service_or_process",
         "test_ocr_host_rejects_external_page_state_callback"
