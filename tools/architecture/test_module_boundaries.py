@@ -380,6 +380,11 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "old business diagnostics ownership"):
             verify.ocr_module_boundaries(self.root)
 
+    def test_ocr_host_rejects_external_page_state_callback(self):
+        self._ocr_host_fixture("fun recognize(isRequestCurrent: () -> Boolean) {}")
+        with self.assertRaisesRegex(AssertionError, "OCR recognition must not depend on business page state"):
+            verify.ocr_module_boundaries(self.root)
+
     def test_screenshot_uses_existing_platform_and_runtime_authority(self):
         path = self.root / "app/src/main/ForbiddenCapture.kt"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -490,7 +495,8 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.independent_capability_boundary(self.root, [path])
         allowed = {
             "transactions/message/MessageTransaction.kt": "val ai: AiReplyGenerator; val data: ConversationReplies; val ocr: OcrRecognition",
-            "business/example/Example.kt": "val visits: ConversationVisits",
+            "business/example/Example.kt": "val visits: ConversationVisits; val ocr: OcrRecognition",
+            "app/src/main/IndependentImageReader.kt": "val recognizer: OcrRecognition",
             "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt": "val manager: OcrManagement",
             verify.RUNTIME_HOST: "ocrOwner.startBackgroundPreflight()",
         }
@@ -677,11 +683,13 @@ class ModuleBoundariesTest(unittest.TestCase):
             verify.dynamic_browsing_boundary(self.root)
         app.write_text(dependency, encoding="utf-8")
         source = module / "main/DynamicFeed.kt"
-        for code in ("import com.freedom.runtime.control.PublicRuntimeImpl", "import android.view.View", "val x = ScheduledExecutorService()", "import com.freedom.runtime.api.CaptureRuntime", "import com.freedom.ocr.OcrRecognition"):
+        for code in ("import com.freedom.runtime.control.PublicRuntimeImpl", "import android.view.View", "val x = ScheduledExecutorService()", "import com.freedom.runtime.api.CaptureRuntime"):
             source.write_text(code, encoding="utf-8")
             with self.subTest(code=code), self.assertRaises(AssertionError):
                 verify.dynamic_browsing_boundary(self.root)
 
+        source.write_text("import com.freedom.ocr.OcrRecognition", encoding="utf-8")
+        verify.dynamic_browsing_boundary(self.root)
         source.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
         adapter = module / "main/DynamicText.kt"
         adapter.write_text("import com.freedom.runtime.api.CaptureRuntime\nimport com.freedom.ocr.OcrRecognition", encoding="utf-8")

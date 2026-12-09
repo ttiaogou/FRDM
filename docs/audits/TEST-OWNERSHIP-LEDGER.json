@@ -560,6 +560,7 @@
         "videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe",
         "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay",
         "ocrPreparationDoesNotConsumeApprovedReadingInterval",
+        "captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops",
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero"
       ]
     }

@@ -169,6 +169,6 @@ object MessageParser {
         runtime: CaptureRuntime,
         authorization: OperationAuthorization,
         ocr: OcrRecognition,
-        isRequestCurrent: () -> Boolean
-    ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, isRequestCurrent)
+        callerCurrent: () -> Boolean
+    ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, callerCurrent)
 }
