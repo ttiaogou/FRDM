@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(7);
+            d.writeInt(8);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -208,6 +208,12 @@ internal object ConversationCodec {
                 d.nullable(v.contactId);
                 d.nullable(v.replyTaskId)
             }
+            d.writeInt(state.contacts.size)
+            state.contacts.forEach { binding ->
+                d.writeUTF(binding.platform)
+                d.writeUTF(binding.nameKey)
+                d.writeUTF(binding.contactId)
+            }
         }
         return out.toByteArray()
     }
@@ -216,7 +222,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..7)
+            check(version in 1..8)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -288,12 +294,19 @@ internal object ConversationCodec {
                     d.nullable(), d.nullable()
                 )
             } else emptyList()
+            val contacts = if (version >= 8) List(d.count(MAX_CONTACT_BINDINGS)) {
+                ContactBinding(d.readUTF(), d.readUTF(), d.readUTF())
+            } else visits.mapNotNull { visit ->
+                visit.contactId?.let { ContactBinding(visit.platform, visit.nameKey, it) }
+            }.distinct()
             check(d.read() == -1)
-            State(histories, tasks, visits).also(::validate)
+            State(histories, tasks, visits, contacts).also(::validate)
         }
     }
 
     private fun validate(s: State) {
+        check(s.contacts.size <= MAX_CONTACT_BINDINGS)
+        check(s.contacts.distinct().size == s.contacts.size)
         check(s.visits.size <= MAX_VISITS)
         check(
             s.visits

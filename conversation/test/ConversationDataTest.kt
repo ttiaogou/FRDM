@@ -99,6 +99,85 @@ class ConversationDataTest {
         assertNotNull(f.restart().task(scope, v.taskId))
     }
 
+    @Test fun nicknameBindingsOutliveVisitsHistoryAndRestartWithoutGuessingDuplicates() {
+        val f = Fixture()
+        val name = hashText("nickname")
+        val v = VisitCheckpoint("business", "momo", "visit", name, hashText("row"), 1)
+        assertTrue(f.data.contactIds(v.platform, name).isEmpty())
+        f.data.rememberVisit(v)
+        assertTrue(f.data.contactIds(v.platform, name).isEmpty())
+        val bound = f.data.bindVisit(v, "contact-1")
+        assertEquals(setOf("contact-1"), f.data.contactIds(v.platform, name))
+        assertEquals(bound, f.data.bindVisit(v, "contact-1"))
+        assertEquals(1, f.disk.load().contacts.size)
+        assertTrue(f.data.clearVisit(bound))
+        f.observe(f.row(null, "history"))
+        val claimed = f.claim("claim")
+        f.data.reserveDispatch(f.scope, claimed.request.taskId,
+            f.data.prepare(f.scope, claimed.request.taskId, claimed.claimId!!, listOf("回复")).claimId!!,
+            0, "回复", "dispatch")
+        f.time += RETENTION_MS
+        val reopened = f.restart()
+        assertEquals(setOf("contact-1"), reopened.contactIds(v.platform, name))
+        assertTrue(reopened.pendingVisits(v.owner, v.platform).isEmpty())
+        assertTrue(f.saved().isEmpty())
+        assertEquals(TaskState.SEND_UNKNOWN, reopened.task(f.scope, "claim")!!.state)
+        assertTrue(reopened.contactIds("other-platform", name).isEmpty())
+        assertTrue(reopened.contactIds(v.platform, hashText("other")).isEmpty())
+        val other = reopened.rememberVisit(v.copy(taskId = "visit-2"))
+        val otherBound = reopened.bindVisit(other, "contact-2")
+        assertTrue(reopened.clearVisit(otherBound))
+        assertEquals(setOf("contact-1", "contact-2"), f.restart().contactIds(v.platform, name))
+        assertNull(f.restart().contactIds(v.platform, name).singleOrNull())
+    }
+
+    @Test fun nicknameBindingWriteFailureAndLegacyMigrationPreserveVerifiedEvidence() {
+        val f = Fixture()
+        val v = VisitCheckpoint("business", "momo", "visit", hashText("name"), hashText("row"), 1)
+        f.data.rememberVisit(v)
+        f.disk.failSave = true
+        fails(DataError.STORAGE_FAILED) { f.data.bindVisit(v, "contact-1") }
+        f.disk.failSave = false
+        assertTrue(f.data.contactIds(v.platform, v.nameKey).isEmpty())
+        assertEquals(v, f.data.pendingVisits(v.owner, v.platform).single())
+        f.disk.failAfterSave = true
+        fails(DataError.STORAGE_FAILED) { f.data.bindVisit(v, "contact-1") }
+        f.disk.failAfterSave = false
+        assertEquals(setOf("contact-1"), f.data.contactIds(v.platform, v.nameKey))
+        assertEquals("contact-1", f.data.pendingVisits(v.owner, v.platform).single().contactId)
+        val old = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(old).use { d ->
+            d.writeInt(7)
+            d.writeInt(0)
+            d.writeInt(0)
+            d.writeInt(2)
+            for (visit in listOf(v.copy(contactId = "contact-1"), v.copy(taskId = "unbound"))) {
+                d.writeUTF(visit.owner)
+                d.writeUTF(visit.platform)
+                d.writeUTF(visit.taskId)
+                d.writeUTF(visit.nameKey)
+                d.writeUTF(visit.rowKey)
+                d.writeBoolean(true)
+                d.writeInt(1)
+                d.writeBoolean(visit.contactId != null)
+                visit.contactId?.let(d::writeUTF)
+                d.writeBoolean(false)
+            }
+        }
+        val restored = ConversationCodec.decode(old.toByteArray())
+        assertEquals(listOf(ContactBinding(v.platform, v.nameKey, "contact-1")), restored.contacts)
+        assertEquals(2, restored.visits.size)
+        val encoded = ConversationCodec.encode(restored)
+        assertEquals(restored.contacts, ConversationCodec.decode(encoded).contacts)
+        assertTrue(runCatching {
+            ConversationCodec.encode(restored.copy(contacts = restored.contacts + restored.contacts))
+        }.isFailure)
+        f.disk.encoded = old.toByteArray()
+        val migrated = f.restart()
+        assertTrue(migrated.clearVisit(v.copy(contactId = "contact-1")))
+        assertEquals(setOf("contact-1"), f.restart().contactIds(v.platform, v.nameKey))
+    }
+
     @Test fun unknownUnreadVisitPersistsAndVersionSixExactCountsStillDecode() {
         val f = Fixture()
         val visit = VisitCheckpoint("business", "momo", "no-count",
