@@ -597,7 +597,6 @@ class OcrPreviewScreens(
                                 isTestCurrent(token) && recognizing && testDialog?.window?.decorView?.hasWindowFocus() == true
                             }
                         },
-                        isRequestCurrent = { !disposed && testGeneration == token },
                         cancellation = cancellation,
                     )
                 )

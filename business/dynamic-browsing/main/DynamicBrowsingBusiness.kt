@@ -101,7 +101,7 @@ internal class DynamicBrowsingBusiness(
     @Synchronized override fun admissionRejection(page: PageSnapshot): String? {
         observeVisit(page)
         if (ended == page.generation) return "ADMISSION_IDLE"
-        return if (DynamicFeed.read(page) != null) null else "DYNAMIC_HOME_UNCONFIRMED"
+        return if (DynamicFeed.matches(page)) null else "DYNAMIC_HOME_UNCONFIRMED"
     }
 
     @Synchronized override fun onPage(snapshot: PageSnapshot) = observeVisit(snapshot)
@@ -219,7 +219,7 @@ internal class DynamicBrowsingBusiness(
             if (active.result == null || !runtime.isCurrent(lease)) return active.child.execute(active.owner)
             val result = active.result ?: return null
             val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return null
-            if (!result.returnedToParent || !runtime.isPageCurrent(lease, page) || DynamicFeed.read(page) == null) return null
+            if (!result.returnedToParent || !runtime.isPageCurrent(lease, page) || !DynamicFeed.matches(page)) return null
             if (result.status == ChildResult.Status.COMPLETED) {
                 if (!acceptReturned(lease, active.chosen, result, page)) return null
             } else if (!runtime.release(lease, RuntimeRoundOutcome.DEFERRED)) return null

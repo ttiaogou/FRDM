@@ -557,3 +557,9 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 候选 `5a2a134097223ff9194d72447ce5a3616b0c325d` CI 48241256866 success；架构、全仓回归、DB/PM 退役、配对 APK 构建及发布通过，CodeQL 按配置跳过。按用户授权把进程启动预检线程及一次性启动状态、关闭取消和退出清理移至原 OcrManager；现有 operationLock 串行资源复用，后台等待可中断。FreedomApplication 只调用 `ocrOwner.startBackgroundPreflight()`；不扩展 OcrManagement/OcrRecognition 接口，不建立新线程所有者。A01 原业务能力边界测试新增宿主同步预检和外部启动旁路反例；不改变原三项修复的行为目标，复验待执行。
 - CI 48242636705 新增预检归属反例未触发：测试误调用 business_capability_boundary，而实际门禁在 independent_capability_boundary。将两条反例和正例移入既有独立公共能力测试，断言内容与生产规则不变；原有效测试均保留。复验待执行。
 - 最终独立候选 `0ecd2e4d94c70ee501112a0e228a82d687027f7c` CI 48242807196 success：架构硬检测、全仓回归、实际编译拒绝、DB/PM退役及双 APK 构建签名发布通过，CodeQL按配置跳过。最新 Main `573c20c250969a3f4c5d7c38ce9d88b6504c163d` 已并入 PM-R2 简化未读边界，生产代码无交集；保留其全部私聊生产/测试及账本、责任记录，OCR 相关三项登记用例独立增量合并，原候选所有生产/测试 blob 不变。整合复验待执行；真机绑定根因未闭合，不核销。
+
+## DB-R / OCR-R 独立整合（CI_PENDING）
+
+- 用户裁决：OBS-R 暂列候选，不进入 Main；候选 `01e9897440b5573e0b3dcdacb5ff5130515f564b`（CI 48299532341 success），原联合 `5f4ea2b3d7debbb3946558e5ebaa1bc41fdcc9b7`（CI 48315919999 success）保留但禁止整体合入。与正在施工的观测专项存在契约冲突，后续另行逐项裁决。本次不修改 observation、runtime、accessibility、宿主观测接线或其他业务事务的 OBS-R 改动。
+- Main 基线 `08c2e71cfd46cf25390449e0957f142e2735fce1`，DB-R S4/S5 `e1244bb25da1fa5c98219e9b87e832bdddcc4b8a` CI 48303177578 success；OCR-R `30a4ae549e9e38e90ffc69407f6af95072041e4e` CI 48310680808 success。独立摘取动态首页/详情身份与动作条件分离、局部动作及图序恢复，以及公开 OCR 识别能力解耦、输入前日志、截图失败与异常报告。动态事务移除 OBS-R 增加的5处故障上报及新快照参数；OCR-R 新增截图/识别错误仍走 Main 原 reportPageFault(auth,reason) 接口，不引入新观测契约；后续 OBS-G 按其统一事实接收契约迁移该调用。识别算法、模型、手势及 AGENTS 不变。
+- 保留 B03 动态原用例和新增4项、A01 OCR 原测试强化及新增1项，按原归属登记；OBS-R 的生产、测试、台账变更未纳入。此前联合 CI 不等于此次剥离验证；本分支重新执行全仓门禁、实际编译拒绝、DB/PM 退役、配对 APK，临时工作流不进入 Main。设备 NOT_RUN，不核销。
