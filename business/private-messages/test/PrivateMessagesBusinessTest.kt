@@ -25,19 +25,36 @@ class PrivateMessagesBusinessTest {
     private fun row(y: Int, name: String = "联系人", preview: String = "消息", count: String? = "1",
                     fire: Boolean = false, user: Boolean = true, badgeVisible: Boolean = true,
                     timestamp: Boolean = !fire, truncated: Boolean = false,
-                    bounds: ScreenBounds = ScreenBounds(0, y, 400, y + 65)): NodeSnapshot {
+                    bounds: ScreenBounds = ScreenBounds(0, y, 400, y + 65),
+                    avatar: Boolean = true, avatarClickable: Boolean = true,
+                    rowClickable: Boolean = true, sparkText: Boolean = false): NodeSnapshot {
         fun field(id: String, text: String, x: Int, top: Int) =
             node(id, "TextView", ScreenBounds(x, y + top, x + 70, y + top + 20), text)
+        val content = when {
+            sparkText -> "火花快消失了，快来聊天点亮"
+            user && !fire -> "0.52km·$preview"
+            else -> preview
+        }
         val fields = mutableListOf(
-            node("chatlist_item_iv_face", "FrameLayout", ScreenBounds(5, y + 5, 55, y + 55),
-                click = user, focus = user, action = user),
             field("chatlist_item_tv_name", name, 60, 5),
-            field("chatlist_item_tv_content", preview, 60, 35))
+            field("chatlist_item_tv_content", content, 60, 35))
+        if (avatar) fields += node("chatlist_item_iv_face", "FrameLayout",
+            ScreenBounds(5, y + 5, 55, y + 55),
+            click = avatarClickable, focus = avatarClickable, action = avatarClickable)
         if (timestamp) fields += field("chatlist_item_tv_timestamp", "12:00", 290, 5)
-        if (fire) fields += node("session_fire", "ImageView", ScreenBounds(290, y + 5, 325, y + 30))
+        if (fire) {
+            val tagBounds = ScreenBounds(200, y + 5, 255, y + 30)
+            fields += node("tag_container", "LinearLayout", tagBounds, children = listOf(
+                node("", "ViewGroup", tagBounds, children = listOf(
+                    node("icon", "ImageView", tagBounds),
+                    node("bg_view", "View", tagBounds),
+                    node("text_content", "TextView", tagBounds, "2")
+                ))
+            ))
+        }
         if (count != null) fields += node("chatlist_item_tv_status_new", "TextView",
             ScreenBounds(350, y + 5, 380, y + 25), count, visible = badgeVisible)
-        return node("item_layout", "FrameLayout", bounds, click = true, children = fields, truncated = truncated)
+        return node("item_layout", "FrameLayout", bounds, click = rowClickable, children = fields, truncated = truncated)
     }
     private fun page(vararg rows: NodeSnapshot, version: Long = 1, time: Long = 1000,
                      forward: Boolean? = true, backward: Boolean? = true,
@@ -102,10 +119,30 @@ class PrivateMessagesBusinessTest {
         }
         assertEquals("INBOX_ANCHOR_STRUCTURE", rejection(page(row(200), search = false)))
         assertEquals("INBOX_PARTIAL_TREE", rejection(page(row(200), partial = true)))
-        assertEquals("INBOX_NO_FULL_ROW:ROW_NON_USER", rejection(page(row(200, user = false))))
-        assertEquals("INBOX_NO_FULL_ROW:ROW_TIME_FIRE", rejection(page(row(200, timestamp = false))))
+        assertEquals("INBOX_NO_FULL_ROW:ROW_PRIVATE_STRUCTURE", rejection(page(row(200, user = false))))
+        assertEquals("INBOX_NO_FULL_ROW:ROW_PRIVATE_STRUCTURE", rejection(page(row(200, timestamp = false))))
         assertEquals("INBOX_NO_FULL_ROW:ROW_CLIPPED", rejection(page(row(710))))
         assertNull(rejection(page(row(200))))
+    }
+
+    @Test fun ordinaryRowsUseDistanceTimeOrSparkNotAvatarProperties() {
+        val ordinary = row(120, "订阅内容", avatar = false)
+        val inertAvatar = row(190, "普通用户", avatarClickable = false)
+        val sparkTag = row(260, "火花用户", fire = true, avatar = false)
+        val sparkPrompt = row(330, "火花提醒", sparkText = true, avatar = false)
+        val subscription = row(400, "订阅内容", "系统通知", user = false, count = "5")
+        val greetings = row(470, "收到的招呼", "有45个新招呼", user = false,
+            timestamp = false, count = "45")
+        val arbitraryFireText = row(540, "系统", "新成就：火花熄灭", user = false)
+        val mixed = inbox(ordinary, inertAvatar, sparkTag, sparkPrompt, subscription, greetings, arbitraryFireText)
+        assertEquals(listOf("订阅内容", "普通用户", "火花用户", "火花提醒"), mixed.rows.map { it.hint.name })
+        assertTrue(mixed.rows.all { it.full && it.target != null && it.badge.status == Unread.UNREAD })
+        assertTrue(mixed.hasPrivateUnread)
+        val nonPrivate = inbox(subscription, greetings, arbitraryFireText)
+        assertTrue(nonPrivate.rows.isEmpty())
+        assertTrue(nonPrivate.readBoundary)
+        assertTrue(nonPrivate.anonymous)
+        assertEquals(VerticalSwipeDirection.DOWN, (Traversal().next(nonPrivate) as Decision.Scroll).direction)
     }
 
     @Test fun completeLargeInboxIsNotTruncatedAgainByTheBusiness() {
@@ -152,7 +189,7 @@ class PrivateMessagesBusinessTest {
         assertNull(Inbox.read(page(read, partial = true)))
         assertNull(Inbox.read(page(row(200, count = null, truncated = true))))
     }
-    @Test fun unreadDirectionDoesNotDependOnRowIdentityOrActionability() {
+    @Test fun unreadDirectionUsesPositiveTypeButNotActionability() {
         val read = row(200, "同名", count = null)
         val duplicate = row(300, "同名", count = null)
         val malformed = row(400, count = "异常", timestamp = false)
@@ -164,8 +201,13 @@ class PrivateMessagesBusinessTest {
 
         val missingTime = inbox(row(400, count = "2", timestamp = false))
         assertTrue(missingTime.rows.isEmpty())
-        assertTrue(missingTime.hasPrivateUnread)
-        assertEquals(VerticalSwipeDirection.UP, (Traversal().next(missingTime) as Decision.Scroll).direction)
+        assertFalse(missingTime.hasPrivateUnread)
+        assertTrue(missingTime.anonymous)
+        assertEquals(VerticalSwipeDirection.DOWN, (Traversal().next(missingTime) as Decision.Scroll).direction)
+        val nonActionable = inbox(row(200, rowClickable = false, avatar = false))
+        assertTrue(nonActionable.hasPrivateUnread)
+        assertNull(nonActionable.rows.single().target)
+        assertEquals(VerticalSwipeDirection.UP, (Traversal().next(nonActionable) as Decision.Scroll).direction)
         val unknown = inbox(row(200, count = "异常"))
         assertEquals(Unread.UNKNOWN, unknown.rows.single().badge.status)
         assertTrue(unknown.readBoundary)
@@ -259,7 +301,7 @@ class PrivateMessagesBusinessTest {
         val b = row(300, "同名", "乙")
         t.next(inbox(a, b, forward = false))
         val s = t.next(inbox(a, b, forward = false, version = 2, time = 1600)) as Decision.Select
-        assertEquals("乙", s.row.hint.preview)
+        assertEquals("0.52km·乙", s.row.hint.preview)
         val ambiguous = Traversal()
         val identical = row(300, "同名", "甲")
         ambiguous.next(inbox(a, identical, forward = false, backward = false))

@@ -509,6 +509,14 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 基线 ed73746e46631a206981fc85a1e9a56a999a4e8e CI 48196307288 success。F03-F06：原状态所有者不变；叶权/新鲜证据谓词收敛，空闲及最终异步复核不删；事件源修订号用于已经覆盖事件去重，原状态采样与发布在权威锁内比较，保留真实事件及旧代次/旧订阅隔离。单一未派发检查点按原 owner/window/intent 拒绝重复提交，实际被拒绝的自动步骤复用已有退避间隔，其他 intent 不受整叶提前阻断。父子、主业务交接、取消/未知排空及编辑/截图安全保留。观测未发现足以支持修改的具体退化，仍待 S3 联合回归。
 - A03/A04 各新增1项，原退避回归增加读次数上界；候选 `d24fb5fd2178fa8193620f7ed25a8e807821e2cf` CI 48199445132 success，架构、全仓模块回归、真实编译拒绝、DB/PM 退役、配对 APK 构建签名上传通过；CodeQL 按原条件跳过。正式合入只恢复原触发配置及补记验证事实，Main CI_PENDING。Android 实测、实际拓扑和事故复现 NOT_RUN，S3 与 F11 未施工，不核销。
 
+## PM-R3～PM-R5（用户批准连续施工，PM-R3 候选 CI_PENDING）
+
+- 最新基线 `08c2e71cfd46cf25390449e0957f142e2735fce1` CI 48290666739 success（保留 RG-01 公共未读及首次回复合同）。真实样本：私聊列表.json 261 节点、结构差异.json 256 节点，递归核对 childCount 无不一致；距离是 chatlist_item_tv_content 中如 0.52km·摘要，不是独立节点。火花样本为 tag_container 内同组 icon/bg_view/text_content 正数，以及实际提示「今日互聊可点亮火花」「火花快消失了，快来聊天点亮」「火花熄灭，连续互聊2天可重燃」；两种形态按用户裁决组合，未用昵称、头像或系统名称作过滤。
+- PM-R3 本次只改 Inbox.kt 现有分类，删除 nonUser、头像有无/交互属性及未经本次样本证实的 session_fire 单节点识别；相同正向结果供未读方向、选择和历史，点击目标仍由原真实行安全判定，原 PM-R2 反向及 RG-01 数字/红点未读合同不改。旧 ZIP 有无距离/火花的已读样本，无法仅凭显示名称认定真实类型；未识别不计未读、不点击，也不作为完整历史覆盖，复用原 anonymous，混合列表可能延期历史核销；不宣称覆盖所有私聊变体。B01 新增 ordinaryRowsUseDistanceTimeOrSparkNotAvatarProperties；原 unreadDirectionDoesNotDependOnRowIdentityOrActionability 改为 unreadDirectionUsesPositiveTypeButNotActionability，明确类型先决、动作可用性与方向独立，原已读反向/裁切/歧义/历史/红点回归仍执行；其他夹具补真实距离和火花布局，不降低保护。候选 CI_PENDING，设备 NOT_RUN。
+- PM-R4 PENDING：现有 ConversationData/State/EncryptedConversationStorage 原子保存唯一数据所有者的昵称摘要与 ID 关联，独立于待完成访问意图；查询唯一、无匹配、歧义语义，已有 ID 直接走对应路径；保留加密、单账号隔离、版本迁移、发送去重及 B06 回归。昵称重名/更名并非平台唯一 ID，不能用昵称哈希代替用户 ID。
+- PM-R5 PENDING：原 ConversationTransaction.peerAvatar 反向依赖 MessageParser 且在会话进入后强制 profile。由已授权私聊列表父事务提取昵称→匹配→未命中或歧义授权公共 ProfileTransaction 使用当前真实选中行头像→实际回列表→绑定 ID→授权 ConversationTransaction 进入会话；已匹配跳过资料采集。资料事务负责内部进入/ID/返回；会话事务仅消费明确 ID 和实际会话目标，保留消息解析方向/发送安全。退役旧 peerAvatar/会话内强制资料状态、调用及不再适用的断言，不增平行数据层、身份管理器或恢复器。须审计实际公共调用者、测试契约及完整返回链。
+- 本批先施工 PM-R3，PM-R4/5 待联合闭环，不将候选 CI 或源码状态冒充真机验收，不合入 Main 前需完成验证。
+
 ## PM-R2（返工候选 CI_PASS，Main CI_PENDING）
 
 - 基线 `7b7b57166a012fb046d047cac7a546488777fa25` CI 48239414244 success；前次 PM-R2 虽通过 CI，用户真机确认整屏普通私聊已读仍继续下探，直至物理底部。原因：原 readBoundary 将全行完整、匿名、重复、上下裁切条件和额外两次稳定采样用于方向决策。已授权新契约：有效私聊页面中存在可见普通未读徽标且未达物理底部才下探；无该证据（含启动时、仅系统未读、边缘裁切、身份不完整）立即进入上行遍历；无效/部分/截断页仍拒绝。没有未读证据不把 UNKNOWN 变成 READ。

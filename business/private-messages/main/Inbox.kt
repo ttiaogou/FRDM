@@ -48,6 +48,10 @@ private val countLabel = Regex("^(?:(\\d{1,4})条?(?:未读(?:消息)?|新消息
 private val clock =
     Regex("^(?:\\d{1,2}:\\d{2}|(?:昨天|前天|周[一二三四五六日天])\\d{1,2}:\\d{2}|(?:昨天|前天)?\\d{1,2}月\\d{1,2}日?|\\d{1,2}-\\d{1,2}|\\d{1,4}分钟前|\\d{1,3}(?:小时|天)前)$")
 
+// Distance is part of the owned preview, not a separate node.
+private val distancePreview = Regex("^\\d+(?:\\.\\d+)?\\s*(?:km|m)\\s*·\\s*\\S")
+private val sparkPrompt = Regex("^(?:今日互聊可点亮火花|火花快消失了，快来聊天点亮|火花熄灭，连续互聊\\d+天可重燃)$")
+
 private fun badge(text: String?): Badge {
     val value = text.orEmpty().trim().replace(Regex("\\s+"), "")
     if (value.isEmpty() || value in setOf("已读", "无未读", "没有未读")) return read
@@ -191,50 +195,11 @@ internal class Inbox(
                 val inside = fields.filter { item in it.second }.map { it.first }
 
                 fun field(id: String) = inside.filter { it.id(id) }.singleOrNull()
-                val avatar = field("chatlist_item_iv_face")
-                val nonUser = avatar != null && avatar.kind("FrameLayout") &&
-                    !avatar.clickable && avatar.focusable == false && avatar.hasClickAction == false
-                val badges = inside.filter { it.id("chatlist_item_tv_status_new") }
-                    .map { it to badge(it.text) } +
-                    inside.filter { it.id("chatlist_item_iv_status_point") }
-                        .map { it to Badge(Unread.UNREAD) }
-                fun markerKind(node: NodeSnapshot) =
-                    if (node.id("chatlist_item_iv_status_point")) node.kind("ImageView")
-                    else node.kind("TextView")
-                // Inspect the existing owned badge before checking click eligibility.
-                // Known system rows do not participate; incomplete rows can still show unread.
-                if (!nonUser && badges.any { (node, state) ->
-                        markerKind(node) && node.visibleToUser && node.enabled &&
-                            !node.password && !node.editable && node.bounds.intersects(item.bounds) &&
-                            node.bounds.intersects(list.bounds) && state.status == Unread.UNREAD
-                    }
-                ) hasPrivateUnread = true
                 val name = field("chatlist_item_tv_name")
                 val preview = field("chatlist_item_tv_content")
                 val timestamp = field("chatlist_item_tv_timestamp")
-                val fire = field("session_fire")
-                if (avatar == null || !avatar.kind("FrameLayout")) {
-                    rowFailures += "ROW_AVATAR_STRUCTURE"
-                    anonymous = true
-                    continue
-                }
-                // Definitive non-user interaction structure; never filter a nickname or preview.
-                if (nonUser && avatar.visibleIn(item.bounds)) {
-                    rowFailures += "ROW_NON_USER"
-                    continue
-                }
-                if (!avatar.clickable ||
-                    avatar.focusable != true ||
-                    avatar.hasClickAction != true
-                ) {
-                    rowFailures += "ROW_AVATAR_INTERACTION"
-                    anonymous = true
-                    continue
-                }
-                if (name == null ||
-                    !name.kind("TextView") ||
-                    preview == null ||
-                    !preview.kind("TextView")
+                if (name == null || !name.kind("TextView") ||
+                    preview == null || !preview.kind("TextView")
                 ) {
                     rowFailures += "ROW_NAME_PREVIEW_STRUCTURE"
                     anonymous = true
@@ -247,17 +212,47 @@ internal class Inbox(
                     timestamp.kind("TextView") &&
                     clock.matches(t.replace(" ", "")) &&
                     timestamp.visibleIn(item.bounds)
-                val fireOk = fire != null && fire.visibleIn(item.bounds)
-                if (n.isBlank() || p.isBlank() || (!timeOk && !fireOk)) {
-                    rowFailures += if (n.isBlank() || p.isBlank()) "ROW_NAME_PREVIEW_EMPTY" else "ROW_TIME_FIRE"
+                // The observed spark tag is an icon, background and numeric counter in
+                // the same tag group. Known spark prompts also occur without that tag.
+                val tag = field("tag_container")
+                val fireOk = sparkPrompt.matches(p) ||
+                    (tag != null && tag.kind("LinearLayout") && tag.visibleIn(item.bounds) &&
+                        tag.children.any { group ->
+                            group.kind("ViewGroup") &&
+                                group.children.any { it.id("icon") && it.kind("ImageView") } &&
+                                group.children.any { it.id("bg_view") && it.kind("View") } &&
+                                group.children.any {
+                                    it.id("text_content") && it.kind("TextView") &&
+                                        it.label().toIntOrNull()?.let { count -> count > 0 } == true
+                                }
+                        })
+                // One positive definition, shared by direction, selection and history.
+                // Neither an avatar nor any of its interaction properties defines identity.
+                if (n.isBlank() || p.isBlank() ||
+                    !(distancePreview.containsMatchIn(p) && timeOk || fireOk)
+                ) {
+                    rowFailures += "ROW_PRIVATE_STRUCTURE"
+                    // Unidentified rows never count as private unread or as proof of
+                    // complete history coverage. Existing coverage remains conservative.
                     anonymous = true
                     continue
                 }
+                val badges = inside.filter { it.id("chatlist_item_tv_status_new") }
+                    .map { it to badge(it.text) } +
+                    inside.filter { it.id("chatlist_item_iv_status_point") }
+                        .map { it to Badge(Unread.UNREAD) }
+                fun markerKind(node: NodeSnapshot) =
+                    if (node.id("chatlist_item_iv_status_point")) node.kind("ImageView")
+                    else node.kind("TextView")
+                if (badges.any { (node, state) ->
+                        markerKind(node) && node.visibleToUser && node.enabled &&
+                            !node.password && !node.editable && node.bounds.intersects(item.bounds) &&
+                            node.bounds.intersects(list.bounds) && state.status == Unread.UNREAD
+                    }
+                ) hasPrivateUnread = true
                 val full = item.visibleIn(list.bounds) &&
-                    avatar.visibleIn(item.bounds) &&
                     name.visibleIn(item.bounds) &&
-                    preview.visibleIn(item.bounds) &&
-                    (timeOk || fireOk)
+                    preview.visibleIn(item.bounds)
                 if (!full) rowFailures += "ROW_CLIPPED"
                 val otherMarker = inside.any {
                     val id = it.viewId
@@ -266,7 +261,6 @@ internal class Inbox(
                         .lowercase(java.util.Locale.ROOT)
                     !it.id("chatlist_item_tv_status_new") &&
                         !it.id("chatlist_item_iv_status_point") &&
-                        !it.id("session_fire") &&
                         listOf("unread", "msg_count", "message_count", "msg_badge", "message_badge", "new_msg", "new_message").any(id::contains)
                 }
                 val state = when {
