@@ -61,7 +61,8 @@ internal object NearbyPage {
     internal data class ListContent(
         val viewport: ScreenBounds,
         val people: List<ScreenBounds>,
-        val advertisement: Advertisement?
+        val advertisement: Advertisement?,
+        val scrollRegion: ScreenBounds?
     )
 
     /** Recognize the actual ad independently of whether its close control is usable. */
@@ -91,6 +92,21 @@ internal object NearbyPage {
         return Advertisement(close?.bounds)
     }
 
+    /** Ephemeral current target evidence, never a person ID, visit history or deduplication key. */
+    internal data class Target(val bounds: ScreenBounds, val labels: List<String>)
+
+    fun target(page: PageSnapshot, bounds: ScreenBounds): Target? {
+        val content = read(page) ?: return null
+        if (bounds !in content.people) return null
+        val root = listRoot(page) ?: return null
+        val body = outerLists(root).single().children.mapNotNull {
+            it.children.singleOrNull()?.children?.singleOrNull()
+        }.singleOrNull { it.bounds == bounds } ?: return null
+        val labels = body.children[1].nodes().filter { it.kind("TextView") && it.visibleToUser }
+            .mapNotNull { it.text?.takeIf(String::isNotBlank) }.toList()
+        return Target(bounds, labels).takeIf { labels.isNotEmpty() }
+    }
+
     /** Positive one-body person structure. Never read names or special-entry labels. */
     fun read(page: PageSnapshot): ListContent? {
         val root = listRoot(page) ?: return null
@@ -116,6 +132,7 @@ internal object NearbyPage {
                 info.nodes().count { it.kind("TextView") && it.visibleToUser } < 2) return@mapNotNull null
             body.bounds
         }
-        return ListContent(viewport, people, ad)
+        return ListContent(viewport, people, ad,
+            viewport.takeIf { ad == null && list.usable() && list.scrollable })
     }
 }

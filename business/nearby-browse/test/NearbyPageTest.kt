@@ -7,6 +7,19 @@ import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeGeneration
 import com.freedom.runtime.api.PublicRuntime
+import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.runtime.api.OperationLease
+import com.freedom.runtime.api.ChildAuthorization
+import com.freedom.runtime.api.ChildResult
+import com.freedom.runtime.api.RuntimeActionReceipt
+import com.freedom.runtime.api.ActionResult
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
+import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.gesture.api.GestureStatus
+import com.freedom.gesture.api.GestureResult
+import com.freedom.transactions.profile.ProfileVisitTransaction
+import kotlin.random.Random
 import java.lang.reflect.Proxy
 import org.junit.Test
 
@@ -27,9 +40,10 @@ class NearbyPageTest {
         truncated: Boolean = false,
         clickable: Boolean = false,
         enabled: Boolean = true,
+        scrollable: Boolean = false,
         children: List<NodeSnapshot> = emptyList()
     ) = NodeSnapshot(kind, id?.let { "com.immomo.momo:id/$it" }, text, null, bounds,
-        visible, clickable, children, truncated, enabled = enabled, selected = selected)
+        visible, clickable, children, truncated, enabled = enabled, selected = selected, scrollable = scrollable)
 
     private fun tab(label: String, active: Boolean) = node("ActionBar\$Tab", selected = active,
         children = listOf(node("RelativeLayout", children = listOf(
@@ -53,7 +67,7 @@ class NearbyPageTest {
         val appBar = node("LinearLayout", "appbar_id", children = listOf(
             node("RelativeLayout", children = listOf(tabs))
         ))
-        val list = node("RecyclerView", bounds = viewport, children = rows)
+        val list = node("RecyclerView", bounds = viewport, scrollable = true, children = rows)
         val listRoot = node("FrameLayout", "view_root", children = listOf(
             node("FrameLayout", children = listOf(node("ViewGroup",
                 children = if (listPresent) listOf(list) else emptyList())) +
@@ -100,7 +114,7 @@ class NearbyPageTest {
         val avatar = node("FrameLayout", bounds = ScreenBounds(30, top, 189, bodyBottom),
             children = listOf(node("ImageView", bounds = ScreenBounds(30, top, 189, bodyBottom), clickable = true)))
         val info = node("ViewGroup", bounds = ScreenBounds(194, top, 690, bodyBottom),
-            children = listOf(node("TextView"), node("TextView")))
+            children = listOf(node("TextView", text = "匿名样本"), node("TextView", text = "资料")) )
         return node("FrameLayout", bounds = area, clickable = true, children = listOf(
             node("ViewGroup", bounds = area, clickable = true,
                 children = listOf(node("FrameLayout", bounds = body, children = listOf(avatar, info))) +
@@ -143,6 +157,84 @@ class NearbyPageTest {
         check(NearbyPage.advertisement(page(raw, partial = ReadRejection.BUDGET_NODES)) == null)
     }
 
+    @Test fun oneSwipeOneChildAndRealReturnBeforeNextSwipe() {
+        val root = nearby(rows = listOf(person(347,523)))
+        val initial = page(root)
+        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", initial.generation, "root-test")
+        var snapshot = initial
+        var sequence = initial.version
+        var auth: ChildAuthorization? = null
+        var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
+        val requests = mutableListOf<GestureIntentRequest>()
+        var advances = 0
+        var grants = 0
+        var target: ((PageSnapshot) -> ScreenBounds?)? = null
+        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "isCurrent" -> args[0] === (auth ?: lease)
+                "isPageCurrent" -> args[0] === (auth ?: lease) && args[1] === snapshot
+                "refreshPage" -> AccessibilityReadResult.Success(snapshot)
+                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                "submitAction" -> {
+                    check(args[0] === lease && args[1] == snapshot.version)
+                    val request = args[2] as GestureIntentRequest
+                    requests += request
+                    ActionResult.Submitted(request.id)
+                }
+                "authorizeChild" -> {
+                    check(args[0] === lease && args[1] == snapshot.version && auth == null)
+                    val child = args[2] as ProfileVisitTransaction
+                    @Suppress("UNCHECKED_CAST")
+                    val consumer = args[3] as (ChildAuthorization, ChildResult) -> Unit
+                    callback = consumer
+                    grants++
+                    ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
+                        RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
+                        .newInstance(lease.token, child.id, lease.generation, lease.businessId, "child-$grants", lease.rootTaskId)
+                        .also { auth = it }
+                }
+                else -> error("Unexpected runtime call: ${method.name}")
+            }
+        } as PublicRuntime
+        val business = NearbyBrowseBusiness(runtime, { source, locate ->
+            check(source(snapshot))
+            target = locate
+            object : ProfileVisitTransaction {
+                override val id = "test-profile"
+                override fun advance(auth: ChildAuthorization) { advances++ }
+            }
+        }, Random(1))
+        business.execute(lease)
+        check(requests.size == 1 && requests[0].intent is GestureIntent.VerticalSwipe)
+        business.execute(lease)
+        check(grants == 0)
+        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version, GestureResult("wrong", GestureStatus.COMPLETED)))
+        business.execute(lease)
+        check(grants == 0)
+        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version, GestureResult(requests[0].id, GestureStatus.COMPLETED)))
+        business.execute(lease)
+        check(grants == 0)
+        snapshot = initial.copy(version = ++sequence, capturedAtMillis = sequence * 600)
+        business.execute(lease)
+        check(grants == 1 && advances == 1 && requests.size == 1)
+        check(target?.invoke(snapshot) == ScreenBounds(30,347,690,523))
+        check(target?.invoke(page(nearby(rows = listOf(person(523,699))))) == null)
+        business.execute(lease)
+        check(advances == 2 && requests.size == 1)
+        val child = checkNotNull(auth)
+        auth = null
+        checkNotNull(callback)(child, ChildResult(ChildResult.Status.COMPLETED, true))
+        snapshot = page(personal(false)).copy(version = ++sequence)
+        business.execute(lease)
+        check(requests.size == 1)
+        snapshot = initial.copy(version = ++sequence)
+        business.execute(lease)
+        business.execute(lease)
+        check(requests.size == 2)
+    }
+
     // Both supplied child pages use the personal root and its own pager, not the home shell.
     private fun personal(dynamicSelected: Boolean) = node("FrameLayout", children = listOf(
         node("ImageView", "personal_root_image"),
@@ -163,7 +255,7 @@ class NearbyPageTest {
             WindowSnapshot(1, pkg, 1, screen, active, active), 1000, root, 1, partial)
 
     @Test fun nearbyEntryIgnoresRowsAndAdvertisement() {
-        val business = createNearbyBrowseBusiness(runtime())
+        val business = createNearbyBrowseBusiness(runtime()) { _, _ -> error("Admission must not construct a child") }
         val row = node("FrameLayout", children = listOf(node("ViewGroup")))
         val live = node("FrameLayout", children = listOf(node("TextView", text = "直播")))
         val room = node("FrameLayout", children = listOf(node("TextView", text = "聊天室")))
@@ -176,7 +268,7 @@ class NearbyPageTest {
     }
 
     @Test fun otherMainTabsAndMissingListCannotAdmit() {
-        val business = createNearbyBrowseBusiness(runtime())
+        val business = createNearbyBrowseBusiness(runtime()) { _, _ -> error("Admission must not construct a child") }
         for (root in listOf(nearby(active = "动态"), nearby(active = "AI小陌"),
                 nearby(mainSelected = false), nearby(listPresent = false))) {
             check(business.admissionRejection(page(root)) != null)
@@ -184,13 +276,13 @@ class NearbyPageTest {
     }
 
     @Test fun coldStartOnPersonalPagesCannotAdmit() {
-        val business = createNearbyBrowseBusiness(runtime())
+        val business = createNearbyBrowseBusiness(runtime()) { _, _ -> error("Admission must not construct a child") }
         check(business.admissionRejection(page(personal(false))) != null)
         check(business.admissionRejection(page(personal(true))) != null)
     }
 
     @Test fun incompleteOrForeignEvidenceCannotAdmit() {
-        val business = createNearbyBrowseBusiness(runtime())
+        val business = createNearbyBrowseBusiness(runtime()) { _, _ -> error("Admission must not construct a child") }
         val root = nearby()
         check(business.admissionRejection(page(root, pkg = "other.app")) != null)
         check(business.admissionRejection(page(root, active = false)) != null)

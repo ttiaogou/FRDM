@@ -183,6 +183,20 @@ internal fun profileAboutTab(surface: ProfileSurface): ScreenBounds? {
         tabs.node.bounds.contains(it.node.bounds) }?.node?.bounds
 }
 
+/** Public profile visit uses the same child implementation as conversation entry.
+ * The parent declares a fresh source target; only the child performs navigation and browsing.
+ * The result is delivered by PublicRuntime.completeChild, not by the factory. */
+interface ProfileVisitTransaction : RuntimeTransaction {
+    fun advance(auth: ChildAuthorization)
+}
+
+fun createProfileVisitTransaction(
+    runtime: PublicRuntime,
+    origin: (PageSnapshot) -> Boolean,
+    locate: (PageSnapshot) -> ScreenBounds?,
+    createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction
+): ProfileVisitTransaction = ProfileTransaction(runtime, origin, locate, browseDynamics = true, createDetail = createDetail)
+
 /** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
  * optional personal-feed child, and return to the same parent. No separate identity store. */
 internal class ProfileTransaction(
@@ -193,7 +207,7 @@ internal class ProfileTransaction(
     private val browseDynamics: Boolean = false,
     private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(runtime, null, null, source, locate) }
-) : RuntimeTransaction {
+) : ProfileVisitTransaction {
     override val id = "profile-" + UUID.randomUUID()
     override val needsPageText = true
 
@@ -213,6 +227,10 @@ internal class ProfileTransaction(
     private var dynamicAuth: ChildAuthorization? = null
     @Volatile private var dynamicResult: ChildResult? = null
     private var dynamicDone = false
+
+    override fun advance(auth: ChildAuthorization) {
+        execute(auth)
+    }
 
     fun resultFor(auth: ChildAuthorization): ProfileResult? = readout.takeIf { authorization === auth }
 

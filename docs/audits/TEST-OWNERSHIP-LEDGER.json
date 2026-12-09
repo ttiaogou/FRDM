@@ -661,7 +661,8 @@
         "coldStartOnPersonalPagesCannotAdmit",
         "incompleteOrForeignEvidenceCannotAdmit",
         "positivePersonStructureKeepsEntireProfileBody",
-        "advertisementRequiresIndependentCloseAndActualDisappearance"
+        "advertisementRequiresIndependentCloseAndActualDisappearance",
+        "oneSwipeOneChildAndRealReturnBeforeNextSwipe"
       ]
     }
   ],
