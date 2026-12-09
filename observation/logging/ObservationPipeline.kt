@@ -729,6 +729,7 @@ internal class ObservationPipeline(
     private fun persistNodeEvent(node: PendingNode, pendingEvent: ObservationEvent, contents: Map<String, ByteArray>) {
         var event = pendingEvent
         var written = false
+        var fault: ObservationEvent? = null
         store.withNodeStorage {
             try {
                 if (contents.isNotEmpty()) event = store.persistAttachments(event, contents)
@@ -740,14 +741,21 @@ internal class ObservationPipeline(
                 synchronized(lock) { persistenceFailures++ }
                 event = notPersisted(event, contents.isNotEmpty())
             }
-            // Publish the timeline fact before export can consume the node prefix.
-            synchronized(lock) { rememberEventLocked(event, ObservationCodec.encodeLine(event).size - 1) }
+            // Publish the persisted fact and clear the pending identity atomically
+            // before export can consume the node prefix.
+            val size = ObservationCodec.encodeLine(event).size - 1
+            synchronized(lock) {
+                rememberEventLocked(event, size)
+                fault = node.fault
+                nodeInFlight = null
+            }
         }
         // The exceptional cross-lane transfer is performed only after releasing
         // the node lock, so the archive monitor is never acquired in reverse order.
-        val fault = synchronized(lock) { node.fault.also { nodeInFlight = null } }
-        if (written && fault != null) runCatching { store.freezeLateNode(event, fault) }
-            .onFailure { synchronized(lock) { persistenceFailures++ } }
+        if (written) fault?.let { original ->
+            runCatching { store.freezeLateNode(event, original) }
+                .onFailure { synchronized(lock) { persistenceFailures++ } }
+        }
         synchronized(lock) {
             processed++
             // Reuse the existing log worker for periodic loss metadata; the node

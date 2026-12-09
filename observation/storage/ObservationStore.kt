@@ -393,7 +393,8 @@ internal class ObservationStore(
             checkedFile(destination, File(destination, it.name)).isFile
         }.sumOf { it.length() } else payloadBytes
         if (!makeImportantRoom(segment.bytes + addedPayloadBytes + ObservationCodec.MAX_EVENT_BYTES + 1,
-                protected = protected)) return false
+                newPart = true, protected = protected)) return false
+        if (nodePart && !makeRoom(segment.bytes + addedPayloadBytes, newPart = true)) return false
         val priorFile = segment.file
         if (!runCatching {
                 rename(segment, if (isPayloadPart(priorFile)) partName(priorFile)
@@ -612,7 +613,6 @@ internal class ObservationStore(
                     if (!next.isFile || next.length() != payload.length() ||
                         sha256(next.readBytes()) != sha256(payload.readBytes())) return false
                 } else {
-                    if (!makeRoom(payload.length())) return false
                     temporary = checkedFile(destination, File(destination, next.name + ".tmp"))
                     FileOutputStream(temporary).use { output ->
                         payload.inputStream().use { it.copyTo(output) }
@@ -1066,12 +1066,13 @@ internal class ObservationStore(
         }
     }
 
-    @Synchronized fun sealSession() = synchronized(nodeLock) {
-        val directory = current ?: return
+    @Synchronized fun sealSession(): Unit = synchronized(nodeLock) {
+        val directory = current ?: return@synchronized
         eventFiles(directory).forEach { FileOutputStream(checkedFile(requireNotNull(it.parentFile), it), true).use { output -> output.fd.sync() } }
         writeMarker(File(directory, SEALED), "sealed\n")
         File(directory, OPEN).delete()
         current = null
+        nodeWritable = false
         // Refresh disk usage/count at lifecycle boundary.
         pruneEmptyIncidents()
         pruneEmptySessions()
