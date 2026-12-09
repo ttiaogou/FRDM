@@ -103,6 +103,7 @@ internal class ObservationPipeline(
     private var nodePending: PendingNode? = null
     private var nodeInFlight: PendingNode? = null
     private var nodeProcessingDrops = 0L
+    private var lossCheckpointRequested = false
     private val recent = ArrayDeque<Pair<ObservationEvent, Int>>()
     private val incidents = ObservationIncidents()
     private var normalQueued = 0
@@ -568,8 +569,16 @@ internal class ObservationPipeline(
                     }
                 }
                 if (pending == null) {
-                    val stopping = synchronized(lock) { !accepting && queue.isEmpty() }
-                    if (!stopping) continue
+                    val (stopping, checkpoint) = synchronized(lock) {
+                        val requested = lossCheckpointRequested
+                        lossCheckpointRequested = false
+                        (!accepting && queue.isEmpty()) to requested
+                    }
+                    if (!stopping) {
+                        if (checkpoint) runCatching { store.checkpointLosses(stats()) }
+                            .onFailure { synchronized(lock) { persistenceFailures++ } }
+                        continue
+                    }
                     // Only final session sealing waits for node shutdown, never live logs.
                     nodeWorker?.join(5_000L)
                     if (nodeWorker?.isAlive == true) {
@@ -656,13 +665,8 @@ internal class ObservationPipeline(
                 } else ObservationAttachment("node-tree", "node-tree.json", "application/json", 0,
                     availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "NODE_ENCODING_FAILED")
                 val event = node.event.copy(attachments = listOf(attachment))
-                synchronized(store) {
-                    val fault = synchronized(lock) { node.fault }
-                    persistEvent(event, normal = true,
-                        contents = if (attachment.sha256 != null && bytes != null) mapOf("node-tree" to bytes) else emptyMap(),
-                        nodeFault = fault)
-                }
-                synchronized(lock) { nodeInFlight = null }
+                persistNodeEvent(node, event,
+                    if (attachment.sha256 != null && bytes != null) mapOf("node-tree" to bytes) else emptyMap())
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -682,8 +686,7 @@ internal class ObservationPipeline(
         pendingEvent: ObservationEvent,
         normal: Boolean,
         contents: Map<String, ByteArray> = emptyMap(),
-        initialBytes: ByteArray = ObservationCodec.encodeLine(pendingEvent),
-        nodeFault: ObservationEvent? = null
+        initialBytes: ByteArray = ObservationCodec.encodeLine(pendingEvent)
     ): Unit = synchronized(store) {
         var event = pendingEvent
         var encodedEvent = pendingEvent
@@ -705,18 +708,8 @@ internal class ObservationPipeline(
                 event = notPersisted(event, contents.isNotEmpty())
             }
             store.noteCycle(event, written)
-            if (written && nodeFault != null) store.freezeLateNode(event, nodeFault)
             if (written) synchronized(lock) { incidents.scenePersisted(event) }
-            when (result) {
-                ObservationStore.AppendResult.Written -> Unit
-                ObservationStore.AppendResult.BudgetReached -> synchronized(lock) { storageDrops += event.repeat?.count?.toLong() ?: 1L }
-                ObservationStore.AppendResult.Failed -> synchronized(lock) { persistenceFailures += event.repeat?.count?.toLong() ?: 1L }
-                is ObservationStore.AppendResult.Rolled -> synchronized(lock) { storageDrops += result.droppedNormalEvents }
-                is ObservationStore.AppendResult.FailedAfterRoll -> synchronized(lock) {
-                    storageDrops += result.droppedNormalEvents
-                    persistenceFailures += event.repeat?.count?.toLong() ?: 1L
-                }
-            }
+            accountAppend(result, event)
         } catch (_: Exception) {
             synchronized(lock) { persistenceFailures += event.repeat?.count?.toLong() ?: 1L }
             event = notPersisted(event, contents.isNotEmpty())
@@ -724,15 +717,64 @@ internal class ObservationPipeline(
         }
         val bytes = (if (event == encodedEvent) encoded.size else ObservationCodec.encodeLine(event).size) - 1
         synchronized(lock) {
-            recent.addLast(event to bytes)
-            recentBytes += bytes
-            while (recent.size > 256 || recentBytes > 2 * 1024 * 1024) recentBytes -= recent.removeFirst().second
+            rememberEventLocked(event, bytes)
             processed += event.repeat?.count?.toLong() ?: 1L
-
         }
         // Writer-only periodic checkpoint; ordinary callers never perform disk I/O.
         if (event.sequence % 32L == 0L || !normal) {
             runCatching { store.checkpointLosses(stats()) }.onFailure { synchronized(lock) { persistenceFailures++ } }
+        }
+    }
+
+    private fun persistNodeEvent(node: PendingNode, pendingEvent: ObservationEvent, contents: Map<String, ByteArray>) {
+        var event = pendingEvent
+        var written = false
+        store.withNodeStorage {
+            try {
+                if (contents.isNotEmpty()) event = store.persistAttachments(event, contents)
+                val result = store.append(event, normal = true)
+                written = result is ObservationStore.AppendResult.Written || result is ObservationStore.AppendResult.Rolled
+                if (!written) event = notPersisted(event, contents.isNotEmpty())
+                accountAppend(result, event)
+            } catch (_: Exception) {
+                synchronized(lock) { persistenceFailures++ }
+                event = notPersisted(event, contents.isNotEmpty())
+            }
+            // Publish the timeline fact before export can consume the node prefix.
+            synchronized(lock) { rememberEventLocked(event, ObservationCodec.encodeLine(event).size - 1) }
+        }
+        // The exceptional cross-lane transfer is performed only after releasing
+        // the node lock, so the archive monitor is never acquired in reverse order.
+        val fault = synchronized(lock) { node.fault.also { nodeInFlight = null } }
+        if (written && fault != null) runCatching { store.freezeLateNode(event, fault) }
+            .onFailure { synchronized(lock) { persistenceFailures++ } }
+        synchronized(lock) {
+            processed++
+            // Reuse the existing log worker for periodic loss metadata; the node
+            // writer never waits for ordinary log storage to checkpoint it.
+            if (event.sequence % 32L == 0L && !lossCheckpointRequested) {
+                lossCheckpointRequested = true
+                available.release()
+            }
+        }
+    }
+
+    private fun rememberEventLocked(event: ObservationEvent, bytes: Int) {
+        recent.addLast(event to bytes)
+        recentBytes += bytes
+        while (recent.size > 256 || recentBytes > 2 * 1024 * 1024) recentBytes -= recent.removeFirst().second
+    }
+
+    private fun accountAppend(result: ObservationStore.AppendResult, event: ObservationEvent) = synchronized(lock) {
+        when (result) {
+            ObservationStore.AppendResult.Written -> Unit
+            ObservationStore.AppendResult.BudgetReached -> storageDrops += event.repeat?.count?.toLong() ?: 1L
+            ObservationStore.AppendResult.Failed -> persistenceFailures += event.repeat?.count?.toLong() ?: 1L
+            is ObservationStore.AppendResult.Rolled -> storageDrops += result.droppedNormalEvents
+            is ObservationStore.AppendResult.FailedAfterRoll -> {
+                storageDrops += result.droppedNormalEvents
+                persistenceFailures += event.repeat?.count?.toLong() ?: 1L
+            }
         }
     }
 

@@ -91,6 +91,7 @@
         "rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes",
         "ordinaryLogEvidencePressureCannotEvictRollingNodes",
         "nodeCapacityPressureCannotEvictOrdinaryEvidenceAcrossRestart",
+        "normalLogAndNodePersistenceDoNotAcquireEachOthersStorageLock",
         "nodeWriterRetainsLatestPendingWhileLogsContinueAndExportKeepsLateNode",
         "repeatedNodeBytesSharePhysicalStorageAndSurviveRollingAndExportPrefixCleanup",
         "sharedNodeFreezeKeepsOtherOwnersAndRestartPreservesBothArchives",

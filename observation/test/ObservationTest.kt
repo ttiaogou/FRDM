@@ -187,6 +187,37 @@ class ObservationTest {
         }
     }
 
+    @Test fun normalLogAndNodePersistenceDoNotAcquireEachOthersStorageLock() {
+        val root = Files.createTempDirectory("obs-storage-lock-isolation").toFile()
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val store = ObservationStore(root)
+            val session = UUID.randomUUID().toString()
+            store.openSession(session)
+            val node = synchronized(store) {
+                executor.submit<ObservationEvent> { persistRollingNode(store, session, 1L) }
+                    .get(5, TimeUnit.SECONDS)
+            }
+            val log = ObservationEvent(1, UUID.randomUUID().toString(), session, 2, 102, 2,
+                ObservationLevel.INFO, "runtime.foundation", "NORMAL_EVIDENCE", ObservationResult.SUCCESS,
+                null, "", ObservationCorrelation(), null, emptyMap(), null, null, null, emptyList())
+            store.withNodeStorage {
+                val result = executor.submit<ObservationStore.AppendResult> { store.append(log, normal = true) }
+                    .get(5, TimeUnit.SECONDS)
+                assertTrue(result is ObservationStore.AppendResult.Written)
+            }
+            assertNotNull(store.readAttachment(node, "node-tree"))
+            val retained = store.snapshotSessions().flatMap { snapshot ->
+                snapshot.use { it.records().map { line -> line.event }.toList() }
+            }
+            assertEquals(listOf(node.eventId, log.eventId), retained.map { it.eventId })
+            store.sealSession()
+        } finally {
+            executor.shutdownNow()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun repeatedNodeBytesSharePhysicalStorageAndSurviveRollingAndExportPrefixCleanup() {
         val root = Files.createTempDirectory("obs-shared-normal-nodes").toFile()
         val observation = Observation(root, FakeClock())
