@@ -26,9 +26,12 @@ class RuntimePageObservationTest {
             editorCall?.invoke(operation, guard) ?: EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
         var captureCall: ((() -> Boolean) -> AccessibilityReadResult<WindowImage>)? = null
         val capturePurposes = CopyOnWriteArrayList<CapturePurpose>()
+        val captureTargets = CopyOnWriteArrayList<WindowSnapshot>()
+        val activeWindowQueries = AtomicInteger()
         override fun captureWindow(expected: WindowSnapshot, expectedStatus: AccessibilityStatus, region: ScreenBounds,
                                    purpose: CapturePurpose, isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> {
             capturePurposes += purpose
+            captureTargets += expected
             return captureCall?.invoke(isCurrent) ?: AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
         }
         val reads = AtomicInteger()
@@ -41,13 +44,13 @@ class RuntimePageObservationTest {
             return AccessibilityReadResult.Success(AutoCloseable { closedSubscriptions.incrementAndGet() })
         }
         override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
-        override fun activeWindow(purpose: CapturePurpose): AccessibilityReadResult<WindowSnapshot> =
-            failure?.let { AccessibilityReadResult.Rejected(it) } ?: AccessibilityReadResult.Success(window)
+        override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+            activeWindowQueries.incrementAndGet()
+            return failure?.let { AccessibilityReadResult.Rejected(it) } ?: AccessibilityReadResult.Success(window)
+        }
         override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
             if (actionWindowAllowed && expected == window && actionAreaAllowed(area)) AccessibilityReadResult.Success(Unit)
             else AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
-        override fun targetWindows(purpose: CapturePurpose): AccessibilityReadResult<List<WindowSnapshot>> =
-            AccessibilityReadResult.Success(listOf(window))
         override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> {
             reads.incrementAndGet()
             assertEquals(window.windowId, windowId)
@@ -133,6 +136,45 @@ class RuntimePageObservationTest {
             runtime.capturePage(lease, consumer.pages.last(), source.window.bounds)
             assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE, CapturePurpose.FAULT_EVIDENCE, CapturePurpose.BUSINESS), source.capturePurposes)
         }
+    }
+
+    @Test fun faultScreenshotUsesOnlySuppliedWindowAndNeverSearchesOrRetries() {
+        val source = Source()
+        val target = source.window.copy(windowId = 9, isActive = false, isFocused = false)
+        val context = AccessibilityFaultContext(source.state, target, System.nanoTime(), 7)
+        val unavailable = AccessibilityReadResult.Rejected(ReadRejection.NO_WINDOW,
+            captureStage = CaptureStage.PRE_CAPTURE)
+        source.captureCall = { guard ->
+            assertTrue(guard())
+            unavailable
+        }
+
+        // A different active target must not replace the explicitly requested one.
+        val failed = source.readFaultScreenshot(context)
+        assertEquals(unavailable, failed.screenshot)
+        assertEquals(listOf(target), source.captureTargets)
+        assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE), source.capturePurposes)
+
+        // Neither a missing target nor a foreign package may trigger window discovery.
+        val missing = source.readFaultScreenshot(context.copy(expectedWindow = null))
+        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.NO_WINDOW,
+            captureStage = CaptureStage.TARGET_WINDOW), missing.screenshot)
+        assertNull(missing.window)
+        assertNull(missing.pageVersion)
+        val foreign = source.readFaultScreenshot(context.copy(expectedWindow = target.copy(packageName = "other.app")))
+        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE,
+            captureStage = CaptureStage.TARGET_WINDOW), foreign.screenshot)
+
+        source.failure = ReadRejection.NOT_TARGET
+        val second = source.readFaultScreenshot(context)
+        assertEquals(unavailable, second.screenshot)
+        assertEquals(listOf(target, target), source.captureTargets)
+        assertEquals(0, source.activeWindowQueries.get())
+        assertEquals(0, source.reads.get())
+
+        source.state = source.state.copy(authorization = AccessibilityAuthorization.NOT_GRANTED)
+        assertTrue(source.readFaultScreenshot(context).screenshot is AccessibilityReadResult.Rejected)
+        assertEquals(2, source.captureTargets.size)
     }
 
     @Test fun failedReadInvalidatesOldPageAndRecoversFromEvent() {

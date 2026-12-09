@@ -183,7 +183,7 @@
         "editorHintIsNotDraftAndUnavailableTextIsNotInvented",
         "fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit",
         "onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard",
-        "isolatedWindowFaultCaptureDoesNotRequireActionObstructionGuard",
+        "captureRetainsPurposeSpecificTargetRevisionContract",
         "faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization"
       ]
     },
@@ -194,7 +194,8 @@
       "suite": "com.freedom.accessibility.AccessibilityDiagnosticsTest",
       "cases": [
         "missingOrFailingObservationSinkDoesNotInterruptPlatformFacts",
-        "repeatedReadFailuresAndPartialResultsKeepEveryAuthoritativeFact"
+        "repeatedReadFailuresAndPartialResultsKeepEveryAuthoritativeFact",
+        "screenshotRejectionKeepsPurposeStageCodeAndTargetWithoutDeclaringIncident"
       ]
     },
     {
@@ -207,6 +208,7 @@
         "failedReadInvalidatesOldPageAndRecoversFromEvent",
         "reconnectionReplacesSubscriptionAndRejectsOldLease",
         "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage",
+        "faultScreenshotUsesOnlySuppliedWindowAndNeverSearchesOrRetries",
         "unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery",
         "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes"
       ]
@@ -267,6 +269,7 @@
       "suite": "com.freedom.message.MessageParserTest",
       "cases": [
         "rejectsWrongApplicationDuplicateListAndPartialObservation",
+        "screenshotFailureKeepsOriginalReasonAndNeverInventsRecognizedText",
         "usesFourPageStructureCandidatesNotAnActivityName",
         "keepsFormalTextEvenWhenItEqualsAControlLabelAndExcludesAuxiliary",
         "sameRootAvatarIsTheOnlyDirectionAuthority",
@@ -674,6 +677,7 @@
         "test_ocr_plugin_runtime_protection_tests_cannot_be_removed",
         "test_ocr_host_rejects_old_business_diagnostics_ownership",
         "test_screenshot_uses_existing_platform_and_runtime_authority",
+        "test_screenshot_does_not_inherit_action_obstruction_guard",
         "test_ai_rejects_reverse_dependency_and_network_bypass",
         "test_conversation_rejects_reverse_dependency_and_storage_bypass",
         "test_message_transaction_cannot_create_parallel_authority_or_module_owners",

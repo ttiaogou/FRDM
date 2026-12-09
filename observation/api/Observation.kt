@@ -139,7 +139,7 @@ data class ObservationFaultScene(
     val screenshotStage: String? = null, val screenshotErrorCode: Int? = null,
     val captureDelayMillis: Long? = null, val capturedRevision: Long? = null,
     val finishedRevision: Long? = null,
-    val screenshotMaskedAreaCount: Int = 0,
+    val screenshotWindowIsolated: Boolean? = null,
     val nodeCapturedElapsedMillis: Long? = null,
     val screenshotUptimeMillis: Long? = null,
     /** Separately dated snapshot already held at unknown-event delivery; never a screenshot mask. */
@@ -297,12 +297,14 @@ class Observation internal constructor(
                 scene?.screenshotStage?.let { attributes["screenshot_stage"] = it }
                 scene?.screenshotErrorCode?.let { attributes["screenshot_error_code"] = it.toString() }
                 if (screenshot != null) {
-                    scene?.screenshotMaskedAreaCount?.takeIf { it > 0 }?.let {
-                        attributes["screenshot_scope_masks"] = it.toString()
+                    attributes["screenshot_source"] = when (scene?.screenshotWindowIsolated) {
+                        true -> "TARGET_WINDOW"
+                        false -> "DISPLAY_REGION"
+                        null -> "UNKNOWN"
                     }
-                    // Actual target-scoped pixels. Only known sensitive regions can be masked.
+                    // Only known sensitive regions can be masked, not unknown visible content.
                     attributes["screenshot_redacted"] = when {
-                        maskNodes == null -> "TARGET_SCOPE_ONLY"
+                        maskNodes == null -> "UNREDACTED"
                         scene?.nodePartial == true -> "KNOWN_FIELDS_PARTIAL"
                         else -> "KNOWN_FIELDS"
                     }
@@ -325,7 +327,7 @@ class Observation internal constructor(
                 unknownEvent -> "CURRENT_TARGET_AFTER_UNKNOWN_EVENT"
                 else -> if (prePreserved) "CURRENT_TARGET_AFTER_THRESHOLD" else "CURRENT_TARGET_AFTER_FAULT"
             }
-            val complete = scene?.nodePartial != true && (scene?.screenshotMaskedAreaCount ?: 0) == 0 &&
+            val complete = scene?.nodePartial != true &&
                 attachments.all { it.availability == AttachmentAvailability.AVAILABLE }
             pipeline.submit(ObservationRecord(
                 if (complete) ObservationLevel.INFO else ObservationLevel.WARN,
@@ -459,7 +461,7 @@ class Observation internal constructor(
         return output.toByteArray().also { require(it.size <= 4 * 1024 * 1024) }
     }
 
-    /** Encode actual target-scoped pixels independently of tree availability. Mask known
+    /** Encode actual captured-region pixels independently of tree availability. Mask known
      * editable/password regions only when the tree and frame share the proven revision. */
     private fun sceneScreenshot(image: ObservationFaultImage, root: ObservationFaultNode?): ByteArray? {
         val raw = image.bitmap

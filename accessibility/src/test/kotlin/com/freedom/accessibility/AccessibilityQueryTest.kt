@@ -122,18 +122,12 @@ class AccessibilityQueryTest {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
                 admission.run { AccessibilityReadResult.Success(2) })
-            // Exercise the same process-wide admission selection as the real service.
-            assertEquals(AccessibilityReadResult.Success(4),
-                admission.run(CapturePurpose.FAULT_EVIDENCE) {
+            // A business read cannot block screenshot admission; screenshots share one slot.
+            assertEquals(AccessibilityReadResult.Success(5),
+                admission.run(screenshotRequest = true) {
                     assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
-                        admission.run(CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(0) })
-                    assertEquals(AccessibilityReadResult.Success(5),
-                        admission.run(CapturePurpose.FAULT_EVIDENCE, screenshotRequest = true) {
-                            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
-                                admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(0) })
-                            AccessibilityReadResult.Success(5)
-                        })
-                    AccessibilityReadResult.Success(4)
+                        admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(0) })
+                    AccessibilityReadResult.Success(5)
                 })
         } finally { release.countDown(); worker.join(3000) }
         assertFalse(worker.isAlive)
@@ -141,17 +135,19 @@ class AccessibilityQueryTest {
         assertTrue(runCatching { admission.run<Int> { error("platform failure") } }.isFailure)
         assertEquals(AccessibilityReadResult.Success(3), admission.run { AccessibilityReadResult.Success(3) })
         assertEquals(AccessibilityReadResult.Success(6),
-            admission.run(CapturePurpose.FAULT_EVIDENCE) {
+            admission.run(screenshotRequest = true) {
                 assertEquals(AccessibilityReadResult.Success(7), admission.run { AccessibilityReadResult.Success(7) })
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+                    admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(0) })
                 AccessibilityReadResult.Success(6)
             })
         assertTrue(runCatching {
-            admission.run<Int>(CapturePurpose.FAULT_EVIDENCE) { error("evidence failure") }
+            admission.run<Int>(screenshotRequest = true) { error("screenshot failure") }
         }.isFailure)
         assertEquals(AccessibilityReadResult.Success(8),
-            admission.run(CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(8) })
+            admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(8) })
         assertEquals(AccessibilityReadResult.Success(9),
-            admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(9) })
+            admission.run { AccessibilityReadResult.Success(9) })
     }
 
     @Test fun foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot() {
@@ -175,22 +171,12 @@ class AccessibilityQueryTest {
             .sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))
     }
 
-    @Test fun isolatedWindowFaultCaptureDoesNotRequireActionObstructionGuard() {
-        for (sdk in listOf(29, 30, 31, 32, 33, 34, 35)) {
-            assertTrue(com.freedom.accessibility.screenshot.requiresDisplayScopeCheck(sdk, CapturePurpose.BUSINESS))
-            assertEquals(sdk < 34,
-                com.freedom.accessibility.screenshot.requiresDisplayScopeCheck(sdk, CapturePurpose.FAULT_EVIDENCE))
-        }
-        // Fault read scope already ignores topology notifications, but business scope does not.
+    @Test fun captureRetainsPurposeSpecificTargetRevisionContract() {
+        // Fault read scope ignores topology notifications, but business scope does not.
         val expected = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
             AccessibilityTarget("com.example.target"), 1, 1, true, 4, 7)
         assertTrue(expected.copy(windowTopologyRevision = 8).sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))
         assertFalse(expected.copy(windowTopologyRevision = 8).sameCaptureScope(expected, CapturePurpose.BUSINESS))
-        val target = ScreenBounds(10, 20, 110, 220)
-        assertEquals(ScreenBounds(10, 20, 110, 40),
-            com.freedom.accessibility.screenshot.intersectScreenshotBounds(target, ScreenBounds(0, 0, 120, 40)))
-        assertNull(com.freedom.accessibility.screenshot.intersectScreenshotBounds(target, ScreenBounds(0, 0, 120, 20)))
-        assertEquals(target, com.freedom.accessibility.screenshot.intersectScreenshotBounds(target, target))
     }
 
     @Test fun onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard() {

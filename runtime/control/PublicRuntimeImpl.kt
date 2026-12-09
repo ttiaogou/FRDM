@@ -1273,18 +1273,41 @@ class PublicRuntimeImpl(
         evidence: PageSnapshot,
         region: ScreenBounds
     ): AccessibilityReadResult<WindowImage> {
+        fun rejected(failure: AccessibilityReadResult.Rejected, verifiedPage: PageSnapshot?):
+            AccessibilityReadResult.Rejected {
+            synchronized(lock) {
+                val issuer = when (authorization) {
+                    is OperationLease -> authorization.factIssuer
+                    is ChildAuthorization -> authorization.factIssuer
+                }
+                if (issuer === factIssuer) {
+                    val reason = listOfNotNull(
+                        "BUSINESS_CAPTURE", failure.captureStage?.name, failure.reason.name,
+                        failure.screenshotErrorCode?.let { "CODE_" + it.toString().replace("-", "NEG_") }
+                    ).joinToString("_")
+                    // Associate the original proven request, never a later page or a copied capability.
+                    factLocked(RuntimeFactKind.PAGE_ISSUE, RuntimeFactOutcome.UNKNOWN, reason,
+                        evidence = verifiedPage, owner = authorization)
+                }
+            }
+            return failure
+        }
         if (!isPageCurrent(authorization, evidence))
-            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE,
+                captureStage = CaptureStage.READ_ADMISSION), null)
         val status = accessibility.status()
         if (!isPageCurrent(authorization, evidence))
-            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE,
+                captureStage = CaptureStage.READ_ADMISSION), evidence)
         val result = accessibility.captureWindow(evidence.window, status, region) {
             isPageCurrent(authorization, evidence)
         }
         if (result is AccessibilityReadResult.Success && !isPageCurrent(authorization, evidence)) {
             result.value.close()
-            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE,
+                captureStage = CaptureStage.POST_CAPTURE), evidence)
         }
+        if (result is AccessibilityReadResult.Rejected) return rejected(result, evidence)
         return result
     }
 
