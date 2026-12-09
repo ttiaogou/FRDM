@@ -281,10 +281,11 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         private fun <T> read(
             topologyOnly: Boolean = false,
+            purpose: CapturePurpose = CapturePurpose.BUSINESS,
             block: (WindowQuery) -> AccessibilityReadResult<T>
         ): AccessibilityReadResult<T> {
             val scope = connection.snapshot()
-            val result = readCurrent(scope, topologyOnly, block)
+            val result = readCurrent(scope, topologyOnly, purpose, block)
             when (result) {
                 is AccessibilityReadResult.Rejected -> diagnostics.emit(
                     AccessibilityDiagnostic(
@@ -306,6 +307,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         private fun <T> readCurrent(
             scope: AccessibilityConnection.Snapshot<FreedomAccessibilityService>,
             topologyOnly: Boolean,
+            purpose: CapturePurpose,
             block: (WindowQuery) -> AccessibilityReadResult<T>
         ): AccessibilityReadResult<T> {
             scope.rejection(authorization(context))?.let { return AccessibilityReadResult.Rejected(it) }
@@ -319,8 +321,9 @@ class FreedomAccessibilityService : AccessibilityService() {
                 val revision = revisionSource.get()
                 val current = {
                     connection.isCurrent(scope, AccessibilityAuthorization.GRANTED) &&
-                        connection.snapshot().interruptCount == scope.interruptCount &&
-                        revisionSource.get() == revision
+                        (purpose == CapturePurpose.FAULT_EVIDENCE ||
+                            connection.snapshot().interruptCount == scope.interruptCount &&
+                                revisionSource.get() == revision)
                 }
                 if (!current() || authorization(context) != AccessibilityAuthorization.GRANTED)
                     return@run AccessibilityReadResult.Rejected(ReadRejection.STALE)
@@ -334,19 +337,23 @@ class FreedomAccessibilityService : AccessibilityService() {
             }
         }
 
-        override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> = read { it.activeWindow() }
+        override fun activeWindow(purpose: CapturePurpose): AccessibilityReadResult<WindowSnapshot> =
+            read(purpose = purpose) { it.activeWindow(purpose) }
 
         override fun validateActionWindow(
             expected: WindowSnapshot,
             area: ScreenBounds
         ): AccessibilityReadResult<Unit> = read(topologyOnly = true) { it.validateActionWindow(expected, area) }
 
-        override fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> = read { it.targetWindows() }
+        override fun targetWindows(purpose: CapturePurpose): AccessibilityReadResult<List<WindowSnapshot>> =
+            read(purpose = purpose) { it.targetWindows(purpose) }
 
         override fun nodeSnapshot(
             windowId: Int,
-            includeText: Boolean
-        ): AccessibilityReadResult<NodeSnapshot> = read { it.nodeSnapshot(windowId, includeText) }
+            includeText: Boolean,
+            purpose: CapturePurpose
+        ): AccessibilityReadResult<NodeSnapshot> =
+            read(purpose = purpose) { it.nodeSnapshot(windowId, includeText, purpose) }
 
         override fun captureWindow(
             expected: WindowSnapshot,
@@ -358,7 +365,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             if (!status().sameCaptureScope(expectedStatus, purpose) || !isCurrent())
                 return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)
             var image: WindowImage? = null
-            val result = read { query ->
+            val result = read(purpose = purpose) { query ->
                 val value = query.captureWindow(expected, region, purpose) {
                     status().sameCaptureScope(expectedStatus, purpose) && isCurrent()
                 }

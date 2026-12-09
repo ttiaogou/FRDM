@@ -14,6 +14,7 @@ class RuntimePageObservationTest {
             AccessibilityTarget("com.example.target"), 1, 1, true, 1)
         @Volatile var rootId = "root-id"
         @Volatile var failure: ReadRejection? = null
+        @Volatile var faultNodeFailure: ReadRejection? = null
         @Volatile var actionWindowAllowed = true
         var actionAreaAllowed: (ScreenBounds) -> Boolean = { true }
         @Volatile var editorNode: NodeSnapshot? = null
@@ -38,13 +39,16 @@ class RuntimePageObservationTest {
             return AccessibilityReadResult.Success(AutoCloseable { closedSubscriptions.incrementAndGet() })
         }
         override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
-        override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
+        override fun activeWindow(purpose: CapturePurpose): AccessibilityReadResult<WindowSnapshot> =
             failure?.let { AccessibilityReadResult.Rejected(it) } ?: AccessibilityReadResult.Success(window)
         override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
             if (actionWindowAllowed && expected == window && actionAreaAllowed(area)) AccessibilityReadResult.Success(Unit)
             else AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
-        override fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> = error("not used")
-        override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> {
+        override fun targetWindows(purpose: CapturePurpose): AccessibilityReadResult<List<WindowSnapshot>> =
+            AccessibilityReadResult.Success(listOf(window))
+        override fun nodeSnapshot(windowId: Int, includeText: Boolean, purpose: CapturePurpose): AccessibilityReadResult<NodeSnapshot> {
+            if (purpose == CapturePurpose.FAULT_EVIDENCE)
+                faultNodeFailure?.let { return AccessibilityReadResult.Rejected(it) }
             reads.incrementAndGet()
             assertEquals(window.windowId, windowId)
             return AccessibilityReadResult.Success(NodeSnapshot("root", rootId, if (includeText) "label" else null,
@@ -117,8 +121,13 @@ class RuntimePageObservationTest {
             assertEquals(CaptureStage.PLATFORM_CALLBACK, failure.captureStage)
             assertEquals(6, failure.screenshotErrorCode)
             assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE), source.capturePurposes)
+            source.faultNodeFailure = ReadRejection.BUDGET_TIME
+            val independent = source.readFaultScene(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext))
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME), independent.nodes)
+            assertEquals(failure, independent.screenshot)
+            assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE, CapturePurpose.FAULT_EVIDENCE), source.capturePurposes)
             runtime.capturePage(lease, consumer.pages.last(), source.window.bounds)
-            assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE, CapturePurpose.BUSINESS), source.capturePurposes)
+            assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE, CapturePurpose.FAULT_EVIDENCE, CapturePurpose.BUSINESS), source.capturePurposes)
         }
     }
 

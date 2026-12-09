@@ -36,7 +36,7 @@ class ExportPreview(
         root.addView(
             label(
                 context,
-                "仅导出本应用已持久化且通过隐私校验的观测记录。取消或保存失败时，观测数据保持不变。",
+                "仅导出本应用已持久化的授权观测证据。故障截图及节点树可能包含目标应用内容，请核对后分享。取消或保存失败时，观测数据保持不变。",
                 13f, UiColors.muted
             ),
             LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT).apply {

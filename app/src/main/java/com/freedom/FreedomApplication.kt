@@ -281,7 +281,8 @@ private fun ScreenBounds.toObservationBounds() = ObservationFaultBounds(left, to
 private fun NodeSnapshot.toObservationNode(): ObservationFaultNode = ObservationFaultNode(
     className, viewId, bounds.toObservationBounds(), visibleToUser, clickable,
     children.map { it.toObservationNode() }, truncated, editable, enabled, password,
-    longClickable, scrollable, selected, canScrollForward, canScrollBackward, focusable, hasClickAction
+    longClickable, scrollable, selected, canScrollForward, canScrollBackward, focusable, hasClickAction,
+    text, contentDescription
 )
 
 private fun AccessibilityFaultScene.toObservationScene(): ObservationFaultScene {
@@ -309,7 +310,10 @@ private fun AccessibilityFaultScene.toObservationScene(): ObservationFaultScene 
             screenshotReason = rejected?.reason?.name
                 ?: (imageResult as? AccessibilityReadResult.Partial)?.reason?.name,
             screenshotStage = rejected?.captureStage?.name,
-            screenshotErrorCode = rejected?.screenshotErrorCode
+            screenshotErrorCode = rejected?.screenshotErrorCode,
+            captureDelayMillis = captureDelayMillis,
+            capturedRevision = capturedRevision,
+            finishedRevision = finishedRevision
         )
     } catch (failure: Throwable) {
         image?.close()

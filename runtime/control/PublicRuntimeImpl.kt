@@ -132,13 +132,8 @@ class PublicRuntimeImpl(
             // A historical report without proven platform evidence is still a real fact,
             // but must not be associated with an unrelated new page.
             val attributable = evidence != null || owner == null || currentAuthorizationLocked() === owner
-            val scope = if (missing && attributable) runCatching { accessibility.status() }.getOrNull()
-                ?.takeIf { actual ->
-                    evidence == null || actual.connectionGeneration == evidence.connectionGeneration &&
-                        actual.configurationGeneration == evidence.configurationGeneration &&
-                        (actual.windowRevision == evidence.windowRevision || owner == null ||
-                            currentAuthorizationLocked() === owner)
-                }
+            val scope = if (missing) runCatching { accessibility.status() }.getOrNull()
+                ?.takeIf { evidence == null || it.target?.packageName == evidence.window.packageName }
             else null
             val fallback = platform?.takeIf { attributable && run == generation }
             val exactPage = evidence?.takeIf { value ->
@@ -148,17 +143,21 @@ class PublicRuntimeImpl(
                     value.windowRevision == scope.windowRevision
             }?.version
             val context = if (missing) AccessibilityFaultContext(
-                scope, evidence?.window, System.nanoTime(), exactPage
+                scope, evidence?.window?.takeIf { window ->
+                    scope != null && scope.target?.packageName == window.packageName &&
+                        evidence.connectionGeneration == scope.connectionGeneration &&
+                        evidence.configurationGeneration == scope.configurationGeneration
+                }, System.nanoTime(), exactPage
             ) else null
             sink(
                 RuntimeFact(
                     kind, outcome, run, reason, taskId, diagnosticId(owner?.token),
                     diagnosticId(actionId), evidence?.version, evidence?.window?.windowId,
-                    scope?.connectionGeneration ?: evidence?.connectionGeneration
+                    evidence?.connectionGeneration ?: scope?.connectionGeneration
                         ?: fallback?.connectionGeneration,
-                    scope?.configurationGeneration ?: evidence?.configurationGeneration
+                    evidence?.configurationGeneration ?: scope?.configurationGeneration
                         ?: fallback?.configurationGeneration,
-                    scope?.windowRevision ?: evidence?.windowRevision
+                    evidence?.windowRevision ?: scope?.windowRevision
                         ?: fallback?.windowRevision?.takeIf { it >= 0 },
                     missing, context, owner?.businessId ?: lease?.takeIf { it.rootTaskId == taskId }?.businessId,
                     roundOutcome, obstruction,

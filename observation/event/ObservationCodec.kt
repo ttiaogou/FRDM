@@ -29,8 +29,14 @@ internal object ObservationCodec {
 
     fun validate(
         record: ObservationRecord,
-        submitting: Boolean = false
+        submitting: Boolean = false,
+        authorizedFaultEvidence: Boolean = false
     ): ObservationRejectReason? {
+        if (authorizedFaultEvidence && (!submitting || record.eventType != "PAGE_FAULT_SCENE" ||
+                record.attachments.any {
+                    (it.attachmentId to it.mediaType) !in setOf(
+                        "node-tree" to "application/json", "screenshot" to "image/jpeg")
+                })) return ObservationRejectReason.INVALID_INPUT
         if (submitting &&
             (
                 (
@@ -39,7 +45,7 @@ internal object ObservationCodec {
                         record.attachments.isNotEmpty() ||
                         record.attachmentContents.isNotEmpty()
                 ) &&
-                    !record.nonSensitiveContentConfirmed
+                    !record.nonSensitiveContentConfirmed && !authorizedFaultEvidence
             )
         )
             return ObservationRejectReason.SENSITIVE_INPUT
@@ -145,8 +151,9 @@ internal object ObservationCodec {
                 }
             )
                 return ObservationRejectReason.INVALID_INPUT
-            // Reject unstructured attachment payloads unless their source explicitly confirms non-sensitive content.
-            // Raw text supplied as a file must still pass the common secret/control screening.
+            // Ordinary attachments require the producer's non-sensitive confirmation.
+            // The observer's own explicitly scoped fault attachments may contain target UI
+            // evidence, not ordinary log text. Raw text still passes the common screening.
             if (record.attachments.any { a ->
                     val bytes = record.attachmentContents[a.attachmentId]
                     bytes != null &&
@@ -292,6 +299,11 @@ internal object ObservationCodec {
     private fun isMediaType(value: String) = value.length <= 96 && mediaType.matches(value)
 
     private val phone = Regex("(?<![A-Za-z0-9])(?:\\+?[0-9][0-9 ()-]{7,}[0-9])(?![A-Za-z0-9])")
+
+    /** Fault attachment only: reuse the existing sensitive-pattern boundary, without the
+     * ordinary log field length limit. Password/editable node values never reach it. */
+    internal fun diagnosticNodeText(value: String?): String? =
+        value?.let { if (textRejectReason(it, 4096) == null) it else "[REDACTED]" }
 
     private fun safeText(value: String, max: Int) = textRejectReason(value, max) == null
 
