@@ -673,7 +673,8 @@ internal class MessageTransactionImpl(
             }
         }
         try {
-            // Explicit page-related outcomes only; storage, AI and normal cancellations never capture.
+            // Page-related results remain facts. Only the active send verification
+            // contract below can declare a fault; local safety checks and recovery waits cannot.
             if (result.reason in setOf(
                     "LATEST_IDENTITY_NOT_PROVEN", "COMPOSER_UNAVAILABLE", "REMAINDER_CHECKPOINT_NOT_PROVEN",
                     "UNREAD_RANGE_NOT_PROVEN", "LATEST_UNREAD_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT",
@@ -685,7 +686,10 @@ internal class MessageTransactionImpl(
                 result.reason.startsWith("INPUT_") &&
                 result.reason !in setOf("INPUT_CANCELLED", "INPUT_BUSY")
             ) {
-                runCatching { runtime.reportPageFault(auth, result.reason) }
+                runCatching {
+                    runtime.reportPageFact(auth, result.reason,
+                        faultConfirmed = result.reason == "SEND_NOT_CONFIRMED" && active(auth))
+                }
             }
             // Report the actual result before the parent consumes it; handoff is a separate fact.
             runCatching { observe(MessageFact(result.outcome, result.reason, messageHash(taskId), auth.generation.value, messageHash(auth.token), auth.diagnosticScope)) }

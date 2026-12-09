@@ -299,7 +299,8 @@ internal class ReceivedGreetingsBusiness(
         // Never infer bottom from a failed/unchanged swipe. A fresh action may be
         // considered only after the old physical channel drained and stable source proof.
         scroll = null
-        runtime.reportPageFault(pending.root, "GREETINGS_SCROLL_NO_PROGRESS")
+        runtime.reportPageFact(pending.root, "GREETINGS_SCROLL_NO_PROGRESS",
+            faultConfirmed = pending.status == GestureStatus.COMPLETED)
         return false
     }
 
@@ -378,7 +379,7 @@ internal class ReceivedGreetingsBusiness(
         if (!runtime.isPageCurrent(lease, page) || !settleScroll(list, page) || list.loading) return null
         if (work.capacityReached) {
             work.defer()
-            runtime.reportPageFault(lease, "GREETINGS_ROUND_CAPACITY")
+            runtime.reportPageFact(lease, "GREETINGS_ROUND_CAPACITY", faultConfirmed = false)
             return null
         }
         val pending = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull()

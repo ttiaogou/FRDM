@@ -130,7 +130,7 @@ def execution_public_symbols(path, source):
             "AccessibilityReadResult", "CapturePurpose", "CaptureStage", "WindowObstruction", "ReadRejection",
             "AccessibilityObserver", "EditorTarget", "EditorOperation", "EditorOutcome", "EditorDispatchGuard",
             "WindowImage", "AccessibilityControl", "AccessibilityClient", "AccessibilityDiagnosticKind",
-            "AccessibilityDiagnostic", "AccessibilityAccess", "AccessibilityFaultContext", "AccessibilityFaultScene"},
+            "AccessibilityDiagnostic", "AccessibilityAccess", "AccessibilityFaultContext", "AccessibilityFaultScreenshot"},
         "accessibility/service/FreedomAccessibilityService.kt": {"FreedomAccessibilityService"},
         "runtime/api/RuntimeTypes.kt": {"RuntimeGeneration", "PageSnapshot", "RuntimeTransaction", "RuntimeBusiness",
             "Admission", "OperationAuthorization", "OperationLease", "ChildAuthorization", "ChildResult",
@@ -449,7 +449,7 @@ def accessibility_entrypoints(root, paths):
         if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, RUNTIME_IMPL}:
             assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard|captureWindow)\b", source), f"Editor/capture platform authority bypass: {path}"
         if path not in {ACC_API, RUNTIME_HOST}:
-            assert not re.search(r"\breadFaultScene\b", source), f"Fault read capability bypass: {path}"
+            assert not re.search(r"\breadFaultScreenshot\b", source), f"Fault read capability bypass: {path}"
         if path != ACC_SCREENSHOT:
             assert not re.search(r"\b(?:takeScreenshot|takeScreenshotOfWindow|TakeScreenshotCallback)\b", source), f"Screenshot platform bypass: {path}"
         if path not in {ACC_QUERY, ACC_SCREENSHOT}:
@@ -533,6 +533,12 @@ def accessibility(root):
         match = re.search(r"\binterface\s+" + name + r"\s*\{([^{}]*)\}", api, re.S)
         assert match is not None, f"Missing isolated accessibility capability: {name}"
         assert set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == allowed, f"Accessibility capability expansion: {name}"
+    node_signature = re.search(r"\bfun\s+nodeSnapshot\s*\(([^)]*)\)", api, re.S)
+    assert node_signature and "CapturePurpose" not in node_signature.group(1), "Fault node query capability must stay retired"
+    screenshot_entry = api.split("fun AccessibilityClient.readFaultScreenshot(", 1)
+    assert len(screenshot_entry) == 2 and not re.search(r"\bnodeSnapshot\s*\(", screenshot_entry[1]), "Fault screenshot must not query a node tree"
+    host = code_without_comments((root / RUNTIME_HOST).read_text(encoding="utf-8"))
+    assert not re.search(r"\bnodeSnapshot\s*\(", host), "Observer host must not query node trees"
     owners = []
     for path in paths:
         if Path(path).name != "AndroidManifest.xml" or test_source(path) or not (root / path).is_file():
@@ -633,7 +639,7 @@ def runtime_capability_boundary(root, paths):
         "PageAccess": {"refreshPage", "isCurrent"},
         "EditorRuntime": {"operateEditor"},
         "CaptureRuntime": {"capturePage"},
-        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "reportPageFault", "gestureCoordinates"},
+        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "reportPageFact", "gestureCoordinates"},
     }.items():
         match = re.search(r"\binterface\s+" + contract + r"\b[^{}]*\{([^{}]*)\}", api, re.S)
         assert match is not None, f"Missing runtime capability: {contract}"

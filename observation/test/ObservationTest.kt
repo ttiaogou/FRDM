@@ -47,6 +47,168 @@ class ObservationTest {
     private fun record(message: String = "safe summary", level: ObservationLevel = ObservationLevel.INFO) =
         ObservationRecord(level, "app.lifecycle", "started", ObservationResult.SUCCESS, message = message, nonSensitiveContentConfirmed = true)
 
+    @Test fun rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes() {
+        val root = Files.createTempDirectory("obs-node-roll").toFile()
+        val observation = Observation(root, FakeClock())
+        fun awaitWritten(count: Long) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (observation.stats().processed < count && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(observation.stats().processed >= count)
+        }
+        try {
+            for (i in 1..36) {
+                val fact = ObservationRecord(ObservationLevel.INFO, "runtime.foundation", "PAGE_SNAPSHOT",
+                    if (i == 36) ObservationResult.UNKNOWN else ObservationResult.SUCCESS,
+                    reason = if (i == 36) "BUDGET_NODES" else null,
+                    correlation = ObservationCorrelation(runId = "run-1", generation = 1,
+                        pageIdentity = "page-$i", windowIdentity = "window-3"),
+                    attributes = mapOf("window_revision" to i.toString()),
+                    nonSensitiveContentConfirmed = true)
+                val accepted = observation.submit(fact, nodes = {
+                    com.freedom.observation.api.ObservationFaultNode(
+                        "android.view.View", null, com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10),
+                        true, false, emptyList(), false, false, true, false, false, false, false,
+                        null, null, null, null, text = "page $i")
+                }) as ObservationSubmission.Accepted
+                assertNull(accepted.incidentId)
+                awaitWritten(i.toLong())
+            }
+            val normal = File(root, "normal")
+            assertEquals(32, normal.listFiles().orEmpty().count { it.name.contains("--nodes-") })
+            assertEquals(32, normal.listFiles().orEmpty().count { it.name.startsWith("attachment-") })
+            assertTrue(normal.listFiles().orEmpty().sumOf { it.length() } <= 4L * 1024 * 1024)
+            assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
+            val done = CountDownLatch(1)
+            val exported = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            observation.export { exported.set(it); done.countDown() }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            val result = exported.get()
+            assertEquals(ObservationExportStatus.SUCCESS, result.status)
+            ZipFile(checkNotNull(result.file)).use { zip ->
+                val events = archiveLines(zip).map(ObservationCodec::decode)
+                assertEquals((5..36).map { "page-$it" }, events.map { it.correlation.pageIdentity })
+                assertEquals("BUDGET_NODES", events.last().reason)
+                assertTrue(events.all { it.incident == null && it.attachments.single().availability == AttachmentAvailability.AVAILABLE })
+                val last = events.last().attachments.single()
+                val json = zip.getInputStream(zip.getEntry(checkNotNull(last.path))).bufferedReader().use { it.readText() }
+                assertTrue(json.contains("page 36"))
+            }
+            assertTrue(result.confirmSaved())
+            assertTrue(normal.listFiles().orEmpty().none { it.name.startsWith("attachment-") || it.name.contains("--nodes-") })
+        } finally {
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun faultFreezesRetainedPriorNodesAndReusesExactPayloadWithoutAbsorbingLaterPages() {
+        val root = Files.createTempDirectory("obs-freeze-nodes").toFile()
+        val observation = Observation(root, FakeClock())
+        val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
+            transactionId = "child-1", windowIdentity = "window-3")
+        val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 100, 100)
+        val node = com.freedom.observation.api.ObservationFaultNode(
+            "android.view.View", null, bounds, true, false, emptyList(),
+            false, false, true, false, false, false, false, null, null, null, null, text = "original")
+        fun awaitWritten(sequence: Long) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (observation.stats().processed < sequence && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(observation.stats().processed >= sequence)
+        }
+        fun page(version: Long, task: String = "root-1", transaction: String = "child-1"): ObservationSubmission.Accepted {
+            val accepted = observation.submit(ObservationRecord(
+                ObservationLevel.INFO, "runtime.foundation", "PAGE_SNAPSHOT", ObservationResult.SUCCESS,
+                correlation = scope.copy(taskId = task, transactionId = transaction, pageIdentity = "page-$version"),
+                attributes = mapOf("captured_elapsed_ms" to "ms$version", "window_revision" to version.toString(),
+                    "connection_generation" to "1", "configuration_generation" to "1"),
+                nonSensitiveContentConfirmed = true
+            ), nodes = { node.copy(text = "page $version") }) as ObservationSubmission.Accepted
+            awaitWritten(accepted.sequence)
+            return accepted
+        }
+        val release = CountDownLatch(1)
+        try {
+            val before = page(1, transaction = "earlier-child")
+            val unrelated = page(2, task = "other-task")
+            // These facts crowd the old node out of the incident's short event-reference list.
+            for (i in 1..40) {
+                val accepted = observation.submit(record("step $i").copy(correlation = scope))
+                    as ObservationSubmission.Accepted
+                awaitWritten(accepted.sequence)
+            }
+            val exact = page(3)
+            val entered = CountDownLatch(1)
+            val captures = AtomicLong(0)
+            val occurrence = System.nanoTime()
+            val fault = observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_FAULT", ObservationResult.FAILURE, reason = "TEST_FAULT",
+                correlation = scope.copy(pageIdentity = "page-3"),
+                attributes = mapOf("connection_generation" to "1", "configuration_generation" to "1",
+                    "window_revision" to "3"), nonSensitiveContentConfirmed = true,
+                faultClass = ObservationFailureClass.UNKNOWN), ObservationFaultRequest(occurrence) {
+                captures.incrementAndGet()
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                ObservationFaultScene(windowId = 3, windowBounds = bounds, pageVersion = 3,
+                    nodes = node.copy(text = "page 3"), screenshotReason = "PLATFORM_ERROR",
+                    captureDelayMillis = 4, capturedRevision = 3, finishedRevision = 3,
+                    nodeCapturedElapsedMillis = 3)
+            }) as ObservationSubmission.Accepted
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            awaitWritten(fault.sequence)
+            val later = page(4)
+            release.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (observation.recent().none { it.eventType == "PAGE_FAULT_SCENE" &&
+                    it.attributes["node_ref_seq"] == "seq${exact.sequence}" } &&
+                System.nanoTime() < deadline) Thread.sleep(5)
+            val scene = observation.recent().single { it.eventType == "PAGE_FAULT_SCENE" }
+            awaitWritten(scene.sequence)
+            assertEquals(1L, captures.get())
+            assertEquals(fault.eventId, scene.correlation.parentEventId)
+            assertEquals("seq${exact.sequence}", scene.attributes["node_ref_seq"])
+            assertEquals("seq${fault.sequence}", scene.attributes["fault_seq"])
+            assertEquals("ms3", scene.attributes["node_capture_elapsed_ms"])
+            assertEquals("ms${occurrence / 1_000_000L}", scene.attributes["fault_elapsed_ms"])
+            assertEquals("PRIOR_SNAPSHOT", scene.attributes["node_origin"])
+            assertEquals("4", scene.attributes["capture_delay_ms"])
+            assertEquals("PLATFORM_ERROR", scene.attachments.single { it.attachmentId == "screenshot" }.missingReason)
+            val incident = File(root, "incidents").listFiles().orEmpty().single()
+            val frozen = incident.listFiles().orEmpty().filter { it.name.contains("--nodes-") }
+                .flatMap { it.readLines().map(ObservationCodec::decode) }
+            assertEquals(setOf(before.eventId, exact.eventId), frozen.map { it.eventId }.toSet())
+            assertEquals(2, incident.listFiles().orEmpty().count { it.name.startsWith("attachment-") })
+            val normal = File(root, "normal").listFiles().orEmpty().filter { it.name.contains("--nodes-") }
+                .flatMap { it.readLines().map(ObservationCodec::decode) }
+            assertEquals(setOf(unrelated.eventId, later.eventId), normal.map { it.eventId }.toSet())
+
+            val done = CountDownLatch(1)
+            val exported = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            observation.export { exported.set(it); done.countDown() }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            val result = exported.get()
+            assertEquals(ObservationExportStatus.SUCCESS, result.status)
+            ZipFile(checkNotNull(result.file)).use { zip ->
+                val events = archiveLines(zip).map(ObservationCodec::decode)
+                val source = events.single { it.eventId == exact.eventId }.attachments.single()
+                val captured = events.single { it.eventId == scene.eventId }.attachments.single { it.attachmentId == "node-tree" }
+                assertEquals(AttachmentAvailability.AVAILABLE, captured.availability)
+                assertEquals(source.sha256, captured.sha256)
+                assertEquals(source.path, captured.path)
+                assertTrue(zip.getInputStream(zip.getEntry(checkNotNull(captured.path))).bufferedReader()
+                    .use { it.readText() }.contains("page 3"))
+            }
+            assertTrue(result.confirmSaved())
+            assertTrue(File(root, "incidents").walkTopDown().none { it.isFile && it.name.startsWith("attachment-") })
+        } finally {
+            release.countDown()
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun explicitFaultEvidencePreservesOutcomeAndReadsOnce() {
         val dir = Files.createTempDirectory("obs-admission-evidence").toFile()
         try {
@@ -70,6 +232,7 @@ class ObservationTest {
                 assertFalse(waiting.captureScene)
                 assertEquals(0L, calls.get())
                 val authorized = fact.copy(eventType = "PAGE_FAULT", reason = "TEST_FAULT",
+                    faultClass = ObservationFailureClass.UNKNOWN,
                     correlation = fact.correlation.copy(taskId = "task-1", transactionId = "transaction-1"))
                 val first = observation.submit(authorized, evidence) as ObservationSubmission.Accepted
                 assertTrue(first.captureScene)
@@ -274,6 +437,30 @@ class ObservationTest {
             assertEquals(3, observation.stats().queueDrops)
         }
         dir.deleteRecursively()
+    }
+
+    @Test fun acceptedBoundaryRetainsEveryTerminalEvenWhenQueueHasOnlyOneSlot() {
+        val root = Files.createTempDirectory("obs-terminal-batch").toFile()
+        Observation(root, FakeClock(), queueCapacity = 1, reservedCapacity = 2, startWorker = false).use { observation ->
+            val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1")
+            val failure = record("fault", ObservationLevel.WARN).copy(
+                result = ObservationResult.FAILURE, faultClass = ObservationFailureClass.UNKNOWN,
+                correlation = scope.copy(transactionId = "child-1"))
+            val first = observation.submit(failure) as ObservationSubmission.Accepted
+            val second = observation.submit(failure.copy(correlation = scope.copy(transactionId = "child-2")))
+                as ObservationSubmission.Accepted
+            val boundary = observation.submit(record("round deferred").copy(
+                correlation = scope, cycle = ObservationCycle("private-messages", "root-1",
+                    ObservationCyclePhase.DEFERRED))) as ObservationSubmission.Accepted
+            val terminals = observation.recent().filter { it.eventType == "incident.round_ended" }
+            assertEquals(setOf(first.incidentId, second.incidentId), terminals.map { it.incident!!.incidentId }.toSet())
+            assertTrue(terminals.all { it.correlation.parentEventId == boundary.eventId &&
+                it.incident!!.finishReason == "ROUND_DEFERRED" })
+            assertEquals(listOf(4L, 5L), terminals.map { it.sequence })
+            assertEquals(5L, observation.stats().accepted)
+            assertEquals(0L, observation.stats().queueDrops)
+        }
+        root.deleteRecursively()
     }
 
     @Test fun realtimeSubscriptionIsNotExposed() {
@@ -493,7 +680,7 @@ class ObservationTest {
         assertTrue(store.append(pinned, normal = true) is ObservationStore.AppendResult.Written)
         val original = partFiles(root, id).single { it.name.substringAfter("--").startsWith("normal-") }
         val originalBytes = original.readBytes()
-        assertTrue(store.append(store.prepareCycle(fault, false), normal = false) is ObservationStore.AppendResult.Written)
+        assertTrue(store.append(store.prepareCycle(fault), normal = false) is ObservationStore.AppendResult.Written)
         val frozen = partFiles(root, id).single { it.name.substringAfter("--").startsWith("frozen-") }
         assertFalse(original.exists())
         assertArrayEquals(originalBytes, frozen.readBytes())
@@ -524,8 +711,9 @@ class ObservationTest {
             eventType = "PAGE_FAULT_SCENE", result = ObservationResult.UNKNOWN,
             attachments = listOf(attachments.first().copy(missingReason = "CAPTURE_BUSY")))
         assertTrue(store.append(missingScene, normal = true) is ObservationStore.AppendResult.Written)
-        assertTrue(partFiles(root, id).filter { it.name.substringAfter("--").startsWith("important-") }
+        assertTrue(File(root, "normal").listFiles().orEmpty().filter { it.name.endsWith(".jsonl") }
             .flatMap { it.readLines().map(ObservationCodec::decode) }.any { it.eventId == missingScene.eventId })
+        assertEquals(1, File(root, "incidents").listFiles().orEmpty().size)
         assertFalse(File(session, "events.roll").exists())
         assertFalse(File(session, "events.jsonl").exists())
         store.sealSession()
@@ -548,11 +736,19 @@ class ObservationTest {
 
     @Test fun exceptionCaptureClassifiesWithoutStoringThrowableMessageOrPath() {
         val captured = ObservationException.capture(IllegalArgumentException("token=private /home/user/data"), "read.profile")
-        assertEquals(ObservationFailureClass.PERMANENT, captured.failureClass)
+        assertEquals(ObservationFailureClass.UNKNOWN, captured.failureClass)
+        assertEquals(ObservationFailureClass.UNKNOWN,
+            ObservationException.capture(java.io.IOException("ignored"), "read.profile").failureClass)
+        assertEquals(ObservationFailureClass.PERMANENT,
+            ObservationException.capture(IllegalArgumentException("ignored"), "read.profile",
+                failureClass = ObservationFailureClass.PERMANENT).failureClass)
         assertEquals("IllegalArgumentException", captured.errorCode)
         assertFalse(captured.frames.any { it.contains("/home") || it.contains("\\") })
         assertEquals(captured, ObservationException.capture(IllegalArgumentException("different secret"), "read.profile"))
         assertEquals(ObservationFailureClass.CANCELLED,
+            ObservationException.capture(java.util.concurrent.CancellationException("ignored"), "read.profile",
+                failureClass = ObservationFailureClass.CANCELLED).failureClass)
+        assertEquals(ObservationFailureClass.UNKNOWN,
             ObservationException.capture(java.util.concurrent.CancellationException("ignored"), "read.profile").failureClass)
         assertEquals(ObservationFailureClass.CRASH,
             ObservationException.capture(IllegalStateException("ignored"), "read.profile", uncaught = true).failureClass)
@@ -565,7 +761,7 @@ class ObservationTest {
             observation.submit(record("before").copy(correlation = correlation))
             val failure = ObservationException.capture(IllegalStateException("secret payload"), "read.profile")
             fun failureRecord(c: ObservationCorrelation?) = ObservationRecord(ObservationLevel.ERROR, "profile.reader", "read.failed",
-                ObservationResult.FAILURE, message = "read failure", correlation = c ?: ObservationCorrelation(), exception = failure, nonSensitiveContentConfirmed = true)
+                ObservationResult.FAILURE, message = "read failure", correlation = c ?: ObservationCorrelation(), exception = failure, faultClass = ObservationFailureClass.UNKNOWN, nonSensitiveContentConfirmed = true)
             observation.submit(failureRecord(correlation))
             observation.submit(failureRecord(correlation))
             observation.submit(failureRecord(ObservationCorrelation(taskId = "task-2", transactionId = "txn-1")))
@@ -592,7 +788,8 @@ class ObservationTest {
         observation.submit(record("before").copy(correlation = correlation))
         observation.submit(ObservationRecord(ObservationLevel.ERROR, "worker", "failed", ObservationResult.FAILURE,
             message = "operation failed", correlation = correlation, nonSensitiveContentConfirmed = true,
-            exception = ObservationException.capture(IllegalStateException("hidden"), "execute")))
+            exception = ObservationException.capture(IllegalStateException("hidden"), "execute"),
+            faultClass = ObservationFailureClass.UNKNOWN))
         observation.close()
         assertTrue("observation writer did not terminate", observation.awaitTermination())
         val ending = observation.recent().last()
@@ -630,7 +827,8 @@ class ObservationTest {
         producer.submit(record("started").copy(correlation = correlation))
         producer.submit(ObservationRecord(ObservationLevel.ERROR, "profile.reader", "read.failed", ObservationResult.FAILURE,
             message = "read failed", correlation = correlation, nonSensitiveContentConfirmed = true,
-            exception = ObservationException.capture(IllegalStateException("secret"), "read")))
+            exception = ObservationException.capture(IllegalStateException("secret"), "read"),
+            faultClass = ObservationFailureClass.UNKNOWN))
         producer.submit(record().copy(metric = ObservationMetric("duration", 500_000.0, "ns")))
         producer.close()
         assertTrue("producer writer did not terminate", producer.awaitTermination())
@@ -783,7 +981,8 @@ class ObservationTest {
         }
         val observation = Observation(root, clock)
         observation.submit(ObservationRecord(ObservationLevel.ERROR, "test", "failure", ObservationResult.FAILURE,
-            exception = ObservationException.capture(IllegalStateException(), "execute")))
+            exception = ObservationException.capture(IllegalStateException(), "execute"),
+            faultClass = ObservationFailureClass.UNKNOWN))
         try {
             val caller = Thread { observation.close() }.apply { start() }
             caller.join(1_000)
@@ -839,7 +1038,8 @@ class ObservationTest {
             val first = observation.submit(record("before").copy(correlation = correlation)) as ObservationSubmission.Accepted
             val trigger = observation.submit(record("failure", ObservationLevel.ERROR).copy(
                 correlation = correlation, result = ObservationResult.FAILURE,
-                exception = ObservationException.capture(IllegalStateException(), "execute"))) as ObservationSubmission.Accepted
+                exception = ObservationException.capture(IllegalStateException(), "execute"),
+                faultClass = ObservationFailureClass.UNKNOWN)) as ObservationSubmission.Accepted
             val incident = observation.recent().last().incident!!
             val after = observation.submit(record("after").copy(correlation = correlation.copy(pageIdentity = "page-b", parentEventId = trigger.eventId)))
                 as ObservationSubmission.Accepted
@@ -947,7 +1147,8 @@ class ObservationTest {
                 correlation = ObservationCorrelation(runId = "run-1", taskId = "root", generation = 1),
                 cycle = ObservationCycle("private-messages", "root", phase))
         assertTrue(observation.submit(fact("runtime.foundation", ObservationCyclePhase.START, ObservationResult.SUCCESS)).isAccepted())
-        assertTrue(observation.submit(fact("ai.generation", ObservationCyclePhase.STEP, ObservationResult.FAILURE)).isAccepted())
+        assertTrue(observation.submit(fact("ai.generation", ObservationCyclePhase.STEP, ObservationResult.FAILURE)
+            .copy(faultClass = ObservationFailureClass.UNKNOWN)).isAccepted())
         assertTrue(observation.submit(fact("conversation.storage", ObservationCyclePhase.STEP, ObservationResult.SUCCESS)).isAccepted())
         assertTrue(observation.submit(fact("runtime.foundation", ObservationCyclePhase.COMPLETE, ObservationResult.SUCCESS)).isAccepted())
         observation.close()
@@ -999,7 +1200,9 @@ class ObservationTest {
         val saved = (1L..9L).map { sequence ->
             val event = ObservationEvent(1, UUID.randomUUID().toString(), session, sequence, 100, sequence,
                 ObservationLevel.ERROR, "runtime", "fault", ObservationResult.FAILURE, null, "", ObservationCorrelation(), null,
-                emptyMap(), null, null, null, listOf(attachment))
+                emptyMap(), null, ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64),
+                    ObservationFailureClass.UNKNOWN, "fault", firstSequence = sequence, lastSequence = sequence,
+                    firstWallTimeMillis = 100 + sequence), null, listOf(attachment))
             val persisted = store.persistAttachments(event, mapOf("scene" to bytes))
             assertEquals(AttachmentAvailability.AVAILABLE, persisted.attachments.single().availability)
             assertTrue(store.append(persisted, false) is ObservationStore.AppendResult.Written)
@@ -1030,7 +1233,8 @@ class ObservationTest {
         val session = File(root, "sessions/${events.first().processSessionId}")
         val damagedKey = MessageDigest.getInstance("SHA-256")
             .digest("${events.last().eventId}:sample".toByteArray()).joinToString("") { "%02x".format(it) }
-        val damaged = File(root, "incidents").walkTopDown().single { it.isFile && it.name == "attachment-$damagedKey.bin" }
+        assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
+        val damaged = File(root, "normal").walkTopDown().single { it.isFile && it.name == "attachment-$damagedKey.bin" }
         damaged.writeBytes(ByteArray(bytes.size))
         val reader = Observation(root, FakeClock())
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
@@ -1043,7 +1247,7 @@ class ObservationTest {
         val archive = result.get().file!!
         ZipFile(archive).use { zip ->
             val names = zip.entries().toList().map { it.name }
-            val payload = names.single { it.startsWith("incidents/incident_") && it.contains("/attachments/") && it.endsWith(".bin") }
+            val payload = names.single { it.startsWith("normal/") && it.contains("/attachments/") && it.endsWith(".bin") }
             assertArrayEquals(bytes, zip.getInputStream(zip.getEntry(payload)).readBytes())
             val exported = archiveLines(zip).map(ObservationCodec::decode)
             assertFalse(names.any { it.endsWith("attachments/index.jsonl") })
@@ -1088,6 +1292,7 @@ class ObservationTest {
             assertTrue(source.awaitTermination())
         }
         val saved = source.recent().single { it.eventType == "PAGE_FAULT_SCENE" }
+        assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
         val store = ObservationStore(root)
         contents.forEach { (id, bytes) ->
             assertArrayEquals(bytes, store.readAttachment(saved, id))
@@ -1164,11 +1369,11 @@ class ObservationTest {
                 "ai.generation", "MODEL_ATTEMPT", ObservationResult.FAILURE, "TRANSPORT", "", scope, "generate",
                 emptyMap(), null, ObservationIncident(incidentId, "a".repeat(64), ObservationFailureClass.UNKNOWN, "generate",
                     firstSequence = 1, firstWallTimeMillis = wall), null, emptyList())
-            assertTrue(store.append(store.prepareCycle(trigger, false), false) is ObservationStore.AppendResult.Written)
+            assertTrue(store.append(store.prepareCycle(trigger), false) is ObservationStore.AppendResult.Written)
             if (repeated) {
                 val followup = trigger.copy(eventId = UUID.randomUUID().toString(), sequence = 2,
                     wallTimeMillis = wall + 5000, incident = trigger.incident!!.copy(occurrenceCount = 2))
-                assertTrue(store.append(store.prepareCycle(followup, false), false) is ObservationStore.AppendResult.Written)
+                assertTrue(store.append(store.prepareCycle(followup), false) is ObservationStore.AppendResult.Written)
             }
             store.sealSession()
         }
@@ -1184,7 +1389,8 @@ class ObservationTest {
         val observation = Observation(root, FakeClock())
         assertTrue(observation.submit(record("cancelled", ObservationLevel.WARN).copy(
             result = ObservationResult.CANCELLED,
-            exception = ObservationException.capture(java.util.concurrent.CancellationException(), "test"))).isAccepted())
+            exception = ObservationException.capture(java.util.concurrent.CancellationException(), "test",
+                failureClass = ObservationFailureClass.CANCELLED))).isAccepted())
         observation.close()
         assertTrue(observation.awaitTermination())
         assertEquals(2, File(root, "incidents").listFiles()!!.size)
@@ -1202,11 +1408,29 @@ class ObservationTest {
                 component = "accessibility.foundation", eventType = "QUERY_REJECTED", reason = reason,
                 result = ObservationResult.UNKNOWN)).isAccepted())
         }
+        assertEquals(5, observation.recent().size)
+        assertTrue(observation.recent().all { it.incident == null && it.result == ObservationResult.UNKNOWN })
+        val ordinaryFailure = record("ordinary failed", ObservationLevel.ERROR).copy(
+            result = ObservationResult.FAILURE,
+            exception = ObservationException.capture(IllegalStateException("ignored"), "test"))
+        val calls = AtomicLong(0)
+        val request = ObservationFaultRequest(System.nanoTime()) {
+            calls.incrementAndGet()
+            ObservationFaultScene(nodeReason = "BUSY", screenshotReason = "BUSY")
+        }
+        val failed = observation.submit(ordinaryFailure, request) as ObservationSubmission.Accepted
+        assertNull(failed.incidentId)
+        assertFalse(failed.captureScene)
+        val unknown = observation.submit(record("ordinary unknown", ObservationLevel.ERROR)
+            .copy(result = ObservationResult.UNKNOWN)) as ObservationSubmission.Accepted
+        assertNull(unknown.incidentId)
+        assertEquals(0L, calls.get())
         observation.close()
         assertTrue(observation.awaitTermination())
         assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
-        assertEquals(5, observation.recent().size)
-        assertTrue(observation.recent().all { it.incident == null && it.result == ObservationResult.UNKNOWN })
+        assertEquals(7, observation.recent().size)
+        assertTrue(observation.recent().all { it.incident == null })
+        assertTrue(observation.recent().any { it.result == ObservationResult.FAILURE && it.exception != null })
         root.deleteRecursively()
     }
 
@@ -1218,8 +1442,10 @@ class ObservationTest {
                 requestId = "guard-scope")
             val failure = record("guard", ObservationLevel.WARN).copy(component = "runtime.foundation",
                 eventType = "ACTION_GUARD_DENIED", result = ObservationResult.FAILURE, reason = "NOT_TARGET",
+                faultClass = ObservationFailureClass.UNKNOWN,
                 correlation = base, attributes = mapOf("scene_state" to "REQUESTED", "window_revision" to "31",
-                    "connection_generation" to "1", "configuration_generation" to "1"),
+                    "connection_generation" to "1", "configuration_generation" to "1",
+                    "fault_series" to "SOURCE_CONFIRMED_CONTINUITY"),
                 exception = ObservationException("runtime.page_fault", "NOT_TARGET", ObservationFailureClass.UNKNOWN,
                     "ACTION_GUARD_DENIED"))
             var incidentId: String? = null
@@ -1231,7 +1457,8 @@ class ObservationTest {
                 assertEquals(incidentId, guard.incidentId)
                 assertEquals(index < 2, guard.captureScene)
                 val outcome = observation.submit(failure.copy(eventType = "ACTION_RESULT", reason = "NOT_DISPATCHED",
-                    correlation = correlation.copy(requestId = "result-scope"), followsFailure = true,
+                    correlation = correlation.copy(requestId = "result-scope", parentEventId = guard.eventId),
+                    faultClass = null,
                     exception = ObservationException("runtime.page_fault", "NOT_DISPATCHED",
                         ObservationFailureClass.UNKNOWN, "ACTION_RESULT"))) as ObservationSubmission.Accepted
                 assertEquals(incidentId, outcome.incidentId)
@@ -1241,15 +1468,26 @@ class ObservationTest {
             }
             val changed = observation.submit(failure.copy(correlation = base.copy(actionId = "action-new"),
                 attributes = failure.attributes + ("window_revision" to "32"))) as ObservationSubmission.Accepted
-            assertNotEquals(incidentId, changed.incidentId)
+            assertEquals(incidentId, changed.incidentId)
+            val withoutContinuity = failure.copy(attributes = failure.attributes - "fault_series")
+            val firstIndependent = observation.submit(withoutContinuity) as ObservationSubmission.Accepted
+            val secondIndependent = observation.submit(withoutContinuity.copy(
+                correlation = base.copy(actionId = "independent-action"))) as ObservationSubmission.Accepted
+            assertNotEquals(firstIndependent.incidentId, secondIndependent.incidentId)
             val other = observation.submit(failure.copy(correlation = base.copy(actionId = "action-other",
                 taskId = "task-2", transactionId = "transaction-2"))) as ObservationSubmission.Accepted
             assertNotEquals(incidentId, other.incidentId)
             val unpaired = observation.submit(failure.copy(eventType = "ACTION_RESULT", reason = "NOT_DISPATCHED",
-                correlation = base.copy(actionId = "action-unpaired", requestId = "result-scope"), followsFailure = true,
+                correlation = base.copy(actionId = "action-unpaired", requestId = "result-scope"), faultClass = null,
                 exception = ObservationException("runtime.page_fault", "NOT_DISPATCHED",
                     ObservationFailureClass.UNKNOWN, "ACTION_RESULT"))) as ObservationSubmission.Accepted
-            assertNotEquals(incidentId, unpaired.incidentId)
+            assertNull(unpaired.incidentId)
+            assertNull(observation.recent().last().correlation.parentEventId)
+            val sameActionWithoutExplicitLink = observation.submit(failure.copy(
+                eventType = "ACTION_RESULT", reason = "NOT_DISPATCHED", faultClass = null,
+                correlation = base.copy(requestId = "ordinary-result"))) as ObservationSubmission.Accepted
+            assertNull(sameActionWithoutExplicitLink.incidentId)
+            assertNull(observation.recent().last().correlation.parentEventId)
         }
         root.deleteRecursively()
     }
@@ -1264,7 +1502,8 @@ class ObservationTest {
             assertEquals(1L, normal.repeat!!.firstSequence)
             assertEquals(1000L, normal.sequence)
             assertEquals(normal, ObservationCodec.decode(ObservationCodec.encode(normal)))
-            val failure = scoped.copy(result = ObservationResult.FAILURE, reason = "ERROR")
+            val failure = scoped.copy(result = ObservationResult.FAILURE, reason = "ERROR",
+                faultClass = ObservationFailureClass.UNKNOWN)
             repeat(1000) { assertTrue(observation.submit(failure).isAccepted()) }
             val last = observation.recent().last()
             assertEquals(1000, last.incident!!.occurrenceCount)
@@ -1342,6 +1581,71 @@ class ObservationTest {
         root.deleteRecursively()
     }
 
+    @Test fun sourceRecoveryAndTransactionEndCloseOnlyTheirOwnIncidentsAndLateEvidenceDoesNotReopen() {
+        val root = Files.createTempDirectory("obs-independent-lifecycle").toFile()
+        Observation(root, FakeClock(), startWorker = false).use { observation ->
+            val scope = ObservationCorrelation(runId = "run-1", generation = 1,
+                taskId = "root-1", transactionId = "child-1", windowIdentity = "window-3")
+            val platform = mapOf("connection_generation" to "1", "configuration_generation" to "1")
+            val failure = record("query failure", ObservationLevel.WARN).copy(
+                component = "runtime.foundation", eventType = "PAGE_UNAVAILABLE",
+                result = ObservationResult.FAILURE, reason = "PLATFORM_ERROR",
+                faultClass = ObservationFailureClass.UNKNOWN, correlation = scope,
+                attributes = platform + mapOf("fault_series" to "PAGE_SUPPLY",
+                    "scene_state" to "REQUESTED", "window_revision" to "10"))
+            fun submit(fact: ObservationRecord) = observation.submit(fact) as ObservationSubmission.Accepted
+            val first = submit(failure)
+            val repeated = submit(failure.copy(correlation = scope.copy(pageIdentity = "page-11"),
+                attributes = failure.attributes + ("window_revision" to "11")))
+            assertEquals(first.incidentId, repeated.incidentId)
+            assertEquals(2, observation.recent().last().incident!!.occurrenceCount)
+            val other = submit(failure.copy(correlation = scope.copy(transactionId = "child-2")))
+            val business = submit(failure.copy(eventType = "PAGE_FAULT", reason = "SEND_NOT_CONFIRMED",
+                attributes = platform, correlation = scope))
+            assertNotEquals(first.incidentId, other.incidentId)
+            assertNotEquals(first.incidentId, business.incidentId)
+            val ordinary = record("page refreshed").copy(component = "runtime.foundation",
+                eventType = "PAGE_AVAILABLE", correlation = scope, attributes = platform)
+            submit(ordinary)
+            assertTrue(observation.recent().none { it.eventType == "incident.scope_ended" })
+            val recovered = ordinary.copy(attributes = platform + mapOf(
+                "fault_series" to "PAGE_SUPPLY", "fault_boundary" to "SERIES_RECOVERED"))
+            submit(recovered.copy(attributes = recovered.attributes + ("connection_generation" to "2")))
+            assertTrue(observation.recent().none { it.eventType == "incident.scope_ended" })
+            val boundary = submit(recovered)
+            val ended = observation.recent().single { it.eventType == "incident.scope_ended" }
+            assertEquals(first.incidentId, ended.incident!!.incidentId)
+            assertEquals(ObservationIncidentState.ENDED, ended.incident.state)
+            assertEquals("SOURCE_RECOVERED", ended.incident.finishReason)
+            assertEquals(boundary.eventId, ended.correlation.parentEventId)
+            val next = submit(failure)
+            assertNotEquals(first.incidentId, next.incidentId)
+            val late = submit(record("late capture", ObservationLevel.WARN).copy(
+                component = "runtime.foundation", eventType = "PAGE_FAULT_SCENE",
+                result = ObservationResult.UNKNOWN, correlation = scope.copy(parentEventId = first.eventId)))
+            assertNull(late.incidentId)
+            val lateEvent = observation.recent().last()
+            assertEquals(first.incidentId, lateEvent.incident!!.incidentId)
+            assertEquals(ObservationIncidentState.ENDED, lateEvent.incident.state)
+            assertEquals("SOURCE_RECOVERED", lateEvent.incident.finishReason)
+            submit(record("child ended").copy(component = "runtime.foundation", eventType = "CHILD_RESULT_CONSUMED",
+                correlation = scope, result = ObservationResult.FAILURE,
+                attributes = mapOf("fault_boundary" to "TRANSACTION_ENDED", "child_result_status" to "FAILED")))
+            val terminals = observation.recent().filter { it.eventType == "incident.scope_ended" }
+            assertEquals(setOf(first.incidentId, next.incidentId, business.incidentId), terminals.map { it.incident!!.incidentId }.toSet())
+            assertTrue(terminals.filter { it.incident!!.incidentId != first.incidentId }
+                .all { it.incident!!.finishReason == "TRANSACTION_FAILED" })
+            assertFalse(terminals.any { it.incident!!.incidentId == other.incidentId })
+            val round = submit(record("round ended").copy(correlation = scope.copy(transactionId = "root-tx"),
+                cycle = ObservationCycle("private-messages", "root-1", ObservationCyclePhase.DEFERRED)))
+            val last = observation.recent().last()
+            assertEquals(other.incidentId, last.incident!!.incidentId)
+            assertEquals("ROUND_DEFERRED", last.incident.finishReason)
+            assertEquals(round.eventId, last.correlation.parentEventId)
+        }
+        root.deleteRecursively()
+    }
+
     @Test fun sceneFailureAllowsRecaptureAndRoundEndLinksWithoutClaimingRecovery() {
         val root = Files.createTempDirectory("obs-fault-scene-link").toFile()
         Observation(root, FakeClock(), startWorker = false).use { observation ->
@@ -1349,7 +1653,8 @@ class ObservationTest {
             val prior = observation.submit(record("before").copy(correlation = base)) as ObservationSubmission.Accepted
             val correlation = base.copy(requestId = "fault-scope-1")
             val failure = record("fault", ObservationLevel.WARN).copy(correlation = correlation,
-                result = ObservationResult.FAILURE, attributes = mapOf("scene_state" to "REQUESTED"),
+                result = ObservationResult.FAILURE, faultClass = ObservationFailureClass.UNKNOWN,
+                attributes = mapOf("scene_state" to "REQUESTED"),
                 exception = ObservationException("runtime.page_fault", "PAGE_MATCH_UNCONFIRMED",
                     ObservationFailureClass.UNKNOWN, "PAGE_FAULT"))
             val fault = observation.submit(failure) as ObservationSubmission.Accepted

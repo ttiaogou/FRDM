@@ -1,5 +1,18 @@
 # Main 检查点
 
+## OBS-G8 最新 Main 整合（整合 CI_PASS，T14_PASS，Main CI_PENDING）
+- 本次基线 Main `1ee38957b8f78d6d4cc71235ca0a69ef2e10eea4`；观测成果 `b2ea06a57d047f0dd2a8d473f4accb0e742f9f28`；用户排除 OBS-R `01e98974`，A12 与 CAP-R1～R5 未施工。保留 RG、DB-R、OCR-R/B1–B5；动态事务沿用 Main 迁移位置与等待算法，只收敛显式事实接口；旧动态测试迁移位置同步。T14 旧 CI 48337090703 failure：删除观测后 OCR 适配测试无法编译；修正仅作用于 detached 副本，普通 CI 全部原断言保留；整合 CI 48356859632 success，T14 输出 OBS_T14_PASS；普通架构、全模块测试及登记、负向真实编译、主程序与 OCR APK 构建签名及发布均通过；CodeQL 按原条件跳过。
+- 历史整合 CI 48335832493 success；旧 T14 CI 48337090703 failure 已由当前脚本修复并在最新整合树验证通过。验证提交 b8a0685ce68d60c10e81809fc41fffbaedfd4cfc 与正式候选 7cebd445b378c9667f1da80f5c265963fa66356a 仅临时 workflow 不同。
+- A01/A02/A03：ObservationRecord.faultClass（ObservationEvent.kt:136）、Observation.submit（169–186）、ObservationException.capture（45）、ObservationIncidents.prepare（71）分别明确故障声明、取证及异常类型记录；普通执行失败不自动建档。普通已取得附件可留存；普通事件主动调用故障取证回调会被跳过（Observation.kt:184），没有独立正常截图请求契约，不宣称该能力已实现。
+- A04/A05：ObservationIncidents.prepare（78–157）不凭关联范围改写父事件或请求身份；同范围上下文可关联，明确连续性才跨现场版本聚合。A06：finishBoundary（234–295）来源恢复/事务结束/动作释放独立封存，迟到结果使用有界历史中的终态；历史超出索引的极端场景仍需压力验证。A07/A08/A09：Pipeline（119–125、219–220）优先级与终态批接收；Store（332–337、794、1094、1215）仅实际 Incident 或已冻结归属进入故障目录，普通附件/优先级不触发归档，不以旧事件 ID 新建故障目录。
+- A10：host 按 fact.faultConfirmed 转接，Runtime.factLocked 及 reportPageFact 原责任边界提供声明；仅已实现且经核实的能力故障覆盖，不等价于全部异常、全部业务均有完整诊断字段。A11：Runtime 原正常 read 产生 PAGE_SNAPSHOT，Store.makeNodeRoom（605）及 MAX_NODE_PARTS（1306）滚动保留，压力导致缺失有据。A12 OPEN：没有原权威截止的静默挂起仍不具备可靠故障确认，禁止观测按无日志时长推断。A13：Store.prepareCycle（332–337）冻结既有相关节点，Observation.kt:207–213 记录时钟；无关、过时、缺失证据不重查。A14：AccessibilityClient.readFaultScreenshot 仅进行截图必要窗口范围校验，原 nodeSnapshot 无故障用途参数，宿主无 nodeSnapshot 查询；整合 CI 架构保护通过，T14 和设备验证另计。
+- 最新整合全树核验：23 个观测独有文件按原始 blob 继承，70 个 Main 独有文件中仅迁移后的动态事务、对应测试及招呼事务接入已批准事实契约，18 个共同变更按真实差异整合；无意外删除及旧主动查询回流。正式 workflow、AGENTS 及规范与最新 Main 一致。
+- T14 在 detached worktree 删除观测模块及接线；8 个只依赖观测的 OCR 适配用例仅在副本退出，6 个 OCR 行为/UI 用例保留，正式14个用例均执行；实际保留模块测试、APK 和 DEX 反查通过。
+- G1–G7 独立验证 CI 48317130495/48320386661/48323226633/48325329753/48328186843/48330664200/48333841269 全部 success；观测施工基线 97566c21ff779b6be89b421210812e55c42f7521；并行 Main 基线 b659ebdb8eea84a19025b889c536751fe0c01379。
+- 合入方式：以最新 Main 为唯一父提交，正式候选的生产、测试、脚本、检测及工作流保持一致，仅更新两份治理文档登记本次验收证据，不引入临时验证配置或 OBS-R 候选历史。
+- MAIN-OBS-001 不核销：A12 未施工、普通主动截图请求未实现、历史已存在错误归档及极端压力迟到证据关联待核、真机 NOT_RUN；后续 CAP-R1～R5 独立施工。正式 Main CI 待确认。
+
+
 ## RG 最终整合（整合 CI_PASS，Main CI_PENDING）
 - 最新 Main b659ebdb8eea84a19025b889c536751fe0c01379 CI 48330803821 success；RG-06 1c224e7a98d0bc94b6728d5bfb3874014629f0fc CI 48309350322 success；退役 81b1b658 CI 48308661063 success。保留双方有效变更。公共存储 v9 支持两种 v8；公共会话保留私聊列表头像/唯一昵称路径及招呼会话后资料路径，共用资料、消息及返回事务。整合候选 37eed2fe9e6be5c5dfaa5b181b88d7ea40c8982e CI 48337264514 success；最新退役候选 9d9d971b521d4538d967abdbf718239b2655b905 CI 48337294137 success、RG_RETIREMENT_PASS；首次整合 CI 48336565086 因六项已迁移动态测试重复登记失败，仅纠正旧套件重复登记后全量重验；主程序/OCR APK、架构、全部登记回归、编译边界及产物校验通过，CodeQL 按原配置跳过。用户已授权正式合入，采用最新 Main 为唯一父提交，不保留临时触发配置历史，正式代码与通过 CI 的候选完全一致；Main CI_PENDING，真机未验证。
 

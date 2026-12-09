@@ -113,11 +113,13 @@ internal class DynamicReadingTransaction(
                     }
                     atSource -> {
                         if (locateRegions(page)?.isEmpty() == true || !stable(p, page)) return 500L
+                        runtime.reportPageFact(auth, "DYNAMIC_ENTRY_NO_PROGRESS",
+                            faultConfirmed = status == GestureStatus.COMPLETED)
                         pending = null
                         result = ChildResult.Status.FAILED
                         returnRequested = true
                     }
-                    else -> return fault(auth, "DYNAMIC_ENTRY_UNCONFIRMED")
+                    else -> return pageUnconfirmed(auth, "DYNAMIC_ENTRY_UNCONFIRMED")
                 }
                 Kind.VERTICAL, Kind.HORIZONTAL -> {
                     if (atSource) {
@@ -126,7 +128,7 @@ internal class DynamicReadingTransaction(
                         returnRequested = true
                     } else {
                         val surface = observed?.takeIf(::owns)
-                            ?: return fault(auth, "DYNAMIC_READING_PHASE_CHANGED")
+                            ?: return pageUnconfirmed(auth, "DYNAMIC_READING_PHASE_CHANGED")
                         if (surface.kind != phase || (p.kind == Kind.HORIZONTAL && surface.position == null)) {
                             // Missing local progress evidence is not a failed page identity.
                             if (clock() < deadline) return 250L
@@ -163,7 +165,7 @@ internal class DynamicReadingTransaction(
                         result = ChildResult.Status.FAILED
                         returnRequested = true
                     }
-                    else -> return fault(auth, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED")
+                    else -> return pageUnconfirmed(auth, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED")
                 }
             }
         }
@@ -184,7 +186,7 @@ internal class DynamicReadingTransaction(
             returnRequested = true
             return finish(auth)
         }
-        val surface = observed?.takeIf(::owns) ?: return fault(auth, "DYNAMIC_DETAIL_UNCONFIRMED")
+        val surface = observed?.takeIf(::owns) ?: return pageUnconfirmed(auth, "DYNAMIC_DETAIL_UNCONFIRMED")
         if (surface.kind == ReadingKind.VIDEO) {
             returnRequested = true
             return finish(auth)
@@ -242,7 +244,7 @@ internal class DynamicReadingTransaction(
 
     private fun plan(auth: ChildAuthorization, page: PageSnapshot, surface: ReadingSurface): Boolean {
         val (body, comments) = text.count(auth, page, surface.body, surface.comments) { reason ->
-            runtime.reportPageFault(auth, reason)
+            runtime.reportPageFact(auth, reason, faultConfirmed = false)
         }
         if (!active(auth) || !runtime.isPageCurrent(auth, page)) return false
         // The approved reading interval starts after content preparation, not before OCR.
@@ -315,8 +317,8 @@ internal class DynamicReadingTransaction(
         return if (runtime.completeChild(auth, page.version, ChildResult(result, true))) 500L else null
     }
 
-    private fun fault(auth: ChildAuthorization, code: String): Long? {
-        runtime.reportPageFault(auth, code)
+    private fun pageUnconfirmed(auth: ChildAuthorization, code: String): Long? {
+        runtime.reportPageFact(auth, code, faultConfirmed = false)
         return null
     }
 

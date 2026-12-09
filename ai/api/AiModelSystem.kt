@@ -115,6 +115,13 @@ class AiModelSystem internal constructor(
         } catch (
             _: Exception
         ) {
+            // No model provider has been read successfully. Report the storage
+            // fault without guessing a provider or recording configuration contents.
+            runCatching {
+                observation(AiFact(digest(request.requestId), digest(request.taskId), null, 0,
+                    AiError.CONFIG_STORAGE_FAILED.name, diagnosticScope = request.diagnosticScope,
+                    faultConfirmed = true))
+            }
             return AiResult.Failure(AiError.CONFIG_STORAGE_FAILED)
         }
         if (!ready(snapshot)) return AiResult.Failure(AiError.NOT_CONFIGURED)
@@ -141,7 +148,8 @@ class AiModelSystem internal constructor(
             code: String,
             attributes: Map<String, String> = emptyMap()
         ) {
-            runCatching { observation(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code, attributes, request.diagnosticScope)) }
+            runCatching { observation(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code, attributes,
+                request.diagnosticScope, faultConfirmed = code == AiError.CONFIG_STORAGE_FAILED.name)) }
         }
         val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext)
         for (attempt in 1..3) {

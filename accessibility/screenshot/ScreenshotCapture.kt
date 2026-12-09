@@ -171,7 +171,8 @@ internal fun captureScreenshot(
                         }
                     }
                     if (!current()) return fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
-                    val result = AccessibilityReadResult.Success(WindowImage(detached, region, sourceBounds, w, h, x, y, masks.distinct().size))
+                    val result = AccessibilityReadResult.Success(WindowImage(detached, region, sourceBounds, w, h, x, y,
+                        masks.distinct().size, shot.timestamp))
                     published = true
                     return result
                 } finally {

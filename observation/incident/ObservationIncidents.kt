@@ -21,7 +21,6 @@ internal class ObservationIncidents {
     data class Prepared(
         val snapshot: ObservationIncident?,
         val captureScene: Boolean = false,
-        val causeEventId: String? = null,
         private val commitAction: () -> Unit
     ) {
         fun commit() = commitAction()
@@ -33,6 +32,11 @@ internal class ObservationIncidents {
         val signature: String,
         val failureClass: ObservationFailureClass,
         val stage: String,
+        val component: String,
+        val eventType: String,
+        val series: String?,
+        val connectionGeneration: String?,
+        val configurationGeneration: String?,
         val correlation: ObservationCorrelation,
         val firstSequence: Long,
         val firstWallTimeMillis: Long,
@@ -56,40 +60,32 @@ internal class ObservationIncidents {
         wallTimeMillis: Long,
         prior: List<ObservationEvent>
     ): Prepared {
-        if (record.cycle?.phase in setOf(ObservationCyclePhase.COMPLETE, ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT))
-            return Prepared(null) {}
-        // Producer-confirmed failures need an incident even when no Throwable was thrown.
-        // This descriptor is only used for signature/classification, not emitted as a fictitious exception.
-        val failure = record.exception?.takeUnless { it.failureClass == ObservationFailureClass.CANCELLED }
-            ?: if (record.exception == null && record.result != ObservationResult.CANCELLED &&
-                (record.result == ObservationResult.FAILURE ||
-                    record.result == ObservationResult.UNKNOWN &&
-                        (record.level.ordinal >= ObservationLevel.ERROR.ordinal ||
-                            record.attributes["scene_state"] == "REQUESTED")))
-                ObservationException(record.component, record.reason ?: record.eventType,
-                    ObservationFailureClass.UNKNOWN, record.stage ?: record.eventType)
-            else null
+        // A normal page snapshot is rolling evidence, not a new incident or a scene retry.
+        if (record.faultClass == null && (record.eventType == "PAGE_SNAPSHOT" ||
+                record.attributes["fault_boundary"] != null)) return Prepared(null) {}
+        if (record.faultClass == null && record.cycle?.phase in setOf(
+                ObservationCyclePhase.COMPLETE, ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT
+            )
+        ) return Prepared(null) {}
+        // This descriptor is used only for the signature, not as a fictitious exception.
+        val failure = record.faultClass?.let { classification ->
+            record.exception?.copy(failureClass = classification)
+                ?: ObservationException(record.component, record.reason ?: record.eventType,
+                    classification, record.stage ?: record.eventType)
+        }
         val correlation = correlationKey(record.correlation)
-        val causeEvent = if (record.followsFailure) {
-            val current = record.correlation
-            val matches = prior.filter { event ->
+        // Explicit provenance only. Shared scope is context, not proven causality.
+        val causeEvent = if (failure == null) record.correlation.parentEventId?.let { parentId ->
+            prior.singleOrNull { event ->
                 val source = event.correlation
-                event.incident != null &&
-                    (event.result == ObservationResult.FAILURE || event.exception != null) &&
+                val current = record.correlation
+                event.eventId == parentId && event.incident != null &&
                     source.runId == current.runId && source.generation == current.generation &&
-                    source.taskId == current.taskId &&
-                    (current.parentEventId == event.eventId ||
-                        current.actionId != null && source.actionId == current.actionId &&
-                            source.transactionId == current.transactionId ||
-                        current.actionId == null && current.transactionId != null &&
-                            (source.transactionId == current.transactionId ||
-                                event.attributes["parent_transaction_id"] == current.transactionId) &&
-                            event.reason == record.reason)
+                    source.taskId == current.taskId
             }
-            matches.lastOrNull()?.takeIf { matches.map { it.incident?.incidentId }.distinct().size == 1 }
         } else null
         val cause = causeEvent?.incident?.incidentId
-        if (failure == null || cause != null) {
+        if (failure == null) {
             val candidates = active.values.filter {
                 if (cause != null) it.incidentId == cause
                 else if (record.eventType == "PAGE_FAULT_SCENE" &&
@@ -107,12 +103,16 @@ internal class ObservationIncidents {
             val item = candidates.singleOrNull()
             if (item == null && cause != null) {
                 // The cause has left the active index; retain its identity without reopening it.
-                val previous = requireNotNull(causeEvent?.incident)
+                // A late capture must inherit the latest terminal fact, not the
+                // OPEN snapshot on the original trigger.
+                val previous = prior.asSequence().mapNotNull { it.incident }
+                    .filter { it.incidentId == cause && it.state != ObservationIncidentState.OPEN }
+                    .lastOrNull() ?: requireNotNull(causeEvent?.incident)
                 val evidence = ArrayDeque(previous.evidenceEventIds)
                 appendEvidence(evidence, eventId, causeEvent?.eventId)
                 return Prepared(previous.copy(
                     lastSequence = sequence, evidenceEventIds = evidence.toList()
-                ), causeEventId = causeEvent?.eventId) {}
+                )) {}
             }
             if (item == null) return Prepared(null) {}
             val evidence = ArrayDeque(item.evidence)
@@ -123,7 +123,7 @@ internal class ObservationIncidents {
                     item, evidence, lastSequence = sequence, hasFollowup = true,
                     state = if (ending) ObservationIncidentState.ENDED else ObservationIncidentState.OPEN,
                     finishReason = record.incidentEndReason
-                ), causeEventId = causeEvent?.eventId
+                )
             ) {
                 item.evidence.clear();
                 item.evidence.addAll(evidence);
@@ -133,22 +133,24 @@ internal class ObservationIncidents {
             }
         }
         val signature = ObservationException.stableSignature(failure)
-        // Only a proven scene scope permits retries with different action IDs to share an incident.
+        // Continuity is declared by the source. Without it, use the exact
+        // operation identity and conservative evidence equality. A scene is
+        // evidence only, never proof that two distinct operations share a fault.
         val c = record.correlation
-        val sceneScope = record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY") &&
-            c.runId != null && c.taskId != null && c.transactionId != null && c.generation != null &&
-            c.windowIdentity != null && c.requestId != null &&
-            listOf("window_revision", "connection_generation", "configuration_generation").all { record.attributes[it] != null }
-        val scope = if (sceneScope) listOf(
-            correlationKey(c.copy(actionId = null)), c.windowIdentity,
-            record.attributes["window_revision"], record.attributes["connection_generation"],
-            record.attributes["configuration_generation"]
-        ).joinToString("|") else correlation?.let { listOf(it, c.windowIdentity, c.pageIdentity).joinToString("|") }
-        // Canonical structured fields preserve materially different evidence without text-delimiter collisions.
+        val series = record.attributes["fault_series"]?.takeIf {
+            c.runId != null && c.generation != null
+        }
+        val scope = if (series != null) com.freedom.observation.event.ObservationCodec.encodeJson(listOf(
+            c.runId, c.generation, c.taskId, c.transactionId, series,
+            record.attributes["connection_generation"], record.attributes["configuration_generation"]
+        )) else correlation?.let { com.freedom.observation.event.ObservationCodec.encodeJson(
+            listOf(it, c.windowIdentity, c.pageIdentity)) }
+        val sceneFields = setOf("scene_state", "window_revision", "captured_elapsed_ms")
         val evidenceKey = java.security.MessageDigest.getInstance("SHA-256").digest(
             com.freedom.observation.event.ObservationCodec.encodeJson(listOf(
                 record.result.name, record.level.name, record.reason, record.message, record.stage, record.exception,
-                record.attributes.filterKeys { it != "scene_state" }.toSortedMap(), record.metric, record.attachments
+                record.attributes.filterKeys { if (series != null) it !in sceneFields else it != "scene_state" }.toSortedMap(),
+                record.metric, record.attachments
             )).toByteArray(Charsets.UTF_8)
         ).joinToString("") { "%02x".format(it) }
         val key = scope?.let { "$it|${record.component}|${record.eventType}|$signature|$evidenceKey" }
@@ -181,7 +183,9 @@ internal class ObservationIncidents {
         appendEvidence(evidence, eventId, existing?.triggerId)
         val item = existing ?: Active(
             key, UUID.randomUUID().toString(), signature, failure.failureClass,
-            failure.stage, record.correlation, sequence, wallTimeMillis, eventId, hasPrior,
+            failure.stage, record.component, record.eventType, series,
+            record.attributes["connection_generation"], record.attributes["configuration_generation"],
+            record.correlation, sequence, wallTimeMillis, eventId, hasPrior,
             record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY"), false, 0, false, sequence, 0, ArrayDeque()
         )
         val count = (item.count + 1).coerceAtMost(1_000_000)
@@ -225,16 +229,43 @@ internal class ObservationIncidents {
             event.attachments.any { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE }
         }
 
-    /** Link each affected incident to the actual authority boundary, without inferring recovery. */
-    fun finishRound(boundary: ObservationEvent): List<ObservationEvent> {
-        val phase = boundary.attributes["obs_cycle_phase"] ?: return emptyList()
-        if (phase !in setOf("COMPLETE", "DEFERRED", "ABORT")) return emptyList()
-        val task = boundary.correlation.taskId ?: return emptyList()
-        val run = boundary.correlation.runId ?: return emptyList()
-        val generation = boundary.correlation.generation ?: return emptyList()
-        val items = active.values.filter {
-            it.correlation.taskId == task && it.correlation.runId == run && it.correlation.generation == generation
+    /** Close only the collection scope the owner actually ended. Only a
+     * SERIES_RECOVERED fact says that the specific capability recovered. */
+    fun finishBoundary(boundary: ObservationEvent): List<ObservationEvent> {
+        val phase = boundary.attributes["obs_cycle_phase"]
+        val kind = boundary.attributes["fault_boundary"]
+        val c = boundary.correlation
+        val run = c.runId ?: return emptyList()
+        val generation = c.generation ?: return emptyList()
+        val items = active.values.filter { item ->
+            val source = item.correlation
+            source.runId == run && source.generation == generation && when {
+                kind == "SERIES_RECOVERED" -> boundary.result == ObservationResult.SUCCESS &&
+                    item.series != null && item.series == boundary.attributes["fault_series"] &&
+                    item.component == boundary.component && source.taskId == c.taskId &&
+                    source.transactionId == c.transactionId &&
+                    item.connectionGeneration == boundary.attributes["connection_generation"] &&
+                    item.configurationGeneration == boundary.attributes["configuration_generation"]
+                kind == "TRANSACTION_ENDED" -> c.taskId != null && c.transactionId != null &&
+                    source.taskId == c.taskId && source.transactionId == c.transactionId
+                kind == "ACTION_ENDED" -> c.taskId != null && c.transactionId != null && c.actionId != null &&
+                    source.taskId == c.taskId && source.transactionId == c.transactionId &&
+                    source.actionId == c.actionId && item.component == boundary.component &&
+                    item.eventType == "ACTION_RESULT"
+                kind == "RUN_ENDED" -> source.taskId == null
+                phase in setOf("COMPLETE", "DEFERRED", "ABORT") -> c.taskId != null && source.taskId == c.taskId
+                else -> false
+            }
         }
+        val finishReason = when (kind) {
+            "SERIES_RECOVERED" -> "SOURCE_RECOVERED"
+            "TRANSACTION_ENDED" -> "TRANSACTION_" + (boundary.attributes["child_result_status"] ?: boundary.result.name)
+            "ACTION_ENDED" -> "ACTION_CHANNEL_RELEASED"
+            "RUN_ENDED" -> "RUN_STOPPED"
+            else -> "ROUND_$phase"
+        }
+        val interrupted = kind == "RUN_ENDED" || phase == "ABORT" ||
+            kind == "TRANSACTION_ENDED" && boundary.result == ObservationResult.CANCELLED
         return items.mapIndexed { index, item ->
             val id = UUID.randomUUID().toString()
             val seq = boundary.sequence + index + 1
@@ -242,13 +273,16 @@ internal class ObservationIncidents {
             appendEvidence(evidence, boundary.eventId, item.triggerId)
             appendEvidence(evidence, id, item.triggerId)
             val result = boundary.copy(
-                eventId = id, sequence = seq, component = "observation.incident", eventType = "incident.round_ended",
-                level = ObservationLevel.INFO, reason = "ROUND_$phase", message = "",
+                eventId = id, sequence = seq, component = "observation.incident",
+                eventType = if (kind == null) "incident.round_ended" else "incident.scope_ended",
+                level = ObservationLevel.INFO, reason = finishReason, message = "",
                 correlation = item.correlation.copy(parentEventId = boundary.eventId), stage = item.stage,
-                attributes = mapOf("round_phase" to phase), exception = null, metric = null, attachments = emptyList(),
+                attributes = if (kind == null) mapOf("round_phase" to requireNotNull(phase))
+                    else mapOf("boundary_kind" to kind, "boundary_result" to boundary.result.name),
+                exception = null, metric = null, attachments = emptyList(),
                 incident = snapshot(item, evidence, lastSequence = seq, hasFollowup = true,
-                    state = if (phase == "ABORT") ObservationIncidentState.INTERRUPTED else ObservationIncidentState.ENDED,
-                    finishReason = "ROUND_$phase")
+                    state = if (interrupted) ObservationIncidentState.INTERRUPTED else ObservationIncidentState.ENDED,
+                    finishReason = finishReason)
             )
             active.remove(item.key)
             result

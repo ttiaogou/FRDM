@@ -21,7 +21,8 @@ internal class ObservationStore(
 ) {
     data class Line(
         val event: ObservationEvent,
-        val bytes: ByteArray
+        val bytes: ByteArray,
+        val archiveGroup: String
     )
 
     class Part(
@@ -63,7 +64,7 @@ internal class ObservationStore(
                 }.getOrNull()
                 if (event != null && event.processSessionId == sessionId && (event.repeat?.firstSequence ?: event.sequence) > previous) {
                     previous = event.sequence
-                    return Line(event, raw)
+                    return Line(event, raw, archiveGroup)
                 }
                 corrupt()
                 if (prefixOnly) return null
@@ -196,6 +197,26 @@ internal class ObservationStore(
         ensureDirectory(normalRoot, root)
         ensureDirectory(incidentsRoot, root)
         migrateLegacyParts()
+        // A process may have exited after writing a payload but before its event.
+        // Normal attachments are owned by persisted events. Do not remove payloads
+        // when the corresponding event stream is corrupt or unreadable.
+        val ownedPayloads = LinkedHashSet<File>()
+        var readable = true
+        for (file in normalFiles()) {
+            runCatching {
+                Part(checkedFile(normalRoot, file), file.length()).use { part ->
+                    while (true) {
+                        val event = part.next(partSession(file), false, {}, { readable = false })?.event ?: break
+                        ownedPayloads.addAll(normalPayloads(normalRoot, event))
+                    }
+                }
+            }.onFailure { readable = false }
+        }
+        if (readable) normalRoot.listFiles().orEmpty()
+            .filter { ATTACHMENT_FILE.matches(it.name) && it !in ownedPayloads }
+            .forEach { orphan ->
+                if (!runCatching { checkedFile(normalRoot, orphan).delete() }.getOrDefault(false)) attachmentFailures++
+            }
         refreshUsage()
         completedCycles.clear()
         retired.clear()
@@ -257,7 +278,7 @@ internal class ObservationStore(
             files.filter { it != latest }.forEach { if (retireCycle(it)) files.remove(it) }
         }
         // Existing normal segments remain part of the one global rolling pool.
-        normalFiles().filter { it.isFile && partName(it).startsWith("normal-") }
+        normalFiles().filter { it.isFile && (partName(it).startsWith("normal-") || isPayloadPart(it)) }
             .sortedBy { it.lastModified() }.forEach { file ->
                 ordinary.addLast(Segment(file, count = countPart(file), bytes = file.length()))
             }
@@ -297,31 +318,40 @@ internal class ObservationStore(
     }
 
     /** Normal segments are promoted in place when referenced, with their original IDs and sequence. */
-    @Synchronized fun prepareCycle(
-        input: ObservationEvent,
-        normal: Boolean = true
-    ): ObservationEvent {
+    @Synchronized fun prepareCycle(input: ObservationEvent): ObservationEvent {
         var event = input
         val incident = event.incident
         val round = cycleKey(event)?.let(activeCycles::get)
-        val normalEvent = isNormal(event) && (normal || event.result == ObservationResult.CANCELLED)
-        if (incident != null || (!normalEvent && round != null)) {
+        val normalEvent = isNormal(event)
+        if (incident != null) {
             val destination = incidentDirectory(event)
-            val refs = incident?.evidenceEventIds.orEmpty().filter { it != event.eventId }
+            val refs = incident.evidenceEventIds.filter { it != event.eventId }
             var unavailable = refs.any { recentFiles[it] == null }
-            val segments = (refs.mapNotNull(recentFiles::get) + listOfNotNull(round?.segment)).distinct()
+            // The in-memory timeline is intentionally smaller than the rolling disk pool.
+            // On the first fault, also freeze attributable node parts still on disk.
+            val rollingNodes = if (incident.firstSequence == event.sequence) ordinary.filter { segment ->
+                val file = segment.file
+                isNodePart(file) && partSession(file) == event.processSessionId &&
+                    nodePartEvent(file)?.let { priorNodeBelongsToFault(it, event) } == true
+            } else emptyList()
+            val segments = (refs.mapNotNull(recentFiles::get) + listOfNotNull(round?.segment) + rollingNodes).distinct()
             for (segment in segments) {
                 if (!segment.file.isFile) {
                     unavailable = true;
                     continue
                 }
                 if (segment.file.parentFile != normalRoot) continue
-                if (!makeImportantRoom(segment.bytes + ObservationCodec.MAX_EVENT_BYTES + 1, protected = segments.map { it.file }.toSet() + File(destination, "incident.id"))) {
+                val payloadBytes = payloadsForPart(segment.file).sumOf { it.length() }
+                if (!makeImportantRoom(segment.bytes + payloadBytes + ObservationCodec.MAX_EVENT_BYTES + 1,
+                        protected = segments.map { it.file }.toSet() + File(destination, "incident.id"))) {
                     unavailable = true
                     continue
                 }
                 val priorFile = segment.file
-                if (!runCatching { rename(segment, "frozen-" + partName(priorFile).substringAfterLast('-'), destination) }.getOrDefault(false)) {
+                if (!runCatching {
+                        rename(segment, if (isPayloadPart(priorFile)) partName(priorFile)
+                            else "frozen-" + partName(priorFile).substringAfterLast('-'), destination)
+                    }.getOrDefault(false)) {
                     unavailable = true
                     continue
                 }
@@ -330,11 +360,12 @@ internal class ObservationStore(
                 retired.remove(priorFile)
                 completedCycles.values.forEach { it.remove(priorFile) }
                 completedCycles.entries.removeAll { it.value.isEmpty() }
-                normalBytes -= segment.bytes
+                normalBytes -= segment.bytes + payloadBytes
                 importantBytes += segment.bytes
+                attachmentBytes += payloadBytes
+                if (isNodePart(segment.file) && payloadBytes == 0L) unavailable = true
             }
-            if (unavailable && incident == null) event = event.copy(attributes = event.attributes + ("obs_cycle_commit" to "FREEZE_INCOMPLETE"))
-            if (unavailable && incident != null) event = event.copy(
+            if (unavailable) event = event.copy(
                 incident = incident.copy(
                     captureState = ObservationCaptureState.PARTIAL,
                     missingReason = "EVIDENCE_FREEZE_LIMIT"
@@ -367,12 +398,14 @@ internal class ObservationStore(
             val phase = event.attributes["obs_cycle_phase"]
             val tracked = key?.let(activeCycles::get)
             val frozenRound = tracked?.segment?.file?.let { partName(it).startsWith("frozen-") } == true
-            val ordinaryEvent = isNormal(event) && (normal || event.result == ObservationResult.CANCELLED) && !frozenRound
-            val cycle = if (ordinaryEvent) tracked?.takeIf {
+            val ordinaryEvent = isNormal(event) && !frozenRound
+            val normalNode = ordinaryEvent && event.eventType == "PAGE_SNAPSHOT"
+            val normalPayload = ordinaryEvent && event.attachments.any { it.availability == AttachmentAvailability.AVAILABLE }
+            val cycle = if (ordinaryEvent && !normalNode && !normalPayload) tracked?.takeIf {
                 it.valid &&
                     partName(it.segment.file).startsWith("cycle-")
             } else null
-            val start = ordinaryEvent && phase == "START" && key != null && tracked == null && activeCycles.size < MAX_CYCLE_KINDS
+            val start = ordinaryEvent && !normalPayload && phase == "START" && key != null && tracked == null && activeCycles.size < MAX_CYCLE_KINDS
             val destination = if (ordinaryEvent) normalRoot else incidentDirectory(event)
             val segment = when {
                 !ordinaryEvent -> importantTail?.takeIf {
@@ -380,14 +413,18 @@ internal class ObservationStore(
                         it.bytes + bytes.size <= SEGMENT_BYTES &&
                         importantBytes + attachmentBytes + bytes.size <= IMPORTANT_BUDGET
                 } ?: Segment(partFile(destination, directory.name, "important-${number(event.sequence)}.jsonl"))
+                normalNode -> Segment(partFile(normalRoot, directory.name, "nodes-${number(event.sequence)}.jsonl"))
+                normalPayload -> Segment(partFile(normalRoot, directory.name, "evidence-${number(event.sequence)}.jsonl"))
                 cycle != null -> cycle.segment
                 start -> Segment(partFile(normalRoot, directory.name, "cycle-${kindHash(key!!.first)}-${number(event.sequence)}.jsonl"))
-                else -> ordinary.peekLast()?.takeIf {
-                    partSession(it.file) == directory.name && it.bytes + bytes.size <= SEGMENT_BYTES
+                else -> ordinary.lastOrNull {
+                    partSession(it.file) == directory.name && !isPayloadPart(it.file) && it.bytes + bytes.size <= SEGMENT_BYTES
                 } ?: Segment(partFile(normalRoot, directory.name, "normal-${number(event.sequence)}.jsonl"))
             }
             val newPart = !segment.file.exists()
             if (ordinaryEvent) {
+                if (normalNode && !makeNodeRoom(bytes.size.toLong(), nodePayloadForPart(segment.file)?.length() ?: 0L))
+                    return rejected()
                 while (normalBytes + bytes.size > NORMAL_BUDGET ||
                     (newPart && normalFiles().size >= MAX_NORMAL_PARTS)
                 ) {
@@ -406,7 +443,7 @@ internal class ObservationStore(
             FileOutputStream(segment.file, true).use { output ->
                 output.write(bytes)
                 // Per-record sync for important/cycle completion, otherwise each segment every 32 records.
-                if (!ordinaryEvent || phase == "COMPLETE" || event.repeat != null || (segment.count + 1) % 32 == 0L) output.fd.sync()
+                if (!ordinaryEvent || !normal || normalNode || phase == "COMPLETE" || event.repeat != null || (segment.count + 1) % 32 == 0L) output.fd.sync()
             }
             if (newPart) partCount++
             segment.count += event.repeat?.count?.toLong() ?: 1L
@@ -480,7 +517,20 @@ internal class ObservationStore(
         if (target.exists()) return false
         // Sync the complete prefix before publishing a new retention class.
         FileOutputStream(segment.file, true).use { it.fd.sync() }
-        if (!segment.file.renameTo(target)) return false
+        val payloads = if (segment.file.parentFile != destination) payloadsForPart(segment.file) else emptyList()
+        val moved = ArrayList<Pair<File, File>>()
+        for (payload in payloads) {
+            val next = checkedFile(destination, File(destination, payload.name))
+            if (next.exists() || !payload.renameTo(next)) {
+                moved.asReversed().forEach { (old, new) -> if (!new.renameTo(old)) attachmentFailures++ }
+                return false
+            }
+            moved += payload to next
+        }
+        if (!segment.file.renameTo(target)) {
+            moved.asReversed().forEach { (old, new) -> if (!new.renameTo(old)) attachmentFailures++ }
+            return false
+        }
         segment.file = target
         return true
     }
@@ -506,7 +556,15 @@ internal class ObservationStore(
             }.getOrDefault(false)
         ) return false
         val size = file.length()
+        val payloads = if (file.parentFile == normalRoot) payloadsForPart(file) else emptyList()
         if (!file.delete()) return false
+        for (payload in payloads) {
+            val payloadSize = payload.length()
+            if (payload.delete()) {
+                normalBytes -= payloadSize
+                historyBytes -= payloadSize
+            } else attachmentFailures++
+        }
         historyBytes -= size
         partCount--
         return true
@@ -537,6 +595,27 @@ internal class ObservationStore(
             recentFiles.entries.removeAll { it.value.file.parentFile == victim }
             historyEvictions++
             refreshUsage()
+            pruneEmptySessions()
+        }
+        return true
+    }
+
+    /** Keep rolling node parts within a slice of the existing normal pool, without
+     * evicting unrelated logs merely to save another tree. Pinned exports are not overwritten. */
+    private fun makeNodeRoom(incoming: Long, pendingPayload: Long = 0L): Boolean {
+        if (incoming + pendingPayload > NODE_BUDGET) return false
+        fun nodes() = ordinary.filter { isNodePart(it.file) }
+        fun fits() = nodes().size < MAX_NODE_PARTS &&
+            nodes().sumOf { it.bytes + (nodePayloadForPart(it.file)?.length() ?: 0L) } + pendingPayload + incoming <= NODE_BUDGET &&
+            normalBytes + incoming <= NORMAL_BUDGET && normalFiles().size < MAX_NORMAL_PARTS &&
+            makeRoom(incoming, newPart = true)
+        while (!fits()) {
+            val victim = nodes().filterNot { pinnedPart(it.file) }.minByOrNull { it.file.lastModified() } ?: return false
+            if (!deletePart(victim.file)) return false
+            ordinary.remove(victim)
+            normalBytes -= victim.bytes
+            recentFiles.entries.removeAll { it.value === victim }
+            historyEvictions++
             pruneEmptySessions()
         }
         return true
@@ -581,7 +660,14 @@ internal class ObservationStore(
         event: ObservationEvent,
         contents: Map<String, ByteArray>
     ): ObservationEvent {
-        val directory = current?.let { incidentDirectory(event) }
+        if (contents.isEmpty()) return event
+        val directory = current?.let {
+            if (isNormal(event) && cycleKey(event)?.let(activeCycles::get)?.segment?.file?.parentFile
+                    .let { it == null || it == normalRoot }) normalRoot else incidentDirectory(event)
+        }
+        val normalPayload = directory == normalRoot
+        val normalNode = normalPayload && event.eventType == "PAGE_SNAPSHOT"
+        var nodeReference: String? = null
         val attachments = event.attachments.map { item ->
             val bytes = contents[item.attachmentId] ?: return@map item
 
@@ -591,7 +677,39 @@ internal class ObservationStore(
                 return@map item.copy(availability = AttachmentAvailability.CORRUPT, missingReason = "ATTACHMENT_HASH_MISMATCH")
             var temporary: File? = null
             try {
-                val target = scenePayloadFile(directory, event, item) ?: attachmentFile(directory, event.eventId, item.attachmentId)
+                // Reuse the exact already-frozen node payload instead of storing a
+                // second copy alongside the screenshot. Identity, time and hash must match.
+                if (event.eventType == "PAGE_FAULT_SCENE" && item.attachmentId == "node-tree" &&
+                    event.attributes["node_origin"] == "PRIOR_SNAPSHOT" &&
+                    event.attributes["node_capture_elapsed_ms"] != null) {
+                    val faultSequence = event.attributes["fault_seq"]?.removePrefix("seq")?.toLongOrNull()
+                    val source = directory.listFiles().orEmpty().filter(::isNodePart)
+                        .mapNotNull(::nodePartEvent).filter { prior ->
+                            faultSequence != null && prior.sequence < faultSequence &&
+                                prior.processSessionId == event.processSessionId &&
+                                prior.correlation.runId == event.correlation.runId &&
+                                prior.correlation.generation == event.correlation.generation &&
+                                (prior.correlation.taskId == null || prior.correlation.taskId == event.correlation.taskId) &&
+                                prior.correlation.pageIdentity != null &&
+                                prior.correlation.pageIdentity == event.correlation.pageIdentity &&
+                                prior.correlation.windowIdentity == event.correlation.windowIdentity &&
+                                prior.attributes["captured_elapsed_ms"] == event.attributes["node_capture_elapsed_ms"] &&
+                                prior.attributes["window_revision"] == event.attributes["capture_start_revision"] &&
+                                prior.attachments.any { it.attachmentId == item.attachmentId &&
+                                    it.availability == AttachmentAvailability.AVAILABLE &&
+                                    it.sizeBytes == item.sizeBytes && it.sha256 == item.sha256 }
+                        }.maxByOrNull { it.sequence }
+                    if (source != null) {
+                        val payload = nodePayload(directory, source.processSessionId, number(source.sequence))
+                        if (payload.isFile && payload.length() == item.sizeBytes &&
+                            sha256(payload.readBytes()) == item.sha256) {
+                            nodeReference = "seq${source.sequence}"
+                            return@map item.copy(availability = AttachmentAvailability.AVAILABLE, missingReason = null)
+                        }
+                    }
+                }
+                val target = if (normalNode) nodePayload(directory, event.processSessionId, number(event.sequence))
+                else scenePayloadFile(directory, event, item) ?: attachmentFile(directory, event.eventId, item.attachmentId)
                 if (target.isFile) {
                     check(target.length() == bytes.size.toLong() && target.inputStream().buffered().use { input ->
                         val buffer = ByteArray(8192)
@@ -605,17 +723,20 @@ internal class ObservationStore(
                     })
                     return@map item.copy(availability = AttachmentAvailability.AVAILABLE, missingReason = null)
                 }
-                if (!makeImportantRoom(bytes.size.toLong() + ObservationCodec.MAX_EVENT_BYTES + 1,
-                        protected = incidentFiles(event) + File(directory, "incident.id")) ||
-                    !makeRoom(bytes.size.toLong() + ObservationCodec.MAX_EVENT_BYTES + 1)
-                ) return@map missing("ATTACHMENT_BUDGET")
+                val incoming = bytes.size.toLong() + ObservationCodec.MAX_EVENT_BYTES + 1
+                if (normalNode) {
+                    if (!makeNodeRoom(incoming)) return@map missing("NODE_ROLLING_BUDGET")
+                } else if (normalPayload) {
+                    if (!makeNormalEvidenceRoom(incoming)) return@map missing("ATTACHMENT_BUDGET")
+                } else if (!makeImportantRoom(incoming, protected = incidentFiles(event) + File(directory, "incident.id")) ||
+                    !makeRoom(incoming)) return@map missing("ATTACHMENT_BUDGET")
                 temporary = checkedFile(directory, File(directory, target.name + ".tmp"))
                 FileOutputStream(temporary).use { output ->
                     output.write(bytes);
                     output.fd.sync()
                 }
                 check(!target.exists() && temporary.renameTo(target))
-                attachmentBytes += bytes.size
+                if (normalPayload) normalBytes += bytes.size else attachmentBytes += bytes.size
                 historyBytes += bytes.size
                 item.copy(availability = AttachmentAvailability.AVAILABLE, missingReason = null)
             } catch (_: Exception) {
@@ -624,7 +745,9 @@ internal class ObservationStore(
             }
         }
         attachmentFailures += attachments.count { it.attachmentId in contents && it.availability != AttachmentAvailability.AVAILABLE }
-        return event.copy(attachments = attachments)
+        return event.copy(attachments = attachments, attributes = nodeReference?.let {
+            event.attributes + ("node_ref_seq" to it)
+        } ?: event.attributes)
     }
 
     @Synchronized fun discardAttachments(event: ObservationEvent) {
@@ -633,7 +756,7 @@ internal class ObservationStore(
                 val file = findAttachmentFile(event, item) ?: return@runCatching
                 val size = file.length()
                 if (deleteUnreferencedPayload(file) && !file.exists()) {
-                    attachmentBytes -= size;
+                    if (file.parentFile == normalRoot) normalBytes -= size else attachmentBytes -= size
                     historyBytes -= size
                 }
             }
@@ -666,14 +789,9 @@ internal class ObservationStore(
             if (sha256(bytes).equals(item.sha256, ignoreCase = true)) bytes else null
         }.getOrNull()
 
-    private fun isNormal(event: ObservationEvent) =
-        (event.level.ordinal < ObservationLevel.ERROR.ordinal || event.result == ObservationResult.CANCELLED) &&
-            event.result != ObservationResult.FAILURE &&
-            (event.exception == null || event.result == ObservationResult.CANCELLED &&
-                event.exception.failureClass == ObservationFailureClass.CANCELLED) &&
-            event.incident == null &&
-            event.attachments.none { it.requiresEvidenceRetention() } &&
-            event.eventType != "PAGE_FAULT_SCENE"
+    // Only an actual Incident can establish fault ownership. Priority and
+    // attachment availability do not classify a runtime fact as a fault.
+    private fun isNormal(event: ObservationEvent) = event.incident == null
 
     @Synchronized fun purgeExported(cutoffs: Map<String, Long>): Boolean {
         var complete = true
@@ -876,6 +994,72 @@ internal class ObservationStore(
         require(SESSION_ID.matches(session) && FILE_NAME.matches(name))
         return checkedFile(directory, File(directory, "$session--$name"))
     }
+    private fun isNodePart(file: File) = partName(file).startsWith("nodes-")
+
+    private fun isPayloadPart(file: File) = isNodePart(file) || partName(file).startsWith("evidence-")
+
+    private fun normalPayloads(directory: File, event: ObservationEvent): List<File> =
+        event.attachments.filter { it.availability == AttachmentAvailability.AVAILABLE }.map { item ->
+            if (event.eventType == "PAGE_SNAPSHOT" && item.attachmentId == "node-tree")
+                nodePayload(directory, event.processSessionId, number(event.sequence))
+            else attachmentFile(directory, event.eventId, item.attachmentId)
+        }
+
+    private fun payloadsForPart(file: File): List<File> {
+        if (!isPayloadPart(file) || !file.isFile) return emptyList()
+        if (isNodePart(file)) return listOfNotNull(nodePayloadForPart(file)?.takeIf { it.isFile })
+        val directory = requireNotNull(file.parentFile)
+        val result = LinkedHashSet<File>()
+        Part(checkedFile(directory, file), file.length()).use { part ->
+            while (true) {
+                val event = part.next(partSession(file), false, {}, { error("CORRUPT_EVIDENCE_PART") })?.event ?: break
+                result.addAll(normalPayloads(directory, event).filter { it.isFile })
+            }
+        }
+        return result.toList()
+    }
+
+    private fun makeNormalEvidenceRoom(incoming: Long): Boolean {
+        if (incoming > NORMAL_BUDGET) return false
+        while (normalBytes + incoming > NORMAL_BUDGET || normalFiles().size >= MAX_NORMAL_PARTS) {
+            val victim = ordinary.filter { isPayloadPart(it.file) && !pinnedPart(it.file) }
+                .minByOrNull { it.file.lastModified() } ?: return false
+            if (!deletePart(victim.file)) return false
+            ordinary.remove(victim)
+            normalBytes -= victim.bytes
+            recentFiles.entries.removeAll { it.value === victim }
+            historyEvictions++
+            pruneEmptySessions()
+        }
+        return makeRoom(incoming, newPart = true)
+    }
+
+    private fun nodePartEvent(file: File): ObservationEvent? = runCatching {
+        Part(checkedFile(requireNotNull(file.parentFile), file), file.length()).use { part ->
+            part.next(partSession(file), true, {}, {})?.event?.takeIf { it.eventType == "PAGE_SNAPSHOT" }
+        }
+    }.getOrNull()
+
+    private fun priorNodeBelongsToFault(prior: ObservationEvent, fault: ObservationEvent): Boolean {
+        val source = prior.correlation
+        val target = fault.correlation
+        if (prior.processSessionId != fault.processSessionId || prior.sequence >= fault.sequence ||
+            source.runId == null || source.runId != target.runId ||
+            source.generation == null || source.generation != target.generation) return false
+        if (target.taskId != null && source.taskId == target.taskId) return true
+        // A pre-admission node may belong to the new task only with exact page and
+        // platform identity. Never absorb another task's rolling history.
+        return source.taskId == null && source.pageIdentity != null &&
+            source.pageIdentity == target.pageIdentity && source.windowIdentity != null &&
+            source.windowIdentity == target.windowIdentity &&
+            listOf("connection_generation", "configuration_generation", "window_revision").all {
+                prior.attributes[it] != null && prior.attributes[it] == fault.attributes[it]
+            }
+    }
+    private fun nodePayload(directory: File, session: String, sequence: String): File =
+        attachmentFile(directory, "$session:$sequence", "node-tree")
+    private fun nodePayloadForPart(file: File): File? = if (!isNodePart(file)) null else
+        nodePayload(requireNotNull(file.parentFile), partSession(file), partName(file).substringAfterLast('-').removeSuffix(".jsonl"))
     private fun normalFiles() = normalRoot.listFiles().orEmpty().filter(::isPart)
     private fun incidentDirectories() = incidentsRoot.listFiles().orEmpty().filter {
         it.isDirectory && INCIDENT_NAME.matches(it.name) &&
@@ -884,8 +1068,6 @@ internal class ObservationStore(
     private fun faultFiles() = incidentDirectories().flatMap { it.listFiles().orEmpty().filter(::isPart) }
     private fun eventFiles(directory: File) = (normalFiles() + faultFiles()).filter { partSession(it) == directory.name }
     private fun pinnedPart(file: File) = (snapshotPins[partSession(file)] ?: 0) > 0
-
-    private fun incidentIdentity(event: ObservationEvent) = event.incident?.incidentId ?: event.eventId
 
     private fun incidentDirectoryFor(session: String, identity: String, wallTime: Long, knownTime: Boolean = true): File {
         val owner = "$session\n$identity\n"
@@ -910,24 +1092,16 @@ internal class ObservationStore(
     }.getOrNull()
 
     private fun incidentDirectory(event: ObservationEvent): File {
-        // A late scene retains the actual original incident when its parent was persisted.
-        if (event.eventType == "PAGE_FAULT_SCENE") {
-            val parent = event.correlation.parentEventId?.let(recentFiles::get)?.file?.parentFile
-            if (parent != null && parent != normalRoot && parent.isDirectory) return parent
-            val supplied = event.attributes["scene_incident_id"]
-            if (supplied != null) incidentDirectories().firstOrNull {
-                readIncidentOwner(it) == "${event.processSessionId}\n$supplied\n"
-            }?.let { return it }
+        event.incident?.let {
+            return incidentDirectoryFor(event.processSessionId, it.incidentId,
+                it.firstWallTimeMillis ?: event.wallTimeMillis, knownTime = it.firstWallTimeMillis != null)
         }
-        if (event.incident == null) {
-            cycleKey(event)?.let(activeCycles::get)?.segment?.file?.parentFile?.let {
-                if (it != normalRoot && it.isDirectory) return it
-            }
-        }
-        return incidentDirectoryFor(event.processSessionId, incidentIdentity(event),
-            event.incident?.firstWallTimeMillis ?: event.wallTimeMillis,
-            knownTime = event.incident != null || event.result == ObservationResult.FAILURE ||
-                event.exception != null || event.level.ordinal >= ObservationLevel.ERROR.ordinal)
+        // A round already frozen by a real incident may retain its subsequent
+        // contextual records in that existing archive, but cannot create one.
+        val existing = cycleKey(event)?.let(activeCycles::get)?.segment?.file?.parentFile
+        require(existing != null && existing != normalRoot && existing.isDirectory &&
+            readIncidentOwner(existing) != null) { "NO_INCIDENT_OWNER" }
+        return existing
     }
 
     private fun scenePayloadFile(directory: File, event: ObservationEvent, item: ObservationAttachment): File? {
@@ -939,8 +1113,24 @@ internal class ObservationStore(
             sha256("${hash.lowercase(java.util.Locale.ROOT)}:${item.attachmentId}".toByteArray(Charsets.UTF_8)) + ".bin"))
     }
 
+    private fun referencedNodeFile(directory: File, event: ObservationEvent, item: ObservationAttachment): File? {
+        if (event.eventType != "PAGE_FAULT_SCENE" || item.attachmentId != "node-tree") return null
+        val identity = event.incident?.incidentId ?: event.attributes["scene_incident_id"] ?: return null
+        if (readIncidentOwner(directory) != "${event.processSessionId}\n$identity\n") return null
+        val sequence = event.attributes["node_ref_seq"]?.removePrefix("seq")?.toLongOrNull() ?: return null
+        if (sequence <= 0 || sequence >= event.sequence) return null
+        return nodePayload(directory, event.processSessionId, number(sequence))
+    }
+
     private fun findAttachmentFile(event: ObservationEvent, item: ObservationAttachment): File? {
+        if (event.eventType == "PAGE_SNAPSHOT" && item.attachmentId == "node-tree") {
+            return (listOf(normalRoot) + incidentDirectories()).asSequence()
+                .map { nodePayload(it, event.processSessionId, number(event.sequence)) }.firstOrNull { it.isFile }
+        }
+        val ordinaryPayload = attachmentFile(normalRoot, event.eventId, item.attachmentId)
+        if (ordinaryPayload.isFile) return ordinaryPayload
         for (directory in incidentDirectories()) {
+            referencedNodeFile(directory, event, item)?.let { if (it.isFile) return it }
             // Existing event-owned payloads remain readable until consumed.
             val original = attachmentFile(directory, event.eventId, item.attachmentId)
             if (original.isFile) return original
@@ -954,8 +1144,8 @@ internal class ObservationStore(
      * Scan only the bounded owning archive; a corrupt record forbids destructive cleanup. */
     private fun deleteUnreferencedPayload(file: File): Boolean {
         if (!file.exists()) return true
-        if (!file.name.startsWith("attachment-scene-")) return file.delete()
         val directory = requireNotNull(file.parentFile)
+        if (directory.parentFile != incidentsRoot) return file.delete()
         var corrupt = false
         for (partFile in directory.listFiles().orEmpty().filter(::isPart)) {
             Part(checkedFile(directory, partFile), partFile.length()).use { part ->
@@ -964,7 +1154,10 @@ internal class ObservationStore(
                     if (event.attachments.any { item ->
                             item.availability == AttachmentAvailability.AVAILABLE &&
                                 (attachmentFile(directory, event.eventId, item.attachmentId) == file ||
-                                    scenePayloadFile(directory, event, item) == file)
+                                    scenePayloadFile(directory, event, item) == file ||
+                                    referencedNodeFile(directory, event, item) == file ||
+                                    (event.eventType == "PAGE_SNAPSHOT" && item.attachmentId == "node-tree" &&
+                                        nodePayload(directory, event.processSessionId, number(event.sequence)) == file))
                         }) return true
                 }
             }
@@ -984,7 +1177,8 @@ internal class ObservationStore(
     }
 
     private fun refreshUsage() {
-        normalBytes = normalFiles().filter { it.isFile }.sumOf { it.length() }
+        normalBytes = normalFiles().filter { it.isFile }.sumOf { it.length() } +
+            normalRoot.listFiles().orEmpty().filter { it.isFile && ATTACHMENT_FILE.matches(it.name) }.sumOf { it.length() }
         importantBytes = faultFiles().filter { it.isFile }.sumOf { it.length() }
         attachmentBytes = incidentDirectories().sumOf { directory ->
             directory.listFiles().orEmpty().filter { it.isFile && it.name.startsWith("attachment-") && it.name.endsWith(".bin") }
@@ -1047,30 +1241,34 @@ internal class ObservationStore(
             }
             for (file in legacy) {
                 var owner: Pair<String, Long>? = null
-                var first: ObservationEvent? = null
                 scan(file) { event ->
-                    if (first == null) first = event
                     if (owner == null) owner = event.incident?.let {
                         it.incidentId to (it.firstWallTimeMillis ?: event.wallTimeMillis)
-                    } ?: owners[event.eventId] ?: if (!isNormal(event))
-                        event.eventId to event.wallTimeMillis else null
+                    } ?: owners[event.eventId]
                 }
-                val important = file.name.startsWith("important-") || file.name.startsWith("frozen-") || owner != null
-                val destination = if (!important) normalRoot else {
-                    val identity = owner ?: (first?.eventId ?: file.name) to (first?.wallTimeMillis ?: file.lastModified())
-                    incidentDirectoryFor(directory.name, identity.first, identity.second, knownTime = owner != null)
-                }
-                if (important) scan(file) { event ->
+                val important = owner != null
+                val destination = owner?.let {
+                    incidentDirectoryFor(directory.name, it.first, it.second)
+                } ?: normalRoot
+                var hasPayload = false
+                scan(file) { event ->
                     for (item in event.attachments) {
                         val old = attachmentFile(directory, event.eventId, item.attachmentId)
                         if (old.exists()) {
+                            hasPayload = true
                             val target = attachmentFile(destination, event.eventId, item.attachmentId)
                             check(!target.exists() && old.renameTo(target))
                         }
                     }
                 }
-                val name = if (important && !file.name.startsWith("important-") && !file.name.startsWith("frozen-"))
-                    "frozen-" + file.name.substringAfterLast('-') else file.name
+                val name = when {
+                    important && !file.name.startsWith("important-") && !file.name.startsWith("frozen-") ->
+                        "frozen-" + file.name.substringAfterLast('-')
+                    !important && hasPayload -> "evidence-" + file.name.substringAfterLast('-')
+                    !important && (file.name.startsWith("important-") || file.name.startsWith("frozen-")) ->
+                        "normal-" + file.name.substringAfterLast('-')
+                    else -> file.name
+                }
                 val target = partFile(destination, directory.name, name)
                 check(!target.exists() && checkedFile(directory, file).renameTo(target))
             }
@@ -1104,6 +1302,8 @@ internal class ObservationStore(
         private const val SEALED = "session.sealed"
         private const val SEGMENT_BYTES = 128L * 1024
         private const val NORMAL_BUDGET = 8L * 1024 * 1024
+        private const val NODE_BUDGET = NORMAL_BUDGET / 2
+        private const val MAX_NODE_PARTS = 32
         private const val IMPORTANT_BUDGET = 16L * 1024 * 1024
         private const val HISTORY_BUDGET = 64L * 1024 * 1024
         private const val MARKER_RESERVE = 64L * 1024
@@ -1115,6 +1315,6 @@ internal class ObservationStore(
         private val INCIDENT_NAME = Regex("incident_(?:[0-9]{8}_[0-9]{6}_[0-9]{3}|unknown_[a-f0-9]{16})(?:_[0-9]+)?")
         private val ATTACHMENT_FILE = Regex("attachment-(?:scene-)?[a-f0-9]{64}\\.bin")
         private val FILE_NAME =
-            Regex("(?:normal|frozen|important)-[0-9]{20}\\.jsonl|cycle-[a-f0-9]{64}-[0-9]{20}\\.jsonl|done-[0-9]{1,7}-[a-f0-9]{64}-[0-9]{20}\\.jsonl")
+            Regex("(?:normal|frozen|important|nodes|evidence)-[0-9]{20}\\.jsonl|cycle-[a-f0-9]{64}-[0-9]{20}\\.jsonl|done-[0-9]{1,7}-[a-f0-9]{64}-[0-9]{20}\\.jsonl")
     }
 }

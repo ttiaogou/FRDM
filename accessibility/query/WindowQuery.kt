@@ -288,8 +288,7 @@ internal class WindowQuery(
 
     fun nodeSnapshot(
         windowId: Int,
-        includeText: Boolean,
-        purpose: CapturePurpose = CapturePurpose.BUSINESS
+        includeText: Boolean
     ): AccessibilityReadResult<NodeSnapshot> {
         val budget = ReadBudget.fullTree()
         return withWindows { list ->
@@ -312,7 +311,7 @@ internal class WindowQuery(
             } finally {
                 root.recycle()
             }
-            if (purpose == CapturePurpose.BUSINESS && !verify(before, list.size, listOf(windowId)))
+            if (!verify(before, list.size, listOf(windowId)))
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             budget.result(value)
         }

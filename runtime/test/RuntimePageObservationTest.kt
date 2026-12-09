@@ -17,8 +17,7 @@ class RuntimePageObservationTest {
             AccessibilityTarget("com.example.target"), 1, 1, true, 1)
         @Volatile var rootId = "root-id"
         @Volatile var failure: ReadRejection? = null
-        @Volatile var faultNodeFailure: ReadRejection? = null
-        var faultNodeRead: (() -> Unit)? = null
+        @Volatile var normalPartial: ReadRejection? = null
         @Volatile var actionWindowAllowed = true
         var actionAreaAllowed: (ScreenBounds) -> Boolean = { true }
         @Volatile var editorNode: NodeSnapshot? = null
@@ -50,15 +49,13 @@ class RuntimePageObservationTest {
             else AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
         override fun targetWindows(purpose: CapturePurpose): AccessibilityReadResult<List<WindowSnapshot>> =
             AccessibilityReadResult.Success(listOf(window))
-        override fun nodeSnapshot(windowId: Int, includeText: Boolean, purpose: CapturePurpose): AccessibilityReadResult<NodeSnapshot> {
-            if (purpose == CapturePurpose.FAULT_EVIDENCE) {
-                faultNodeRead?.invoke()
-                faultNodeFailure?.let { return AccessibilityReadResult.Rejected(it) }
-            }
+        override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> {
             reads.incrementAndGet()
             assertEquals(window.windowId, windowId)
-            return AccessibilityReadResult.Success(NodeSnapshot("root", rootId, if (includeText) "label" else null,
-                null, window.bounds, true, false, listOfNotNull(editorNode), false))
+            val node = NodeSnapshot("root", rootId, if (includeText) "label" else null,
+                null, window.bounds, true, false, listOfNotNull(editorNode), false)
+            normalPartial?.let { return AccessibilityReadResult.Partial(node, it) }
+            return AccessibilityReadResult.Success(node)
         }
         fun event(observer: AccessibilityObserver = subscriptions.last(), revision: Long? = null) {
             observer.onEvent(NormalizedAccessibilityEvent(2048, window.packageName, window.windowId,
@@ -115,35 +112,26 @@ class RuntimePageObservationTest {
             runtime.start()
             await { consumer.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission("reader") as Admission.Granted).lease
-            val screenshotEntered = CountDownLatch(1)
-            val nodeEntered = CountDownLatch(1)
             source.captureCall = { guard ->
-                screenshotEntered.countDown()
-                assertTrue(nodeEntered.await(2, TimeUnit.SECONDS))
                 assertTrue(guard())
                 AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
                     captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 6)
             }
-            source.faultNodeRead = {
-                nodeEntered.countDown()
-                assertTrue(screenshotEntered.await(2, TimeUnit.SECONDS))
-            }
-            runtime.reportPageFault(lease, "TEST_FAULT")
+            runtime.reportPageFact(lease, "TEST_FAULT", faultConfirmed = true)
+            val readsBeforeFault = source.reads.get()
             val worker = Executors.newSingleThreadExecutor()
             val scene = try {
-                source.readFaultScene(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext), worker)
+                source.readFaultScreenshot(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext), worker)
             } finally {
                 worker.shutdownNow()
             }
-            source.faultNodeRead = null
-            assertTrue(scene.nodes is AccessibilityReadResult.Success)
+            assertEquals(readsBeforeFault, source.reads.get())
             val failure = scene.screenshot as AccessibilityReadResult.Rejected
             assertEquals(CaptureStage.PLATFORM_CALLBACK, failure.captureStage)
             assertEquals(6, failure.screenshotErrorCode)
             assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE), source.capturePurposes)
-            source.faultNodeFailure = ReadRejection.BUDGET_TIME
-            val independent = source.readFaultScene(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext), java.util.concurrent.Executor { it.run() })
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME), independent.nodes)
+            val independent = source.readFaultScreenshot(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext), java.util.concurrent.Executor { it.run() })
+            assertEquals(readsBeforeFault, source.reads.get())
             assertEquals(failure, independent.screenshot)
             assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE, CapturePurpose.FAULT_EVIDENCE), source.capturePurposes)
             runtime.capturePage(lease, consumer.pages.last(), source.window.bounds)
@@ -167,9 +155,14 @@ class RuntimePageObservationTest {
             await { consumer.pages.isNotEmpty() }
             val first = consumer.pages.last()
             assertEquals(1, facts.count { it.kind == RuntimeFactKind.PAGE_AVAILABLE })
+            assertSame(first, facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageSnapshot)
+            assertEquals(1, source.reads.get())
             source.event()
             await { consumer.pages.last().version > first.version }
             assertEquals(1, facts.count { it.kind == RuntimeFactKind.PAGE_AVAILABLE })
+            assertEquals(2, facts.count { it.kind == RuntimeFactKind.PAGE_SNAPSHOT })
+            assertSame(consumer.pages.last(), facts.last { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageSnapshot)
+            assertEquals(2, source.reads.get())
             val beforeFailure = consumer.pages.last().version
             source.failure = ReadRejection.NO_WINDOW
             source.state = source.state.copy(windowRevision = 2)
@@ -182,7 +175,16 @@ class RuntimePageObservationTest {
             await { consumer.pages.last().version > beforeFailure }
             assertEquals(3L, consumer.pages.last().windowRevision)
             assertEquals(2, facts.count { it.kind == RuntimeFactKind.PAGE_AVAILABLE })
+            assertSame(consumer.pages.last(), facts.last { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageSnapshot)
+            assertTrue(facts.filter { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.all { !it.faultConfirmed && it.faultContext == null })
             assertTrue(facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE && it.reason == ReadRejection.NO_WINDOW.name })
+            source.normalPartial = ReadRejection.BUDGET_NODES
+            val partial = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            assertEquals(ReadRejection.BUDGET_NODES, partial.reason)
+            val recorded = facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT && it.pageSnapshot === partial.value }
+            assertEquals(RuntimeFactOutcome.UNKNOWN, recorded.outcome)
+            assertEquals(ReadRejection.BUDGET_NODES.name, recorded.reason)
+            assertFalse(recorded.faultConfirmed)
         }
     }
 

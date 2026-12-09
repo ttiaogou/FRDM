@@ -9,7 +9,9 @@ enum class GestureStatus { COMPLETED, NOT_DISPATCHED, CANCELLED, FAILED, UNKNOWN
 data class GestureResult(
     val id: String,
     val status: GestureStatus,
-    val reason: String = ""
+    val reason: String = "",
+    /** Declared by the physical execution owner, not inferred from a status. */
+    val faultConfirmed: Boolean = false
 )
 
 fun interface GestureListener {

@@ -353,10 +353,9 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         override fun nodeSnapshot(
             windowId: Int,
-            includeText: Boolean,
-            purpose: CapturePurpose
+            includeText: Boolean
         ): AccessibilityReadResult<NodeSnapshot> =
-            read(purpose = purpose) { it.nodeSnapshot(windowId, includeText, purpose) }
+            read { it.nodeSnapshot(windowId, includeText) }
 
         override fun captureWindow(
             expected: WindowSnapshot,

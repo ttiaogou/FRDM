@@ -170,6 +170,7 @@ enum class RuntimeFactKind {
     STOPPED,
     PLATFORM_CHANGED,
     PAGE_AVAILABLE,
+    PAGE_SNAPSHOT,
     PAGE_UNAVAILABLE,
     ADMISSION,
     OWNERSHIP_RELEASED,
@@ -184,6 +185,7 @@ enum class RuntimeFactKind {
     ACTION_CHANNEL_RELEASED,
     ACTION_CANCEL_REQUESTED,
     CALLBACK_FAILED,
+    PAGE_ISSUE,
     PAGE_FAULT
 }
 
@@ -212,7 +214,14 @@ data class RuntimeFact(
     val roundOutcome: RuntimeRoundOutcome? = null,
     val obstruction: WindowObstruction? = null,
     val parentTransactionId: String? = null,
-    val childResultStatus: ChildResult.Status? = null
+    val childResultStatus: ChildResult.Status? = null,
+    /** A responsibility owner explicitly confirmed a fault, independent of the outcome. */
+    val faultConfirmed: Boolean = false,
+    /** The detached result of a completed normal read; never a new query capability. */
+    val pageSnapshot: PageSnapshot? = null,
+    /** Source-declared continuity and collection boundary; never a recovery instruction. */
+    val faultSeries: String? = null,
+    val faultBoundary: String? = null
 )
 
 /** User-facing run intent only. No business registration or action authority. */
@@ -276,9 +285,11 @@ interface PublicRuntime : PageAccess {
         request: GestureIntentRequest
     ): ActionResult
 
-    fun reportPageFault(
+    /** The calling transaction owns the reported fact; a missing page condition is not itself a fault. */
+    fun reportPageFact(
         authorization: OperationAuthorization,
-        reason: String
+        reason: String,
+        faultConfirmed: Boolean
     )
 
     fun gestureCoordinates(

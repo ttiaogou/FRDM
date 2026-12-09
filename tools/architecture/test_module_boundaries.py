@@ -638,7 +638,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             "interface EditorRuntime : PageAccess { fun operateEditor() }\n"
             "interface CaptureRuntime : PageEvidence { fun capturePage() }\n"
             "interface PublicRuntime : PageAccess { fun authorizeChild(); fun completeChild(); "
-            "fun release(); fun submitAction(); fun reportPageFault(); fun gestureCoordinates() }",
+            "fun release(); fun submitAction(); fun reportPageFact(); fun gestureCoordinates() }",
             encoding="utf-8",
         )
         verify.runtime_capability_boundary(self.root, [])
