@@ -267,7 +267,15 @@ class FreedomApplication : Application() {
                 attributes["blocked_visualization"] =
                     "title=${blocked.visualizationTitle};marker=${blocked.visualizationMarker};verified=${blocked.verifiedVisualization}"
             }
-            fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
+            fact.unknownEvent?.let { event ->
+                attributes["event_origin"] = "UNKNOWN"
+                attributes["event_type"] = event.eventType.toString()
+                attributes["event_uptime_ms"] = "ms${event.eventTimeMillis}"
+                event.windowRevision?.let { attributes["event_revision"] = it.toString() }
+            }
+            fact.pageSnapshot?.takeIf {
+                fact.kind == RuntimeFactKind.PAGE_SNAPSHOT || fact.kind == RuntimeFactKind.UNKNOWN_EVENT
+            }?.let { snapshot ->
                 // Prefix distinguishes monotonic time from unstructured sensitive numeric text.
                 attributes["captured_elapsed_ms"] = "ms${snapshot.capturedAtMillis}"
             }
@@ -302,6 +310,7 @@ class FreedomApplication : Application() {
                     runId = "run-${fact.generation}", generation = fact.generation,
                     taskId = fact.taskId, transactionId = fact.transactionId, actionId = fact.actionId,
                     requestId = fact.waitRequestId,
+                    traceId = fact.unknownEvent?.let { "event-${it.sequence}" },
                     pageIdentity = fact.pageVersion?.let { "page-$it" },
                     windowIdentity = fact.windowId?.let { "window-$it" }
                 ),
@@ -312,7 +321,22 @@ class FreedomApplication : Application() {
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) { screenshotExecutor ->
-                    platform.readFaultScreenshot(context, screenshotExecutor).toObservationScene(fact.pageSnapshot)
+                    if (fact.kind == RuntimeFactKind.UNKNOWN_EVENT) {
+                        // The detached old snapshot is evidence even if the original
+                        // owner has ended. Never use a later task's pixels as its scene.
+                        fun originCurrent() = runtimeImpl.observationSceneContext(
+                            fact.generation, fact.taskId, fact.transactionId, context.occurredAtNanos) != null
+                        fun ended() = ObservationFaultScene(nodeReason = "ORIGIN_ENDED",
+                            screenshotReason = "ORIGIN_ENDED", priorNodes = fact.pageSnapshot?.nodes?.toObservationNode())
+                        if (!originCurrent()) ended() else {
+                            val scene = platform.readFaultScreenshot(context, screenshotExecutor)
+                                .toObservationScene(fact.pageSnapshot, retainPrior = true)
+                            if (!originCurrent()) {
+                                scene.image?.close()
+                                ended()
+                            } else scene
+                        }
+                    } else platform.readFaultScreenshot(context, screenshotExecutor).toObservationScene(fact.pageSnapshot)
                 }
             }, nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
                 // The snapshot is immutable. Conversion and privacy encoding run on the
@@ -386,7 +410,9 @@ private fun NodeSnapshot.toObservationNode(): ObservationFaultNode = Observation
     actionIds = actionIds
 )
 
-private fun AccessibilityFaultScreenshot.toObservationScene(prior: PageSnapshot?): ObservationFaultScene {
+private fun AccessibilityFaultScreenshot.toObservationScene(
+    prior: PageSnapshot?, retainPrior: Boolean = false
+): ObservationFaultScene {
     val imageResult = screenshot
     val image = (imageResult as? AccessibilityReadResult.Success)?.value
     val partial = (imageResult as? AccessibilityReadResult.Partial)?.value
@@ -413,7 +439,8 @@ private fun AccessibilityFaultScreenshot.toObservationScene(prior: PageSnapshot?
             finishedRevision = finishedRevision,
             screenshotMaskedAreaCount = image?.maskedAreaCount ?: 0,
             nodeCapturedElapsedMillis = exact?.capturedAtMillis,
-            screenshotUptimeMillis = image?.frameUptimeMillis
+            screenshotUptimeMillis = image?.frameUptimeMillis,
+            priorNodes = prior?.takeIf { retainPrior && exact == null }?.nodes?.toObservationNode()
         )
     } catch (failure: Throwable) {
         image?.close()

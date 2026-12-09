@@ -71,7 +71,7 @@ internal class ObservationIncidents {
         prior: List<ObservationEvent>
     ): Prepared {
         // A normal page snapshot is rolling evidence, not a new incident or a scene retry.
-        if (record.faultClass == null && (record.eventType in setOf("PAGE_SNAPSHOT", "WAIT_OBSERVATION_THRESHOLD") ||
+        if (record.faultClass == null && (record.eventType in setOf("PAGE_SNAPSHOT", "WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT") ||
                 record.attributes["fault_boundary"] != null)) return Prepared(null) {}
         if (record.faultClass == null && record.cycle?.phase in setOf(
                 ObservationCyclePhase.COMPLETE, ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT
@@ -91,7 +91,8 @@ internal class ObservationIncidents {
             // may receive this late evidence only when its operation is proven.
             val trigger = prior.singleOrNull { event ->
                 event.eventId == record.correlation.parentEventId &&
-                    event.eventType == "WAIT_OBSERVATION_THRESHOLD" &&
+                    event.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT") &&
+                    event.correlation.traceId == record.correlation.traceId &&
                     sameWaitOperation(event.correlation, record.correlation)
             }
             val matches = if (trigger == null) emptyList() else prior.filter { event ->
@@ -186,7 +187,7 @@ internal class ObservationIncidents {
             prior
                 .asSequence()
                 .filter { previous ->
-                    if (previous.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "PAGE_PREPRESERVED_SCENE"))
+                    if (previous.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT", "PAGE_PREPRESERVED_SCENE"))
                         return@filter sameWaitOperation(previous.correlation, record.correlation)
                     correlationKey(previous.correlation) == correlation ||
                         (record.cycle != null && record.correlation.taskId != null &&

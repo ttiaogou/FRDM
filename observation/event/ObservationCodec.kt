@@ -36,8 +36,14 @@ internal object ObservationCodec {
         if (authorizedFaultEvidence && (!submitting || record.eventType !in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") ||
                 record.attachments.any {
                     (it.attachmentId to it.mediaType) !in setOf(
-                        "node-tree" to "application/json", "screenshot" to "image/jpeg")
+                        "node-tree" to "application/json", "screenshot" to "image/jpeg") &&
+                        !(record.eventType == "PAGE_PREPRESERVED_SCENE" &&
+                            record.attributes["capture_trigger"] == "UNKNOWN_EVENT" &&
+                            it.attachmentId == "prior-node-tree" && it.mediaType == "application/json")
                 })) return ObservationRejectReason.INVALID_INPUT
+        if (record.eventType == "UNKNOWN_EVENT" && (record.faultClass != null ||
+            record.result != ObservationResult.UNKNOWN || record.attributes["event_origin"] != "UNKNOWN"))
+            return ObservationRejectReason.INVALID_INPUT
         if (submitting && record.eventType == "PAGE_PREPRESERVED_SCENE" &&
             (!authorizedFaultEvidence || record.faultClass != null || record.correlation.parentEventId == null))
             return ObservationRejectReason.INVALID_INPUT

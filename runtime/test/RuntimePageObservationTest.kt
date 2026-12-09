@@ -188,6 +188,51 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery() {
+        val source = Source()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        PublicRuntimeImpl(source).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.installObservationSink { facts += it }
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission("reader") as Admission.Granted).lease
+            val original = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            val observer = source.subscriptions.last()
+            source.state = source.state.copy(windowRevision = original.windowRevision + 1)
+            val event = NormalizedAccessibilityEvent(4194304, null, -1, 17, 77,
+                source.state.connectionGeneration, source.state.configurationGeneration, 0,
+                invalidationOnly = true, windowRevision = source.state.windowRevision)
+            observer.onEvent(event)
+            val unknown = facts.single { it.kind == RuntimeFactKind.UNKNOWN_EVENT }
+            assertEquals(event, unknown.unknownEvent)
+            assertEquals(RuntimeFactOutcome.UNKNOWN, unknown.outcome)
+            assertFalse(unknown.faultConfirmed)
+            assertEquals("INVALIDATION_ONLY", unknown.reason)
+            assertEquals(lease.rootTaskId, unknown.taskId)
+            assertEquals(lease.rootTaskId, unknown.transactionId)
+            assertEquals(original.version, unknown.pageVersion)
+            assertSame(original, unknown.pageSnapshot)
+            assertNotNull(unknown.faultContext)
+            assertTrue(runtime.isCurrent(lease))
+            await { consumer.pages.last().windowRevision == source.state.windowRevision }
+            val fresh = consumer.pages.last()
+            assertTrue(runtime.isPageCurrent(lease, fresh))
+            // A covered, already classified event still has its own source fact;
+            // it must not invalidate the newly established page a second time.
+            observer.onEvent(event.copy(sequence = 78))
+            assertEquals(2, facts.count { it.kind == RuntimeFactKind.UNKNOWN_EVENT })
+            assertTrue(runtime.isPageCurrent(lease, fresh))
+            observer.onEvent(event.copy(sequence = 79, connectionGeneration = event.connectionGeneration + 1))
+            observer.onEvent(event.copy(sequence = 80, sourcePackage = source.window.packageName,
+                invalidationOnly = false))
+            assertEquals(2, facts.count { it.kind == RuntimeFactKind.UNKNOWN_EVENT })
+            assertTrue(source.capturePurposes.isEmpty())
+            assertTrue(facts.filter { it.kind == RuntimeFactKind.UNKNOWN_EVENT }.none { it.faultConfirmed })
+        }
+    }
+
     @Test fun coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes() {
         val source = Source()
         PublicRuntimeImpl(source).use { runtime ->

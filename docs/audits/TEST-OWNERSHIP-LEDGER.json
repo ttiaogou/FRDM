@@ -98,6 +98,7 @@
         "waitObservationFiresWithoutFurtherSourceFacts",
         "waitThresholdPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault",
         "latePrepreservationKeepsItsTriggerAndRequiresExactFaultOperation",
+        "unknownEventPreservesPriorNodesIndependentlyOfWaitAndFault",
         "waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults",
         "structuredEventRoundTripsAndRejectsSensitiveText",
         "accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection",
@@ -200,6 +201,7 @@
         "failedReadInvalidatesOldPageAndRecoversFromEvent",
         "reconnectionReplacesSubscriptionAndRejectsOldLease",
         "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage",
+        "unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery",
         "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes"
       ]
     },

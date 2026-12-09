@@ -171,6 +171,7 @@ enum class RuntimeFactKind {
     STARTED,
     STOPPED,
     PLATFORM_CHANGED,
+    UNKNOWN_EVENT,
     PAGE_AVAILABLE,
     PAGE_SNAPSHOT,
     PAGE_UNAVAILABLE,
@@ -231,7 +232,9 @@ data class RuntimeFact(
     val faultBoundary: String? = null,
     val waitRequestId: String? = null,
     val waitObject: String? = null,
-    val waitLimitMs: Long? = null
+    val waitLimitMs: Long? = null,
+    /** The existing ingress explicitly reported an invalidation-only event. */
+    val unknownEvent: NormalizedAccessibilityEvent? = null
 )
 
 /** User-facing run intent only. No business registration or action authority. */

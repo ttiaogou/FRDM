@@ -153,7 +153,7 @@ internal class ObservationPipeline(
                     record.exception != null ||
                     record.faultClass != null ||
                     record.attributes["scene_state"] == "REQUESTED" ||
-                    record.eventType == "WAIT_OBSERVATION_THRESHOLD" ||
+                    record.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT", "PAGE_PREPRESERVED_SCENE") ||
                     record.incidentEndId != null || record.attributes["fault_boundary"] != null ||
                     record.attachments.any { it.requiresEvidenceRetention() } ||
                     record.eventType == "PAGE_FAULT_SCENE"
@@ -161,7 +161,7 @@ internal class ObservationPipeline(
                 val repeatRecord = record.takeIf {
                     it.attachments.isEmpty() && it.attachmentContents.isEmpty() && it.incidentEndId == null &&
                         correlation.parentEventId == null && record.attributes["fault_boundary"] == null &&
-                        it.eventType != "PAGE_FAULT_SCENE" && it.eventType != "PAGE_SNAPSHOT" &&
+                        it.eventType !in setOf("PAGE_FAULT_SCENE", "PAGE_SNAPSHOT", "UNKNOWN_EVENT", "PAGE_PREPRESERVED_SCENE") &&
                         (it.cycle == null || it.cycle.phase == ObservationCyclePhase.STEP) &&
                         (correlation.transactionId != null || correlation.actionId != null ||
                             correlation.requestId != null || correlation.traceId != null || correlation.generation != null)
@@ -194,6 +194,18 @@ internal class ObservationPipeline(
                     return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
                 }
                 val now = clock.elapsedTimeNanos()
+                val unknownContext = if (record.eventType == "UNKNOWN_EVENT" &&
+                    correlation.leafIdentity() == leaf && record.attributes.size <= 9) {
+                    val group = correlation.actionId?.let(waits::get) ?: waits.values.singleOrNull()
+                    val watch = group?.members?.values?.minByOrNull { it.startedAt }
+                        ?: fallback?.takeIf { waits.isEmpty() }
+                    if (watch != null) mapOf(
+                        "observed_object" to watch.objectCode,
+                        "observed_elapsed_ms" to TimeUnit.NANOSECONDS.toMillis(
+                            (now - watch.startedAt).coerceAtLeast(0L)).toString()
+                    ) else if (waits.isNotEmpty()) mapOf("observed_object" to "MULTIPLE_ACTIVE_WAITS")
+                    else emptyMap()
+                } else emptyMap()
                 val event = ObservationEvent(
                     ObservationCodec.SCHEMA_VERSION, eventId, sessionId, nextSequence,
                     wallTime, (now - sessionStartNanos).coerceAtLeast(0), record.level, record.component,
@@ -209,7 +221,7 @@ internal class ObservationPipeline(
                                     "obs_cycle_loss" to (queueDrops + invalidInputs + internalFailures + persistenceFailures).toString()
                                 )
                             } ?: emptyMap()
-                        )
+                        ) + unknownContext
                     ).toSortedMap(),
                     record.exception?.copy(frames = record.exception.frames.toList()),
                     preparedIncident.snapshot, record.metric,

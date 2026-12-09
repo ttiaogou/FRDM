@@ -113,11 +113,11 @@ class PublicRuntimeImpl(
         }
 
     /** Host-only read of existing immutable evidence; never refreshes a page or obtains write authority. */
-    fun observationSceneContext(run: Long, task: String, transaction: String, occurredAtNanos: Long):
+    fun observationSceneContext(run: Long, task: String?, transaction: String?, occurredAtNanos: Long):
         Pair<AccessibilityFaultContext, PageSnapshot?>? = synchronized(lock) {
-        val owner = currentAuthorizationLocked() ?: return@synchronized null
-        if (!running || closed || generation != run || owner.rootTaskId != task ||
-            diagnosticId(owner.token) != transaction) return@synchronized null
+        val owner = currentAuthorizationLocked()
+        if (!running || closed || generation != run || owner?.rootTaskId != task ||
+            diagnosticId(owner?.token) != transaction || (owner == null && lease != null)) return@synchronized null
         val scope = platform
         val snapshot = page?.takeIf {
             scope != null && it.generation.value == run &&
@@ -145,16 +145,23 @@ class PublicRuntimeImpl(
         faultConfirmed: Boolean = false,
         waitRequestId: String? = null,
         waitObject: String? = null,
-        waitLimitMs: Long? = null
+        waitLimitMs: Long? = null,
+        unknownEvent: NormalizedAccessibilityEvent? = null
     ) {
         val sink = observationSink ?: return
         runCatching {
             // A historical report without proven platform evidence is still a real fact,
             // but must not be associated with an unrelated new page.
             val attributable = evidence != null || owner == null || currentAuthorizationLocked() === owner
-            val scope = if (missing && faultConfirmed) runCatching { accessibility.status() }.getOrNull()
-                ?.takeIf { evidence == null || it.target?.packageName == evidence.window.packageName }
-            else null
+            val scope = when {
+                unknownEvent != null -> platform?.takeIf {
+                    it.connectionGeneration == unknownEvent.connectionGeneration &&
+                        it.configurationGeneration == unknownEvent.configurationGeneration
+                }
+                missing && faultConfirmed -> runCatching { accessibility.status() }.getOrNull()
+                    ?.takeIf { evidence == null || it.target?.packageName == evidence.window.packageName }
+                else -> null
+            }
             val fallback = platform?.takeIf { attributable && run == generation }
             val exactPage = evidence?.takeIf { value ->
                 scope != null && value.generation.value == run &&
@@ -162,7 +169,7 @@ class PublicRuntimeImpl(
                     value.configurationGeneration == scope.configurationGeneration &&
                     value.windowRevision == scope.windowRevision
             }?.version
-            val context = if (missing && faultConfirmed) AccessibilityFaultContext(
+            val context = if ((missing && faultConfirmed) || unknownEvent != null) AccessibilityFaultContext(
                 scope, evidence?.window?.takeIf { window ->
                     scope != null && scope.target?.packageName == window.packageName &&
                         evidence.connectionGeneration == scope.connectionGeneration &&
@@ -185,7 +192,8 @@ class PublicRuntimeImpl(
                         kind in setOf(RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.CHILD_RESULT_CONSUMED,
                             RuntimeFactKind.CHILD_RESULT_REJECTED)
                     }?.let(::diagnosticId), childResultStatus, faultConfirmed,
-                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || (context != null && exactPage == it?.version) },
+                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || unknownEvent != null ||
+                        (context != null && exactPage == it?.version) },
                     faultSeries = "PAGE_SUPPLY".takeIf {
                         kind == RuntimeFactKind.PAGE_AVAILABLE ||
                             (kind == RuntimeFactKind.PAGE_UNAVAILABLE && faultConfirmed)
@@ -198,7 +206,8 @@ class PublicRuntimeImpl(
                         RuntimeFactKind.STOPPED -> "RUN_ENDED"
                         else -> null
                     },
-                    waitRequestId = waitRequestId, waitObject = waitObject, waitLimitMs = waitLimitMs
+                    waitRequestId = waitRequestId, waitObject = waitObject, waitLimitMs = waitLimitMs,
+                    unknownEvent = unknownEvent
                 )
             )
         }
@@ -647,6 +656,16 @@ class PublicRuntimeImpl(
                     ) return@synchronized
                     val revision = event.windowRevision
                     val previous = platform
+                    // Preserve the existing source classification before invalidating the
+                    // current immutable snapshot. A topology signal proves neither a user
+                    // operation nor a failure, including when its revision is already covered.
+                    if (event.invalidationOnly) {
+                        val owner = currentAuthorizationLocked()
+                        factLocked(RuntimeFactKind.UNKNOWN_EVENT, RuntimeFactOutcome.UNKNOWN,
+                            "INVALIDATION_ONLY", owner = owner, taskId = owner?.rootTaskId,
+                            actionId = pendingAction?.takeIf { it.authorization === owner }?.request?.id,
+                            evidence = page, unknownEvent = event)
+                    }
                     if (revision != null && previous != null &&
                         previous.connectionGeneration == event.connectionGeneration &&
                         previous.configurationGeneration == event.configurationGeneration &&

@@ -593,6 +593,74 @@ class ObservationTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun unknownEventPreservesPriorNodesIndependentlyOfWaitAndFault() {
+        val root = Files.createTempDirectory("obs-unknown-scene").toFile()
+        val observation = Observation(root, ObservationPipeline.SystemClock)
+        val captures = AtomicLong(0)
+        val leaf = ObservationCorrelation(runId = "run-1", generation = 1,
+            taskId = "root-1", transactionId = "child-1")
+        val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10)
+        val prior = com.freedom.observation.api.ObservationFaultNode("android.view.View", null, bounds,
+            true, false, emptyList(), false, false, true, false, false, false, false,
+            null, null, null, null, text = "previously observed")
+        val event = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "UNKNOWN_EVENT",
+            ObservationResult.UNKNOWN, reason = "INVALIDATION_ONLY",
+            correlation = leaf.copy(traceId = "event-77", pageIdentity = "page-4", windowIdentity = "window-3"),
+            attributes = mapOf("event_origin" to "UNKNOWN", "event_type" to "4194304",
+                "event_uptime_ms" to "ms17", "event_revision" to "6", "captured_elapsed_ms" to "ms1"),
+            nonSensitiveContentConfirmed = true)
+        try {
+            observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                "ADMISSION", ObservationResult.SUCCESS, correlation = leaf))
+            observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                "WAIT_STARTED", ObservationResult.UNKNOWN, correlation = leaf.copy(requestId = "ai-1"),
+                attributes = mapOf("wait_phase" to "STARTED", "wait_object" to "AI_GENERATION",
+                    "wait_reason" to "AI_GENERATION_REQUESTED"), nonSensitiveContentConfirmed = true))
+            val accepted = observation.submit(event, ObservationFaultRequest(System.nanoTime()) {
+                captures.incrementAndGet()
+                ObservationFaultScene(windowId = 3, windowBounds = bounds, pageVersion = null,
+                    nodeReason = "NO_EXACT_PRIOR_NODE", screenshotReason = "PLATFORM_ERROR",
+                    capturedRevision = 6, finishedRevision = 6, priorNodes = prior)
+            }) as ObservationSubmission.Accepted
+            assertNull(accepted.incidentId)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (observation.recent().none { it.eventType == "PAGE_PREPRESERVED_SCENE" &&
+                    it.attachments.any { a -> a.attachmentId == "prior-node-tree" &&
+                        a.availability == AttachmentAvailability.AVAILABLE } } &&
+                System.nanoTime() < deadline) Thread.sleep(5)
+            val events = observation.recent()
+            val trigger = events.single { it.eventId == accepted.eventId }
+            val scene = events.single { it.eventType == "PAGE_PREPRESERVED_SCENE" }
+            assertEquals("UNKNOWN", trigger.attributes["event_origin"])
+            assertEquals("AI_GENERATION", trigger.attributes["observed_object"])
+            assertNotNull(trigger.attributes["observed_elapsed_ms"])
+            assertEquals("page-4", trigger.correlation.pageIdentity)
+            assertEquals("event-77", scene.correlation.traceId)
+            assertEquals(accepted.eventId, scene.correlation.parentEventId)
+            assertEquals("UNKNOWN_EVENT", scene.attributes["capture_trigger"])
+            assertEquals("CURRENT_TARGET_AFTER_UNKNOWN_EVENT", scene.attributes["scene_relation"])
+            assertNull(scene.correlation.pageIdentity)
+            assertEquals("NO_EXACT_PRIOR_NODE", scene.attachments.single { it.attachmentId == "node-tree" }.missingReason)
+            assertEquals(AttachmentAvailability.AVAILABLE,
+                scene.attachments.single { it.attachmentId == "prior-node-tree" }.availability)
+            assertEquals("PLATFORM_ERROR", scene.attachments.single { it.attachmentId == "screenshot" }.missingReason)
+            assertTrue(events.none { it.eventType == "WAIT_OBSERVATION_THRESHOLD" })
+            assertTrue(events.all { it.incident == null })
+            assertEquals(1L, captures.get())
+            assertEquals(ObservationRejectReason.INVALID_INPUT, (observation.submit(event.copy(
+                faultClass = ObservationFailureClass.UNKNOWN)) as ObservationSubmission.Rejected).reason)
+            val end = observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                "WAIT_ENDED", ObservationResult.SUCCESS, correlation = leaf.copy(requestId = "ai-1"),
+                attributes = mapOf("wait_phase" to "ENDED", "wait_end_reason" to "REPLY"),
+                nonSensitiveContentConfirmed = true))
+            assertTrue(end is ObservationSubmission.Accepted)
+        } finally {
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults() {
         val root = Files.createTempDirectory("obs-wait-contract").toFile()
         try {

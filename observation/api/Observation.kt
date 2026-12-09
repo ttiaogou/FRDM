@@ -142,7 +142,9 @@ data class ObservationFaultScene(
     val finishedRevision: Long? = null,
     val screenshotMaskedAreaCount: Int = 0,
     val nodeCapturedElapsedMillis: Long? = null,
-    val screenshotUptimeMillis: Long? = null
+    val screenshotUptimeMillis: Long? = null,
+    /** Separately dated snapshot already held at unknown-event delivery; never a screenshot mask. */
+    val priorNodes: ObservationFaultNode? = null
 )
 
 class ObservationFaultRequest(val occurredAtNanos: Long, val read: (Executor) -> ObservationFaultScene)
@@ -194,6 +196,11 @@ class Observation internal constructor(
         }
         // A fault declaration and optional scene request are separate.
         // Neither a result, level, exception nor a scene request declares a fault.
+        if (record.eventType == "UNKNOWN_EVENT" && record.faultClass == null && fault != null) {
+            val result = pipeline.submit(record)
+            if (result is ObservationSubmission.Accepted) captureScene(record, fault, result, prePreserved = true)
+            return result
+        }
         if (fault == null || record.faultClass == null)
             return pipeline.submit(record)
         return observePageFault(record, fault)
@@ -224,6 +231,8 @@ class Observation internal constructor(
                 (if (prePreserved) "trigger_seq" else "fault_seq") to "seq${accepted.sequence}",
                 (if (prePreserved) "trigger_elapsed_ms" else "fault_elapsed_ms") to "ms${request.occurredAtNanos / 1_000_000L}"
             )
+            val unknownEvent = original.eventType == "UNKNOWN_EVENT"
+            if (unknownEvent) attributes["capture_trigger"] = "UNKNOWN_EVENT"
             scene?.nodeCapturedElapsedMillis?.let {
                 attributes["node_capture_elapsed_ms"] = "ms$it"
                 attributes["node_origin"] = "PRIOR_SNAPSHOT"
@@ -248,6 +257,12 @@ class Observation internal constructor(
                 val nodeBytes = nodes?.let { runCatching { sceneNodes(it) }.getOrNull() }
                 add("node-tree", "node-tree.json", "application/json", nodeBytes,
                     if (nodes != null) "NODE_ENCODING_FAILED" else scene?.nodeReason ?: missing)
+                if (unknownEvent && (scene?.priorNodes != null || nodes == null)) {
+                    val prior = scene?.priorNodes
+                    val priorBytes = prior?.let { runCatching { sceneNodes(it) }.getOrNull() }
+                    add("prior-node-tree", "prior-node-tree.json", "application/json", priorBytes,
+                        if (prior != null) "NODE_ENCODING_FAILED" else "NO_PRIOR_SNAPSHOT")
+                }
                 val maskNodes = nodes?.takeIf {
                     image != null && scene?.windowBounds == image.bounds &&
                         scene.capturedRevision != null && scene.capturedRevision == scene.finishedRevision
@@ -286,6 +301,7 @@ class Observation internal constructor(
             attributes["scene_relation"] = when {
                 scene?.windowId == null -> "NOT_CAPTURED"
                 scene.pageVersion != null -> "SAME_OBSERVED_REVISION"
+                unknownEvent -> "CURRENT_TARGET_AFTER_UNKNOWN_EVENT"
                 else -> if (prePreserved) "CURRENT_TARGET_AFTER_THRESHOLD" else "CURRENT_TARGET_AFTER_FAULT"
             }
             val complete = scene?.nodePartial != true && (scene?.screenshotMaskedAreaCount ?: 0) == 0 &&
