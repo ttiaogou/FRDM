@@ -69,23 +69,35 @@ class ReadingPolicyTest {
         check(runCatching { ImagePosition(0, 1) }.isFailure)
     }
 
-    @Test fun personalListBudgetIsLogarithmicAndActionPlanIsFinite() {
-        val counts = listOf(11, 20, 50, 100, 500, 1000)
-        val expected = listOf(10762L, 15545L, 22876L, 28421L, 41296L, 46841L)
-        for ((count, budget) in counts.zip(expected)) {
-            val samples = (0..49).map { ReadingPolicy.personalListPlan(count, 1800, 1000, Random(it)) }
+    @Test fun listActionPlanUsesCallerBudgetAndRemainsFinite() {
+        val budgets = listOf(10762L, 15545L, 22876L, 28421L, 41296L, 46841L, 120000L, 300000L)
+        for (budget in budgets) {
+            val samples = (0..49).map { ReadingPolicy.listPlan(budget, 1800, 1000, Random(it)) }
             for (plan in samples) {
-                check(kotlin.math.abs(plan.totalMs - budget) <= 1)
+                check(plan.totalMs == budget)
                 check(plan.actions.isNotEmpty())
                 checkSchedule(plan.totalMs, plan.actions.map { it.timing })
                 check(plan.actions.all { it.timing.durationMs == if (it.action == ListReadingAction.SWIPE) 1800L else 1000L })
             }
             check(samples.flatMap { it.actions }.map { it.action }.toSet() == ListReadingAction.entries.toSet())
         }
-        check(runCatching { ReadingPolicy.personalListPlan(10, 1800, 1000) }.isFailure)
-        check(ReadingPolicy.personalListPlan(11, Long.MAX_VALUE, Long.MAX_VALUE).actions.isEmpty())
-        check(ReadingPolicy.personalListPlan(50, 1800, 1000, Random(7)) ==
-            ReadingPolicy.personalListPlan(50, 1800, 1000, Random(7)))
+        check(runCatching { ReadingPolicy.listPlan(0, 1800, 1000) }.isFailure)
+        check(ReadingPolicy.listPlan(10762L, Long.MAX_VALUE, Long.MAX_VALUE).actions.isEmpty())
+        check(ReadingPolicy.listPlan(22876L, 1800, 1000, Random(7)) ==
+            ReadingPolicy.listPlan(22876L, 1800, 1000, Random(7)))
+    }
+
+    @Test fun listActionWeightsApplyWhenBothFitWithoutForcedAlternation() {
+        val samples = (0..1999).map { ReadingPolicy.listPlan(15000L, 1800L, 1000L, Random(it)) }
+        val swipeShare = samples.count { it.actions.first().action == ListReadingAction.SWIPE }.toDouble() / samples.size
+        check(swipeShare in 0.66..0.74)
+        check(samples.any { plan -> plan.actions.size > 1 && plan.actions.all { it.action == ListReadingAction.SWIPE } })
+        check(samples.any { plan -> plan.actions.size > 1 && plan.actions.all { it.action == ListReadingAction.CLICK } })
+        val clickOnly = ReadingPolicy.listPlan(1500L, 1800L, 1000L, Random(1))
+        check(clickOnly.actions.single().action == ListReadingAction.CLICK)
+        val swipeOnly = ReadingPolicy.listPlan(1500L, 1000L, 1800L, Random(1))
+        check(swipeOnly.actions.single().action == ListReadingAction.SWIPE)
+        check(ReadingPolicy.listPlan(1001L, 1800L, 1000L, Random(1)).actions.isEmpty())
     }
 
     private fun checkSchedule(total: Long, swipes: List<TimedSwipe>) {

@@ -845,7 +845,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text('include(":dynamic-browsing")\nproject(":dynamic-browsing").projectDir = file("business/dynamic-browsing")', encoding="utf-8")
-        (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))\nimplementation(project(":transactions"))\nimplementation(project(":ocr"))', encoding="utf-8")
+        (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))\nimplementation(project(":transactions"))\nimplementation(project(":ocr"))\nimplementation(project(":reading"))', encoding="utf-8")
         host = self.root / verify.RUNTIME_HOST
         host.parent.mkdir(parents=True, exist_ok=True)
         app = self.root / "app/build.gradle"

@@ -628,6 +628,16 @@ class RuntimeAuthorizationTest {
             val receipt = facts.first { it.kind == RuntimeFactKind.ACTION_RESULT }
             assertEquals(submitted.actionId, dispatched.actionId)
             assertEquals(submitted.transactionId, dispatched.transactionId)
+            for (fact in listOf(submitted, dispatched, receipt)) {
+                assertEquals("TAP", fact.gestureKind)
+                assertEquals(ScreenBounds(10, 10, 30, 30), fact.gestureBounds)
+                assertEquals(100L, fact.gestureDurationMs)
+            }
+            assertNull(submitted.gestureStatus)
+            assertEquals(GestureStatus.COMPLETED, receipt.gestureStatus)
+            val unknownReceipt = facts.last { it.kind == RuntimeFactKind.ACTION_RESULT }
+            assertEquals(GestureStatus.UNKNOWN, unknownReceipt.gestureStatus)
+            assertEquals("platform_callback_timeout", unknownReceipt.gestureReason)
             val limit = facts.single { it.kind == RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED }
             assertEquals(3100L, limit.waitLimitMs)
             assertEquals(submitted.actionId, limit.actionId)

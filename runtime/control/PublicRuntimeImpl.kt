@@ -171,7 +171,9 @@ class PublicRuntimeImpl(
         waitRequestId: String? = null,
         waitObject: String? = null,
         waitLimitMs: Long? = null,
-        unknownEvent: NormalizedAccessibilityEvent? = null
+        unknownEvent: NormalizedAccessibilityEvent? = null,
+        gestureRequest: GestureIntentRequest? = null,
+        gestureResult: GestureResult? = null
     ) {
         val sink = observationSink ?: return
         runCatching {
@@ -201,6 +203,17 @@ class PublicRuntimeImpl(
                         evidence.configurationGeneration == scope.configurationGeneration
                 }, System.nanoTime(), exactPage
             ) else null
+            val intent = gestureRequest?.intent
+            val region = when (intent) {
+                is GestureIntent.Tap -> intent.targetBounds
+                is GestureIntent.DoubleTap -> intent.targetBounds
+                is GestureIntent.VerticalSwipe -> intent.viewport
+                is GestureIntent.HorizontalPagingSwipe -> intent.viewport
+                is GestureIntent.CurvedSwipe -> intent.viewport
+                is GestureIntent.DirectionalSwipe -> intent.viewport
+                is GestureIntent.CalibrationSwipe -> intent.region
+                null -> null
+            }
             sink(
                 RuntimeFact(
                     kind, outcome, run, reason, taskId, diagnosticId(owner?.token),
@@ -232,7 +245,34 @@ class PublicRuntimeImpl(
                         else -> null
                     },
                     waitRequestId = waitRequestId, waitObject = waitObject, waitLimitMs = waitLimitMs,
-                    unknownEvent = unknownEvent
+                    unknownEvent = unknownEvent,
+                    gestureKind = when (intent) {
+                        is GestureIntent.Tap -> "TAP"
+                        is GestureIntent.DoubleTap -> "DOUBLE_TAP"
+                        is GestureIntent.VerticalSwipe -> "VERTICAL_SWIPE"
+                        is GestureIntent.HorizontalPagingSwipe -> "HORIZONTAL_PAGING"
+                        is GestureIntent.CurvedSwipe -> "CURVED_SWIPE"
+                        is GestureIntent.DirectionalSwipe -> "DIRECTIONAL_SWIPE"
+                        is GestureIntent.CalibrationSwipe -> "CALIBRATION_SWIPE"
+                        null -> null
+                    },
+                    gestureDirection = when (intent) {
+                        is GestureIntent.VerticalSwipe -> intent.direction.name
+                        is GestureIntent.HorizontalPagingSwipe -> intent.direction.name
+                        else -> null
+                    },
+                    gestureBounds = region?.let { ScreenBounds(it.left, it.top, it.right, it.bottom) },
+                    gestureDurationMs = when (intent) {
+                        is GestureIntent.Tap -> intent.durationMs
+                        is GestureIntent.DoubleTap -> intent.durationMs
+                        is GestureIntent.VerticalSwipe -> intent.durationMs
+                        is GestureIntent.CurvedSwipe -> intent.durationMs
+                        is GestureIntent.DirectionalSwipe -> intent.durationMs
+                        is GestureIntent.CalibrationSwipe -> intent.durationMs
+                        else -> null
+                    },
+                    gestureStatus = gestureResult?.status,
+                    gestureReason = gestureResult?.reason?.takeIf { it.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,95}")) }
                 )
             )
         }
@@ -296,11 +336,13 @@ class PublicRuntimeImpl(
         missing: Boolean = false,
         obstruction: WindowObstruction? = null,
         faultConfirmed: Boolean = false,
-        waitLimitMs: Long? = null
+        waitLimitMs: Long? = null,
+        gestureResult: GestureResult? = null
     ) = factLocked(
         kind, outcome, reason, action.page, action.authorization, action.taskId,
         action.request.id, action.authorization.generation.value, missing,
-        obstruction = obstruction, faultConfirmed = faultConfirmed, waitLimitMs = waitLimitMs
+        obstruction = obstruction, faultConfirmed = faultConfirmed, waitLimitMs = waitLimitMs,
+        gestureRequest = action.request, gestureResult = gestureResult
     )
 
     private fun rejectAdmission(
@@ -333,7 +375,7 @@ class PublicRuntimeImpl(
                             it === authorization || children.any { frame -> frame.authorization === authorization }
                         }?.token
                 ),
-                actionId = request.id
+                actionId = request.id, gestureRequest = request
             )
             ActionResult.Rejected(reason)
         }
@@ -1570,7 +1612,8 @@ class PublicRuntimeImpl(
                     else -> RuntimeFactOutcome.FAILURE
                 },
                 if (confirmed) result.reason else result.status.name,
-                missing = result.status != GestureStatus.COMPLETED, faultConfirmed = confirmed
+                missing = result.status != GestureStatus.COMPLETED, faultConfirmed = confirmed,
+                gestureResult = result
             )
             if (!action.unknown) pendingAction = null
             val current = ownsLocked(action.authorization) && gestureHost === action.host

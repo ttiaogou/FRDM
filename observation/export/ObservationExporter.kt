@@ -139,7 +139,9 @@ internal class ObservationExporter(
         val event: ObservationEvent,
         val id: String,
         val path: String,
-        val size: Long
+        val size: Long,
+        val snapshot: ObservationStore.SnapshotFile,
+        val archiveGroup: String
     )
 
     private data class SessionRange(
@@ -150,6 +152,7 @@ internal class ObservationExporter(
         var lastWall: Long? = null,
         var lastLog: Long = 0,
         var lastNode: Long = 0,
+        val nodeGroups: MutableMap<String, String> = LinkedHashMap(),
         var count: Int = 0,
         var occurrenceCount: Long = 0L
     )
@@ -233,7 +236,7 @@ internal class ObservationExporter(
                                     if (item.availability != AttachmentAvailability.AVAILABLE) item
                                     else {
                                         checkActive(cancelled)
-                                        val bytes = store.readAttachment(decoded, item.attachmentId)
+                                        val bytes = readExportAttachment(snapshot, group, decoded, item.attachmentId)
                                         if (bytes == null) {
                                             payloadOmitted = true
                                             item.copy(availability = AttachmentAvailability.CORRUPT,
@@ -256,7 +259,7 @@ internal class ObservationExporter(
                                                 payloadOmitted = true
                                                 item.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "EXPORT_ATTACHMENT_LIMIT")
                                             } else {
-                                                attachmentRefs[path] = AttachmentRef(decoded, item.attachmentId, path, bytes.size.toLong())
+                                                attachmentRefs[path] = AttachmentRef(decoded, item.attachmentId, path, bytes.size.toLong(), snapshot, group)
                                                 attachmentBytes += bytes.size
                                                 item.copy(path = path)
                                             }
@@ -278,8 +281,10 @@ internal class ObservationExporter(
                                     last = event.sequence
                                     lastWall = event.wallTimeMillis
                                 }
-                                if (event.eventType == "PAGE_SNAPSHOT") lastNode = maxOf(lastNode, event.sequence)
-                                else lastLog = maxOf(lastLog, event.sequence)
+                                if (event.eventType == "PAGE_SNAPSHOT") {
+                                    lastNode = maxOf(lastNode, event.sequence)
+                                    nodeGroups[event.eventId] = group
+                                } else lastLog = maxOf(lastLog, event.sequence)
                                 count++
                                 occurrenceCount += event.repeat?.count?.toLong() ?: 1L
                             }
@@ -290,7 +295,8 @@ internal class ObservationExporter(
             }
             for (ref in attachmentRefs.values) {
                 checkActive(cancelled)
-                val bytes = store.readAttachment(ref.event, ref.id) ?: error("ATTACHMENT_CHANGED_DURING_EXPORT")
+                val bytes = readExportAttachment(ref.snapshot, ref.archiveGroup, ref.event, ref.id)
+                    ?: error("ATTACHMENT_CHANGED_DURING_EXPORT")
                 require(bytes.size.toLong() == ref.size)
                 digests += writeEntry(zip, ref.path) { it.write(bytes) }
             }
@@ -307,7 +313,7 @@ internal class ObservationExporter(
         // whose originally available bytes or event records were not actually exported.
         if (corruptCount > 0 || payloadOmitted || indexLimited) return null
         val cutoffs = ranges.values.filter { it.last != null }.associate {
-            it.sessionId to ObservationStore.ExportCutoff(it.lastLog, it.lastNode)
+            it.sessionId to ObservationStore.ExportCutoff(it.lastLog, it.lastNode, it.nodeGroups.toMap())
         }.toMutableMap()
         recovery.filter { it.recoveredEvents == 0 && it.corruptLines == 0 &&
             it.state in setOf(com.freedom.observation.api.ObservationExitState.EMPTY,
@@ -315,6 +321,15 @@ internal class ObservationExporter(
         }.forEach { cutoffs.putIfAbsent(it.sessionId, ObservationStore.ExportCutoff()) }
         return cutoffs
     }
+
+    private fun readExportAttachment(
+        snapshot: ObservationStore.SnapshotFile,
+        group: String,
+        event: ObservationEvent,
+        id: String
+    ): ByteArray? = if (group == "normal" && event.eventType == "PAGE_SNAPSHOT" && id == "node-tree")
+        snapshot.readNodeAttachment(event, id)
+    else store.readAttachment(event, id)
 
     private fun writeEntry(
         zip: ZipOutputStream,

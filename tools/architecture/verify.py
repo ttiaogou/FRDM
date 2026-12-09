@@ -1085,7 +1085,7 @@ def dynamic_browsing_boundary(root):
     assert len(re.findall(r"\bcreateDynamicBrowsingBusiness\s*\(", host_code)) == 1, "Dynamic browsing must have one process registration"
     assert re.search(r"runtimeImpl\.register\(\s*createDynamicBrowsingBusiness\(runtimeImpl,\s*runtimeImpl,\s*ocrOwner\)\s*\)", host_code), "Dynamic browsing not registered with existing capabilities"
     build = (module / "build.gradle.kts").read_text(encoding="utf-8")
-    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture", ":transactions", ":ocr"}, "Dynamic browsing dependency boundary"
+    assert set(re.findall(r'project\s*\(\s*"([^"]+)"', build)) == {":runtime", ":accessibility", ":gesture", ":transactions", ":ocr", ":reading"}, "Dynamic browsing dependency boundary"
     required = {module / "main" / name for name in ("DynamicFeed.kt", "DynamicBrowsingBusiness.kt")}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required == sources, "Dynamic browsing must own only list implementation"
@@ -1100,7 +1100,9 @@ def dynamic_browsing_boundary(root):
                     "com.freedom.transactions.dynamic.dynamicContentRegions", "com.freedom.transactions.dynamic.dynamicObstacles",
                     "com.freedom.transactions.dynamic.intersect", "com.freedom.transactions.dynamic.subtract",
                     "com.freedom.transactions.dynamic.valid", "com.freedom.transactions.dynamic.DynamicDetailTransaction",
-                    "com.freedom.transactions.dynamic.createDynamicDetailTransaction"
+                    "com.freedom.transactions.dynamic.createDynamicDetailTransaction",
+                    "com.freedom.reading.ReadingPolicy", "com.freedom.reading.ListReadingAction", "com.freedom.reading.ListReadingPlan",
+                    "com.freedom.transactions.navigation.createComponentReturn"
                 } or imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrPluginException"}, f"Dynamic browsing implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Dynamic browsing cannot own platform, storage or scheduler"
         if path.name == "DynamicBrowsingBusiness.kt":
@@ -1239,7 +1241,8 @@ def business_capability_boundary(root, paths):
             assert re.search(r"^internal class ComponentReturnImpl\b", source, re.M), "Component return implementation exposed"
         else:
             assert not re.search(r"\bComponentReturnImpl\b", source), f"Navigation implementation bypass: {path}"
-            if path not in {"transactions/dynamic/DynamicReadingTransaction.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt", "business/nearby-browse/main/NearbyBrowseBusiness.kt"}:
+            if path not in {"transactions/dynamic/DynamicReadingTransaction.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt",
+                            "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt", "business/nearby-browse/main/NearbyBrowseBusiness.kt"}:
                 assert not re.search(r"\b(?:ComponentReturn|createComponentReturn)\b", source), f"Component return access bypass: {path}"
         if path not in {"transactions/navigation/MessageInbox.kt", "business/private-messages/main/Inbox.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
             assert not re.search(r"\bmessageInboxWorkspace\b", source), f"Message inbox recognition bypass: {path}"
@@ -1291,7 +1294,7 @@ MODULE_DEPENDENCIES = {
     ":transactions": (":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"),
     ":private-messages": (":runtime", ":accessibility", ":gesture", ":transactions", ":conversation"),
     ":received-greetings": (":runtime", ":accessibility", ":conversation", ":gesture", ":transactions"),
-    ":dynamic-browsing": (":runtime", ":accessibility", ":gesture", ":transactions", ":ocr"),
+    ":dynamic-browsing": (":runtime", ":accessibility", ":gesture", ":transactions", ":ocr", ":reading"),
     ":nearby-browse": (":runtime", ":accessibility", ":transactions", ":gesture"),
     ":reading": (),
     ":ocr-plugin-api": (),

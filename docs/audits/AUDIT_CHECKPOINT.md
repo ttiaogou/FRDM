@@ -1,14 +1,48 @@
 # Main 检查点
 
-## NB-04 已授权收尾导航（候选 CI_PENDING）
-- 独立施工分支 work/nearby-nb01-20261209，基线 c1c407f06c7815c8ba6cca1235367e4db49571ec；用户授权公共运行层收尾连续性。此前 NB-01–03 及 NB-04 部分计时 CI 通过。最终统一整合，未修改 Main/AGENTS/规范。
-- 唯一根槽内有限两步导航：单击实际回执、声明目的页、精确续步控制、双击实际回执、新鲜目的页确认；30秒上限，普通交接/停止/撤权不变。无新增调度、租约或跨业务实现依赖。A03/B03 候选测试，待完整 CI 与真机；NB-05 删除模拟和最终整合待办。
+## NB-05 附近独立业务整合与退役反证（候选 CI_PENDING）
+- NB-01 至 NB-04 各阶段 CI 成功，最终 NB-04 a464f947e4a7626341f0ec2ea0a93fc99d4c6314 / 48423199891 success（CodeQL 与正式发布按临时分支配置跳过）。Main b3343a4822985c16c5c48207b5643c4324e19126 相对共同祖先新增20个提交；逐文件三方整合，保留其运行层、动态业务、阅读、无障碍及观测更新与规范，未写 Main。
+- 退役反证在独立 detached worktree 删除附近目录、宿主接线、构建及测试登记；保留公共资料及收尾导航能力、其他业务和既有保护，执行架构、全部剩余登记回归及真实 APK/DEX 反查。完整整合 CI / NB_RETIREMENT 待验证，真机 NOT_RUN，不核销。
 
-## NODE-R2 普通节点树与普通日志存储隔离（候选 CI_PENDING）
+## NODE-R3 导出与普通节点滚动解除反向限制（原候选与整合 CI_PASS / T14_PASS；Main CI_PENDING）
+- 基线 Main `e2abdcd6e142e0f6e4f2b9654fcd9d4575c8bfbb`，NODE-R2 候选 CI 48415147101 success，正式 Main 已推进（Main CI 48415945845 success）。已阅读 AGENTS、00/01/03/11/12/13/14/15及持续治理和业务保护规范；不修改规范、业务、采集、独立存储配额及统一ZIP协议。
+- 普通节点选定事件分片复用现有 Part 只读句柄；选定的不可变节点载荷按实际源文件共享只读句柄，导出两遍校验都从选定句柄读取，滚动删除后仍能读取原字节，禁止回退到新文件。原普通节点滚动不再受会话级pin限制；原日志/Incident pin保留，故障归档及数据隐私契约不变。单一生产导出，选定普通节点最多32记录/4MiB；已unlink但尚打开的原文件由系统临时保留至导出关闭，最多另占原选定4MiB，不增加滚动配额/持久化副本/队列。成功、失败、取消及初始化异常均释放。
+- 导出确认仅按实际导出的节点ID及原归档组清理；导出后提升到新Incident的节点不被早先normal导出消费。原日志序号前缀、SHA256和ZIP回读确认保留。选取和清理仍按原锁顺序协调，不承诺磁盘压力或短时锁协调下每份节点均保存。
+- B05 新增满环导出期间继续滚动、原字节两遍读取及确认不误删新尾部，新增已导出normal节点后来归入Incident的保护；原直接清理测试以真实节点身份及组传入等效断言。原候选 c637ae7a 的验证提交 dba3198b CI 48417328263 success，真实日志 OBS_T14_PASS；最新 Main ed008498（CI 48417397834 success）已新增17个提交，保留其全部生产代码、规则及测试登记；正式整合候选 bf875ae7e32c596d1a95823dbd083182dd19e8c4，验证提交 42558e567904cf61eb4a503baa214438a6758744 的 CI 48418427278 success；真实日志确认 OBS_T14_PASS，架构、全模块回归、编译边界、双APK构建签名与发布均通过，CodeQL按配置跳过。正式交付仅补记验证事实，不改变已验证生产代码与测试，不包含临时workflow；Main CI待核，真机NOT_RUN，不核销。
+
+## READ-R5 / GEST-R5 二次整合（CI_PASS，Main CI_PENDING）
+- 已验证联合提交 `4a494b4ffbaa4fe7bf8c30d5279a45f7fc386fae` CI 48415243469 success。提交前 Main 新增 NODE-R2 三个提交，最新 `e2abdcd6e142e0f6e4f2b9654fcd9d4575c8bfbb`。保留全部 NODE-R2 源码、三项回归及治理记录；二次整合 `a3eb30500c05682c710fa2adccadbbd9d51d2850` CI 48416296450 success：架构门禁、业务及动作安全回归、主程序与 OCR APK 构建和发布检查通过，CodeQL 按原配置跳过。用户授权合入，正式交付树恢复 Main 原 workflow（blob `07555b81b40e4e920f7143737487b5ff2ad0e82a`），生产代码及测试与已验证版本完全相同。正式 Main CI_PENDING，真机 NOT_RUN，不核销。
+
+## NODE-R2 普通节点树与普通日志存储隔离（候选 CI_PASS / 已合入 Main）
 - Main 基线 `67b3b501b0f2ea4ceeccc072ff97bde32fbdacdd`，基线 CI 48410104153 success。完整阅读 AGENTS、00/01/03/11/12/13/14/15、持续架构治理与业务保护规范；未修改规范、业务流程、截图采集或手势。
 - ObservationStore 普通日志与普通节点分别拥有滚动清单、物理字节配额、独立写锁与写入失败状态。日志8MiB/192分片、节点4MiB/32快照保持原各自上限；故障16MiB/192分片不改，总历史64MiB包含预留节点4MiB，文件数总限为各独立分片上限之和。保留现有目录与完整节点内容去重、旧载荷可读；普通写入不进入对方锁，不依赖对方剩余容量。原损失检查点由现有日志线程异步执行，节点线程不等待日志落盘。
 - 单一故障归档、时间线、事件ID/序号和统一ZIP不变。故障冻结/迟到转移、导出快照与清理、初始化封存等共享操作固定先取日志锁后取节点锁，不在节点锁内逆向获取日志锁；只有已确认故障的迟到节点才进入原故障归档。原会话级导出保护及导出可能阻止滚动尚未解除，属于NODE-R3；磁盘物理I/O仍共享，不声称每份节点都保存或设备压力完全隔离。
-- B05 新增3项独立失败边界：普通附件容量压力不淘汰节点、节点容量压力不淘汰普通证据且重启保留、双方正常写入在对方持锁时均可完成。原B05及所有门禁保留。源码候选CI_PENDING；真机NOT_RUN，未核销。临时验证配置不进入Main。
+- B05 新增3项独立失败边界：普通附件容量压力不淘汰节点、节点容量压力不淘汰普通证据且重启保留、双方正常写入在对方持锁时均可完成。原B05及所有门禁保留。候选CI 48415147101 success（架构、全模块回归、双APK构建及发布，CodeQL按配置跳过），正式候选 e2abdcd6 已正常推进Main，Main CI 48415945845 success；真机NOT_RUN，未核销。临时验证配置未进入Main。
+
+## READ-R5 / GEST-R5 首次联合整合验证（CI_PASS：4a494b4 / 48415243469）
+- 固定 Main `67b3b501b0f2ea4ceeccc072ff97bde32fbdacdd`（并行21提交），施工 `4634bf06461afb490ff7f1f88eb3dde5f6b115d6`（独立14提交，R4 CI 48413766937 success），共同基线 `8283f93aac5551bc3a9ac58be4c25edabd01855d`。基于 Main 保留 CAP-G/CAP-R/NODE-R 全部成果，仅合入 GEST 与 READ 差异。无障碍选定窗口复核、查询诊断与截图诊断并存；不复活已退役 targetWindows/截图查询准入槽；保留 Main 当前截图结果、独立观测存储和原隐私规则。测试登记按三方增删合并；临时 workflow 仅用于施工分支，最终合入时恢复 Main 原文件。
+- GEST-R1/R2 CI 48395967905、R3 48397378818、R4 48400078455、R4A 48401231914 success；READ-R1 48408850884、R2 48409745122、R3 48411276266、底部退役 48412476142、R4 48413766937 success。最终整合重新执行原架构门禁、全部登记回归、独立退役构建及 APK 配对构建签名。真机 NOT_RUN、附近业务未接入，Main 尚未写入。
+
+## READ-R4 到期导航附近入口（CI_PASS：4634bf0 / 48413766937）
+- 施工基线 `00f3d44ca5f6411492f61c6e05bc626ebb28f1f5`，底部退役 CI 48412476142 success。授权范围仅动态首页单向结束导航；第02分片增加明确授权，保持主业务自主准入、写权唯一、既有撤权与交接条件不变。无循环器、无附近接入或反向导航。
+- 真实脱敏 feed.tsv 的 home_page_layout/tablayout_id/ActionBar$Tab/附近 TextView 证明当前入口；定位当前可用标签区域并排除遮挡，不持固定坐标。实际选中附近的页面结构只证明导航到达，不代替附近业务准入。沿用 ComponentReturn 的安全提交、回执、真实回读；有下一业务注册时沿用 runtime.roundOutcomeOnHandoff，未注册时确认目标后 release COMPLETE。旧首页到期原地释放、ADMISSION_IDLE 及离开判定退役；不新增调度、公共接口或改 runtime。
+- B03 保留原闭环断言，补当前可见标签、遮挡、错误/不完整页面、完成手势但未到达不得释放、长详情正常返回后才导航、真实到达后释放及再次返回首页重新准入。A01 仅登记原公共导航调用点，其他边界不变。CI_PASS、真机 NOT_RUN、附近独立准入未实现；R5 整合候选。Main 不写入。
+
+## READ-R3 动态首页公共算法接入及旧游标退役（CI_PASS）
+- 原施工基线 `bc28bca686c2982b35590647377f1964c6e69d9b`，R2 CI 48409745122 success；R3 `856c6220cf9ff04c7c7bb19c1ca5cd1173a28cbd` CI 48411276266 success。底部退役基于该提交；并行 Main `67b3b501b0f2ea4ceeccc072ff97bde32fbdacdd`，不覆盖。
+- 首页一次抽取120000–300000ms，使用单调总时钟（含详情），消费 reading.listPlan；移除 FeedCursor、顺序卡片选择及视口变化后重置。按用户授权彻底删除 FeedBottomEvidence、底部双样本状态及消费分支；仅检查当前动作可用性，无法滑动不消耗该时隙、不提前完成，不新增刷新或补偿。首页唯一正常结束依据为本轮时间到期。个人动态底部结束规则不变。安全区域、选定行实时复核、手势回执/排空、未派发及父子授权保护不变；实际返回失败仅消费时间槽，不宣称成功、不重启轮次。由既有 runtime 唤醒，无独立调度器；到期无新阅读动作，等待实际详情返回与未决动作排空后按原 COMPLETE 释放。R4 候选已经接入附近入口导航，见上。
+- 新增唯一直接依赖 :reading，同步现有 A01 精确依赖及公开符号门禁和夹具，不放宽其他依赖或测试；旧游标顺序断言按授权替换为计划时序、允许重访、实际返回及时间到期，保留所有正向识别/遮挡/选定行复核/回执与完成不立即重准入断言。按授权退役 endRequiresFreshStableForwardEvidenceAndNonemptyList 的列表终点断言，替代为 temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit：同一不可滑动状态多次新鲜观察不消费动作，恢复后仍可执行；原空列表准入保护及到期完成保护保留。CI_PENDING、真机 NOT_RUN；R4、R5 待执行，Main 不写入。
+
+## READ-R2 个人动态接入验证（CI_PASS）
+- R1 固定提交 `71d86794fcde312f6530e86b93ec51da2c6d0ca9` CI 48408850884 success；Gradle reading/transactions 等全部登记回归已重新执行，Required Gradle test evidence passed；架构、主程序/OCR APK、发布检查成功，CodeQL 按原配置跳过。
+- 复核 PersonalDynamicTransaction 实际消费 listPlan、原业务数量公式、列表时钟、未派发动作保留及新鲜页面授权；原 ProfileTransaction 直接父权及公共详情返回不变。只补强现有 personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot 断言：长时间详情不消耗列表预算、返回后剩余列表时间独立耗尽、返回原资料页并反馈完成；不改生产代码、不增加用例名、不修改门禁。
+- 新增断言 CI_PENDING，真实设备 NOT_RUN；READ-R3 首页接入及旧游标退役待施工，R4 导航及 R5 整合待执行。Main 不写入。
+
+## READ-R1 公共列表阅读算法收敛（CI_PASS）
+- 施工基线 `413bd786465f59e5b36742e505fe76edd6d9b487`，GEST-R4A CI 48401231914 success；并行 Main `e7f586487aa8be30ced7f267c7db870136f83b71` 未覆盖。
+- `reading` 保留纯计算，listPlan 接收调用方有限预算，双方动作都能容纳时70%滑动/30%点击；仅一个动作可容纳时选该动作，不强制交替或追赶过期动作。个人动态公式、阈值、时钟及详情闭环保留，公式归属原 PersonalDynamicTransaction，旧 personalListPlan 与现有调用原子退役。原测试保护拆归对应所有者，新增权重与预算边界断言；无需新增模块、公共入口类或修改门禁。
+- CI_PENDING、设备 NOT_RUN；R2 验证个人动态，R3 首页接入并退役原游标，R4 另行处理导航契约及规范授权，R5 整合验证；不在本阶段修改首页或导航。未改规范，临时 CI 配置不得合入 Main。
+
 
 ## CAP-R5 集中回归、删除模拟与整合验收（CI_PENDING / T14_PENDING）
 - 仓库 ttiaogou/FRDM；Main 最新 e7f586487aa8be30ced7f267c7db870136f83b71，全部生产施工候选 bd9597279777ccafacded9e00e2ca05af399b7b2 相对 Main ahead 13 / behind 0，16个变更文件（9个生产、3个测试、4个治理/登记），无新增或删除生产文件、无非本专项业务流程变更、无 AGENTS/规范/workflow 差异。CAP-G1～G4 已在共同祖先，不重复合并。
@@ -664,7 +698,7 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 | V09 | A03 editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch；input confirmsEveryCumulativeWriteAndFinalText、detectsUserEditAtFinalCompareAndDuringDwell、targetLossAndUnknownWriteNeverTriggerAnotherWrite；共享 sendConfirmationRequiresNewStableOutgoingAfterExactTail、sameTextIsNotConfirmationWithoutStableIdentityAndExactRevision | 真机输入/真实发送 NOT_RUN |
 | V10 | A03 screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture；共享 modelRequestRebindsFreshSameConversationButRejectsChangedTargetOrRevocation、changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend、actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText；AI cancelledOrChangedContextStopsRetry；OCR cancellationTokenCannotRetireAnotherCallerOrItsSuccessor、lateRequestDiagnosticsCannotBorrowNewCorrelation | 实际截图+OCR行匹配、AI实时请求 BUSY 组合 NOT_RUN |
 | V11 | A04 faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage、concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure；A03 explicitFaultSceneUsesOnlyCurrentAuthorizedTargetAndRejectsChangedRevision、establishedChildGestureSurvivesContentButHandoffWaitsForPhysicalDrain；observation storageFailureDoesNotRejectOrBlockEventSubmission；原事实与故障取证失败不裁决业务 | 实际故障读与业务读竞争 NOT_RUN |
-| V12 | B01 readBoundaryImmediatelyReversesEvenAtStartup、unreadDirectionDoesNotDependOnRowIdentityOrActionability、unreadCountUsesOwnedBadgeAndFireCannotCreateUnread、physicalBottomFallsBackAndSelectsBottommostUnreadBeforeTop、historyStartsOnlyAfterOrdinaryTopAndCanSelectAnAlreadyReadVisit、completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords；B03 authorizedScrollWaitsForReceiptAndFreshViewport、cursorAdvancesOnlyAfterReturnAndDoesNotDeduplicateNewViewport、endRequiresFreshStableForwardEvidenceAndNonemptyList、completedVisitDoesNotImmediatelyReadmit；共享 profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions | 私聊/动态/资料页全实际调用链与事故复现 NOT_RUN；F11独立 |
+| V12 | B01 readBoundaryImmediatelyReversesEvenAtStartup、unreadDirectionDoesNotDependOnRowIdentityOrActionability、unreadCountUsesOwnedBadgeAndFireCannotCreateUnread、physicalBottomFallsBackAndSelectsBottommostUnreadBeforeTop、historyStartsOnlyAfterOrdinaryTopAndCanSelectAnAlreadyReadVisit、completeHistorySearchClearsAbsentVisitLocatorsAndRetainsAmbiguousRecords；B03 authorizedScrollWaitsForReceiptAndFreshViewport、scheduledClicksRequireReturnAndMayRevisitSameVisibleCard、temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit、completedVisitDoesNotImmediatelyReadmit；共享 profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions | 私聊/动态/资料页全实际调用链与事故复现 NOT_RUN；F11独立 |
 
 - 新增 A03 一项组合回归：真实 PublicRuntimeImpl、正向异主页面、测试平台端提交/回执、普通内容 revision 变化、继续段、未知回执排空与观察 sink 抛异常；验证旧子权/旧结果不可越权进入新业务，不假冒 Android 真实派发。原候选 `713de27710865b3a06336506ce9842f3b01e0c94` CI 48201464786 success，架构、全模块回归、真实编译拒绝、DB/PM退役、配对APK构建交付通过；整合基线 `891ced1f69db87b2d0fa61f9deeb5872c0d52c6f` CI 48210587975 success，保留其5个并行提交所有生产及测试成果；前次整合 `6ac9050080eac21dde676b37279a16a9e86b4695` CI 48213322531 success；最终组合基线 `3adb982e7c97dd5d3b24dcc6d4becb863a0155d8` 已合入 PM-R2（其候选 CI 48214413646 success，Main CI 48215921756 首次失败于既有 ObservationTest.persistentAdmissionEvidenceIsDecidedByObservationNotRuntime 的断言，失败任务已触发重跑，未修改观测实现或测试）。保留 PM-R2 全部生产源码和回归；F11 以独立 PM-R2 最新记录为准，不恢复其旧边界。最终组合后续修复复验见下；真机未测不核销。
 

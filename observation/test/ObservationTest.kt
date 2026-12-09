@@ -103,14 +103,15 @@ class ObservationTest {
     }
 
     /** Store-level fixture: no background timing or synthetic export delay is needed. */
-    private fun persistRollingNode(store: ObservationStore, session: String, sequence: Long, padding: Int = 0): ObservationEvent {
+    private fun persistRollingNode(store: ObservationStore, session: String, sequence: Long, padding: Int = 0,
+                                   scope: ObservationCorrelation = ObservationCorrelation()): ObservationEvent {
         val bytes = """{"class":"android.view.View","text":"page $sequence ${"x".repeat(padding)}","children":[]}""".toByteArray(Charsets.UTF_8)
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         val attachment = ObservationAttachment("node-tree", "node-tree.json", "application/json",
             bytes.size.toLong(), hash, AttachmentAvailability.AVAILABLE)
         val event = ObservationEvent(1, UUID.randomUUID().toString(), session, sequence, 100 + sequence, sequence,
             ObservationLevel.INFO, "runtime.foundation", "PAGE_SNAPSHOT", ObservationResult.SUCCESS, null, "",
-            ObservationCorrelation(pageIdentity = "page-$sequence", windowIdentity = "window-3"), null,
+            scope.copy(pageIdentity = "page-$sequence", windowIdentity = "window-3"), null,
             emptyMap(), null, null, null, listOf(attachment))
         val persisted = store.persistAttachments(event, mapOf("node-tree" to bytes))
         assertEquals("Node $sequence must retain its payload", AttachmentAvailability.AVAILABLE,
@@ -218,6 +219,82 @@ class ObservationTest {
         }
     }
 
+    @Test fun rollingNodesContinueWhileExportSnapshotIsOpen() {
+        val root = Files.createTempDirectory("obs-node-export-pressure").toFile()
+        try {
+            val store = ObservationStore(root)
+            val session = UUID.randomUUID().toString()
+            store.openSession(session)
+            val initial = (1L..32L).map { persistRollingNode(store, session, it) }
+            val firstBytes = checkNotNull(store.readAttachment(initial.first(), "node-tree"))
+            val snapshots = store.snapshotSessions()
+            val selected = try {
+                // Complete a full second ring while the first ring is still selected.
+                for (sequence in 33L..65L) persistRollingNode(store, session, sequence)
+                assertNull(store.readAttachment(initial.first(), "node-tree"))
+                val export = snapshots.single()
+                val events = export.records().map { it.event }.toList()
+                assertEquals(initial.map { it.eventId }, events.map { it.eventId })
+                assertArrayEquals(firstBytes, export.readNodeAttachment(events.first(), "node-tree"))
+                export.rewind()
+                assertEquals(initial.map { it.eventId }, export.records().map { it.event.eventId }.toList())
+                assertArrayEquals(firstBytes, export.readNodeAttachment(events.first(), "node-tree"))
+                assertTrue(events.all { export.readNodeAttachment(it, "node-tree") != null })
+                events
+            } finally {
+                snapshots.forEach { it.close() }
+            }
+            assertNull(snapshots.single().readNodeAttachment(initial.first(), "node-tree"))
+            assertTrue(store.purgeExported(mapOf(session to ObservationStore.ExportCutoff(
+                nodeSequence = 32L, nodeGroups = selected.associate { it.eventId to "normal" }))))
+            val retained = store.snapshotSessions().flatMap { snapshot ->
+                snapshot.use { it.records().map { line -> line.event }.toList() }
+            }
+            assertEquals((34L..65L).toList(), retained.filter { it.eventType == "PAGE_SNAPSHOT" }.map { it.sequence })
+            assertTrue(retained.all { store.readAttachment(it, "node-tree") != null })
+            store.sealSession()
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun exportOfNormalNodeCannotConsumeItsLaterFaultArchive() {
+        val root = Files.createTempDirectory("obs-export-node-promotion").toFile()
+        try {
+            val store = ObservationStore(root)
+            val session = UUID.randomUUID().toString()
+            store.openSession(session)
+            val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
+                transactionId = "child-1", windowIdentity = "window-3")
+            val node = persistRollingNode(store, session, 1L, scope = scope)
+            val bytes = checkNotNull(store.readAttachment(node, "node-tree"))
+            val selected = store.snapshotSessions().single()
+            val incident = ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64),
+                ObservationFailureClass.UNKNOWN, "PAGE_FAULT", firstSequence = 2L,
+                firstWallTimeMillis = 1_700_000_000_000L)
+            val fault = ObservationEvent(1, UUID.randomUUID().toString(), session, 2L,
+                1_700_000_000_000L, 2L, ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_FAULT", ObservationResult.FAILURE, null, "", scope, null, emptyMap(),
+                null, incident, null, emptyList())
+            selected.use {
+                assertTrue(store.append(store.prepareCycle(fault), false) is ObservationStore.AppendResult.Written)
+                assertEquals(listOf(node.eventId), it.records().map { line -> line.event.eventId }.toList())
+                assertArrayEquals(bytes, it.readNodeAttachment(node, "node-tree"))
+            }
+            assertTrue(store.purgeExported(mapOf(session to ObservationStore.ExportCutoff(
+                nodeSequence = 1L, nodeGroups = mapOf(node.eventId to "normal")))))
+            val archived = store.snapshotSessions().flatMap { snapshot ->
+                snapshot.use { it.records().toList() }
+            }
+            assertEquals(listOf(node.eventId, fault.eventId), archived.map { it.event.eventId })
+            assertTrue(archived.all { it.archiveGroup.startsWith("incidents/") })
+            assertArrayEquals(bytes, store.readAttachment(node, "node-tree"))
+            store.sealSession()
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun repeatedNodeBytesSharePhysicalStorageAndSurviveRollingAndExportPrefixCleanup() {
         val root = Files.createTempDirectory("obs-shared-normal-nodes").toFile()
         val observation = Observation(root, FakeClock())
@@ -315,7 +392,8 @@ class ObservationTest {
             assertEquals(1, frozen.listFiles().orEmpty().count { it.name.startsWith("attachment-") })
             assertEquals(1, File(root, "normal").listFiles().orEmpty().count { it.name.startsWith("attachment-") })
             for (event in listOf(first, second, unrelated)) assertArrayEquals(bytes, store.readAttachment(event, "node-tree"))
-            assertTrue(store.purgeExported(mapOf(session to ObservationStore.ExportCutoff(nodeSequence = 1))))
+            assertTrue(store.purgeExported(mapOf(session to ObservationStore.ExportCutoff(nodeSequence = 1,
+                nodeGroups = mapOf(first.eventId to "incidents/${frozen.name}")))))
             assertEquals(1, frozen.listFiles().orEmpty().count { it.name.startsWith("attachment-") })
             assertArrayEquals(bytes, store.readAttachment(second, "node-tree"))
             store.sealSession()
@@ -323,7 +401,8 @@ class ObservationTest {
             restored.openSession(UUID.randomUUID().toString())
             assertArrayEquals(bytes, restored.readAttachment(second, "node-tree"))
             assertArrayEquals(bytes, restored.readAttachment(unrelated, "node-tree"))
-            assertTrue(restored.purgeExported(mapOf(session to ObservationStore.ExportCutoff(nodeSequence = 3))))
+            assertTrue(restored.purgeExported(mapOf(session to ObservationStore.ExportCutoff(nodeSequence = 3,
+                nodeGroups = mapOf(second.eventId to "incidents/${frozen.name}", unrelated.eventId to "normal")))))
             assertTrue(File(root, "normal").listFiles().orEmpty().none { it.name.startsWith("attachment-") })
             assertTrue(frozen.listFiles().orEmpty().none { it.name.startsWith("attachment-") })
             restored.sealSession()

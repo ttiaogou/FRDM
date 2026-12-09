@@ -35,10 +35,24 @@ internal data class DynamicFeed(
     val scrollable: Boolean,
     val loading: Boolean
 ) {
+    /** Reconfirm only the selected row in this viewport. Never match a different slot
+     * or reuse old touch geometry, and never turn this evidence into content history. */
+    fun regionsFor(selected: DynamicCard, selectedShape: FeedShape): List<ScreenBounds>? {
+        val slot = selected.slot
+        val previousRow = selectedShape.rows.getOrNull(slot) ?: return null
+        val previousProjection = selectedShape.projection.getOrNull(slot) ?: return null
+        if (shape.rows.getOrNull(slot) != previousRow ||
+            shape.projection.getOrNull(slot) != previousProjection
+        ) {
+            return if (loading) emptyList() else null
+        }
+        return cards.singleOrNull { it.slot == slot }?.safeRegions.orEmpty()
+    }
+
     companion object {
         // The selected main tab and selected dynamic category establish the
         // foreground business, not the usability of their controls.
-        private fun homePager(page: PageSnapshot): NodeSnapshot? {
+        private fun homePager(page: PageSnapshot, requiredLabel: String = "动态"): NodeSnapshot? {
             if (page.partialReason != null || !page.window.isActive || page.window.packageName != MOMO ||
                 page.nodes.nodes().any { it.truncated }) return null
             val nodes = page.nodes.nodes().toList()
@@ -50,8 +64,9 @@ internal data class DynamicFeed(
             val active = titles.singleOrNull { it.selected } ?: return null
             val label = active.text?.takeIf { it.isNotBlank() }
             if (label != null) {
-                if (label != "动态") return null
+                if (label != requiredLabel) return null
             } else {
+                if (requiredLabel != "动态") return null
                 // A textless snapshot still has the observed selected first-tab structure.
                 val firstTab = tabs.nodes().firstOrNull { it.kind("ActionBar\$Tab") }
                 if (titles.firstOrNull() !== active || firstTab?.nodes()?.any { it === active } != true) return null
@@ -60,6 +75,28 @@ internal data class DynamicFeed(
         }
 
         fun matches(page: PageSnapshot): Boolean = homePager(page) != null
+
+        // Navigation arrival only; nearby's future business owns its own admission.
+        fun nearbySelected(page: PageSnapshot): Boolean = homePager(page, "附近") != null
+
+        fun nearbyControl(page: PageSnapshot): ScreenBounds? {
+            if (!matches(page)) return null
+            val home = page.nodes.nodes().singleOrNull { it.id("home_page_layout") } ?: return null
+            val tabs = home.nodes().singleOrNull { it.id("tablayout_id") && it.usable() } ?: return null
+            val tab = tabs.nodes().singleOrNull { candidate ->
+                candidate.kind("ActionBar\$Tab") && candidate.usable() && candidate.clickable &&
+                    !candidate.selected && candidate.nodes().singleOrNull {
+                        it.id("tab_title") && it.kind("TextView") && it.text == "附近" &&
+                            it.usable() && !it.selected && candidate.bounds.intersect(it.bounds) == it.bounds
+                    } != null
+            } ?: return null
+            val region = tab.bounds.intersect(tabs.bounds)?.intersect(page.window.bounds) ?: return null
+            if (region != tab.bounds) return null
+            return dynamicObstacles(page.nodes, tab, region).fold(listOf(region)) { areas, cut ->
+                areas.flatMap { it.subtract(cut) }
+            }.filter { it.right - it.left > 2 && it.bottom - it.top > 2 }
+                .maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
+        }
 
         /** Operational geometry; absence never revokes the structural page identity. */
         fun read(page: PageSnapshot): DynamicFeed? {
@@ -103,21 +140,6 @@ internal data class DynamicFeed(
                 }),
                 list.canScrollForward.takeIf { list.enabled }, list.scrollable && list.enabled,
                 list.nodes().any { it.kind("ProgressBar") && it.visibleRegion() })
-        }
-
-        fun confirmedDeparture(page: PageSnapshot): Boolean {
-            if (page.partialReason != null || !page.window.isActive || page.nodes.nodes().any { it.truncated }) return false
-            if (page.window.packageName != MOMO) return true
-            val bottom = page.nodes.nodes().singleOrNull { it.id("maintab_bottom_container") }
-            val homeTab = bottom?.nodes()?.singleOrNull { it.id("maintab_layout_nearby") }
-            if (homeTab != null && !homeTab.selected && bottom.nodes().any {
-                    it.selected && it.id("tab_item_tv_label")
-                }) return true
-            val home = page.nodes.nodes().singleOrNull { it.id("home_page_layout") && it.kind("ViewGroup") } ?: return false
-            val tabs = home.nodes().singleOrNull { it.id("tablayout_id") } ?: return false
-            val titles = tabs.nodes().filter { it.id("tab_title") && it.kind("TextView") }.toList()
-            val selected = titles.singleOrNull { it.selected } ?: return false
-            return selected.text?.takeIf { it.isNotBlank() }?.let { it != "动态" } ?: (selected !== titles.firstOrNull())
         }
 
     }

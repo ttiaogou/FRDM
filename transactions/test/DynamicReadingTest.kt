@@ -25,6 +25,8 @@ import com.freedom.runtime.api.RuntimeGeneration
 import org.junit.Test
 import java.lang.reflect.Proxy
 import kotlin.random.Random
+import com.freedom.reading.ListReadingAction
+import com.freedom.reading.ReadingPolicy
 
 class DynamicReadingTest {
     private val window = ScreenBounds(0, 0, 720, 1600)
@@ -165,10 +167,15 @@ class DynamicReadingTest {
             return hasHome(page.nodes)
         }
         var active = true
+        var entryArrives = true
+        var targetRegions: List<ScreenBounds>? = listOf(ScreenBounds(30, 302, 690, 343))
         var outcome: ChildResult? = null
         var modifyDetail: (NodeSnapshot) -> NodeSnapshot = { it }
         val faults = mutableListOf<String>()
+        val confirmedFaults = mutableListOf<String>()
         val requests = mutableListOf<GestureIntentRequest>()
+        var swipeStatus = GestureStatus.COMPLETED
+        var rejectSwipe = false
         lateinit var child: DynamicReadingTransaction
         lateinit var auth: ChildAuthorization
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
@@ -190,7 +197,7 @@ class DynamicReadingTest {
                     if (intent is GestureIntent.Tap) {
                         val source = evidence?.let(DynamicReadingPage::read)
                         scene = when {
-                            scene == "feed" -> detail
+                            scene == "feed" -> if (entryArrives) detail else "feed"
                             source?.commentControl?.let {
                                 intent.targetBounds.left == it.left && intent.targetBounds.top == it.top &&
                                     intent.targetBounds.right == it.right && intent.targetBounds.bottom == it.bottom
@@ -202,8 +209,14 @@ class DynamicReadingTest {
                             else -> error("Unexpected component click")
                         }
                     }
-                    child.onActionResult(RuntimeActionReceipt(auth, args[1] as Long, GestureResult(request.id, GestureStatus.COMPLETED)))
-                    ActionResult.Submitted(request.id)
+                    val swipe = intent is GestureIntent.HorizontalPagingSwipe || intent is GestureIntent.VerticalSwipe
+                    if (swipe && rejectSwipe) {
+                        ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
+                    } else {
+                        val status = if (swipe) swipeStatus else GestureStatus.COMPLETED
+                        child.onActionResult(RuntimeActionReceipt(auth, args[1] as Long, GestureResult(request.id, status)))
+                        ActionResult.Submitted(request.id)
+                    }
                 }
                 "completeChild" -> {
                     check(args[0] === auth && args[1] == evidence?.version && scene == "feed")
@@ -211,7 +224,11 @@ class DynamicReadingTest {
                     active = false
                     true
                 }
-                "reportPageFact" -> { faults += args[1] as String; Unit }
+                "reportPageFact" -> {
+                    faults += args[1] as String
+                    if (args[2] == true) confirmedFaults += args[1] as String
+                    Unit
+                }
                 "reportWaitFact" -> Unit
                 else -> error("Unexpected detail runtime call")
             }
@@ -235,7 +252,7 @@ class DynamicReadingTest {
                 DynamicText(capture, ocr, elapsedMs = { now })
             }
             child = DynamicReadingTransaction(runtime, text, ::atOrigin,
-                { page -> if (atOrigin(page)) listOf(ScreenBounds(30, 302, 690, 343)) else emptyList() },
+                { page -> if (atOrigin(page)) targetRegions else emptyList() },
                 clock = { now }, random = Random(7))
             auth = ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
                 RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
@@ -302,6 +319,83 @@ class DynamicReadingTest {
         h.advance()
         check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
         check(h.faults.all { it == "DYNAMIC_CAPTURE_UNAVAILABLE" })
+    }
+
+    private fun DetailHarness.startAtFirstImage() {
+        modifyDetail = { root -> root.transform { node ->
+            if (node.viewId?.endsWith("/include_feed_tv_index") == true) node.copyNode(text = "1/9")
+            else if (node.viewId?.endsWith("/include_feed_tv_comment") == true) node.copyNode(text = "评论")
+            else node
+        } }
+        advance()
+    }
+
+    private fun DetailHarness.swipes() = requests.filter { it.intent is GestureIntent.HorizontalPagingSwipe }
+
+    private fun DetailHarness.advanceUntilSwipes(count: Int) {
+        repeat(100) {
+            if (swipes().size >= count) return
+            now += advance() ?: 500L
+        }
+        check(swipes().size >= count)
+    }
+
+    @Test fun undispatchedReadingActionRetainsCurrentTimeSlot() {
+        for (reject in listOf(false, true)) {
+            val h = DetailHarness("image-rich")
+            h.startAtFirstImage()
+            h.rejectSwipe = reject
+            h.swipeStatus = GestureStatus.NOT_DISPATCHED
+            h.advanceUntilSwipes(1)
+            h.rejectSwipe = false
+            h.swipeStatus = GestureStatus.COMPLETED
+            // A rejected submission and a NOT_DISPATCHED receipt both retain
+            // the current slot. The fake clock stays inside that same slot.
+            repeat(2) { if (h.swipes().size == 1) h.advance() }
+            check(h.swipes().size == 2)
+            check(h.confirmedFaults.isEmpty())
+            h.now += 60_000L
+            h.advance()
+            check(h.swipes().size == 2)
+        }
+    }
+
+    @Test fun unchangedImageDoesNotInvalidateLaterScheduledTurns() {
+        val h = DetailHarness("image-rich")
+        h.startAtFirstImage()
+        h.advanceUntilSwipes(1)
+        // The runtime returns COMPLETED, but all fresh snapshots still say 1/9.
+        h.advanceUntilSwipes(2)
+        val turns = h.swipes().map { it.intent as GestureIntent.HorizontalPagingSwipe }
+        check(turns.size == 2 && turns[0].direction == turns[1].direction)
+        check(h.confirmedFaults == listOf("DYNAMIC_HORIZONTAL_NO_PROGRESS"))
+        h.now += 60_000L
+        h.advance()
+        check(h.swipes().size == 2)
+    }
+
+    @Test fun changedTargetReportsFailureWithoutDispatchAndTemporaryAbsenceDoesNotFail() {
+        val h = DetailHarness("video")
+        h.targetRegions = emptyList()
+        h.advance()
+        check(h.requests.isEmpty() && h.outcome == null)
+        h.targetRegions = null
+        h.advance()
+        check(h.requests.isEmpty())
+        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_CHANGED"))
+    }
+
+    @Test fun completedEntryWithoutArrivalPreservesActualFailureReason() {
+        val h = DetailHarness("video")
+        h.entryArrives = false
+        h.advance()
+        h.advance()
+        check(h.requests.size == 1 && h.outcome == null)
+        h.now += 600L
+        h.advance()
+        check(h.requests.size == 1)
+        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_COMPLETED_NO_PROGRESS"))
+        check("DYNAMIC_ENTRY_NO_PROGRESS" in h.faults)
     }
 
     @Test fun ocrPreparationDoesNotConsumeApprovedReadingInterval() {
@@ -404,6 +498,188 @@ class DynamicReadingTest {
             check(PersonalFeed.read(profileSnapshot("动态18", true, marker))?.end == true)
             check(PersonalFeed.read(profileSnapshot("动态18", true, marker, outside = true))?.end == false)
         }
+    }
+
+    private inner class PersonalHarness(firstAction: ListReadingAction) {
+        private val seed = (0..1000).first {
+            ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(it)).actions.firstOrNull()?.action == firstAction
+        }
+        val plan = ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(seed))
+        var now = 1000L
+        var selected = false
+        var entryStatus = GestureStatus.COMPLETED
+        var swipeStatus = GestureStatus.COMPLETED
+        var rejectSwipe = false
+        var blockScroll = false
+        var blockContent = false
+        var hideList = false
+        var rejectChild = false
+        var grants = 0
+        var outcome: ChildResult? = null
+        var locate: ((PageSnapshot) -> List<ScreenBounds>?)? = null
+        var sourceMatches: ((PageSnapshot) -> Boolean)? = null
+        var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
+        var detailAuth: ChildAuthorization? = null
+        private var version = 0L
+        private var currentPage: PageSnapshot? = null
+        val requests = mutableListOf<GestureIntentRequest>()
+        val faults = mutableListOf<String>()
+        lateinit var visit: PersonalDynamicTransaction
+        lateinit var auth: ChildAuthorization
+        private fun authorization(id: String) = ChildAuthorization::class.java.getDeclaredConstructor(
+            String::class.java, String::class.java, RuntimeGeneration::class.java,
+            String::class.java, String::class.java, String::class.java
+        ).newInstance("root", id, RuntimeGeneration(1), "greetings", id, "task")
+        fun page(): PageSnapshot {
+            val root = profileSnapshot("动态18", selected).nodes.transform { node ->
+                if (node.isList()) {
+                    when {
+                        hideList -> node.copyNode(visible = false)
+                        else -> node.copyNode(
+                            children = if (blockContent) emptyList() else node.children,
+                            scrollable = !blockScroll
+                        )
+                    }
+                } else node
+            }
+            return snapshot(root, ++version, now)
+        }
+        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "isCurrent" -> outcome == null && args[0] === (detailAuth ?: auth)
+                "isPageCurrent" -> outcome == null && args[0] === (detailAuth ?: auth) && args[1] === currentPage
+                "refreshPage" -> AccessibilityReadResult.Success(page().also { currentPage = it })
+                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                "submitAction" -> {
+                    check(args[0] === auth && args[1] == currentPage?.version)
+                    val request = args[2] as GestureIntentRequest
+                    requests += request
+                    val tap = request.intent is GestureIntent.Tap
+                    if (!tap && rejectSwipe) ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
+                    else {
+                        val status = if (tap) entryStatus else swipeStatus
+                        if (tap && status == GestureStatus.COMPLETED) selected = !selected
+                        visit.onActionResult(RuntimeActionReceipt(auth, args[1] as Long,
+                            GestureResult(request.id, status)))
+                        ActionResult.Submitted(request.id)
+                    }
+                }
+                "authorizeChild" -> {
+                    check(args[0] === auth && args[1] == currentPage?.version)
+                    if (rejectChild) null else {
+                        val detail = args[2] as DynamicDetailTransaction
+                        @Suppress("UNCHECKED_CAST")
+                        val result = args[3] as (ChildAuthorization, ChildResult) -> Unit
+                        callback = result
+                        grants++
+                        authorization(detail.id).also { detailAuth = it }
+                    }
+                }
+                "completeChild" -> {
+                    check(args[0] === auth && args[1] == currentPage?.version && !selected)
+                    outcome = args[2] as ChildResult
+                    true
+                }
+                "reportPageFact" -> { if (args[2] == true) faults += args[1] as String; Unit }
+                "reportWaitFact" -> Unit
+                else -> error("Unexpected personal runtime call: ${method.name}")
+            }
+        } as PublicRuntime
+        init {
+            visit = PersonalDynamicTransaction(runtime, 18, 1,
+                { com.freedom.transactions.profile.profileSurface(it) != null },
+                { source, regions ->
+                    sourceMatches = source
+                    locate = regions
+                    object : DynamicDetailTransaction {
+                        override val id = "test-detail"
+                        override fun execute(auth: ChildAuthorization): Long? = null
+                    }
+                }, clock = { now }, random = Random(seed))
+            auth = authorization(visit.id)
+        }
+        fun advance() = visit.execute(auth)
+        fun firstDue() { now = 1000L + plan.actions.first().timing.startOffsetMs }
+        fun swipes() = requests.count { it.intent is GestureIntent.VerticalSwipe }
+    }
+
+    @Test fun personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity() {
+        for (reject in listOf(false, true)) {
+            val h = PersonalHarness(ListReadingAction.SWIPE)
+            h.entryStatus = GestureStatus.NOT_DISPATCHED
+            h.advance()
+            check(!h.selected && h.outcome == null && h.requests.size == 1)
+            h.entryStatus = GestureStatus.COMPLETED
+            h.advance()
+            check(h.selected && h.outcome == null && h.requests.size == 2)
+            h.firstDue()
+            h.blockScroll = true
+            h.advance()
+            check(h.swipes() == 0)
+            h.blockScroll = false
+            h.rejectSwipe = reject
+            h.swipeStatus = GestureStatus.NOT_DISPATCHED
+            h.advance()
+            check(h.swipes() == 1)
+            h.rejectSwipe = false
+            h.swipeStatus = GestureStatus.COMPLETED
+            h.advance()
+            check(h.swipes() == 2)
+            h.advance()
+            check(h.swipes() == 2 && h.faults.isEmpty())
+            h.now = 1000L + h.plan.totalMs
+            h.advance()
+            check(h.swipes() == 2 && h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        }
+    }
+
+    @Test fun personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot() {
+        val h = PersonalHarness(ListReadingAction.CLICK)
+        h.advance()
+        h.firstDue()
+        h.blockContent = true
+        h.advance()
+        check(h.grants == 0)
+        h.blockContent = false
+        h.rejectChild = true
+        h.advance()
+        check(h.grants == 0)
+        h.rejectChild = false
+        h.advance()
+        check(h.grants == 1)
+        h.hideList = true
+        val temporary = h.page()
+        check(checkNotNull(h.sourceMatches)(temporary))
+        check(checkNotNull(h.locate)(temporary) == emptyList<ScreenBounds>())
+        h.advance()
+        check(h.grants == 1)
+        h.hideList = false
+        val restored = h.page()
+        check(checkNotNull(h.locate)(restored)?.isNotEmpty() == true)
+        // A long detail visit must not consume the parent list's active reading budget.
+        h.now += h.plan.totalMs + 60_000L
+        h.advance()
+        check(h.grants == 1 && h.outcome == null)
+        val owner = checkNotNull(h.detailAuth)
+        h.detailAuth = null
+        checkNotNull(h.callback)(owner, ChildResult(ChildResult.Status.COMPLETED, true))
+        h.advance()
+        check(h.grants == 1 && h.selected && h.outcome == null)
+        // Exhaust only the remaining list time, then verify the real parent-return path.
+        h.now += h.plan.totalMs - h.plan.actions.first().timing.startOffsetMs
+        h.advance()
+        check(h.grants == 1 && !h.selected)
+        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+    }
+
+    @Test fun personalListBudgetIsLogarithmic() {
+        val counts = listOf(11, 20, 50, 100, 500, 1000)
+        val expected = listOf(10762L, 15545L, 22876L, 28421L, 41296L, 46841L)
+        for ((count, budget) in counts.zip(expected)) {
+            check(kotlin.math.abs(personalListReadingTime(count) - budget) <= 1)
+        }
+        check(runCatching { personalListReadingTime(10) }.isFailure)
     }
 
     @Test fun personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime() {

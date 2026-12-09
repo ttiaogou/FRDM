@@ -23,5 +23,6 @@ dependencies {
     implementation(project(":gesture"))
     implementation(project(":transactions"))
     implementation(project(":ocr"))
+    implementation(project(":reading"))
     testImplementation("junit:junit:4.13.2")
 }

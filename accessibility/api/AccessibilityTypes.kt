@@ -136,9 +136,14 @@ sealed interface AccessibilityReadResult<out T> {
         val reason: ReadRejection,
         val obstruction: WindowObstruction? = null,
         val captureStage: CaptureStage? = null,
-        val screenshotErrorCode: Int? = null
+        val screenshotErrorCode: Int? = null,
+        val queryStage: String? = null
     ) : AccessibilityReadResult<Nothing>
 }
+
+/** Fixed diagnostic codes, never business admission or permission. */
+internal enum class QueryOperation { ACTIVE_WINDOW, NODE_SNAPSHOT, ACTION_WINDOW, EDITOR }
+internal enum class QueryStage { ADMISSION, PRE_READ_SCOPE, WINDOW_SELECTION, ROOT_IDENTITY, TREE_TRAVERSAL, WINDOW_RECHECK, POST_READ_SCOPE, PLATFORM_CALL, QUERY }
 
 /** Read-only fault evidence is distinct from the existing business image contract. */
 enum class CapturePurpose { BUSINESS, FAULT_EVIDENCE }
@@ -302,7 +307,9 @@ data class AccessibilityDiagnostic(
     val capturePurpose: CapturePurpose? = null,
     val captureStage: CaptureStage? = null,
     val screenshotErrorCode: Int? = null,
-    val requestedWindowId: Int? = null
+    val requestedWindowId: Int? = null,
+    val queryOperation: String? = null,
+    val queryStage: String? = null
 ) {
     // The service emits this fact at its actual configuration exception boundary.
     // Query outcomes remain diagnostic; runtime owns its page-supply fault report.

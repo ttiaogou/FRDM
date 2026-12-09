@@ -225,6 +225,12 @@ class FreedomApplication : Application() {
             fact.configurationGeneration?.let { attributes["configuration_generation"] = it.toString() }
             fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
             fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
+            fact.gestureKind?.let { attributes["gesture_kind"] = it }
+            fact.gestureDirection?.let { attributes["gesture_direction"] = it }
+            fact.gestureBounds?.let { attributes["requested_gesture_bounds"] = with(it) { "$left,$top,$right,$bottom" } }
+            fact.gestureDurationMs?.let { attributes["requested_gesture_duration_ms"] = it.toString() }
+            fact.gestureStatus?.let { attributes["gesture_status"] = it.name }
+            fact.gestureReason?.let { attributes["gesture_reason"] = it }
             fact.childResultStatus?.let { attributes["child_result_status"] = it.name }
             fact.faultSeries?.let { attributes["fault_series"] = it }
             fact.faultBoundary?.let { attributes["fault_boundary"] = it }
@@ -368,6 +374,8 @@ class FreedomApplication : Application() {
                 "configuration_generation" to fact.configurationGeneration.toString(),
                 "count" to fact.count.toString()
             )
+            fact.queryOperation?.let { attributes["query_operation"] = it }
+            fact.queryStage?.let { attributes["query_stage"] = it }
             fact.capturePurpose?.let { attributes["capture_purpose"] = it.name }
             fact.captureStage?.let { attributes["screenshot_stage"] = it.name }
             fact.screenshotErrorCode?.let { attributes["screenshot_error_code"] = it.toString() }

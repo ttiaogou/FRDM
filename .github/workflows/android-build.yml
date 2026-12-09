@@ -200,6 +200,9 @@ jobs:
       - name: Verify merged accessibility registration
         if: ${{ matrix.target == 'app' || matrix.target == 'paired' }}
         run: python3 tools/architecture/verify.py --apk app/build/outputs/apk/debug/app-debug.apk
+      - name: NB isolated retirement build and regression
+        if: ${{ matrix.target == 'app' || matrix.target == 'paired' }}
+        run: python3 docs/tasks/active/nearby-browse/verify-retirement.py
       - name: Verify paired APK signatures and record delivery evidence
         shell: bash
         env:

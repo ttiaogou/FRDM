@@ -87,6 +87,7 @@ internal class ObservationStore(
     class SnapshotFile(
         val sessionId: String,
         private val parts: List<Part>,
+        private val nodePayloads: Map<String, FileInputStream>,
         val sealed: Boolean,
         val losses: List<Long>?,
         private val release: () -> Unit
@@ -96,6 +97,16 @@ internal class ObservationStore(
         val archiveGroups = parts.map { it.archiveGroup }.toSet()
 
         fun rewind() = parts.forEach { it.rewind() }
+
+        /** Read only the original ordinary-node payload selected for this export.
+         * Open file descriptors retain the actual immutable bytes even after rolling unlink. */
+        fun readNodeAttachment(event: ObservationEvent, id: String): ByteArray? = runCatching {
+            if (closed.get() || event.processSessionId != sessionId || id != "node-tree") return@runCatching null
+            val item = event.attachments.single { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE }
+            val stream = nodePayloads[event.eventId] ?: return@runCatching null
+            stream.channel.position(0)
+            readVerifiedAttachment(stream, item)
+        }.getOrNull()
 
         /** Merge one head per ordered file, not all events in memory. No JSON parsing on the eviction path. */
         fun records(
@@ -123,6 +134,7 @@ internal class ObservationStore(
         override fun close() {
             if (closed.compareAndSet(false, true)) try {
                 parts.forEach { runCatching { it.close() } }
+                nodePayloads.values.toSet().forEach { runCatching { it.close() } }
             } finally {
                 release()
             }
@@ -130,9 +142,20 @@ internal class ObservationStore(
     }
 
     // Each independently ordered lane has its own verified export prefix.
-    data class ExportCutoff(val logSequence: Long = 0, val nodeSequence: Long = 0) {
+    data class ExportCutoff(
+        val logSequence: Long = 0,
+        val nodeSequence: Long = 0,
+        val nodeGroups: Map<String, String> = emptyMap()
+    ) {
         fun forEvent(event: ObservationEvent): Long =
             if (event.eventType == "PAGE_SNAPSHOT") nodeSequence else logSequence
+
+        // A node may have moved from the normal ring into a new incident since
+        // export selection. The earlier normal export does not consume that archive.
+        fun includes(event: ObservationEvent, archiveGroup: String): Boolean =
+            if (event.eventType == "PAGE_SNAPSHOT") event.sequence <= nodeSequence &&
+                nodeGroups[event.eventId] == archiveGroup
+            else event.sequence <= logSequence
     }
 
     sealed class AppendResult {
@@ -728,7 +751,7 @@ internal class ObservationStore(
         fun fits() = nodeBytes + incoming <= NODE_BUDGET &&
             nodeParts.size + (if (newPart) 1 else 0) <= MAX_NODE_PARTS
         while (!fits()) {
-            val victim = nodeParts.filterNot { pinnedPart(it.file) }.minWithOrNull(
+            val victim = nodeParts.minWithOrNull(
                 compareBy<Segment> { it.file.lastModified() }.thenBy { it.lastSequence }) ?: return false
             if (!deletePart(victim.file, pendingPayload)) return false
             nodeParts.remove(victim)
@@ -947,18 +970,7 @@ internal class ObservationStore(
                     open(findAttachmentFile(event, item))
                 } else open(findAttachmentFile(event, item))
             } ?: return@runCatching null
-            val bytes = stream.use { stream ->
-                val buffer = ByteArray(item.sizeBytes.toInt())
-                var offset = 0
-                while (offset < buffer.size) {
-                    val count = stream.read(buffer, offset, buffer.size - offset)
-                    if (count < 0) return@runCatching null
-                    offset += count
-                }
-                if (stream.read() != -1) return@runCatching null
-                buffer
-            }
-            if (sha256(bytes).equals(item.sha256, ignoreCase = true)) bytes else null
+            stream.use { readVerifiedAttachment(it, item) }
         }.getOrNull()
 
     // Only an actual Incident can establish fault ownership. Priority and
@@ -1010,7 +1022,7 @@ internal class ObservationStore(
                     while (true) {
                         val line = part.next(directory.name, false, {}, { corrupt = true }) ?: break
                         val event = line.event
-                        if (event.sequence <= cutoff.forEvent(event)) {
+                        if (cutoff.includes(event, part.archiveGroup)) {
                             removed += event.eventId
                             event.attachments.filter { it.availability == AttachmentAvailability.AVAILABLE }.forEach {
                                 findAttachmentFile(event, it)?.let(payloads::add)
@@ -1083,7 +1095,7 @@ internal class ObservationStore(
         val snapshots = ArrayList<SnapshotFile>()
         try {
             for (directory in sessions().sortedBy { it.lastModified() }) {
-                if (eventFiles(directory).isNotEmpty()) snapshots += snapshot(directory)
+                if (eventFiles(directory).isNotEmpty()) snapshots += snapshot(directory, retainNodePayloads = true)
             }
             snapshots
         } catch (error: Exception) {
@@ -1092,8 +1104,10 @@ internal class ObservationStore(
         }
     }
 
-    private fun snapshot(directory: File): SnapshotFile {
+    private fun snapshot(directory: File, retainNodePayloads: Boolean = false): SnapshotFile {
         val parts = ArrayList<Part>()
+        val nodePayloads = LinkedHashMap<String, FileInputStream>()
+        val openedPayloads = LinkedHashMap<File, FileInputStream>()
         val id = directory.name
         try {
             val files = eventFiles(directory)
@@ -1102,6 +1116,20 @@ internal class ObservationStore(
                 val safe = checkedFile(requireNotNull(file.parentFile), file)
                 require(safe.isFile)
                 parts += Part(safe, safe.length())
+                if (retainNodePayloads && safe.parentFile == normalRoot && isNodePart(safe)) {
+                    val event = nodePartEvent(safe) ?: continue
+                    val item = event.attachments.singleOrNull {
+                        it.attachmentId == "node-tree" && it.availability == AttachmentAvailability.AVAILABLE
+                    } ?: continue
+                    val payload = snapshotPayload(normalRoot, event, item)
+                    // Missing/corrupt bytes remain explicitly unavailable to the exporter;
+                    // never resolve a new live pathname as a substitute.
+                    if (item.sizeBytes !in 0..Observation.MAX_ATTACHMENT_BYTES ||
+                        !payload.isFile || payload.length() != item.sizeBytes) continue
+                    val stream = openedPayloads[payload] ?: runCatching { payload.inputStream() }.getOrNull()
+                        ?.also { openedPayloads[payload] = it } ?: continue
+                    nodePayloads[event.eventId] = stream
+                }
             }
             val loss = checkedFile(directory, File(directory, "losses.csv"))
             val losses = if (loss.isFile && loss.length() <= 512) runCatching {
@@ -1113,7 +1141,7 @@ internal class ObservationStore(
                     .takeIf { it.size in 8..10 && it.all { n -> n >= 0 } }
             }.getOrNull() else null
             snapshotPins[id] = (snapshotPins[id] ?: 0) + 1
-            return SnapshotFile(id, parts, File(directory, SEALED).isFile, losses) {
+            return SnapshotFile(id, parts, nodePayloads, File(directory, SEALED).isFile, losses) {
                 synchronized(this) {
                     val count = (snapshotPins[id] ?: 1) - 1
                     if (count > 0) snapshotPins[id] = count else {
@@ -1130,6 +1158,7 @@ internal class ObservationStore(
             }
         } catch (error: Exception) {
             parts.forEach { runCatching { it.close() } }
+            openedPayloads.values.forEach { runCatching { it.close() } }
             throw error
         }
     }
@@ -1507,6 +1536,21 @@ internal class ObservationStore(
     }
 
     companion object {
+        private fun readVerifiedAttachment(stream: FileInputStream, item: ObservationAttachment): ByteArray? {
+            if (item.sizeBytes !in 0..Observation.MAX_ATTACHMENT_BYTES) return null
+            val buffer = ByteArray(item.sizeBytes.toInt())
+            var offset = 0
+            while (offset < buffer.size) {
+                val count = stream.read(buffer, offset, buffer.size - offset)
+                if (count <= 0) return null
+                offset += count
+            }
+            if (stream.read() != -1) return null
+            val hash = MessageDigest.getInstance("SHA-256").digest(buffer)
+                .joinToString("") { "%02x".format(it) }
+            return buffer.takeIf { hash.equals(item.sha256, ignoreCase = true) }
+        }
+
         private const val FORMAT = "segments.format"
         private const val OPEN = "session.open"
         private const val SEALED = "session.sealed"
