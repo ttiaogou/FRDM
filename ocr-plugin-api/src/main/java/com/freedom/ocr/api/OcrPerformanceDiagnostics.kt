@@ -74,24 +74,3 @@ object OcrPerformanceDiagnostics {
         series: (String) -> String?
     ): String = fields(number, series).entries.joinToString(";") { (label, value) -> "$label=$value" }
 }
-
-/** A per-attempt observation token. Late callbacks cannot report a completed call as running. */
-class OcrSlowCallObservation(
-    private val startedAtMs: Long
-) {
-    private var finished = false
-    private var reported = false
-
-    @Synchronized
-    fun claimSlowWarning(nowMs: Long): Long? {
-        val elapsed = (nowMs - startedAtMs).coerceAtLeast(0L)
-        if (finished || reported || elapsed < OcrPerformanceDiagnostics.SLOW_REQUEST_MS) return null
-        reported = true
-        return elapsed
-    }
-
-    @Synchronized
-    fun finish() {
-        finished = true
-    }
-}

@@ -390,6 +390,11 @@ class RuntimeAuthorizationTest {
             assertTrue(facts.indexOf(dispatched) < facts.indexOf(receipt))
             assertNotNull(granted.taskId)
             assertEquals(granted.taskId, childGrant.taskId)
+            assertEquals(granted.transactionId, childGrant.parentTransactionId)
+            val childConsumed = facts.first { it.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED }
+            assertEquals(childGrant.transactionId, childConsumed.transactionId)
+            assertEquals(granted.transactionId, childConsumed.parentTransactionId)
+            assertEquals(ChildResult.Status.COMPLETED, childConsumed.childResultStatus)
             assertEquals(root.rootTaskId, granted.taskId)
             assertEquals(root.diagnosticScope, authorization.diagnosticScope)
             assertEquals(granted.taskId, submitted.taskId)

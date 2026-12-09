@@ -81,6 +81,7 @@ internal class OcrLifecycleStateMachine(
         attempt: Int = 1,
         packageName: String? = null,
         reason: String,
+        report: (OcrLifecycleTransition) -> Unit = onTransition,
     ): Boolean {
         val transition = synchronized(lock) {
             val previous = currentState
@@ -98,7 +99,7 @@ internal class OcrLifecycleStateMachine(
                 sequence = ++sequence,
             )
         }
-        onTransition(transition)
+        report(transition)
         return true
     }
 

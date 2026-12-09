@@ -664,6 +664,8 @@ internal class MessageTransactionImpl(
             ) {
                 runCatching { runtime.reportPageFault(auth, result.reason) }
             }
+            // Report the actual result before the parent consumes it; handoff is a separate fact.
+            runCatching { observe(MessageFact(result.outcome, result.reason, messageHash(taskId), auth.generation.value, messageHash(auth.token), auth.diagnosticScope)) }
             // Only same-page handoff. Navigation to the list belongs to the actual conversation child.
             handoff = Handoff(auth, result)
             val returned = try {
@@ -671,7 +673,6 @@ internal class MessageTransactionImpl(
             } catch (_: Exception) {
                 result
             }
-            runCatching { observe(MessageFact(returned.outcome, returned.reason, messageHash(taskId), auth.generation.value, messageHash(auth.token), auth.diagnosticScope)) }
             return returned
         } finally {
             running.set(false)
@@ -783,7 +784,7 @@ internal class MessageTransactionImpl(
         }
         return MessageResult(
             result.outcome, result.reason, result.confirmedSegments,
-            runtime.completeChild(auth, page.version, ChildResult(status, true))
+            runtime.completeChild(auth, page.version, ChildResult(status, true, result.reason))
         )
     }
 }

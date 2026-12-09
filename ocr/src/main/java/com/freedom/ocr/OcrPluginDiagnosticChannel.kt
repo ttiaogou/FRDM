@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.ParcelFileDescriptor
 import com.freedom.ocr.api.OcrPluginDiagnosticWire
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /** Drains the bounded plugin pipe during the synchronous Binder request. */
@@ -21,12 +22,12 @@ internal class OcrPluginDiagnosticChannel private constructor(
         } catch (_: Exception) {
             interrupted = true
         } finally {
-            drain.finish(interrupted)
+            try { drain.finish(interrupted) } finally { readerInUse.set(false) }
         }
     }
 
     /** Close the sender now; let the existing reader drain independently of recognition. */
-    fun finishAsync(handler: Handler, afterDrain: () -> Unit) {
+    fun finishAsync(handler: Handler) {
         runCatching { writeEnd.close() }
         val finish = Runnable {
             if (reader.isAlive) {
@@ -39,15 +40,15 @@ internal class OcrPluginDiagnosticChannel private constructor(
                     )
                 )
             }
-            afterDrain()
         }
         if (!handler.postDelayed(finish, 150L)) {
             runCatching { readEnd.close() }
-            afterDrain()
         }
     }
 
     companion object {
+        private val readerInUse = AtomicBoolean(false)
+
         fun open(
             supported: Boolean,
             requestStartedAtMs: Long,
@@ -57,7 +58,12 @@ internal class OcrPluginDiagnosticChannel private constructor(
                 record(ocrDiagnosticEventFromMessage("OCR_PLUGIN_DIAGNOSTIC_CHANNEL_UNSUPPORTED"))
                 return null
             }
+            if (!readerInUse.compareAndSet(false, true)) {
+                record(ocrDiagnosticEventFromMessage("OCR_PLUGIN_DIAGNOSTIC_CHANNEL_BUSY", levelOverride = "WARN"))
+                return null
+            }
             val pipe = runCatching { ParcelFileDescriptor.createPipe() }.getOrElse {
+                readerInUse.set(false)
                 record(
                     ocrDiagnosticEventFromMessage(
                         "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_OPEN_FAILED",
@@ -70,6 +76,7 @@ internal class OcrPluginDiagnosticChannel private constructor(
                 OcrPluginDiagnosticChannel(pipe[0], pipe[1], record, requestStartedAtMs)
             } catch (_: Exception) {
                 pipe.forEach { runCatching { it.close() } }
+                readerInUse.set(false)
                 record(
                     ocrDiagnosticEventFromMessage(
                         "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_OPEN_FAILED",

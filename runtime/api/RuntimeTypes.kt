@@ -122,7 +122,8 @@ data class ChildAuthorization internal constructor(
 /** Business-owned outcome. Runtime never infers that a child has returned or completed. */
 data class ChildResult(
     val status: Status,
-    val returnedToParent: Boolean
+    val returnedToParent: Boolean,
+    val reason: String? = null
 ) {
     enum class Status { COMPLETED, FAILED, CANCELLED, UNKNOWN }
 
@@ -203,7 +204,9 @@ data class RuntimeFact(
     val faultContext: AccessibilityFaultContext? = null,
     val businessId: String? = null,
     val roundOutcome: RuntimeRoundOutcome? = null,
-    val obstruction: WindowObstruction? = null
+    val obstruction: WindowObstruction? = null,
+    val parentTransactionId: String? = null,
+    val childResultStatus: ChildResult.Status? = null
 )
 
 /** User-facing run intent only. No business registration or action authority. */

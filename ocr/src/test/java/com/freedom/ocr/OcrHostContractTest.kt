@@ -4,7 +4,6 @@ import android.content.pm.PackageManager
 import com.freedom.ocr.api.OcrPluginContract
 import com.freedom.ocr.api.OcrPluginDiagnosticWire
 import com.freedom.ocr.api.OcrPerformanceDiagnostics
-import com.freedom.ocr.api.OcrSlowCallObservation
 import com.freedom.ocr.api.PaddleOcrPluginCapabilityKeys
 import com.freedom.ocr.api.common.PluginCapabilityKeys
 import org.junit.Assert.assertEquals
@@ -496,14 +495,10 @@ class OcrHostContractTest {
                 { if (it == seriesKey) "[640,640](+1)" else "/private/path" },
             ))
 
-        val slow = OcrSlowCallObservation(100)
-        assertNull(slow.claimSlowWarning(1_099))
-        assertEquals(1_000L, slow.claimSlowWarning(1_100))
-        assertNull(slow.claimSlowWarning(2_000))
-        slow.finish()
-        assertNull(slow.claimSlowWarning(3_000))
-        val nextAttempt = OcrSlowCallObservation(200)
-        assertNull(nextAttempt.claimSlowWarning(1_199))
-        assertEquals(1_000L, nextAttempt.claimSlowWarning(1_200))
+        // No timer runs beside recognition; actual transport duration is the evidence.
+        val measured = ocrDiagnosticEventFromMessage("OCR_CLIENT_BINDER_CALL_SUCCESS durationMs=1000;outcome=SUCCESS")
+        assertEquals(1000L, measured.elapsedMs)
+        assertEquals("SUCCESS", measured.result)
+        assertNull(ocrDiagnosticEventFromMessage("OCR_CLIENT_BINDER_CALL_SUCCESS outcome=SUCCESS").elapsedMs)
     }
 }

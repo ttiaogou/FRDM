@@ -124,7 +124,8 @@ class PublicRuntimeImpl(
         run: Long = owner?.generation?.value ?: evidence?.generation?.value ?: generation,
         missing: Boolean = false,
         roundOutcome: RuntimeRoundOutcome? = null,
-        obstruction: WindowObstruction? = null
+        obstruction: WindowObstruction? = null,
+        childResultStatus: ChildResult.Status? = null
     ) {
         val sink = observationSink ?: return
         runCatching {
@@ -160,7 +161,11 @@ class PublicRuntimeImpl(
                     scope?.windowRevision ?: evidence?.windowRevision
                         ?: fallback?.windowRevision?.takeIf { it >= 0 },
                     missing, context, owner?.businessId ?: lease?.takeIf { it.rootTaskId == taskId }?.businessId,
-                    roundOutcome, obstruction
+                    roundOutcome, obstruction,
+                    (owner as? ChildAuthorization)?.parentToken?.takeIf {
+                        kind in setOf(RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.CHILD_RESULT_CONSUMED,
+                            RuntimeFactKind.CHILD_RESULT_REJECTED)
+                    }?.let(::diagnosticId), childResultStatus
                 )
             )
         }
@@ -892,8 +897,8 @@ class PublicRuntimeImpl(
                     ChildResult.Status.CANCELLED -> RuntimeFactOutcome.CANCELLED
                     ChildResult.Status.UNKNOWN -> RuntimeFactOutcome.UNKNOWN
                 },
-                reason = if (consumed) result.status.name else "PARENT_CONSUMER_FAILED", owner = child,
-                missing = !result.returnedToParent
+                reason = if (consumed) result.reason ?: result.status.name else "PARENT_CONSUMER_FAILED",
+                owner = child, missing = !result.returnedToParent, childResultStatus = result.status
             )
             if (consumed) children.removeAt(children.lastIndex)
             invalidateLocked()

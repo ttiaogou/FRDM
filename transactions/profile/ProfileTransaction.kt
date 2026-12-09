@@ -243,7 +243,8 @@ internal class ProfileTransaction(
             val ok = runtime.completeChild(
                 auth, returned.version,
                 ChildResult(
-                    if (result.outcome == ProfileOutcome.CAPTURED) ChildResult.Status.COMPLETED else ChildResult.Status.FAILED, true
+                    if (result.outcome == ProfileOutcome.CAPTURED) ChildResult.Status.COMPLETED else ChildResult.Status.FAILED,
+                    true, "PROFILE_ID_" + result.outcome.name
                 )
             )
             return ProfileResult(result.outcome, result.contactId, ok)

@@ -304,7 +304,7 @@ internal class ConversationTransactionImpl(
             }
             return ConversationResult(
                 outcome.outcome, outcome.reason,
-                runtime.completeChild(auth, returned.version, ChildResult(status, true))
+                runtime.completeChild(auth, returned.version, ChildResult(status, true, outcome.reason))
             )
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
