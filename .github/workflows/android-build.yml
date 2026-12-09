@@ -205,7 +205,7 @@ jobs:
       - name: Verify merged accessibility registration
         if: ${{ matrix.target == 'app' || matrix.target == 'paired' }}
         run: python3 tools/architecture/verify.py --apk app/build/outputs/apk/debug/app-debug.apk
-      # T11 runs only for an explicitly requested ACC retirement probe, not every push.
+      # Each explicitly requested retirement probe runs in its own matrix leg; all requested legs gate delivery.
       - name: ACC isolated retirement build and regression
         if: ${{ matrix.target == 'retire-acc' }}
         run: python3 docs/tasks/active/accessibility-unified-entry/verify-retirement.py
