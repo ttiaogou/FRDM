@@ -13,6 +13,7 @@ import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
 import com.freedom.transactions.profile.profileShell
 import java.util.UUID
+import kotlin.random.Random
 
 /** Profile tab owns this list. The hidden sibling profile list and nested media lists are not it. */
 internal class PersonalFeed(
@@ -22,6 +23,9 @@ internal class PersonalFeed(
     val loading: Boolean
 ) {
     companion object {
+        fun matches(page: PageSnapshot): Boolean =
+            profileShell(page)?.let(::personalDynamicTab)?.selected == true
+
         fun read(page: PageSnapshot): PersonalFeed? {
             val surface = profileShell(page) ?: return null
             if (personalDynamicTab(surface)?.selected != true) return null
@@ -69,7 +73,8 @@ internal class PersonalDynamicTransaction(
     private val windowId: Int,
     private val origin: (PageSnapshot) -> Boolean,
     private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction,
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val random: Random = Random.Default
 ) : RuntimeTransaction {
     override val id = "personal-dynamic-" + UUID.randomUUID()
     override val needsPageText = true
@@ -85,9 +90,12 @@ internal class PersonalDynamicTransaction(
     @Volatile private var childResult: ChildResult? = null
     private var owner: ChildAuthorization? = null
     private var ending = false
-    private var result = ChildResult.Status.COMPLETED
+    private var failureReason: String? = null
 
     override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
+
+    private fun sourceMatches(page: PageSnapshot): Boolean =
+        page.window.windowId == windowId && PersonalFeed.matches(page)
 
     private fun feed(page: PageSnapshot): PersonalFeed? =
         if (page.window.windowId == windowId) PersonalFeed.read(page) else null
@@ -98,7 +106,11 @@ internal class PersonalDynamicTransaction(
         val detailAuth = childAuth
         if (detailAuth != null) {
             if (childResult == null) checkNotNull(child).execute(detailAuth)
-            if (childResult?.returnedToParent != true || !nav.active(auth)) return
+            val returned = childResult ?: return
+            if (!returned.returnedToParent || !nav.active(auth)) return
+            // A returned visit occupies this scheduled slot, not a successful-read counter.
+            // Its actual outcome remains the detail owner's result.
+            index++
             child = null
             childAuth = null
             childResult = null
@@ -108,24 +120,27 @@ internal class PersonalDynamicTransaction(
         if (plan == null) {
             if (!entry.submitted) {
                 val page = nav.read(auth, origin) ?: return
-                val target = profileShell(page)?.let(::personalDynamicTab)
-                    ?.takeIf { it.count > 10 && !it.selected }?.bounds
-                if (target == null || nav.tap(auth, page, target, entry) == GestureStatus.NOT_DISPATCHED) {
-                    result = ChildResult.Status.FAILED
+                val tab = profileShell(page)?.let(::personalDynamicTab) ?: return
+                if (tab.count <= 10) {
+                    failureReason = "PERSONAL_DYNAMIC_COUNT_INELIGIBLE"
                     ending = true
                     finish(auth)
                     return
                 }
+                val target = tab.bounds?.takeUnless { tab.selected } ?: return
+                if (nav.tap(auth, page, target, entry) == GestureStatus.NOT_DISPATCHED) return
             }
-            val arrived = nav.settledTransition(auth, origin) { feed(it) != null } ?: return
+            val arrived = nav.settledTransition(auth, origin, ::sourceMatches) ?: return
             if (origin(arrived)) {
-                result = ChildResult.Status.FAILED
+                val status = entry.status ?: GestureStatus.UNKNOWN
+                failureReason = "PERSONAL_DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
+                runtime.reportPageFact(auth, "PERSONAL_DYNAMIC_ENTRY_NO_PROGRESS",
+                    faultConfirmed = status == GestureStatus.COMPLETED)
                 ending = true
                 finish(auth)
                 return
             }
-            plan = ReadingPolicy.personalListPlan(count, 1800L, 1000L)
-            time.resume(clock())
+            plan = ReadingPolicy.personalListPlan(count, 1800L, 1000L, random)
         }
         val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
             ?.takeIf { runtime.isPageCurrent(auth, it) }
@@ -137,6 +152,7 @@ internal class PersonalDynamicTransaction(
         scroll?.let {
             // A fresh current page is required after the already reserved physical action.
             if (it.status == null && it.submitted) return
+            if (it.status != GestureStatus.NOT_DISPATCHED) index++
             scroll = null
         }
         time.resume(clock())
@@ -149,6 +165,9 @@ internal class PersonalDynamicTransaction(
             return
         }
         if (list.loading) return
+        // Superseded slots expire; never catch up missed actions beyond their time.
+        while (index + 1 < current.actions.size &&
+            elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
         val action = current.actions.getOrNull(index) ?: return
         if (elapsed < action.timing.startOffsetMs) return
         if (elapsed + action.timing.durationMs > current.totalMs) {
@@ -157,19 +176,19 @@ internal class PersonalDynamicTransaction(
         }
         when (action.action) {
             ListReadingAction.SWIPE -> {
-                index++
                 val region = list.scroll ?: return
                 val step = ActionStep()
-                scroll = step
-                nav.swipeUp(auth, page, region, step, "personal-dynamic-list-scroll")
+                val status = nav.swipeUp(auth, page, region, step, "personal-dynamic-list-scroll")
+                if (status != GestureStatus.NOT_DISPATCHED) scroll = step
             }
             ListReadingAction.CLICK -> {
-                if (list.regions.isEmpty()) { index++; return }
-                val detail = createDetail({ feed(it) != null }, { feed(it)?.regions?.takeIf { regions -> regions.isNotEmpty() } })
+                if (list.regions.isEmpty()) return
+                // Any current safe content region is eligible for this random reading slot.
+                // Missing geometry is temporary unavailability, never a changed fixed target.
+                val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
                 val granted = runtime.authorizeChild(auth, page.version, detail) { _, result -> childResult = result }
                     ?: return
                 time.pause(clock())
-                index++
                 child = detail
                 childAuth = granted
                 detail.execute(granted)
@@ -179,9 +198,11 @@ internal class PersonalDynamicTransaction(
 
     private fun finish(auth: ChildAuthorization) {
         val page = nav.returnToComponent(
-            auth, back, { feed(it) != null }, origin,
+            auth, back, ::sourceMatches, origin,
             { profileShell(it)?.let(::profileAboutTab) }
         ) ?: return
-        runtime.completeChild(auth, page.version, ChildResult(result, true))
+        val reason = failureReason
+        val status = if (reason == null) ChildResult.Status.COMPLETED else ChildResult.Status.FAILED
+        runtime.completeChild(auth, page.version, ChildResult(status, true, reason))
     }
 }

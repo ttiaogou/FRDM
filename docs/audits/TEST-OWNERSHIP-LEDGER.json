@@ -607,7 +607,9 @@
         "undispatchedReadingActionRetainsCurrentTimeSlot",
         "unchangedImageDoesNotInvalidateLaterScheduledTurns",
         "changedTargetReportsFailureWithoutDispatchAndTemporaryAbsenceDoesNotFail",
-        "completedEntryWithoutArrivalPreservesActualFailureReason"
+        "completedEntryWithoutArrivalPreservesActualFailureReason",
+        "personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity",
+        "personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot"
       ]
     },
     {

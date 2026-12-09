@@ -25,6 +25,8 @@ import com.freedom.runtime.api.RuntimeGeneration
 import org.junit.Test
 import java.lang.reflect.Proxy
 import kotlin.random.Random
+import com.freedom.reading.ListReadingAction
+import com.freedom.reading.ReadingPolicy
 
 class DynamicReadingTest {
     private val window = ScreenBounds(0, 0, 720, 1600)
@@ -496,6 +498,170 @@ class DynamicReadingTest {
             check(PersonalFeed.read(profileSnapshot("动态18", true, marker))?.end == true)
             check(PersonalFeed.read(profileSnapshot("动态18", true, marker, outside = true))?.end == false)
         }
+    }
+
+    private inner class PersonalHarness(firstAction: ListReadingAction) {
+        private val seed = (0..1000).first {
+            ReadingPolicy.personalListPlan(18, 1800L, 1000L, Random(it)).actions.firstOrNull()?.action == firstAction
+        }
+        val plan = ReadingPolicy.personalListPlan(18, 1800L, 1000L, Random(seed))
+        var now = 1000L
+        var selected = false
+        var entryStatus = GestureStatus.COMPLETED
+        var swipeStatus = GestureStatus.COMPLETED
+        var rejectSwipe = false
+        var blockScroll = false
+        var blockContent = false
+        var hideList = false
+        var rejectChild = false
+        var grants = 0
+        var outcome: ChildResult? = null
+        var locate: ((PageSnapshot) -> List<ScreenBounds>?)? = null
+        var sourceMatches: ((PageSnapshot) -> Boolean)? = null
+        var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
+        var detailAuth: ChildAuthorization? = null
+        private var version = 0L
+        private var currentPage: PageSnapshot? = null
+        val requests = mutableListOf<GestureIntentRequest>()
+        val faults = mutableListOf<String>()
+        lateinit var visit: PersonalDynamicTransaction
+        lateinit var auth: ChildAuthorization
+        private fun authorization(id: String) = ChildAuthorization::class.java.getDeclaredConstructor(
+            String::class.java, String::class.java, RuntimeGeneration::class.java,
+            String::class.java, String::class.java, String::class.java
+        ).newInstance("root", id, RuntimeGeneration(1), "greetings", id, "task")
+        fun page(): PageSnapshot {
+            val root = profileSnapshot("动态18", selected).nodes.transform { node ->
+                if (node.isList()) {
+                    when {
+                        hideList -> node.copyNode(visible = false)
+                        else -> node.copyNode(
+                            children = if (blockContent) emptyList() else node.children,
+                            scrollable = !blockScroll
+                        )
+                    }
+                } else node
+            }
+            return snapshot(root, ++version, now)
+        }
+        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "isCurrent" -> outcome == null && args[0] === (detailAuth ?: auth)
+                "isPageCurrent" -> outcome == null && args[0] === (detailAuth ?: auth) && args[1] === currentPage
+                "refreshPage" -> AccessibilityReadResult.Success(page().also { currentPage = it })
+                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                "submitAction" -> {
+                    check(args[0] === auth && args[1] == currentPage?.version)
+                    val request = args[2] as GestureIntentRequest
+                    requests += request
+                    val tap = request.intent is GestureIntent.Tap
+                    if (!tap && rejectSwipe) ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
+                    else {
+                        val status = if (tap) entryStatus else swipeStatus
+                        if (tap && status == GestureStatus.COMPLETED) selected = !selected
+                        visit.onActionResult(RuntimeActionReceipt(auth, args[1] as Long,
+                            GestureResult(request.id, status)))
+                        ActionResult.Submitted(request.id)
+                    }
+                }
+                "authorizeChild" -> {
+                    check(args[0] === auth && args[1] == currentPage?.version)
+                    if (rejectChild) null else {
+                        val detail = args[2] as DynamicDetailTransaction
+                        @Suppress("UNCHECKED_CAST")
+                        val result = args[3] as (ChildAuthorization, ChildResult) -> Unit
+                        callback = result
+                        grants++
+                        authorization(detail.id).also { detailAuth = it }
+                    }
+                }
+                "completeChild" -> {
+                    check(args[0] === auth && args[1] == currentPage?.version && !selected)
+                    outcome = args[2] as ChildResult
+                    true
+                }
+                "reportPageFact" -> { if (args[2] == true) faults += args[1] as String; Unit }
+                "reportWaitFact" -> Unit
+                else -> error("Unexpected personal runtime call: ${method.name}")
+            }
+        } as PublicRuntime
+        init {
+            visit = PersonalDynamicTransaction(runtime, 18, 1,
+                { com.freedom.transactions.profile.profileSurface(it) != null },
+                { source, regions ->
+                    sourceMatches = source
+                    locate = regions
+                    object : DynamicDetailTransaction {
+                        override val id = "test-detail"
+                        override fun execute(auth: ChildAuthorization): Long? = null
+                    }
+                }, clock = { now }, random = Random(seed))
+            auth = authorization(visit.id)
+        }
+        fun advance() = visit.execute(auth)
+        fun firstDue() { now = 1000L + plan.actions.first().timing.startOffsetMs }
+        fun swipes() = requests.count { it.intent is GestureIntent.VerticalSwipe }
+    }
+
+    @Test fun personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity() {
+        for (reject in listOf(false, true)) {
+            val h = PersonalHarness(ListReadingAction.SWIPE)
+            h.entryStatus = GestureStatus.NOT_DISPATCHED
+            h.advance()
+            check(!h.selected && h.outcome == null && h.requests.size == 1)
+            h.entryStatus = GestureStatus.COMPLETED
+            h.advance()
+            check(h.selected && h.outcome == null && h.requests.size == 2)
+            h.firstDue()
+            h.blockScroll = true
+            h.advance()
+            check(h.swipes() == 0)
+            h.blockScroll = false
+            h.rejectSwipe = reject
+            h.swipeStatus = GestureStatus.NOT_DISPATCHED
+            h.advance()
+            check(h.swipes() == 1)
+            h.rejectSwipe = false
+            h.swipeStatus = GestureStatus.COMPLETED
+            h.advance()
+            check(h.swipes() == 2)
+            h.advance()
+            check(h.swipes() == 2 && h.faults.isEmpty())
+            h.now = 1000L + h.plan.totalMs
+            h.advance()
+            check(h.swipes() == 2 && h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        }
+    }
+
+    @Test fun personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot() {
+        val h = PersonalHarness(ListReadingAction.CLICK)
+        h.advance()
+        h.firstDue()
+        h.blockContent = true
+        h.advance()
+        check(h.grants == 0)
+        h.blockContent = false
+        h.rejectChild = true
+        h.advance()
+        check(h.grants == 0)
+        h.rejectChild = false
+        h.advance()
+        check(h.grants == 1)
+        h.hideList = true
+        val temporary = h.page()
+        check(checkNotNull(h.sourceMatches)(temporary))
+        check(checkNotNull(h.locate)(temporary) == emptyList<ScreenBounds>())
+        h.advance()
+        check(h.grants == 1)
+        h.hideList = false
+        val restored = h.page()
+        check(checkNotNull(h.locate)(restored)?.isNotEmpty() == true)
+        val owner = checkNotNull(h.detailAuth)
+        h.detailAuth = null
+        checkNotNull(h.callback)(owner, ChildResult(ChildResult.Status.COMPLETED, true))
+        h.advance()
+        check(h.grants == 1)
     }
 
     @Test fun personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime() {
