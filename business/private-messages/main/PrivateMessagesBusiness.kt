@@ -426,7 +426,7 @@ internal class PrivateMessagesBusiness(
     private fun finishRound(auth: OperationLease, inbox: Inbox, reason: String? = null): Boolean {
         if (reason != null) traversal.defer()
         if (!runtime.isPageCurrent(auth, inbox.page)) return false
-        if (reason?.startsWith("SCROLL_") == true) runtime.reportPageFault(auth, reason)
+        if (reason?.startsWith("SCROLL_") == true) runtime.reportPageFault(auth, reason, inbox.page)
         val outcome = if (!traversal.deferred && runCatching { visits().isEmpty() }.getOrDefault(false))
             RuntimeRoundOutcome.COMPLETE else RuntimeRoundOutcome.DEFERRED
         val previous = completed

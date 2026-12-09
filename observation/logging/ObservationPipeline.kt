@@ -112,6 +112,7 @@ internal class ObservationPipeline(
                     record.attachments.any { it.requiresEvidenceRetention() } ||
                     record.eventType == "PAGE_FAULT_SCENE"
                 val correlation = record.correlation
+                val captureScene = record.attributes["scene_state"] == "REQUESTED"
                 val repeatRecord = record.takeIf {
                     it.attachments.isEmpty() && it.attachmentContents.isEmpty() && it.incidentEndId == null &&
                         !it.followsFailure && correlation.parentEventId == null &&
@@ -132,7 +133,7 @@ internal class ObservationPipeline(
                     record.result == ObservationResult.UNKNOWN && record.level.ordinal >= ObservationLevel.ERROR.ordinal)
                     timelineLocked() else emptyList()
                 var preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)
-                if (previous != null && (preparedIncident.captureScene ||
+                if (previous != null && (captureScene ||
                     preparedIncident.snapshot?.incidentId != previous.event.incident?.incidentId)) {
                     previous = null
                     eventId = UUID.randomUUID().toString()
@@ -156,9 +157,7 @@ internal class ObservationPipeline(
                     record.eventType, record.result, record.reason, record.message,
                     record.correlation.copy(parentEventId = preparedIncident.causeEventId ?: record.correlation.parentEventId), record.stage,
                     (
-                        (if (record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY") &&
-                            !preparedIncident.captureScene) record.attributes + ("scene_state" to "NOT_REQUESTED")
-                        else record.attributes) + (
+                        record.attributes + (
                             record.cycle?.let {
                                 mapOf(
                                     "obs_cycle_kind" to it.kind, "obs_cycle_id" to it.id, "obs_cycle_phase" to it.phase.name,
@@ -190,7 +189,7 @@ internal class ObservationPipeline(
                 val pending = Pending(
                     event, normal = !highPriority && event.incident == null,
                     contents = record.attachmentContents.mapValues { it.value.copyOf() }, encoded = encoded,
-                    repeatRecord = repeatRecord?.takeIf { !preparedIncident.captureScene &&
+                    repeatRecord = repeatRecord?.takeIf { !captureScene &&
                         (event.incident == null || event.incident.occurrenceCount > 1) }
                         ?.copy(attributes = record.attributes.toMap(),
                             exception = record.exception?.copy(frames = record.exception.frames.toList()))
@@ -219,7 +218,7 @@ internal class ObservationPipeline(
                 ObservationSubmission.Accepted(
                     event.eventId, event.sequence,
                     event.incident?.takeIf { it.state == com.freedom.observation.event.ObservationIncidentState.OPEN }?.incidentId,
-                    preparedIncident.captureScene
+                    captureScene
                 )
             }
         } catch (_: Exception) {

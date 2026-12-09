@@ -1375,6 +1375,11 @@ class ObservationTest {
             assertEquals(incidentId, repeat.incidentId)
             assertTrue(repeat.captureScene)
             assertEquals(2, observation.recent().last().incident!!.occurrenceCount)
+            repeat(3) {
+                val additional = observation.submit(failure) as ObservationSubmission.Accepted
+                assertTrue(additional.captureScene)
+                assertEquals(incidentId, additional.incidentId)
+            }
             val recovery = observation.submit(record("recheck").copy(correlation = base)) as ObservationSubmission.Accepted
             assertEquals(incidentId, recovery.incidentId)
             val next = observation.submit(failure.copy(correlation = base.copy(requestId = "fault-scope-2"))) as ObservationSubmission.Accepted

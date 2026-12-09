@@ -186,6 +186,9 @@ class FreedomApplication : Application() {
             fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
             fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
             fact.childResultStatus?.let { attributes["child_result_status"] = it.name }
+            fact.queryElapsedMillis?.let { attributes["query_elapsed_ms"] = it.toString() }
+            fact.queryReadReason?.let { attributes["query_read_reason"] = it.name }
+            fact.queriedWindowId?.let { attributes["queried_window_id"] = it.toString() }
             fact.obstruction?.let { blocked ->
                 attributes["blocked_window_id"] = blocked.windowId.toString()
                 attributes["blocked_window_type"] = blocked.windowType.toString()
@@ -223,6 +226,7 @@ class FreedomApplication : Application() {
                     }
                 },
                 reason = fact.reason,
+                stage = fact.queryStage,
                 correlation = ObservationCorrelation(
                     runId = "run-${fact.generation}", generation = fact.generation,
                     taskId = fact.taskId, transactionId = fact.transactionId, actionId = fact.actionId,
@@ -237,7 +241,9 @@ class FreedomApplication : Application() {
                         fact.transactionId != null)
             )
             source.submit(record, fact.faultContext?.let { context ->
-                ObservationFaultRequest(context.occurredAtNanos) { screenshotExecutor ->
+                ObservationFaultRequest(context.occurredAtNanos,
+                    reportedNodes = context.reportedNodes?.let { node -> { node.toObservationNode() } }
+                ) { screenshotExecutor ->
                     platform.readFaultScene(context, screenshotExecutor).toObservationScene()
                 }
             })

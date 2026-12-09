@@ -206,7 +206,11 @@ data class RuntimeFact(
     val roundOutcome: RuntimeRoundOutcome? = null,
     val obstruction: WindowObstruction? = null,
     val parentTransactionId: String? = null,
-    val childResultStatus: ChildResult.Status? = null
+    val childResultStatus: ChildResult.Status? = null,
+    val queryStage: String? = null,
+    val queryElapsedMillis: Long? = null,
+    val queryReadReason: ReadRejection? = null,
+    val queriedWindowId: Int? = null
 )
 
 /** User-facing run intent only. No business registration or action authority. */
@@ -272,7 +276,8 @@ interface PublicRuntime : PageAccess {
 
     fun reportPageFault(
         authorization: OperationAuthorization,
-        reason: String
+        reason: String,
+        evidence: PageSnapshot? = null
     )
 
     fun gestureCoordinates(

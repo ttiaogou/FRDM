@@ -20,7 +20,6 @@ import java.util.UUID
 internal class ObservationIncidents {
     data class Prepared(
         val snapshot: ObservationIncident?,
-        val captureScene: Boolean = false,
         val causeEventId: String? = null,
         private val commitAction: () -> Unit
     ) {
@@ -40,7 +39,6 @@ internal class ObservationIncidents {
         val hasPrior: Boolean,
         val sceneExpected: Boolean,
         var sceneCaptured: Boolean,
-        var captureBaseline: Int,
         var hasFollowup: Boolean,
         var lastSequence: Long,
         var count: Int,
@@ -62,10 +60,10 @@ internal class ObservationIncidents {
         // This descriptor is only used for signature/classification, not emitted as a fictitious exception.
         val failure = record.exception?.takeUnless { it.failureClass == ObservationFailureClass.CANCELLED }
             ?: if (record.exception == null && record.result != ObservationResult.CANCELLED &&
-                (record.result == ObservationResult.FAILURE ||
+                (record.attributes["scene_state"] == "REQUESTED" ||
+                    record.result == ObservationResult.FAILURE ||
                     record.result == ObservationResult.UNKNOWN &&
-                        (record.level.ordinal >= ObservationLevel.ERROR.ordinal ||
-                            record.attributes["scene_state"] == "REQUESTED")))
+                        record.level.ordinal >= ObservationLevel.ERROR.ordinal))
                 ObservationException(record.component, record.reason ?: record.eventType,
                     ObservationFailureClass.UNKNOWN, record.stage ?: record.eventType)
             else null
@@ -182,7 +180,7 @@ internal class ObservationIncidents {
         val item = existing ?: Active(
             key, UUID.randomUUID().toString(), signature, failure.failureClass,
             failure.stage, record.correlation, sequence, wallTimeMillis, eventId, hasPrior,
-            record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY"), false, 0, false, sequence, 0, ArrayDeque()
+            record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY"), false, false, sequence, 0, ArrayDeque()
         )
         val count = (item.count + 1).coerceAtMost(1_000_000)
         val result = when {
@@ -192,11 +190,7 @@ internal class ObservationIncidents {
                 captureState = ObservationCaptureState.PARTIAL, missingReason = "INCIDENT_OCCURRENCE_LIMIT")
             else -> snapshot(item, evidence, count, sequence)
         }
-        // Permit two initial attempts when evidence is incomplete, then bounded representative
-        // recapture; a new scope or confirmed export starts a fresh capture opportunity.
-        val capture = item.count < 1_000_000 && item.sceneExpected &&
-            ((!item.sceneCaptured && count - item.captureBaseline <= 2) || count % 16 == 0)
-        return Prepared(result, capture) {
+        return Prepared(result) {
             item.count = count
             item.lastSequence = sequence
             item.evidence.clear();
@@ -205,12 +199,10 @@ internal class ObservationIncidents {
         }
     }
 
-    /** Active incident identity is kept for in-flight followup, but exported scenes no
-     * longer suppress a later representative capture in a new diagnostic export. */
+    /** Exported evidence no longer satisfies the current retained scene state. */
     fun afterExport(cutoff: Long) {
         active.values.filter { it.firstSequence <= cutoff }.forEach {
             it.sceneCaptured = false
-            it.captureBaseline = it.count
         }
     }
 

@@ -36,7 +36,8 @@ internal object ObservationCodec {
         if (authorizedFaultEvidence && (!submitting || record.eventType != "PAGE_FAULT_SCENE" ||
                 record.attachments.any {
                     (it.attachmentId to it.mediaType) !in setOf(
-                        "node-tree" to "application/json", "screenshot" to "image/jpeg")
+                        "node-tree" to "application/json", "reported-node-tree" to "application/json",
+                        "screenshot" to "image/jpeg")
                 })) return ObservationRejectReason.INVALID_INPUT
         if (submitting &&
             (

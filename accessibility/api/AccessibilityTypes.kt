@@ -141,7 +141,10 @@ sealed interface AccessibilityReadResult<out T> {
         val reason: ReadRejection,
         val obstruction: WindowObstruction? = null,
         val captureStage: CaptureStage? = null,
-        val screenshotErrorCode: Int? = null
+        val screenshotErrorCode: Int? = null,
+        /** Target window already identified by the failed read; diagnostic only. */
+        val windowEvidence: WindowSnapshot? = null,
+        val queriedWindowId: Int? = null
     ) : AccessibilityReadResult<Nothing>
 }
 
@@ -311,7 +314,8 @@ data class AccessibilityFaultContext(
     val status: AccessibilityStatus?,
     val expectedWindow: WindowSnapshot?,
     val occurredAtNanos: Long,
-    val pageVersion: Long?
+    val pageVersion: Long?,
+    val reportedNodes: NodeSnapshot? = null
 )
 
 data class AccessibilityFaultScene(
@@ -353,25 +357,10 @@ fun AccessibilityClient.readFaultScene(
     }
     if (rejection != null) return missing(rejection)
     if (!current()) return missing(ReadRejection.STALE)
-    val expected = context.expectedWindow
+    // The producer owns the fault identity. The two platform readers independently
+    // validate the specified target; neither requires it to remain active.
+    val window = context.expectedWindow ?: return missing(ReadRejection.NO_WINDOW, CaptureStage.TARGET_WINDOW)
     val purpose = CapturePurpose.FAULT_EVIDENCE
-    val active = activeWindow(purpose)
-    val window = when (active) {
-        is AccessibilityReadResult.Success -> active.value
-        is AccessibilityReadResult.Partial -> active.value
-        is AccessibilityReadResult.Rejected -> {
-            if (expected == null || active.reason !in setOf(ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW, ReadRejection.WINDOW_PACKAGE_UNKNOWN))
-                return missing(active.reason, CaptureStage.TARGET_WINDOW)
-            val windows = targetWindows(purpose)
-            val candidates = when (windows) {
-                is AccessibilityReadResult.Success -> windows.value
-                is AccessibilityReadResult.Partial -> windows.value
-                is AccessibilityReadResult.Rejected -> return missing(windows.reason, CaptureStage.TARGET_WINDOW)
-            }
-            candidates.singleOrNull { it.windowId == expected.windowId && it.packageName == scope.target?.packageName }
-                ?: return missing(ReadRejection.NO_WINDOW, CaptureStage.TARGET_WINDOW)
-        }
-    }
     if (window.packageName != scope.target?.packageName || !current())
         return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
     val started = status()
@@ -420,10 +409,11 @@ fun AccessibilityClient.readFaultScene(
     }
     val finished = status()
     val exactPage = context.pageVersion?.takeIf {
-        expected?.windowId == window.windowId && scope.windowRevision == started.windowRevision &&
+        scope.windowRevision == started.windowRevision &&
             started.windowRevision == finished.windowRevision && current()
     }
-    return AccessibilityFaultScene(window, nodes, image, exactPage, delay,
+    val capturedWindow = window.takeIf { nodes !is AccessibilityReadResult.Rejected || image !is AccessibilityReadResult.Rejected }
+    return AccessibilityFaultScene(capturedWindow, nodes, image, exactPage.takeIf { capturedWindow != null }, delay,
         started.windowRevision, finished.windowRevision)
 }
 

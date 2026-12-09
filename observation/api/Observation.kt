@@ -18,7 +18,6 @@ import com.google.gson.stream.JsonWriter
 import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
 import java.security.MessageDigest
-import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executor
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -142,7 +141,11 @@ data class ObservationFaultScene(
     val screenshotMaskedAreaCount: Int = 0
 )
 
-class ObservationFaultRequest(val occurredAtNanos: Long, val read: (Executor) -> ObservationFaultScene)
+class ObservationFaultRequest(
+    val occurredAtNanos: Long,
+    val reportedNodes: (() -> ObservationFaultNode)? = null,
+    val read: (Executor) -> ObservationFaultScene
+)
 
 /** The only public event-write API. Submission never waits for persistence or a consumer. */
 class Observation internal constructor(
@@ -158,7 +161,7 @@ class Observation internal constructor(
 
     // Capture does not occupy the persistence or business threads. No unbounded screenshot queue.
     private val sceneWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(1), { task -> Thread(task, "Freedom-Fault-Scene").apply { isDaemon = true } })
+        SynchronousQueue(), { task -> Thread(task, "Freedom-Fault-Scene").apply { isDaemon = true } })
     // One independent screenshot worker, no queue. A stalled native call never blocks
     // a node read or creates another screenshot worker.
     private val screenshotWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
@@ -166,8 +169,7 @@ class Observation internal constructor(
     fun submit(record: ObservationRecord, fault: ObservationFaultRequest? = null): ObservationSubmission {
         // The producer supplies the actual fault request. Do not reinterpret its outcome,
         // wait for an arbitrary duration, or decide business admission in the observer.
-        if (fault == null || record.result !in setOf(ObservationResult.FAILURE, ObservationResult.UNKNOWN))
-            return pipeline.submit(record)
+        if (fault == null) return pipeline.submit(record)
         return observePageFault(record, fault)
     }
 
@@ -184,7 +186,6 @@ class Observation internal constructor(
         )
         val result = pipeline.submit(fault)
         val accepted = result as? ObservationSubmission.Accepted ?: return result
-        if (!accepted.captureScene) return result
 
         fun finish(scene: ObservationFaultScene?, missing: String, startedAt: Long? = null) {
             val contents = linkedMapOf<String, ByteArray>()
@@ -201,6 +202,13 @@ class Observation internal constructor(
                 } else attachments += ObservationAttachment(id, name, media, 0,
                     availability = AttachmentAvailability.NOT_AVAILABLE,
                     missingReason = if (bytes != null) "ATTACHMENT_BUDGET" else reason)
+            }
+            // The producer's already-observed tree is a separate attachment, never
+            // substituted for the later platform read. Encode off the business thread.
+            request.reportedNodes?.let { reported ->
+                val bytes = if (startedAt != null) runCatching { sceneNodes(reported()) }.getOrNull() else null
+                add("reported-node-tree", "reported-node-tree.json", "application/json", bytes,
+                    if (startedAt == null) missing else "NODE_ENCODING_FAILED")
             }
             val nodes = scene?.nodes
             if (scene?.nodePartial == true) scene.nodeReason?.let { attributes["node_read"] = it }
@@ -247,7 +255,7 @@ class Observation internal constructor(
             attributes["scene_relation"] = when {
                 scene?.windowId == null -> "NOT_CAPTURED"
                 scene.pageVersion != null -> "SAME_OBSERVED_REVISION"
-                else -> "CURRENT_TARGET_AFTER_FAULT"
+                else -> "SAME_WINDOW_AFTER_FAULT"
             }
             val complete = scene?.nodePartial != true && (scene?.screenshotMaskedAreaCount ?: 0) == 0 &&
                 attachments.all { it.availability == AttachmentAvailability.AVAILABLE }

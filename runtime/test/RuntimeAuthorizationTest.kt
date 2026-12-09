@@ -120,7 +120,7 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.isCurrent(lease))
             assertTrue(facts.any { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS &&
                 it.taskId == lease.rootTaskId })
-            runtime.reportPageFault(lease, "TEST_FAULT")
+            runtime.reportPageFault(lease, "TEST_FAULT", business.pages.last())
             val fault = facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }
             assertEquals(RuntimeFactOutcome.FAILURE, fault.outcome)
             assertEquals(lease.rootTaskId, fault.taskId)
@@ -134,7 +134,7 @@ class RuntimeAuthorizationTest {
         }
     }
 
-    @Test fun budgetWaitingBeforeAdmissionAndActualFaultEvidenceAfterAdmission() {
+    @Test fun budgetWaitingDoesNotBecomeExecutionFailureAfterAdmission() {
         val source = RuntimePageObservationTest.Source()
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         val budgetReasons = listOf(ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
@@ -165,9 +165,15 @@ class RuntimeAuthorizationTest {
                 source.failure = reason
                 source.event()
                 await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
-                    it.reason == reason.name && it.outcome == RuntimeFactOutcome.FAILURE &&
-                    it.taskId == lease.rootTaskId && it.faultContext != null } }
+                    it.reason == reason.name && it.outcome == RuntimeFactOutcome.UNKNOWN &&
+                    it.taskId == lease.rootTaskId && it.faultContext == null &&
+                    it.queryStage == "ACTIVE_WINDOW" && it.queryReadReason == reason } }
             }
+            source.failure = ReadRejection.PLATFORM_ERROR
+            source.event()
+            await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
+                it.reason == "PLATFORM_ERROR" && it.outcome == RuntimeFactOutcome.FAILURE &&
+                it.taskId == lease.rootTaskId && it.faultContext != null } }
             assertTrue(runtime.isCurrent(lease))
         }
     }
@@ -945,7 +951,7 @@ class RuntimeAuthorizationTest {
                 assertTrue(guard())
                 AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
             }
-            runtime.reportPageFault(lease, "PAGE_MATCH_UNCONFIRMED")
+            runtime.reportPageFault(lease, "PAGE_MATCH_UNCONFIRMED", business.pages.last())
             val fact = facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }
             assertEquals(lease.generation.value, fact.generation)
             val scene = source.readFaultScene(requireNotNull(fact.faultContext), java.util.concurrent.Executor { it.run() })
@@ -953,7 +959,7 @@ class RuntimeAuthorizationTest {
             assertEquals("label", (scene.nodes as AccessibilityReadResult.Success<NodeSnapshot>).value.text)
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR), scene.screenshot)
             assertEquals(1, called)
-            runtime.reportPageFault(lease, "RETURN_CONTROL_UNAVAILABLE")
+            runtime.reportPageFault(lease, "RETURN_CONTROL_UNAVAILABLE", business.pages.last())
             val next = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext)
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             val later = source.readFaultScene(next, java.util.concurrent.Executor { it.run() })
@@ -963,7 +969,7 @@ class RuntimeAuthorizationTest {
             assertEquals(source.state.windowRevision, later.capturedRevision)
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR), later.screenshot)
             assertEquals(2, called)
-            runtime.reportPageFault(lease, "RETURN_CONTROL_UNAVAILABLE")
+            runtime.reportPageFault(lease, "RETURN_CONTROL_UNAVAILABLE", business.pages.last())
             val beforeStop = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext)
             runtime.stop()
             // Stopping changes write authority, not already proven platform evidence.

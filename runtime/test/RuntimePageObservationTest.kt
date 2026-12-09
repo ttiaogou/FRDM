@@ -31,12 +31,15 @@ class RuntimePageObservationTest {
         override fun captureWindow(expected: WindowSnapshot, expectedStatus: AccessibilityStatus, region: ScreenBounds,
                                    purpose: CapturePurpose, isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> {
             capturePurposes += purpose
+            if (purpose == CapturePurpose.FAULT_EVIDENCE) faultWindows += expected.windowId
             return captureCall?.invoke(isCurrent) ?: AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
         }
         val reads = AtomicInteger()
         val subscriptions = CopyOnWriteArrayList<AccessibilityObserver>()
         val closedSubscriptions = AtomicInteger()
         val window = WindowSnapshot(3, "com.example.target", 1, ScreenBounds(0, 0, 100, 100), true, true)
+        @Volatile var alternateActiveWindow: WindowSnapshot? = null
+        val faultWindows = CopyOnWriteArrayList<Int>()
         override fun status() = state
         override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> {
             subscriptions += observer
@@ -44,7 +47,7 @@ class RuntimePageObservationTest {
         }
         override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
         override fun activeWindow(purpose: CapturePurpose): AccessibilityReadResult<WindowSnapshot> =
-            failure?.let { AccessibilityReadResult.Rejected(it) } ?: AccessibilityReadResult.Success(window)
+            failure?.let { AccessibilityReadResult.Rejected(it) } ?: AccessibilityReadResult.Success(alternateActiveWindow ?: window)
         override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
             if (actionWindowAllowed && expected == window && actionAreaAllowed(area)) AccessibilityReadResult.Success(Unit)
             else AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
@@ -128,7 +131,7 @@ class RuntimePageObservationTest {
                 nodeEntered.countDown()
                 assertTrue(screenshotEntered.await(2, TimeUnit.SECONDS))
             }
-            runtime.reportPageFault(lease, "TEST_FAULT")
+            runtime.reportPageFault(lease, "TEST_FAULT", consumer.pages.last())
             val worker = Executors.newSingleThreadExecutor()
             val scene = try {
                 source.readFaultScene(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext), worker)
@@ -142,10 +145,13 @@ class RuntimePageObservationTest {
             assertEquals(6, failure.screenshotErrorCode)
             assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE), source.capturePurposes)
             source.faultNodeFailure = ReadRejection.BUDGET_TIME
+            source.alternateActiveWindow = source.window.copy(windowId = 99)
             val independent = source.readFaultScene(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext), java.util.concurrent.Executor { it.run() })
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME), independent.nodes)
             assertEquals(failure, independent.screenshot)
             assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE, CapturePurpose.FAULT_EVIDENCE), source.capturePurposes)
+            assertEquals(listOf(source.window.windowId, source.window.windowId), source.faultWindows)
+            source.alternateActiveWindow = null
             runtime.capturePage(lease, consumer.pages.last(), source.window.bounds)
             assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE, CapturePurpose.FAULT_EVIDENCE, CapturePurpose.BUSINESS), source.capturePurposes)
         }

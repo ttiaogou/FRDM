@@ -184,13 +184,15 @@ internal class Navigation(
         auth: ChildAuthorization,
         accept: (PageSnapshot) -> Boolean
     ): PageSnapshot? {
+        var observed: PageSnapshot? = null
         repeat(5) { index ->
             if (!active(auth)) return null
             val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
+            observed = page
             if (page != null && accept(page) && runtime.isPageCurrent(auth, page)) return page
             if (index < 4) Thread.sleep(Random.nextLong(500, 701))
         }
-        if (active(auth)) runtime.reportPageFault(auth, "PAGE_MATCH_UNCONFIRMED")
+        if (active(auth)) runtime.reportPageFault(auth, "PAGE_MATCH_UNCONFIRMED", observed)
         return null
     }
 
@@ -289,7 +291,7 @@ internal class Navigation(
             return try {
                 p.result.get(8, TimeUnit.SECONDS)
             } catch (_: TimeoutException) {
-                if (active(auth)) runtime.reportPageFault(auth, "ACTION_RECEIPT_TIMEOUT")
+                if (active(auth)) runtime.reportPageFault(auth, "ACTION_RECEIPT_TIMEOUT", page)
                 GestureStatus.UNKNOWN
             }
         } finally {
@@ -331,11 +333,11 @@ internal class Navigation(
             }
         }
         if (PageTree.read(page) == null) {
-            runtime.reportPageFault(auth, "RETURN_TREE_UNAVAILABLE")
+            runtime.reportPageFault(auth, "RETURN_TREE_UNAVAILABLE", page)
             return null
         }
         val target = control(page) ?: run {
-            runtime.reportPageFault(auth, "RETURN_CONTROL_UNAVAILABLE")
+            runtime.reportPageFault(auth, "RETURN_CONTROL_UNAVAILABLE", page)
             return null
         }
         if (tap(auth, page, target, step) == GestureStatus.NOT_DISPATCHED) return null

@@ -182,7 +182,7 @@ internal class ConversationTransactionImpl(
                         it.node === target && tree.usable(it) && it.node.clickable
                     }
                     if (exact == null) {
-                        runtime.reportPageFault(auth, "SELECTED_ROW_NOT_ACTIONABLE")
+                        runtime.reportPageFault(auth, "SELECTED_ROW_NOT_ACTIONABLE", page)
                         final = retry("SELECTED_ROW_NOT_ACTIONABLE")
                     } else if (nav.tap(auth, page, exact.node.bounds, entry) == GestureStatus.NOT_DISPATCHED) {
                         final = retry("ENTRY_NOT_DISPATCHED")

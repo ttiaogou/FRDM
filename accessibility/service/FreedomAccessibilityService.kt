@@ -336,7 +336,15 @@ class FreedomAccessibilityService : AccessibilityService() {
                     AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
                 }
                 if (current() && authorization(context) == AccessibilityAuthorization.GRANTED && current()) result
-                else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                else {
+                    val observedWindow = when (result) {
+                        is AccessibilityReadResult.Success -> result.value as? WindowSnapshot
+                        is AccessibilityReadResult.Partial -> result.value as? WindowSnapshot
+                        is AccessibilityReadResult.Rejected -> result.windowEvidence
+                    }
+                    AccessibilityReadResult.Rejected(ReadRejection.STALE, windowEvidence = observedWindow,
+                        queriedWindowId = (result as? AccessibilityReadResult.Rejected)?.queriedWindowId)
+                }
             }
         }
 

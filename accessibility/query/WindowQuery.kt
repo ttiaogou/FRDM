@@ -128,11 +128,13 @@ internal class WindowQuery(
                 )
             if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             val pkg = packageOf(window)
-            if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN)
-            if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
+            if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(
+                ReadRejection.WINDOW_PACKAGE_UNKNOWN, queriedWindowId = window.id)
+            if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(
+                ReadRejection.NOT_TARGET, queriedWindowId = window.id)
             val value = snapshot(stamp(window))
             if (purpose == CapturePurpose.BUSINESS && !verify(before, list.size, listOf(value.windowId)))
-                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, windowEvidence = value)
             budget.result(value)
         }
     }

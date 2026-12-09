@@ -189,7 +189,7 @@ internal class ProfileTransaction(
                     val source = nav.read(auth, origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     val target = avatar(source)
                     if (target == null) {
-                        runtime.reportPageFault(auth, "PROFILE_AVATAR_UNAVAILABLE")
+                        runtime.reportPageFault(auth, "PROFILE_AVATAR_UNAVAILABLE", source)
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else if (nav.tap(auth, source, target, entry) == GestureStatus.NOT_DISPATCHED) {
                         readout = ProfileResult(ProfileOutcome.MISSING)
@@ -210,7 +210,7 @@ internal class ProfileTransaction(
                         if (found.value == null && !found.conflict && !scroll.submitted) {
                             val viewport = profileViewport(surface)
                             if (viewport == null) {
-                                runtime.reportPageFault(auth, "PROFILE_VIEWPORT_UNAVAILABLE")
+                                runtime.reportPageFault(auth, "PROFILE_VIEWPORT_UNAVAILABLE", current)
                             } else {
                                 if (nav.swipeUp(auth, current, viewport, scroll) == GestureStatus.NOT_DISPATCHED)
                                     return ProfileResult(ProfileOutcome.RETRYABLE)
