@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main, audit/ci-performance]
+    branches: [audit/ci-performance-fallback]
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ jobs:
       - name: Choose build targets without exporting signing key
         id: signing-mode
         env:
-          FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}
+          FREEDOM_DEV_KEYSTORE_BASE64: '' # Isolated fallback test only
           HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
@@ -149,7 +149,7 @@ jobs:
             ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
       - name: Restore configured development signing key
         env:
-          FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}
+          FREEDOM_DEV_KEYSTORE_BASE64: '' # Isolated fallback test only
         run: |
           if [[ -z "${FREEDOM_DEV_KEYSTORE_BASE64:-}" ]]; then
             echo "FREEDOM_STABLE_SIGNING=NOT_CONFIGURED" >> "$GITHUB_ENV"
