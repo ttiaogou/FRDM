@@ -101,34 +101,19 @@ internal class Inbox(
     val list: NodeSnapshot,
     val rows: List<InboxRow>,
     val anonymous: Boolean,
-    val scrollRegion: ScreenBounds?
+    val scrollRegion: ScreenBounds?,
+    val hasPrivateUnread: Boolean
 ) {
     val hasFullRow get() = rows.any { it.full }
     val bottom get() = list.canScrollForward == false
     val top get() = list.canScrollBackward == false
     val duplicates = rows.groupingBy { it.hint }.eachCount().filterValues { it > 1 }.keys
-    /** Direction evidence only. A clipped upper row will be exposed by the upward
-     * list scan; an unverified lower row would be left behind. Neither is full coverage. */
-    val readBoundary get() = hasFullRow &&
-        !anonymous &&
-        duplicates.isEmpty() &&
-        rows.all { row ->
-            val bounds = row.bounds
-            val viewport = list.bounds
-            if (row.full) row.badge.status == Unread.READ
-            else if (bounds.left < viewport.left || bounds.right > viewport.right) false
-            else when {
-                bounds.top < viewport.top && bounds.bottom <= viewport.bottom ->
-                    row.badge.status != Unread.UNREAD
-                bounds.bottom > viewport.bottom && bounds.top >= viewport.top ->
-                    row.badge.status == Unread.READ
-                else -> false
-            }
-        }
+    // Direction uses visible unread evidence, not click eligibility or history coverage.
+    val readBoundary get() = !hasPrivateUnread
     val position by lazy { rows.map { it.hint to it.bounds } }
     val signature by lazy {
         listOf(list.bounds, list.canScrollForward, list.canScrollBackward,
-            anonymous, rows.map { listOf(it.hint, it.bounds, it.full, it.badge) })
+            anonymous, hasPrivateUnread, rows.map { listOf(it.hint, it.bounds, it.full, it.badge) })
     }
 
     companion object {
@@ -194,6 +179,7 @@ internal class Inbox(
             val rows = ArrayList<InboxRow>()
             val rowFailures = linkedSetOf<String>()
             var anonymous = false
+            var hasPrivateUnread = false
             for (holder in list.children) {
                 if (!holder.visibleToUser || !holder.bounds.intersects(list.bounds)) continue
                 val fields = entries
@@ -211,6 +197,18 @@ internal class Inbox(
 
                 fun field(id: String) = inside.filter { it.id(id) }.singleOrNull()
                 val avatar = field("chatlist_item_iv_face")
+                val nonUser = avatar != null && avatar.kind("FrameLayout") &&
+                    !avatar.clickable && avatar.focusable == false && avatar.hasClickAction == false
+                val badges = inside.filter { it.id("chatlist_item_tv_status_new") }
+                    .map { it to badge(it.text) }
+                // Inspect the existing owned badge before checking click eligibility.
+                // Known system rows do not participate; incomplete rows can still show unread.
+                if (!nonUser && badges.any { (node, state) ->
+                        node.kind("TextView") && node.visibleToUser && node.enabled &&
+                            !node.password && !node.editable && node.bounds.intersects(item.bounds) &&
+                            node.bounds.intersects(list.bounds) && state.status == Unread.UNREAD
+                    }
+                ) hasPrivateUnread = true
                 val name = field("chatlist_item_tv_name")
                 val preview = field("chatlist_item_tv_content")
                 val timestamp = field("chatlist_item_tv_timestamp")
@@ -221,11 +219,7 @@ internal class Inbox(
                     continue
                 }
                 // Definitive non-user interaction structure; never filter a nickname or preview.
-                if (!avatar.clickable &&
-                    avatar.focusable == false &&
-                    avatar.hasClickAction == false &&
-                    avatar.visibleIn(item.bounds)
-                ) {
+                if (nonUser && avatar.visibleIn(item.bounds)) {
                     rowFailures += "ROW_NON_USER"
                     continue
                 }
@@ -265,7 +259,6 @@ internal class Inbox(
                     preview.visibleIn(item.bounds) &&
                     (timeOk || fireOk)
                 if (!full) rowFailures += "ROW_CLIPPED"
-                val badges = inside.filter { it.id("chatlist_item_tv_status_new") }
                 val otherMarker = inside.any {
                     val id = it.viewId
                         .orEmpty()
@@ -281,12 +274,11 @@ internal class Inbox(
                 val state = when {
                     otherMarker || badges.size > 1 -> unknown
                     badges.isEmpty() -> if (full) read else unknown
-                    !badges[0].kind("TextView") || !badges[0].visibleIn(item.bounds) ||
-                        !badges[0].visibleIn(list.bounds) -> unknown
-                    // A clipped row can still supply an explicit, fully visible badge.
-                    // Absence or empty text cannot establish its unread state.
-                    !full && badges[0].text.isNullOrBlank() -> unknown
-                    else -> badge(badges[0].text)
+                    !badges[0].first.kind("TextView") || !badges[0].first.visibleIn(item.bounds) ||
+                        !badges[0].first.visibleIn(list.bounds) -> unknown
+                    // Keep incomplete rows UNKNOWN for selection and coverage, not direction.
+                    !full && badges[0].first.text.isNullOrBlank() -> unknown
+                    else -> badges[0].second
                 }
                 val target = if (!full) null else listOf(item, holder).firstOrNull {
                     it.clickable && it.visibleIn(list.bounds) && it.bounds.contains(item.bounds)
@@ -320,7 +312,7 @@ internal class Inbox(
                     .take(64)
             }
             val region = regions.maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
-            val inbox = Inbox(page, list, rows.sortedBy { it.bounds.top }, anonymous, region)
+            val inbox = Inbox(page, list, rows.sortedBy { it.bounds.top }, anonymous, region, hasPrivateUnread)
             if (!inbox.hasFullRow) rejected("INBOX_NO_FULL_ROW:" + rowFailures.ifEmpty { setOf("ROW_NOT_VISIBLE") }
                 .take(3).joinToString("/"))
             return inbox

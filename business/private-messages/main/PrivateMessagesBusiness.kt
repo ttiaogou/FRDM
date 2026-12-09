@@ -161,16 +161,14 @@ internal class Traversal {
             return Decision.Deferred("ROUND_ATTEMPT_LIMIT")
         if (phase == Phase.HISTORY_DOWN) return historical(inbox, history)
         if (phase == Phase.SEEK_READ_BOUNDARY) {
-            val boundary = when {
-                inbox.readBoundary -> "READ_BOUNDARY"
-                inbox.bottom -> "PHYSICAL_BOTTOM"
-                else -> null
+            if (!inbox.readBoundary) {
+                if (!inbox.bottom) {
+                    mark = null
+                    return scroll(inbox, VerticalSwipeDirection.UP)
+                }
+                if (!stable(inbox, "PHYSICAL_BOTTOM")) return Decision.Wait("BOTTOM_CONFIRMATION_PENDING")
             }
-            if (boundary == null) {
-                mark = null
-                return scroll(inbox, VerticalSwipeDirection.UP)
-            }
-            if (!stable(inbox, boundary)) return Decision.Wait("BOUNDARY_CONFIRMATION_PENDING")
+            mark = null
             phase = Phase.SCAN_UP
         }
 

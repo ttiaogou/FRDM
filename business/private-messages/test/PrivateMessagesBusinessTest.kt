@@ -22,7 +22,8 @@ class PrivateMessagesBusinessTest {
             canScrollBackward = backward, focusable = focus, hasClickAction = action, selected = selected)
     private fun row(y: Int, name: String = "联系人", preview: String = "消息", count: String? = "1",
                     fire: Boolean = false, user: Boolean = true, badgeVisible: Boolean = true,
-                    timestamp: Boolean = !fire): NodeSnapshot {
+                    timestamp: Boolean = !fire, truncated: Boolean = false,
+                    bounds: ScreenBounds = ScreenBounds(0, y, 400, y + 65)): NodeSnapshot {
         fun field(id: String, text: String, x: Int, top: Int) =
             node(id, "TextView", ScreenBounds(x, y + top, x + 70, y + top + 20), text)
         val fields = mutableListOf(
@@ -34,7 +35,7 @@ class PrivateMessagesBusinessTest {
         if (fire) fields += node("session_fire", "ImageView", ScreenBounds(290, y + 5, 325, y + 30))
         if (count != null) fields += node("chatlist_item_tv_status_new", "TextView",
             ScreenBounds(350, y + 5, 380, y + 25), count, visible = badgeVisible)
-        return node("item_layout", "FrameLayout", ScreenBounds(0, y, 400, y + 65), click = true, children = fields)
+        return node("item_layout", "FrameLayout", bounds, click = true, children = fields, truncated = truncated)
     }
     private fun page(vararg rows: NodeSnapshot, version: Long = 1, time: Long = 1000,
                      forward: Boolean? = true, backward: Boolean? = true,
@@ -137,24 +138,36 @@ class PrivateMessagesBusinessTest {
         assertTrue(completed.shouldRescan(checkNotNull(Inbox.read(newRun))))
     }
 
-    @Test fun boundaryNeedsTwoIndependentStableReadObservations() {
-        val t = Traversal()
+    @Test fun readBoundaryImmediatelyReversesEvenAtStartup() {
         val read = row(200, count = null)
-        assertTrue(t.next(inbox(row(200))) is Decision.Scroll)
-        assertTrue(t.next(inbox(read, version = 2)) is Decision.Wait)
-        assertTrue(t.next(inbox(read, version = 2, time = 1700)) is Decision.Wait)
-        assertTrue(t.next(inbox(read, version = 3, time = 1200)) is Decision.Wait)
-        val up = t.next(inbox(read, version = 4, time = 1600)) as Decision.Scroll
-        assertEquals(VerticalSwipeDirection.DOWN, up.direction)
+        val initial = inbox(read)
+        assertTrue(initial.readBoundary)
+        assertEquals(VerticalSwipeDirection.DOWN, (Traversal().next(initial) as Decision.Scroll).direction)
+        val traversal = Traversal()
+        assertEquals(VerticalSwipeDirection.UP, (traversal.next(inbox(row(200))) as Decision.Scroll).direction)
+        assertEquals(VerticalSwipeDirection.DOWN,
+            (traversal.next(inbox(read, version = 2, time = 1010)) as Decision.Scroll).direction)
+        assertNull(Inbox.read(page(read, partial = true)))
+        assertNull(Inbox.read(page(row(200, count = null, truncated = true))))
     }
-    @Test fun unknownBadgeAndClippedRowsCannotProveReadBoundary() {
-        val t = Traversal()
-        val malformed = row(200, count = "异常")
-        val clipped = row(710, name = "裁切", count = null)
-        val i = inbox(malformed, clipped)
-        assertFalse(i.readBoundary)
-        assertEquals(VerticalSwipeDirection.UP, (t.next(i) as Decision.Scroll).direction)
-        assertEquals(VerticalSwipeDirection.UP, (t.next(inbox(malformed, version = 2, time = 1800)) as Decision.Scroll).direction)
+    @Test fun unreadDirectionDoesNotDependOnRowIdentityOrActionability() {
+        val read = row(200, "同名", count = null)
+        val duplicate = row(300, "同名", count = null)
+        val malformed = row(400, count = "异常", timestamp = false)
+        val complete = inbox(read, duplicate, malformed)
+        assertTrue(complete.anonymous)
+        assertFalse(complete.duplicates.isEmpty())
+        assertTrue(complete.readBoundary)
+        assertEquals(VerticalSwipeDirection.DOWN, (Traversal().next(complete) as Decision.Scroll).direction)
+
+        val missingTime = inbox(row(400, count = "2", timestamp = false))
+        assertTrue(missingTime.rows.isEmpty())
+        assertTrue(missingTime.hasPrivateUnread)
+        assertEquals(VerticalSwipeDirection.UP, (Traversal().next(missingTime) as Decision.Scroll).direction)
+        val unknown = inbox(row(200, count = "异常"))
+        assertEquals(Unread.UNKNOWN, unknown.rows.single().badge.status)
+        assertTrue(unknown.readBoundary)
+        assertEquals(VerticalSwipeDirection.DOWN, (Traversal().next(unknown) as Decision.Scroll).direction)
     }
     @Test fun upperClippedRowDoesNotBlockBoundaryAndIsProcessedWhenExposed() {
         val traversal = Traversal()
@@ -166,44 +179,47 @@ class PrivateMessagesBusinessTest {
         assertNull(clipped.target)
         assertEquals(Unread.UNKNOWN, clipped.badge.status)
         assertTrue(first.readBoundary)
-        assertTrue(traversal.next(first) is Decision.Wait)
-        assertEquals(VerticalSwipeDirection.DOWN,
-            (traversal.next(inbox(upper, read, version = 2, time = 1600)) as Decision.Scroll).direction)
+        assertEquals(VerticalSwipeDirection.DOWN, (traversal.next(first) as Decision.Scroll).direction)
         val exposed = traversal.next(inbox(row(200, "上缘", count = "2"),
-            row(300, "完整已读", count = null), version = 3, time = 2200)) as Decision.Select
+            row(300, "完整已读", count = null), version = 2, time = 1010)) as Decision.Select
         assertEquals("上缘", exposed.row.hint.name)
         assertEquals(Badge(Unread.UNREAD, 2), exposed.row.badge)
 
-        // Positive unread evidence at the clipped upper edge is not an all-read boundary.
         val knownUnread = inbox(row(95, "上缘未读", count = "2"), read)
         assertEquals(Badge(Unread.UNREAD, 2), knownUnread.rows.first().badge)
         assertFalse(knownUnread.readBoundary)
-        assertFalse(inbox(upper).readBoundary)
+        assertEquals(VerticalSwipeDirection.UP, (Traversal().next(knownUnread) as Decision.Scroll).direction)
+        assertTrue(inbox(upper).readBoundary)
+        val sevenPixels = row(35, "裁切", count = null,
+            bounds = ScreenBounds(0, 100, 400, 107))
+        val clamped = inbox(sevenPixels, read)
+        assertTrue(clamped.anonymous)
+        assertTrue(clamped.readBoundary)
+        assertEquals(VerticalSwipeDirection.DOWN, (Traversal().next(clamped) as Decision.Scroll).direction)
     }
 
-    @Test fun lowerClippedRowRequiresPositiveReadEvidenceBeforeReversing() {
-        val traversal = Traversal()
+    @Test fun lowerClippedRowUsesOnlyVisibleUnreadEvidenceForDirection() {
         val read = row(200, "完整已读", count = null)
         val unknownBottom = row(710, "下缘", count = null)
         val first = inbox(read, unknownBottom)
-        assertFalse(first.readBoundary)
+        assertTrue(first.readBoundary)
         assertEquals(Unread.UNKNOWN, first.rows.last().badge.status)
-        assertEquals(VerticalSwipeDirection.UP, (traversal.next(first) as Decision.Scroll).direction)
+        assertNull(first.rows.last().target)
+        assertEquals(VerticalSwipeDirection.DOWN, (Traversal().next(first) as Decision.Scroll).direction)
         val explicitUnread = inbox(read, row(710, "下缘", count = "3"))
         assertEquals(Badge(Unread.UNREAD, 3), explicitUnread.rows.last().badge)
         assertFalse(explicitUnread.readBoundary)
         assertNull(explicitUnread.rows.last().target)
-        val hiddenBadge = inbox(read, row(710, "下缘", count = "0", badgeVisible = false))
-        assertFalse(hiddenBadge.readBoundary)
-        val explicitRead = row(710, "下缘", count = "0")
-        val verified = inbox(read, explicitRead, version = 2, time = 1600)
-        assertEquals(Badge(Unread.READ, 0), verified.rows.last().badge)
-        assertFalse(verified.rows.last().full)
-        assertNull(verified.rows.last().target)
-        assertTrue(verified.readBoundary)
-        assertTrue(traversal.next(verified) is Decision.Wait)
-        assertEquals(VerticalSwipeDirection.DOWN,
-            (traversal.next(inbox(read, explicitRead, version = 3, time = 2200)) as Decision.Scroll).direction)
+        assertEquals(VerticalSwipeDirection.UP, (Traversal().next(explicitUnread) as Decision.Scroll).direction)
+        val hiddenBadge = inbox(read, row(710, "下缘", count = "3", badgeVisible = false))
+        assertTrue(hiddenBadge.readBoundary)
+        assertEquals(Unread.UNKNOWN, hiddenBadge.rows.last().badge.status)
+        val explicitRead = inbox(read, row(710, "下缘", count = "0"))
+        assertEquals(Badge(Unread.READ, 0), explicitRead.rows.last().badge)
+        assertFalse(explicitRead.rows.last().full)
+        assertNull(explicitRead.rows.last().target)
+        assertTrue(explicitRead.readBoundary)
+        assertEquals(VerticalSwipeDirection.DOWN, (Traversal().next(explicitRead) as Decision.Scroll).direction)
     }
 
     @Test fun directionEvidenceNeverProvesHistoricalCoverage() {
@@ -218,8 +234,7 @@ class PrivateMessagesBusinessTest {
         assertTrue(view(1).readBoundary)
         assertTrue(traversal.next(view(1), history) is Decision.Wait)
         assertTrue(traversal.next(view(2), history) is Decision.Wait)
-        assertTrue(traversal.next(view(3), history) is Decision.Wait)
-        val exhausted = traversal.next(view(4), history) as Decision.HistoryExhausted
+        val exhausted = traversal.next(view(3), history) as Decision.HistoryExhausted
         assertTrue(exhausted.absent.isEmpty())
         assertTrue(traversal.deferred)
     }
@@ -254,13 +269,13 @@ class PrivateMessagesBusinessTest {
         val t = Traversal()
         val r = row(200, count = null)
         assertTrue(t.next(inbox(r, forward = false, backward = false)) is Decision.Wait)
-        assertTrue(t.next(inbox(r, forward = false, backward = false, version = 2, time = 1600)) is Decision.Wait)
-        assertEquals(Decision.Done, t.next(inbox(r, forward = false, backward = false, version = 3, time = 2200)))
+        assertTrue(t.next(inbox(r, forward = false, backward = false, version = 1, time = 1600)) is Decision.Wait)
+        assertTrue(t.next(inbox(r, forward = false, backward = false, version = 2, time = 1200)) is Decision.Wait)
+        assertEquals(Decision.Done, t.next(inbox(r, forward = false, backward = false, version = 3, time = 1600)))
         val bad = Traversal()
         val u = row(200, count = "异常")
-        bad.next(inbox(u, forward = false, backward = false))
-        assertTrue(bad.next(inbox(u, forward = false, backward = false, version = 2, time = 1600)) is Decision.Wait)
-        assertEquals(Decision.Done, bad.next(inbox(u, forward = false, backward = false, version = 3, time = 2200)))
+        assertTrue(bad.next(inbox(u, forward = false, backward = false)) is Decision.Wait)
+        assertEquals(Decision.Done, bad.next(inbox(u, forward = false, backward = false, version = 2, time = 1600)))
         assertTrue(bad.deferred)
         assertFalse(t.deferred)
     }
@@ -272,8 +287,7 @@ class PrivateMessagesBusinessTest {
             hint.nameKey, hint.rowKey, 2, "12345678")
         val records = listOf(visit)
         assertTrue(t.next(inbox(r, forward = false, backward = false), records) is Decision.Wait)
-        assertTrue(t.next(inbox(r, forward = false, backward = false, version = 2, time = 1600), records) is Decision.Wait)
-        val selected = t.next(inbox(r, forward = false, backward = false, version = 3, time = 2200), records) as Decision.Select
+        val selected = t.next(inbox(r, forward = false, backward = false, version = 2, time = 1600), records) as Decision.Select
         assertTrue(selected.historical)
         assertEquals(visit, selected.visit)
         assertEquals(Unread.READ, selected.row.badge.status)
@@ -291,10 +305,9 @@ class PrivateMessagesBusinessTest {
         val possible = weak.copy(taskId = "possible", nameKey = hint.nameKey)
         val records = listOf(weak, bound, possible)
         val t = Traversal()
-        t.next(inbox(r, forward = false, backward = false), records)
-        t.next(inbox(r, forward = false, backward = false, version = 2, time = 1600), records)
-        assertTrue(t.next(inbox(r, forward = false, backward = false, version = 3, time = 2200), records) is Decision.Wait)
-        val exhausted = t.next(inbox(r, forward = false, backward = false, version = 4, time = 2800), records) as Decision.HistoryExhausted
+        assertTrue(t.next(inbox(r, forward = false, backward = false), records) is Decision.Wait)
+        assertTrue(t.next(inbox(r, forward = false, backward = false, version = 2, time = 1600), records) is Decision.Wait)
+        val exhausted = t.next(inbox(r, forward = false, backward = false, version = 3, time = 2200), records) as Decision.HistoryExhausted
         assertEquals(listOf(weak, bound), exhausted.absent)
     }
 
@@ -317,18 +330,24 @@ class PrivateMessagesBusinessTest {
     @Test fun emptyOrSystemOnlyViewportCanContinueButCannotClearHistoryWithoutCoverage() {
         val t = Traversal()
         val empty = inbox()
-        assertFalse(empty.readBoundary)
-        assertEquals(VerticalSwipeDirection.UP, (t.next(empty) as Decision.Scroll).direction)
-        val system = inbox(row(200, user = false))
-        assertEquals(VerticalSwipeDirection.UP, (Traversal().next(system) as Decision.Scroll).direction)
+        assertTrue(empty.readBoundary)
+        assertEquals(VerticalSwipeDirection.DOWN, (t.next(empty) as Decision.Scroll).direction)
+        val system = inbox(row(200, user = false, count = "10"))
+        assertTrue(system.readBoundary)
+        assertEquals(VerticalSwipeDirection.DOWN, (Traversal().next(system) as Decision.Scroll).direction)
+        val mixed = inbox(row(200, count = null), row(300, user = false, count = "10"))
+        assertTrue(mixed.readBoundary)
+        assertEquals(VerticalSwipeDirection.DOWN, (Traversal().next(mixed) as Decision.Scroll).direction)
+        val unread = inbox(row(200, count = "1"), row(300, user = false, count = "10"))
+        assertFalse(unread.readBoundary)
+        assertEquals(VerticalSwipeDirection.UP, (Traversal().next(unread) as Decision.Scroll).direction)
         val r = row(200, count = null)
         val h = inbox(r).rows.single().hint
         val missing = VisitCheckpoint("private-messages", "com.immomo.momo", "missing", h.nameKey, h.rowKey, 1)
         val history = listOf(missing)
         assertTrue(t.next(inbox(forward = false, backward = false, version = 2, time = 1600), history) is Decision.Wait)
         assertTrue(t.next(inbox(forward = false, backward = false, version = 3, time = 2200), history) is Decision.Wait)
-        assertTrue(t.next(inbox(forward = false, backward = false, version = 4, time = 2800), history) is Decision.Wait)
-        val end = t.next(inbox(forward = false, backward = false, version = 5, time = 3400), history) as Decision.HistoryExhausted
+        val end = t.next(inbox(forward = false, backward = false, version = 4, time = 2800), history) as Decision.HistoryExhausted
         assertTrue(end.absent.isEmpty())
         assertTrue(t.deferred)
     }
@@ -344,11 +363,10 @@ class PrivateMessagesBusinessTest {
             InboxRow(RowHint("联系人$index", "消息", "12:00"), sample.bounds, sample.target, true, false, Badge(Unread.READ, 0))
         }
         fun view(version: Long) = Inbox(base.page.copy(version = version, capturedAtMillis = version * 600),
-            base.list, many, false, base.scrollRegion)
+            base.list, many, false, base.scrollRegion, false)
         assertTrue(t.next(view(1), history) is Decision.Wait)
         assertTrue(t.next(view(2), history) is Decision.Wait)
-        assertTrue(t.next(view(3), history) is Decision.Wait)
-        val end = t.next(view(4), history) as Decision.HistoryExhausted
+        val end = t.next(view(3), history) as Decision.HistoryExhausted
         assertTrue(end.absent.isEmpty())
         assertTrue(t.deferred)
     }
