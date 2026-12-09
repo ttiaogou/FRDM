@@ -319,11 +319,19 @@ internal object ContentSeparation {
         val w = p.width;
         val h = p.height;
         val v = p.values
-        val marked = BooleanArray(v.size) { saturated(v[it]) && background?.explains(it, v[it]) != true }
+        // A crop fully explained by the existing color/background predicate has no
+        // components to traverse. Allocate the flood-fill buffers only when needed.
+        val first = v.indices.firstOrNull { saturated(v[it]) && background?.explains(it, v[it]) != true }
+            ?: return Detected(emptyList(), false)
+        val marked = BooleanArray(v.size)
+        marked[first] = true
+        for (i in first + 1 until v.size) {
+            marked[i] = saturated(v[i]) && background?.explains(i, v[i]) != true
+        }
         val queue = IntArray(v.size)
         val regions = ArrayList<ScreenBounds>()
         var ambiguous = false
-        for (i in v.indices) {
+        for (i in first until v.size) {
             if (!marked[i]) continue
             var head = 0;
             var tail = 1

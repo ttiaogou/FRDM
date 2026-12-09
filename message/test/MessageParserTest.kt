@@ -264,6 +264,34 @@ class MessageParserTest {
         assertEquals(listOf(ScreenBounds(8, 8, 26, 17)), ContentSeparation.detect(pixels(spots = spots)).regions)
     }
 
+    @Test fun ordinaryInkUsesSingleReadAndLateGraphicStillRequiresEvidence() {
+        val w = 80
+        val h = 40
+        val gray = IntArray(w * h) { i ->
+            val x = i % w
+            val y = i / w
+            if (x in 6..25 && y in 8..25) 0xff333333.toInt() else 0xffeeeeee.toInt()
+        }
+        val lineBox = ScreenBounds(4, 4, 74, 35)
+        var calls = 0
+        val plain = ContentSeparation.project(ContentSeparation.Pixels(w, h, gray),
+            listOf(line("你好", lineBox))) { calls++; null }
+        assertEquals(0, calls)
+        assertEquals("你好", plain.text)
+        assertEquals(ContentQuality.VERIFIED, plain.quality)
+        assertEquals(ProjectionStatus.COMPLETE, plain.status)
+        assertTrue(plain.evidence.visualRegions.isEmpty())
+        assertEquals(plain.raw, plain.tokens.joinToString("") { it.value })
+        // A later pixel component must not be missed just because the prefix is clean.
+        val mixed = gray.copyOf()
+        for (y in 15..29) for (x in 58..71) mixed[y * w + x] = 0xffff9900.toInt()
+        val image = ContentSeparation.Pixels(w, h, mixed)
+        assertEquals(listOf(ScreenBounds(58, 15, 72, 30)), ContentSeparation.detect(image).regions)
+        val unresolved = ContentSeparation.project(image, listOf(line("你好", lineBox)))
+        assertNull(unresolved.text)
+        assertNotEquals(ContentQuality.VERIFIED, unresolved.quality)
+    }
+
     @Test fun ocrLineGeometryAndTokenReconstructionAreRequired() {
         val good = ContentSeparation.project(pixels(), listOf(
             line("第二行", ScreenBounds(5, 24, 55, 35)), line("第一行", ScreenBounds(4, 4, 60, 18))))

@@ -297,6 +297,7 @@
         "clippingAndRowBudgetCannotProduceAConfirmedBody",
         "screenshotCoordinatesScaleAndClampWithoutGuessingForeignBounds",
         "colorRegionsUseMeasuredBackgroundAndEightConnectedMerge",
+        "ordinaryInkUsesSingleReadAndLateGraphicStillRequiresEvidence",
         "ocrLineGeometryAndTokenReconstructionAreRequired",
         "unknownGraphicCannotBecomeTextAndOtherLinesRemainPartial",
         "edgeIsolationIsBoundedDisjointExactAndNeverUpgradesOriginalQuality",

@@ -91,9 +91,11 @@ internal object MessageVisualOcr {
                     continue
                 }
                 val projection = try {
+                    val full = ScreenBounds(0, 0, crop.width, crop.height)
                     fun recognize(rect: ScreenBounds): List<OcrLineResult> {
                         check(SystemClock.elapsedRealtime() < deadline)
-                        val image = Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
+                        val image = if (rect == full) crop else
+                            Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
                         try {
                             val correlation = listOf("message", native.id.generation, native.id.version, row.rowIndex).joinToString("-")
                             return ocr.recognize(
@@ -107,9 +109,7 @@ internal object MessageVisualOcr {
                     val values = IntArray(crop.width * crop.height)
                     crop.getPixels(values, 0, crop.width, 0, 0, crop.width, crop.height)
                     val pixels = ContentSeparation.Pixels(crop.width, crop.height, values)
-                    ContentSeparation.project(pixels, recognize(ScreenBounds(0, 0, crop.width, crop.height))) { rect ->
-                        recognize(rect)
-                    }
+                    ContentSeparation.project(pixels, recognize(full), ::recognize)
                 } catch (
                     _: Exception
                 ) {
