@@ -331,7 +331,8 @@ class ObservationTest {
         }
         val observation = Observation(root, clock, startWorker = false)
         val trigger = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "PAGE_FAULT",
-            ObservationResult.UNKNOWN, faultClass = ObservationFailureClass.UNKNOWN)
+            ObservationResult.UNKNOWN, faultClass = ObservationFailureClass.UNKNOWN,
+            nonSensitiveContentConfirmed = true)
         val producer = Thread {
             submitted.set(observation.submit(trigger, ObservationFaultRequest(System.nanoTime()) {
                 captureEntered.countDown()
