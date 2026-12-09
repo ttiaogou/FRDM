@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, verify/obs-fault-evidence-20261209]
   workflow_dispatch:
 
 permissions:
