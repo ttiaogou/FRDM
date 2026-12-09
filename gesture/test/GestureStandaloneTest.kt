@@ -35,7 +35,7 @@ class GestureStandaloneTest {
         val port = object : GestureExecutionPort {
             override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener,
                 commandId: String?, guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit): GestureSubmission {
-                val accepted = guard.dispatchIfAllowed {
+                val accepted = guard.dispatchIfAllowed(0) {
                     assertEquals(visual.shown?.gesture, spec)
                     calls.incrementAndGet()
                     onPlatformDispatch()
@@ -49,7 +49,7 @@ class GestureStandaloneTest {
         val done = CountDownLatch(1)
         val engine: GestureApi = GestureEngine(
             { if (stale) metrics.copy(rotationDegrees = 90) else metrics },
-            port, visual, GestureRequestGuard { _, bounds, action ->
+            port, visual, GestureRequestGuard { _, bounds, _, action ->
                 val command = requireNotNull(visual.shown)
                 assertEquals(command.gesture.trajectoryBounds(), bounds)
                 assertTrue(bounds.left >= 300 && bounds.right <= 600)
@@ -170,6 +170,51 @@ class GestureStandaloneTest {
             GestureGeometryPolicy.VerticalSwipeDirection.UP))
     }
 
+    @Test fun continuationGuardRejectsSkippedAndDuplicatePhysicalSegments() {
+        val stages = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        val done = CountDownLatch(1)
+        val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()
+        val port = object : GestureExecutionPort {
+            override fun dispatchGesture(
+                spec: GestureSpec, listener: GestureResultListener, commandId: String?,
+                guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit
+            ): GestureSubmission {
+                assertTrue(spec.willContinue)
+                assertTrue(spec.additionalStrokes.isNotEmpty())
+                assertFalse(guard.dispatchIfAllowed(1) { error("continuation before first") })
+                assertTrue(guard.dispatchIfAllowed(0) { onPlatformDispatch(); true })
+                assertFalse(guard.dispatchIfAllowed(0) { error("duplicate first") })
+                if (spec.additionalStrokes.size > 1)
+                    assertFalse(guard.dispatchIfAllowed(2) { error("skipped segment") })
+                for (index in spec.additionalStrokes.indices) {
+                    assertTrue(spec.additionalStrokes[index].continuationOfPrevious)
+                    // Simulated completion; real Android receipt still requires device proof.
+                    assertTrue(guard.dispatchIfAllowed(index + 1) { true })
+                    assertFalse(guard.dispatchIfAllowed(index + 1) { error("duplicate segment") })
+                }
+                assertFalse(guard.dispatchIfAllowed(spec.additionalStrokes.size + 1) { error("past command end") })
+                listener.onResult(GestureCompletion.COMPLETED)
+                return GestureSubmission.ACCEPTED
+            }
+        }
+        val engine = GestureEngine(
+            { metrics }, port, Visual(true), GestureRequestGuard { _, _, index, action ->
+                stages += index
+                action()
+            }, DefaultGesturePolicySettingsProvider, Random(7)
+        )
+        try {
+            val swipe = request("continued").copy(intent = GestureIntent.VerticalSwipe(
+                ScreenRect(100, 100, 980, 1820), VerticalSwipeDirection.UP, 520
+            ))
+            assertTrue(engine.submit(swipe) { results.add(it); done.countDown() })
+            assertTrue(done.await(8, TimeUnit.SECONDS))
+            assertEquals(GestureStatus.COMPLETED, results.single().status)
+            assertTrue(stages.size > 1)
+            assertEquals(stages.indices.toList(), stages.toList())
+        } finally { engine.close() }
+    }
+
     @Test fun boundedWaitsRejectInvalidProfiles() {
         val random = Random(11)
         for (kind in GestureTimeDistributionKind.values()) {
@@ -197,7 +242,7 @@ class GestureStandaloneTest {
         val port = object : GestureExecutionPort {
             override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener,
                 commandId: String?, guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit): GestureSubmission {
-                val accepted = guard.dispatchIfAllowed {
+                val accepted = guard.dispatchIfAllowed(0) {
                     onPlatformDispatch()
                     calls.add(commandId!! to listener)
                     true
@@ -206,7 +251,7 @@ class GestureStandaloneTest {
             }
         }
         val engine: GestureApi = GestureEngine(
-            { metrics }, port, Visual(true), GestureRequestGuard { _, _, action -> action() },
+            { metrics }, port, Visual(true), GestureRequestGuard { _, _, _, action -> action() },
             DefaultGesturePolicySettingsProvider, Random(3))
         fun nextResult() = results.poll(8, TimeUnit.SECONDS) ?: error("Missing terminal receipt")
         fun nextCall() = calls.poll(8, TimeUnit.SECONDS) ?: error("Missing platform submission")
@@ -247,7 +292,7 @@ class GestureStandaloneTest {
         val port = object : GestureExecutionPort {
             override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener,
                 commandId: String?, guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit): GestureSubmission {
-                val attempted = guard.dispatchIfAllowed {
+                val attempted = guard.dispatchIfAllowed(0) {
                     onPlatformDispatch()
                     callbacks.add(listener)
                     true
@@ -256,7 +301,7 @@ class GestureStandaloneTest {
             }
         }
         val engine: GestureApi = GestureEngine(
-            { metrics }, port, Visual(true), GestureRequestGuard { _, _, action -> action() },
+            { metrics }, port, Visual(true), GestureRequestGuard { _, _, _, action -> action() },
             DefaultGesturePolicySettingsProvider, Random(3))
         try {
             assertTrue(engine.submit(request("unknown"), object : GestureListener {

@@ -102,21 +102,29 @@ internal class GestureEngine(
             return
         }
         val trajectoryBounds = command.gesture.trajectoryBounds()
-        val guard = GestureDispatchGuard { action ->
+        var nextSegment = 0
+        val guard = GestureDispatchGuard { segmentIndex, action ->
             synchronized(lock) {
-                if (!current(entry) || validator.validate(command) != null) false
+                // The adapter advances only after the preceding retained pointer completed.
+                // An independent gesture cannot acquire a continuation authorization.
+                val continuation = segmentIndex == 0 ||
+                    (command.gesture.willContinue &&
+                        command.gesture.additionalStrokes.getOrNull(segmentIndex - 1)?.continuationOfPrevious == true)
+                if (segmentIndex != nextSegment || !continuation ||
+                    !current(entry) || validator.validate(command) != null
+                ) false
                 else {
                     // The actual platform call is enclosed by the supplied current authorization.
                     var invoked = false
                     var accepted = false
-                    authorization.dispatchIfAllowed(entry.request, trajectoryBounds) {
+                    authorization.dispatchIfAllowed(entry.request, trajectoryBounds, segmentIndex) {
                         if (invoked || !current(entry)) false
                         else {
                             invoked = true
                             action().also { accepted = it }
                         }
                     }
-                    invoked && accepted
+                    (invoked && accepted).also { if (it) nextSegment++ }
                 }
             }
         }

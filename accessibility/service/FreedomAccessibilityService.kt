@@ -63,6 +63,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     private val sequence = AtomicLong(0)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val windowRevision = AtomicLong(0)
+    private val windowTopologyRevision = AtomicLong(0)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -74,6 +75,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         dispatcher.close()
         dispatcher.open()
         report(AccessibilityDiagnosticKind.CONNECTED)
+        windowTopologyRevision.incrementAndGet()
         windowRevision.incrementAndGet()
         applyConfiguration()
         runCatching { gestureHost?.close() }
@@ -103,6 +105,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         val scope = connection.snapshot()
         if (scope.owner !== this) return
         dispatcher.discardPending()
+        windowTopologyRevision.incrementAndGet()
         windowRevision.incrementAndGet()
         val granted = authorization(this) == AccessibilityAuthorization.GRANTED
         val target = scope.target.takeIf { granted }
@@ -139,6 +142,12 @@ class FreedomAccessibilityService : AccessibilityService() {
             event.eventTime < scope.appliedSince
         ) return
 
+        // Preserve even rejected foreign topology signals; content-only events
+        // invalidate node evidence, not the established pointer's ownership.
+        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+            type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        ) windowTopologyRevision.incrementAndGet()
+
         val source = event.packageName?.toString()
         // A package-less window-topology signal carries no foreign app data and only requests
         // fresh reads of the already configured target. All other unknown/foreign events are rejected.
@@ -166,6 +175,7 @@ class FreedomAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         connection.interrupt(this)
+        windowTopologyRevision.incrementAndGet()
         windowRevision.incrementAndGet()
         if (connection.snapshot().owner === this) report(AccessibilityDiagnosticKind.INTERRUPTED)
     }
@@ -181,6 +191,7 @@ class FreedomAccessibilityService : AccessibilityService() {
     }
 
     private fun disconnect() {
+        windowTopologyRevision.incrementAndGet()
         windowRevision.incrementAndGet()
         mainHandler.removeCallbacks(configurationUpdate)
         val ending = connection.snapshot()
@@ -218,7 +229,8 @@ class FreedomAccessibilityService : AccessibilityService() {
         override fun status(): AccessibilityStatus {
             val scope = connection.snapshot()
             return scope.status(authorization(context)).copy(
-                windowRevision = scope.owner?.windowRevision?.get() ?: -1L
+                windowRevision = scope.owner?.windowRevision?.get() ?: -1L,
+                windowTopologyRevision = scope.owner?.windowTopologyRevision?.get() ?: -1L
             )
         }
 
@@ -267,9 +279,12 @@ class FreedomAccessibilityService : AccessibilityService() {
             else AccessibilityReadResult.Rejected(ReadRejection.STALE)
         }
 
-        private fun <T> read(block: (WindowQuery) -> AccessibilityReadResult<T>): AccessibilityReadResult<T> {
+        private fun <T> read(
+            topologyOnly: Boolean = false,
+            block: (WindowQuery) -> AccessibilityReadResult<T>
+        ): AccessibilityReadResult<T> {
             val scope = connection.snapshot()
-            val result = readCurrent(scope, block)
+            val result = readCurrent(scope, topologyOnly, block)
             when (result) {
                 is AccessibilityReadResult.Rejected -> diagnostics.readOutcome(
                     AccessibilityDiagnostic(
@@ -290,6 +305,7 @@ class FreedomAccessibilityService : AccessibilityService() {
 
         private fun <T> readCurrent(
             scope: AccessibilityConnection.Snapshot<FreedomAccessibilityService>,
+            topologyOnly: Boolean,
             block: (WindowQuery) -> AccessibilityReadResult<T>
         ): AccessibilityReadResult<T> {
             scope.rejection(authorization(context))?.let { return AccessibilityReadResult.Rejected(it) }
@@ -298,10 +314,13 @@ class FreedomAccessibilityService : AccessibilityService() {
             val service = scope.owner ?: return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
             val target = scope.target ?: return AccessibilityReadResult.Rejected(ReadRejection.NOT_CONFIGURED)
             return queryAdmission.run {
-                val revision = service.windowRevision.get()
+                // The actual WindowQuery still checks topology, package and obstruction.
+                val revisionSource = if (topologyOnly) service.windowTopologyRevision else service.windowRevision
+                val revision = revisionSource.get()
                 val current = {
                     connection.isCurrent(scope, AccessibilityAuthorization.GRANTED) &&
-                        service.windowRevision.get() == revision
+                        connection.snapshot().interruptCount == scope.interruptCount &&
+                        revisionSource.get() == revision
                 }
                 if (!current() || authorization(context) != AccessibilityAuthorization.GRANTED)
                     return@run AccessibilityReadResult.Rejected(ReadRejection.STALE)
@@ -320,7 +339,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         override fun validateActionWindow(
             expected: WindowSnapshot,
             area: ScreenBounds
-        ): AccessibilityReadResult<Unit> = read { it.validateActionWindow(expected, area) }
+        ): AccessibilityReadResult<Unit> = read(topologyOnly = true) { it.validateActionWindow(expected, area) }
 
         override fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> = read { it.targetWindows() }
 
