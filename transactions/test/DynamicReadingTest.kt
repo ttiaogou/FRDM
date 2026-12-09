@@ -8,6 +8,7 @@ import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.HorizontalPagingDirection
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureResult
 import com.freedom.gesture.api.GestureStatus
