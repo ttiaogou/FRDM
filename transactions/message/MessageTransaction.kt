@@ -179,7 +179,8 @@ internal fun bindObservation(
     proof: ConversationProof,
     scope: ConversationScope,
     batch: String,
-    at: Long
+    at: Long,
+    unreadCount: Int? = null
 ): List<MessageEvidence>? {
     if (proof.scope != scope ||
         !proof.directChat ||
@@ -197,6 +198,8 @@ internal fun bindObservation(
     val uncertain = rows.indexOfLast { it.direction == MessageDirection.UNKNOWN || !it.structureConfirmed }
     val suffix = rows.drop(uncertain + 1)
     if (rows.isNotEmpty() && suffix.isEmpty()) return null
+    // An uncertain historical prefix may be excluded, but never shorten the known unread range.
+    if (unreadCount != null && unreadCount !in 1..suffix.size) return null
     return suffix.map { row ->
         MessageEvidence(
             batch, row.rowIndex, row.visualIdentity, row.contentRevision, null,
@@ -379,18 +382,13 @@ internal class MessageTransactionImpl(
                 if (runtime.isPageCurrent(auth, page)) {
                     val raw = bindObservation(
                         observed, proof, scope,
-                        UUID.randomUUID().toString(), System.currentTimeMillis()
+                        UUID.randomUUID().toString(), System.currentTimeMillis(), unreadCount
                     )
-                    val actualCount = observed.rows.count { it.status != RowStatus.AUXILIARY && it.kind != MessageKind.SYSTEM }
-                    val effectiveUnread = unreadCount?.takeIf { it in 1..actualCount }?.let { count ->
-                        raw?.size?.let { minOf(count, it) }?.takeIf { it > 0 }
-                    }
                     val previewRow = raw?.let { previewIncoming(it, latestIncomingPreview) }
                     val evidence = if (raw != null &&
-                        (unreadCount == null || effectiveUnread != null) &&
                         (latestIncomingPreview == null || previewRow != null) &&
                         runtime.isPageCurrent(auth, page)
-                    ) data.reconcileLatest(scope, raw, effectiveUnread, previewRow?.rowIndex) else null
+                    ) data.reconcileLatest(scope, raw, unreadCount, previewRow?.rowIndex) else null
                     if (evidence != null && runtime.isPageCurrent(auth, page)) {
                         val wrapped = if (observed.status == ObservationStatus.COMPLETE &&
                             observed.ocrStatus == OcrBatchStatus.COMPLETE
@@ -405,7 +403,7 @@ internal class MessageTransactionImpl(
                                 ) null
                                 else verifiedWrappedText(row.rawText, row.textProjection, row.ocrEvidence)?.let { row.rowIndex to it }
                             }.toMap() else emptyMap()
-                        return Frame(page, evidence.rows, wrapped, evidence.context, evidence.existingContact, effectiveUnread)
+                        return Frame(page, evidence.rows, wrapped, evidence.context, evidence.existingContact, unreadCount)
                     }
                 }
             }

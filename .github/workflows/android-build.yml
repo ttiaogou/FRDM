@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, audit/pm-compensation-retirement-20261209]
   workflow_dispatch:
 
 permissions:

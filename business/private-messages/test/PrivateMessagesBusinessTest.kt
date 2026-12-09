@@ -262,6 +262,24 @@ class PrivateMessagesBusinessTest {
         assertTrue(traversal.deferred)
     }
 
+    @Test fun returnedSelectionContinuesUpwardWhenVisibleContentChanges() {
+        val t = Traversal()
+        val unread = row(200, "联系人", "原消息")
+        assertTrue(t.next(inbox(unread, forward = false)) is Decision.Wait)
+        val selected = t.next(inbox(unread, version = 2, time = 1600, forward = false)) as Decision.Select
+        assertTrue(t.returned(selected.row.hint))
+        val changed = inbox(row(200, "联系人", "已回复", count = null),
+            row(300, "另一联系人", "新消息"), version = 3, time = 2200,
+            forward = true, backward = true)
+        // Unread evidence in the current viewport must not restart the downward search.
+        val next = t.next(changed) as Decision.Select
+        assertEquals("另一联系人", next.row.hint.name)
+        assertTrue(t.returned(next.row.hint))
+        val read = inbox(row(200, "联系人", "已回复", count = null), version = 4, time = 2800)
+        val scroll = t.next(read) as Decision.Scroll
+        assertEquals(VerticalSwipeDirection.DOWN, scroll.direction)
+    }
+
     @Test fun physicalBottomFallsBackAndSelectsBottommostUnreadBeforeTop() {
         val t = Traversal()
         val upper = row(200, "上")

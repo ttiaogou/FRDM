@@ -568,3 +568,10 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 正常/历史精确目标的唯一匹配先持久化 visit 绑定，再跳过 ProfileTransaction；可见同名多行或历史变更行继续采集，历史预期ID冲突保护保留；重新定位仍使用当前行。实际采集先 bindVisit 再 rememberIdentity，不用缓存命中刷新身份。昵称本地唯一不等于平台全球唯一，未见过的同名/改名身份无法仅凭昵称排除，真机未测。
 - 现有 ConversationVisits 精确增加 lookupContactId/rememberIdentity 两个方法，独立能力硬检测同步登记这两项，其他权限/边界/安全检测不变；无新增模块/文件。B06 identityRecordSurvivesVisitCleanupHistoryExpiryAndRestart、identityLookupPreservesSameNameAmbiguityAndUpdatesById、identityCodecReadsVersionSevenAndDoesNotPublishFailedWrites；B01 nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows；A03 cachedEntryCannotReplaceAnAlreadyBoundContact。第二阶段整合候选 85a31d930ff13ae05e8efc706980553226bec647 CI 48318611298 success（架构、全部登记回归及实际测试结果、真实编译拒绝、配对APK构建签名及发布均通过；CodeQL按原配置跳过；当前工作流无完整私聊模块删除模拟步骤，本轮未执行）。
 - 最终阶段核对实际 main HEAD 与基线 08c2e71cfd46cf25390449e0957f142e2735fce1 一致，无并行变更；检查16个相关源码/测试文件，peerAvatar、profileResult、identityBound、PEER_AVATAR_UNAVAILABLE、onIdentity 无残留，原资料页及消息解析保留，确认长期身份记录与未完成访问记忆及30天消息清理分离。整合提交仅恢复 main 原工作流触发配置并补记事实，生产及测试源码和检测规则与已通过候选一致；Main CI_PENDING，真机 NOT_RUN，不核销。
+
+## PM-C02 / PM-C03｜补偿逻辑退役
+
+- 基线 `1c70c59c3d71939ef154f3891239afdc7c7803af`，Main CI 48321096436 success。用户授权仅两项；消息生成前失败续接及 AI 固定回复不施工，不新增补偿层。
+- PM-C02：原 bindObservation 截断方向未知之前的消息、frame 用 minOf 缩减明确数量。现 bindObservation 接受原未读数量，证据尾部须覆盖全部明确数量，历史不可靠前缀可隔离，未读缺证不缩减或猜测，原 count 传递 reconcileLatest/Frame；方向/结构/发送保护、无数字预览证据及媒体处理保持。A03 knownUnreadRangeCannotBeShortenedAfterDirectionUncertainty 走实际解析器与绑定入口，覆盖4/3缺证、2完整尾部、完整4、超出5。
+- PM-C03：用户确认正常返回列表位置保持。删除 Flight.origin、全视口副本及返回时提示比较触发 reposition；保留真实返回确认、原遍历阶段及选中目标失效的唯一 reposition 调用。B01 returnedSelectionContinuesUpwardWhenVisibleContentChanges 走原 Traversal，正常返回内容变化后继续选择并向上，不是设备级导航验证。
+- 仅两处生产文件、现有两处测试文件及登记；无新模块或规范/门禁修改，临时CI触发仅候选分支。CI_PENDING、真机 NOT_RUN，不核销。

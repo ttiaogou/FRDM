@@ -318,8 +318,7 @@ internal class PrivateMessagesBusiness(
         val owner: ChildAuthorization,
         val selection: SessionSelection,
         val visit: VisitCheckpoint,
-        val child: ConversationTransaction,
-        val origin: List<RowHint>
+        val child: ConversationTransaction
     ) {
         @Volatile var receipt: ChildResult? = null
     }
@@ -449,7 +448,7 @@ internal class PrivateMessagesBusiness(
                 val receipt = active.receipt ?: return false
                 if (!receipt.returnedToParent || !runtime.isCurrent(auth)) return false
                 val page = fresh() ?: return false
-                val parent = list(page) ?: return false
+                list(page) ?: return false
                 if (!runtime.isPageCurrent(auth, page)) return false
                 val outcome = active.child.resultFor(active.owner)?.outcome ?: return false
                 if (receipt.status == ChildResult.Status.COMPLETED &&
@@ -463,7 +462,6 @@ internal class PrivateMessagesBusiness(
                     if (!cleared) traversal.defer()
                 } else traversal.defer()
                 if (!runtime.isPageCurrent(auth, page) || !traversal.returned(active.selection.hint)) return false
-                if (active.origin.none { hint -> parent.rows.any { it.hint == hint } }) traversal.reposition()
                 flight = null
                 return true
             }
@@ -562,7 +560,7 @@ internal class PrivateMessagesBusiness(
                 check(owner === current.owner && result.returnedToParent)
                 current.receipt = result
             } ?: return false
-            val started = Flight(childAuth, selected, visit, child, inbox.rows.map { it.hint })
+            val started = Flight(childAuth, selected, visit, child)
             holder = started
             flight = started
             child.execute(childAuth)
