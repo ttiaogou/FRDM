@@ -169,6 +169,8 @@ class DynamicReadingTest {
         var modifyDetail: (NodeSnapshot) -> NodeSnapshot = { it }
         val faults = mutableListOf<String>()
         val requests = mutableListOf<GestureIntentRequest>()
+        var swipeStatus = GestureStatus.COMPLETED
+        var rejectSwipe = false
         lateinit var child: DynamicReadingTransaction
         lateinit var auth: ChildAuthorization
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
@@ -202,8 +204,14 @@ class DynamicReadingTest {
                             else -> error("Unexpected component click")
                         }
                     }
-                    child.onActionResult(RuntimeActionReceipt(auth, args[1] as Long, GestureResult(request.id, GestureStatus.COMPLETED)))
-                    ActionResult.Submitted(request.id)
+                    val swipe = intent is GestureIntent.HorizontalPagingSwipe || intent is GestureIntent.VerticalSwipe
+                    if (swipe && rejectSwipe) {
+                        ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
+                    } else {
+                        val status = if (swipe) swipeStatus else GestureStatus.COMPLETED
+                        child.onActionResult(RuntimeActionReceipt(auth, args[1] as Long, GestureResult(request.id, status)))
+                        ActionResult.Submitted(request.id)
+                    }
                 }
                 "completeChild" -> {
                     check(args[0] === auth && args[1] == evidence?.version && scene == "feed")
@@ -302,6 +310,57 @@ class DynamicReadingTest {
         h.advance()
         check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
         check(h.faults.all { it == "DYNAMIC_CAPTURE_UNAVAILABLE" })
+    }
+
+    private fun DetailHarness.startAtFirstImage() {
+        modifyDetail = { root -> root.transform { node ->
+            if (node.viewId?.endsWith("/include_feed_tv_index") == true) node.copyNode(text = "1/9")
+            else if (node.viewId?.endsWith("/include_feed_tv_comment") == true) node.copyNode(text = "评论")
+            else node
+        } }
+        advance()
+    }
+
+    private fun DetailHarness.swipes() = requests.filter { it.intent is GestureIntent.HorizontalPagingSwipe }
+
+    private fun DetailHarness.advanceUntilSwipes(count: Int) {
+        repeat(100) {
+            if (swipes().size >= count) return
+            now += advance() ?: 500L
+        }
+        check(swipes().size >= count)
+    }
+
+    @Test fun undispatchedReadingActionRetainsCurrentTimeSlot() {
+        for (reject in listOf(false, true)) {
+            val h = DetailHarness("image-rich")
+            h.startAtFirstImage()
+            h.rejectSwipe = reject
+            h.swipeStatus = GestureStatus.NOT_DISPATCHED
+            h.advanceUntilSwipes(1)
+            h.rejectSwipe = false
+            h.swipeStatus = GestureStatus.COMPLETED
+            // A rejected submission and a NOT_DISPATCHED receipt both retain
+            // the current slot. The fake clock stays inside that same slot.
+            repeat(2) { if (h.swipes().size == 1) h.advance() }
+            check(h.swipes().size == 2)
+            h.now += 60_000L
+            h.advance()
+            check(h.swipes().size == 2)
+        }
+    }
+
+    @Test fun unchangedImageDoesNotInvalidateLaterScheduledTurns() {
+        val h = DetailHarness("image-rich")
+        h.startAtFirstImage()
+        h.advanceUntilSwipes(1)
+        // The runtime returns COMPLETED, but all fresh snapshots still say 1/9.
+        h.advanceUntilSwipes(2)
+        val turns = h.swipes().map { it.intent as GestureIntent.HorizontalPagingSwipe }
+        check(turns.size == 2 && turns[0].direction == turns[1].direction)
+        h.now += 60_000L
+        h.advance()
+        check(h.swipes().size == 2)
     }
 
     @Test fun ocrPreparationDoesNotConsumeApprovedReadingInterval() {

@@ -601,7 +601,9 @@
         "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime",
         "detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers",
         "imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable",
-        "captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops"
+        "captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops",
+        "undispatchedReadingActionRetainsCurrentTimeSlot",
+        "unchangedImageDoesNotInvalidateLaterScheduledTurns"
       ]
     },
     {

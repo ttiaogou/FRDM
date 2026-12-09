@@ -59,7 +59,7 @@ internal class DynamicReadingTransaction(
         var stableAt: Long? = null
         var stableVersion = 0L
     }
-    private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null, val expected: Int? = null)
+    private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
     private val returning = createComponentReturn(runtime)
     @Volatile private var pending: Pending? = null
     private var owner: ChildAuthorization? = null
@@ -136,15 +136,19 @@ internal class DynamicReadingTransaction(
                             returnRequested = true
                             return finish(auth)
                         }
+                        if (status == GestureStatus.NOT_DISPATCHED) {
+                            // No physical action consumed this scheduled opportunity.
+                            // Let the existing runtime recheck/backoff drive the next step.
+                            pending = null
+                            return null
+                        }
                         val progressed = if (p.kind == Kind.HORIZONTAL)
                             surface.position?.current == p.expectedImage && surface.position?.total == p.before?.position?.total
                         else surface.progress != p.before?.progress
-                        if (status != GestureStatus.NOT_DISPATCHED && progressed) index++
-                        else {
-                            if (status != GestureStatus.NOT_DISPATCHED && clock() < deadline &&
-                                !surface.bottom && !stable(p, page)) return 250L
-                            index++
-                        }
+                        if (!progressed && clock() < deadline && !surface.bottom && !stable(p, page)) return 250L
+                        // A dispatched or unresolved action occupies its time slot, not a
+                        // successful page turn. Never replay it to make up missing progress.
+                        index++
                         pending = null
                     }
                 }
@@ -213,10 +217,12 @@ internal class DynamicReadingTransaction(
         if (awaitingImagePosition && surface.position != null) {
             val offset = now - started
             actions = ReadingPolicy.imagePlan(surface.position, 2_400L, random).turns
-                .map { Turn(it.timing.copy(startOffsetMs = it.timing.startOffsetMs + offset), it.direction, it.expectedIndex) }
+                .map { Turn(it.timing.copy(startOffsetMs = it.timing.startOffsetMs + offset), it.direction) }
                 .filter { started + it.timing.startOffsetMs + it.timing.durationMs <= deadline }
             awaitingImagePosition = false
         }
+        // Expire superseded time slots instead of catching up missed gestures.
+        while (index + 1 < actions.size && now >= started + actions[index + 1].timing.startOffsetMs) index++
         val next = actions.getOrNull(index) ?: return if (awaitingImagePosition)
             minOf(250L, deadline - now) else (deadline - now).coerceAtLeast(1L)
         val due = started + next.timing.startOffsetMs
@@ -228,15 +234,17 @@ internal class DynamicReadingTransaction(
         }
         if (viewport == null) return minOf(250L, deadline - now)
         if (next.direction != null) {
-            val pos = surface.position
-            val expected = next.expected
-            val delta = if (next.direction == ImageDirection.LEFT) 1 else -1
-            if (pos == null) return minOf(250L, deadline - now)
-            if (expected == null || expected != pos.current + delta || expected !in 1..pos.total) {
-                index++
-                return 1L
+            val pos = surface.position ?: return minOf(250L, deadline - now)
+            if (pos.total == 1) return (deadline - now).coerceAtLeast(1L)
+            // A scheduled direction is a preference, not evidence of a previously
+            // reached image. Bind the next adjacent target to the actual current page.
+            val left = when (pos.current) {
+                1 -> true
+                pos.total -> false
+                else -> next.direction == ImageDirection.LEFT
             }
-            val direction = if (next.direction == ImageDirection.LEFT) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
+            val expected = pos.current + if (left) 1 else -1
+            val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT
             return submit(auth, page, Kind.HORIZONTAL, GestureIntent.HorizontalPagingSwipe(rect(viewport), direction), surface, expected)
         }
         return submit(auth, page, Kind.VERTICAL, GestureIntent.VerticalSwipe(rect(viewport), VerticalSwipeDirection.UP, 520L), surface)
@@ -259,7 +267,7 @@ internal class DynamicReadingTransaction(
             commentWanted = richness.readComments
             val plan = ReadingPolicy.imagePlan(position, 2_400L, random)
             deadline = start + plan.totalMs
-            actions = plan.turns.map { Turn(it.timing, it.direction, it.expectedIndex) }
+            actions = plan.turns.map { Turn(it.timing, it.direction) }
         } else {
             val plan = ReadingPolicy.verticalPlan(richness, 1_800L, random)
             deadline = start + plan.totalMs
@@ -299,7 +307,6 @@ internal class DynamicReadingTransaction(
                     if (step.status == null) step.status = GestureStatus.UNKNOWN
                 } else {
                     pending = null
-                    if (kind == Kind.VERTICAL || kind == Kind.HORIZONTAL) index++
                     if (kind == Kind.COMMENTS) returnRequested = true
                 }
                 null
