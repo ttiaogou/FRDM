@@ -532,12 +532,30 @@ class PublicRuntimeImpl(
             scheduleLocked(1000)
             execution.execute {
                 var nextDelay: Long? = null
+                // The actual driver call, not a scheduler poll or business completion.
+                // Its original leaf is kept even if the call grants a child or is revoked.
+                var invocationOwner: OperationAuthorization? = null
+                var invocationId: String? = null
+                var invocationReturned = false
                 try {
                     val active = synchronized(lock) {
                         executionThread = Thread.currentThread()
-                        currentRun(expected) && lease === issued
+                        (currentRun(expected) && lease === issued).also { active ->
+                            if (active && observationSink != null) {
+                                invocationOwner = currentAuthorizationLocked()
+                                invocationOwner?.let { owner ->
+                                    invocationId = diagnosticId(UUID.randomUUID().toString())
+                                    factLocked(RuntimeFactKind.EXECUTION_STARTED, RuntimeFactOutcome.UNKNOWN,
+                                        "DRIVER_INVOCATION_STARTED", owner = owner,
+                                        waitRequestId = invocationId)
+                                }
+                            }
+                        }
                     }
-                    if (active) nextDelay = business.execute(issued)
+                    if (active) {
+                        nextDelay = business.execute(issued)
+                        invocationReturned = true
+                    }
                 } catch (_: RuntimeException) {
                     synchronized(lock) {
                         if (currentRun(expected) && lease === issued) {
@@ -549,6 +567,13 @@ class PublicRuntimeImpl(
                     }
                 } finally {
                     synchronized(lock) {
+                        invocationOwner?.let { owner ->
+                            factLocked(RuntimeFactKind.EXECUTION_ENDED,
+                                if (invocationReturned) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.UNKNOWN,
+                                if (invocationReturned) "DRIVER_INVOCATION_RETURNED" else "DRIVER_INVOCATION_ABORTED",
+                                owner = owner, evidence = page?.takeIf { currentAuthorizationLocked() === owner },
+                                waitRequestId = invocationId)
+                        }
                         executionThread = null
                         executing = null
                         val remaining = deferredRetry?.takeIf {
