@@ -317,4 +317,7 @@ class DataFact internal constructor(
     val kind: DataFactKind,
     val taskDigest: String? = null,
     val dispatchDigest: String? = null
-)
+) {
+    /** Actual storage failure, not a task result or a configured capacity limit. */
+    val faultConfirmed: Boolean get() = kind == DataFactKind.STORAGE_FAILED
+}

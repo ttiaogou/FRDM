@@ -285,9 +285,10 @@ sealed interface AiResult {
 class AiFact(
     val requestDigest: String,
     val taskDigest: String,
-    val provider: AiProvider,
+    val provider: AiProvider?,
     val attempt: Int,
     val code: String,
     val attributes: Map<String, String> = emptyMap(),
-    val diagnosticScope: String? = null
+    val diagnosticScope: String? = null,
+    val faultConfirmed: Boolean = false
 )

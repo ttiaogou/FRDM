@@ -1,5 +1,9 @@
 # Main 检查点
 
+## OBS-G2B 其他能力事实来源（候选，CI_PENDING）
+- G2A `ed47ffeb2da83fef580165908bfc12e69e847ecd`；AI 配置读失败在实际源端记录（未知 provider 不伪造），已存在的重试/兜底和安全拒绝不升级。OCR 既有终态超时和实际连接/调用/传输能力失败声明，空识别、取消、单次重试不声明；会话仅实际 STORAGE_FAILED、无障碍仅实际 CONFIGURATION_FAILED 明确声明，查询异常由 runtime 页供给责任报告，避免双重声明。宿主仅接线，性能字段拆组仅首组携带声明。
+- 无新增生产文件或模块、不改规范/安全门禁/算法/业务行为；现有 AI/B06 用例增加源端正反断言。G2 业务页面报告语义、其他消息/UI 事实及无既有权威截止的整业务挂起待补齐；A10/A12 OPEN；CI_PENDING、真机 NOT_RUN，不核销。
+
 ## OBS-G2A 运行层与手势权威故障事实（候选，CI_PENDING）
 - G1 基线 `3d1f817fe5b8a7e3121d7a7ca7b2d78adbb2d892`，独立 CI 48317130495 success；main 基线 08c2e71cfd46cf25390449e0957f142e2735fce1。用户授权冲突的旧职责与测试预期迁就新契约，AGENTS/规范/安全门禁不改。
 - 原 RuntimeFact/GestureResult 明确 faultConfirmed，宿主只转接；预算不足、节点暂不可用、正常 guard 拒绝及取消不再请求取证，真实平台页供给异常、回调异常、执行通道真实未知回执与源端明确页面故障保留。手势既有超时及物理槽释放契约不改；原 A03 正反断言补齐。

@@ -304,7 +304,11 @@ data class AccessibilityDiagnostic(
     val reason: ReadRejection? = null,
     val count: Long = 1,
     val eventStats: EventDeliveryStats? = null
-)
+) {
+    // The service emits this fact at its actual configuration exception boundary.
+    // Query outcomes remain diagnostic; runtime owns its page-supply fault report.
+    val faultConfirmed: Boolean get() = kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED
+}
 
 /** Fault-point platform evidence; neither business permission nor capture policy. */
 data class AccessibilityFaultContext(

@@ -99,7 +99,11 @@ class FreedomApplication : Application() {
                     },
                     reason = fact.code,
                     correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
-                    attributes = mapOf("provider" to fact.provider.name, "attempt" to fact.attempt.toString()),
+                    attributes = buildMap {
+                        fact.provider?.let { put("provider", it.name) }
+                        put("attempt", fact.attempt.toString())
+                    },
+                    faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
                     nonSensitiveContentConfirmed = true
                 ).inRound(fact.diagnosticScope)
             if (observation != null) groupedObservationFields(record, fact.attributes.entries.map { diagnosticKey(it.key) to it.value })
@@ -120,6 +124,7 @@ class FreedomApplication : Application() {
                     else if (fact.kind == DataFactKind.DISPATCH_RESERVED) ObservationResult.UNKNOWN
                     else ObservationResult.SUCCESS,
                     correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.dispatchDigest),
+                    faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
                     nonSensitiveContentConfirmed = true
                 )
             )
@@ -268,6 +273,7 @@ class FreedomApplication : Application() {
                     else ObservationResult.SUCCESS,
                     reason = fact.reason?.name,
                     correlation = ObservationCorrelation(generation = fact.connectionGeneration),
+                    faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
                     attributes = attributes,
                     nonSensitiveContentConfirmed = true // only fixed diagnostic codes and numeric counters
                 )
@@ -371,7 +377,8 @@ private fun groupedObservationFields(record: ObservationRecord, fields: List<Pai
         record.attributes.filterKeys { it in setOf("provider", "attempt", "ocr_result", "phase", "failure_kind") }
     val remaining = (record.attributes - base.keys).toList() + fields
     return remaining.chunked(minOf(8, limit - base.size - 1)).mapIndexed { index, group ->
-        record.copy(attributes = base + ("metric_group" to (index + 1).toString()) + group.toMap())
+        record.copy(attributes = base + ("metric_group" to (index + 1).toString()) + group.toMap(),
+            faultClass = record.faultClass.takeIf { index == 0 })
     }
 }
 
@@ -422,6 +429,7 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
             pageIdentity = page?.let { "page-$it" }
         ),
         stage = event.phase,
+        faultClass = ObservationFailureClass.UNKNOWN.takeIf { event.faultConfirmed },
         attributes = attributes,
         nonSensitiveContentConfirmed = true,
     ).inRound(event.diagnosticScope)
