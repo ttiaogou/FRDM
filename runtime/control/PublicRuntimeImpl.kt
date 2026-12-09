@@ -611,17 +611,21 @@ class PublicRuntimeImpl(
         if (!capturing.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
         var captureEpoch: Long? = null
         var sourceStatus: AccessibilityStatus? = null
+        var sourceOwner: OperationAuthorization? = null
         var sourceWindow: WindowSnapshot? = null
         var sourceNodes: NodeSnapshot? = null
         var queriedWindowId: Int? = null
         var stage = "STATUS"
-        val started = System.nanoTime()
+        var stageStarted = System.nanoTime()
         try {
             val (before, capture) = synchronized(lock) {
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 captureEpoch = evidenceEpoch
+                sourceOwner = currentAuthorizationLocked()
                 val status = accessibility.status()
+                sourceStatus = status
                 reconcileLocked(status)
+                sourceOwner = currentAuthorizationLocked()
                 // A reserved gesture owns the action interval until its result. Keep
                 // status/event reconciliation live, but do not compete for platform reads.
                 // UNKNOWN results still hold the write slot until physical drain.
@@ -636,13 +640,14 @@ class PublicRuntimeImpl(
             fun reject(reason: ReadRejection, readReason: ReadRejection = reason): AccessibilityReadResult.Rejected {
                 reportUnavailable(expected, reason, capture.first, sourceWindow = sourceWindow,
                     sourceStatus = sourceStatus, sourceNodes = sourceNodes, queryStage = stage,
-                    queryElapsedMillis = (System.nanoTime() - started) / 1_000_000L,
-                    queryReadReason = readReason, queriedWindowId = queriedWindowId)
+                    queryElapsedMillis = (System.nanoTime() - stageStarted) / 1_000_000L,
+                    queryReadReason = readReason, queriedWindowId = queriedWindowId, sourceOwner = sourceOwner)
                 return AccessibilityReadResult.Rejected(reason)
             }
             before.rejection()?.let { return reject(it) }
             if (!capture.third) return reject(ReadRejection.BUSY)
             stage = "ACTIVE_WINDOW"
+            stageStarted = System.nanoTime()
             val window = when (val read = accessibility.activeWindow()) {
                 is AccessibilityReadResult.Success -> read.value
                 is AccessibilityReadResult.Partial -> {
@@ -659,6 +664,7 @@ class PublicRuntimeImpl(
             if (window.packageName != before.target?.packageName || !window.isActive)
                 return reject(ReadRejection.NOT_TARGET)
             stage = "NODE_TREE"
+            stageStarted = System.nanoTime()
             val nodeRead = accessibility.nodeSnapshot(window.windowId, capture.second)
             val nodes = when (nodeRead) {
                 is AccessibilityReadResult.Success -> nodeRead.value
@@ -668,8 +674,9 @@ class PublicRuntimeImpl(
             sourceNodes = nodes
             val partial = (nodeRead as? AccessibilityReadResult.Partial)?.reason
                 ?: ReadRejection.BUDGET_EXCEEDED.takeIf { nodes.truncated }
-            val nodeElapsed = (System.nanoTime() - started) / 1_000_000L
+            val nodeElapsed = (System.nanoTime() - stageStarted) / 1_000_000L
             stage = "WINDOW_RECHECK"
+            stageStarted = System.nanoTime()
             val afterWindow = accessibility.activeWindow()
             val next = synchronized(lock) {
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
@@ -697,7 +704,7 @@ class PublicRuntimeImpl(
             })
             if (partial != null) {
                 reportUnavailable(expected, partial, capture.first, evidence = next, sourceStatus = before,
-                    queryStage = "NODE_TREE", queryElapsedMillis = nodeElapsed, queryReadReason = partial)
+                    queryStage = "NODE_TREE", queryElapsedMillis = nodeElapsed, queryReadReason = partial, sourceOwner = sourceOwner)
                 return AccessibilityReadResult.Partial(next, partial)
             }
             handoffOnPage(next)
@@ -707,8 +714,8 @@ class PublicRuntimeImpl(
             // Only this capture owns the read slot. Never clear a replacement run's evidence.
             captureEpoch?.let { reportUnavailable(expected, ReadRejection.PLATFORM_ERROR, it,
                 sourceWindow = sourceWindow, sourceStatus = sourceStatus, sourceNodes = sourceNodes,
-                queryStage = stage, queryElapsedMillis = (System.nanoTime() - started) / 1_000_000L,
-                queryReadReason = ReadRejection.PLATFORM_ERROR, queriedWindowId = queriedWindowId) }
+                queryStage = stage, queryElapsedMillis = (System.nanoTime() - stageStarted) / 1_000_000L,
+                queryReadReason = ReadRejection.PLATFORM_ERROR, queriedWindowId = queriedWindowId, sourceOwner = sourceOwner) }
             return AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
         } finally {
             capturing.set(false)
@@ -775,22 +782,29 @@ class PublicRuntimeImpl(
         queryStage: String? = null,
         queryElapsedMillis: Long? = null,
         queryReadReason: ReadRejection? = null,
-        queriedWindowId: Int? = null
+        queriedWindowId: Int? = null,
+        sourceOwner: OperationAuthorization? = null
     ) {
         val recipients = synchronized(lock) {
-            if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
-            if (page != null) invalidateLocked()
-            val repeated = lastUnavailable == reason
+            val current = currentRun(expected) && (epoch == null || evidenceEpoch == epoch)
+            val owner = if (queryStage != null) sourceOwner else currentAuthorizationLocked().takeIf { current }
             // A lease does not turn incomplete read evidence into an execution failure.
             val pageFault = reason == ReadRejection.PLATFORM_ERROR || queryReadReason == ReadRejection.PLATFORM_ERROR
-            lastUnavailable = reason
+            // Retain a real late fault with its original attribution; never mutate a
+            // replacement run or publish its unavailable notification.
+            if (!current && !pageFault) return
             factLocked(
                 RuntimeFactKind.PAGE_UNAVAILABLE,
                 if (pageFault) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN, reason.name,
-                evidence = evidence, missing = pageFault, sourceWindow = sourceWindow, sourceStatus = sourceStatus,
+                evidence = evidence, owner = owner, taskId = owner?.rootTaskId, run = expected.value,
+                missing = pageFault, sourceWindow = sourceWindow, sourceStatus = sourceStatus,
                 sourceNodes = sourceNodes, queryStage = queryStage, queryElapsedMillis = queryElapsedMillis,
                 queryReadReason = queryReadReason, queriedWindowId = queriedWindowId
             )
+            if (!current) return
+            if (page != null) invalidateLocked()
+            val repeated = lastUnavailable == reason
+            lastUnavailable = reason
             if (repeated) return
             observers.toList() to recipientsLocked()
         }

@@ -242,7 +242,8 @@ class FreedomApplication : Application() {
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos,
-                    reportedNodes = context.reportedNodes?.let { node -> { node.toObservationNode() } }
+                    reportedNodes = context.reportedNodes?.let { node -> { node.toObservationNode() } },
+                    reportedRevision = fact.windowRevision
                 ) { screenshotExecutor ->
                     platform.readFaultScene(context, screenshotExecutor).toObservationScene()
                 }

@@ -144,6 +144,7 @@ data class ObservationFaultScene(
 class ObservationFaultRequest(
     val occurredAtNanos: Long,
     val reportedNodes: (() -> ObservationFaultNode)? = null,
+    val reportedRevision: Long? = null,
     val read: (Executor) -> ObservationFaultScene
 )
 
@@ -254,7 +255,9 @@ class Observation internal constructor(
             delay?.let { attributes["capture_delay_ms"] = it.toString() }
             attributes["scene_relation"] = when {
                 scene?.windowId == null -> "NOT_CAPTURED"
-                scene.pageVersion != null -> "SAME_OBSERVED_REVISION"
+                scene.pageVersion != null || request.reportedRevision != null &&
+                    request.reportedRevision == scene.capturedRevision &&
+                    scene.capturedRevision == scene.finishedRevision -> "SAME_OBSERVED_REVISION"
                 else -> "SAME_WINDOW_AFTER_FAULT"
             }
             val complete = scene?.nodePartial != true && (scene?.screenshotMaskedAreaCount ?: 0) == 0 &&

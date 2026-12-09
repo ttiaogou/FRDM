@@ -202,6 +202,7 @@ internal class ProfileTransaction(
                         profileSurface(it) != null && (profileWindow == null || it.window.windowId == profileWindow)
                     } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     if (origin(current)) {
+                        runtime.reportPageFault(auth, "PROFILE_ID_MISSING", current)
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
                         var surface = profileSurface(current) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -229,12 +230,13 @@ internal class ProfileTransaction(
                             found.value != null -> ProfileResult(ProfileOutcome.CAPTURED, found.value)
                             else -> ProfileResult(ProfileOutcome.MISSING)
                         }
+                        val outcome = checkNotNull(readout).outcome
+                        if (outcome in setOf(ProfileOutcome.CONFLICT, ProfileOutcome.MISSING))
+                            runtime.reportPageFault(auth, "PROFILE_ID_" + outcome.name, surface.tree.page)
                     }
                 }
             }
             val result = checkNotNull(readout)
-            if (result.outcome in setOf(ProfileOutcome.CONFLICT, ProfileOutcome.MISSING))
-                runCatching { runtime.reportPageFault(auth, "PROFILE_ID_" + result.outcome.name) }
             val returned = nav.returnTo(
                 auth, ReturnSource.PROFILE, back,
                 { it.window.windowId == profileWindow && profileSurface(it) != null }, origin

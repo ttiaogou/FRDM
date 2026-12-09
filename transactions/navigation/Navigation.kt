@@ -187,8 +187,9 @@ internal class Navigation(
         var observed: PageSnapshot? = null
         repeat(5) { index ->
             if (!active(auth)) return null
-            val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
-            observed = page
+            val read = runtime.refreshPage()
+            val page = (read as? AccessibilityReadResult.Success)?.value
+            observed = page ?: (read as? AccessibilityReadResult.Partial)?.value
             if (page != null && accept(page) && runtime.isPageCurrent(auth, page)) return page
             if (index < 4) Thread.sleep(Random.nextLong(500, 701))
         }

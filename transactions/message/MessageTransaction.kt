@@ -368,11 +368,14 @@ internal class MessageTransactionImpl(
     private fun frame(
         auth: ChildAuthorization,
         unreadCount: Int? = null,
-        latestIncomingPreview: String? = null
+        latestIncomingPreview: String? = null,
+        onObserved: (PageSnapshot?) -> Unit
     ): Frame? {
         repeat(3) { attempt ->
             if (!active(auth)) return null
-            val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
+            val read = runtime.refreshPage()
+            val page = (read as? AccessibilityReadResult.Success)?.value
+            onObserved(page ?: (read as? AccessibilityReadResult.Partial)?.value)
             val proof = page?.let(target::prove)
             if (page != null && proof != null && runtime.isPageCurrent(auth, page)) {
                 val observed = MessageParser.parse(page, capture, auth, ocr) { active(auth) }
@@ -430,6 +433,8 @@ internal class MessageTransactionImpl(
         var dispatched = false
         var confirmedCount = 0
         var result: MessageResult
+        var reportedPage: PageSnapshot? = null
+        val onObserved: (PageSnapshot?) -> Unit = { reportedPage = it }
 
         fun failKnown(
             reason: String,
@@ -449,14 +454,14 @@ internal class MessageTransactionImpl(
                 if (existing != null && !sameRequest(existing, request.mode))
                     return@execution MessageResult(MessageOutcome.FAILED, "TASK_ID_CONFLICT")
                 if (existing?.state == TaskState.SEND_UNKNOWN) {
-                    val recovered = recover(auth, taskId)
+                    val recovered = recover(auth, taskId, onObserved)
                     if (recovered.reason != "RECOVERY_REMAINDER_READY") return@execution recovered
                     existing = data.task(scope, taskId)
                     if (existing == null) return@execution MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_TASK_UNAVAILABLE")
                 }
                 val priorUnknown = data.unknownTasks(scope).firstOrNull { it.request.taskId != taskId }
                 if (priorUnknown != null) {
-                    val recovered = recover(auth, priorUnknown.request.taskId)
+                    val recovered = recover(auth, priorUnknown.request.taskId, onObserved)
                     return@execution MessageResult(
                         if (recovered.outcome == MessageOutcome.SEND_UNKNOWN) MessageOutcome.SEND_UNKNOWN else MessageOutcome.RETRYABLE,
                         if (recovered.outcome == MessageOutcome.SEND_UNKNOWN) "PREVIOUS_SEND_UNKNOWN" else "PREVIOUS_SEND_RECHECKED"
@@ -475,7 +480,7 @@ internal class MessageTransactionImpl(
                 if (generated != null && unread == null && preview.isNullOrBlank())
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "UNREAD_RANGE_NOT_PROVEN")
                 val initial =
-                    frame(auth, unread, preview) ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
+                    frame(auth, unread, preview, onObserved) ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
                 if (MomoComposer.resolve(initial.page) == null)
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE")
                 val mode = request.mode
@@ -526,7 +531,7 @@ internal class MessageTransactionImpl(
                     }
                     val task = data.enqueue(ReplyRequest(scope, taskId, trigger?.stableMessageId, trigger?.contentRevision))
                     taskId = task.request.taskId
-                    if (task.state == TaskState.SEND_UNKNOWN) return@execution recover(auth, taskId)
+                    if (task.state == TaskState.SEND_UNKNOWN) return@execution recover(auth, taskId, onObserved)
                     if (task.state == TaskState.COMPLETED)
                         return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
                     if (!active(auth)) return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED")
@@ -574,7 +579,7 @@ internal class MessageTransactionImpl(
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
-                    val before = frame(auth) ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
+                    val before = frame(auth, onObserved = onObserved) ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
                     if (before.baseline().rows != expected.rows ||
                         request.mode is MessageMode.Generated &&
                         !sameVisibleProjection(expectedRows, before.rows)
@@ -594,13 +599,14 @@ internal class MessageTransactionImpl(
                         auth, text, expectedPrefix = verifiedPrefix,
                         seed = segment.inputSeed, isCancelled = { !active(auth) }
                     ) { page ->
+                        onObserved(page)
                         if (target.matches(page)) MomoComposer.resolve(page)?.editor else null
                     }
                     if (entered.confirmedUtf16Length > 0)
                         data.recordInputProgress(scope, taskId, owner, index, entered.confirmedUtf16Length)
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution failKnown("INPUT_" + entered.status.name)
-                    val ready = frame(auth) ?: return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
+                    val ready = frame(auth, onObserved = onObserved) ?: return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
                     if (ready.baseline().rows != expected.rows ||
                         request.mode is MessageMode.Generated &&
                         !sameVisibleProjection(expectedRows, ready.rows)
@@ -635,7 +641,7 @@ internal class MessageTransactionImpl(
                         val reason = step.rejection?.let { "SUBMISSION_" + it.name } ?: "NOT_DISPATCHED"
                         return@execution MessageResult(MessageOutcome.RETRYABLE, reason, confirmedCount)
                     }
-                    val verified = verifySend(auth, ticket)
+                    val verified = verifySend(auth, ticket, onObserved)
                         ?: return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_NOT_CONFIRMED", confirmedCount)
                     val row = verified.second
                     data.confirm(
@@ -687,7 +693,7 @@ internal class MessageTransactionImpl(
                 result.reason.startsWith("INPUT_") &&
                 result.reason !in setOf("INPUT_CANCELLED", "INPUT_BUSY")
             ) {
-                runCatching { runtime.reportPageFault(auth, result.reason) }
+                runCatching { runtime.reportPageFault(auth, result.reason, reportedPage) }
             }
             // Report the actual result before the parent consumes it; handoff is a separate fact.
             runCatching { observe(MessageFact(result.outcome, result.reason, messageHash(taskId), auth.generation.value, messageHash(auth.token), auth.diagnosticScope)) }
@@ -706,14 +712,15 @@ internal class MessageTransactionImpl(
 
     private fun verifySend(
         auth: ChildAuthorization,
-        ticket: DispatchTicket
+        ticket: DispatchTicket,
+        onObserved: (PageSnapshot?) -> Unit
     ): Pair<Frame, MessageEvidence>? {
         val baseline = ticket.baseline ?: return null
         var prior: MessageEvidence? = null
         var priorVersion = -1L
         repeat(3) { attempt ->
             if (!active(auth)) return null
-            val fresh = frame(auth)
+            val fresh = frame(auth, onObserved = onObserved)
             val controls = fresh?.let { MomoComposer.resolve(it.page) }
             val candidate = if (fresh != null &&
                 controls != null &&
@@ -736,11 +743,12 @@ internal class MessageTransactionImpl(
 
     private fun recover(
         auth: ChildAuthorization,
-        taskId: String
+        taskId: String,
+        onObserved: (PageSnapshot?) -> Unit
     ): MessageResult {
         val ticket = data.unresolvedDispatch(scope, taskId)
             ?: return MessageResult(MessageOutcome.RETRYABLE, "NO_UNKNOWN_RESERVATION")
-        val confirmed = verifySend(auth, ticket)
+        val confirmed = verifySend(auth, ticket, onObserved)
             ?: return MessageResult(MessageOutcome.SEND_UNKNOWN, "READ_ONLY_RECOVERY_UNCONFIRMED")
         val row = confirmed.second
         val task = data.confirm(

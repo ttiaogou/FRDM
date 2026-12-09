@@ -18,6 +18,7 @@ class RuntimePageObservationTest {
         @Volatile var rootId = "root-id"
         @Volatile var failure: ReadRejection? = null
         @Volatile var faultNodeFailure: ReadRejection? = null
+        @Volatile var businessNodeFailure: ReadRejection? = null
         var faultNodeRead: (() -> Unit)? = null
         @Volatile var actionWindowAllowed = true
         var actionAreaAllowed: (ScreenBounds) -> Boolean = { true }
@@ -57,6 +58,8 @@ class RuntimePageObservationTest {
             if (purpose == CapturePurpose.FAULT_EVIDENCE) {
                 faultNodeRead?.invoke()
                 faultNodeFailure?.let { return AccessibilityReadResult.Rejected(it) }
+            } else {
+                businessNodeFailure?.let { return AccessibilityReadResult.Rejected(it) }
             }
             reads.incrementAndGet()
             assertEquals(window.windowId, windowId)
@@ -154,6 +157,28 @@ class RuntimePageObservationTest {
             source.alternateActiveWindow = null
             runtime.capturePage(lease, consumer.pages.last(), source.window.bounds)
             assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE, CapturePurpose.FAULT_EVIDENCE, CapturePurpose.BUSINESS), source.capturePurposes)
+        }
+    }
+
+    @Test fun failedNodeQueryRetainsVerifiedWindowAndOriginalPhase() {
+        val source = Source()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            source.businessNodeFailure = ReadRejection.PLATFORM_ERROR
+            source.event()
+            await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
+                it.queryStage == "NODE_TREE" && it.outcome == RuntimeFactOutcome.FAILURE } }
+            val fault = facts.last { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
+                it.queryStage == "NODE_TREE" && it.outcome == RuntimeFactOutcome.FAILURE }
+            assertEquals(source.window.windowId, fault.windowId)
+            assertEquals(source.window, fault.faultContext?.expectedWindow)
+            assertEquals(ReadRejection.PLATFORM_ERROR, fault.queryReadReason)
+            assertTrue(requireNotNull(fault.queryElapsedMillis) >= 0)
         }
     }
 

@@ -99,6 +99,7 @@ internal class DynamicReadingTransaction(
                     }
                     feed != null -> {
                         if (!stable(p, page)) return 500L
+                        runtime.reportPageFault(auth, "DYNAMIC_ENTRY_NO_PROGRESS", page)
                         pending = null
                         result = ChildResult.Status.FAILED
                         returnRequested = true
@@ -107,6 +108,7 @@ internal class DynamicReadingTransaction(
                 }
                 Kind.VERTICAL, Kind.HORIZONTAL -> {
                     if (feed != null) {
+                        runtime.reportPageFault(auth, "DYNAMIC_READING_RETURNED_EARLY", page)
                         pending = null
                         result = ChildResult.Status.FAILED
                         returnRequested = true
@@ -136,6 +138,7 @@ internal class DynamicReadingTransaction(
                         returnRequested = true
                     }
                     feed != null -> {
+                        runtime.reportPageFault(auth, "DYNAMIC_COMMENT_RETURNED_EARLY", page)
                         pending = null
                         result = ChildResult.Status.FAILED
                         returnRequested = true
@@ -149,6 +152,7 @@ internal class DynamicReadingTransaction(
             if (feed == null) return null
             val target = feed.cards.singleOrNull { it.slot == slot }?.takeIf { feed.shape == origin }
             if (target == null) {
+                runtime.reportPageFault(auth, "DYNAMIC_SELECTED_CARD_UNAVAILABLE", page)
                 result = ChildResult.Status.FAILED
                 returnRequested = true
                 return finish(auth)
@@ -157,6 +161,7 @@ internal class DynamicReadingTransaction(
             return submit(auth, page, Kind.ENTRY, tap(region), null)
         }
         if (feed != null) {
+            runtime.reportPageFault(auth, "DYNAMIC_READING_RETURNED_EARLY", page)
             result = ChildResult.Status.FAILED
             returnRequested = true
             return finish(auth)

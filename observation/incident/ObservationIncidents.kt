@@ -59,9 +59,8 @@ internal class ObservationIncidents {
         // Producer-confirmed failures need an incident even when no Throwable was thrown.
         // This descriptor is only used for signature/classification, not emitted as a fictitious exception.
         val failure = record.exception?.takeUnless { it.failureClass == ObservationFailureClass.CANCELLED }
-            ?: if (record.exception == null && record.result != ObservationResult.CANCELLED &&
-                (record.attributes["scene_state"] == "REQUESTED" ||
-                    record.result == ObservationResult.FAILURE ||
+            ?: if (record.attributes["scene_state"] == "REQUESTED" ||
+                record.exception == null && (record.result == ObservationResult.FAILURE ||
                     record.result == ObservationResult.UNKNOWN &&
                         record.level.ordinal >= ObservationLevel.ERROR.ordinal))
                 ObservationException(record.component, record.reason ?: record.eventType,
@@ -212,6 +211,7 @@ internal class ObservationIncidents {
     }
 
     fun completeScene(event: ObservationEvent): Boolean = event.eventType == "PAGE_FAULT_SCENE" &&
+        event.attributes["scene_relation"] != "SAME_WINDOW_AFTER_FAULT" &&
         event.attributes["node_read"] == null &&
         setOf("node-tree", "screenshot").all { id ->
             event.attachments.any { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE }

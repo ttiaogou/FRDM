@@ -194,6 +194,7 @@ internal class ConversationTransactionImpl(
                     val page = nav.settledTransition(auth, selected.sourceMatches) { sameChat(it) != null }
                         ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
                     if (selected.sourceMatches(page)) {
+                        runtime.reportPageFault(auth, "ENTRY_NO_PROGRESS", page)
                         final = retry("ENTRY_NO_PROGRESS")
                     } else {
                         val surface = checkNotNull(sameChat(page))

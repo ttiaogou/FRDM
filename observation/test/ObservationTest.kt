@@ -59,7 +59,12 @@ class ObservationTest {
                     correlation = ObservationCorrelation(runId = "run-1", generation = 1L, windowIdentity = "window-3"),
                     attributes = mapOf("connection_generation" to "1", "configuration_generation" to "1",
                         "window_revision" to "1"), nonSensitiveContentConfirmed = true)
-                val evidence = ObservationFaultRequest(now) {
+                val reported = com.freedom.observation.api.ObservationFaultNode(
+                    "android.widget.TextView", "com.example.target:id/title",
+                    com.freedom.observation.api.ObservationFaultBounds(0, 0, 100, 100),
+                    true, false, emptyList(), false, false, true, false,
+                    false, false, false, null, null, false, false, "原始页面", null)
+                val evidence = ObservationFaultRequest(now, reportedNodes = { reported }) {
                     calls.incrementAndGet()
                     read.countDown()
                     ObservationFaultScene(nodeReason = "BUSY", screenshotReason = "BUSY")
@@ -77,7 +82,9 @@ class ObservationTest {
                 val deadline = System.nanoTime() + 2_000_000_000L
                 while (observation.recent().none { it.eventType == "PAGE_FAULT_SCENE" } &&
                     System.nanoTime() < deadline) Thread.sleep(10)
-                assertTrue(observation.recent().any { it.eventType == "PAGE_FAULT_SCENE" })
+                val scene = observation.recent().single { it.eventType == "PAGE_FAULT_SCENE" }
+                assertTrue(scene.attachments.any { it.attachmentId == "reported-node-tree" })
+                assertTrue(scene.attachments.any { it.attachmentId == "node-tree" && it.missingReason == "BUSY" })
                 assertTrue(observation.recent().any { it.result == ObservationResult.UNKNOWN && it.eventType == "ADMISSION" })
                 assertFalse(observation.recent().any { it.eventType == "ADMISSION" && it.incident != null })
                 assertTrue(observation.recent().any { it.result == ObservationResult.UNKNOWN && it.eventType == "PAGE_FAULT" && it.incident != null })
@@ -1229,14 +1236,14 @@ class ObservationTest {
                 if (index == 0) incidentId = guard.incidentId
                 assertNotNull(incidentId)
                 assertEquals(incidentId, guard.incidentId)
-                assertEquals(index < 2, guard.captureScene)
+                assertTrue(guard.captureScene)
                 val outcome = observation.submit(failure.copy(eventType = "ACTION_RESULT", reason = "NOT_DISPATCHED",
                     correlation = correlation.copy(requestId = "result-scope"), followsFailure = true,
                     exception = ObservationException("runtime.page_fault", "NOT_DISPATCHED",
                         ObservationFailureClass.UNKNOWN, "ACTION_RESULT"))) as ObservationSubmission.Accepted
                 assertEquals(incidentId, outcome.incidentId)
                 assertEquals(guard.eventId, observation.recent().last().correlation.parentEventId)
-                assertFalse(outcome.captureScene)
+                assertTrue(outcome.captureScene)
                 assertEquals(index + 1, observation.recent().last().incident!!.occurrenceCount)
             }
             val changed = observation.submit(failure.copy(correlation = base.copy(actionId = "action-new"),
