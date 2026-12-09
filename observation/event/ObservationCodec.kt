@@ -87,6 +87,28 @@ internal object ObservationCodec {
         }
         if (record.attributes.size > attributeLimit || record.attributes.keys.any { !fieldKey.matches(it) })
             return ObservationRejectReason.INVALID_INPUT
+        // A source-owned wait is an ordinary fact, never an inferred failure.
+        // Reuse the original transaction and request/action identities rather than
+        // assigning another identity or changing the persisted event schema.
+        val waitPhase = record.attributes["wait_phase"]
+        if (waitPhase != null) {
+            val fields = record.attributes
+            val limit = fields["wait_limit_ms"]
+            if (c.transactionId == null || (c.requestId == null && c.actionId == null) ||
+                (limit != null && limit.toLongOrNull()?.let { it > 0 && it.toString() == limit } != true))
+                return ObservationRejectReason.INVALID_INPUT
+            val valid = when (waitPhase) {
+                "STARTED" -> fields["wait_object"]?.let(::isCode) == true &&
+                    fields["wait_reason"]?.let(::isCode) == true && record.faultClass == null
+                "CHANGED" -> (fields["wait_stage"]?.let(::isCode) == true || limit != null) &&
+                    record.faultClass == null
+                "ENDED" -> fields["wait_end_reason"]?.let(::isCode) == true
+                else -> false
+            }
+            if (!valid) return ObservationRejectReason.INVALID_INPUT
+        } else if (record.attributes.keys.any { it in setOf(
+                "wait_object", "wait_reason", "wait_stage", "wait_limit_ms", "wait_end_reason"
+            ) }) return ObservationRejectReason.INVALID_INPUT
         record.attributes.forEach { (key, value) ->
             // The incident owner generates a UUIDv4, not a phone number. Only this
             // typed link on a scene with a parent event is exempt from free-text screening.

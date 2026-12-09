@@ -201,6 +201,30 @@ class FreedomApplication : Application() {
             fact.childResultStatus?.let { attributes["child_result_status"] = it.name }
             fact.faultSeries?.let { attributes["fault_series"] = it }
             fact.faultBoundary?.let { attributes["fault_boundary"] = it }
+            // These are actual reservation, dispatch and result facts from the
+            // action owner, not a second timer or an interpretation of business progress.
+            if (fact.actionId != null && fact.transactionId != null) {
+                when (fact.kind) {
+                    RuntimeFactKind.ACTION_REQUESTED -> {
+                        attributes["wait_phase"] = "STARTED"
+                        attributes["wait_object"] = "GESTURE_RESULT"
+                        attributes["wait_reason"] = "ACTION_RESERVED"
+                    }
+                    RuntimeFactKind.ACTION_DISPATCHED -> {
+                        attributes["wait_phase"] = "CHANGED"
+                        attributes["wait_stage"] = "PLATFORM_DISPATCHED"
+                    }
+                    RuntimeFactKind.ACTION_RESULT -> {
+                        attributes["wait_phase"] = "ENDED"
+                        attributes["wait_end_reason"] = fact.reason?.takeIf { it.isNotBlank() } ?: fact.outcome.name
+                    }
+                    RuntimeFactKind.ACTION_SUBMISSION -> if (fact.reason == "ENGINE_REJECTED") {
+                        attributes["wait_phase"] = "ENDED"
+                        attributes["wait_end_reason"] = "ENGINE_REJECTED"
+                    }
+                    else -> Unit
+                }
+            }
             fact.obstruction?.let { blocked ->
                 attributes["blocked_window_id"] = blocked.windowId.toString()
                 attributes["blocked_window_type"] = blocked.windowType.toString()

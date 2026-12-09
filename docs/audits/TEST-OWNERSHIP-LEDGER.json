@@ -93,6 +93,7 @@
         "explicitFaultEvidencePreservesOutcomeAndReadsOnce",
         "faultNodeTreePreservesLabelsHierarchyAndSensitiveFieldBoundary",
         "generatedIncidentUuidDoesNotBecomeSensitivePhoneText",
+        "waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults",
         "structuredEventRoundTripsAndRejectsSensitiveText",
         "accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection",
         "queueReservesCapacityForImportantEventsAndBoundsTimeline",

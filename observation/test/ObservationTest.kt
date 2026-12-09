@@ -332,6 +332,56 @@ class ObservationTest {
         }
     }
 
+    @Test fun waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults() {
+        val root = Files.createTempDirectory("obs-wait-contract").toFile()
+        try {
+            Observation(root, FakeClock(), startWorker = false).use { observation ->
+                val origin = ObservationCorrelation(runId = "run-7", generation = 7,
+                    taskId = "root-7", transactionId = "child-7", actionId = "action-7")
+                val start = record().copy(component = "runtime.foundation", eventType = "ACTION_REQUESTED",
+                    correlation = origin, attributes = mapOf("wait_phase" to "STARTED",
+                        "wait_object" to "GESTURE_RESULT", "wait_reason" to "ACTION_RESERVED"))
+                val change = start.copy(eventType = "ACTION_DISPATCHED",
+                    attributes = mapOf("wait_phase" to "CHANGED", "wait_stage" to "PLATFORM_DISPATCHED",
+                        "wait_limit_ms" to "3000"))
+                val end = start.copy(eventType = "ACTION_RESULT", result = ObservationResult.UNKNOWN,
+                    attributes = mapOf("wait_phase" to "ENDED", "wait_end_reason" to "RESULT_UNKNOWN"))
+                for (fact in listOf(start, change, end)) {
+                    val result = observation.submit(fact) as ObservationSubmission.Accepted
+                    assertNull(result.incidentId)
+                    assertFalse(result.captureScene)
+                }
+                val events = observation.recent()
+                assertEquals(listOf("STARTED", "CHANGED", "ENDED"), events.map { it.attributes["wait_phase"] })
+                assertTrue(events.all { it.correlation == origin && it.incident == null })
+                assertEquals(ObservationResult.UNKNOWN, events.last().result)
+                assertTrue(events.zipWithNext().all { (a, b) -> a.elapsedTimeNanos <= b.elapsedTimeNanos })
+                assertTrue(events.all { ObservationCodec.decode(ObservationCodec.encode(it)) == it })
+                for (bad in listOf(
+                    start.copy(correlation = origin.copy(transactionId = null)),
+                    start.copy(correlation = origin.copy(actionId = null)),
+                    start.copy(attributes = start.attributes - "wait_object"),
+                    start.copy(attributes = start.attributes - "wait_phase"),
+                    start.copy(faultClass = ObservationFailureClass.UNKNOWN),
+                    change.copy(attributes = mapOf("wait_phase" to "CHANGED")),
+                    change.copy(attributes = change.attributes + ("wait_limit_ms" to "-1")),
+                    end.copy(attributes = mapOf("wait_phase" to "ENDED"))
+                )) {
+                    assertEquals(ObservationRejectReason.INVALID_INPUT,
+                        (observation.submit(bad) as ObservationSubmission.Rejected).reason)
+                }
+                assertEquals(3, observation.recent().size)
+                // An explicitly confirmed fault at the actual end is independent
+                // from the waiting contract; elapsed time never declares it.
+                val confirmed = observation.submit(end.copy(result = ObservationResult.FAILURE,
+                    faultClass = ObservationFailureClass.UNKNOWN)) as ObservationSubmission.Accepted
+                assertNotNull(confirmed.incidentId)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun structuredEventRoundTripsAndRejectsSensitiveText() {
         val dir = Files.createTempDirectory("obs-codec").toFile()
         Observation(dir, FakeClock(), startWorker = false).use { observation ->
