@@ -11,7 +11,10 @@ data class GestureResult(
     val status: GestureStatus,
     val reason: String = "",
     /** Declared by the physical execution owner, not inferred from a status. */
-    val faultConfirmed: Boolean = false
+    val faultConfirmed: Boolean = false,
+    /** Endpoints of the generated command in physical pixels, not sampled touch coordinates. */
+    val generatedStart: Pair<Float, Float>? = null,
+    val generatedEnd: Pair<Float, Float>? = null
 )
 
 fun interface GestureListener {

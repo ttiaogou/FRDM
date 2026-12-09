@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'work/image-paging-safety-20261209']
   workflow_dispatch:
 
 permissions:

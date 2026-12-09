@@ -224,6 +224,13 @@ class FreedomApplication : Application() {
             fact.gestureDurationMs?.let { attributes["requested_gesture_duration_ms"] = it.toString() }
             fact.gestureStatus?.let { attributes["gesture_status"] = it.name }
             fact.gestureReason?.let { attributes["gesture_reason"] = it }
+            fact.generatedGestureStart?.let { attributes["generated_gesture_start_px"] = "${it.first},${it.second}" }
+            fact.generatedGestureEnd?.let { attributes["generated_gesture_end_px"] = "${it.first},${it.second}" }
+            val generatedStart = fact.generatedGestureStart
+            val generatedEnd = fact.generatedGestureEnd
+            if (generatedStart != null && generatedEnd != null) {
+                attributes["generated_gesture_dx_px"] = (generatedEnd.first - generatedStart.first).toString()
+            }
             fact.childResultStatus?.let { attributes["child_result_status"] = it.name }
             fact.faultSeries?.let { attributes["fault_series"] = it }
             fact.faultBoundary?.let { attributes["fault_boundary"] = it }
