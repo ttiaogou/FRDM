@@ -1094,7 +1094,8 @@ def dynamic_browsing_boundary(root):
                     "com.freedom.transactions.dynamic.intersect", "com.freedom.transactions.dynamic.subtract",
                     "com.freedom.transactions.dynamic.valid", "com.freedom.transactions.dynamic.DynamicDetailTransaction",
                     "com.freedom.transactions.dynamic.createDynamicDetailTransaction",
-                    "com.freedom.reading.ReadingPolicy", "com.freedom.reading.ListReadingAction", "com.freedom.reading.ListReadingPlan"
+                    "com.freedom.reading.ReadingPolicy", "com.freedom.reading.ListReadingAction", "com.freedom.reading.ListReadingPlan",
+                    "com.freedom.transactions.navigation.createComponentReturn"
                 } or imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrPluginException"}, f"Dynamic browsing implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Dynamic browsing cannot own platform, storage or scheduler"
         if path.name == "DynamicBrowsingBusiness.kt":
@@ -1191,7 +1192,8 @@ def business_capability_boundary(root, paths):
             assert re.search(r"^internal class ComponentReturnImpl\b", source, re.M), "Component return implementation exposed"
         else:
             assert not re.search(r"\bComponentReturnImpl\b", source), f"Navigation implementation bypass: {path}"
-            if path not in {"transactions/dynamic/DynamicReadingTransaction.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
+            if path not in {"transactions/dynamic/DynamicReadingTransaction.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt",
+                            "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"}:
                 assert not re.search(r"\b(?:ComponentReturn|createComponentReturn)\b", source), f"Component return access bypass: {path}"
         if path not in {"transactions/navigation/MessageInbox.kt", "business/private-messages/main/Inbox.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
             assert not re.search(r"\bmessageInboxWorkspace\b", source), f"Message inbox recognition bypass: {path}"

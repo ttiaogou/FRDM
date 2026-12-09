@@ -111,7 +111,7 @@ class DynamicFeedTest {
             if (it.viewId?.endsWith("/tab_title") == true) it.copyNode(selected = it.text == "附近") else it
         }
         check(DynamicFeed.read(snapshot(wrongTab)) == null)
-        check(DynamicFeed.confirmedDeparture(snapshot(wrongTab)))
+        check(DynamicFeed.nearbySelected(snapshot(wrongTab)))
         check(DynamicFeed.read(snapshot(fixture("feed"), partial = ReadRejection.BUDGET_NODES)) == null)
     }
 
@@ -134,7 +134,7 @@ class DynamicFeedTest {
                 node.copyNode(selected = node.text == "附近") else node
         }
         check(!DynamicFeed.matches(snapshot(wrong)))
-        check(DynamicFeed.confirmedDeparture(snapshot(wrong)))
+        check(DynamicFeed.nearbySelected(snapshot(wrong)))
         check(!DynamicFeed.matches(snapshot(fixture("video"))))
         check(!DynamicFeed.matches(snapshot(raw, partial = ReadRejection.BUDGET_NODES)))
     }
@@ -230,9 +230,11 @@ class DynamicFeedTest {
         val requests = mutableListOf<GestureIntentRequest>()
         var now = 1_000L
         var released = 0
+        var refresh: (() -> PageSnapshot)? = null
+        var onSubmit: ((GestureIntentRequest) -> Unit)? = null
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
-                "refreshPage" -> AccessibilityReadResult.Success(page)
+                "refreshPage" -> AccessibilityReadResult.Success((refresh?.invoke() ?: page).also { page = it })
                 "isCurrent" -> args[0] === lease && released == 0
                 "isPageCurrent" -> args[0] === lease && args[1] === page && released == 0
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
@@ -240,6 +242,7 @@ class DynamicFeedTest {
                     check(args[0] === lease && args[1] == page.version)
                     val request = args[2] as GestureIntentRequest
                     requests += request
+                    onSubmit?.invoke(request)
                     ActionResult.Submitted(request.id)
                 }
                 "release" -> {
@@ -247,6 +250,7 @@ class DynamicFeedTest {
                     released++
                     true
                 }
+                "reportPageFact", "reportWaitFact" -> Unit
                 else -> error("Unexpected runtime call: ${method.name}")
             }
         } as PublicRuntime
@@ -297,6 +301,28 @@ class DynamicFeedTest {
         check(h.released == 0 && h.requests.size == 1)
     }
 
+    private fun nearbyPage(root: NodeSnapshot): NodeSnapshot = root.transform {
+        if (it.viewId?.endsWith("/tab_title") == true) it.copyNode(selected = it.text == "附近") else it
+    }
+
+    @Test fun nearbyNavigationUsesCurrentUnobstructedTab() {
+        val root = fixture("feed")
+        val source = snapshot(root)
+        check(DynamicFeed.nearbyControl(source) == ScreenBounds(126, 56, 242, 156))
+        check(!DynamicFeed.nearbySelected(source))
+        val destination = snapshot(nearbyPage(root))
+        check(DynamicFeed.nearbySelected(destination) && !DynamicFeed.matches(destination))
+        check(DynamicFeed.nearbyControl(destination) == null)
+        val hidden = root.transform {
+            if (it.viewId?.endsWith("/tab_title") == true && it.text == "附近") it.copyNode(visible = false) else it
+        }
+        check(DynamicFeed.matches(snapshot(hidden)) && DynamicFeed.nearbyControl(snapshot(hidden)) == null)
+        val cover = NodeSnapshot("android.widget.FrameLayout", null, null, null,
+            ScreenBounds(126, 56, 242, 156), true, true, emptyList(), false, enabled = true)
+        check(DynamicFeed.nearbyControl(snapshot(root.copyNode(children = root.children + cover))) == null)
+        check(!DynamicFeed.nearbySelected(snapshot(nearbyPage(root), partial = ReadRejection.BUDGET_NODES)))
+    }
+
     @Test fun completedVisitDoesNotImmediatelyReadmit() {
         val root = fixture("feed").transform { if (it.isList()) it.copyNode(forward = false) else it }
         val h = RuntimeHarness(snapshot(root))
@@ -311,13 +337,28 @@ class DynamicFeedTest {
         h.now = 1_000L + plan.totalMs - 1
         check(business.advance(h.lease) == ListStep.Waiting && h.released == 0)
         h.now++
-        check(business.advance(h.lease) == ListStep.Complete && h.released == 1)
+        check(business.advance(h.lease) == ListStep.Finishing && h.released == 0)
+        var sequence = 2L
+        var nearby = false
+        h.refresh = { snapshot(if (nearby) nearbyPage(root) else root, ++sequence, sequence * 600) }
+        h.onSubmit = { request ->
+            val tap = request.intent as GestureIntent.Tap
+            check(tap.targetBounds.let { ScreenBounds(it.left, it.top, it.right, it.bottom) } ==
+                DynamicFeed.nearbyControl(h.page))
+            business.onActionResult(RuntimeActionReceipt(h.lease, h.page.version,
+                GestureResult(request.id, GestureStatus.COMPLETED)))
+        }
+        // A successful physical receipt without arrival must not release the root.
+        business.execute(h.lease)
+        check(h.requests.size == 1 && h.released == 0)
+        check(business.roundOutcomeOnHandoff(h.lease, h.page) == null)
+        nearby = true
+        h.page = checkNotNull(h.refresh).invoke()
+        check(business.roundOutcomeOnHandoff(h.lease, h.page) == RuntimeRoundOutcome.COMPLETE)
+        business.execute(h.lease)
+        check(h.released == 1 && h.requests.size == 1)
         check(business.admissionRejection(h.page) != null)
-        check(h.requests.isEmpty())
-        business.onPage(snapshot(root.transform {
-            if (it.viewId?.endsWith("/tab_title") == true) it.copyNode(selected = it.text == "附近") else it
-        }))
-        check(business.admissionRejection(h.page) == null)
+        check(business.admissionRejection(snapshot(root)) == null)
     }
 
     /** Real root and detail implementations, with a controlled runtime and actual fixture transitions. */
@@ -330,7 +371,10 @@ class DynamicFeedTest {
         var now = 1_000L
         var page = first
         var inVideo = false
+        var inNearby = false
         var released = false
+        var navigationTaps = 0
+        lateinit var business: DynamicBrowsingBusiness
         var auth: ChildAuthorization? = null
         var child: com.freedom.runtime.api.RuntimeTransaction? = null
         var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
@@ -344,7 +388,7 @@ class DynamicFeedTest {
                 "isPageCurrent" -> owns(args[0]) && args[1] === page
                 "refreshPage" -> {
                     sequence++
-                    page = snapshot(if (inVideo) fixture("video") else feed, sequence, sequence * 600)
+                    page = snapshot(if (inVideo) fixture("video") else if (inNearby) nearbyPage(feed) else feed, sequence, sequence * 600)
                     AccessibilityReadResult.Success(page)
                 }
                 "authorizeChild" -> {
@@ -365,22 +409,31 @@ class DynamicFeedTest {
                     GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 }
                 "submitAction" -> {
-                    check(auth != null && owns(args[0]) && args[1] == page.version)
+                    check(owns(args[0]) && args[1] == page.version)
                     val request = args[2] as GestureIntentRequest
                     val tap = request.intent as GestureIntent.Tap
                     val target = tap.targetBounds.let { bounds ->
                         ScreenBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)
                     }
-                    if (inVideo) {
-                        check(target == ScreenBounds(30, 70, 102, 142))
+                    if (auth == null) {
+                        check(!inVideo && !inNearby && returns == grants && grants == 1)
+                        check(target == DynamicFeed.nearbyControl(page))
+                        navigationTaps++
+                        inNearby = true
+                        business.onActionResult(RuntimeActionReceipt(lease, page.version,
+                            GestureResult(request.id, GestureStatus.COMPLETED)))
                     } else {
-                        val cards = checkNotNull(DynamicFeed.read(page)).cards
-                        check(cards.any { target in it.safeRegions })
+                        if (inVideo) {
+                            check(target == ScreenBounds(30, 70, 102, 142))
+                        } else {
+                            val cards = checkNotNull(DynamicFeed.read(page)).cards
+                            check(cards.any { target in it.safeRegions })
+                        }
+                        taps++
+                        inVideo = !inVideo
+                        checkNotNull(child).onActionResult(RuntimeActionReceipt(checkNotNull(auth), page.version,
+                            GestureResult(request.id, GestureStatus.COMPLETED)))
                     }
-                    taps++
-                    inVideo = !inVideo
-                    checkNotNull(child).onActionResult(RuntimeActionReceipt(checkNotNull(auth), page.version,
-                        GestureResult(request.id, GestureStatus.COMPLETED)))
                     ActionResult.Submitted(request.id)
                 }
                 "completeChild" -> {
@@ -398,7 +451,7 @@ class DynamicFeedTest {
                 }
                 "release" -> {
                     check(auth == null && args[0] === lease && args[1] == RuntimeRoundOutcome.COMPLETE)
-                    check(!inVideo && returns == grants)
+                    check(!inVideo && inNearby && returns == grants && DynamicFeed.nearbySelected(page))
                     released = true
                     true
                 }
@@ -414,7 +467,7 @@ class DynamicFeedTest {
         check(registered.automatic && registered.id == "dynamic-browsing")
         val seed = seedFor(ListReadingAction.CLICK)
         val plan = homePlan(seed)
-        val business = DynamicBrowsingBusiness(runtime, clock = { now }, random = Random(seed)) { source, locate ->
+        business = DynamicBrowsingBusiness(runtime, clock = { now }, random = Random(seed)) { source, locate ->
             com.freedom.transactions.dynamic.createDynamicDetailTransaction(runtime, capture, ocr, source, locate)
         }
         check(business.admissionRejection(snapshot(fixture("video"))) != null)
@@ -429,8 +482,8 @@ class DynamicFeedTest {
         repeat(32) {
             if (!released) business.execute(lease)
         }
-        check(released && grants == 1 && returns == 1 && taps == 2)
-        check(business.admissionRejection(page) == "ADMISSION_IDLE")
+        check(released && grants == 1 && returns == 1 && taps == 2 && navigationTaps == 1)
+        check(business.admissionRejection(page) == "DYNAMIC_HOME_UNCONFIRMED")
     }
 
     private fun NodeSnapshot.kindForTest(name: String) = className?.substringAfterLast('.') == name

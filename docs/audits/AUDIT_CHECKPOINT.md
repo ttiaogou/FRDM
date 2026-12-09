@@ -1,8 +1,13 @@
 # Main 检查点
 
-## READ-R3 动态首页公共算法接入及旧游标退役（底部退役候选 CI_PENDING）
+## READ-R4 到期导航附近入口（候选 CI_PENDING）
+- 施工基线 `00f3d44ca5f6411492f61c6e05bc626ebb28f1f5`，底部退役 CI 48412476142 success。授权范围仅动态首页单向结束导航；第02分片增加明确授权，保持主业务自主准入、写权唯一、既有撤权与交接条件不变。无循环器、无附近接入或反向导航。
+- 真实脱敏 feed.tsv 的 home_page_layout/tablayout_id/ActionBar$Tab/附近 TextView 证明当前入口；定位当前可用标签区域并排除遮挡，不持固定坐标。实际选中附近的页面结构只证明导航到达，不代替附近业务准入。沿用 ComponentReturn 的安全提交、回执、真实回读；有下一业务注册时沿用 runtime.roundOutcomeOnHandoff，未注册时确认目标后 release COMPLETE。旧首页到期原地释放、ADMISSION_IDLE 及离开判定退役；不新增调度、公共接口或改 runtime。
+- B03 保留原闭环断言，补当前可见标签、遮挡、错误/不完整页面、完成手势但未到达不得释放、长详情正常返回后才导航、真实到达后释放及再次返回首页重新准入。A01 仅登记原公共导航调用点，其他边界不变。CI_PENDING、真机 NOT_RUN、附近独立准入未实现；R5 整合待执行。Main 不写入。
+
+## READ-R3 动态首页公共算法接入及旧游标退役（CI_PASS）
 - 原施工基线 `bc28bca686c2982b35590647377f1964c6e69d9b`，R2 CI 48409745122 success；R3 `856c6220cf9ff04c7c7bb19c1ca5cd1173a28cbd` CI 48411276266 success。底部退役基于该提交；并行 Main `67b3b501b0f2ea4ceeccc072ff97bde32fbdacdd`，不覆盖。
-- 首页一次抽取120000–300000ms，使用单调总时钟（含详情），消费 reading.listPlan；移除 FeedCursor、顺序卡片选择及视口变化后重置。按用户授权彻底删除 FeedBottomEvidence、底部双样本状态及消费分支；仅检查当前动作可用性，无法滑动不消耗该时隙、不提前完成，不新增刷新或补偿。首页唯一正常结束依据为本轮时间到期。个人动态底部结束规则不变。安全区域、选定行实时复核、手势回执/排空、未派发及父子授权保护不变；实际返回失败仅消费时间槽，不宣称成功、不重启轮次。由既有 runtime 唤醒，无独立调度器；到期无新阅读动作，等待实际详情返回与未决动作排空后按原 COMPLETE 释放。R4 才做附近入口导航。
+- 首页一次抽取120000–300000ms，使用单调总时钟（含详情），消费 reading.listPlan；移除 FeedCursor、顺序卡片选择及视口变化后重置。按用户授权彻底删除 FeedBottomEvidence、底部双样本状态及消费分支；仅检查当前动作可用性，无法滑动不消耗该时隙、不提前完成，不新增刷新或补偿。首页唯一正常结束依据为本轮时间到期。个人动态底部结束规则不变。安全区域、选定行实时复核、手势回执/排空、未派发及父子授权保护不变；实际返回失败仅消费时间槽，不宣称成功、不重启轮次。由既有 runtime 唤醒，无独立调度器；到期无新阅读动作，等待实际详情返回与未决动作排空后按原 COMPLETE 释放。R4 候选已经接入附近入口导航，见上。
 - 新增唯一直接依赖 :reading，同步现有 A01 精确依赖及公开符号门禁和夹具，不放宽其他依赖或测试；旧游标顺序断言按授权替换为计划时序、允许重访、实际返回及时间到期，保留所有正向识别/遮挡/选定行复核/回执与完成不立即重准入断言。按授权退役 endRequiresFreshStableForwardEvidenceAndNonemptyList 的列表终点断言，替代为 temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit：同一不可滑动状态多次新鲜观察不消费动作，恢复后仍可执行；原空列表准入保护及到期完成保护保留。CI_PENDING、真机 NOT_RUN；R4、R5 待执行，Main 不写入。
 
 ## READ-R2 个人动态接入验证（CI_PASS）

@@ -583,6 +583,7 @@
         "scheduledClicksRequireReturnAndMayRevisitSameVisibleCard",
         "temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit",
         "authorizedScrollWaitsForReceiptAndFreshViewport",
+        "nearbyNavigationUsesCurrentUnobstructedTab",
         "completedVisitDoesNotImmediatelyReadmit",
         "rootAuthorizesVideoChildReturnsAndCompletesRound",
         "selectedRowReconfirmationIgnoresOtherRowsButNeverSubstitutesTarget"
