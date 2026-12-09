@@ -64,7 +64,8 @@ internal data class ObservationStats(
     val historyEvictions: Long = 0,
     val normalCycleRetired: Long = 0,
     val attachmentFailures: Long = 0,
-    val sceneProcessingDrops: Long = 0
+    val sceneProcessingDrops: Long = 0,
+    val nodeProcessingDrops: Long = 0
 )
 
 internal enum class ObservationExitState { NORMAL, CRASH, UNKNOWN_EXIT, CORRUPT_TAIL, EMPTY, EVENT_FILE_MISSING, UNREADABLE }
@@ -194,7 +195,8 @@ class Observation internal constructor(
             return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
         if (nodes != null) {
             if (record.eventType != "PAGE_SNAPSHOT" || record.faultClass != null || fault != null ||
-                record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty())
+                record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty() ||
+                record.cycle != null || record.incidentEndId != null || record.attributes["fault_boundary"] != null)
                 return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
             return pipeline.submit(record, nodeEvidence = { sceneNodes(nodes()) })
         }

@@ -35,7 +35,7 @@ internal class ObservationExporter(
     fun start(
         stats: ObservationStats,
         recovery: List<ObservationRecovery>,
-        onSaved: (Map<String, Long>) -> Boolean,
+        onSaved: (Map<String, ObservationStore.ExportCutoff>) -> Boolean,
         callback: (ObservationExportResult) -> Unit
     ): Handle {
         if (closed.get()) {
@@ -148,6 +148,8 @@ internal class ObservationExporter(
         var last: Long? = null,
         var firstWall: Long? = null,
         var lastWall: Long? = null,
+        var lastLog: Long = 0,
+        var lastNode: Long = 0,
         var count: Int = 0,
         var occurrenceCount: Long = 0L
     )
@@ -158,7 +160,7 @@ internal class ObservationExporter(
         stats: ObservationStats,
         recovery: List<ObservationRecovery>,
         cancelled: AtomicBoolean
-    ): Map<String, Long>? {
+    ): Map<String, ObservationStore.ExportCutoff>? {
         val digests = ArrayList<FileDigest>()
         val ranges = snapshots.associate { it.sessionId to SessionRange(it.sessionId) }
         val eventGroups = HashMap<String, MutableMap<String, String>>()
@@ -276,6 +278,8 @@ internal class ObservationExporter(
                                     last = event.sequence
                                     lastWall = event.wallTimeMillis
                                 }
+                                if (event.eventType == "PAGE_SNAPSHOT") lastNode = maxOf(lastNode, event.sequence)
+                                else lastLog = maxOf(lastLog, event.sequence)
                                 count++
                                 occurrenceCount += event.repeat?.count?.toLong() ?: 1L
                             }
@@ -302,11 +306,13 @@ internal class ObservationExporter(
         // A successful archive may explicitly report missing evidence. Do not purge data
         // whose originally available bytes or event records were not actually exported.
         if (corruptCount > 0 || payloadOmitted || indexLimited) return null
-        val cutoffs = ranges.values.mapNotNull { range -> range.last?.let { range.sessionId to it } }.toMap().toMutableMap()
+        val cutoffs = ranges.values.filter { it.last != null }.associate {
+            it.sessionId to ObservationStore.ExportCutoff(it.lastLog, it.lastNode)
+        }.toMutableMap()
         recovery.filter { it.recoveredEvents == 0 && it.corruptLines == 0 &&
             it.state in setOf(com.freedom.observation.api.ObservationExitState.EMPTY,
                 com.freedom.observation.api.ObservationExitState.EVENT_FILE_MISSING)
-        }.forEach { cutoffs.putIfAbsent(it.sessionId, 0L) }
+        }.forEach { cutoffs.putIfAbsent(it.sessionId, ObservationStore.ExportCutoff()) }
         return cutoffs
     }
 
@@ -386,12 +392,12 @@ internal class ObservationExporter(
                     "persistenceFailures" to stats.persistenceFailures, "internalFailures" to stats.internalFailures,
                     "invalidInputs" to stats.invalidInputs, "historyEvictions" to stats.historyEvictions,
                     "normalCycleRetired" to stats.normalCycleRetired, "attachmentFailures" to stats.attachmentFailures,
-                    "sceneProcessingDrops" to stats.sceneProcessingDrops
+                    "sceneProcessingDrops" to stats.sceneProcessingDrops, "nodeProcessingDrops" to stats.nodeProcessingDrops
                 ),
                 "unavailableAttachments" to attachmentsMissing,
                 "lossCheckpointColumns" to listOf(
                     "queueDrops", "invalidInputs", "internalFailures", "persistenceFailures",
-                    "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures", "sceneProcessingDrops"
+                    "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures", "sceneProcessingDrops", "nodeProcessingDrops"
                 ),
                 "missing" to if (attachmentsMissing > 0) listOf("unavailable_attachment_references") else emptyList<String>()
             )

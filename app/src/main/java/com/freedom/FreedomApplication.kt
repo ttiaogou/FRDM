@@ -343,7 +343,7 @@ class FreedomApplication : Application() {
                 }
             }, nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
                 // The snapshot is immutable. Conversion and privacy encoding run on the
-                // existing observation writer, not under the runtime authority lock.
+                // independent node writer, not under the runtime authority lock.
                 { snapshot.nodes.toObservationNode() }
             })
         }

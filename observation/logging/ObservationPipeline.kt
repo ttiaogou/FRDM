@@ -62,9 +62,13 @@ internal class ObservationPipeline(
         val contents: Map<String, ByteArray>,
         val encoded: ByteArray,
         val repeatRecord: ObservationRecord? = null,
-        val nodeEvidence: (() -> ByteArray)? = null,
         val terminalEvents: List<ObservationEvent> = emptyList()
     )
+
+    private class PendingNode(val event: ObservationEvent, val encode: () -> ByteArray) {
+        // Original accepted first fault, if any; accessed under the existing lock.
+        var fault: ObservationEvent? = null
+    }
 
     // Observation-only timing of the one authorized leaf. No live authorization,
     // page object, business state or recovery decision is retained here.
@@ -95,6 +99,10 @@ internal class ObservationPipeline(
     private val queue: ArrayBlockingQueue<Pending>
     private val available = Semaphore(0)
     private var inFlight: Pending? = null
+    private val nodeAvailable = Semaphore(0)
+    private var nodePending: PendingNode? = null
+    private var nodeInFlight: PendingNode? = null
+    private var nodeProcessingDrops = 0L
     private val recent = ArrayDeque<Pair<ObservationEvent, Int>>()
     private val incidents = ObservationIncidents()
     private var normalQueued = 0
@@ -118,12 +126,14 @@ internal class ObservationPipeline(
 
     @Volatile private var recovery = emptyList<ObservationRecovery>()
     private val worker: Thread?
+    private val nodeWorker: Thread?
 
     init {
         require(normalCapacity in 1..512 && reservedCapacity in 1..128)
         require(rootDirectory.path.isNotBlank())
         this.normalCapacity = normalCapacity
         queue = ArrayBlockingQueue(normalCapacity + reservedCapacity)
+        nodeWorker = if (startWorker) Thread(::runNodeWriter, "Freedom-Observation-Nodes").apply { isDaemon = true } else null
         worker = if (startWorker) Thread(::runWriter, "Freedom-Observation-Events").apply { isDaemon = true } else null
         worker?.start()
     }
@@ -147,10 +157,6 @@ internal class ObservationPipeline(
                 // ordinary archive queue is full. Dropped log records are still counted.
                 observeWaitFactLocked(record)
                 val contentSize = record.attachmentContents.values.sumOf { it.size.toLong() }
-                // Detached snapshots are already bounded by the platform read budget.
-                // Keep at most four pending conversions including the in-flight one.
-                val keepNodes = nodeEvidence != null &&
-                    queue.count { it.nodeEvidence != null } + (if (inFlight?.nodeEvidence != null) 1 else 0) < 4
                 val highPriority = record.level.ordinal >= ObservationLevel.ERROR.ordinal ||
                     record.result == com.freedom.observation.event.ObservationResult.FAILURE ||
                     record.exception != null ||
@@ -185,9 +191,9 @@ internal class ObservationPipeline(
                     eventId = UUID.randomUUID().toString()
                     preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)
                 }
-                if ((previous == null && (queue.remainingCapacity() == 0 ||
+                if (nodeEvidence == null && ((previous == null && (queue.remainingCapacity() == 0 ||
                     (!highPriority && normalQueued >= normalCapacity))) ||
-                    payloadBytes + contentSize > Observation.MAX_ATTACHMENT_BYTES
+                    payloadBytes + contentSize > Observation.MAX_ATTACHMENT_BYTES)
                 ) {
                     queueDrops++
                     return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
@@ -221,7 +227,7 @@ internal class ObservationPipeline(
                             record.cycle?.let {
                                 mapOf(
                                     "obs_cycle_kind" to it.kind, "obs_cycle_id" to it.id, "obs_cycle_phase" to it.phase.name,
-                                    "obs_cycle_loss" to (queueDrops + invalidInputs + internalFailures + persistenceFailures).toString()
+                                    "obs_cycle_loss" to (queueDrops + invalidInputs + internalFailures + persistenceFailures + nodeProcessingDrops).toString()
                                 )
                             } ?: emptyMap()
                         ) + unknownContext
@@ -236,7 +242,7 @@ internal class ObservationPipeline(
                     } + if (nodeEvidence != null) listOf(ObservationAttachment(
                         "node-tree", "node-tree.json", "application/json", 0,
                         availability = AttachmentAvailability.NOT_AVAILABLE,
-                        missingReason = if (keepNodes) "PENDING_NODE_ENCODING" else "NODE_QUEUE_LIMIT"
+                        missingReason = "PENDING_NODE_ENCODING"
                     )) else emptyList(),
                     previous?.event?.let { last ->
                         val repeat = last.repeat
@@ -250,14 +256,22 @@ internal class ObservationPipeline(
                     invalidInputs++
                     return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
                 }
+                if (nodeEvidence != null) {
+                    // One conversion in flight, one latest pending snapshot.
+                    // Ordinary log capacity cannot reject this evidence.
+                    if (nodePending != null) nodeProcessingDrops++ else nodeAvailable.release()
+                    nodePending = PendingNode(event, nodeEvidence)
+                    sequence = nextSequence
+                    accepted++
+                    return ObservationSubmission.Accepted(eventId, nextSequence)
+                }
                 val pending = Pending(
                     event, normal = !highPriority && event.incident == null,
                     contents = record.attachmentContents.mapValues { it.value.copyOf() }, encoded = encoded,
                     repeatRecord = repeatRecord?.takeIf { !preparedIncident.captureScene &&
                         (event.incident == null || event.incident.occurrenceCount > 1) }
                         ?.copy(attributes = record.attributes.toMap(),
-                            exception = record.exception?.copy(frames = record.exception.frames.toList())),
-                    nodeEvidence = nodeEvidence.takeIf { keepNodes }
+                            exception = record.exception?.copy(frames = record.exception.frames.toList()))
                 )
                 if (previous != null) check(queue.remove(previous))
                 // Boundary and generated terminal evidence occupy one queue entry.
@@ -266,6 +280,12 @@ internal class ObservationPipeline(
                 preparedIncident.commit()
                 val terminals = incidents.finishBoundary(event)
                 check(queue.offer(pending.copy(terminalEvents = terminals)))
+                if (record.faultClass != null && event.incident?.firstSequence == event.sequence) {
+                    for (node in listOfNotNull(nodeInFlight, nodePending)) {
+                        if (node.fault == null && store.priorNodeBelongsToFault(node.event, event))
+                            node.fault = event
+                    }
+                }
                 payloadBytes += contentSize
                 if (previous == null) available.release()
                 sequence = terminals.lastOrNull()?.sequence ?: nextSequence
@@ -471,7 +491,8 @@ internal class ObservationPipeline(
     /** Same ordered timeline for internal evidence reads and incident context. Caller holds lock. */
     private fun timelineLocked(): List<ObservationEvent> =
         (recent.map { it.first } + queue.flatMap { listOf(it.event) + it.terminalEvents } +
-            inFlight?.let { listOf(it.event) + it.terminalEvents }.orEmpty())
+            inFlight?.let { listOf(it.event) + it.terminalEvents }.orEmpty() +
+            listOfNotNull(nodeInFlight?.event, nodePending?.event))
             .distinctBy { it.sequence }
             .sortedBy { it.sequence }
 
@@ -494,7 +515,7 @@ internal class ObservationPipeline(
             ObservationStats(
                 accepted, processed, queue.size, queueHighWater, queueDrops, invalidInputs, internalFailures,
                 persistenceFailures, storageDrops, recent.size, recentBytes, evictions, retired, attachmentFailures,
-                sceneProcessingDrops.get()
+                sceneProcessingDrops.get(), nodeProcessingDrops
             )
         }
 
@@ -511,14 +532,14 @@ internal class ObservationPipeline(
         }
     }
 
-    private fun confirmExportSaved(cutoffs: Map<String, Long>): Boolean = synchronized(store) {
+    private fun confirmExportSaved(cutoffs: Map<String, ObservationStore.ExportCutoff>): Boolean = synchronized(store) {
         val purged = store.purgeExported(cutoffs)
         if (purged) synchronized(lock) {
             val cutoff = cutoffs[sessionId]
             if (cutoff != null) {
-                recent.removeAll { it.first.sequence <= cutoff }
+                recent.removeAll { it.first.sequence <= cutoff.forEvent(it.first) }
                 recentBytes = recent.sumOf { it.second }
-                incidents.afterExport(cutoff)
+                incidents.afterExport(cutoff.logSequence)
             }
             recovery = recovery.filterNot { it.sessionId in cutoffs }
         }
@@ -533,6 +554,7 @@ internal class ObservationPipeline(
             } catch (_: Exception) {
                 synchronized(lock) { persistenceFailures++ }
             }
+            nodeWorker?.start()
             while (true) {
                 available.acquire()
                 val pending = synchronized(lock) {
@@ -544,6 +566,12 @@ internal class ObservationPipeline(
                 if (pending == null) {
                     val stopping = synchronized(lock) { !accepting && queue.isEmpty() }
                     if (!stopping) continue
+                    // Only final session sealing waits for node shutdown, never live logs.
+                    nodeWorker?.join(5_000L)
+                    if (nodeWorker?.isAlive == true) {
+                        synchronized(lock) { persistenceFailures++ }
+                        break
+                    }
                     val terminalEvents = synchronized(lock) {
                         incidents
                             .interruptOpen(
@@ -557,21 +585,7 @@ internal class ObservationPipeline(
                     drainedNormally = true
                     break
                 }
-                val node = pending.nodeEvidence
-                if (node == null) persistEvent(pending.event, pending.normal, pending.contents, pending.encoded)
-                else {
-                    val bytes = runCatching { node() }.getOrNull()
-                    val attachment = if (bytes != null && bytes.isNotEmpty() && bytes.size <= 4 * 1024 * 1024) {
-                        val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
-                            .joinToString("") { "%02x".format(it) }
-                        ObservationAttachment("node-tree", "node-tree.json", "application/json", bytes.size.toLong(),
-                            hash, AttachmentAvailability.NOT_AVAILABLE, "PENDING_PERSISTENCE")
-                    } else ObservationAttachment("node-tree", "node-tree.json", "application/json", 0,
-                        availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "NODE_ENCODING_FAILED")
-                    val event = pending.event.copy(attachments = listOf(attachment))
-                    persistEvent(event, pending.normal,
-                        if (attachment.sha256 != null && bytes != null) mapOf("node-tree" to bytes) else emptyMap())
-                }
+                persistEvent(pending.event, pending.normal, pending.contents, pending.encoded)
                 pending.terminalEvents.forEach { persistEvent(it, normal = false) }
                 synchronized(lock) {
                     payloadBytes -= pending.contents.values.sumOf { it.size.toLong() };
@@ -601,6 +615,7 @@ internal class ObservationPipeline(
             synchronized(lock) {
                 accepting = false
                 stopWaitObservationLocked()
+                nodeAvailable.release()
                 if (!drainedNormally) storageDrops += queue.sumOf { (it.event.repeat?.count?.toLong() ?: 1L) + it.terminalEvents.size } +
                     (inFlight?.let { (it.event.repeat?.count?.toLong() ?: 1L) + it.terminalEvents.size } ?: 0L)
                 queue.clear()
@@ -613,11 +628,58 @@ internal class ObservationPipeline(
         }
     }
 
+    private fun runNodeWriter() {
+        try {
+            while (true) {
+                nodeAvailable.acquire()
+                val node = synchronized(lock) {
+                    nodePending?.also {
+                        nodePending = null
+                        nodeInFlight = it
+                    }
+                }
+                if (node == null) {
+                    if (synchronized(lock) { !accepting }) return
+                    continue
+                }
+                // Conversion is outside both the ordinary log lock and the store lock.
+                val bytes = runCatching { node.encode() }.getOrNull()
+                val attachment = if (bytes != null && bytes.isNotEmpty() && bytes.size <= 4 * 1024 * 1024) {
+                    val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
+                        .joinToString("") { "%02x".format(it) }
+                    ObservationAttachment("node-tree", "node-tree.json", "application/json", bytes.size.toLong(),
+                        hash, AttachmentAvailability.NOT_AVAILABLE, "PENDING_PERSISTENCE")
+                } else ObservationAttachment("node-tree", "node-tree.json", "application/json", 0,
+                    availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "NODE_ENCODING_FAILED")
+                val event = node.event.copy(attachments = listOf(attachment))
+                synchronized(store) {
+                    val fault = synchronized(lock) { node.fault }
+                    persistEvent(event, normal = true,
+                        contents = if (attachment.sha256 != null && bytes != null) mapOf("node-tree" to bytes) else emptyMap(),
+                        nodeFault = fault)
+                }
+                synchronized(lock) { nodeInFlight = null }
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: Exception) {
+            synchronized(lock) { internalFailures++ }
+        } finally {
+            synchronized(lock) {
+                if (nodeInFlight != null) nodeProcessingDrops++
+                if (nodePending != null) nodeProcessingDrops++
+                nodeInFlight = null
+                nodePending = null
+            }
+        }
+    }
+
     private fun persistEvent(
         pendingEvent: ObservationEvent,
         normal: Boolean,
         contents: Map<String, ByteArray> = emptyMap(),
-        initialBytes: ByteArray = ObservationCodec.encodeLine(pendingEvent)
+        initialBytes: ByteArray = ObservationCodec.encodeLine(pendingEvent),
+        nodeFault: ObservationEvent? = null
     ): Unit = synchronized(store) {
         var event = pendingEvent
         var encodedEvent = pendingEvent
@@ -639,6 +701,7 @@ internal class ObservationPipeline(
                 event = notPersisted(event, contents.isNotEmpty())
             }
             store.noteCycle(event, written)
+            if (written && nodeFault != null) store.freezeLateNode(event, nodeFault)
             if (written) synchronized(lock) { incidents.scenePersisted(event) }
             when (result) {
                 ObservationStore.AppendResult.Written -> Unit
@@ -701,12 +764,15 @@ internal class ObservationPipeline(
                 queue.clear()
                 payloadBytes = 0
                 normalQueued = 0
-
+                nodePending = null
             }
             wasAccepting
         }
         exporter.cancel()
-        if (wakeWorker) available.release()
+        if (wakeWorker) {
+            nodeAvailable.release()
+            available.release()
+        }
     }
 
     /** Only tests and the bounded fatal-path handler wait; ordinary callers never join the writer. */
@@ -714,8 +780,11 @@ internal class ObservationPipeline(
         val thread = worker ?: return true
         if (thread === Thread.currentThread()) return false
         return try {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceIn(1L, 5_000L))
             thread.join(timeoutMillis.coerceIn(1L, 5_000L))
-            !thread.isAlive
+            val remaining = TimeUnit.NANOSECONDS.toMillis((deadline - System.nanoTime()).coerceAtLeast(0L))
+            if (remaining > 0L) nodeWorker?.join(remaining)
+            !thread.isAlive && nodeWorker?.isAlive != true
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
