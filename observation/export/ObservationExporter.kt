@@ -161,7 +161,7 @@ internal class ObservationExporter(
     ): Map<String, Long>? {
         val digests = ArrayList<FileDigest>()
         val ranges = snapshots.associate { it.sessionId to SessionRange(it.sessionId) }
-        val eventIds = HashMap<String, MutableSet<String>>()
+        val eventGroups = HashMap<String, MutableMap<String, String>>()
         val emitted = HashMap<String, MutableSet<String>>()
         var indexedCount = 0
         var indexLimited = false
@@ -171,12 +171,13 @@ internal class ObservationExporter(
         var attachmentsMissing = 0
         var payloadOmitted = false
         var evidenceReferencesMissing = 0
+        val crossArchiveReferences = LinkedHashMap<String, MutableSet<String>>()
         var referenceIndexLimited = 0
         for (snapshot in snapshots) {
-            val ids = eventIds.getOrPut(snapshot.sessionId) { HashSet() }
+            val ids = eventGroups.getOrPut(snapshot.sessionId) { HashMap() }
             for (line in snapshot.records(check = { checkActive(cancelled) }, corrupt = { corruptCount++ })) {
                 if (indexedCount >= MAX_EXPORTED_EVENTS) { indexLimited = true; continue }
-                if (ids.add(line.event.eventId)) indexedCount++ else corruptCount++
+                if (ids.putIfAbsent(line.event.eventId, line.archiveGroup) == null) indexedCount++ else corruptCount++
             }
             snapshot.rewind()
         }
@@ -187,7 +188,7 @@ internal class ObservationExporter(
                 digests += writeEntry(zip, "$group/events.jsonl") { entry ->
                     snapshots.filter { group in it.archiveGroups }.forEach { snapshot ->
                         checkActive(cancelled)
-                        val ids = eventIds.getValue(snapshot.sessionId)
+                        val ids = eventGroups.getValue(snapshot.sessionId)
                         val seen = emitted.getOrPut(snapshot.sessionId) { HashSet() }
                         for (line in snapshot.records(check = { checkActive(cancelled) }, archiveGroup = group)) {
                             val decoded = line.event
@@ -197,6 +198,11 @@ internal class ObservationExporter(
                             }
                             val incident = decoded.incident?.let { item ->
                                 val missing = item.evidenceEventIds.filterNot { it == decoded.eventId || it in ids }
+                                for (id in item.evidenceEventIds) {
+                                    val sourceGroup = ids[id] ?: continue
+                                    if (sourceGroup != group)
+                                        crossArchiveReferences.getOrPut(group) { LinkedHashSet() }.add(sourceGroup)
+                                }
                                 when {
                                     indexLimited -> {
                                         referenceIndexLimited++
@@ -286,7 +292,7 @@ internal class ObservationExporter(
             }
             val manifest = manifestJson(
                 snapshots, ranges.values.toList(), digests, corruptCount,
-                evidenceReferencesMissing, referenceIndexLimited, attachmentsMissing, stats, recovery
+                evidenceReferencesMissing, referenceIndexLimited, attachmentsMissing, crossArchiveReferences, stats, recovery
             )
             digests += writeEntry(zip, "manifest.json") { it.write(manifest.toByteArray(StandardCharsets.UTF_8)) }
             checkActive(cancelled)
@@ -346,6 +352,7 @@ internal class ObservationExporter(
         missingEvidenceReferences: Int,
         referenceIndexLimited: Int,
         attachmentsMissing: Int,
+        crossArchiveReferences: Map<String, Set<String>>,
         stats: ObservationStats,
         recovery: List<ObservationRecovery>
     ): String =
@@ -371,6 +378,9 @@ internal class ObservationExporter(
                 },
                 "corruptLines" to corrupt, "missingEvidenceReferences" to missingEvidenceReferences,
                 "referenceIndexLimitedIncidents" to referenceIndexLimited,
+                // One event remains authoritative in exactly one group; consumers
+                // follow evidenceEventIds across the declared groups of this ZIP.
+                "crossArchiveEvidenceGroups" to crossArchiveReferences.mapValues { it.value.sorted() },
                 "lost" to mapOf(
                     "queueDrops" to stats.queueDrops, "storageDrops" to stats.storageDrops,
                     "persistenceFailures" to stats.persistenceFailures, "internalFailures" to stats.internalFailures,

@@ -21,7 +21,8 @@ internal class ObservationStore(
 ) {
     data class Line(
         val event: ObservationEvent,
-        val bytes: ByteArray
+        val bytes: ByteArray,
+        val archiveGroup: String
     )
 
     class Part(
@@ -63,7 +64,7 @@ internal class ObservationStore(
                 }.getOrNull()
                 if (event != null && event.processSessionId == sessionId && (event.repeat?.firstSequence ?: event.sequence) > previous) {
                     previous = event.sequence
-                    return Line(event, raw)
+                    return Line(event, raw, archiveGroup)
                 }
                 corrupt()
                 if (prefixOnly) return null
@@ -399,7 +400,7 @@ internal class ObservationStore(
             val frozenRound = tracked?.segment?.file?.let { partName(it).startsWith("frozen-") } == true
             val ordinaryEvent = isNormal(event) && !frozenRound
             val normalNode = ordinaryEvent && event.eventType == "PAGE_SNAPSHOT"
-            val normalPayload = ordinaryEvent && event.attachments.isNotEmpty()
+            val normalPayload = ordinaryEvent && event.attachments.any { it.availability == AttachmentAvailability.AVAILABLE }
             val cycle = if (ordinaryEvent && !normalNode && !normalPayload) tracked?.takeIf {
                 it.valid &&
                     partName(it.segment.file).startsWith("cycle-")
@@ -1240,9 +1241,7 @@ internal class ObservationStore(
             }
             for (file in legacy) {
                 var owner: Pair<String, Long>? = null
-                var first: ObservationEvent? = null
                 scan(file) { event ->
-                    if (first == null) first = event
                     if (owner == null) owner = event.incident?.let {
                         it.incidentId to (it.firstWallTimeMillis ?: event.wallTimeMillis)
                     } ?: owners[event.eventId]

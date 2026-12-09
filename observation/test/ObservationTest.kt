@@ -439,6 +439,30 @@ class ObservationTest {
         dir.deleteRecursively()
     }
 
+    @Test fun acceptedBoundaryRetainsEveryTerminalEvenWhenQueueHasOnlyOneSlot() {
+        val root = Files.createTempDirectory("obs-terminal-batch").toFile()
+        Observation(root, FakeClock(), queueCapacity = 1, reservedCapacity = 2, startWorker = false).use { observation ->
+            val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1")
+            val failure = record("fault", ObservationLevel.WARN).copy(
+                result = ObservationResult.FAILURE, faultClass = ObservationFailureClass.UNKNOWN,
+                correlation = scope.copy(transactionId = "child-1"))
+            val first = observation.submit(failure) as ObservationSubmission.Accepted
+            val second = observation.submit(failure.copy(correlation = scope.copy(transactionId = "child-2")))
+                as ObservationSubmission.Accepted
+            val boundary = observation.submit(record("round deferred").copy(
+                correlation = scope, cycle = ObservationCycle("private-messages", "root-1",
+                    ObservationCyclePhase.DEFERRED))) as ObservationSubmission.Accepted
+            val terminals = observation.recent().filter { it.eventType == "incident.round_ended" }
+            assertEquals(setOf(first.incidentId, second.incidentId), terminals.map { it.incident!!.incidentId }.toSet())
+            assertTrue(terminals.all { it.correlation.parentEventId == boundary.eventId &&
+                it.incident!!.finishReason == "ROUND_DEFERRED" })
+            assertEquals(listOf(4L, 5L), terminals.map { it.sequence })
+            assertEquals(5L, observation.stats().accepted)
+            assertEquals(0L, observation.stats().queueDrops)
+        }
+        root.deleteRecursively()
+    }
+
     @Test fun realtimeSubscriptionIsNotExposed() {
         assertFalse(Observation::class.java.methods.any { it.name == "subscribe" })
     }
@@ -687,8 +711,9 @@ class ObservationTest {
             eventType = "PAGE_FAULT_SCENE", result = ObservationResult.UNKNOWN,
             attachments = listOf(attachments.first().copy(missingReason = "CAPTURE_BUSY")))
         assertTrue(store.append(missingScene, normal = true) is ObservationStore.AppendResult.Written)
-        assertTrue(partFiles(root, id).filter { it.name.substringAfter("--").startsWith("important-") }
+        assertTrue(File(root, "normal").listFiles().orEmpty().filter { it.name.endsWith(".jsonl") }
             .flatMap { it.readLines().map(ObservationCodec::decode) }.any { it.eventId == missingScene.eventId })
+        assertEquals(1, File(root, "incidents").listFiles().orEmpty().size)
         assertFalse(File(session, "events.roll").exists())
         assertFalse(File(session, "events.jsonl").exists())
         store.sealSession()
@@ -1175,7 +1200,9 @@ class ObservationTest {
         val saved = (1L..9L).map { sequence ->
             val event = ObservationEvent(1, UUID.randomUUID().toString(), session, sequence, 100, sequence,
                 ObservationLevel.ERROR, "runtime", "fault", ObservationResult.FAILURE, null, "", ObservationCorrelation(), null,
-                emptyMap(), null, null, null, listOf(attachment))
+                emptyMap(), null, ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64),
+                    ObservationFailureClass.UNKNOWN, "fault", firstSequence = sequence, lastSequence = sequence,
+                    firstWallTimeMillis = 100 + sequence), null, listOf(attachment))
             val persisted = store.persistAttachments(event, mapOf("scene" to bytes))
             assertEquals(AttachmentAvailability.AVAILABLE, persisted.attachments.single().availability)
             assertTrue(store.append(persisted, false) is ObservationStore.AppendResult.Written)
@@ -1206,7 +1233,8 @@ class ObservationTest {
         val session = File(root, "sessions/${events.first().processSessionId}")
         val damagedKey = MessageDigest.getInstance("SHA-256")
             .digest("${events.last().eventId}:sample".toByteArray()).joinToString("") { "%02x".format(it) }
-        val damaged = File(root, "incidents").walkTopDown().single { it.isFile && it.name == "attachment-$damagedKey.bin" }
+        assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
+        val damaged = File(root, "normal").walkTopDown().single { it.isFile && it.name == "attachment-$damagedKey.bin" }
         damaged.writeBytes(ByteArray(bytes.size))
         val reader = Observation(root, FakeClock())
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
@@ -1219,7 +1247,7 @@ class ObservationTest {
         val archive = result.get().file!!
         ZipFile(archive).use { zip ->
             val names = zip.entries().toList().map { it.name }
-            val payload = names.single { it.startsWith("incidents/incident_") && it.contains("/attachments/") && it.endsWith(".bin") }
+            val payload = names.single { it.startsWith("normal/") && it.contains("/attachments/") && it.endsWith(".bin") }
             assertArrayEquals(bytes, zip.getInputStream(zip.getEntry(payload)).readBytes())
             val exported = archiveLines(zip).map(ObservationCodec::decode)
             assertFalse(names.any { it.endsWith("attachments/index.jsonl") })
@@ -1264,6 +1292,7 @@ class ObservationTest {
             assertTrue(source.awaitTermination())
         }
         val saved = source.recent().single { it.eventType == "PAGE_FAULT_SCENE" }
+        assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
         val store = ObservationStore(root)
         contents.forEach { (id, bytes) ->
             assertArrayEquals(bytes, store.readAttachment(saved, id))

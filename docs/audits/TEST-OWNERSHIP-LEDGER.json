@@ -95,6 +95,7 @@
         "structuredEventRoundTripsAndRejectsSensitiveText",
         "accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection",
         "queueReservesCapacityForImportantEventsAndBoundsTimeline",
+        "acceptedBoundaryRetainsEveryTerminalEvenWhenQueueHasOnlyOneSlot",
         "realtimeSubscriptionIsNotExposed",
         "concurrentSubmissionsHaveUniqueMonotonicSequenceNumbers",
         "unfinishedSessionRestoresValidPrefixAndReportsUnknownExit",
