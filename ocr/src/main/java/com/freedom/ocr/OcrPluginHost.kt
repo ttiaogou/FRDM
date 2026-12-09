@@ -86,7 +86,6 @@ internal enum class OcrPluginHostStage {
     BIND_REJECTED,
     BIND_CONNECTED,
     PLUGIN_INFO_VERIFIED,
-    WAKE_RESULT,
 }
 
 internal data class OcrPluginHostEvent(
@@ -125,9 +124,8 @@ internal class OcrPluginHost(
 
     fun discoverInstalledWithDiagnostics(
         maxAttempts: Int = DEFAULT_DISCOVERY_ATTEMPTS,
-        allowActivityWake: () -> Boolean = { false },
         onDiagnostic: (String) -> Unit = {},
-    ): OcrPluginDiscoveryReport = probePlugin(false, maxAttempts, allowActivityWake, {}, onDiagnostic).first
+    ): OcrPluginDiscoveryReport = probePlugin(false, maxAttempts, {}, onDiagnostic).first
 
     fun setEnabled(
         packageName: String,
@@ -141,13 +139,12 @@ internal class OcrPluginHost(
 
     /** Recognition retains the verified connection; management reads metadata and releases it. */
     internal fun bindPlugin(
-        allowActivityWake: () -> Boolean = { false },
         onEvent: (OcrPluginHostEvent) -> Unit = {},
         onDiagnostic: (String) -> Unit = {},
         deadlineElapsedMs: Long = SystemClock.elapsedRealtime() + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS,
         checkCurrent: () -> Unit = {},
     ): BoundOcrPlugin {
-        val (report, bound) = probePlugin(true, BIND_ATTEMPTS, allowActivityWake, onEvent, onDiagnostic,
+        val (report, bound) = probePlugin(true, BIND_ATTEMPTS, onEvent, onDiagnostic,
             deadlineElapsedMs, checkCurrent)
         return bound ?: throw OcrPluginUnavailableException(
             (listOf(report.diagnosticMessage()) + report.failures.take(6)).joinToString("；"),
@@ -159,7 +156,6 @@ internal class OcrPluginHost(
     private fun probePlugin(
         retainConnection: Boolean,
         maxAttempts: Int,
-        allowActivityWake: () -> Boolean,
         onEvent: (OcrPluginHostEvent) -> Unit,
         onDiagnostic: (String) -> Unit,
         deadlineElapsedMs: Long = SystemClock.elapsedRealtime() + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS,
@@ -179,7 +175,6 @@ internal class OcrPluginHost(
         var eligible = 0
         var queryCompleted = false
         var failureKind = OcrPluginFailureKind.UNKNOWN
-        var wakeAttempted = false
 
         fun report(plugin: InstalledOcrPlugin? = null) =
             OcrPluginDiscoveryReport(
@@ -283,15 +278,6 @@ internal class OcrPluginHost(
             }
             val retryable = failureKind.isRetryable() || failureKind == OcrPluginFailureKind.SERVICE_NOT_DISCOVERED
             if (attempt >= maxAttempts || !retryable) break
-            requireCurrent()
-            if (ocrProbeMayWake(failureKind, wakeAttempted)) {
-                val wake = wakePlugin(FREEDOM_OCR_PACKAGE, allowActivityWake)
-                // A denied foreground check does not consume the one activation attempt.
-                wakeAttempted = wake != "WAKE_SKIPPED_SERVICE_ONLY"
-                failures += "插件唤醒结果：$wake"
-                onEvent(OcrPluginHostEvent(OcrPluginHostStage.WAKE_RESULT, attempt, FREEDOM_OCR_PACKAGE, detail = wake))
-                diagnostic("OCR_WAKE result=$wake")
-            }
             requireCurrent()
             val retryWait = remainingOcrBindWaitMs(deadlineElapsedMs, SystemClock.elapsedRealtime(),
                 DISCOVERY_RETRY_DELAY_MS * attempt)
@@ -459,47 +445,6 @@ internal class OcrPluginHost(
         return null
     }
 
-    private fun wakePlugin(
-        packageName: String,
-        allowActivityWake: () -> Boolean
-    ): String {
-        // Both discovery paths reach this same gate. Ordinary OCR/rebind never grants activation.
-        if (!runCatching(allowActivityWake).getOrDefault(false)) return "WAKE_SKIPPED_SERVICE_ONLY"
-        val trusted = isTrustedPackage(packageName)
-        if (!trusted) return "WAKE_REJECTED_UNTRUSTED_SIGNATURE"
-        val appInfo = runCatching {
-            @Suppress("DEPRECATION")
-            if (Build.VERSION.SDK_INT >= 33) {
-                appContext.packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0L))
-            } else {
-                appContext.packageManager.getApplicationInfo(packageName, 0)
-            }
-        }.getOrNull()
-        val stopped = appInfo?.let { it.flags and ApplicationInfo.FLAG_STOPPED != 0 }
-        val packageDisabled = runCatching {
-            isOcrComponentDisabled(appContext.packageManager.getApplicationEnabledSetting(packageName))
-        }.getOrDefault(true)
-        ocrActivityWakeRejection(
-            activationAllowed = runCatching(allowActivityWake).getOrDefault(false),
-            trusted = trusted,
-            enabled = isEnabled(packageName) && appInfo?.enabled != false && !packageDisabled,
-            stopped = stopped,
-        )?.let { return it }
-        val componentClass = "$packageName.OcrPluginWakeActivity"
-        val intent = Intent(OcrPluginContract.ACTION_WAKE)
-            .addCategory(Intent.CATEGORY_DEFAULT)
-            .setClassName(packageName, componentClass)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
-            // Recheck the caller's live foreground/run authorization at the actual launch boundary.
-            if (!runCatching(allowActivityWake).getOrDefault(false)) return "WAKE_SKIPPED_SERVICE_ONLY"
-            appContext.startActivity(intent)
-            "WAKE_ACTIVITY_START_REQUESTED component=$componentClass;stopped=$stopped"
-        } catch (error: Exception) {
-            "WAKE_ACTIVITY_START_FAILED component=$componentClass type=${error.javaClass.simpleName} message=${error.message ?: "无异常消息"}"
-        }
-    }
-
     /** Shared discovery and live-connection admission. Signature checks precede this metadata read. */
     @Suppress("DEPRECATION")
     private fun inspectPluginCompatibility(
@@ -593,35 +538,6 @@ internal fun evaluateOcrCompatibility(
 
 internal fun ocrHostPlatformFailure(sdkInt: Int): OcrPluginFailureKind? =
     if (sdkInt < 26) OcrPluginFailureKind.UNSUPPORTED_PLATFORM else null
-
-/** A probe may attempt activation once, and only for connection/discovery failures. */
-internal fun ocrProbeMayWake(
-    failure: OcrPluginFailureKind,
-    attempted: Boolean
-): Boolean =
-    !attempted &&
-        failure in setOf(
-            OcrPluginFailureKind.BIND_REJECTED, OcrPluginFailureKind.BIND_TIMEOUT,
-            OcrPluginFailureKind.SERVICE_NOT_DISCOVERED, OcrPluginFailureKind.BINDER_DIED,
-            OcrPluginFailureKind.SERVICE_DISCONNECTED,
-        )
-
-/** Activity activation is a user-facing fallback, not an ordinary Binder recovery action. */
-internal fun ocrActivityWakeRejection(
-    activationAllowed: Boolean,
-    trusted: Boolean,
-    enabled: Boolean,
-    stopped: Boolean?,
-): String? =
-    when {
-        !activationAllowed -> "WAKE_SKIPPED_SERVICE_ONLY"
-        !trusted -> "WAKE_REJECTED_UNTRUSTED_SIGNATURE"
-        !enabled -> "WAKE_REJECTED_DISABLED"
-        stopped == null -> "WAKE_SKIPPED_STOPPED_STATE_UNKNOWN"
-        // STOPPED is diagnostic only: a trusted, enabled package may need explicit activation
-        // after a failed bind even when Android reports it as not stopped.
-        else -> null
-    }
 
 internal fun isOcrComponentDisabled(state: Int): Boolean =
     state in setOf(

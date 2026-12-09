@@ -173,8 +173,6 @@ internal fun ocrDiagnosticEventFromMessage(
         reportedOutcome ?: when {
             code == "OCR_BIND_RESULT" && hostFacts["bind_accepted"] == "false" -> "FAILURE"
             code == "OCR_BIND_RESULT" && hostFacts["bind_accepted"] == "true" -> "SUCCESS"
-            code == "OCR_WAKE" && hostFacts["wake_result"]?.startsWith("WAKE_ACTIVITY_START_FAILED") == true -> "FAILURE"
-            code == "OCR_WAKE" && hostFacts["wake_result"]?.startsWith("WAKE_REJECTED_") == true -> "FAILURE"
             code == "OCR_BIND_UNBIND" && hostFacts["unbind_succeeded"] == "false" -> "FAILURE"
             code == "OCR_BIND_UNBIND" && hostFacts["unbind_succeeded"] == "true" -> "SUCCESS"
             failureKind != null -> failureKind.name
@@ -324,14 +322,6 @@ internal fun ocrHostDiagnosticFacts(
                 identity("hostVersionCode", "host_version_code", "v")
                 identity("pluginVersionCode", "plugin_version_code", "v")
             }
-            "OCR_WAKE" -> read("result")
-                ?.takeIf {
-                    it in setOf(
-                        "WAKE_SKIPPED_SERVICE_ONLY", "WAKE_REJECTED_UNTRUSTED_SIGNATURE",
-                        "WAKE_REJECTED_DISABLED", "WAKE_SKIPPED_STOPPED_STATE_UNKNOWN",
-                        "WAKE_ACTIVITY_START_REQUESTED", "WAKE_ACTIVITY_START_FAILED",
-                    )
-                }?.let { put("wake_result", it) }
             else -> Unit
         }
     }
@@ -368,7 +358,6 @@ interface OcrRecognition {
         requestedOptions: OcrOptions? = null,
         correlationId: String? = null,
         requestDeadlineElapsedMs: Long? = null,
-        allowActivityWake: () -> Boolean = { false },
         cancellation: OcrRequestCancellation? = null,
         diagnosticScope: String? = null,
     ): List<OcrLineResult>
@@ -379,12 +368,10 @@ interface OcrManagement : OcrRecognition {
     fun cancelRequest(cancellation: OcrRequestCancellation)
 
     fun preflight(
-        allowActivityWake: () -> Boolean = { false },
         correlationId: String? = null,
     ): InstalledOcrPlugin
 
     fun discoverInstalledPluginsWithDiagnostics(
-        allowActivityWake: () -> Boolean = { false },
         correlationId: String? = null,
     ): OcrPluginDiscoveryReport
 
@@ -432,7 +419,7 @@ class OcrManager private constructor(
 
     fun currentState(): OcrLifecycleState = stateMachine.current()
 
-    /** One optional process-start preparation; never grants Activity activation or business admission. */
+    /** One optional process-start preparation; does not grant business admission. */
     fun startBackgroundPreflight() {
         synchronized(lock) {
             if (backgroundPreflightStarted) return
@@ -471,7 +458,6 @@ class OcrManager private constructor(
      * the main thread and this method waits for it.
      */
     override fun preflight(
-        allowActivityWake: () -> Boolean,
         correlationId: String?,
     ): InstalledOcrPlugin =
         operationLock.withLock {
@@ -483,7 +469,7 @@ class OcrManager private constructor(
                 } else {
                     emitFact(origin, "OCR_PREFLIGHT_CACHED_BINDING_CHECK", requestId, phase = "BIND")
                 }
-                val plugin = getOrBindPlugin(origin, requestId, 1, allowActivityWake, checkCurrent = {
+                val plugin = getOrBindPlugin(origin, requestId, 1, checkCurrent = {
                     if (Thread.currentThread().isInterrupted) throw OcrRequestCancelledException()
                 })
                 synchronized(activeRequestLock) {
@@ -530,7 +516,6 @@ class OcrManager private constructor(
         requestedOptions: OcrOptions?,
         correlationId: String?,
         requestDeadlineElapsedMs: Long?,
-        allowActivityWake: () -> Boolean,
         cancellation: OcrRequestCancellation?,
         diagnosticScope: String?,
     ): List<OcrLineResult> {
@@ -607,12 +592,11 @@ class OcrManager private constructor(
                                 reason = "OCR 请求开始：发现并验证可用插件服务",
                             )
                         }
-                        // Plugin discovery owns its bounded bind/wake retry. This outer request loop is
+                        // Plugin discovery owns its bounded bind retry. This outer request loop is
                         // reserved for a transient failure after a valid service connection is established.
                         val plugin = getOrBindPlugin(origin, 
                             requestId,
                             attempt,
-                            allowActivityWake = allowActivityWake,
                             recoveryDeadlineElapsedMs = hostDeadlineElapsedMs,
                             requestGeneration = requestGeneration,
                             checkCurrent = ::requireCurrentRead,
@@ -989,7 +973,6 @@ class OcrManager private constructor(
     fun discoverInstalledPlugins(): List<InstalledOcrPlugin> = discoverInstalledPluginsWithDiagnostics().plugins
 
     override fun discoverInstalledPluginsWithDiagnostics(
-        allowActivityWake: () -> Boolean,
         correlationId: String?,
     ): OcrPluginDiscoveryReport {
         val requestId = "scan-${requestSequence.incrementAndGet()}"
@@ -997,7 +980,6 @@ class OcrManager private constructor(
         emitFact(origin, "OCR_MANAGEMENT_SCAN_STARTED", requestId, phase = "DISCOVERY")
         try {
             val report = host.discoverInstalledWithDiagnostics(
-                allowActivityWake = allowActivityWake,
                 onDiagnostic = { message ->
                     // Management owns a temporary probe, not the live recognition state machine.
                     publishDiagnostic(
@@ -1100,7 +1082,6 @@ class OcrManager private constructor(
     private fun getOrBindPlugin(origin: Pair<String?, String?>, 
         requestId: String,
         attempt: Int,
-        allowActivityWake: () -> Boolean = { false },
         recoveryDeadlineElapsedMs: Long = SystemClock.elapsedRealtime() + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS,
         requestGeneration: Long? = null,
         checkCurrent: () -> Unit = {},
@@ -1172,7 +1153,6 @@ class OcrManager private constructor(
         val selected = host.bindPlugin(
             deadlineElapsedMs = recoveryDeadlineElapsedMs,
             checkCurrent = checkCurrent,
-            allowActivityWake = { synchronized(lock) { bindingEpoch == epoch } && allowActivityWake() },
             onEvent = { event ->
                 // A late discovery callback cannot reset a retired request's timeout state.
                 synchronized(activeRequestLock) {
@@ -1194,8 +1174,7 @@ class OcrManager private constructor(
                                 // A host discovery event is evidence, not publication of a current connection.
                                 OcrPluginHostStage.PLUGIN_INFO_VERIFIED,
                                 OcrPluginHostStage.CANDIDATES_FOUND,
-                                OcrPluginHostStage.BIND_CONNECTED,
-                                OcrPluginHostStage.WAKE_RESULT -> Unit
+                                OcrPluginHostStage.BIND_CONNECTED -> Unit
                             }
                         }
                     }

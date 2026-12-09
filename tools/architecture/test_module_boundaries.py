@@ -380,6 +380,23 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "old business diagnostics ownership"):
             verify.ocr_module_boundaries(self.root)
 
+    def test_ocr_service_only_contract_rejects_retired_activity_activation(self):
+        self._ocr_host_fixture()
+        verify.ocr_module_boundaries(self.root)
+        for path, source in (
+            ("ocr-plugin/src/main/AndroidManifest.xml", '<activity android:name=".OcrPluginWakeActivity"/>'),
+            ("ocr-plugin-api/src/main/java/com/freedom/ocr/api/Retired.kt", 'const val ACTION_WAKE = "obsolete"'),
+            ("ocr/src/main/java/com/freedom/ocr/Retired.kt", 'fun bind(allowActivityWake: () -> Boolean) {}'),
+            ("app/src/main/java/com/freedom/ui/Retired.kt", 'val allowOcrActivityWake = true'),
+            ("ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt", 'fun connect() { context.startActivity(intent) }'),
+        ):
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(source, encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "Retired OCR Activity activation|must not launch an Activity"):
+                verify.ocr_module_boundaries(self.root)
+            candidate.unlink()
+
     def test_ocr_host_rejects_external_page_state_callback(self):
         self._ocr_host_fixture("fun recognize(isRequestCurrent: () -> Boolean) {}")
         with self.assertRaisesRegex(AssertionError, "OCR recognition must not depend on business page state"):

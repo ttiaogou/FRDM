@@ -169,7 +169,6 @@ def execution_public_symbols(path, source):
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginCapabilityKeys.kt": {"PluginCapabilityKeys"},
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginInfo.kt": {"PluginInfo"},
         "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt": {"OcrPluginService"},
-        "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginWakeActivity.kt": {"OcrPluginWakeActivity"},
         "ocr-plugin/src/main/java/com/paddle/ocr/PaddleOCR.kt": {"PaddleOCR"},
         "ocr-plugin/src/main/java/com/paddle/ocr/engine/DetectionEngine.kt": {"DetectionEngine"},
         "ocr-plugin/src/main/java/com/paddle/ocr/engine/OCREngine.kt": {"OCREngine"},
@@ -232,6 +231,16 @@ def ocr_module_boundaries(root):
     if not present:
         return
     assert api.is_dir() and plugin.is_dir(), "OCR API and standalone plugin must be introduced together"
+    # The retired OCR-specific Activity launch must not re-enter the service-only contract.
+    retired = re.compile(r"\b(?:OcrPluginWakeActivity|ACTION_WAKE|allowActivityWake|allowOcrActivityWake|allowWake|wakePlugin|ocrProbeMayWake|ocrActivityWakeRejection|canWakeFromFocusedWindow|WAKE_RESULT|OCR_WAKE)\b|com\.freedom\.ocr\.plugin\.action\.WAKE")
+    for module in (api, plugin, host, root / "app"):
+        for path in (module / "src/main").rglob("*"):
+            if path.is_file() and path.suffix in {".kt", ".java", ".xml", ".aidl"}:
+                source = path.read_text(encoding="utf-8")
+                assert not retired.search(code_without_comments(source)), f"Retired OCR Activity activation: {path}"
+                if path.name in {"OcrPluginHost.kt", "OcrManager.kt"}:
+                    assert not re.search(r"\bstartActivity\s*\(", code_without_comments(source)), \
+                        f"OCR service owner must not launch an Activity: {path}"
     settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
     for module in (api.name, plugin.name):
         assert f'":{module}"' in settings, f"OCR module is not registered: {module}"

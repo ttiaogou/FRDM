@@ -40,8 +40,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.Future
-import java.util.concurrent.FutureTask
-import java.util.concurrent.TimeUnit
 
 /** OCR UI uses the process-owned Manager for both management and foreground image tests. */
 class OcrPreviewScreens(
@@ -49,7 +47,6 @@ class OcrPreviewScreens(
     private val manager: OcrManagement,
     private val installer: OcrPluginInstaller,
     private val onImagePicker: () -> Boolean,
-    private val allowActivityWake: () -> Boolean,
 ) {
     private val activity = context as Activity
     private val appContext = context.applicationContext
@@ -95,10 +92,7 @@ class OcrPreviewScreens(
         val uninstallablePackages: Set<String>,
     )
 
-    private fun refreshManager(
-        loadCatalog: Boolean,
-        allowWake: Boolean = false
-    ) {
+    private fun refreshManager(loadCatalog: Boolean) {
         if (disposed || managerView?.isAttachedToWindow != true) return
         val token = ++managerGeneration
         managerScanGeneration = token
@@ -106,12 +100,7 @@ class OcrPreviewScreens(
         managerStatus?.text = "正在读取已安装插件和发行目录…"
         worker.submit {
             val report = runCatching {
-                manager.discoverInstalledPluginsWithDiagnostics(allowActivityWake = {
-                    allowWake &&
-                        canWakeFromFocusedWindow {
-                            isManagerCurrent(token) && managerView?.hasWindowFocus() == true
-                        }
-                }, correlationId = newOcrUiCorrelation())
+                manager.discoverInstalledPluginsWithDiagnostics(correlationId = newOcrUiCorrelation())
             }.getOrElse { failure ->
                 OcrPluginDiscoveryReport(
                     emptyList(), 0, 0, 0, false,
@@ -144,24 +133,6 @@ class OcrPreviewScreens(
     private fun isManagerCurrent(token: Long): Boolean =
         !disposed && token == managerGeneration && managerView?.isAttachedToWindow == true
 
-    // The host probes on a worker; the actual foreground view and its generation are UI-owned.
-    // A stalled/detached/background window must not authorize an Activity launch.
-    private fun canWakeFromFocusedWindow(isCurrentFocusedWindow: () -> Boolean): Boolean {
-        val check = FutureTask<Boolean> {
-            !disposed && allowActivityWake() && isCurrentFocusedWindow()
-        }
-        if (!mainHandler.post(check)) return false
-        return try {
-            check.get(500, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        } catch (_: Exception) {
-            false
-        } finally {
-            check.cancel(false)
-        }
-    }
 
     private fun renderManager(snapshot: ManagerSnapshot) {
         val rows = pluginRows ?: return
@@ -265,7 +236,7 @@ class OcrPreviewScreens(
         }
     }
 
-    fun managerContent(allowWake: Boolean): View {
+    fun managerContent(): View {
         val root = vertical(context).apply {
             setPadding(context.dp(18), context.dp(12), context.dp(18), context.dp(14))
         }
@@ -307,7 +278,7 @@ class OcrPreviewScreens(
                     showTest()
                 }
                 val refresh = actionButton("刷新", pale = true) {
-                    refreshManager(loadCatalog = true, allowWake = true)
+                    refreshManager(loadCatalog = true)
                 }
                 addView(test, LinearLayout.LayoutParams(0, context.dp(44), 1f))
                 addView(refresh, LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) })
@@ -318,7 +289,7 @@ class OcrPreviewScreens(
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) {
                 view.removeOnAttachStateChangeListener(this)
-                refreshManager(loadCatalog = true, allowWake = allowWake)
+                refreshManager(loadCatalog = true)
             }
 
             override fun onViewDetachedFromWindow(view: View) = Unit
@@ -552,11 +523,7 @@ class OcrPreviewScreens(
         updateTestControls()
         operation = worker.submit {
             val result = runCatching {
-                manager.preflight(allowActivityWake = {
-                    canWakeFromFocusedWindow {
-                        isTestCurrent(token) && operationBusy && testDialog?.window?.decorView?.hasWindowFocus() == true
-                    }
-                }, correlationId = correlation)
+                manager.preflight(correlationId = correlation)
             }
             mainHandler.post {
                 if (!isTestCurrent(token)) return@post
@@ -592,11 +559,6 @@ class OcrPreviewScreens(
                         ownedBitmap,
                         OcrOptions(),
                         correlationId = correlation,
-                        allowActivityWake = {
-                            canWakeFromFocusedWindow {
-                                isTestCurrent(token) && recognizing && testDialog?.window?.decorView?.hasWindowFocus() == true
-                            }
-                        },
                         cancellation = cancellation,
                     )
                 )

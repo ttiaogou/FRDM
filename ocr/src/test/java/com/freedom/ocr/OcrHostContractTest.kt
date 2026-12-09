@@ -137,28 +137,6 @@ class OcrHostContractTest {
     }
 
     @Test
-    fun wakeRequiresExplicitActivationTrustAndEnabledState() {
-        assertEquals("WAKE_SKIPPED_SERVICE_ONLY", ocrActivityWakeRejection(false, true, true, false))
-        assertEquals("WAKE_REJECTED_UNTRUSTED_SIGNATURE", ocrActivityWakeRejection(true, false, true, false))
-        assertEquals("WAKE_REJECTED_DISABLED", ocrActivityWakeRejection(true, true, false, false))
-        assertEquals("WAKE_SKIPPED_STOPPED_STATE_UNKNOWN", ocrActivityWakeRejection(true, true, true, null))
-        assertNull(ocrActivityWakeRejection(true, true, true, false))
-    }
-
-    @Test
-    fun wakeIsLimitedToOneAttemptForConnectionFailures() {
-        assertTrue(ocrProbeMayWake(OcrPluginFailureKind.BIND_REJECTED, false))
-        assertTrue(ocrProbeMayWake(OcrPluginFailureKind.BIND_TIMEOUT, false))
-        assertTrue(ocrProbeMayWake(OcrPluginFailureKind.SERVICE_NOT_DISCOVERED, false))
-        assertFalse(ocrProbeMayWake(OcrPluginFailureKind.BIND_REJECTED, true))
-        assertFalse(ocrProbeMayWake(OcrPluginFailureKind.PERMISSION_DENIED, false))
-        assertFalse(ocrProbeMayWake(OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE, false))
-        assertFalse(ocrProbeMayWake(OcrPluginFailureKind.PLUGIN_DISABLED, false))
-        assertFalse(ocrProbeMayWake(OcrPluginFailureKind.PLUGIN_NOT_INSTALLED, false))
-        assertFalse(ocrProbeMayWake(OcrPluginFailureKind.OCR_TIMEOUT, false))
-    }
-
-    @Test
     fun disabledSystemComponentsAreNotEligible() {
         assertTrue(isOcrComponentDisabled(PackageManager.COMPONENT_ENABLED_STATE_DISABLED))
         assertTrue(isOcrComponentDisabled(PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER))
@@ -474,7 +452,7 @@ class OcrHostContractTest {
     }
 
     @Test
-    fun managementBindAndWakeFactsRetainOnlyAllowedFields() {
+    fun managementBindFactsRetainOnlyAllowedFields() {
         val bind = ocrDiagnosticEventFromMessage("OCR_BIND_RESULT attempt=2;accepted=false;message=/private/user", trustedHostCallback = true)
         assertEquals(2, bind.attempt)
         assertEquals("FAILURE", bind.result)
@@ -485,10 +463,6 @@ class OcrHostContractTest {
         assertEquals(6, attempt.hostFacts.size)
         assertEquals("uid12345", attempt.hostFacts["service_uid"])
         assertEquals("2009-02-13T23:31:30.123Z", attempt.hostFacts["apk_last_update_utc"])
-        val wake = ocrDiagnosticEventFromMessage("OCR_WAKE attempt=2;result=WAKE_ACTIVITY_START_REQUESTED component=ignored", trustedHostCallback = true)
-        assertEquals("WAKE_ACTIVITY_START_REQUESTED", wake.hostFacts["wake_result"])
-        assertEquals("INFO", wake.result)
-        assertTrue(ocrDiagnosticEventFromMessage("OCR_WAKE result=PRIVATE_VALUE", trustedHostCallback = true).hostFacts.isEmpty())
         assertTrue(ocrDiagnosticEventFromMessage("OCR_STAGE accepted=false", trustedHostCallback = true).hostFacts.isEmpty())
         assertFalse(bind.toString().contains("/private/user"))
         assertTrue(ocrDiagnosticEventFromMessage("OCR_BIND_RESULT accepted=false").hostFacts.isEmpty())
