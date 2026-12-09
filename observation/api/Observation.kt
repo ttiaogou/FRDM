@@ -169,6 +169,8 @@ class Observation internal constructor(
         fault: ObservationFaultRequest? = null,
         nodes: (() -> ObservationFaultNode)? = null
     ): ObservationSubmission {
+        if (record.eventType == "PAGE_SNAPSHOT" && nodes == null)
+            return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
         if (nodes != null) {
             if (record.eventType != "PAGE_SNAPSHOT" || record.faultClass != null || fault != null ||
                 record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty())

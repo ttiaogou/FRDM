@@ -204,7 +204,7 @@ class FreedomApplication : Application() {
             }
             fact.pageSnapshot?.let { snapshot ->
                 // Prefix distinguishes monotonic time from unstructured sensitive numeric text.
-                attributes["captured_elapsed_ms"] = "ms-${snapshot.capturedAtMillis}"
+                attributes["captured_elapsed_ms"] = "ms${snapshot.capturedAtMillis}"
             }
             val cycle = if (fact.kind != RuntimeFactKind.PAGE_SNAPSHOT && fact.businessId != null && fact.taskId != null) {
                 val phase = when (fact.kind) {

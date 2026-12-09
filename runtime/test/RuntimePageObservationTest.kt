@@ -18,6 +18,7 @@ class RuntimePageObservationTest {
         @Volatile var rootId = "root-id"
         @Volatile var failure: ReadRejection? = null
         @Volatile var faultNodeFailure: ReadRejection? = null
+        @Volatile var normalPartial: ReadRejection? = null
         var faultNodeRead: (() -> Unit)? = null
         @Volatile var actionWindowAllowed = true
         var actionAreaAllowed: (ScreenBounds) -> Boolean = { true }
@@ -57,8 +58,10 @@ class RuntimePageObservationTest {
             }
             reads.incrementAndGet()
             assertEquals(window.windowId, windowId)
-            return AccessibilityReadResult.Success(NodeSnapshot("root", rootId, if (includeText) "label" else null,
-                null, window.bounds, true, false, listOfNotNull(editorNode), false))
+            val node = NodeSnapshot("root", rootId, if (includeText) "label" else null,
+                null, window.bounds, true, false, listOfNotNull(editorNode), false)
+            if (purpose == CapturePurpose.BUSINESS) normalPartial?.let { return AccessibilityReadResult.Partial(node, it) }
+            return AccessibilityReadResult.Success(node)
         }
         fun event(observer: AccessibilityObserver = subscriptions.last(), revision: Long? = null) {
             observer.onEvent(NormalizedAccessibilityEvent(2048, window.packageName, window.windowId,
@@ -190,6 +193,13 @@ class RuntimePageObservationTest {
             assertSame(consumer.pages.last(), facts.last { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageSnapshot)
             assertTrue(facts.filter { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.all { !it.faultConfirmed && it.faultContext == null })
             assertTrue(facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE && it.reason == ReadRejection.NO_WINDOW.name })
+            source.normalPartial = ReadRejection.BUDGET_NODES
+            val partial = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            assertEquals(ReadRejection.BUDGET_NODES, partial.reason)
+            val recorded = facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT && it.pageSnapshot === partial.value }
+            assertEquals(RuntimeFactOutcome.UNKNOWN, recorded.outcome)
+            assertEquals(ReadRejection.BUDGET_NODES.name, recorded.reason)
+            assertFalse(recorded.faultConfirmed)
         }
     }
 

@@ -391,7 +391,7 @@ internal class ObservationStore(
                 normalNode -> Segment(partFile(normalRoot, directory.name, "nodes-${number(event.sequence)}.jsonl"))
                 cycle != null -> cycle.segment
                 start -> Segment(partFile(normalRoot, directory.name, "cycle-${kindHash(key!!.first)}-${number(event.sequence)}.jsonl"))
-                else -> ordinary.peekLast()?.takeIf {
+                else -> ordinary.lastOrNull {
                     partSession(it.file) == directory.name && !isNodePart(it.file) && it.bytes + bytes.size <= SEGMENT_BYTES
                 } ?: Segment(partFile(normalRoot, directory.name, "normal-${number(event.sequence)}.jsonl"))
             }
@@ -417,7 +417,7 @@ internal class ObservationStore(
             FileOutputStream(segment.file, true).use { output ->
                 output.write(bytes)
                 // Per-record sync for important/cycle completion, otherwise each segment every 32 records.
-                if (!ordinaryEvent || !normal || phase == "COMPLETE" || event.repeat != null || (segment.count + 1) % 32 == 0L) output.fd.sync()
+                if (!ordinaryEvent || !normal || normalNode || phase == "COMPLETE" || event.repeat != null || (segment.count + 1) % 32 == 0L) output.fd.sync()
             }
             if (newPart) partCount++
             segment.count += event.repeat?.count?.toLong() ?: 1L
@@ -570,6 +570,7 @@ internal class ObservationStore(
     /** Keep rolling node parts within a slice of the existing normal pool, without
      * evicting unrelated logs merely to save another tree. Pinned exports are not overwritten. */
     private fun makeNodeRoom(incoming: Long, pendingPayload: Long = 0L): Boolean {
+        if (incoming + pendingPayload > NODE_BUDGET) return false
         fun nodes() = ordinary.filter { isNodePart(it.file) }
         fun fits() = nodes().size < MAX_NODE_PARTS &&
             nodes().sumOf { it.bytes + (nodePayloadForPart(it.file)?.length() ?: 0L) } + pendingPayload + incoming <= NODE_BUDGET &&
