@@ -1181,7 +1181,7 @@ def nearby_browse_boundary(root):
     assert outside == [host], "Nearby may be referenced only by the process host"
     host_code = code_without_comments(host.read_text(encoding="utf-8"))
     assert len(re.findall(r"\bcreateNearbyBrowseBusiness\s*\(", host_code)) == 1, "Nearby must have one process registration"
-    assert re.search(r"runtimeImpl\.register\(\s*createNearbyBrowseBusiness\(\)\s*\)", host_code), "Nearby not registered"
+    assert re.search(r"runtimeImpl\.register\(\s*createNearbyBrowseBusiness\(runtimeImpl\)\s*\)", host_code), "Nearby not registered"
     required = {module / "main/NearbyPage.kt", module / "main/NearbyBrowseBusiness.kt"}
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert required <= sources, "Missing nearby entry"
@@ -1190,7 +1190,7 @@ def nearby_browse_boundary(root):
         source = code_without_comments(path.read_text(encoding="utf-8"))
         for imported in re.findall(r"^import\s+([\w.]+)", source, re.M):
             assert imported.startswith(("com.freedom.accessibility.api.", "com.freedom.runtime.api.",
-                                        "com.freedom.business.nearbybrowse.")), f"Nearby dependency bypass: {path}: {imported}"
+                                        "com.freedom.business.nearbybrowse.")) or (path.name == "NearbyBrowseBusiness.kt" and imported in {"com.freedom.transactions.navigation.ComponentReturn", "com.freedom.transactions.navigation.createComponentReturn"}), f"Nearby dependency bypass: {path}: {imported}"
         if path.name == "NearbyPage.kt":
             assert not re.search(r"\b(?:PublicRuntime|OperationLease|submitAction|authorizeChild)\b", source), "Nearby page parser must remain read-only"
     assert (module / "test/NearbyPageTest.kt").is_file(), "Missing nearby admission protection"
@@ -1227,7 +1227,7 @@ def business_capability_boundary(root, paths):
             assert re.search(r"^internal class ComponentReturnImpl\b", source, re.M), "Component return implementation exposed"
         else:
             assert not re.search(r"\bComponentReturnImpl\b", source), f"Navigation implementation bypass: {path}"
-            if path not in {"transactions/dynamic/DynamicReadingTransaction.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
+            if path not in {"transactions/dynamic/DynamicReadingTransaction.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt", "business/nearby-browse/main/NearbyBrowseBusiness.kt"}:
                 assert not re.search(r"\b(?:ComponentReturn|createComponentReturn)\b", source), f"Component return access bypass: {path}"
         if path not in {"transactions/navigation/MessageInbox.kt", "business/private-messages/main/Inbox.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
             assert not re.search(r"\bmessageInboxWorkspace\b", source), f"Message inbox recognition bypass: {path}"
@@ -1280,7 +1280,7 @@ MODULE_DEPENDENCIES = {
     ":private-messages": (":runtime", ":accessibility", ":gesture", ":transactions", ":conversation"),
     ":received-greetings": (":runtime", ":accessibility", ":conversation", ":gesture", ":transactions"),
     ":dynamic-browsing": (":runtime", ":accessibility", ":gesture", ":transactions", ":ocr"),
-    ":nearby-browse": (":runtime", ":accessibility"),
+    ":nearby-browse": (":runtime", ":accessibility", ":transactions"),
     ":reading": (),
     ":ocr-plugin-api": (),
     ":ocr-plugin": (":ocr-plugin-api",),

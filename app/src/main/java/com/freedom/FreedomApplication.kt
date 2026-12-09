@@ -184,7 +184,7 @@ class FreedomApplication : Application() {
         check(runtimeImpl.register(createPrivateMessagesBusiness(runtimeImpl, conversationData, ::conversationTransaction)))
         check(runtimeImpl.register(createDynamicBrowsingBusiness(runtimeImpl, runtimeImpl, ocrOwner)))
         check(runtimeImpl.register(createReceivedGreetingsBusiness(runtimeImpl, conversationData, GreetingConfiguration(this), ::conversationTransaction)))
-        check(runtimeImpl.register(createNearbyBrowseBusiness()))
+        check(runtimeImpl.register(createNearbyBrowseBusiness(runtimeImpl)))
         AccessibilityAccess.installGestureHost { service, connectionGeneration ->
             val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
             runtimeImpl.bindGestureHost(connectionGeneration, engine)

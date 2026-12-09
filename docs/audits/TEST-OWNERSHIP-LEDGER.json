@@ -89,6 +89,9 @@
       "suite": "com.freedom.observation.ObservationTest",
       "cases": [
         "rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes",
+        "ordinaryLogEvidencePressureCannotEvictRollingNodes",
+        "nodeCapacityPressureCannotEvictOrdinaryEvidenceAcrossRestart",
+        "normalLogAndNodePersistenceDoNotAcquireEachOthersStorageLock",
         "nodeWriterRetainsLatestPendingWhileLogsContinueAndExportKeepsLateNode",
         "repeatedNodeBytesSharePhysicalStorageAndSurviveRollingAndExportPrefixCleanup",
         "sharedNodeFreezeKeepsOtherOwnersAndRestartPreservesBothArchives",
@@ -656,7 +659,9 @@
         "nearbyEntryIgnoresRowsAndAdvertisement",
         "otherMainTabsAndMissingListCannotAdmit",
         "coldStartOnPersonalPagesCannotAdmit",
-        "incompleteOrForeignEvidenceCannotAdmit"
+        "incompleteOrForeignEvidenceCannotAdmit",
+        "positivePersonStructureKeepsEntireProfileBody",
+        "advertisementRequiresIndependentCloseAndActualDisappearance"
       ]
     }
   ],
