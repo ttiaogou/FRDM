@@ -1,6 +1,11 @@
 # Main 检查点
 
-## READ-R1 公共列表阅读算法收敛（候选 CI_PENDING）
+## READ-R2 个人动态接入验证（候选 CI_PENDING）
+- R1 固定提交 `71d86794fcde312f6530e86b93ec51da2c6d0ca9` CI 48408850884 success；Gradle reading/transactions 等全部登记回归已重新执行，Required Gradle test evidence passed；架构、主程序/OCR APK、发布检查成功，CodeQL 按原配置跳过。
+- 复核 PersonalDynamicTransaction 实际消费 listPlan、原业务数量公式、列表时钟、未派发动作保留及新鲜页面授权；原 ProfileTransaction 直接父权及公共详情返回不变。只补强现有 personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot 断言：长时间详情不消耗列表预算、返回后剩余列表时间独立耗尽、返回原资料页并反馈完成；不改生产代码、不增加用例名、不修改门禁。
+- 新增断言 CI_PENDING，真实设备 NOT_RUN；READ-R3 首页接入及旧游标退役待施工，R4 导航及 R5 整合待执行。Main 不写入。
+
+## READ-R1 公共列表阅读算法收敛（CI_PASS）
 - 施工基线 `413bd786465f59e5b36742e505fe76edd6d9b487`，GEST-R4A CI 48401231914 success；并行 Main `e7f586487aa8be30ced7f267c7db870136f83b71` 未覆盖。
 - `reading` 保留纯计算，listPlan 接收调用方有限预算，双方动作都能容纳时70%滑动/30%点击；仅一个动作可容纳时选该动作，不强制交替或追赶过期动作。个人动态公式、阈值、时钟及详情闭环保留，公式归属原 PersonalDynamicTransaction，旧 personalListPlan 与现有调用原子退役。原测试保护拆归对应所有者，新增权重与预算边界断言；无需新增模块、公共入口类或修改门禁。
 - CI_PENDING、设备 NOT_RUN；R2 验证个人动态，R3 首页接入并退役原游标，R4 另行处理导航契约及规范授权，R5 整合验证；不在本阶段修改首页或导航。未改规范，临时 CI 配置不得合入 Main。

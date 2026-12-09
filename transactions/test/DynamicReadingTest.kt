@@ -657,11 +657,20 @@ class DynamicReadingTest {
         h.hideList = false
         val restored = h.page()
         check(checkNotNull(h.locate)(restored)?.isNotEmpty() == true)
+        // A long detail visit must not consume the parent list's active reading budget.
+        h.now += h.plan.totalMs + 60_000L
+        h.advance()
+        check(h.grants == 1 && h.outcome == null)
         val owner = checkNotNull(h.detailAuth)
         h.detailAuth = null
         checkNotNull(h.callback)(owner, ChildResult(ChildResult.Status.COMPLETED, true))
         h.advance()
-        check(h.grants == 1)
+        check(h.grants == 1 && h.selected && h.outcome == null)
+        // Exhaust only the remaining list time, then verify the real parent-return path.
+        h.now += h.plan.totalMs - h.plan.actions.first().timing.startOffsetMs
+        h.advance()
+        check(h.grants == 1 && !h.selected)
+        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
     }
 
     @Test fun personalListBudgetIsLogarithmic() {
