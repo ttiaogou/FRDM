@@ -568,13 +568,7 @@
         "endRequiresFreshStableForwardEvidenceAndNonemptyList",
         "authorizedScrollWaitsForReceiptAndFreshViewport",
         "completedVisitDoesNotImmediatelyReadmit",
-        "rootAuthorizesVideoChildReturnsAndCompletesRound",
-        "ordinaryDetailsRetainIdentityAfterScrollAndDetectRealEnd",
-        "imageCommentAndVideoContainersUseTheirOwnControls",
-        "videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe",
-        "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay",
-        "ocrPreparationDoesNotConsumeApprovedReadingInterval",
-        "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero"
+        "rootAuthorizesVideoChildReturnsAndCompletesRound"
       ]
     },
     {
