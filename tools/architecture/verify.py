@@ -1124,7 +1124,7 @@ def compile_boundary_probe(root):
     """Compile real forbidden calls after a successful normal compile; reject only expected diagnostics."""
     source = root / "business/private-messages/main/ArchitectureCompileProbe.kt"
     assert not source.exists(), "Compile probe would overwrite a source file"
-    command = ["gradle", "--no-daemon", "--console=plain", "--no-build-cache", ":private-messages:compileDebugKotlin"]
+    command = ["gradle", "--daemon", "--console=plain", "--no-build-cache", ":private-messages:compileDebugKotlin"]
     subprocess.run(command, cwd=root, check=True)
     try:
         source.write_text(
