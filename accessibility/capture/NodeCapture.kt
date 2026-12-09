@@ -9,8 +9,14 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.accessibility.query.ReadBudget
 import com.freedom.accessibility.query.matchesTargetNode
 
-internal fun nodeTextAllowed(requested: Boolean, password: Boolean, editable: Boolean): Boolean =
-    requested && !password && !editable
+internal fun nodeTextAllowed(
+    requested: Boolean,
+    password: Boolean,
+    editable: Boolean,
+    className: String? = null,
+    hasSetTextAction: Boolean = false
+): Boolean = requested && !password && !editable &&
+    className != "android.widget.EditText" && !hasSetTextAction
 
 /** Single whole-tree reader. The window owner releases the root; this reader releases
  * each acquired child. No filtering by visibility or importance. */
@@ -28,8 +34,10 @@ internal fun captureNodeTree(
         val issuesBefore = budget.issueCount
         val password = node.isPassword
         val editable = node.isEditable
-        val textAllowed = nodeTextAllowed(textRequested, password, editable)
         val name = budget.field(node.className)
+        val actionIds = node.actionList.map { it.id }
+        val textAllowed = nodeTextAllowed(textRequested, password, editable, name,
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT.id in actionIds)
         val viewId = budget.field(node.viewIdResourceName)
         val text = if (textAllowed) budget.field(node.text) else null
         val description = if (textAllowed) budget.field(node.contentDescription) else null
@@ -52,7 +60,6 @@ internal fun captureNodeTree(
         val important = if (Build.VERSION.SDK_INT >= 24) node.isImportantForAccessibility else null
         val collection = node.collectionInfo
         val item = node.collectionItemInfo
-        val actionIds = node.actionList.map { it.id }
         val childCount = node.childCount
         val children = ArrayList<NodeSnapshot>()
         for (childIndex in 0 until childCount) {

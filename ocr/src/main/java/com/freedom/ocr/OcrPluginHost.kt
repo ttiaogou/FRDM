@@ -21,6 +21,7 @@ import com.freedom.ocr.api.OcrPluginContract
 import com.freedom.ocr.api.PaddleOcrPluginCapabilityKeys
 import com.freedom.ocr.settings.OcrPluginSettingsStore
 import java.io.Closeable
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -143,8 +144,11 @@ internal class OcrPluginHost(
         allowActivityWake: () -> Boolean = { false },
         onEvent: (OcrPluginHostEvent) -> Unit = {},
         onDiagnostic: (String) -> Unit = {},
+        deadlineElapsedMs: Long = SystemClock.elapsedRealtime() + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS,
+        checkCurrent: () -> Unit = {},
     ): BoundOcrPlugin {
-        val (report, bound) = probePlugin(true, BIND_ATTEMPTS, allowActivityWake, onEvent, onDiagnostic)
+        val (report, bound) = probePlugin(true, BIND_ATTEMPTS, allowActivityWake, onEvent, onDiagnostic,
+            deadlineElapsedMs, checkCurrent)
         return bound ?: throw OcrPluginUnavailableException(
             (listOf(report.diagnosticMessage()) + report.failures.take(6)).joinToString("；"),
             failureKind = report.failureKind ?: OcrPluginFailureKind.UNKNOWN,
@@ -158,6 +162,8 @@ internal class OcrPluginHost(
         allowActivityWake: () -> Boolean,
         onEvent: (OcrPluginHostEvent) -> Unit,
         onDiagnostic: (String) -> Unit,
+        deadlineElapsedMs: Long = SystemClock.elapsedRealtime() + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS,
+        checkCurrent: () -> Unit = {},
     ): Pair<OcrPluginDiscoveryReport, BoundOcrPlugin?> {
         require(maxAttempts in 1..5)
         if (ocrHostPlatformFailure(Build.VERSION.SDK_INT) != null) {
@@ -181,7 +187,15 @@ internal class OcrPluginHost(
                 failures.toList(), if (plugin == null) failureKind else null,
             )
 
+        fun requireCurrent() {
+            checkCurrent()
+            if (SystemClock.elapsedRealtime() >= deadlineElapsedMs) {
+                throw OcrPluginException("OCR 连接请求期限已到", failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
+            }
+        }
+
         for (attempt in 1..maxAttempts) {
+            requireCurrent()
             attempts = attempt
             // Tag each existing callback at its source, including asynchronous Binder callbacks.
             val diagnostic: (String) -> Unit = { message ->
@@ -215,15 +229,19 @@ internal class OcrPluginHost(
                     throw OcrPluginException("Freedom OCR 插件已禁用", failureKind = OcrPluginFailureKind.PLUGIN_DISABLED)
                 }
                 onEvent(OcrPluginHostEvent(OcrPluginHostStage.BIND_STARTED, attempt, service.packageName, component))
+                requireCurrent()
                 val connection = OcrPluginBinding(
                     appContext, service,
-                    connectTimeoutSeconds = DISCOVERY_CONNECT_TIMEOUT_SECONDS, onDiagnostic = diagnostic
+                    connectTimeoutSeconds = DISCOVERY_CONNECT_TIMEOUT_SECONDS, onDiagnostic = diagnostic,
+                    deadlineElapsedMs = deadlineElapsedMs
                 )
                 binding = connection
+                requireCurrent()
                 onEvent(OcrPluginHostEvent(OcrPluginHostStage.BIND_CONNECTED, attempt, service.packageName, component))
                 val proxy = connection.currentProxy()
                     ?: throw OcrPluginException("OCR Binder 在 PluginInfo 核验前失效", failureKind = OcrPluginFailureKind.BINDER_DIED)
                 val info = proxy.service.getInfo()
+                requireCurrent()
                 if (!connection.isProxyCurrent(proxy) || !connection.isInstallationCurrent()) {
                     throw OcrPluginException("OCR Binder 或 APK 在 PluginInfo 核验期间失效", failureKind = OcrPluginFailureKind.BINDER_DIED)
                 }
@@ -246,6 +264,7 @@ internal class OcrPluginHost(
                 binding = null // Transfer ownership only after successful verification.
                 return result
             } catch (error: Exception) {
+                if (error is CancellationException || Thread.currentThread().isInterrupted) throw error
                 failureKind = error.toOcrPluginFailureKind()
                 if (!retainConnection && failureKind.isRetryable() && candidates != 0 && !isEnabled(FREEDOM_OCR_PACKAGE)) {
                     failureKind = OcrPluginFailureKind.PLUGIN_DISABLED
@@ -264,6 +283,7 @@ internal class OcrPluginHost(
             }
             val retryable = failureKind.isRetryable() || failureKind == OcrPluginFailureKind.SERVICE_NOT_DISCOVERED
             if (attempt >= maxAttempts || !retryable) break
+            requireCurrent()
             if (ocrProbeMayWake(failureKind, wakeAttempted)) {
                 val wake = wakePlugin(FREEDOM_OCR_PACKAGE, allowActivityWake)
                 // A denied foreground check does not consume the one activation attempt.
@@ -272,7 +292,10 @@ internal class OcrPluginHost(
                 onEvent(OcrPluginHostEvent(OcrPluginHostStage.WAKE_RESULT, attempt, FREEDOM_OCR_PACKAGE, detail = wake))
                 diagnostic("OCR_WAKE result=$wake")
             }
-            SystemClock.sleep(DISCOVERY_RETRY_DELAY_MS * attempt)
+            requireCurrent()
+            val retryWait = remainingOcrBindWaitMs(deadlineElapsedMs, SystemClock.elapsedRealtime(),
+                DISCOVERY_RETRY_DELAY_MS * attempt)
+            if (retryWait > 0L) SystemClock.sleep(retryWait)
         }
         return report() to null
     }
@@ -733,11 +756,15 @@ internal class OcrBindingRegistration(
     }
 }
 
+internal fun remainingOcrBindWaitMs(deadlineElapsedMs: Long, nowElapsedMs: Long, maximumMs: Long): Long =
+    (deadlineElapsedMs - nowElapsedMs).coerceIn(0L, maximumMs)
+
 internal class OcrPluginBinding(
     context: Context,
     private val serviceInfo: ServiceInfo,
     private val connectTimeoutSeconds: Long = 8L,
     private val onDiagnostic: (String) -> Unit = {},
+    private val deadlineElapsedMs: Long = Long.MAX_VALUE,
 ) : Closeable {
     private val appContext = context.applicationContext
     private val latch = CountDownLatch(1)
@@ -863,6 +890,9 @@ internal class OcrPluginBinding(
             "versionCode=${packageRevision.versionCode};lastUpdateTime=${packageRevision.lastUpdateTime}"
         onDiagnostic("OCR_BIND_ATTEMPT $serviceFacts")
         registration.initialize(::close) {
+            if (SystemClock.elapsedRealtime() >= deadlineElapsedMs) {
+                throw OcrPluginException("OCR 连接请求期限已到", failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
+            }
             val accepted = try {
                 appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
             } catch (error: SecurityException) {
@@ -885,10 +915,14 @@ internal class OcrPluginBinding(
                     failureKind = OcrPluginFailureKind.BIND_REJECTED,
                 )
             }
-            if (!latch.await(connectTimeoutSeconds, TimeUnit.SECONDS)) {
+            val waitMs = remainingOcrBindWaitMs(deadlineElapsedMs, SystemClock.elapsedRealtime(),
+                TimeUnit.SECONDS.toMillis(connectTimeoutSeconds))
+            if (waitMs == 0L || !latch.await(waitMs, TimeUnit.MILLISECONDS)) {
+                val kind = if (SystemClock.elapsedRealtime() >= deadlineElapsedMs || waitMs == 0L)
+                    OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT else OcrPluginFailureKind.BIND_TIMEOUT
                 throw OcrPluginException(
-                    "bindService 已接受，但 onServiceConnected 在 ${connectTimeoutSeconds}s 内未到达；$serviceFacts",
-                    failureKind = OcrPluginFailureKind.BIND_TIMEOUT,
+                    "bindService 已接受，但 onServiceConnected 在 ${waitMs}ms 内未到达；$serviceFacts",
+                    failureKind = kind,
                 )
             }
             synchronized(stateLock) { failure }?.let { error ->

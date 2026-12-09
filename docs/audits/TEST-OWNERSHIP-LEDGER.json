@@ -376,7 +376,8 @@
         "pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt",
         "emptyResultWirePreservesBoundedStageMetricsWithoutRawContent",
         "trustedInstalledPluginCanBeUninstalledWithoutCompatibleService",
-        "actualUniversalApkFitsBoundedDownloadAndVersionsCannotDowngrade"
+        "actualUniversalApkFitsBoundedDownloadAndVersionsCannotDowngrade",
+        "bindingAndRetryWaitsNeverExceedRemainingHostBudget"
       ]
     },
     {
@@ -553,7 +554,9 @@
         "ordinaryDetailsRetainIdentityAfterScrollAndDetectRealEnd",
         "imageCommentAndVideoContainersUseTheirOwnControls",
         "videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe",
-        "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay"
+        "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay",
+        "ocrPreparationDoesNotConsumeApprovedReadingInterval",
+        "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero"
       ]
     }
   ],

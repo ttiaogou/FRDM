@@ -225,6 +225,10 @@ class AccessibilityQueryTest {
         assertFalse(nodeTextAllowed(true, true, false))
         assertFalse(nodeTextAllowed(true, false, true))
         assertFalse(nodeTextAllowed(true, true, true))
+        assertTrue(nodeTextAllowed(true, false, false, "android.widget.TextView"))
+        assertFalse(nodeTextAllowed(true, false, false, "android.widget.EditText"))
+        assertFalse(nodeTextAllowed(true, false, false, "android.widget.TextView", hasSetTextAction = true))
+        assertFalse(nodeTextAllowed(true, false, true, "android.widget.TextView", hasSetTextAction = true))
         // Descendants of sensitive inputs inherit the false permission.
         assertFalse(nodeTextAllowed(nodeTextAllowed(true, true, false), false, false))
     }

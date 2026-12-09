@@ -501,4 +501,13 @@ class OcrHostContractTest {
         assertEquals("SUCCESS", measured.result)
         assertNull(ocrDiagnosticEventFromMessage("OCR_CLIENT_BINDER_CALL_SUCCESS outcome=SUCCESS").elapsedMs)
     }
+    @Test
+    fun bindingAndRetryWaitsNeverExceedRemainingHostBudget() {
+        assertEquals(8_000L, remainingOcrBindWaitMs(60_000L, 1_000L, 8_000L))
+        assertEquals(250L, remainingOcrBindWaitMs(1_250L, 1_000L, 8_000L))
+        assertEquals(250L, remainingOcrBindWaitMs(1_250L, 1_000L, 400L))
+        assertEquals(0L, remainingOcrBindWaitMs(1_000L, 1_000L, 8_000L))
+        assertEquals(0L, remainingOcrBindWaitMs(1_000L, 1_100L, 8_000L))
+    }
+
 }

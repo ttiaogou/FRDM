@@ -57,7 +57,8 @@ class DynamicFeedTest {
     private fun NodeSnapshot.copyNode(
         children: List<NodeSnapshot> = this.children, text: String? = this.text,
         bounds: ScreenBounds = this.bounds, selected: Boolean = this.selected,
-        forward: Boolean? = this.canScrollForward, scrollable: Boolean = this.scrollable
+        forward: Boolean? = this.canScrollForward, scrollable: Boolean = this.scrollable,
+        editable: Boolean = this.editable
     ) = NodeSnapshot(className, viewId, text, contentDescription, bounds, visibleToUser, clickable, children,
         truncated, editable, enabled, password, longClickable, scrollable, selected, forward, canScrollBackward,
         focusable, hasClickAction)
@@ -377,6 +378,12 @@ class DynamicFeedTest {
         }
         val visualOnly = checkNotNull(DynamicReadingPage.read(snapshot(redacted)))
         check(visualOnly.comments == comments.comments)
+        val nativeFixture = fixture("image-comments").transform {
+            if (it.viewId?.endsWith("/tv_comment_content") == true)
+                it.copyNode(text = "原生文字123", editable = false) else it
+        }
+        val native = checkNotNull(DynamicReadingPage.read(snapshot(nativeFixture)))
+        check(native.comments.isNotEmpty() && native.comments.all { it.text == "原生文字123" })
         check(visualOnly.comments.none { it.bounds.intersect(ScreenBounds(0, 1469, 720, 1600)) != null })
         val video = checkNotNull(DynamicReadingPage.read(snapshot(fixture("video"))))
         check(video.kind == ReadingKind.VIDEO && video.close == ScreenBounds(30, 70, 102, 142))
@@ -384,7 +391,7 @@ class DynamicFeedTest {
     }
 
     /** The real child and shared return consume a controlled runtime capability; no platform actions. */
-    private inner class DetailHarness(private val detail: String) {
+    private inner class DetailHarness(private val detail: String, private val captureDelay: Long = 0L) {
         var now = 1_000L
         private var sequence = 0L
         private var scene = "feed"
@@ -440,7 +447,23 @@ class DynamicFeedTest {
         } as PublicRuntime
 
         init {
-            child = DynamicReadingTransaction(runtime, DynamicText(), origin.shape, origin.cards.first().slot,
+            val text = if (captureDelay == 0L) DynamicText() else {
+                val capture = Proxy.newProxyInstance(CaptureRuntime::class.java.classLoader,
+                    arrayOf(CaptureRuntime::class.java)) { _, method, args ->
+                    when (method.name) {
+                        "isPageCurrent" -> active && args[0] === auth && args[1] === evidence
+                        "capturePage" -> {
+                            now += captureDelay
+                            AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                        }
+                        else -> error("Unexpected capture call")
+                    }
+                } as CaptureRuntime
+                val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
+                    arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Rejected capture must not recognize") } as OcrRecognition
+                DynamicText(capture, ocr, elapsedMs = { now })
+            }
+            child = DynamicReadingTransaction(runtime, text, origin.shape, origin.cards.first().slot,
                 clock = { now }, random = Random(7))
             auth = ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
                 RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
@@ -487,6 +510,31 @@ class DynamicFeedTest {
         noComments.advance()
         check(noComments.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
         check(noComments.requests.size == 2)
+    }
+
+    @Test fun ocrPreparationDoesNotConsumeApprovedReadingInterval() {
+        val h = DetailHarness("detail-many", captureDelay = 60_001L)
+        h.advance()
+        h.advance()
+        check(h.now > 60_000L && h.outcome == null && h.requests.size == 1)
+        h.now += 60_000L
+        h.advance()
+        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.requests.size == 2)
+    }
+
+    @Test fun nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero() {
+        val h = DetailHarness("video")
+        val page = snapshot(fixture("image-comments"))
+        val samples = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), "文字123"))
+        val capture = Proxy.newProxyInstance(CaptureRuntime::class.java.classLoader,
+            arrayOf(CaptureRuntime::class.java)) { _, _, _ -> error("Native text must not capture") } as CaptureRuntime
+        val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
+            arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Native text must not recognize") } as OcrRecognition
+        val adapter = DynamicText(capture, ocr, elapsedMs = { error("Native text needs no OCR deadline") })
+        check(adapter.count(h.auth, page, samples, emptyList()) == (5 to null))
+        val unavailable = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), null))
+        check(DynamicText().count(h.auth, page, unavailable, samples) == (null to 5))
     }
 
 }

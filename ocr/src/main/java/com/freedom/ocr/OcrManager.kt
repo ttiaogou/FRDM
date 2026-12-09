@@ -519,6 +519,7 @@ class OcrManager private constructor(
                             allowActivityWake = allowActivityWake,
                             recoveryDeadlineElapsedMs = hostDeadlineElapsedMs,
                             requestGeneration = requestGeneration,
+                            checkCurrent = ::requireCurrentRead,
                         )
                         requestPlugin = plugin
                         requestBindingEpoch = synchronized(lock) { bindingEpoch }
@@ -992,6 +993,7 @@ class OcrManager private constructor(
         allowActivityWake: () -> Boolean = { false },
         recoveryDeadlineElapsedMs: Long = SystemClock.elapsedRealtime() + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS,
         requestGeneration: Long? = null,
+        checkCurrent: () -> Unit = {},
     ): BoundOcrPlugin {
         // operationLock serializes callers. This short lock owns only the live
         // connection slot, never discovery, PackageManager, ping or Binder waits.
@@ -1058,6 +1060,8 @@ class OcrManager private constructor(
             runCatching { cached.close() }
         }
         val selected = host.bindPlugin(
+            deadlineElapsedMs = recoveryDeadlineElapsedMs,
+            checkCurrent = checkCurrent,
             allowActivityWake = { synchronized(lock) { bindingEpoch == epoch } && allowActivityWake() },
             onEvent = { event ->
                 // A late discovery callback cannot reset a retired request's timeout state.

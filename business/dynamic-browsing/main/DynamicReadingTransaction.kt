@@ -202,10 +202,10 @@ internal class DynamicReadingTransaction(
     }
 
     private fun plan(auth: ChildAuthorization, page: PageSnapshot, surface: ReadingSurface): Boolean {
-        val start = clock()
-        val body = text.count(auth, page, surface.body, 1_000L)
-        val comments = text.count(auth, page, surface.comments, (1_000L - (clock() - start)).coerceAtLeast(0))
+        val (body, comments) = text.count(auth, page, surface.body, surface.comments)
         if (!active(auth) || !runtime.isPageCurrent(auth, page)) return false
+        // The approved reading interval starts after content preparation, not before OCR.
+        val start = clock()
         val richness = ReadingPolicy.assess(ReadingContent(body, comments, surface.images, surface.commentCount, surface.likes))
         started = start
         phase = surface.kind
