@@ -222,7 +222,8 @@ class WindowImage internal constructor(
     val sourceHeight: Int,
     val pixelLeft: Int,
     val pixelTop: Int,
-    val maskedAreaCount: Int = 0
+    val maskedAreaCount: Int = 0,
+    val frameUptimeMillis: Long? = null
 ) : AutoCloseable {
     override fun close() {
         if (!bitmap.isRecycled) bitmap.recycle()

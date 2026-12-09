@@ -50,7 +50,8 @@ internal object ObservationCodec {
             )
         )
             return ObservationRejectReason.SENSITIVE_INPUT
-        if (submitting && record.attributes.keys.any { it.startsWith("obs_cycle_") }) return ObservationRejectReason.INVALID_INPUT
+        if (submitting && record.attributes.keys.any { it.startsWith("obs_cycle_") || it == "node_ref_seq" }) return ObservationRejectReason.INVALID_INPUT
+        val attributeLimit = if (record.eventType == "PAGE_FAULT_SCENE" && (!submitting || authorizedFaultEvidence)) 24 else MAX_ATTRIBUTES
         if (submitting &&
             record.attributes.keys.any { key -> key in forbiddenFieldParts || key.split('_').any { it in forbiddenFieldParts } }
         )
@@ -58,7 +59,7 @@ internal object ObservationCodec {
         record.cycle?.let {
             if (!isCode(it.kind) ||
                 !isCode(it.id) ||
-                record.attributes.size > MAX_ATTRIBUTES - 5 ||
+                record.attributes.size > attributeLimit - 5 ||
                 (it.phase == ObservationCyclePhase.COMPLETE && record.result != ObservationResult.SUCCESS)
             ) return ObservationRejectReason.INVALID_INPUT
         }
@@ -84,7 +85,7 @@ internal object ObservationCodec {
         ) {
             return ObservationRejectReason.INVALID_INPUT
         }
-        if (record.attributes.size > MAX_ATTRIBUTES || record.attributes.keys.any { !fieldKey.matches(it) })
+        if (record.attributes.size > attributeLimit || record.attributes.keys.any { !fieldKey.matches(it) })
             return ObservationRejectReason.INVALID_INPUT
         record.attributes.forEach { (key, value) ->
             // The incident owner generates a UUIDv4, not a phone number. Only this

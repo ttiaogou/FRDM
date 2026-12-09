@@ -346,7 +346,9 @@ private fun AccessibilityFaultScreenshot.toObservationScene(prior: PageSnapshot?
             captureDelayMillis = captureDelayMillis,
             capturedRevision = capturedRevision,
             finishedRevision = finishedRevision,
-            screenshotMaskedAreaCount = image?.maskedAreaCount ?: 0
+            screenshotMaskedAreaCount = image?.maskedAreaCount ?: 0,
+            nodeCapturedElapsedMillis = exact?.capturedAtMillis,
+            screenshotUptimeMillis = image?.frameUptimeMillis
         )
     } catch (failure: Throwable) {
         image?.close()

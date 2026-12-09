@@ -311,7 +311,14 @@ internal class ObservationStore(
             val destination = incidentDirectory(event)
             val refs = incident.evidenceEventIds.filter { it != event.eventId }
             var unavailable = refs.any { recentFiles[it] == null }
-            val segments = (refs.mapNotNull(recentFiles::get) + listOfNotNull(round?.segment)).distinct()
+            // The in-memory timeline is intentionally smaller than the rolling disk pool.
+            // On the first fault, also freeze attributable node parts still on disk.
+            val rollingNodes = if (incident.firstSequence == event.sequence) ordinary.filter { segment ->
+                val file = segment.file
+                isNodePart(file) && partSession(file) == event.processSessionId &&
+                    nodePartEvent(file)?.let { priorNodeBelongsToFault(it, event) } == true
+            } else emptyList()
+            val segments = (refs.mapNotNull(recentFiles::get) + listOfNotNull(round?.segment) + rollingNodes).distinct()
             for (segment in segments) {
                 if (!segment.file.isFile) {
                     unavailable = true;
@@ -340,6 +347,7 @@ internal class ObservationStore(
                 normalBytes -= segment.bytes + nodeBytes
                 importantBytes += segment.bytes
                 attachmentBytes += nodeBytes
+                if (isNodePart(segment.file) && nodeBytes == 0L) unavailable = true
             }
             if (unavailable) event = event.copy(
                 incident = incident.copy(
@@ -629,6 +637,7 @@ internal class ObservationStore(
     ): ObservationEvent {
         val normalNode = event.eventType == "PAGE_SNAPSHOT" && event.incident == null
         val directory = current?.let { if (normalNode) normalRoot else incidentDirectory(event) }
+        var nodeReference: String? = null
         val attachments = event.attachments.map { item ->
             val bytes = contents[item.attachmentId] ?: return@map item
 
@@ -638,6 +647,37 @@ internal class ObservationStore(
                 return@map item.copy(availability = AttachmentAvailability.CORRUPT, missingReason = "ATTACHMENT_HASH_MISMATCH")
             var temporary: File? = null
             try {
+                // Reuse the exact already-frozen node payload instead of storing a
+                // second copy alongside the screenshot. Identity, time and hash must match.
+                if (event.eventType == "PAGE_FAULT_SCENE" && item.attachmentId == "node-tree" &&
+                    event.attributes["node_origin"] == "PRIOR_SNAPSHOT" &&
+                    event.attributes["node_capture_elapsed_ms"] != null) {
+                    val faultSequence = event.attributes["fault_seq"]?.removePrefix("seq")?.toLongOrNull()
+                    val source = directory.listFiles().orEmpty().filter(::isNodePart)
+                        .mapNotNull(::nodePartEvent).filter { prior ->
+                            faultSequence != null && prior.sequence < faultSequence &&
+                                prior.processSessionId == event.processSessionId &&
+                                prior.correlation.runId == event.correlation.runId &&
+                                prior.correlation.generation == event.correlation.generation &&
+                                (prior.correlation.taskId == null || prior.correlation.taskId == event.correlation.taskId) &&
+                                prior.correlation.pageIdentity != null &&
+                                prior.correlation.pageIdentity == event.correlation.pageIdentity &&
+                                prior.correlation.windowIdentity == event.correlation.windowIdentity &&
+                                prior.attributes["captured_elapsed_ms"] == event.attributes["node_capture_elapsed_ms"] &&
+                                prior.attributes["window_revision"] == event.attributes["capture_start_revision"] &&
+                                prior.attachments.any { it.attachmentId == item.attachmentId &&
+                                    it.availability == AttachmentAvailability.AVAILABLE &&
+                                    it.sizeBytes == item.sizeBytes && it.sha256 == item.sha256 }
+                        }.maxByOrNull { it.sequence }
+                    if (source != null) {
+                        val payload = nodePayload(directory, source.processSessionId, number(source.sequence))
+                        if (payload.isFile && payload.length() == item.sizeBytes &&
+                            sha256(payload.readBytes()) == item.sha256) {
+                            nodeReference = "seq${source.sequence}"
+                            return@map item.copy(availability = AttachmentAvailability.AVAILABLE, missingReason = null)
+                        }
+                    }
+                }
                 val target = if (normalNode) nodePayload(directory, event.processSessionId, number(event.sequence))
                 else scenePayloadFile(directory, event, item) ?: attachmentFile(directory, event.eventId, item.attachmentId)
                 if (target.isFile) {
@@ -673,7 +713,9 @@ internal class ObservationStore(
             }
         }
         attachmentFailures += attachments.count { it.attachmentId in contents && it.availability != AttachmentAvailability.AVAILABLE }
-        return event.copy(attachments = attachments)
+        return event.copy(attachments = attachments, attributes = nodeReference?.let {
+            event.attributes + ("node_ref_seq" to it)
+        } ?: event.attributes)
     }
 
     @Synchronized fun discardAttachments(event: ObservationEvent) {
@@ -922,6 +964,29 @@ internal class ObservationStore(
         return checkedFile(directory, File(directory, "$session--$name"))
     }
     private fun isNodePart(file: File) = partName(file).startsWith("nodes-")
+
+    private fun nodePartEvent(file: File): ObservationEvent? = runCatching {
+        Part(checkedFile(requireNotNull(file.parentFile), file), file.length()).use { part ->
+            part.next(partSession(file), true, {}, {})?.event?.takeIf { it.eventType == "PAGE_SNAPSHOT" }
+        }
+    }.getOrNull()
+
+    private fun priorNodeBelongsToFault(prior: ObservationEvent, fault: ObservationEvent): Boolean {
+        val source = prior.correlation
+        val target = fault.correlation
+        if (prior.processSessionId != fault.processSessionId || prior.sequence >= fault.sequence ||
+            source.runId == null || source.runId != target.runId ||
+            source.generation == null || source.generation != target.generation) return false
+        if (target.taskId != null && source.taskId == target.taskId) return true
+        // A pre-admission node may belong to the new task only with exact page and
+        // platform identity. Never absorb another task's rolling history.
+        return source.taskId == null && source.pageIdentity != null &&
+            source.pageIdentity == target.pageIdentity && source.windowIdentity != null &&
+            source.windowIdentity == target.windowIdentity &&
+            listOf("connection_generation", "configuration_generation", "window_revision").all {
+                prior.attributes[it] != null && prior.attributes[it] == fault.attributes[it]
+            }
+    }
     private fun nodePayload(directory: File, session: String, sequence: String): File =
         attachmentFile(directory, "$session:$sequence", "node-tree")
     private fun nodePayloadForPart(file: File): File? = if (!isNodePart(file)) null else
@@ -989,12 +1054,22 @@ internal class ObservationStore(
             sha256("${hash.lowercase(java.util.Locale.ROOT)}:${item.attachmentId}".toByteArray(Charsets.UTF_8)) + ".bin"))
     }
 
+    private fun referencedNodeFile(directory: File, event: ObservationEvent, item: ObservationAttachment): File? {
+        if (event.eventType != "PAGE_FAULT_SCENE" || item.attachmentId != "node-tree") return null
+        val identity = event.incident?.incidentId ?: event.attributes["scene_incident_id"] ?: return null
+        if (readIncidentOwner(directory) != "${event.processSessionId}\n$identity\n") return null
+        val sequence = event.attributes["node_ref_seq"]?.removePrefix("seq")?.toLongOrNull() ?: return null
+        if (sequence <= 0 || sequence >= event.sequence) return null
+        return nodePayload(directory, event.processSessionId, number(sequence))
+    }
+
     private fun findAttachmentFile(event: ObservationEvent, item: ObservationAttachment): File? {
         if (event.eventType == "PAGE_SNAPSHOT" && item.attachmentId == "node-tree") {
             return (listOf(normalRoot) + incidentDirectories()).asSequence()
                 .map { nodePayload(it, event.processSessionId, number(event.sequence)) }.firstOrNull { it.isFile }
         }
         for (directory in incidentDirectories()) {
+            referencedNodeFile(directory, event, item)?.let { if (it.isFile) return it }
             // Existing event-owned payloads remain readable until consumed.
             val original = attachmentFile(directory, event.eventId, item.attachmentId)
             if (original.isFile) return original
@@ -1008,8 +1083,8 @@ internal class ObservationStore(
      * Scan only the bounded owning archive; a corrupt record forbids destructive cleanup. */
     private fun deleteUnreferencedPayload(file: File): Boolean {
         if (!file.exists()) return true
-        if (!file.name.startsWith("attachment-scene-")) return file.delete()
         val directory = requireNotNull(file.parentFile)
+        if (directory.parentFile != incidentsRoot) return file.delete()
         var corrupt = false
         for (partFile in directory.listFiles().orEmpty().filter(::isPart)) {
             Part(checkedFile(directory, partFile), partFile.length()).use { part ->
@@ -1018,7 +1093,10 @@ internal class ObservationStore(
                     if (event.attachments.any { item ->
                             item.availability == AttachmentAvailability.AVAILABLE &&
                                 (attachmentFile(directory, event.eventId, item.attachmentId) == file ||
-                                    scenePayloadFile(directory, event, item) == file)
+                                    scenePayloadFile(directory, event, item) == file ||
+                                    referencedNodeFile(directory, event, item) == file ||
+                                    (event.eventType == "PAGE_SNAPSHOT" && item.attachmentId == "node-tree" &&
+                                        nodePayload(directory, event.processSessionId, number(event.sequence)) == file))
                         }) return true
                 }
             }

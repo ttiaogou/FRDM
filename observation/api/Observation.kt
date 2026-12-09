@@ -140,7 +140,9 @@ data class ObservationFaultScene(
     val screenshotStage: String? = null, val screenshotErrorCode: Int? = null,
     val captureDelayMillis: Long? = null, val capturedRevision: Long? = null,
     val finishedRevision: Long? = null,
-    val screenshotMaskedAreaCount: Int = 0
+    val screenshotMaskedAreaCount: Int = 0,
+    val nodeCapturedElapsedMillis: Long? = null,
+    val screenshotUptimeMillis: Long? = null
 )
 
 class ObservationFaultRequest(val occurredAtNanos: Long, val read: (Executor) -> ObservationFaultScene)
@@ -202,7 +204,16 @@ class Observation internal constructor(
         fun finish(scene: ObservationFaultScene?, missing: String, startedAt: Long? = null) {
             val contents = linkedMapOf<String, ByteArray>()
             val attachments = ArrayList<ObservationAttachment>()
-            val attributes = mutableMapOf("scene_state" to "FINISHED")
+            val attributes = mutableMapOf(
+                "scene_state" to "FINISHED",
+                "fault_seq" to "seq${accepted.sequence}",
+                "fault_elapsed_ms" to "ms${request.occurredAtNanos / 1_000_000L}"
+            )
+            scene?.nodeCapturedElapsedMillis?.let {
+                attributes["node_capture_elapsed_ms"] = "ms$it"
+                attributes["node_origin"] = "PRIOR_SNAPSHOT"
+            }
+            scene?.screenshotUptimeMillis?.let { attributes["screenshot_uptime_ms"] = "ms$it" }
             accepted.incidentId?.let { attributes["scene_incident_id"] = it }
             fun add(id: String, name: String, media: String, bytes: ByteArray?, reason: String) {
                 if (bytes != null && bytes.isNotEmpty() &&
