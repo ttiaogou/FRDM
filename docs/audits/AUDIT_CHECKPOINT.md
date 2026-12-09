@@ -578,3 +578,18 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - OBS-T01~04：refreshPage/reportUnavailable/factLocked/reportPageFault 已传递查询阶段、读因、耗时、已确认窗口及故障源快照；现有生产上报调用逐一复读，均显式传递来源证据或可空原始读结果。OBS-T05/06：readFaultScene 只消费 expectedWindow，不再以 activeWindow/targetWindows 选择取证对象。OBS-T07：completeChild 不以 returnedToParent 触发故障取证；来源先报、父消费失败独立保留。OBS-T08~11：submit 显式请求、pipeline REQUESTED、Incident 次数裁决退役、现场 executor 无排队；容量/隐私与真实窗口验证保留。OBS-T12：租约不再使预算/节点暂态失败自动升级为业务故障。边界：无可证窗口时不猜测；资源 BUSY 时原始结构化事实仍提交，但原始节点附件可标记缺失，非全量证据保证；非故障的部分查询不承诺全树归档；原始节点附件当前导出为 .bin（JSON 媒体类型），保留格式兼容。
 - DB-T01~04：homePager/matches 身份无 usable/坐标限制；read 为可操作列表投影，父返回后待游标结算不是身份重裁。DB-T05~09：详情 all 结构识别，图片/视频独立媒体结构、普通作者头及列表组合；评论容器是否展开仍是实际面板状态。DB-T10~12：单一动作条件不再清空全部计划；剩余 index=actions.size 仅用于已有终点证据。图序未知时等待恢复且不延长阅读截止时间；到期仍无法确认则结束当次阅读，不盲滑。现行规范不允许单静态组件认定事务，保留必要结构与实际授权。
 - 本阶段只核对上述原责任链；尚未取得联合CI、真机证据，不能宣称全部退役闭环。需 S6 联合回归/实际编译拒绝/DB与PM删除模拟及 Main 整合验证，临时触发配置禁止进入 Main。真机 NOT_RUN，不核销。
+
+
+## OCR-R01～R08（CI_PENDING）
+
+- 授权：用户明确批准 OCR-R01 架构检测契约调整及截图失败独立治理；Main `08c2e71cfd46cf25390449e0957f142e2735fce1` CI 48290666739 success，独立分支 `work/ocr-r-20261209`，OBS-R/DB-R 并行成果不覆盖、不提前合入。AGENTS及适用规则已读取，不修改规范。
+- 公开 OcrRecognition 不再按调用文件授权；保留唯一 owner、管理权限、内部封闭与实际模块依赖。退役 isRequestCurrent 外部回调及宿主重复裁决，私聊、动态及单图 UI 调用点同步；保留显式取消、绑定代次、输入验证、真实期限、IPC/签名及业务使用结果前的新鲜度保护。识别算法、模型和参数不变。
+- OCR 请求开始前移至串行锁及输入验证之前，拒绝/取消也以同一 ID 终结。动态截图通过原 CaptureRuntime 独立取得，失败/partial/异常记录原有类型与阶段；没有合法图片不伪造识别输入，不影响其余候选裁剪；已有合法图片无业务页面二次准入，消费端仍核验适用性。保留原批次上限及识别异常结束本批的行为。调用原 reportPageFault 诊断；与 OBS-R 合并时应显式传入已持有 page，避免重新选现场。真实截图失败原因和真机验证仍未闭合。
+- A01 现有角色测试增加通用消费者正例及宿主外部回调反例；B03 新增截图拒绝与后续裁剪独立测试并同步归属。保留既有安全测试、原识别实现；新候选 CI_PENDING，真机 NOT_RUN。临时工作流触发不得合入 Main。
+- 首轮 CI 48310399943：43项 Python 架构测试全部通过，新增 A01 `test_ocr_host_rejects_external_page_state_callback` 未登记导致源准入门禁失败；原处补齐归属，移除已废止白名单的孤立路径集合变量，不改任何测试预期或生产实现。复验 CI_PENDING。
+
+## S6 三专项联合验证（CI_PENDING）
+
+- 基线 Main `08c2e71cfd46cf25390449e0957f142e2735fce1` CI 48290666739 success；OBS-R/DB-R `e1244bb25da1fa5c98219e9b87e832bdddcc4b8a` CI 48303177578 success；OCR-R `30a4ae549e9e38e90ffc69407f6af95072041e4e` CI 48310680808 success。三个候选已通过原必需工程门禁，CodeQL 按现行配置跳过；真机 NOT_RUN。
+- 联合分支 `work/obs-db-ocr-integration-20261209`：保留两边非重叠文件；动态 OCR 失败上报接入 OBS-R 原始 page 证据；动态测试合并两边新增用例及归属，原无 OCR 夹具的身份测试仍拒绝任何身份/事务故障，仅允许明确缺少截图能力的诊断事实。合并治理账本，不修改 AGENTS/算法/模型或安全校验。临时触发仅用于联合验证，Main 合入前恢复原工作流。
+- 待联合CI、实际编译拒绝和 DB/PM 退役；原始证据资源繁忙缺失、真实截图失败与后台插件绑定需设备复验，不核销。

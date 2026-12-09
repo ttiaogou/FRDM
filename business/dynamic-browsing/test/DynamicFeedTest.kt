@@ -583,7 +583,7 @@ class DynamicFeedTest {
                 bounds = ScreenBounds(0, 0, 0, 0)) else node
         } }
         h.advance()
-        check(h.faults.isEmpty() && h.outcome == null)
+        check(h.faults.all { it == "DYNAMIC_CAPTURE_UNAVAILABLE" } && h.outcome == null)
         h.modifyDetail = { it }
         h.now += 60_000
         h.advance()
@@ -591,7 +591,7 @@ class DynamicFeedTest {
         h.now += 20_000
         h.advance()
         check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
-        check(h.faults.isEmpty())
+        check(h.faults.all { it == "DYNAMIC_CAPTURE_UNAVAILABLE" })
     }
 
     @Test fun ocrPreparationDoesNotConsumeApprovedReadingInterval() {
@@ -605,6 +605,29 @@ class DynamicFeedTest {
         check(h.requests.size == 2)
     }
 
+    @Test fun captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops() {
+        val h = DetailHarness("video")
+        val page = snapshot(fixture("image-comments"))
+        val missing = listOf(
+            ReadingTextSample(ScreenBounds(0, 0, 10, 10), null),
+            ReadingTextSample(ScreenBounds(10, 0, 20, 10), null)
+        )
+        val failures = mutableListOf<String>()
+        var captures = 0
+        val capture = Proxy.newProxyInstance(CaptureRuntime::class.java.classLoader,
+            arrayOf(CaptureRuntime::class.java)) { _, method, _ ->
+            check(method.name == "capturePage")
+            captures++
+            AccessibilityReadResult.Rejected(if (captures == 1) ReadRejection.BUSY else ReadRejection.STALE)
+        } as CaptureRuntime
+        val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
+            arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("No valid image was acquired") } as OcrRecognition
+        check(DynamicText(capture, ocr, elapsedMs = { 0L }).count(
+            h.auth, page, missing, emptyList()) { failures += it } == (null to null))
+        check(captures == 2)
+        check(failures == listOf("DYNAMIC_CAPTURE_BUSY", "DYNAMIC_CAPTURE_STALE"))
+    }
+
     @Test fun nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero() {
         val h = DetailHarness("video")
         val page = snapshot(fixture("image-comments"))
@@ -614,9 +637,11 @@ class DynamicFeedTest {
         val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
             arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Native text must not recognize") } as OcrRecognition
         val adapter = DynamicText(capture, ocr, elapsedMs = { error("Native text needs no OCR deadline") })
-        check(adapter.count(h.auth, page, samples, emptyList()) == (5 to null))
+        check(adapter.count(h.auth, page, samples, emptyList()) { error(it) } == (5 to null))
         val unavailable = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), null))
-        check(DynamicText().count(h.auth, page, unavailable, samples) == (null to 5))
+        val failures = mutableListOf<String>()
+        check(DynamicText().count(h.auth, page, unavailable, samples) { failures += it } == (null to 5))
+        check(failures == listOf("DYNAMIC_CAPTURE_UNAVAILABLE"))
     }
 
 }

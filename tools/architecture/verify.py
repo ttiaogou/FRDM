@@ -291,6 +291,8 @@ def ocr_module_boundaries(root):
             assert "com.freedom.BuildConfig" not in source, f"OCR host may not depend on app BuildConfig: {path}"
             assert not re.search(r"RunDiagnosticsManager|BusinessCycleOrigin|OcrObservationContext|RunLogLevel", source), \
                 f"OCR host retains old business diagnostics ownership: {path}"
+            assert not re.search(r"\bisRequestCurrent\b|\b(?:PageSnapshot|OperationAuthorization|CaptureRuntime)\b", code_without_comments(source)), \
+                f"OCR recognition must not depend on business page state: {path}"
         host_test = host / "src/test/java/com/freedom/ocr/OcrHostContractTest.kt"
         assert host_test.is_file(), "Missing OCR host security/contract tests"
         host_test_count = len(re.findall(r"@Test\b", host_test.read_text(encoding="utf-8")))
@@ -854,7 +856,6 @@ def independent_capability_boundary(root, paths):
         "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt",
     }
     observation_hosts = {RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt"}
-    parser_paths = {"message/api/MessageParser.kt", "message/momo/MessageVisualOcr.kt"}
     for path in paths:
         file = root / path
         if Path(path).suffix not in {".kt", ".java"} or test_source(path) or not file.is_file():
@@ -929,8 +930,7 @@ def independent_capability_boundary(root, paths):
             else:
                 assert not re.search(r"\bstartBackgroundPreflight\b", source), f"OCR startup ownership bypass: {path}"
                 assert not re.search(r"\bOcrManager\b", source), f"OCR owner bypass: {path}"
-            if path not in parser_paths | {message_child, RUNTIME_HOST, "business/dynamic-browsing/main/DynamicText.kt", "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"}:
-                assert not re.search(r"\bOcrRecognition\b", source), f"OCR recognition capability bypass: {path}"
+            # Detached-image recognition is public; owner/management/internals remain isolated.
             if path not in ocr_ui | {RUNTIME_HOST}:
                 assert not re.search(r"\b(?:OcrManagement|OcrPluginInstaller)\b", source), f"OCR management capability bypass: {path}"
             assert not re.search(r"\b(?:OcrPluginHost|BoundOcrPlugin|OcrPluginSettingsStore)\b", source), f"OCR internal implementation bypass: {path}"
@@ -976,7 +976,7 @@ def dynamic_browsing_boundary(root):
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
                 "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
                 "com.freedom.reading.")) or (path.name == "DynamicReadingTransaction.kt" and imp == "com.freedom.transactions.navigation.createComponentReturn") or (
-                path.name in {"DynamicText.kt", "DynamicBrowsingBusiness.kt"} and imp == "com.freedom.ocr.OcrRecognition"), f"Dynamic browsing implementation dependency: {imp}"
+                imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrPluginException"}), f"Dynamic browsing implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Dynamic browsing cannot own platform, storage or scheduler"
         if path.name == "DynamicText.kt":
             assert not re.search(r"\b(?:PublicRuntime|EditorRuntime|RuntimeControl|submitAction|authorizeChild|OcrManagement|OcrManager)\b", code), "Dynamic OCR must remain read-only"
@@ -987,7 +987,7 @@ def dynamic_browsing_boundary(root):
                 # It may not retain or invoke either role itself.
                 code = re.sub(r"^import com\.freedom\.(?:runtime\.api\.CaptureRuntime|ocr\.OcrRecognition)\s*$", "", code, flags=re.M)
                 code = re.sub(r"^fun createDynamicBrowsingBusiness\(\s*runtime: PublicRuntime,\s*capture: CaptureRuntime,\s*ocr: OcrRecognition\s*\): RuntimeBusiness = DynamicBrowsingBusiness\(runtime, DynamicText\(capture, ocr\)\)", "", code, flags=re.M)
-            assert not re.search(r"^\s*import\s+android\.|\b(?:CaptureRuntime|OcrRecognition|capturePage)\b", code, re.M), "Only dynamic text adapter may read OCR crops"
+            assert not re.search(r"^\s*import\s+android\.|\b(?:CaptureRuntime|capturePage)\b", code, re.M), "Only dynamic text adapter may capture page crops"
     assert (module / "test/DynamicFeedTest.kt").is_file(), "Missing B03 dynamic list protection"
     for name in ("feed.tsv", "mixed-ad.tsv", "mixed-room.tsv", "detail-empty.tsv", "detail-few.tsv",
                  "detail-many.tsv", "detail-text.tsv", "detail-scrolled.tsv", "detail-bottom.tsv",

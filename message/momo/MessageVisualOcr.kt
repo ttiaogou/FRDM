@@ -100,13 +100,13 @@ internal object MessageVisualOcr {
                 }
                 val projection = try {
                     fun recognize(rect: ScreenBounds): List<OcrLineResult> {
-                        check(current() && SystemClock.elapsedRealtime() < deadline)
+                        check(SystemClock.elapsedRealtime() < deadline)
                         val image = Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
                         try {
                             val correlation = listOf("message", native.id.generation, native.id.version, row.rowIndex).joinToString("-")
                             return ocr.recognize(
                                 image, correlationId = correlation,
-                                requestDeadlineElapsedMs = deadline, diagnosticScope = authorization.diagnosticScope, isRequestCurrent = ::current
+                                requestDeadlineElapsedMs = deadline, diagnosticScope = authorization.diagnosticScope
                             )
                         } finally {
                             if (image !== crop) image.recycle()
