@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, work/rg-02-public-dynamics-08c2e71]
   workflow_dispatch:
 
 permissions:

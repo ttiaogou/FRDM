@@ -12,8 +12,9 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     sourceSets {
-        getByName("main").java.srcDirs("message", "navigation", "profile", "conversation")
+        getByName("main").java.srcDirs("message", "navigation", "profile", "conversation", "dynamic")
         getByName("test").java.srcDirs("test")
+        getByName("test").resources.srcDir("test/fixtures")
     }
 }
 dependencies {
@@ -25,5 +26,6 @@ dependencies {
     implementation(project(":ai"))
     implementation(project(":conversation"))
     implementation(project(":ocr"))
+    implementation(project(":reading"))
     testImplementation("junit:junit:4.13.2")
 }

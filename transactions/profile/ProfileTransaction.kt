@@ -5,6 +5,9 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.*
 import com.freedom.transactions.navigation.*
+import com.freedom.transactions.dynamic.DynamicDetailTransaction
+import com.freedom.transactions.dynamic.PersonalDynamicTransaction
+import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -13,7 +16,7 @@ internal class ProfileSurface(
     val pager: Entry?
 )
 
-internal fun profileSurface(page: PageSnapshot): ProfileSurface? {
+internal fun profileShell(page: PageSnapshot): ProfileSurface? {
     val tree = PageTree.read(page) ?: return null
     val v = tree.visible
     if (v.any { it.id in setOf("home_page_layout", "bg_click_intercept_view", "knock_web_mk_container") }) return null
@@ -25,14 +28,19 @@ internal fun profileSurface(page: PageSnapshot): ProfileSurface? {
     val background = v.any { it.id == "personal_root_image" && it.kind == "ImageView" }
     val back = v.any { it.id == "iv_back" && it.kind == "ImageView" }
     if (!(background && (bar || pager != null) || bar && tabs != null && back)) return null
-    if (v.any { e ->
+    return ProfileSurface(tree, pager)
+}
+
+internal fun profileSurface(page: PageSnapshot): ProfileSurface? {
+    val surface = profileShell(page) ?: return null
+    if (surface.tree.visible.any { e ->
             e.id == "tv_tab_title" && e.label().startsWith("动态") &&
                 (e.node.selected || e.parents.any {
                     it.className?.substringAfterLast('.')?.endsWith("Tab") == true && it.selected
                 })
         }
     ) return null
-    return ProfileSurface(tree, pager)
+    return surface
 }
 
 internal class IdRead(
@@ -149,13 +157,42 @@ internal class ProfileResult(
     val returnedToParent: Boolean = false
 )
 
+/** Positive profile-tab evidence from the real tabs hierarchy, not the text node's coordinates. */
+internal data class PersonalTab(val count: Int, val bounds: ScreenBounds?, val selected: Boolean)
+
+internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
+    val tree = surface.tree
+    val tabs = tree.visible.singleOrNull { it.id == "tabs" && it.kind == "HorizontalScrollView" } ?: return null
+    val title = tree.visible.singleOrNull { it.below(tabs) && it.id == "tv_tab_title" &&
+        it.kind == "TextView" && it.label().startsWith("动态") } ?: return null
+    val value = Regex("""^动态\s*(\d*)$""").matchEntire(title.label())?.groupValues?.get(1) ?: return null
+    val count = if (value.isEmpty()) 0 else value.toIntOrNull() ?: return null
+    val tab = tree.visible.singleOrNull { it.below(tabs) && title.below(it) &&
+        it.kind.endsWith("Tab") && it.node.clickable } ?: return null
+    val bounds = tab.node.bounds.takeIf { tree.usable(tab) && tabs.node.bounds.contains(it) }
+    return PersonalTab(count, bounds, tab.node.selected || title.node.selected)
+}
+
+internal fun profileAboutTab(surface: ProfileSurface): ScreenBounds? {
+    val tree = surface.tree
+    val tabs = tree.visible.singleOrNull { it.id == "tabs" && it.kind == "HorizontalScrollView" } ?: return null
+    val title = tree.visible.singleOrNull { it.below(tabs) && it.id == "tv_tab_title" &&
+        it.kind == "TextView" && it.label() in setOf("关于他", "关于她", "关于TA") } ?: return null
+    return tree.visible.singleOrNull { it.below(tabs) && title.below(it) &&
+        it.kind.endsWith("Tab") && it.node.clickable && tree.usable(it) &&
+        tabs.node.bounds.contains(it.node.bounds) }?.node?.bounds
+}
+
 /** Direct parent chooses the exact origin and avatar; this child performs entry, identity read,
- * at most one dispatched upward swipe, and return to the same parent. No separate identity store. */
+ * optional personal-feed child, and return to the same parent. No separate identity store. */
 internal class ProfileTransaction(
     private val runtime: PublicRuntime,
     private val origin: (PageSnapshot) -> Boolean,
     private val avatar: (PageSnapshot) -> ScreenBounds?,
-    private val expectedId: String? = null
+    private val expectedId: String? = null,
+    private val browseDynamics: Boolean = false,
+    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>) -> DynamicDetailTransaction =
+        { source, locate -> createDynamicDetailTransaction(runtime, null, null, source, locate) }
 ) : RuntimeTransaction {
     override val id = "profile-" + UUID.randomUUID()
     override val needsPageText = true
@@ -172,13 +209,17 @@ internal class ProfileTransaction(
     private var authorization: ChildAuthorization? = null
     private var readout: ProfileResult? = null
     private var profileWindow: Int? = null
+    private var dynamic: PersonalDynamicTransaction? = null
+    private var dynamicAuth: ChildAuthorization? = null
+    @Volatile private var dynamicResult: ChildResult? = null
+    private var dynamicDone = false
 
     fun resultFor(auth: ChildAuthorization): ProfileResult? = readout.takeIf { authorization === auth }
 
     fun execute(auth: ChildAuthorization): ProfileResult {
         if (Looper.myLooper() == Looper.getMainLooper() ||
             auth.owner != id ||
-            !nav.active(auth) ||
+            (dynamicAuth == null && !nav.active(auth)) ||
             !busy.compareAndSet(false, true)
         ) return ProfileResult(ProfileOutcome.RETRYABLE)
         try {
@@ -230,6 +271,40 @@ internal class ProfileTransaction(
                             else -> ProfileResult(ProfileOutcome.MISSING)
                         }
                     }
+                }
+            }
+            if (browseDynamics && !dynamicDone && readout?.outcome == ProfileOutcome.CAPTURED) {
+                fun sameProfile(page: PageSnapshot): Boolean {
+                    if (page.window.windowId != profileWindow) return false
+                    val surface = profileSurface(page) ?: return false
+                    val identity = profileId(surface)
+                    return !identity.conflict && (identity.value == null || identity.value == readout?.contactId)
+                }
+                if (dynamicAuth == null) {
+                    val page = nav.read(auth, ::sameProfile) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                    val tab = personalDynamicTab(checkNotNull(profileSurface(page)))
+                    if (tab == null || tab.count <= 10) {
+                        dynamicDone = true
+                    } else {
+                        val child = PersonalDynamicTransaction(
+                            runtime, tab.count, profileWindow!!, ::sameProfile, createDetail
+                        )
+                        val granted = runtime.authorizeChild(auth, page.version, child) { _, result ->
+                            dynamicResult = result
+                        } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                        dynamic = child
+                        dynamicAuth = granted
+                    }
+                }
+                val childAuth = dynamicAuth
+                if (childAuth != null) {
+                    checkNotNull(dynamic).execute(childAuth)
+                    if (dynamicResult?.returnedToParent != true || !nav.active(auth))
+                        return ProfileResult(ProfileOutcome.RETRYABLE)
+                    dynamicAuth = null
+                    dynamicDone = true
+                    if (dynamicResult?.status != ChildResult.Status.COMPLETED)
+                        readout = ProfileResult(ProfileOutcome.RETRYABLE, readout?.contactId)
                 }
             }
             val result = checkNotNull(readout)

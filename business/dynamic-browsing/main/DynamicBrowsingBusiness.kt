@@ -20,6 +20,9 @@ import com.freedom.runtime.api.RuntimeActionReceipt
 import com.freedom.runtime.api.RuntimeBusiness
 import com.freedom.runtime.api.RuntimeGeneration
 import com.freedom.runtime.api.RuntimeRoundOutcome
+import com.freedom.accessibility.api.ScreenBounds
+import com.freedom.transactions.dynamic.DynamicDetailTransaction
+import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import java.util.UUID
 
 /** No content fingerprint or historical deduplication: only the current viewport cursor. */
@@ -71,11 +74,14 @@ fun createDynamicBrowsingBusiness(
     runtime: PublicRuntime,
     capture: CaptureRuntime,
     ocr: OcrRecognition
-): RuntimeBusiness = DynamicBrowsingBusiness(runtime, DynamicText(capture, ocr))
+): RuntimeBusiness = DynamicBrowsingBusiness(runtime) { source, locate ->
+    createDynamicDetailTransaction(runtime, capture, ocr, source, locate)
+}
 
 internal class DynamicBrowsingBusiness(
     private val runtime: PublicRuntime,
-    private val text: DynamicText = DynamicText()
+    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>) -> DynamicDetailTransaction =
+        { source, locate -> createDynamicDetailTransaction(runtime, null, null, source, locate) }
 ) : RuntimeBusiness {
     override val id = "dynamic-browsing"
     override val needsPageText = true
@@ -85,7 +91,7 @@ internal class DynamicBrowsingBusiness(
     private var selection: ListStep.Selected? = null
 
     private class Flight(val root: OperationLease, val owner: ChildAuthorization,
-                         val chosen: ListStep.Selected, val child: DynamicReadingTransaction) {
+                         val chosen: ListStep.Selected, val child: DynamicDetailTransaction) {
         @Volatile var result: ChildResult? = null
     }
     private var flight: Flight? = null
@@ -231,7 +237,11 @@ internal class DynamicBrowsingBusiness(
             ListStep.Waiting -> null
             is ListStep.Selected -> {
                 val feed = DynamicFeed.read(next.page) ?: return null
-                val child = DynamicReadingTransaction(runtime, text, feed.shape, next.card.slot)
+                val child = createDetail(
+                    { DynamicFeed.read(it) != null },
+                    { page -> DynamicFeed.read(page)?.takeIf { it.shape == feed.shape }
+                        ?.cards?.singleOrNull { it.slot == next.card.slot }?.safeRegions.orEmpty() }
+                )
                 var holder: Flight? = null
                 val auth = runtime.authorizeChild(lease, next.page.version, child) { owner, result ->
                     val current = checkNotNull(holder)

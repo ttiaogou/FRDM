@@ -10,6 +10,8 @@ import com.freedom.runtime.api.*
 import com.freedom.transactions.message.*
 import com.freedom.transactions.navigation.*
 import com.freedom.transactions.profile.*
+import com.freedom.transactions.dynamic.DynamicDetailTransaction
+import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import java.text.Normalizer
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,7 +25,8 @@ class ConversationEntry(
     val sourceMatches: (PageSnapshot) -> Boolean,
     val locateSelectedRow: (PageSnapshot) -> NodeSnapshot?,
     /** The caller persists the verified peer binding before message work starts. */
-    val onIdentity: (String) -> Unit
+    val onIdentity: (String) -> Unit,
+    val browsePersonalDynamics: Boolean = false
 ) {
     init {
         require(peerName.isNotBlank() && peerName.length <= 256)
@@ -123,14 +126,17 @@ fun createConversationTransaction(
     runtime: PublicRuntime,
     selected: ConversationEntry,
     request: MessageRequest,
-    createMessage: (MessageTarget) -> MessageTransaction
-): ConversationTransaction = ConversationTransactionImpl(runtime, selected, request, createMessage)
+    createMessage: (MessageTarget) -> MessageTransaction,
+    createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>) -> DynamicDetailTransaction =
+        { source, locate -> createDynamicDetailTransaction(runtime, null, null, source, locate) }
+): ConversationTransaction = ConversationTransactionImpl(runtime, selected, request, createMessage, createDetail)
 
 internal class ConversationTransactionImpl(
     private val runtime: PublicRuntime,
     private val selected: ConversationEntry,
     private val request: MessageRequest,
-    private val createMessage: (MessageTarget) -> MessageTransaction
+    private val createMessage: (MessageTarget) -> MessageTransaction,
+    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>) -> DynamicDetailTransaction
 ) : ConversationTransaction {
     override val id = "conversation-" + UUID.randomUUID()
     override val needsPageText = true
@@ -211,7 +217,7 @@ internal class ConversationTransactionImpl(
                     } else {
                         val child = ProfileTransaction(
                             runtime, { sameChat(it) != null }, { sameChat(it)?.peerAvatar() },
-                            selected.expectedContactId
+                            selected.expectedContactId, selected.browsePersonalDynamics, createDetail
                         )
                         val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
                             profileResult = child.resultFor(owner)

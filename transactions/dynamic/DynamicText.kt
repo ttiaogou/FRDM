@@ -1,4 +1,4 @@
-package com.freedom.business.dynamicbrowsing
+package com.freedom.transactions.dynamic
 
 import android.os.SystemClock
 import com.freedom.accessibility.api.AccessibilityReadResult

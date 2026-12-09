@@ -235,12 +235,13 @@ internal class Navigation(
         auth: ChildAuthorization,
         page: PageSnapshot,
         viewport: ScreenBounds,
-        step: ActionStep
+        step: ActionStep,
+        description: String = "profile-id-scroll"
     ): GestureStatus {
         if (!page.window.bounds.contains(viewport)) return GestureStatus.NOT_DISPATCHED
         return perform(
             auth, page, GestureIntent.VerticalSwipe(viewport.rect(), VerticalSwipeDirection.UP, 520L),
-            step, "profile-id-scroll"
+            step, description
         )
     }
 

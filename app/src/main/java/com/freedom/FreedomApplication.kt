@@ -24,6 +24,7 @@ import com.freedom.transactions.message.MessageRequest
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationTransaction
 import com.freedom.transactions.conversation.createConversationTransaction
+import com.freedom.transactions.dynamic.createDynamicDetailTransaction
 import com.freedom.business.privatemessages.createPrivateMessagesBusiness
 import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness
 import com.freedom.accessibility.api.AccessibilityAccess
@@ -159,7 +160,9 @@ class FreedomApplication : Application() {
     private fun conversationTransaction(
         entry: ConversationEntry,
         request: MessageRequest
-    ): ConversationTransaction = createConversationTransaction(runtimeImpl, entry, request, ::messageTransaction)
+    ): ConversationTransaction = createConversationTransaction(runtimeImpl, entry, request, ::messageTransaction) { source, locate ->
+        createDynamicDetailTransaction(runtimeImpl, runtimeImpl, ocrOwner, source, locate)
+    }
 
     override fun onCreate() {
         super.onCreate()

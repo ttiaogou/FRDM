@@ -538,7 +538,8 @@
         "richnessBoundariesAndSaturation",
         "commentDecisionUsesSameScore",
         "verticalBudgetAndRandomTiming",
-        "imageBoundsAndUniqueReadingCount"
+        "imageBoundsAndUniqueReadingCount",
+        "personalListBudgetIsLogarithmicAndActionPlanIsFinite"
       ]
     },
     {
@@ -554,13 +555,23 @@
         "endRequiresFreshStableForwardEvidenceAndNonemptyList",
         "authorizedScrollWaitsForReceiptAndFreshViewport",
         "completedVisitDoesNotImmediatelyReadmit",
-        "rootAuthorizesVideoChildReturnsAndCompletesRound",
+        "rootAuthorizesVideoChildReturnsAndCompletesRound"
+      ]
+    },
+    {
+      "path": "transactions/test/DynamicReadingTest.kt",
+      "owner": "B03",
+      "report": "transactions/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.transactions.dynamic.DynamicReadingTest",
+      "cases": [
         "ordinaryDetailsRetainIdentityAfterScrollAndDetectRealEnd",
         "imageCommentAndVideoContainersUseTheirOwnControls",
         "videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe",
         "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay",
         "ocrPreparationDoesNotConsumeApprovedReadingInterval",
-        "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero"
+        "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",
+        "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
+        "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime"
       ]
     }
   ],

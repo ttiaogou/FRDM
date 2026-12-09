@@ -1,4 +1,4 @@
-package com.freedom.business.dynamicbrowsing
+package com.freedom.transactions.dynamic
 
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.ScreenBounds
@@ -24,15 +24,28 @@ import com.freedom.transactions.navigation.createComponentReturn
 import java.util.UUID
 import kotlin.random.Random
 
+/** Only the caller's current list and target evidence are supplied; detail work is autonomous. */
+interface DynamicDetailTransaction : RuntimeTransaction {
+    fun execute(auth: ChildAuthorization): Long?
+}
+
+fun createDynamicDetailTransaction(
+    runtime: PublicRuntime,
+    capture: com.freedom.runtime.api.CaptureRuntime?,
+    ocr: com.freedom.ocr.OcrRecognition?,
+    sourceMatches: (PageSnapshot) -> Boolean,
+    locateRegions: (PageSnapshot) -> List<ScreenBounds>
+): DynamicDetailTransaction = DynamicReadingTransaction(runtime, DynamicText(capture, ocr), sourceMatches, locateRegions)
+
 /** One authorized visit; the runtime owns scheduling and physical action exclusivity. */
 internal class DynamicReadingTransaction(
     private val runtime: PublicRuntime,
     private val text: DynamicText,
-    private val origin: FeedShape,
-    private val slot: Int,
+    private val sourceMatches: (PageSnapshot) -> Boolean,
+    private val locateRegions: (PageSnapshot) -> List<ScreenBounds>,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val random: Random = Random.Default
-) : RuntimeTransaction {
+) : DynamicDetailTransaction {
     override val id = "dynamic-detail-" + UUID.randomUUID()
     override val needsPageText = true
 
@@ -70,7 +83,7 @@ internal class DynamicReadingTransaction(
 
     private fun active(auth: ChildAuthorization) =
         !Thread.currentThread().isInterrupted && auth.owner == id &&
-            auth.businessId == "dynamic-browsing" && runtime.isCurrent(auth)
+            runtime.isCurrent(auth)
 
     private fun owns(surface: ReadingSurface?) =
         surface != null && when (entered) {
@@ -79,25 +92,25 @@ internal class DynamicReadingTransaction(
             else -> surface.kind == entered
         }
 
-    fun execute(auth: ChildAuthorization): Long? {
+    override fun execute(auth: ChildAuthorization): Long? {
         if (!active(auth) || (owner != null && owner !== auth)) return null
         owner = auth
         val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
             ?.takeIf { runtime.isPageCurrent(auth, it) } ?: return null
-        val feed = DynamicFeed.read(page)
-        val observed = DynamicReadingPage.read(page)
+        val atSource = sourceMatches(page)
+        val observed = if (atSource) null else DynamicReadingPage.read(page)
         pending?.let { p ->
             val status = p.status ?: return null
             if (page.version <= p.version) return null
             when (p.kind) {
                 Kind.ENTRY -> when {
-                    status == GestureStatus.NOT_DISPATCHED && feed?.shape == origin -> pending = null
+                    status == GestureStatus.NOT_DISPATCHED && atSource && locateRegions(page).isNotEmpty() -> pending = null
                     status != GestureStatus.NOT_DISPATCHED && observed != null &&
-                        observed.kind != ReadingKind.IMAGE_COMMENTS && feed == null -> {
+                        observed.kind != ReadingKind.IMAGE_COMMENTS && !atSource -> {
                         entered = observed.kind
                         pending = null
                     }
-                    feed != null -> {
+                    atSource -> {
                         if (!stable(p, page)) return 500L
                         pending = null
                         result = ChildResult.Status.FAILED
@@ -106,7 +119,7 @@ internal class DynamicReadingTransaction(
                     else -> return fault(auth, "DYNAMIC_ENTRY_UNCONFIRMED")
                 }
                 Kind.VERTICAL, Kind.HORIZONTAL -> {
-                    if (feed != null) {
+                    if (atSource) {
                         pending = null
                         result = ChildResult.Status.FAILED
                         returnRequested = true
@@ -135,7 +148,7 @@ internal class DynamicReadingTransaction(
                         pending = null
                         returnRequested = true
                     }
-                    feed != null -> {
+                    atSource -> {
                         pending = null
                         result = ChildResult.Status.FAILED
                         returnRequested = true
@@ -146,17 +159,17 @@ internal class DynamicReadingTransaction(
         }
         if (returnRequested) return finish(auth)
         if (entered == null) {
-            if (feed == null) return null
-            val target = feed.cards.singleOrNull { it.slot == slot }?.takeIf { feed.shape == origin }
-            if (target == null) {
+            if (!atSource) return null
+            val regions = locateRegions(page)
+            if (regions.isEmpty()) {
                 result = ChildResult.Status.FAILED
                 returnRequested = true
                 return finish(auth)
             }
-            val region = target.safeRegions.randomOrNull(random) ?: return null
+            val region = regions.randomOrNull(random) ?: return null
             return submit(auth, page, Kind.ENTRY, tap(region), null)
         }
-        if (feed != null) {
+        if (atSource) {
             result = ChildResult.Status.FAILED
             returnRequested = true
             return finish(auth)
@@ -266,8 +279,8 @@ internal class DynamicReadingTransaction(
     private fun finish(auth: ChildAuthorization): Long? {
         if (!active(auth)) return null
         val page = returning.returnTo(auth,
-            sourceMatches = { owns(DynamicReadingPage.read(it)) },
-            destination = { DynamicFeed.read(it) != null },
+            sourceMatches = { !sourceMatches(it) && owns(DynamicReadingPage.read(it)) },
+            destination = sourceMatches,
             control = { DynamicReadingPage.read(it)?.takeIf(::owns)?.close }) ?: return null
         if (!runtime.isPageCurrent(auth, page)) return null
         return if (runtime.completeChild(auth, page.version, ChildResult(result, true))) 500L else null

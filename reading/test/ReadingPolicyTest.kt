@@ -69,6 +69,25 @@ class ReadingPolicyTest {
         check(runCatching { ImagePosition(0, 1) }.isFailure)
     }
 
+    @Test fun personalListBudgetIsLogarithmicAndActionPlanIsFinite() {
+        val counts = listOf(11, 20, 50, 100, 500, 1000)
+        val expected = listOf(10762L, 15545L, 22876L, 28421L, 41296L, 46841L)
+        for ((count, budget) in counts.zip(expected)) {
+            val samples = (0..49).map { ReadingPolicy.personalListPlan(count, 1800, 1000, Random(it)) }
+            for (plan in samples) {
+                check(kotlin.math.abs(plan.totalMs - budget) <= 1)
+                check(plan.actions.isNotEmpty())
+                checkSchedule(plan.totalMs, plan.actions.map { it.timing })
+                check(plan.actions.all { it.timing.durationMs == if (it.action == ListReadingAction.SWIPE) 1800L else 1000L })
+            }
+            check(samples.flatMap { it.actions }.map { it.action }.toSet() == ListReadingAction.entries.toSet())
+        }
+        check(runCatching { ReadingPolicy.personalListPlan(10, 1800, 1000) }.isFailure)
+        check(ReadingPolicy.personalListPlan(11, Long.MAX_VALUE, Long.MAX_VALUE).actions.isEmpty())
+        check(ReadingPolicy.personalListPlan(50, 1800, 1000, Random(7)) ==
+            ReadingPolicy.personalListPlan(50, 1800, 1000, Random(7)))
+    }
+
     private fun checkSchedule(total: Long, swipes: List<TimedSwipe>) {
         var previousEnd = 0L
         for (swipe in swipes) {
