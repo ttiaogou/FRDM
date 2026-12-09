@@ -184,6 +184,40 @@ class MessageTransactionTest {
     }
 
 
+    @Test fun knownUnreadRangeCannotBeShortenedAfterDirectionUncertainty() {
+        fun message(y: Int, label: String, knownDirection: Boolean): NodeSnapshot {
+            val box = ScreenBounds(0, y, 1000, y + 80)
+            val body = node("message_tv_layouttextview", ScreenBounds(110, y + 10, 280, y + 60),
+                "android.widget.TextView", label = label)
+            val payload = node("message_layout_messagecontainer", ScreenBounds(100, y + 5, 290, y + 70),
+                "android.widget.RelativeLayout", listOf(body))
+            val content = node("message_content_layout", box, "android.widget.RelativeLayout", listOf(payload))
+            val avatar = node("message_iv_avatar_container", ScreenBounds(10, y + 5, 70, y + 65),
+                "android.widget.RelativeLayout")
+            return node("message_root", box, "android.widget.RelativeLayout",
+                if (knownDirection) listOf(content, avatar) else listOf(content))
+        }
+        fun observe(knownDirection: Boolean) = MessageParser.parse(page(listOf(
+            node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView"),
+            node("message_chat_recycler_view", ScreenBounds(0, 100, 1000, 900),
+                "androidx.recyclerview.widget.RecyclerView", listOf(
+                    message(120, "旧消息", true), message(220, "方向未知", knownDirection),
+                    message(320, "新消息一", true), message(420, "新消息二", true)
+                ))
+        )))
+        val scope = ConversationScope("momo", "account", "contact", "chat")
+        val proof = ConversationProof(scope, true, true)
+        val uncertain = observe(false)
+        assertEquals(com.freedom.message.api.MessageDirection.UNKNOWN, uncertain.rows[1].direction)
+        assertNull(bindObservation(uncertain, proof, scope, "batch", 1000L, 4))
+        assertNull(bindObservation(uncertain, proof, scope, "batch", 1000L, 3))
+        assertEquals(listOf("新消息一", "新消息二"),
+            bindObservation(uncertain, proof, scope, "batch", 1000L, 2)!!.map { it.rawText })
+        val complete = observe(true)
+        assertEquals(4, bindObservation(complete, proof, scope, "batch", 1000L, 4)!!.size)
+        assertNull(bindObservation(complete, proof, scope, "batch", 1000L, 5))
+    }
+
     @Test fun actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText() {
         val raw = "🅰️你好😊"
         val rowBox = ScreenBounds(0, 120, 1000, 200)

@@ -1,55 +1,9 @@
 # Main 检查点
 
-## OBS-G7 日志与存储职责收敛（候选，CI_PENDING）
-- G6 1ec8243f7986577356e8fe80ede5703f7f92548c / CI 48330664200 success；G7A `19dad4ce918d1de943dafbfe860b7d41bf727c6d`。main 已前进至 b659ebdb8eea84a19025b889c536751fe0c01379，最终须保全并行施工成果。
-- 删除 eventId 代替 incidentId 建档及依日志级别/结果/附件推断存储归属；无 Incident 的正常附件进入原8MiB池，故障已冻结的轮次只可向既有归档追加，不具备创建权。原节点滚动容量、16MiB故障预算、统一附件校验/导出/确认清理不改。普通附件随事件滚动淘汰，冻结时移动关联载荷；历史平面布局仅凭已存在 Incident 或明确证据引用迁移，缺身份的旧记录移入普通池；不擅自重分类已经存在的历史事故目录。
-- 已接收边界及其派生结束记录同一个原队列项、按序写入，不再逐条二次 offer 丢失。每批最多原 MAX_ACTIVE 64个终态；队列完全满而未接受边界、磁盘超限/异常仍如实记录损失，不宣称零丢失。
-- 导出仍维持每事件唯一权威记录，manifest 增加 crossArchiveEvidenceGroups 指明跨组证据依赖，不复制事件，不将跨组引用判作缺失。独立目录脱离完整ZIP不是自包含证据包；真实缺失仍标明。旧断言把普通附件/无身份现场放在故障目录的预期与授权新职责冲突，改为正常池并保留实际载荷、哈希、清理和故障容量保护；原 B05 补队列末槽边界测试，登记归属。
-- 未新增生产文件、模块、线程、独立导出体系或规范修改；CI_PENDING、设备 NOT_RUN；A12 未定义权威期限的整业务静默挂起仍 OPEN，G8 最终整合及完整退役审计待做，不核销。
-
-## OBS-G6 故障聚合与独立生命周期（候选，CI_PENDING）
-- G5 b3693fd60864801ccb6e55b29cdcd9e381e421ef / CI 48328186843 success；G6A `175a9e5dec1049598d638de83330bf4803f29c2a`。main 1c70c59c3d71939ef154f3891239afdc7c7803af，并行修改待最终整合。
-- 删除截图请求摘要覆盖源 requestId 的逻辑。来源声明 fault_series 才允许跨页面/动作关联连续故障；同源、运行/代次、任务/事务、连接/配置、签名及非现场语义一致才合并。未声明连续性者仍按原操作及一致事实保守聚合。旧测试以现场范围推断跨动作同一故障的预期按用户授权迁就明确连续声明，保留不同操作、任务、原因隔离。
-- Runtime 已有 PAGE_UNAVAILABLE 平台错误声明 PAGE_SUPPLY，真实 PAGE_AVAILABLE 声明同序列能力恢复；其他普通结果不作为恢复。子事务结果实际消费后只结束该事务，手势通道真实释放仅封存对应物理 ACTION_RESULT，根任务终态作兜底；未准入运行停止封存无任务故障。归档结束不代表业务恢复。迟到现场从已有终态事实继承状态，不重开故障。
-- B05 原文件补独立结束、连接隔离、复发、迟到证据与失败子事务结果断言；A03 验证真实来源声明；无新增生产文件/模块/线程、不改规范。现有队列容量耗尽可能丢失生成的结束记录（有损失计数），跨归档证据引用与存储职责仍待 G7；A12 无既有权威期限的整业务静默挂起 OPEN；CI_PENDING、设备 NOT_RUN，未核销。
-
-## OBS-G5 故障现场取证与证据冻结（候选，CI_PENDING）
-- G4 a3d4beae73dd60941f8d23afed8e065918c726b7 / CI 48325329753 success；G5A `9c7f76b4b9c57dbf8a602f719142139250b1a56a`；main 1c70c59c3d71939ef154f3891239afdc7c7803af，最终须保留并行私聊成果并整合复验。
-- 仅明确故障触发既有事故冻结，在原 writer 按序保全已持久化的相关正常节点部分；同进程、运行/代次和根任务归属，准入前仅精确页/窗口/连接/配置/版本匹配。扫原有有界滚动池而非仅依赖32条证据引用；不查询节点。跨归档引用/生命周期、完整存储收敛仍由 G6/G7 完成。
-- 记录真实故障确认单调时间、原节点查询单调时间、Android 截图平台帧 uptime 时间、采集延迟与窗口修订；原帧验证/权限/隐私和失效原因不改。已生成的 scene 结构化属性上限从16按专用契约调整至24（普通日志不变），防止新增时间字段挤出原诊断信息；禁止外部伪造存储生成的节点引用。
-- 同归档已冻节点凭实际时间/页面/版本/内容哈希共享原附件；缺失则仅留源模块已持有的明确旧节点证据，不重查、不冒充现场。原附件校验、导出哈希与确认清理维护引用；旧独立附件兼容保留。
-- B05 新增故障前历史节点（超32引用范围）、异任务与故障后节点隔离、截图失败、真实时间、单份载荷、统一导出/清理回归，登记原归属。未新增生产文件/线程/模块，不改规范。CI_PENDING、真机 NOT_RUN；A12 全部停滞及 G6–G8 待完成，不核销。
-
-## OBS-G4 主动节点树查询退役（候选，CI_PENDING）
-- G3 6428e8ea9c076ce35ad87e4c8fc0b975f9406de6 / CI 48323226633 success；main 1c70c59c3d71939ef154f3891239afdc7c7803af 并行私聊成果仍待整合。G4A `26431cafc54d5434aabdf147f9185614137a2988`。
-- 已退役原 readFaultScene/AccessibilityFaultScene 及其中 nodeSnapshot(FAULT_EVIDENCE) 调用；唯一普通节点查询接口及 WindowQuery 实现不再接收 CapturePurpose，保留原业务校验和遍历预算。readFaultScreenshot 仅请求截图；保留窗口列表、根节点归属元数据及遮挡校验（非节点树遍历），不削弱隐私或授权。
-- 宿主仅以已存在且同运行/连接/配置/窗口版本证明的节点进行截图遮盖与关联；历史不匹配时报告 NO_EXACT_PRIOR_NODE，不进行重新查询。G5 仍须完成滚动历史的完整冻结、时间关联和消除重复附件；A12 未定义期限的运行停滞仍 OPEN。
-- 旧测试中的故障重查预期按用户授权替换为零新增节点查询、截图失败阶段/错误码和原业务截图用途保护，原权限与范围检查保留。架构检测同步改名并增加禁止故障截图节点查询检查。未新增生产文件、模块及规范变更；CI_PENDING、真机 NOT_RUN，不核销。
-
-## OBS-G3 正常节点树实时滚动留存（候选，CI_PENDING）
-- G2 CI 48320386661 success；G3A `d5c6677fd2921629953c9f412b02debed6642a63`。main 已前进至 1c70c59c3d71939ef154f3891239afdc7c7803af，含并行私聊、会话数据、公共事务、测试和检测修改。继续独立候选施工，正式整合须保全双方修改后复验。
-- Runtime 已有正常查询产生、通过原新鲜性校验的完整/部分 PageSnapshot 同一对象推送 PAGE_SNAPSHOT；原 PAGE_AVAILABLE 里程碑及业务行为不改。原 submit 增加可选 detached nodes 输入；原观测 writer 异步转换和脱敏，最多4个排队/在途节点；压力下保留明确缺失原因，不发起新查询。
-- 正常节点附件与事件为单一有界保留单元，复用原 normal 8MiB 预算中的暂定4MiB/32份上限；只为节点淘汰旧节点，不因节点流量清除普通日志。已有故障证据提升和统一导出、校验、确认后清理路径继续使用；原完整正常任务样本规则不改。未确认的失效查询不作为有效快照，原查询失败日志保留。
-- 原 A04 用例核查同一对象与查询次数，B05 增加容量滚动、顺序、部分原因、统一导出及清理测试，登记现有测试台账。未新增生产文件、模块、线程或规范；G4 专用主动节点查询退役尚未施工，G5 完整冻结规则、A12 全部运行停滞仍 OPEN。CI_PENDING、真机 NOT_RUN。
-
-## OBS-G2C 业务及共享事务事实声明（候选，CI_PENDING）
-- G2B `3b864f3e6316bb9cb08f1a0e01e4fcb7f9c3263e`。原 reportPageFault 单入口改为 reportPageFact，强制调用方提供明确 faultConfirmed；精确能力白名单与原 fixture 同步替换名称，权限集合数量、其他门禁不变。主业务及子事务原报告点均已改为显式语义，局部读取重试耗尽、页面未确认、资料缺失/冲突、返回控件条件不足只记录 PAGE_ISSUE。原正常等待及重试/恢复逻辑不改。
-- 复用既有导航8秒权威回执期限、私聊滚动稳定性确认、会话/动态已完成动作后稳定无进展确认、活动发送后的结果未确认，以及实际事务回调异常作为明确故障报告点；取消、失权及普通局部重检不自动升级。原 A03 正反断言、既有取证/授权/隐私保护保留。
-- A12 仍有缺口：没有既定截止或无任何回执的整个执行线程静默挂起，不可用全局无动作时长推断；需要在真实责任模块明确允许等待与到期事实。已覆盖有既有期限和可证实无进展的场景，不承诺覆盖全部停滞。G2A–C 候选 CI_PENDING、设备 NOT_RUN，不核销 MAIN-OBS-001。
-
-## OBS-G2B 其他能力事实来源（候选，CI_PENDING）
-- G2A `ed47ffeb2da83fef580165908bfc12e69e847ecd`；AI 配置读失败在实际源端记录（未知 provider 不伪造），已存在的重试/兜底和安全拒绝不升级。OCR 既有终态超时和实际连接/调用/传输能力失败声明，空识别、取消、单次重试不声明；会话仅实际 STORAGE_FAILED、无障碍仅实际 CONFIGURATION_FAILED 明确声明，查询异常由 runtime 页供给责任报告，避免双重声明。宿主仅接线，性能字段拆组仅首组携带声明。
-- 无新增生产文件或模块、不改规范/安全门禁/算法/业务行为；现有 AI/B06 用例增加源端正反断言。G2 业务页面报告语义、其他消息/UI 事实及无既有权威截止的整业务挂起待补齐；A10/A12 OPEN；CI_PENDING、真机 NOT_RUN，不核销。
-
-## OBS-G2A 运行层与手势权威故障事实（候选，CI_PENDING）
-- G1 基线 `3d1f817fe5b8a7e3121d7a7ca7b2d78adbb2d892`，独立 CI 48317130495 success；main 基线 08c2e71cfd46cf25390449e0957f142e2735fce1。用户授权冲突的旧职责与测试预期迁就新契约，AGENTS/规范/安全门禁不改。
-- 原 RuntimeFact/GestureResult 明确 faultConfirmed，宿主只转接；预算不足、节点暂不可用、正常 guard 拒绝及取消不再请求取证，真实平台页供给异常、回调异常、执行通道真实未知回执与源端明确页面故障保留。手势既有超时及物理槽释放契约不改；原 A03 正反断言补齐。
-- G2 尚未闭合：其他事实来源、业务 reportPageFault 具体语义、无异常且无限挂起的任务缺少权威期限，不能靠观测无日志或公共统一时限判定；A10/A12 OPEN。CI_PENDING、真机 NOT_RUN；G3–G7 按原计划，不核销。
-
-## OBS-G1 统一事实接收契约（候选，CI_PENDING）
-- 基线 `08c2e71cfd46cf25390449e0957f142e2735fce1`；Main CI 48290666739 success。AGENTS 及规范分片不变；第13/14节分类与签名由明确责任源供给。原 B05 自动分类、故障创建及因果推断旧预期与授权新契约冲突；原测试落点及隐私、证据、聚合、独立性保护保留，以明确故障和父事件输入维护保护，并验证普通 FAILURE/ERROR/UNKNOWN 不产生 Incident 或新目录。
-- 原 submit 增加可空 faultClass，非空为已声明故障，UNKNOWN 为分类未知；取证请求、结果、级别、异常不构成声明。未捕获异常 CRASH 与显式 PAGE_FAULT 最小接线；其余来源待 G2 核查。去除 followsFailure 推断及自动父事件改写。普通无附件高优先级事件正常存储，队列预留及同步写入保留；真实故障仍冻结证据。普通附件历史分类、节点滚动、主动查询、完整聚合/生命周期和存储旁路待 G2–G7。
-- 未新增生产文件或模块，未修改规范及检测。候选 CI_PENDING，真机 NOT_RUN，不核销 MAIN-OBS-001，不直接合入 main。
+## OBS-G8 整合与完整退役验证（候选，CI_PENDING）
+- G1–G7 独立验证 CI 48317130495/48320386661/48323226633/48325329753/48328186843/48330664200/48333841269 全部 success；观测施工基线 97566c21ff779b6be89b421210812e55c42f7521；并行 Main 基线 b659ebdb8eea84a19025b889c536751fe0c01379。
+- 两分支自 08c2e71cfd46cf25390449e0957f142e2735fce1 分叉；6个共同源码/测试/检测文件依据共同基线逐行确认双方不重叠的修改区间后合并，Main 独有6个文件复用原 blob，4个治理文档保全双方有效内容。不改 AGENTS/规范、不带临时工作流配置。
+- 本阶段仅建立整合候选，不将独立 CI 等同于整合或真机证据；原 T14 删除模拟脚本与当前宿主/工作流不一致，需在独立验证副本更新并实际执行；A12 无权威期限的静默挂起、历史已存在错误归档、设备 NOT_RUN，MAIN-OBS-001 不核销。
 
 ## RG-01 公共未读语义及首次回复契约（整合 CI_PASS，Main CI_PENDING）
 - 基线 `83f03e990b599e9daa6cf21e4a854c3dee80da65`，基线 CI 48245574214 success。公共未读标记保留 READ/UNREAD/UNKNOWN 与可选精确数量；私聊取消选择阶段 1..48 门槛，已知数量仍由实际采集范围证明。未知数量采用与已准入行预览完全相同的最新已验证入站文本作为明确行边界，不伪造数量、不把可见旧消息当作本次消息。原数据对齐、历史上下文选择、幂等任务、输入及发送确认保护不变。
@@ -608,3 +562,21 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 候选 `5a2a134097223ff9194d72447ce5a3616b0c325d` CI 48241256866 success；架构、全仓回归、DB/PM 退役、配对 APK 构建及发布通过，CodeQL 按配置跳过。按用户授权把进程启动预检线程及一次性启动状态、关闭取消和退出清理移至原 OcrManager；现有 operationLock 串行资源复用，后台等待可中断。FreedomApplication 只调用 `ocrOwner.startBackgroundPreflight()`；不扩展 OcrManagement/OcrRecognition 接口，不建立新线程所有者。A01 原业务能力边界测试新增宿主同步预检和外部启动旁路反例；不改变原三项修复的行为目标，复验待执行。
 - CI 48242636705 新增预检归属反例未触发：测试误调用 business_capability_boundary，而实际门禁在 independent_capability_boundary。将两条反例和正例移入既有独立公共能力测试，断言内容与生产规则不变；原有效测试均保留。复验待执行。
 - 最终独立候选 `0ecd2e4d94c70ee501112a0e228a82d687027f7c` CI 48242807196 success：架构硬检测、全仓回归、实际编译拒绝、DB/PM退役及双 APK 构建签名发布通过，CodeQL按配置跳过。最新 Main `573c20c250969a3f4c5d7c38ce9d88b6504c163d` 已并入 PM-R2 简化未读边界，生产代码无交集；保留其全部私聊生产/测试及账本、责任记录，OCR 相关三项登记用例独立增量合并，原候选所有生产/测试 blob 不变。整合复验待执行；真机绑定根因未闭合，不核销。
+
+## PM-ORDER-01｜私聊执行顺序与昵称ID关联（整合候选 CI_PASS）
+
+- 基线 `08c2e71cfd46cf25390449e0957f142e2735fce1`，Main CI 48290666739 success。授权范围仅业务顺序及旧链路退役，不修改规范、模块依赖、存储格式、消息发送及正常/历史遍历契约。
+- 原流程：列表行→会话→消息解析/方向/同根头像→资料ID→返回会话。新流程：选中列表行→同一行归属头像→现有 ProfileTransaction（继承授权）→真实返回列表→原 bindVisit→重新定位同一列表行→会话→消息→返回列表。旧 peerAvatar、PEER_AVATAR_UNAVAILABLE、profileResult、identityBound 退役；原资料页、消息解析、统一导航、原预期ID冲突保护不变。资料页事务仍位于既有公共事务边界内部，前置状态在归还后释放。
+- 本阶段不把临时历史检查点当长期身份库，尚无长期匹配时仍需采集；第二阶段再接入长期昵称与ID匹配。无有效ID、绑定失败或目标失效不发送，原检查点保留，正常业务续接不改。
+- B01 listAvatarBelongsToItsOwnCompleteSelectedRow（同名不同目标、裁切、非用户）；A03 profileEntryUsesOwnedListAvatarWithoutConversationMessages（直接列表头像、跨行、缺失、部分及失效目标）。第一阶段候选 ba8c5ab87da3e105c48538551569b1e119f63686 CI 48316610546 success；Android实际列表头像导航、完整业务闭环 NOT_RUN，不核销。
+- 第二阶段：原数据所有者中新增独立 ContactIdentity，按 platform/contactId 唯一存当前昵称，精确查询仅唯一 ID 命中；同名多ID保留歧义，同ID改名替换旧昵称，未建立身份时直接采集，新ID正常新增。独立于任务检查点/消息历史，复用同一加密快照，所有原数据变更用命名 copy 保留身份记录；codec v8 读取 v1–7 不猜测身份；8192 条及既有8MiB限制，实际存储失败明确延期而非伪造成功。原单账号本地范围不扩大。
+- 正常/历史精确目标的唯一匹配先持久化 visit 绑定，再跳过 ProfileTransaction；可见同名多行或历史变更行继续采集，历史预期ID冲突保护保留；重新定位仍使用当前行。实际采集先 bindVisit 再 rememberIdentity，不用缓存命中刷新身份。昵称本地唯一不等于平台全球唯一，未见过的同名/改名身份无法仅凭昵称排除，真机未测。
+- 现有 ConversationVisits 精确增加 lookupContactId/rememberIdentity 两个方法，独立能力硬检测同步登记这两项，其他权限/边界/安全检测不变；无新增模块/文件。B06 identityRecordSurvivesVisitCleanupHistoryExpiryAndRestart、identityLookupPreservesSameNameAmbiguityAndUpdatesById、identityCodecReadsVersionSevenAndDoesNotPublishFailedWrites；B01 nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows；A03 cachedEntryCannotReplaceAnAlreadyBoundContact。第二阶段整合候选 85a31d930ff13ae05e8efc706980553226bec647 CI 48318611298 success（架构、全部登记回归及实际测试结果、真实编译拒绝、配对APK构建签名及发布均通过；CodeQL按原配置跳过；当前工作流无完整私聊模块删除模拟步骤，本轮未执行）。
+- 最终阶段核对实际 main HEAD 与基线 08c2e71cfd46cf25390449e0957f142e2735fce1 一致，无并行变更；检查16个相关源码/测试文件，peerAvatar、profileResult、identityBound、PEER_AVATAR_UNAVAILABLE、onIdentity 无残留，原资料页及消息解析保留，确认长期身份记录与未完成访问记忆及30天消息清理分离。整合提交仅恢复 main 原工作流触发配置并补记事实，生产及测试源码和检测规则与已通过候选一致；Main CI_PENDING，真机 NOT_RUN，不核销。
+
+## PM-C02 / PM-C03｜补偿逻辑退役
+
+- 基线 `1c70c59c3d71939ef154f3891239afdc7c7803af`，Main CI 48321096436 success。用户授权仅两项；消息生成前失败续接及 AI 固定回复不施工，不新增补偿层。
+- PM-C02：原 bindObservation 截断方向未知之前的消息、frame 用 minOf 缩减明确数量。现 bindObservation 接受原未读数量，证据尾部须覆盖全部明确数量，历史不可靠前缀可隔离，未读缺证不缩减或猜测，原 count 传递 reconcileLatest/Frame；方向/结构/发送保护、无数字预览证据及媒体处理保持。A03 knownUnreadRangeCannotBeShortenedAfterDirectionUncertainty 走实际解析器与绑定入口，覆盖4/3缺证、2完整尾部、完整4、超出5。
+- PM-C03：用户确认正常返回列表位置保持。删除 Flight.origin、全视口副本及返回时提示比较触发 reposition；保留真实返回确认、原遍历阶段及选中目标失效的唯一 reposition 调用。B01 returnedSelectionContinuesUpwardWhenVisibleContentChanges 走原 Traversal，正常返回内容变化后继续选择并向上，不是设备级导航验证。
+- 仅两处生产文件、现有两处测试文件及登记；无新模块或规范/门禁修改，临时CI触发仅候选分支。整合候选 83fafad90f566d389aff416af0409ec1a914cb50 CI 48327476676 success（架构、已登记回归及动作安全、配对APK构建签名与发布通过，CodeQL按配置跳过）；Main 与候选生产/测试内容一致，恢复原工作流触发配置，Main CI_PENDING、真机 NOT_RUN，不核销。

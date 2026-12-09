@@ -230,7 +230,7 @@ internal class Traversal {
             }
             val v = matches.singleOrNull() ?: continue
             // Same-name fallback is allowed only for an already verified contact. The
-            // detail transaction must independently recapture and compare that contact ID.
+            // detail transaction captures and compares that contact ID from the list avatar before entry.
             val candidates = inbox.rows.filter { r ->
                 r.hint.nameKey == v.nameKey &&
                     (r.hint.rowKey == v.rowKey || v.contactId != null)
@@ -318,8 +318,7 @@ internal class PrivateMessagesBusiness(
         val owner: ChildAuthorization,
         val selection: SessionSelection,
         val visit: VisitCheckpoint,
-        val child: ConversationTransaction,
-        val origin: List<RowHint>
+        val child: ConversationTransaction
     ) {
         @Volatile var receipt: ChildResult? = null
     }
@@ -414,13 +413,13 @@ internal class PrivateMessagesBusiness(
     }
 
     /** Do not retain old nodes/coordinates. Reuse the already parsed current snapshot. */
-    private fun locateSelectedRow(current: SessionSelection, inbox: Inbox): NodeSnapshot? {
+    private fun locateSelectedRow(current: SessionSelection, inbox: Inbox): InboxRow? {
         if (traversal.selection !== current) return null
         return inbox.rows.singleOrNull { it.hint == current.hint }
             ?.takeIf {
-                it.full && it.badge == current.badge &&
+                it.full && it.target != null && it.badge == current.badge &&
                     (current.historical || it.badge.status == Unread.UNREAD)
-            }?.target
+            }
     }
 
     private fun finishRound(auth: OperationLease, inbox: Inbox, reason: String? = null): Boolean {
@@ -450,7 +449,7 @@ internal class PrivateMessagesBusiness(
                 val receipt = active.receipt ?: return false
                 if (!receipt.returnedToParent || !runtime.isCurrent(auth)) return false
                 val page = fresh() ?: return false
-                val parent = list(page) ?: return false
+                list(page) ?: return false
                 if (!runtime.isPageCurrent(auth, page)) return false
                 val outcome = active.child.resultFor(active.owner)?.outcome ?: return false
                 if (receipt.status == ChildResult.Status.COMPLETED &&
@@ -464,7 +463,6 @@ internal class PrivateMessagesBusiness(
                     if (!cleared) traversal.defer()
                 } else traversal.defer()
                 if (!runtime.isPageCurrent(auth, page) || !traversal.returned(active.selection.hint)) return false
-                if (active.origin.none { hint -> parent.rows.any { it.hint == hint } }) traversal.reposition()
                 flight = null
                 return true
             }
@@ -527,6 +525,12 @@ internal class PrivateMessagesBusiness(
             if (!runtime.isPageCurrent(auth, page)) return false
             val resumeOnly = selected.historical && visit.rowKey != selected.hint.rowKey
             val child = try {
+                // A changed historical row must recapture the expected ID; a local name hit
+                // must not replace an already bound visit or choose between visible same-name rows.
+                val matched = if (resumeOnly || !inbox.uniqueNickname(selected.hint.name)) null
+                else data.lookupContactId(visit.platform, selected.hint.name)
+                    ?.takeIf { visit.contactId == null || visit.contactId == it }
+                if (matched != null) data.bindVisit(visit, matched)
                 val request = MessageRequest(
                     visit.replyTaskId ?: visit.taskId,
                     MessageMode.Generated(count, true, selected.hint.preview.takeIf { count == null }),
@@ -535,8 +539,15 @@ internal class PrivateMessagesBusiness(
                 val entry = ConversationEntry(
                     selected.hint.name, visit.contactId,
                     { Inbox.matches(it) },
-                    { freshPage -> list(freshPage)?.let { locateSelectedRow(selected, it) } },
-                    { contact -> data.bindVisit(visit, contact); Unit }
+                    { freshPage -> list(freshPage)?.takeIf {
+                        matched == null || it.uniqueNickname(selected.hint.name)
+                    }?.let { locateSelectedRow(selected, it)?.target } },
+                    { freshPage -> list(freshPage)?.let { locateSelectedRow(selected, it)?.avatar } },
+                    { contact ->
+                        data.bindVisit(visit, contact)
+                        data.rememberIdentity(visit.platform, selected.hint.name, contact)
+                    },
+                    matchedContactId = matched
                 )
                 createConversation(entry, request)
             } catch (_: RuntimeException) {
@@ -550,7 +561,7 @@ internal class PrivateMessagesBusiness(
                 check(owner === current.owner && result.returnedToParent)
                 current.receipt = result
             } ?: return false
-            val started = Flight(childAuth, selected, visit, child, inbox.rows.map { it.hint })
+            val started = Flight(childAuth, selected, visit, child)
             holder = started
             flight = started
             child.execute(childAuth)

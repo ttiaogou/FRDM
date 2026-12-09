@@ -438,6 +438,9 @@
       "report": "conversation/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.conversation.ConversationDataTest",
       "cases": [
+        "identityRecordSurvivesVisitCleanupHistoryExpiryAndRestart",
+        "identityLookupPreservesSameNameAmbiguityAndUpdatesById",
+        "identityCodecReadsVersionSevenAndDoesNotPublishFailedWrites",
         "scopesAreIsolatedAndUnprovenRowsAreNotPermanentAnchors",
         "latestLocalIdentityUsesOrderedOverlapAndRejectsAmbiguousRepeatedContent",
         "repeatedObservationAndOcrRevisionAreNotNewMessagesButSameTextCanBeDistinct",
@@ -475,6 +478,7 @@
       "report": "transactions/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.transactions.message.MessageTransactionTest",
       "cases": [
+        "knownUnreadRangeCannotBeShortenedAfterDirectionUncertainty",
         "sendConfirmationRequiresNewStableOutgoingAfterExactTail",
         "verifiedOcrWrapOnlyJoinsIndependentCompleteLines",
         "sameTextIsNotConfirmationWithoutStableIdentityAndExactRevision",
@@ -494,6 +498,8 @@
       "report": "transactions/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.transactions.navigation.PublicTransactionTest",
       "cases": [
+        "cachedEntryCannotReplaceAnAlreadyBoundContact",
+        "profileEntryUsesOwnedListAvatarWithoutConversationMessages",
         "profileIdRequiresRealLabelOrObservedNameIconHierarchy",
         "profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions",
         "returnControlsRequirePageContextAndUniqueClickableTarget",
@@ -510,6 +516,9 @@
       "report": "business/private-messages/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.business.privatemessages.PrivateMessagesBusinessTest",
       "cases": [
+        "returnedSelectionContinuesUpwardWhenVisibleContentChanges",
+        "nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows",
+        "listAvatarBelongsToItsOwnCompleteSelectedRow",
         "admissionUsesIndependentWorkspaceFingerprintsNotRowCompleteness",
         "unreadCountUsesOwnedBadgeAndFireCannotCreateUnread",
         "readBoundaryImmediatelyReversesEvenAtStartup",

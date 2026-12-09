@@ -119,6 +119,27 @@ class PrivateMessagesBusinessTest {
         assertNull(Inbox.read(expanded.copy(partialReason = ReadRejection.BUDGET_NODES)))
     }
 
+    @Test fun nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows() {
+        val a = row(200, "同名", "甲")
+        val b = row(300, "同名", "乙")
+        assertTrue(inbox(a).uniqueNickname("同名"))
+        assertFalse(inbox(a, b).uniqueNickname("同名"))
+        assertFalse(inbox(a).uniqueNickname("陌生"))
+        assertTrue(inbox(a, row(300, "不同")).uniqueNickname("同名"))
+    }
+
+    @Test fun listAvatarBelongsToItsOwnCompleteSelectedRow() {
+        val first = row(200, "同名", "甲")
+        val second = row(300, "同名", "乙")
+        val parsed = inbox(first, second)
+        assertSame(first, parsed.rows[0].target)
+        assertSame(first.children.first(), parsed.rows[0].avatar)
+        assertSame(second, parsed.rows[1].target)
+        assertSame(second.children.first(), parsed.rows[1].avatar)
+        assertNull(inbox(row(710)).rows.single().avatar)
+        assertTrue(inbox(row(200, user = false)).rows.isEmpty())
+    }
+
     @Test fun unreadCountUsesOwnedBadgeAndFireCannotCreateUnread() {
         fun state(row: NodeSnapshot) = inbox(row).rows.single().badge
         assertEquals(Badge(Unread.UNREAD, 2), state(row(200, count = "2", fire = true)))
@@ -239,6 +260,24 @@ class PrivateMessagesBusinessTest {
         val exhausted = traversal.next(view(3), history) as Decision.HistoryExhausted
         assertTrue(exhausted.absent.isEmpty())
         assertTrue(traversal.deferred)
+    }
+
+    @Test fun returnedSelectionContinuesUpwardWhenVisibleContentChanges() {
+        val t = Traversal()
+        val unread = row(200, "联系人", "原消息")
+        assertTrue(t.next(inbox(unread, forward = false)) is Decision.Wait)
+        val selected = t.next(inbox(unread, version = 2, time = 1600, forward = false)) as Decision.Select
+        assertTrue(t.returned(selected.row.hint))
+        val changed = inbox(row(200, "联系人", "已回复", count = null),
+            row(300, "另一联系人", "新消息"), version = 3, time = 2200,
+            forward = true, backward = true)
+        // Unread evidence in the current viewport must not restart the downward search.
+        val next = t.next(changed) as Decision.Select
+        assertEquals("另一联系人", next.row.hint.name)
+        assertTrue(t.returned(next.row.hint))
+        val read = inbox(row(200, "联系人", "已回复", count = null), version = 4, time = 2800)
+        val scroll = t.next(read) as Decision.Scroll
+        assertEquals(VerticalSwipeDirection.DOWN, scroll.direction)
     }
 
     @Test fun physicalBottomFallsBackAndSelectsBottommostUnreadBeforeTop() {
@@ -388,7 +427,7 @@ class PrivateMessagesBusinessTest {
         val history = listOf(VisitCheckpoint("private-messages", "com.immomo.momo", "missing",
             RowHint("不存在", "旧", "11:00").nameKey, sample.hint.rowKey, 1))
         val many = List(4097) { index ->
-            InboxRow(RowHint("联系人$index", "消息", "12:00"), sample.bounds, sample.target, true, false, Badge(Unread.READ, 0))
+            InboxRow(RowHint("联系人$index", "消息", "12:00"), sample.bounds, sample.target, true, false, Badge(Unread.READ, 0), sample.avatar)
         }
         fun view(version: Long) = Inbox(base.page.copy(version = version, capturedAtMillis = version * 600),
             base.list, many, false, base.scrollRegion, false)
