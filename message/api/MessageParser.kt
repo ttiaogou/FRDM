@@ -1,5 +1,6 @@
 package com.freedom.message.api
 
+import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.momo.MomoMessages
 import com.freedom.message.momo.MessageVisualOcr
@@ -141,7 +142,9 @@ class MessageObservation internal constructor(
     val status: ObservationStatus,
     val listBounds: ScreenBounds?,
     val rows: List<MessageRow>,
-    val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED
+    val ocrStatus: OcrBatchStatus = OcrBatchStatus.NOT_REQUESTED,
+    /** Original screenshot rejection, if a capture was actually attempted. */
+    val captureFailure: AccessibilityReadResult.Rejected? = null
 ) {
     /** Content uncertainty alone does not invalidate the structural observation.
      * Truncated, stale, foreign or ambiguous rows cannot enter the transaction. */

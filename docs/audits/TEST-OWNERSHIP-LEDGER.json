@@ -188,7 +188,8 @@
       "suite": "com.freedom.accessibility.AccessibilityDiagnosticsTest",
       "cases": [
         "missingOrFailingObservationSinkDoesNotInterruptPlatformFacts",
-        "repeatedReadFailuresAndPartialResultsKeepEveryAuthoritativeFact"
+        "repeatedReadFailuresAndPartialResultsKeepEveryAuthoritativeFact",
+        "screenshotRejectionKeepsPurposeStageCodeAndTargetWithoutDeclaringIncident"
       ]
     },
     {
@@ -262,6 +263,7 @@
       "suite": "com.freedom.message.MessageParserTest",
       "cases": [
         "rejectsWrongApplicationDuplicateListAndPartialObservation",
+        "screenshotFailureKeepsOriginalReasonAndNeverInventsRecognizedText",
         "usesFourPageStructureCandidatesNotAnActivityName",
         "keepsFormalTextEvenWhenItEqualsAControlLabelAndExcludesAuxiliary",
         "sameRootAvatarIsTheOnlyDirectionAuthority",

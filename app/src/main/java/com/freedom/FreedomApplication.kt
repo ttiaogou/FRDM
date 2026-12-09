@@ -349,6 +349,7 @@ class FreedomApplication : Application() {
         AccessibilityAccess.installDiagnosticSink { fact ->
             val source = observation ?: return@installDiagnosticSink
             val failure = fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED ||
+                fact.kind == AccessibilityDiagnosticKind.SCREENSHOT_REJECTED ||
                 fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED && fact.reason?.name in setOf(
                     "PLATFORM_ERROR", "CALLER_THREAD", "SUBSCRIBER_LIMIT"
                 )
@@ -359,6 +360,10 @@ class FreedomApplication : Application() {
                 "configuration_generation" to fact.configurationGeneration.toString(),
                 "count" to fact.count.toString()
             )
+            fact.capturePurpose?.let { attributes["capture_purpose"] = it.name }
+            fact.captureStage?.let { attributes["screenshot_stage"] = it.name }
+            fact.screenshotErrorCode?.let { attributes["screenshot_error_code"] = it.toString() }
+            fact.requestedWindowId?.let { attributes["requested_window"] = "window-$it" }
             fact.eventStats?.let {
                 attributes["coalesced"] = it.coalesced.toString()
                 attributes["overflow_content"] = it.overflowContent.toString()

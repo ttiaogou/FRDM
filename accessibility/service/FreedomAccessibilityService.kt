@@ -288,6 +288,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         ): AccessibilityReadResult<T> {
             val scope = connection.snapshot()
             val result = readCurrent(scope, topologyOnly, purpose, screenshotRequest, block)
+            if (screenshotRequest) return result // Report the final screenshot outcome at captureWindow.
             when (result) {
                 is AccessibilityReadResult.Rejected -> diagnostics.emit(
                     AccessibilityDiagnostic(
@@ -336,7 +337,9 @@ class FreedomAccessibilityService : AccessibilityService() {
                     AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
                 }
                 if (current() && authorization(context) == AccessibilityAuthorization.GRANTED && current()) result
-                else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                else if (screenshotRequest && result is AccessibilityReadResult.Rejected) result
+                else AccessibilityReadResult.Rejected(ReadRejection.STALE,
+                    captureStage = CaptureStage.POST_CAPTURE.takeIf { screenshotRequest })
             }
         }
 
@@ -365,11 +368,12 @@ class FreedomAccessibilityService : AccessibilityService() {
             isCurrent: () -> Boolean
         ): AccessibilityReadResult<WindowImage> {
             val start = status()
+            fun rejected(result: AccessibilityReadResult.Rejected) =
+                diagnostics.captureRejected(start, purpose, expected.windowId, result)
             if (!start.sameCaptureScope(expectedStatus, purpose) || !isCurrent())
-                return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)
-            // A topology notification alone does not establish loss of target scope.
-            // The screenshot reader checks real target geometry and excluded pixels
-            // before and after the display frame. Business scope remains exact.
+                return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION))
+            // A topology notification alone does not establish loss of fault target scope.
+            // Verify real target identity and geometry, not overlap. Business scope remains exact.
             fun currentCaptureScope(): Boolean =
                 status().sameCaptureScope(expectedStatus, purpose) && isCurrent()
             var image: WindowImage? = null
@@ -380,9 +384,9 @@ class FreedomAccessibilityService : AccessibilityService() {
             }
             if (result is AccessibilityReadResult.Success && currentCaptureScope()) return result
             image?.close()
-            return if (result is AccessibilityReadResult.Rejected)
+            return rejected(if (result is AccessibilityReadResult.Rejected)
                 if (result.captureStage != null) result else result.copy(captureStage = CaptureStage.READ_ADMISSION)
-            else AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.POST_CAPTURE)
+            else AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.POST_CAPTURE))
         }
 
         override fun accessEditor(

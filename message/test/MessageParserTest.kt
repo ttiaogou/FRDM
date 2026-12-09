@@ -1,5 +1,7 @@
 package com.freedom.message
 
+import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.CaptureStage
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
@@ -43,6 +45,28 @@ class MessageParserTest {
         val content = node("message_content_layout", bounds, children = listOf(node(hint, bounds, children = listOf(payload))))
         val avatars = marks.map { node(it, ScreenBounds(10, y + 5, 70, y + 65)) }
         return node("message_root", bounds, children = listOf(content) + avatars + extra)
+    }
+
+    @Test fun screenshotFailureKeepsOriginalReasonAndNeverInventsRecognizedText() {
+        val native = MessageParser.parse(page(listOf(row(text = null), row(220))))
+        val candidates = native.rows.filter { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null }
+        assertEquals(1, candidates.size)
+        val rejection = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
+            captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 6)
+        val failed = MessageVisualOcr.captureFailed(native, candidates, rejection, true)
+        assertSame(rejection, failed.captureFailure)
+        assertEquals(OcrBatchStatus.FAILED, failed.ocrStatus)
+        assertEquals(ObservationStatus.PARTIAL, failed.status)
+        assertTrue(failed.structureComplete)
+        assertNull(failed.rows.first().textProjection)
+        assertEquals(OcrFailure.CAPTURE_UNAVAILABLE, failed.rows.first().ocrEvidence?.executionFailure)
+        assertSame(native.rows.last(), failed.rows.last())
+        val stale = MessageVisualOcr.captureFailed(native, candidates, rejection, false)
+        assertSame(rejection, stale.captureFailure)
+        assertEquals(OcrBatchStatus.STALE, stale.ocrStatus)
+        assertTrue(stale.rows.isEmpty())
+        assertFalse(stale.structureComplete)
+        assertNull(native.captureFailure)
     }
 
     @Test fun rejectsWrongApplicationDuplicateListAndPartialObservation() {

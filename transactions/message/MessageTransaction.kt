@@ -379,6 +379,13 @@ internal class MessageTransactionImpl(
             val proof = page?.let(target::prove)
             if (page != null && proof != null && runtime.isPageCurrent(auth, page)) {
                 val observed = MessageParser.parse(page, capture, auth, ocr) { active(auth) }
+                observed.captureFailure?.let { failure ->
+                    // This is the actual failed read, not a new page-fault or recovery decision.
+                    val reason = listOfNotNull("MESSAGE_CAPTURE", failure.captureStage?.name,
+                        failure.reason.name, failure.screenshotErrorCode?.let { "CODE_" + it.toString().replace("-", "NEG_") })
+                        .joinToString("_")
+                    runCatching { runtime.reportPageFact(auth, reason, faultConfirmed = false) }
+                }
                 if (runtime.isPageCurrent(auth, page)) {
                     val raw = bindObservation(
                         observed, proof, scope,

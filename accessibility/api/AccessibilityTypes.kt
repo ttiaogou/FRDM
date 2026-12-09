@@ -295,7 +295,8 @@ enum class AccessibilityDiagnosticKind {
     DISCONNECTED,
     EVENT_OVERFLOW,
     QUERY_REJECTED,
-    QUERY_PARTIAL
+    QUERY_PARTIAL,
+    SCREENSHOT_REJECTED
 }
 
 data class AccessibilityDiagnostic(
@@ -304,7 +305,11 @@ data class AccessibilityDiagnostic(
     val configurationGeneration: Long,
     val reason: ReadRejection? = null,
     val count: Long = 1,
-    val eventStats: EventDeliveryStats? = null
+    val eventStats: EventDeliveryStats? = null,
+    val capturePurpose: CapturePurpose? = null,
+    val captureStage: CaptureStage? = null,
+    val screenshotErrorCode: Int? = null,
+    val requestedWindowId: Int? = null
 ) {
     // The service emits this fact at its actual configuration exception boundary.
     // Query outcomes remain diagnostic; runtime owns its page-supply fault report.

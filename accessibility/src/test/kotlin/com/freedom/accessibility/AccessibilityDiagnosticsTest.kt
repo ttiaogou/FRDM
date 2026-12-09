@@ -21,6 +21,29 @@ class AccessibilityDiagnosticsTest {
         assertEquals(listOf(connected), recorded)
     }
 
+    @Test fun screenshotRejectionKeepsPurposeStageCodeAndTargetWithoutDeclaringIncident() {
+        val diagnostics = AccessibilityDiagnostics()
+        val scope = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget("com.example.target"), 2L, 3L, true, 4L)
+        val recorded = mutableListOf<AccessibilityDiagnostic>()
+        diagnostics.install { recorded += it }
+        val rejection = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
+            captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 6)
+        assertSame(rejection, diagnostics.captureRejected(scope, CapturePurpose.BUSINESS, 9, rejection))
+        val actual = recorded.single()
+        assertEquals(AccessibilityDiagnosticKind.SCREENSHOT_REJECTED, actual.kind)
+        assertEquals(CapturePurpose.BUSINESS, actual.capturePurpose)
+        assertEquals(CaptureStage.PLATFORM_CALLBACK, actual.captureStage)
+        assertEquals(6, actual.screenshotErrorCode)
+        assertEquals(9, actual.requestedWindowId)
+        assertEquals(rejection.reason, actual.reason)
+        assertEquals(2L, actual.connectionGeneration)
+        assertEquals(3L, actual.configurationGeneration)
+        assertFalse(actual.faultConfirmed)
+        diagnostics.install { error("observer unavailable") }
+        assertSame(rejection, diagnostics.captureRejected(scope, CapturePurpose.FAULT_EVIDENCE, 9, rejection))
+    }
+
     @Test fun repeatedReadFailuresAndPartialResultsKeepEveryAuthoritativeFact() {
         val diagnostics = AccessibilityDiagnostics()
         val recorded = mutableListOf<AccessibilityDiagnostic>()

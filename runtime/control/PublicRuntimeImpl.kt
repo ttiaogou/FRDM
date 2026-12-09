@@ -1274,16 +1274,16 @@ class PublicRuntimeImpl(
         region: ScreenBounds
     ): AccessibilityReadResult<WindowImage> {
         if (!isPageCurrent(authorization, evidence))
-            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)
         val status = accessibility.status()
         if (!isPageCurrent(authorization, evidence))
-            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)
         val result = accessibility.captureWindow(evidence.window, status, region) {
             isPageCurrent(authorization, evidence)
         }
         if (result is AccessibilityReadResult.Success && !isPageCurrent(authorization, evidence)) {
             result.value.close()
-            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.POST_CAPTURE)
         }
         return result
     }

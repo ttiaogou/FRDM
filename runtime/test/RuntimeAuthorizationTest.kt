@@ -1017,8 +1017,9 @@ class RuntimeAuthorizationTest {
                 assertFalse(guard())
                 AccessibilityReadResult.Rejected(ReadRejection.STALE)
             }
-            assertTrue(runtime.capturePage(lease.copy(), page, region) is AccessibilityReadResult.Rejected)
-            assertTrue(runtime.capturePage(lease, page.copy(), region) is AccessibilityReadResult.Rejected)
+            val denied = AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)
+            assertEquals(denied, runtime.capturePage(lease.copy(), page, region))
+            assertEquals(denied, runtime.capturePage(lease, page.copy(), region))
             assertEquals(0, called)
             assertTrue(runtime.capturePage(lease, page, region) is AccessibilityReadResult.Rejected)
             assertEquals(1, called)
