@@ -228,9 +228,20 @@ class RuntimeAuthorizationTest {
             await { first.version() > before && changing.pages.isNotEmpty() }
             assertEquals(Admission.Rejected(Admission.Reason.STALE), runtime.requestAdmission(first.id))
             val latest = first.version()
-            runtime.unregister(changing.id)
-            await { first.version() > latest }
-            val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+            assertTrue(runtime.unregister(changing.id))
+            // A callback already in flight can publish an older page after unregister.
+            // Require evidence captured with a revision created after removing the conflict.
+            val freshRevision = source.state.windowRevision + 1
+            source.state = source.state.copy(windowRevision = freshRevision)
+            source.event(revision = freshRevision)
+            await {
+                first.pages.lastOrNull()?.let {
+                    it.version > latest && it.windowRevision == freshRevision
+                } == true
+            }
+            val admission = runtime.requestAdmission(first.id)
+            assertTrue("Expected fresh single-business admission, got $admission", admission is Admission.Granted)
+            val root = (admission as Admission.Granted).lease
             assertTrue(runtime.isCurrent(root))
             assertFalse(runtime.isCurrent(root.copy()))
         }
