@@ -92,6 +92,8 @@
         "ordinaryLogEvidencePressureCannotEvictRollingNodes",
         "nodeCapacityPressureCannotEvictOrdinaryEvidenceAcrossRestart",
         "normalLogAndNodePersistenceDoNotAcquireEachOthersStorageLock",
+        "rollingNodesContinueWhileExportSnapshotIsOpen",
+        "exportOfNormalNodeCannotConsumeItsLaterFaultArchive",
         "nodeWriterRetainsLatestPendingWhileLogsContinueAndExportKeepsLateNode",
         "repeatedNodeBytesSharePhysicalStorageAndSurviveRollingAndExportPrefixCleanup",
         "sharedNodeFreezeKeepsOtherOwnersAndRestartPreservesBothArchives",
