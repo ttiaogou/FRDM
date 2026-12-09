@@ -259,6 +259,10 @@ internal class ObservationPipeline(
                 if (nodeEvidence != null) {
                     // One conversion in flight, one latest pending snapshot.
                     // Ordinary log capacity cannot reject this evidence.
+                    if (nodePending?.fault != null || nodeWorker?.state == Thread.State.TERMINATED) {
+                        nodeProcessingDrops++
+                        return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
+                    }
                     if (nodePending != null) nodeProcessingDrops++ else nodeAvailable.release()
                     nodePending = PendingNode(event, nodeEvidence)
                     sequence = nextSequence

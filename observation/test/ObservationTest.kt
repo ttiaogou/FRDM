@@ -102,6 +102,116 @@ class ObservationTest {
         }
     }
 
+    @Test fun nodeWriterRetainsLatestPendingWhileLogsContinueAndExportKeepsLateNode() {
+        val root = Files.createTempDirectory("obs-node-independent").toFile()
+        val observation = Observation(root, FakeClock())
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicLong()
+        val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10)
+        val node = com.freedom.observation.api.ObservationFaultNode(
+            "android.view.View", null, bounds, true, false, emptyList(),
+            false, false, true, false, false, false, false, null, null, null, null, text = "safe node")
+        fun page(index: Int): ObservationSubmission.Accepted {
+            val fact = ObservationRecord(ObservationLevel.INFO, "runtime.foundation", "PAGE_SNAPSHOT",
+                ObservationResult.SUCCESS, correlation = ObservationCorrelation(runId = "run-1",
+                    generation = 1, pageIdentity = "page-$index", windowIdentity = "window-3"),
+                attributes = mapOf("window_revision" to index.toString()), nonSensitiveContentConfirmed = true)
+            return observation.submit(fact, nodes = {
+                calls.incrementAndGet()
+                if (index == 1) {
+                    entered.countDown()
+                    check(release.await(15, TimeUnit.SECONDS))
+                }
+                node.copy(text = "page $index")
+            }) as ObservationSubmission.Accepted
+        }
+        fun awaitProcessed(count: Long) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (observation.stats().processed < count && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(observation.stats().processed >= count)
+        }
+        try {
+            val first = page(1)
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val second = page(2)
+            val latest = page(3)
+            val log = observation.submit(record("log after nodes")) as ObservationSubmission.Accepted
+            awaitProcessed(1)
+            assertEquals(1L, observation.stats().nodeProcessingDrops)
+            assertEquals(1L, calls.get())
+            val done = CountDownLatch(1)
+            val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            observation.export { result.set(it); done.countDown() }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            val archive = result.get()
+            assertEquals(ObservationExportStatus.SUCCESS, archive.status)
+            ZipFile(checkNotNull(archive.file)).use { zip ->
+                assertEquals(listOf(log.eventId), archiveLines(zip).map(ObservationCodec::decode).map { it.eventId })
+            }
+            release.countDown()
+            awaitProcessed(3)
+            assertTrue(archive.confirmSaved())
+            val retained = ObservationStore(root).snapshotSessions().flatMap { snap ->
+                snap.use { it.records().map { line -> line.event }.toList() }
+            }
+            assertEquals(setOf(first.eventId, latest.eventId), retained.map { it.eventId }.toSet())
+            assertTrue(retained.none { it.eventId == second.eventId })
+            assertTrue(retained.all { it.attachments.single().availability == AttachmentAvailability.AVAILABLE })
+            assertEquals(2L, calls.get())
+        } finally {
+            release.countDown()
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun pendingNodeCanFreezeWithOriginalFaultAfterLogPersistence() {
+        val root = Files.createTempDirectory("obs-late-node-freeze").toFile()
+        val observation = Observation(root, FakeClock())
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
+            transactionId = "child-1", pageIdentity = "page-1", windowIdentity = "window-3")
+        val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10)
+        val node = com.freedom.observation.api.ObservationFaultNode(
+            "android.view.View", null, bounds, true, false, emptyList(),
+            false, false, true, false, false, false, false, null, null, null, null, text = "safe node")
+        try {
+            val page = observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                "PAGE_SNAPSHOT", ObservationResult.SUCCESS, correlation = scope,
+                nonSensitiveContentConfirmed = true), nodes = {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                node
+            }) as ObservationSubmission.Accepted
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val fault = observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_FAULT", ObservationResult.FAILURE, correlation = scope,
+                faultClass = ObservationFailureClass.UNKNOWN)) as ObservationSubmission.Accepted
+            fun awaitCount(count: Long) {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (observation.stats().processed < count && System.nanoTime() < deadline) Thread.sleep(5)
+                assertTrue(observation.stats().processed >= count)
+            }
+            awaitCount(1)
+            release.countDown()
+            awaitCount(2)
+            val incident = File(root, "incidents").listFiles().orEmpty().single()
+            val frozen = incident.listFiles().orEmpty().filter { it.name.contains("--nodes-") }
+                .flatMap { it.readLines().map(ObservationCodec::decode) }
+            assertEquals(listOf(page.eventId), frozen.map { it.eventId })
+            assertEquals(AttachmentAvailability.AVAILABLE, frozen.single().attachments.single().availability)
+            assertNotNull(fault.incidentId)
+        } finally {
+            release.countDown()
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun faultFreezesRetainedPriorNodesAndReusesExactPayloadWithoutAbsorbingLaterPages() {
         val root = Files.createTempDirectory("obs-freeze-nodes").toFile()
         val observation = Observation(root, FakeClock())
@@ -1783,6 +1893,7 @@ class ObservationTest {
         val lossColumns = loss.readText().trim().split(',')
         assertEquals("1", lossColumns[7]) // attachmentFailures retains its existing column.
         assertEquals("0", lossColumns[8]) // sceneProcessingDrops
+        assertEquals("0", lossColumns[9]) // nodeProcessingDrops
         root.deleteRecursively()
     }
 
@@ -2249,15 +2360,15 @@ class ObservationTest {
             assertEquals(1, zip.entries().toList().count { it.name.contains("/attachments/") })
         }
         assertTrue(checkNotNull(exported.get().file).delete())
-        assertTrue(store.purgeExported(mapOf(session to 1L)))
+        assertTrue(store.purgeExported(mapOf(session to ObservationStore.ExportCutoff(logSequence = 1L, nodeSequence = 1L))))
         assertEquals(1, payloadCount())
         assertArrayEquals(bytes, store.readAttachment(second, "node-tree"))
         val independent = scene(3, incident.copy(incidentId = UUID.randomUUID().toString(), firstSequence = 3))
         assertEquals(2, payloadCount())
-        assertTrue(store.purgeExported(mapOf(session to 2L)))
+        assertTrue(store.purgeExported(mapOf(session to ObservationStore.ExportCutoff(logSequence = 2L, nodeSequence = 2L))))
         assertEquals(1, payloadCount())
         assertArrayEquals(bytes, store.readAttachment(independent, "node-tree"))
-        assertTrue(store.purgeExported(mapOf(session to 3L)))
+        assertTrue(store.purgeExported(mapOf(session to ObservationStore.ExportCutoff(logSequence = 3L, nodeSequence = 3L))))
         assertEquals(0, payloadCount())
         assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
         store.sealSession()

@@ -89,6 +89,8 @@
       "suite": "com.freedom.observation.ObservationTest",
       "cases": [
         "rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes",
+        "nodeWriterRetainsLatestPendingWhileLogsContinueAndExportKeepsLateNode",
+        "pendingNodeCanFreezeWithOriginalFaultAfterLogPersistence",
         "faultFreezesRetainedPriorNodesAndReusesExactPayloadWithoutAbsorbingLaterPages",
         "explicitFaultEvidencePreservesOutcomeAndReadsOnce",
         "explicitAndUnknownCaptureAttemptsSurviveFullLogQueue",
