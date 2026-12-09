@@ -368,6 +368,7 @@
         "failureRecoverySeparatesRetryFreshInputCancellationAndDeferral",
         "singlePluginDiscoveryReportsDistinctFailureBoundaries",
         "managementBindAndWakeFactsRetainOnlyAllowedFields",
+        "bindingFactsRetainExactInstallationAndRegistrationIdentityWithoutRawText",
         "diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics",
         "fixedPluginSignalsMapToTheirExactFailureKinds",
         "cancellationTokenCannotRetireAnotherCallerOrItsSuccessor",
@@ -399,6 +400,7 @@
         "completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity",
         "installedBindFailureIsNotDescribedAsSignatureOrProtocolMismatch",
         "managementBindFactsAreAcceptedByExistingObservation",
+        "restoredBindingFactsSurviveExistingScopedObservationAndExport",
         "ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy"
       ]
     },

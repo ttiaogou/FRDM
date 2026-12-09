@@ -20,6 +20,7 @@ import com.freedom.ocr.api.OcrResult
 import com.freedom.ocr.api.PaddleOcrOptionExtraKeys
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.time.Instant
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -235,14 +236,14 @@ internal fun ocrDiagnosticEventFromMessage(
     )
 }
 
-/** Only fixed host-produced enums, booleans and bounded counts; never retain raw diagnostic text. */
+/** Retain only typed host-produced facts, never raw diagnostic or plugin-provided text. */
 internal fun ocrHostDiagnosticFacts(
     code: String,
     message: String
 ): Map<String, String> =
     buildMap {
         fun read(key: String): String? =
-            Regex("(?:^|[; ])" + key + "=([A-Za-z0-9_]+)(?=$|[; ])")
+            Regex("(?:^|[; ])" + key + "=([A-Za-z0-9_./:-]{1,96})(?=$|[; ])")
                 .find(message)
                 ?.groupValues
                 ?.getOrNull(1)
@@ -253,6 +254,21 @@ internal fun ocrHostDiagnosticFacts(
         ) {
             read(key)?.takeIf { it == "true" || it == "false" }?.let { put(output, it) }
         }
+        // Version/UID/generation identifiers are lossless typed values, not free-text numbers.
+        fun identity(key: String, output: String, prefix: String, minimum: Long = 0L) {
+            read(key)?.takeIf { it.all(Char::isDigit) }?.toLongOrNull()?.takeIf { it >= minimum }
+                ?.let { put(output, prefix + it) }
+        }
+
+        fun registration() = identity("registrationGeneration", "registration_generation", "g", 1L)
+        fun proxy() = identity("proxyGeneration", "proxy_generation", "g")
+        fun component() {
+            read("component")?.takeIf {
+                it == "$FREEDOM_OCR_PACKAGE/.OcrPluginService" ||
+                    it == "$FREEDOM_OCR_PACKAGE/$FREEDOM_OCR_PACKAGE.OcrPluginService"
+            }?.let { put("service_component", it) }
+        }
+
         when (code) {
             "OCR_DISCOVERY" -> read("candidates")?.takeIf { it == "0" || it == "1" }?.let { put("candidate_count", it) }
             "OCR_BIND_ATTEMPT" -> {
@@ -260,10 +276,54 @@ internal fun ocrHostDiagnosticFacts(
                 bool("serviceEnabled", "service_enabled")
                 bool("packageEnabled", "package_enabled")
                 bool("stopped", "package_stopped")
+                component()
+                registration()
+                identity("versionCode", "apk_version_code", "v")
+                read("lastUpdateTime")?.takeIf { it.all(Char::isDigit) }?.toLongOrNull()
+                    ?.takeIf { it in 1L..253402300799999L }
+                    ?.let { put("apk_last_update_utc", Instant.ofEpochMilli(it).toString()) }
+                identity("uid", "service_uid", "uid")
+                read("process")?.takeIf { it == FREEDOM_OCR_PACKAGE || it == "DEFAULT" }
+                    ?.let { put("service_process", it) }
+                read("permission")?.takeIf { it == OcrPluginContract.HOST_PERMISSION || it == "NONE" }
+                    ?.let { put("service_permission", it) }
             }
-            "OCR_BIND_RESULT" -> bool("accepted", "bind_accepted")
-            "OCR_BIND_CALLBACK_CONNECTED" -> bool("alive", "binder_alive")
-            "OCR_BIND_UNBIND" -> bool("success", "unbind_succeeded")
+            "OCR_BIND_RESULT" -> {
+                bool("accepted", "bind_accepted")
+                component()
+                registration()
+            }
+            "OCR_BIND_CALLBACK_CONNECTED" -> {
+                bool("alive", "binder_alive")
+                component()
+                registration()
+            }
+            "OCR_BIND_CALLBACK_DISCONNECTED", "OCR_BIND_CALLBACK_DIED",
+            "OCR_BIND_CALLBACK_NULL_BINDING", "OCR_BIND_CALLBACK_NULL", "OCR_BIND_CALLBACK_REJECTED",
+            "OCR_BINDER_DIED" -> {
+                component()
+                registration()
+            }
+            "OCR_BIND_UNBIND" -> {
+                bool("success", "unbind_succeeded")
+                registration()
+            }
+            "OCR_BINDER_CONNECTED", "OCR_BINDER_PROXY_RETIRED",
+            "OCR_BINDER_RECONNECT_WAIT", "OCR_BINDER_RECONNECT_END",
+            "OCR_BINDER_RECONNECT_REJECTED", "OCR_BINDER_RECONNECT_VERIFIED",
+            "OCR_BINDER_RECOVERY" -> {
+                component()
+                registration()
+                proxy()
+                identity("previousProxyGeneration", "previous_proxy_generation", "g")
+                read("reason")?.takeIf { it in setOf("BINDER_DIED", "SERVICE_DISCONNECTED") }
+                    ?.let { put("proxy_retirement_reason", it) }
+            }
+            "OCR_PLUGIN_COMPATIBILITY_VERIFIED", "OCR_SERVICE_CANDIDATE_REJECTED" -> {
+                component()
+                identity("hostVersionCode", "host_version_code", "v")
+                identity("pluginVersionCode", "plugin_version_code", "v")
+            }
             "OCR_WAKE" -> read("result")
                 ?.takeIf {
                     it in setOf(

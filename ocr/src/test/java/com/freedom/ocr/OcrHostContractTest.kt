@@ -482,7 +482,9 @@ class OcrHostContractTest {
         assertEquals(mapOf("bind_accepted" to "false"), bind.hostFacts)
         val attempt = ocrDiagnosticEventFromMessage("OCR_BIND_ATTEMPT attempt=2;exported=true;serviceEnabled=true;packageEnabled=true;stopped=false;uid=12345;lastUpdateTime=1234567890123", trustedHostCallback = true)
         assertEquals("false", attempt.hostFacts["package_stopped"])
-        assertEquals(4, attempt.hostFacts.size)
+        assertEquals(6, attempt.hostFacts.size)
+        assertEquals("uid12345", attempt.hostFacts["service_uid"])
+        assertEquals("2009-02-13T23:31:30.123Z", attempt.hostFacts["apk_last_update_utc"])
         val wake = ocrDiagnosticEventFromMessage("OCR_WAKE attempt=2;result=WAKE_ACTIVITY_START_REQUESTED component=ignored", trustedHostCallback = true)
         assertEquals("WAKE_ACTIVITY_START_REQUESTED", wake.hostFacts["wake_result"])
         assertEquals("INFO", wake.result)
@@ -490,6 +492,51 @@ class OcrHostContractTest {
         assertTrue(ocrDiagnosticEventFromMessage("OCR_STAGE accepted=false", trustedHostCallback = true).hostFacts.isEmpty())
         assertFalse(bind.toString().contains("/private/user"))
         assertTrue(ocrDiagnosticEventFromMessage("OCR_BIND_RESULT accepted=false").hostFacts.isEmpty())
+    }
+
+    @Test
+    fun bindingFactsRetainExactInstallationAndRegistrationIdentityWithoutRawText() {
+        val component = "com.freedom.ocr.plugin/.OcrPluginService"
+        val source = ocrDiagnosticEventFromMessage(
+            "OCR_BIND_ATTEMPT attempt=2;component=$component;exported=true;serviceEnabled=true;" +
+                "packageEnabled=true;stopped=false;permission=${OcrPluginContract.HOST_PERMISSION};" +
+                "uid=10451;process=com.freedom.ocr.plugin;versionCode=987654321;" +
+                "lastUpdateTime=1234567890123;registrationGeneration=29;message=/private/ocr",
+            originalRequestId = "ocr-29", trustedHostCallback = true
+        )
+        assertEquals("ocr-29", source.requestId)
+        assertEquals(2, source.attempt)
+        assertEquals("v987654321", source.hostFacts["apk_version_code"])
+        assertEquals("2009-02-13T23:31:30.123Z", source.hostFacts["apk_last_update_utc"])
+        assertEquals("g29", source.hostFacts["registration_generation"])
+        assertEquals("uid10451", source.hostFacts["service_uid"])
+        assertEquals("com.freedom.ocr.plugin", source.hostFacts["service_process"])
+        assertEquals(OcrPluginContract.HOST_PERMISSION, source.hostFacts["service_permission"])
+        assertEquals(component, source.hostFacts["service_component"])
+        assertFalse(source.toString().contains("/private/ocr"))
+        for (code in listOf("OCR_BIND_RESULT", "OCR_BIND_CALLBACK_CONNECTED",
+            "OCR_BIND_CALLBACK_DISCONNECTED", "OCR_BIND_CALLBACK_DIED", "OCR_BINDER_DIED",
+            "OCR_BIND_CALLBACK_NULL_BINDING", "OCR_BIND_UNBIND")) {
+            val fact = ocrDiagnosticEventFromMessage("$code registrationGeneration=29", trustedHostCallback = true)
+            assertEquals(code, "g29", fact.hostFacts["registration_generation"])
+        }
+        val connected = ocrDiagnosticEventFromMessage(
+            "OCR_BINDER_CONNECTED registrationGeneration=29;proxyGeneration=3",
+            trustedHostCallback = true
+        )
+        assertEquals(mapOf("registration_generation" to "g29", "proxy_generation" to "g3"), connected.hostFacts)
+        val retired = ocrDiagnosticEventFromMessage(
+            "OCR_BINDER_PROXY_RETIRED registrationGeneration=29;proxyGeneration=4;reason=BINDER_DIED",
+            trustedHostCallback = true
+        )
+        assertEquals("g4", retired.hostFacts["proxy_generation"])
+        assertEquals("BINDER_DIED", retired.hostFacts["proxy_retirement_reason"])
+        val malformed = "OCR_BIND_ATTEMPT component=other/.Service;uid=9999999999999999999999;" +
+            "process=private.process;permission=private.permission;versionCode=-1;" +
+            "lastUpdateTime=9223372036854775807;registrationGeneration=0"
+        assertTrue(ocrDiagnosticEventFromMessage(malformed, trustedHostCallback = true).hostFacts.isEmpty())
+        assertTrue(ocrDiagnosticEventFromMessage(
+            "OCR_BIND_ATTEMPT versionCode=7;registrationGeneration=29").hostFacts.isEmpty())
     }
 
     @Test

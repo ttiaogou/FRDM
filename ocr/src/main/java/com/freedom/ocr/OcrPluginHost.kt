@@ -798,19 +798,19 @@ internal class OcrPluginBinding(
                 binder: IBinder?
             ) {
                 if (name != component) {
-                    onDiagnostic("OCR_BIND_CALLBACK_REJECTED reason=UNTRUSTED_COMPONENT_OR_SIGNATURE")
+                    onDiagnostic("OCR_BIND_CALLBACK_REJECTED reason=UNTRUSTED_COMPONENT_OR_SIGNATURE;registrationGeneration=$registrationGeneration")
                     fail(OcrPluginUnavailableException("OCR 服务连接身份已变化", OcrPluginFailureKind.PERMISSION_DENIED))
                     return
                 }
                 if (binder == null) {
-                    onDiagnostic("OCR_BIND_CALLBACK_NULL component=${component.flattenToShortString()}")
+                    onDiagnostic("OCR_BIND_CALLBACK_NULL component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
                     fail(OcrPluginException("OCR 插件返回空 Binder：$component", failureKind = OcrPluginFailureKind.BINDER_DIED))
                     return
                 }
-                onDiagnostic("OCR_BIND_CALLBACK_CONNECTED component=${component.flattenToShortString()};alive=${binder.isBinderAlive};ping=DEFERRED_TO_BIND_WORKER")
+                onDiagnostic("OCR_BIND_CALLBACK_CONNECTED component=${component.flattenToShortString()};alive=${binder.isBinderAlive};ping=DEFERRED_TO_BIND_WORKER;registrationGeneration=$registrationGeneration")
                 val proxy = IOcrPlugin.Stub.asInterface(binder)
                 val recipient = IBinder.DeathRecipient {
-                    onDiagnostic("OCR_BINDER_DIED component=${component.flattenToShortString()}")
+                    onDiagnostic("OCR_BINDER_DIED component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
                     retireProxy(binder, "BINDER_DIED")
                 }
                 try {
@@ -852,12 +852,12 @@ internal class OcrPluginBinding(
             }
 
             override fun onBindingDied(name: ComponentName?) {
-                onDiagnostic("OCR_BIND_CALLBACK_DIED component=${component.flattenToShortString()}")
+                onDiagnostic("OCR_BIND_CALLBACK_DIED component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
                 fail(OcrPluginException("OCR 插件绑定失效：$component", failureKind = OcrPluginFailureKind.BINDER_DIED))
             }
 
             override fun onNullBinding(name: ComponentName?) {
-                onDiagnostic("OCR_BIND_CALLBACK_NULL_BINDING component=${component.flattenToShortString()}")
+                onDiagnostic("OCR_BIND_CALLBACK_NULL_BINDING component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
                 fail(OcrPluginException("OCR 插件返回空服务绑定：$component", failureKind = OcrPluginFailureKind.BIND_REJECTED))
             }
         }
@@ -884,7 +884,7 @@ internal class OcrPluginBinding(
             "serviceEnabled=${serviceInfo.enabled};packageEnabled=${appInfo.enabled};" +
             "permission=${serviceInfo.permission ?: "NONE"};uid=${appInfo.uid};process=${serviceInfo.processName ?: "DEFAULT"};" +
             "stopped=${appInfo.flags and ApplicationInfo.FLAG_STOPPED != 0};" +
-            "versionCode=${packageRevision.versionCode};lastUpdateTime=${packageRevision.lastUpdateTime}"
+            "versionCode=${packageRevision.versionCode};lastUpdateTime=${packageRevision.lastUpdateTime};registrationGeneration=$registrationGeneration"
         onDiagnostic("OCR_BIND_ATTEMPT $serviceFacts")
         registration.initialize(::close) {
             if (SystemClock.elapsedRealtime() >= deadlineElapsedMs) {
@@ -905,7 +905,7 @@ internal class OcrPluginBinding(
                     OcrPluginFailureKind.BIND_REJECTED,
                 )
             }
-            onDiagnostic("OCR_BIND_RESULT component=${component.flattenToShortString()};accepted=$accepted")
+            onDiagnostic("OCR_BIND_RESULT component=${component.flattenToShortString()};accepted=$accepted;registrationGeneration=$registrationGeneration")
             if (!accepted) {
                 throw OcrPluginUnavailableException(
                     "Android bindService 返回 false；$serviceFacts；检查服务是否仍启用、组件名是否有效及插件 APK 是否刚更新",
