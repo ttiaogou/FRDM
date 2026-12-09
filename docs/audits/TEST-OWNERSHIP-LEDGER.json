@@ -93,6 +93,8 @@
         "explicitFaultEvidencePreservesOutcomeAndReadsOnce",
         "explicitAndUnknownCaptureAttemptsSurviveFullLogQueue",
         "rejectedTriggerPreservesIndependentSceneWithoutInventingIncident",
+        "captureStartsWhileTriggerLogAdmissionIsStillRunning",
+        "representativeRetentionDoesNotSuppressExplicitCaptureAttempt",
         "thresholdDispatchIsIndependentOfRejectedLogAdmission",
         "faultNodeTreePreservesLabelsHierarchyAndSensitiveFieldBoundary",
         "generatedIncidentUuidDoesNotBecomeSensitivePhoneText",
