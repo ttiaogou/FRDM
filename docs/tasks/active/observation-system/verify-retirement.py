@@ -149,7 +149,7 @@ def retire(root):
                                  "import com.freedom.ocr.OcrDiagnosticEvent", "import com.freedom.ocr.api.OcrPerformanceDiagnostics",
                                  "import java.nio.file.Files", "import java.util.concurrent.", "import java.util.zip.ZipFile")))
     residual_test = (root / ocr_test).read_text(encoding="utf-8")
-    assert not re.search(r"com\\.freedom\\.observation|ocrObservationRecord|isolatedObservation|exportPersistedEvents", residual_test)
+    assert not re.search(r"com\.freedom\.observation|ocrObservationRecord|isolatedObservation|exportPersistedEvents", residual_test)
     print("OBS T14 removed adapter-only test cases:", sorted(observation_cases), flush=True)
     ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
     data = json.loads(ledger.read_text(encoding="utf-8"))
