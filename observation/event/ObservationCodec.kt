@@ -67,7 +67,7 @@ internal object ObservationCodec {
             )
         )
             return ObservationRejectReason.SENSITIVE_INPUT
-        if (submitting && record.attributes.keys.any { it.startsWith("obs_cycle_") || it == "node_ref_seq" }) return ObservationRejectReason.INVALID_INPUT
+        if (submitting && record.attributes.keys.any { it.startsWith("obs_cycle_") || it in setOf("node_ref_seq", "node_payload", "node_ref_payload") }) return ObservationRejectReason.INVALID_INPUT
         val attributeLimit = if (record.eventType in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") &&
             (!submitting || authorizedFaultEvidence)) 24 else MAX_ATTRIBUTES
         if (submitting &&
