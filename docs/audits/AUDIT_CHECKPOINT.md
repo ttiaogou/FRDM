@@ -1,10 +1,10 @@
 # Main 检查点
 
-## NODE-R3 导出与普通节点滚动解除反向限制（原候选 CI_PASS / T14_PASS；整合 CI_PENDING）
+## NODE-R3 导出与普通节点滚动解除反向限制（原候选与整合 CI_PASS / T14_PASS；Main CI_PENDING）
 - 基线 Main `e2abdcd6e142e0f6e4f2b9654fcd9d4575c8bfbb`，NODE-R2 候选 CI 48415147101 success，正式 Main 已推进（Main CI 48415945845 success）。已阅读 AGENTS、00/01/03/11/12/13/14/15及持续治理和业务保护规范；不修改规范、业务、采集、独立存储配额及统一ZIP协议。
 - 普通节点选定事件分片复用现有 Part 只读句柄；选定的不可变节点载荷按实际源文件共享只读句柄，导出两遍校验都从选定句柄读取，滚动删除后仍能读取原字节，禁止回退到新文件。原普通节点滚动不再受会话级pin限制；原日志/Incident pin保留，故障归档及数据隐私契约不变。单一生产导出，选定普通节点最多32记录/4MiB；已unlink但尚打开的原文件由系统临时保留至导出关闭，最多另占原选定4MiB，不增加滚动配额/持久化副本/队列。成功、失败、取消及初始化异常均释放。
 - 导出确认仅按实际导出的节点ID及原归档组清理；导出后提升到新Incident的节点不被早先normal导出消费。原日志序号前缀、SHA256和ZIP回读确认保留。选取和清理仍按原锁顺序协调，不承诺磁盘压力或短时锁协调下每份节点均保存。
-- B05 新增满环导出期间继续滚动、原字节两遍读取及确认不误删新尾部，新增已导出normal节点后来归入Incident的保护；原直接清理测试以真实节点身份及组传入等效断言。原候选 c637ae7a 的验证提交 dba3198b CI 48417328263 success，真实日志 OBS_T14_PASS；最新 Main ed008498（CI 48417397834 success）已新增17个提交，保留其全部生产代码、规则及测试登记；组合CI/T14_PENDING，真机NOT_RUN，不核销。
+- B05 新增满环导出期间继续滚动、原字节两遍读取及确认不误删新尾部，新增已导出normal节点后来归入Incident的保护；原直接清理测试以真实节点身份及组传入等效断言。原候选 c637ae7a 的验证提交 dba3198b CI 48417328263 success，真实日志 OBS_T14_PASS；最新 Main ed008498（CI 48417397834 success）已新增17个提交，保留其全部生产代码、规则及测试登记；正式整合候选 bf875ae7e32c596d1a95823dbd083182dd19e8c4，验证提交 42558e567904cf61eb4a503baa214438a6758744 的 CI 48418427278 success；真实日志确认 OBS_T14_PASS，架构、全模块回归、编译边界、双APK构建签名与发布均通过，CodeQL按配置跳过。正式交付仅补记验证事实，不改变已验证生产代码与测试，不包含临时workflow；Main CI待核，真机NOT_RUN，不核销。
 
 ## READ-R5 / GEST-R5 二次整合（CI_PASS，Main CI_PENDING）
 - 已验证联合提交 `4a494b4ffbaa4fe7bf8c30d5279a45f7fc386fae` CI 48415243469 success。提交前 Main 新增 NODE-R2 三个提交，最新 `e2abdcd6e142e0f6e4f2b9654fcd9d4575c8bfbb`。保留全部 NODE-R2 源码、三项回归及治理记录；二次整合 `a3eb30500c05682c710fa2adccadbbd9d51d2850` CI 48416296450 success：架构门禁、业务及动作安全回归、主程序与 OCR APK 构建和发布检查通过，CodeQL 按原配置跳过。用户授权合入，正式交付树恢复 Main 原 workflow（blob `07555b81b40e4e920f7143737487b5ff2ad0e82a`），生产代码及测试与已验证版本完全相同。正式 Main CI_PENDING，真机 NOT_RUN，不核销。
