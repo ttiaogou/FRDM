@@ -130,12 +130,12 @@ def execution_public_symbols(path, source):
             "AccessibilityReadResult", "CapturePurpose", "CaptureStage", "WindowObstruction", "ReadRejection",
             "AccessibilityObserver", "EditorTarget", "EditorOperation", "EditorOutcome", "EditorDispatchGuard",
             "WindowImage", "AccessibilityControl", "AccessibilityClient", "AccessibilityDiagnosticKind",
-            "AccessibilityDiagnostic", "AccessibilityAccess"},
+            "AccessibilityDiagnostic", "AccessibilityAccess", "AccessibilityFaultContext", "AccessibilityFaultScene"},
         "accessibility/service/FreedomAccessibilityService.kt": {"FreedomAccessibilityService"},
         "runtime/api/RuntimeTypes.kt": {"RuntimeGeneration", "PageSnapshot", "RuntimeTransaction", "RuntimeBusiness",
             "Admission", "OperationAuthorization", "OperationLease", "ChildAuthorization", "ChildResult",
             "RuntimeActionReceipt", "ActionResult", "RuntimeEvent", "RuntimeFactKind", "RuntimeFactOutcome",
-            "RuntimeRoundOutcome", "RuntimeFact", "RuntimeFaultScene", "RuntimeControl", "PageEvidence",
+            "RuntimeRoundOutcome", "RuntimeFact", "RuntimeControl", "PageEvidence",
             "PageAccess", "EditorRuntime", "CaptureRuntime", "PublicRuntime"},
         "runtime/control/PublicRuntimeImpl.kt": {"PublicRuntimeImpl"},
         "ai/api/AiModelSystem.kt": {"AiReplyGenerator", "AiConfiguration", "AiModelSystem"},
@@ -148,7 +148,8 @@ def execution_public_symbols(path, source):
             "DataError", "ConversationDataException", "ReplyRequest", "BaselineRow", "SendBaseline", "ReplySegment",
             "ReplyTask", "ClaimResult", "DispatchTicket", "SendReceipt", "DataFactKind", "DataFact"},
         "observation/api/Observation.kt": {"ObservationRejectReason", "ObservationSubmission", "ObservationExportStatus",
-            "ObservationExportResult", "ObservationExportHandle", "Observation"},
+            "ObservationExportResult", "ObservationExportHandle", "Observation", "ObservationFaultBounds",
+            "ObservationFaultNode", "ObservationFaultImage", "ObservationFaultScene", "ObservationFaultRequest"},
         "observation/event/ObservationEvent.kt": {"ObservationLevel", "ObservationResult", "ObservationFailureClass",
             "AttachmentAvailability", "ObservationCorrelation", "ObservationException", "ObservationIncidentState",
             "ObservationCaptureState", "ObservationIncident", "ObservationMetric", "ObservationAttachment",
@@ -414,6 +415,8 @@ def accessibility_entrypoints(root, paths):
         assert not re.search(r"\b(?:performAction|performGlobalAction|GLOBAL_ACTION_BACK|ACTION_CLICK|ACTION_LONG_CLICK|ACTION_SCROLL\w*|ACTION_SET_TEXT|ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)\b", source), f"Node/global action bypass: {path}"
         if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, RUNTIME_IMPL}:
             assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard|captureWindow)\b", source), f"Editor/capture platform authority bypass: {path}"
+        if path not in {ACC_API, RUNTIME_HOST}:
+            assert not re.search(r"\breadFaultScene\b", source), f"Fault read capability bypass: {path}"
         if path != ACC_QUERY:
             assert not re.search(r"\b(?:takeScreenshot|takeScreenshotOfWindow|TakeScreenshotCallback)\b", source), f"Screenshot platform bypass: {path}"
         if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "message/momo/MessageVisualOcr.kt", "business/dynamic-browsing/main/DynamicText.kt"}:

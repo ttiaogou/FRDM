@@ -355,17 +355,17 @@ class FreedomAccessibilityService : AccessibilityService() {
             purpose: CapturePurpose,
             isCurrent: () -> Boolean
         ): AccessibilityReadResult<WindowImage> {
-            if (status() != expectedStatus || !isCurrent())
+            if (!status().sameCaptureScope(expectedStatus, purpose) || !isCurrent())
                 return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)
             var image: WindowImage? = null
             val result = read { query ->
                 val value = query.captureWindow(expected, region, purpose) {
-                    status() == expectedStatus && isCurrent()
+                    status().sameCaptureScope(expectedStatus, purpose) && isCurrent()
                 }
                 if (value is AccessibilityReadResult.Success) image = value.value
                 value
             }
-            if (result is AccessibilityReadResult.Success && status() == expectedStatus && isCurrent()) return result
+            if (result is AccessibilityReadResult.Success && status().sameCaptureScope(expectedStatus, purpose) && isCurrent()) return result
             image?.close()
             return if (result is AccessibilityReadResult.Rejected)
                 if (result.captureStage != null) result else result.copy(captureStage = CaptureStage.READ_ADMISSION)

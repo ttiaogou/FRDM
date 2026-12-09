@@ -1,6 +1,8 @@
 package com.freedom.observation
 
 import com.freedom.observation.api.Observation
+import com.freedom.observation.api.ObservationFaultRequest
+import com.freedom.observation.api.ObservationFaultScene
 import com.freedom.observation.api.ObservationExitState
 import com.freedom.observation.api.ObservationRejectReason
 import com.freedom.observation.api.ObservationSubmission
@@ -44,6 +46,37 @@ class ObservationTest {
 
     private fun record(message: String = "safe summary", level: ObservationLevel = ObservationLevel.INFO) =
         ObservationRecord(level, "app.lifecycle", "started", ObservationResult.SUCCESS, message = message, nonSensitiveContentConfirmed = true)
+
+    @Test fun persistentAdmissionEvidenceIsDecidedByObservationNotRuntime() {
+        val dir = Files.createTempDirectory("obs-admission-evidence").toFile()
+        try {
+            Observation(dir, FakeClock(), startWorker = false).use { observation ->
+                val read = CountDownLatch(1)
+                val now = System.nanoTime()
+                val fact = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "ADMISSION",
+                    ObservationResult.UNKNOWN, reason = "automatic:INBOX_SEARCH_STRUCTURE",
+                    correlation = ObservationCorrelation(runId = "run-1", generation = 1L, windowIdentity = "window-3"),
+                    attributes = mapOf("connection_generation" to "1", "configuration_generation" to "1",
+                        "window_revision" to "1"), nonSensitiveContentConfirmed = true)
+                fun evidence(at: Long) = ObservationFaultRequest(at) {
+                    read.countDown()
+                    ObservationFaultScene(nodeReason = "NODE_UNAVAILABLE", screenshotReason = "PLATFORM_ERROR")
+                }
+                val first = observation.submit(fact, evidence(now - 2_100_000_000L)) as ObservationSubmission.Accepted
+                assertFalse(first.captureScene)
+                val persistent = observation.submit(fact, evidence(now)) as ObservationSubmission.Accepted
+                assertTrue(persistent.captureScene)
+                assertTrue(read.await(2, TimeUnit.SECONDS))
+                val deadline = System.nanoTime() + 2_000_000_000L
+                while (observation.recent().none { it.eventType == "PAGE_FAULT_SCENE" } &&
+                    System.nanoTime() < deadline) Thread.sleep(10)
+                assertTrue(observation.recent().any { it.eventType == "PAGE_FAULT_SCENE" })
+                assertTrue(observation.recent().any { it.result == ObservationResult.FAILURE && it.eventType == "ADMISSION" })
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 
     @Test fun structuredEventRoundTripsAndRejectsSensitiveText() {
         val dir = Files.createTempDirectory("obs-codec").toFile()

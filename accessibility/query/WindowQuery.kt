@@ -164,7 +164,8 @@ internal class WindowQuery(
         expected: WindowSnapshot,
         area: ScreenBounds,
         checkObstructions: Boolean,
-        allowVisualization: Boolean
+        allowVisualization: Boolean,
+        isolatedEvidence: Boolean = false
     ): AccessibilityReadResult<Unit> {
         val budget = ReadBudget()
 
@@ -185,12 +186,16 @@ internal class WindowQuery(
         return withWindows { list ->
             if (list.size > MAX_WINDOWS) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.BUDGET_EXCEEDED)
             val before = list.map(::stamp)
-            val target = list.firstOrNull { it.id == expected.windowId && it.isActive }
+            val target = list.firstOrNull { it.id == expected.windowId && (isolatedEvidence || it.isActive) }
                 ?: return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             val current = stamp(target)
+            fun matches(value: WindowStamp) = if (isolatedEvidence)
+                value.id == expected.windowId && value.type == expected.type && value.bounds == expected.bounds
+            else snapshot(value) == expected
             if (!isCurrent() ||
                 packageOf(target) != targetPackage ||
-                snapshot(current) != expected ||
+                expected.packageName != targetPackage ||
+                !matches(current) ||
                 !contains(current.bounds, area)
             )
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
@@ -235,8 +240,14 @@ internal class WindowQuery(
                     )
                 }
             }
-            if (!verify(before, list.size, listOf(expected.windowId)))
-                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            val verified = if (!isolatedEvidence) verify(before, list.size, listOf(expected.windowId))
+            else withWindows { fresh ->
+                fresh.size <= MAX_WINDOWS && isCurrent() &&
+                    fresh.singleOrNull { it.id == expected.windowId }?.let {
+                        matches(stamp(it)) && packageOf(it) == targetPackage
+                    } == true && isCurrent()
+            }
+            if (!verified) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             budget.result(Unit)
         }
     }
@@ -258,7 +269,8 @@ internal class WindowQuery(
         if (Build.VERSION.SDK_INT < 30) return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.PLATFORM_UNSUPPORTED)
         if (!current()) return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
         val checkObstructions = requiresUnobstructedCapture(Build.VERSION.SDK_INT, purpose)
-        fun validate() = validateWindow(expected, region, checkObstructions, allowVisualization = false)
+        fun validate() = validateWindow(expected, region, checkObstructions, allowVisualization = false,
+            isolatedEvidence = !checkObstructions)
         val validation = validate()
         if (validation !is AccessibilityReadResult.Success)
             return (validation as? AccessibilityReadResult.Rejected)?.copy(captureStage = CaptureStage.PRE_CAPTURE)
