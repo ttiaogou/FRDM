@@ -72,8 +72,9 @@ interface RuntimeBusiness : RuntimeTransaction {
     fun execute(lease: OperationLease): Long?
 
     /** Optional outcome of a finished round when the existing main-page handoff occurs.
-     * Pure evidence read: no actions, state mutation, I/O, admission or delayed handoff.
-     * The runtime may discard this result if the root or fresh destination no longer matches. */
+     * The owner may commit its already prepared round closure on the confirmed destination.
+     * No UI actions, admission, scheduling or ownership changes. Called outside the runtime lock;
+     * a failed durable commit must not block handoff. The runtime rechecks current evidence. */
     fun roundOutcomeOnHandoff(lease: OperationLease, destination: PageSnapshot): RuntimeRoundOutcome? = null
 }
 

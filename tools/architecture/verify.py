@@ -142,8 +142,8 @@ def execution_public_symbols(path, source):
         "ai/api/AiModels.kt": {"AiProvider", "ModelPreset", "AiCatalog", "Personalization", "ModelSettings", "KeyChange",
             "AiSettings", "AiRole", "AiMessage", "AiRequest", "AiError", "ContentState", "AiUsage", "AiMetadata",
             "AiResult", "AiFact"},
-        "conversation/api/ConversationData.kt": {"ConversationVisits", "ConversationReplies", "ConversationData"},
-        "conversation/api/ConversationModels.kt": {"ConversationScope", "VisitCheckpoint", "Unread", "Badge", "Direction", "Kind", "Quality",
+        "conversation/api/ConversationData.kt": {"ConversationVisits", "VisitRounds", "ConversationReplies", "ConversationData"},
+        "conversation/api/ConversationModels.kt": {"ConversationScope", "VisitCheckpoint", "VisitRoundCheckpoint", "Unread", "Badge", "Direction", "Kind", "Quality",
             "ProjectionCoverage", "MessageEvidence", "LatestObservation", "ContextMessage", "TaskState", "SegmentState",
             "DataError", "ConversationDataException", "ReplyRequest", "BaselineRow", "SendBaseline", "ReplySegment",
             "ReplyTask", "ClaimResult", "DispatchTicket", "SendReceipt", "DataFactKind", "DataFact"},
@@ -883,6 +883,7 @@ def independent_capability_boundary(root, paths):
             },
             "conversation/api/ConversationData.kt": {
                 "ConversationVisits": {"pendingVisits", "rememberVisit", "bindVisit", "clearVisit"},
+                "VisitRounds : ConversationVisits": {"roundCheckpoint", "commitRound"},
                 "ConversationReplies": {"reconcileLatest", "enqueue", "task", "unknownTasks", "claim",
                     "resumeKnownFailure", "prepare", "recordInputProgress", "reserveDispatch", "confirm",
                     "unresolvedDispatch", "confirmNotDispatched", "failBeforeDispatch"},
@@ -936,6 +937,8 @@ def independent_capability_boundary(root, paths):
                 assert not re.search(r"\bConversationReplies\b", source), f"Reply data capability bypass: {path}"
             if path != RUNTIME_HOST and not path.startswith("business/"):
                 assert not re.search(r"\bConversationVisits\b", source), f"Visit data capability bypass: {path}"
+            if path not in {RUNTIME_HOST, "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
+                assert not re.search(r"\b(?:VisitRounds|VisitRoundCheckpoint)\b", source), f"Round data capability bypass: {path}"
             assert not re.search(r"com\.freedom\.conversation\.storage\.", source), f"Conversation storage bypass: {path}"
         if not path.startswith("ocr/"):
             if path == RUNTIME_HOST:

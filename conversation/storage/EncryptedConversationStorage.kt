@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(7);
+            d.writeInt(8);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -208,6 +208,15 @@ internal object ConversationCodec {
                 d.nullable(v.contactId);
                 d.nullable(v.replyTaskId)
             }
+            d.writeInt(state.rounds.size)
+            state.rounds.forEach { round ->
+                d.writeUTF(round.owner)
+                d.writeUTF(round.platform)
+                d.writeUTF(round.roundId)
+                val bytes = round.payload.toByteArray(Charsets.UTF_8)
+                d.writeInt(bytes.size)
+                d.write(bytes)
+            }
         }
         return out.toByteArray()
     }
@@ -216,7 +225,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..7)
+            check(version in 1..8)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -288,13 +297,22 @@ internal object ConversationCodec {
                     d.nullable(), d.nullable()
                 )
             } else emptyList()
+            val rounds = if (version >= 8) List(d.count(MAX_ROUNDS)) {
+                val owner = d.readUTF()
+                val platform = d.readUTF()
+                val id = d.readUTF()
+                val bytes = ByteArray(d.count(512 * 1024))
+                d.readFully(bytes)
+                VisitRoundCheckpoint(owner, platform, id, bytes.toString(Charsets.UTF_8))
+            } else emptyList()
             check(d.read() == -1)
-            State(histories, tasks, visits).also(::validate)
+            State(histories, tasks, visits, rounds).also(::validate)
         }
     }
 
     private fun validate(s: State) {
         check(s.visits.size <= MAX_VISITS)
+        check(s.rounds.size <= MAX_ROUNDS && s.rounds.map { it.owner to it.platform }.distinct().size == s.rounds.size)
         check(
             s.visits
                 .map { listOf(it.owner, it.platform, it.taskId) }

@@ -10,7 +10,8 @@ import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeGeneration
 import org.junit.Test
 import com.freedom.accessibility.api.AccessibilityReadResult
-import com.freedom.conversation.api.ConversationVisits
+import com.freedom.conversation.api.VisitRounds
+import com.freedom.conversation.api.VisitRoundCheckpoint
 import com.freedom.conversation.api.VisitCheckpoint
 import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.gesture.GestureIntent
@@ -175,12 +176,48 @@ class GreetingListTest {
         ))
     }
 
+    /** Deliberately retained across root instances to model process restart. The actual encrypted
+     * CAS, task-completion and write-failure contract is covered by ConversationDataTest. */
+    private class RoundMemory : VisitRounds {
+        val saved = mutableListOf<VisitCheckpoint>()
+        val sent = mutableSetOf<String>()
+        var checkpoint: VisitRoundCheckpoint? = null
+        var loseCompletionAcknowledgement = false
+        override fun pendingVisits(owner: String, platform: String) =
+            saved.filter { it.owner == owner && it.platform == platform }
+        override fun rememberVisit(visit: VisitCheckpoint): VisitCheckpoint = visit.also { saved += it }
+        override fun bindVisit(visit: VisitCheckpoint, contactId: String): VisitCheckpoint {
+            val i = saved.indexOfFirst { it.taskId == visit.taskId }
+            check(i >= 0 && (saved[i].contactId == null || saved[i].contactId == contactId))
+            return saved[i].copy(contactId = contactId).also { saved[i] = it }
+        }
+        override fun clearVisit(visit: VisitCheckpoint) = saved.remove(visit)
+        override fun roundCheckpoint(owner: String, platform: String) =
+            checkpoint?.takeIf { it.owner == owner && it.platform == platform }
+        override fun commitRound(expected: VisitRoundCheckpoint?, next: VisitRoundCheckpoint?,
+                                 completedVisit: VisitCheckpoint?): Boolean {
+            if (checkpoint == next && (completedVisit == null || completedVisit !in saved)) return true
+            if (checkpoint != expected) return false
+            if (completedVisit != null) {
+                check((completedVisit.replyTaskId ?: completedVisit.taskId) in sent)
+                check(saved.remove(completedVisit))
+            }
+            checkpoint = next
+            if (completedVisit != null && loseCompletionAcknowledgement) {
+                loseCompletionAcknowledgement = false
+                error("simulated lost durable commit acknowledgement")
+            }
+            return true
+        }
+    }
+
     /** Drives the actual root business and shared component return. Conversation results are
      * controlled at the existing public child contract, not fabricated as device/AI evidence. */
     private inner class RoundHarness(
         settings: GreetingSettings,
         private val screens: List<NodeSnapshot>,
-        private val failed: Set<String> = emptySet()
+        private val failed: Set<String> = emptySet(),
+        val data: RoundMemory = RoundMemory()
     ) {
         private var sequence = 1L
         private var index = 0
@@ -192,18 +229,7 @@ class GreetingListTest {
         var swipes = 0
         var returns = 0
         var released: RuntimeRoundOutcome? = null
-        val saved = mutableListOf<VisitCheckpoint>()
-        private val data = object : ConversationVisits {
-            override fun pendingVisits(owner: String, platform: String) =
-                saved.filter { it.owner == owner && it.platform == platform }
-            override fun rememberVisit(visit: VisitCheckpoint): VisitCheckpoint = visit.also { saved += it }
-            override fun bindVisit(visit: VisitCheckpoint, contactId: String): VisitCheckpoint {
-                val i = saved.indexOfFirst { it.taskId == visit.taskId }
-                check(i >= 0)
-                return visit.copy(contactId = contactId).also { saved[i] = it }
-            }
-            override fun clearVisit(visit: VisitCheckpoint) = saved.remove(visit)
-        }
+        val saved get() = data.saved
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
             RuntimeGeneration::class.java, String::class.java).newInstance("received-greetings", evidence.generation, "root-test")
         private fun owns(value: Any?) = released == null && (childAuth?.let { value === it } ?: (value === lease))
@@ -278,10 +304,12 @@ class GreetingListTest {
 
         private fun child(entry: ConversationEntry, request: MessageRequest): ConversationTransaction {
             val mode = request.mode as MessageMode.Generated
-            check(!mode.includeHistory && entry.browsePersonalDynamics && entry.expectedContactId == null)
-            check(mode.unreadCount == null && mode.latestIncomingPreview == "招呼" + entry.peerName.removePrefix("用户"))
-            val visit = saved.single { it.taskId == request.taskId }
-            check(visit.contactId == null)
+            val visit = saved.single { (it.replyTaskId ?: it.taskId) == request.taskId }
+            check(!mode.includeHistory && entry.expectedContactId == visit.contactId)
+            check(entry.browsePersonalDynamics == (visit.contactId == null))
+            check(mode.unreadCount == visit.unreadCount)
+            if (!request.resumeOnly && mode.unreadCount == null)
+                check(mode.latestIncomingPreview == "招呼" + entry.peerName.removePrefix("用户"))
             return object : ConversationTransaction {
                 override val id = "conversation-" + request.taskId
                 private var final: ConversationResult? = null
@@ -293,8 +321,12 @@ class GreetingListTest {
                     check(region == GreetingList.read(evidence)?.rows?.single { it.name == entry.peerName }?.targetRegion)
                     selected += entry.peerName
                     entry.onIdentity("id-" + entry.peerName.removePrefix("用户").padStart(4, '0'))
-                    val success = entry.peerName !in failed
-                    val result = ConversationResult(if (success) ConversationOutcome.SENT else ConversationOutcome.SEND_UNKNOWN,
+                    val prior = request.taskId in data.sent
+                    val success = prior || entry.peerName !in failed
+                    if (success) data.sent += request.taskId
+                    val result = ConversationResult(
+                        if (prior) ConversationOutcome.ALREADY_COMPLETED
+                        else if (success) ConversationOutcome.SENT else ConversationOutcome.SEND_UNKNOWN,
                         if (success) "CONFIRMED" else "UNKNOWN", true)
                     final = result
                     check(runtime.completeChild(auth, evidence.version, ChildResult(
@@ -303,6 +335,8 @@ class GreetingListTest {
                 }
             }
         }
+
+        fun step() { check(released == null); business.execute(lease) }
 
         fun run() {
             check(business.admissionRejection(evidence) == null)
@@ -340,5 +374,81 @@ class GreetingListTest {
         check(h.selected == listOf("用户3", "用户4", "用户5"))
         check(h.saved.size == 1 && h.saved.single().contactId == "id-0003")
         check(h.released == RuntimeRoundOutcome.DEFERRED)
+    }
+
+    @Test fun interruptedRoundRestoresOriginalFivePersonTargetAndCountsRemainingTwo() {
+        val memory = RoundMemory()
+        val original = RoundHarness(GreetingSettings(roundLimit = 5),
+            listOf(viewport(1, 3, true)), data = memory)
+        repeat(6) { original.step() }
+        val savedRound = checkNotNull(memory.checkpoint)
+        check(GreetingRound.restore(savedRound).count == 3)
+        check(memory.sent.size == 3 && memory.saved.isEmpty())
+        // Settings edited during interruption must not rewrite the admitted round.
+        val restarted = RoundHarness(GreetingSettings(roundLimit = 99),
+            listOf(viewport(4, 3, false)), data = memory)
+        restarted.run()
+        check(restarted.selected == listOf("用户4", "用户5"))
+        check(memory.sent.size == 5 && memory.checkpoint == null && memory.saved.isEmpty())
+        check(restarted.released == RuntimeRoundOutcome.COMPLETE)
+    }
+
+    @Test fun normalTraversalRestoresReadVisitWithoutPrioritySearchOrDuplicateSend() {
+        val memory = RoundMemory()
+        val first = RoundHarness(GreetingSettings(roundLimit = 2),
+            listOf(viewport(2, 1, false)), data = memory)
+        first.step() // Child returned and recorded its send, before the parent accounts for it.
+        check(memory.sent.size == 1 && memory.saved.size == 1)
+        check(GreetingRound.restore(checkNotNull(memory.checkpoint)).count == 0)
+        val restarted = RoundHarness(GreetingSettings(roundLimit = 9),
+            listOf(viewport(1, 3, false, read = setOf(2))), data = memory)
+        restarted.run()
+        check(restarted.selected == listOf("用户1", "用户2"))
+        check(memory.sent.size == 2 && memory.saved.isEmpty() && memory.checkpoint == null)
+    }
+
+    @Test fun durableCountLostAcknowledgementReloadsWithoutOpeningAnotherConversation() {
+        val memory = RoundMemory()
+        val h = RoundHarness(GreetingSettings(roundLimit = 1),
+            listOf(viewport(1, 3, false)), data = memory)
+        h.step()
+        memory.loseCompletionAcknowledgement = true
+        h.step()
+        check(memory.saved.isEmpty() && GreetingRound.restore(checkNotNull(memory.checkpoint)).count == 1)
+        h.run()
+        check(h.selected == listOf("用户1") && memory.sent.size == 1 && memory.checkpoint == null)
+    }
+
+    @Test fun pendingVisitNotEncounteredIsRetainedAndClosingRoundDoesNotRestart() {
+        val memory = RoundMemory()
+        val first = RoundHarness(GreetingSettings(roundLimit = 5),
+            listOf(viewport(1, 1, false)), failed = setOf("用户1"), data = memory)
+        first.step()
+        first.step()
+        check(memory.saved.size == 1 && memory.sent.isEmpty())
+        val resumed = RoundHarness(GreetingSettings(roundLimit = 5),
+            listOf(viewport(2, 0, false)), data = memory)
+        resumed.run()
+        check(resumed.selected.isEmpty() && memory.saved.size == 1 && memory.checkpoint == null)
+        check(resumed.released == RuntimeRoundOutcome.DEFERRED)
+        val closing = GreetingRound.start("received-greetings", "com.immomo.momo", GreetingSettings(roundLimit = 5))
+        memory.checkpoint = closing.closingCheckpoint(RuntimeRoundOutcome.DEFERRED)
+        val returnOnly = RoundHarness(GreetingSettings(roundLimit = 99),
+            listOf(viewport(1, 3, false)), data = memory)
+        returnOnly.run()
+        check(returnOnly.selected.isEmpty() && memory.saved.size == 1 && memory.checkpoint == null)
+    }
+
+    @Test fun changedPreviewRequiresVerifiedBindingAndUnboundOrAmbiguousNameIsNotRecovered() {
+        val list = checkNotNull(GreetingList.read(page(viewport(1, 2, false, read = setOf(1)))))
+        val row = list.rows.first()
+        val work = GreetingRound.start("received-greetings", "com.immomo.momo", GreetingSettings())
+        val old = VisitCheckpoint("received-greetings", "com.immomo.momo", "task-1",
+            row.nameKey, "a".repeat(64), null)
+        check(work.select(list, listOf(old))?.row?.name == "用户2")
+        val bound = old.copy(contactId = "id-0001")
+        val selected = checkNotNull(work.select(list, listOf(bound)))
+        check(selected.row.name == "用户1" && selected.visit == bound)
+        check(work.select(list, listOf(bound, bound.copy(taskId = "task-2")))?.row?.name == "用户2")
     }
 }

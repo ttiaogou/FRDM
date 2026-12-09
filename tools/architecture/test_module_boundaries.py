@@ -516,6 +516,9 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("app/src/main/Other.kt", "val ai = AiModelSystem.forProcess(context)"),
             ("business/example/Example.kt", "val data: ConversationReplies"),
             ("transactions/message/MessageTransaction.kt", "val data: ConversationVisits"),
+            ("transactions/message/MessageTransaction.kt", "val data: VisitRounds"),
+            ("business/private-messages/main/PrivateMessagesBusiness.kt", "val data: VisitRounds"),
+            ("runtime/control/PublicRuntimeImpl.kt", "val checkpoint: VisitRoundCheckpoint"),
             ("business/example/Example.kt", "val ocr: OcrManagement"),
             ("message/api/MessageParser.kt", "val ocr = OcrManager.shared(context, 1)"),
             ("app/src/main/Other.kt", "val host: OcrPluginHost"),
@@ -532,6 +535,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         allowed = {
             "transactions/message/MessageTransaction.kt": "val ai: AiReplyGenerator; val data: ConversationReplies; val ocr: OcrRecognition",
             "business/example/Example.kt": "val visits: ConversationVisits",
+            "business/received-greetings/main/ReceivedGreetingsBusiness.kt": "val visits: VisitRounds; val round: VisitRoundCheckpoint",
             "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt": "val manager: OcrManagement",
             verify.RUNTIME_HOST: "ocrOwner.startBackgroundPreflight()",
         }

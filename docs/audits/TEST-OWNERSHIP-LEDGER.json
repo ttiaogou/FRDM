@@ -464,7 +464,9 @@
         "visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates",
         "directConversationUsesPeerIdentityWithoutLoginAndPreservesLegacyPartition",
         "unknownUnreadVisitPersistsAndVersionSixExactCountsStillDecode",
-        "explicitLatestIncomingRowReconcilesWithoutInventingAnUnreadCount"
+        "explicitLatestIncomingRowReconcilesWithoutInventingAnUnreadCount",
+        "roundCheckpointAndCompletedVisitCommitAtomicallyAcrossRestartAndLostAcknowledgement",
+        "roundCodecReadsLegacyV7AndProtectsReferencedCompletedTaskUntilVisitRetired"
       ]
     },
     {
@@ -587,7 +589,12 @@
         "enabledConditionsAreInclusiveAndUnknownNeverBecomesZero",
         "numericBadgeAndConflictingMarkersKeepSharedUnreadMeaning",
         "normalRoundStopsAtFiveOrActualBottomAndZeroHasNoCountLimit",
-        "skippedReadAndFilteredRowsNeverOpenAndUnknownSendDoesNotCount"
+        "skippedReadAndFilteredRowsNeverOpenAndUnknownSendDoesNotCount",
+        "interruptedRoundRestoresOriginalFivePersonTargetAndCountsRemainingTwo",
+        "normalTraversalRestoresReadVisitWithoutPrioritySearchOrDuplicateSend",
+        "durableCountLostAcknowledgementReloadsWithoutOpeningAnotherConversation",
+        "pendingVisitNotEncounteredIsRetainedAndClosingRoundDoesNotRestart",
+        "changedPreviewRequiresVerifiedBindingAndUnboundOrAmbiguousNameIsNotRecovered"
       ]
     },
     {
