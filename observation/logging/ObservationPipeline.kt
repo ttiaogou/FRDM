@@ -55,7 +55,8 @@ internal class ObservationPipeline(
         val contents: Map<String, ByteArray>,
         val encoded: ByteArray,
         val repeatRecord: ObservationRecord? = null,
-        val nodeEvidence: (() -> ByteArray)? = null
+        val nodeEvidence: (() -> ByteArray)? = null,
+        val terminalEvents: List<ObservationEvent> = emptyList()
     )
 
     private var payloadBytes = 0L
@@ -211,23 +212,16 @@ internal class ObservationPipeline(
                     nodeEvidence = nodeEvidence.takeIf { keepNodes }
                 )
                 if (previous != null) check(queue.remove(previous))
-                if (!queue.offer(pending)) {
-                    queueDrops++
-                    return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
-                }
+                // Boundary and generated terminal evidence occupy one queue entry.
+                // Each boundary can close at most MAX_ACTIVE incidents. No extra
+                // queue offer can fail after the boundary has been accepted.
+                preparedIncident.commit()
+                val terminals = incidents.finishBoundary(event)
+                check(queue.offer(pending.copy(terminalEvents = terminals)))
                 payloadBytes += contentSize
                 if (previous == null) available.release()
-                sequence = nextSequence
-                preparedIncident.commit()
-                // The authority boundary is already accepted. Generated evidence uses the same bounded queue.
-                for (terminal in incidents.finishBoundary(event)) {
-                    sequence = terminal.sequence
-                    val bytes = ObservationCodec.encodeLine(terminal)
-                    if (queue.offer(Pending(terminal, false, emptyMap(), bytes))) {
-                        accepted++
-                        available.release()
-                    } else queueDrops++
-                }
+                sequence = terminals.lastOrNull()?.sequence ?: nextSequence
+                accepted += terminals.size
                 if (previous == null && pending.normal) normalQueued++
                 accepted++
                 queueHighWater = maxOf(queueHighWater, queue.size)
@@ -245,7 +239,8 @@ internal class ObservationPipeline(
 
     /** Same ordered timeline for internal evidence reads and incident context. Caller holds lock. */
     private fun timelineLocked(): List<ObservationEvent> =
-        (recent.map { it.first } + queue.map { it.event } + listOfNotNull(inFlight?.event))
+        (recent.map { it.first } + queue.flatMap { listOf(it.event) + it.terminalEvents } +
+            inFlight?.let { listOf(it.event) + it.terminalEvents }.orEmpty())
             .distinctBy { it.sequence }
             .sortedBy { it.sequence }
 
@@ -342,6 +337,7 @@ internal class ObservationPipeline(
                     persistEvent(event, pending.normal,
                         if (attachment.sha256 != null && bytes != null) mapOf("node-tree" to bytes) else emptyMap())
                 }
+                pending.terminalEvents.forEach { persistEvent(it, normal = false) }
                 synchronized(lock) {
                     payloadBytes -= pending.contents.values.sumOf { it.size.toLong() };
                     inFlight = null
@@ -369,8 +365,8 @@ internal class ObservationPipeline(
             }
             synchronized(lock) {
                 accepting = false
-                if (!drainedNormally) storageDrops += queue.sumOf { it.event.repeat?.count?.toLong() ?: 1L } +
-                    (inFlight?.event?.let { it.repeat?.count?.toLong() ?: 1L } ?: 0L)
+                if (!drainedNormally) storageDrops += queue.sumOf { (it.event.repeat?.count?.toLong() ?: 1L) + it.terminalEvents.size } +
+                    (inFlight?.let { (it.event.repeat?.count?.toLong() ?: 1L) + it.terminalEvents.size } ?: 0L)
                 queue.clear()
                 payloadBytes = 0
                 inFlight = null
