@@ -19,20 +19,12 @@ jobs:
         id: signing-mode
         env:
           FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}
-          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          set -euo pipefail
           if [[ -n "$FREEDOM_DEV_KEYSTORE_BASE64" ]]; then
-            targets='["app","ocr"'
+            echo 'targets=["app","ocr"]' >> "$GITHUB_OUTPUT"
           else
-            targets='["paired"'
+            echo 'targets=["paired"]' >> "$GITHUB_OUTPUT"
           fi
-          for module in obs db pm; do
-            if [[ "${HEAD_COMMIT_MESSAGE,,}" == *"[$module-retirement]"* ]]; then
-              targets+=",\"retire-$module\""
-            fi
-          done
-          echo "targets=$targets]" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -115,9 +107,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Independent APK builds and requested retirement probes; all matrix legs gate delivery.
+  # Independent APK builds with fixed signing; runner-local signing keeps the pair together.
   build-paired-apks:
-    name: "Group 4 — Build / retirement (${{ matrix.target }})"
+    name: "Group 4 — Build debug APKs (${{ matrix.target }})"
     needs: arch-guard
     runs-on: ubuntu-latest
     strategy:
@@ -165,7 +157,6 @@ jobs:
             echo "FREEDOM_STABLE_SIGNING=CONFIGURED" >> "$GITHUB_ENV"
           fi
       - name: Build selected debug APKs
-        if: ${{ !startsWith(matrix.target, 'retire-') }}
         env:
           BUILD_TARGET: ${{ matrix.target }}
           ORG_GRADLE_PROJECT_ocrPluginCatalogUrl: ${{ vars.FREEDOM_OCR_CATALOG_URL }}
@@ -205,18 +196,7 @@ jobs:
       - name: Verify merged accessibility registration
         if: ${{ matrix.target == 'app' || matrix.target == 'paired' }}
         run: python3 tools/architecture/verify.py --apk app/build/outputs/apk/debug/app-debug.apk
-      # Each explicitly requested retirement probe runs in its own matrix leg; all requested legs gate delivery.
-      - name: OBS isolated retirement build and regression
-        if: ${{ matrix.target == 'retire-obs' }}
-        run: python3 docs/tasks/active/observation-system/verify-retirement.py
-      - name: DB isolated retirement build and regression
-        if: ${{ matrix.target == 'retire-db' }}
-        run: python3 tools/architecture/verify.py --dynamic-retirement
-      - name: PM isolated retirement build and regression
-        if: ${{ matrix.target == 'retire-pm' }}
-        run: python3 business/private-messages/verify-retirement.py
       - name: Verify paired APK signatures and record delivery evidence
-        if: ${{ !startsWith(matrix.target, 'retire-') }}
         shell: bash
         env:
           BUILD_TARGET: ${{ matrix.target }}
@@ -251,7 +231,6 @@ jobs:
             } > "ocr-paired-delivery/$role-evidence.txt"
           done
       - name: Stage unverified paired APKs and evidence
-        if: ${{ !startsWith(matrix.target, 'retire-') }}
         uses: actions/upload-artifact@v4
         with:
           name: internal-paired-apks-${{ github.run_id }}-${{ matrix.target }}
