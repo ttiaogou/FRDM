@@ -1,5 +1,12 @@
 # Main 检查点
 
+## CAP-R3 重复验证收敛（组合候选 CI_PENDING）
+- R2 8a7a59fd CI 48398078066 success；最新 Main e7f58648 CI 48398077085 success，整合父树 f5f35c57f20676068b7a36d88e0e9c4d006998fa，保留 CAP-G1～G4 及最新第12节授权修订，不恢复遮挡检查、目标窗口替代搜索、第三读取槽或旧截图线程。组合 CI_PENDING；T14 在 R5，真机 NOT_RUN。
+- AccessibilityTypes.readFaultScreenshot 原连续 status()/sameCaptureScope 重复读取及向 captureWindow 传递同一平台谓词：复用一次前状态与一次后状态，底层 Client.captureWindow 唯一负责实际平台边界的 scope 检查；保留历史权限/配置拒绝原因、明确目标包名/窗口、实际前后状态检查、原错误码；后状态失去 scope 时释放成功/部分图像，不将真实平台失败改写成其他原因。ScreenshotCapture 与 WindowQuery 前后实际窗口/范围/回调/资源保护及共享截图槽不动。
+- PublicRuntimeImpl.capturePage 原 isPageCurrent→status→isPageCurrent 重复读取，收敛原谓词为同一锁内返回已核验 status，isPageCurrent 复用；实际派发前后的写权/新鲜页面/未决动作保护不变。FreedomApplication 复用既有未知事件归属检查至有事务归属的显式故障截图，落实用户方案A（原事务结束则丢弃图片、不冒充现场）；保留未知事件已取得的旧节点，阈值原检查不变，无新增权威状态。
+- Runtime 锁并非重复验证：同一权威状态的实际同步读取不可安全删除。factLocked 同步提交观测记录时持锁的间接等待仍存在；须在后续采集/日志执行隔离时以原责任位置核实解决，不引入平行运行状态或绕过必要归属保护。本阶段未宣称彻底解耦。R4 还须处理采集后 parent.join、加工与结果提交占用采集槽。
+- 新增 A04 一项（原真实故障入口两次边界读取、原错误码、连接变化与陈旧拒绝），现有 G2/A04、R1/R2 及业务原断言保留。AGENTS、00/01/02/03/04/11/12/13/14/15 与治理规则无新增冲突；不修改规范，未施工 NODE-R1。
+
 ## CAP-R1/R2 与 Main CAP-G1～G4 整合
 - Main e7f586487aa8be30ced7f267c7db870136f83b71 CI 48398077085 success；工作候选 8a7a59fdfae745c7a61fa55652946b1a081185ec CI 48398078066 success。保留双方有效生产、测试和治理成果：G1 窗口来源标识及遮挡退役、G2 指定窗口不搜索、G3 最终拒绝诊断、G4 枚举及第三读取槽退役；R1 三类取证入口先发起采集，R2 单线程无排队、退役外层4秒等待。合并不重新建设或恢复旧接口，不含临时 workflow。组合 CI_PENDING，真机 NOT_RUN。
 

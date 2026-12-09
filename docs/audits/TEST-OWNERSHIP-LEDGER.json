@@ -209,6 +209,7 @@
         "reconnectionReplacesSubscriptionAndRejectsOldLease",
         "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage",
         "faultScreenshotUsesOnlySuppliedWindowAndNeverSearchesOrRetries",
+        "faultCaptureReusesBoundaryStatusWithoutRepeatingPlatformGuard",
         "unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery",
         "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes"
       ]

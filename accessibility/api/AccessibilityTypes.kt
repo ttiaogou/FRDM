@@ -343,7 +343,6 @@ fun AccessibilityClient.readFaultScreenshot(
     fun missing(reason: ReadRejection, stage: CaptureStage = CaptureStage.FAULT_SCOPE) =
         AccessibilityFaultScreenshot(null, AccessibilityReadResult.Rejected(reason, captureStage = stage))
     val scope = context.status ?: return missing(ReadRejection.STALE)
-    fun current() = status().sameCaptureScope(scope, CapturePurpose.FAULT_EVIDENCE)
     val rejection = when {
         scope.authorization == AccessibilityAuthorization.UNKNOWN -> ReadRejection.AUTHORIZATION_UNKNOWN
         scope.authorization != AccessibilityAuthorization.GRANTED -> ReadRejection.NOT_AUTHORIZED
@@ -354,25 +353,38 @@ fun AccessibilityClient.readFaultScreenshot(
         else -> null
     }
     if (rejection != null) return missing(rejection)
-    if (!current()) return missing(ReadRejection.STALE)
+    val purpose = CapturePurpose.FAULT_EVIDENCE
+    val started = status()
+    if (!started.sameCaptureScope(scope, purpose)) return missing(ReadRejection.STALE)
     val window = context.expectedWindow
         ?: return missing(ReadRejection.NO_WINDOW, CaptureStage.TARGET_WINDOW)
-    val purpose = CapturePurpose.FAULT_EVIDENCE
-    if (window.packageName != scope.target?.packageName || !current())
+    if (window.packageName != scope.target?.packageName)
         return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
-    val started = status()
     val delay = ((System.nanoTime() - context.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
     // Only the screenshot is acquired. Node evidence comes from already completed normal reads.
-    val image = try {
-        captureWindow(window, scope, window.bounds, purpose, ::current)
+    val captured = try {
+        // captureWindow owns live platform-scope checks at its actual execution
+        // boundaries. This read-only request has no additional business-write guard.
+        captureWindow(window, scope, window.bounds, purpose) { true }
     } catch (_: RuntimeException) {
         AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
             captureStage = CaptureStage.PLATFORM_REQUEST)
     }
     val finished = status()
+    val scopeRetained = finished.sameCaptureScope(scope, purpose)
+    // Reuse the final status for both image scope and historical page identity.
+    // Do not replace an actual platform rejection with another diagnostic.
+    val image = if (scopeRetained || captured is AccessibilityReadResult.Rejected) captured else {
+        when (captured) {
+            is AccessibilityReadResult.Success -> captured.value.close()
+            is AccessibilityReadResult.Partial -> captured.value.close()
+            is AccessibilityReadResult.Rejected -> Unit
+        }
+        AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.POST_CAPTURE)
+    }
     val exactPage = context.pageVersion?.takeIf {
-        scope.windowRevision == started.windowRevision &&
-            started.windowRevision == finished.windowRevision && current()
+        scopeRetained && scope.windowRevision == started.windowRevision &&
+            started.windowRevision == finished.windowRevision
     }
     return AccessibilityFaultScreenshot(window, image, exactPage, delay,
         started.windowRevision, finished.windowRevision)

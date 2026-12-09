@@ -323,22 +323,23 @@ class FreedomApplication : Application() {
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) {
-                    if (fact.kind == RuntimeFactKind.UNKNOWN_EVENT) {
-                        // The detached old snapshot is evidence even if the original
-                        // owner has ended. Never use a later task's pixels as its scene.
-                        fun originCurrent() = runtimeImpl.observationSceneContext(
-                            fact.generation, fact.taskId, fact.transactionId, context.occurredAtNanos) != null
-                        fun ended() = ObservationFaultScene(nodeReason = "ORIGIN_ENDED",
-                            screenshotReason = "ORIGIN_ENDED", priorNodes = fact.pageSnapshot?.nodes?.toObservationNode())
-                        if (!originCurrent()) ended() else {
-                            val scene = platform.readFaultScreenshot(context)
-                                .toObservationScene(fact.pageSnapshot, retainPrior = true)
-                            if (!originCurrent()) {
-                                scene.image?.close()
-                                ended()
-                            } else scene
-                        }
-                    } else platform.readFaultScreenshot(context).toObservationScene(fact.pageSnapshot)
+                    val unknown = fact.kind == RuntimeFactKind.UNKNOWN_EVENT
+                    // The existing origin check applies to both unknown events and
+                    // confirmed faults with an original transaction. No later task's pixels.
+                    val hasOrigin = unknown || fact.taskId != null || fact.transactionId != null
+                    fun originCurrent() = !hasOrigin || runtimeImpl.observationSceneContext(
+                        fact.generation, fact.taskId, fact.transactionId, context.occurredAtNanos) != null
+                    fun ended() = ObservationFaultScene(nodeReason = "ORIGIN_ENDED",
+                        screenshotReason = "ORIGIN_ENDED",
+                        priorNodes = fact.pageSnapshot?.takeIf { unknown }?.nodes?.toObservationNode())
+                    if (!originCurrent()) ended() else {
+                        val scene = platform.readFaultScreenshot(context)
+                            .toObservationScene(fact.pageSnapshot, retainPrior = unknown)
+                        if (!originCurrent()) {
+                            scene.image?.close()
+                            ended()
+                        } else scene
+                    }
                 }
             }, nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
                 // The snapshot is immutable. Conversion and privacy encoding run on the

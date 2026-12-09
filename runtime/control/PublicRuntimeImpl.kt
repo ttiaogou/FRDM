@@ -1258,15 +1258,19 @@ class PublicRuntimeImpl(
         )
     }
 
+    private fun currentPageStatus(
+        authorization: OperationAuthorization,
+        evidence: PageSnapshot
+    ): AccessibilityStatus? = synchronized(lock) {
+        val now = accessibility.status()
+        reconcileLocked(now)
+        now.takeIf { ownsLocked(authorization) && pendingAction == null && freshEvidenceLocked(evidence, now) }
+    }
+
     override fun isPageCurrent(
         authorization: OperationAuthorization,
         evidence: PageSnapshot
-    ): Boolean =
-        synchronized(lock) {
-            val now = accessibility.status()
-            reconcileLocked(now)
-            ownsLocked(authorization) && pendingAction == null && freshEvidenceLocked(evidence, now)
-        }
+    ): Boolean = currentPageStatus(authorization, evidence) != null
 
     override fun capturePage(
         authorization: OperationAuthorization,
@@ -1292,13 +1296,9 @@ class PublicRuntimeImpl(
             }
             return failure
         }
-        if (!isPageCurrent(authorization, evidence))
-            return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE,
+        val status = currentPageStatus(authorization, evidence)
+            ?: return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE,
                 captureStage = CaptureStage.READ_ADMISSION), null)
-        val status = accessibility.status()
-        if (!isPageCurrent(authorization, evidence))
-            return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE,
-                captureStage = CaptureStage.READ_ADMISSION), evidence)
         val result = accessibility.captureWindow(evidence.window, status, region) {
             isPageCurrent(authorization, evidence)
         }
