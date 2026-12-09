@@ -474,6 +474,7 @@
       "report": "transactions/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.transactions.message.MessageTransactionTest",
       "cases": [
+        "knownUnreadRangeCannotBeShortenedAfterDirectionUncertainty",
         "sendConfirmationRequiresNewStableOutgoingAfterExactTail",
         "verifiedOcrWrapOnlyJoinsIndependentCompleteLines",
         "sameTextIsNotConfirmationWithoutStableIdentityAndExactRevision",
@@ -511,6 +512,7 @@
       "report": "business/private-messages/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.business.privatemessages.PrivateMessagesBusinessTest",
       "cases": [
+        "returnedSelectionContinuesUpwardWhenVisibleContentChanges",
         "nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows",
         "listAvatarBelongsToItsOwnCompleteSelectedRow",
         "admissionUsesIndependentWorkspaceFingerprintsNotRowCompleteness",
