@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'ci/cap-01-node-capture-20261209']
   workflow_dispatch:
 
 permissions:
