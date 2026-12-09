@@ -2,8 +2,6 @@ package com.freedom.reading
 
 import kotlin.math.ceil
 import kotlin.math.ln1p
-import kotlin.math.ln
-import kotlin.math.roundToLong
 import kotlin.random.Random
 
 /** Null means unknown; zero means an observed absence. */
@@ -136,15 +134,18 @@ object ReadingPolicy {
         return ImageReadingPlan(total, actual, turns)
     }
 
-    /** Personal-feed reading budget; durations include the existing serial gesture allowance. */
-    fun personalListPlan(
-        count: Int,
+    /** The caller supplies the finite list reading budget; no business-specific time rule here.
+     * When both actions fit, prefer scrolling (70%) to opening a detail (30%).
+     * Durations include the existing serial gesture allowance.
+     */
+    fun listPlan(
+        totalMs: Long,
         swipeDurationMs: Long,
         clickDurationMs: Long,
         random: Random = Random.Default
     ): ListReadingPlan {
-        require(count > 10 && swipeDurationMs > 0 && clickDurationMs > 0)
-        val total = (10_000.0 + 8_000.0 * ln(count / 10.0)).roundToLong()
+        require(totalMs > 0 && swipeDurationMs > 0 && clickDurationMs > 0)
+        val total = totalMs
         val eligible = listOf(ListReadingAction.SWIPE to swipeDurationMs, ListReadingAction.CLICK to clickDurationMs)
             .filter { (_, duration) -> duration < total - 1 }
         if (eligible.isEmpty()) return ListReadingPlan(total, emptyList())
@@ -154,7 +155,12 @@ object ReadingPolicy {
         val actions = mutableListOf<Pair<ListReadingAction, Long>>()
         var remaining = total - 1
         repeat(requested) {
-            val next = eligible.filter { it.second < remaining }.randomOrNull(random) ?: return@repeat
+            val available = eligible.filter { it.second < remaining }
+            val next = when (available.size) {
+                0 -> return@repeat
+                1 -> available.single()
+                else -> if (random.nextInt(100) < 70) available.first() else available.last()
+            }
             actions += next
             remaining -= next.second + 1
         }

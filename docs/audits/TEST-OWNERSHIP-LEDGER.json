@@ -566,7 +566,8 @@
         "commentDecisionUsesSameScore",
         "verticalBudgetAndRandomTiming",
         "imageBoundsAndUniqueReadingCount",
-        "personalListBudgetIsLogarithmicAndActionPlanIsFinite"
+        "listActionPlanUsesCallerBudgetAndRemainsFinite",
+        "listActionWeightsApplyWhenBothFitWithoutForcedAlternation"
       ]
     },
     {
@@ -601,6 +602,7 @@
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",
         "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
         "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime",
+        "personalListBudgetIsLogarithmic",
         "detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers",
         "imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable",
         "captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops",

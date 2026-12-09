@@ -502,9 +502,9 @@ class DynamicReadingTest {
 
     private inner class PersonalHarness(firstAction: ListReadingAction) {
         private val seed = (0..1000).first {
-            ReadingPolicy.personalListPlan(18, 1800L, 1000L, Random(it)).actions.firstOrNull()?.action == firstAction
+            ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(it)).actions.firstOrNull()?.action == firstAction
         }
-        val plan = ReadingPolicy.personalListPlan(18, 1800L, 1000L, Random(seed))
+        val plan = ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(seed))
         var now = 1000L
         var selected = false
         var entryStatus = GestureStatus.COMPLETED
@@ -662,6 +662,15 @@ class DynamicReadingTest {
         checkNotNull(h.callback)(owner, ChildResult(ChildResult.Status.COMPLETED, true))
         h.advance()
         check(h.grants == 1)
+    }
+
+    @Test fun personalListBudgetIsLogarithmic() {
+        val counts = listOf(11, 20, 50, 100, 500, 1000)
+        val expected = listOf(10762L, 15545L, 22876L, 28421L, 41296L, 46841L)
+        for ((count, budget) in counts.zip(expected)) {
+            check(kotlin.math.abs(personalListReadingTime(count) - budget) <= 1)
+        }
+        check(runCatching { personalListReadingTime(10) }.isFailure)
     }
 
     @Test fun personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime() {

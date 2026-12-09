@@ -13,6 +13,8 @@ import com.freedom.transactions.profile.personalDynamicTab
 import com.freedom.transactions.profile.profileAboutTab
 import com.freedom.transactions.profile.profileShell
 import java.util.UUID
+import kotlin.math.ln
+import kotlin.math.roundToLong
 import kotlin.random.Random
 
 /** Profile tab owns this list. The hidden sibling profile list and nested media lists are not it. */
@@ -64,6 +66,12 @@ internal class ListActiveTime {
     fun resume(now: Long) { if (start == null) start = now }
     fun pause(now: Long) { accumulated = elapsed(now); start = null }
     fun elapsed(now: Long): Long = accumulated + (start?.let { (now - it).coerceAtLeast(0L) } ?: 0L)
+}
+
+/** Personal dynamic count is a business-specific time basis, not a public algorithm input. */
+internal fun personalListReadingTime(count: Int): Long {
+    require(count > 10)
+    return (10_000.0 + 8_000.0 * ln(count / 10.0)).roundToLong()
 }
 
 /** A profile-owned visit; never a registered main business. */
@@ -140,7 +148,7 @@ internal class PersonalDynamicTransaction(
                 finish(auth)
                 return
             }
-            plan = ReadingPolicy.personalListPlan(count, 1800L, 1000L, random)
+            plan = ReadingPolicy.listPlan(personalListReadingTime(count), 1800L, 1000L, random)
         }
         val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
             ?.takeIf { runtime.isPageCurrent(auth, it) }
