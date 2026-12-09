@@ -45,7 +45,12 @@ class NearbyPageTest {
     ) = NodeSnapshot(kind, id?.let { "com.immomo.momo:id/$it" }, text, null, bounds,
         visible, clickable, children, truncated, enabled = enabled, selected = selected, scrollable = scrollable)
 
-    private fun tab(label: String, active: Boolean) = node("ActionBar\$Tab", selected = active,
+    private fun tab(label: String, active: Boolean) = node("ActionBar\$Tab", selected = active, clickable = true,
+        bounds = when (label) {
+            "动态" -> ScreenBounds(10, 56, 126, 156)
+            "附近" -> ScreenBounds(126, 56, 242, 156)
+            else -> ScreenBounds(242, 56, 395, 156)
+        },
         children = listOf(node("RelativeLayout", children = listOf(
             node("ViewGroup", "tab_title_scale_layout", children = listOf(
                 node("TextView", "tab_title", label, selected = active)
@@ -79,7 +84,10 @@ class NearbyPageTest {
         val home = node("ViewGroup", "home_page_layout", children = listOf(pager, appBar))
         val bottom = node("FrameLayout", "maintab_bottom_container", children = listOf(
             node("LinearLayout", "tabwidget", children = listOf(
-                node("FrameLayout", "maintab_layout_nearby", selected = mainSelected)
+                node("FrameLayout", "maintab_layout_nearby", selected = mainSelected, clickable = true,
+                    bounds = ScreenBounds(0, 1486, 144, 1600), children = listOf(
+                        node("TextView", "tab_item_tv_label", "首页", selected = mainSelected)
+                    ))
             ))
         ))
         return node("FrameLayout", children = listOf(home, bottom))
@@ -184,11 +192,11 @@ class NearbyPageTest {
                 "refreshPage" -> AccessibilityReadResult.Success(snapshot)
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "reportPageFact" -> {
-                    check(args[0] === lease && args[1] == "NEARBY_END_NAVIGATION_AUTHORITY_UNAVAILABLE" && args[2] == false)
+                    check(args[0] === lease && args[2] == false)
                     endingFacts++
                     Unit
                 }
-                "submitAction" -> {
+                "submitAction", "submitClosingNavigation" -> {
                     check(args[0] === lease && args[1] == snapshot.version)
                     val request = args[2] as GestureIntentRequest
                     requests += request
@@ -246,7 +254,8 @@ class NearbyPageTest {
         business.execute(lease)
         if (expireDuringChild) {
             business.execute(lease)
-            check(requests.size == 1 && grants == 1 && endingFacts == 1)
+            check(requests.size == 2 && grants == 1 && endingFacts == 0)
+            check(requests.last().intent is GestureIntent.Tap)
         } else {
             check(requests.size == 2 && endingFacts == 0)
         }
@@ -267,7 +276,7 @@ class NearbyPageTest {
                 "isPageCurrent" -> args[0] === lease && args[1] === snapshot
                 "refreshPage" -> AccessibilityReadResult.Success(snapshot)
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
-                "submitAction" -> {
+                "submitAction", "submitClosingNavigation" -> {
                     val request = args[2] as GestureIntentRequest
                     requests += request
                     ActionResult.Submitted(request.id)
@@ -293,7 +302,20 @@ class NearbyPageTest {
         snapshot = initial.copy(version = 2L)
         business.execute(lease)
         business.execute(lease)
-        check(requests.size == 1 && facts == 1)
+        check(requests.size == 2 && facts == 0 && requests.last().intent is GestureIntent.Tap)
+        val first = requests.last()
+        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
+            GestureResult(first.id, GestureStatus.COMPLETED)))
+        business.execute(lease)
+        check(requests.size == 2)
+        snapshot = page(nearby(active = "动态")).copy(version = 3L)
+        business.execute(lease)
+        check(requests.size == 3)
+        val second = requests.last().intent as GestureIntent.DoubleTap
+        check(second.targetBounds.left == 0 && second.targetBounds.top == 1486 &&
+            second.targetBounds.right == 144 && second.targetBounds.bottom == 1600)
+        business.execute(lease)
+        check(requests.size == 3)
     }
 
     // Both supplied child pages use the personal root and its own pager, not the home shell.

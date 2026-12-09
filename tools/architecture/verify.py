@@ -716,7 +716,7 @@ def runtime_capability_boundary(root, paths):
         "PageAccess": {"refreshPage", "isCurrent"},
         "EditorRuntime": {"operateEditor"},
         "CaptureRuntime": {"capturePage"},
-        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "reportPageFact", "reportWaitFact", "gestureCoordinates"},
+        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "submitClosingNavigation", "reportPageFact", "reportWaitFact", "gestureCoordinates"},
     }.items():
         match = re.search(r"\binterface\s+" + contract + r"\b[^{}]*\{([^{}]*)\}", api, re.S)
         assert match is not None, f"Missing runtime capability: {contract}"
@@ -745,6 +745,8 @@ def runtime_capability_boundary(root, paths):
             assert not re.search(r"\bPublicRuntime\b", code), f"Business capability bypass: {path}"
         if path.startswith("business/"):
             assert not re.search(r"\boverride\s+val\s+automatic\b", code), f"Production business cannot opt out of execution: {path}"
+        if path != "business/nearby-browse/main/NearbyBrowseBusiness.kt":
+            assert not re.search(r"\bsubmitClosingNavigation\b", code), f"Unapproved closing-navigation consumer: {path}"
         if path != RUNTIME_HOST:
             assert not re.search(r"\b(?:PageAccess|PageEvidence)\b", code), f"Direct shared runtime base capability bypass: {path}"
 

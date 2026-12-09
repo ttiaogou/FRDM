@@ -399,6 +399,112 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun closingNavigationRetainsOnlyDeclaredContinuationAndCompletesOnFreshDestination() {
+        val source = RuntimePageObservationTest.Source()
+        source.rootId = "first-page"
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        var listener: GestureListener? = null
+        val engine = object : GestureApi {
+            override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                listener = callback
+                return true
+            }
+            override fun cancel(id: String) = false
+            override fun close() = Unit
+        }
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            runtime.bindGestureHost(source.state.connectionGeneration, engine)
+            val first = Business("first") { it.nodes.viewId == "first-page" }
+            val second = Business("second") { it.nodes.viewId == "second-page" }
+            val third = Business("third") { it.nodes.viewId == "third-page" }
+            runtime.register(first)
+            runtime.register(second)
+            runtime.register(third)
+            runtime.start()
+            await { first.pages.isNotEmpty() && second.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+            val a = ScreenRect(10, 10, 30, 30)
+            val z = ScreenRect(40, 40, 60, 60)
+            val context = GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0))
+            val tap = GestureIntentRequest("closing-first", GestureIntent.Tap(a, a, 90), context)
+            val double = GestureIntentRequest("closing-second", GestureIntent.DoubleTap(z, z, 90, 150), context)
+            val locate: (PageSnapshot) -> ScreenBounds? = {
+                if (it.nodes.viewId == "second-page") ScreenBounds(40, 40, 60, 60) else null
+            }
+            assertTrue(runtime.submitClosingNavigation(root, first.version(), double, second.id, locate) is ActionResult.Rejected)
+            assertEquals(ActionResult.Submitted(tap.id), runtime.submitClosingNavigation(root, first.version(), tap, second.id, locate))
+            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(tap, a, 0) { true })
+            source.rootId = "second-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event()
+            listener!!.onResult(GestureResult(tap.id, GestureStatus.COMPLETED))
+            await { first.pages.last().nodes.viewId == "second-page" }
+            assertTrue(runtime.isCurrent(root))
+            assertTrue(runtime.requestAdmission(second.id) is Admission.Rejected)
+            assertNull(runtime.authorizeChild(root, first.version(), Transaction("forbidden")) { _, _ -> })
+            assertTrue(runtime.submitAction(root, first.version(), double) is ActionResult.Rejected)
+            val wrong = double.copy(id = "wrong-control", intent = GestureIntent.DoubleTap(a, a, 90, 150))
+            assertTrue(runtime.submitClosingNavigation(root, first.version(), wrong, second.id, locate) is ActionResult.Rejected)
+            assertEquals(ActionResult.Submitted(double.id), runtime.submitClosingNavigation(root, first.version(), double, second.id, locate))
+            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(double, z, 0) { true })
+            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(double, z, 1) { true })
+            listener!!.onResult(GestureResult(double.id, GestureStatus.COMPLETED))
+            await { second.pages.last().nodes.viewId == "second-page" && !runtime.isCurrent(root) }
+            assertEquals(RuntimeRoundOutcome.COMPLETE, facts.single {
+                it.kind == RuntimeFactKind.OWNERSHIP_RELEASED && it.reason == "CLOSING_NAVIGATION_COMPLETE"
+            }.roundOutcome)
+            assertTrue(runtime.requestAdmission(second.id) is Admission.Granted)
+        }
+    }
+
+    @Test fun closingNavigationDoesNotHoldUnrelatedPageOrSurviveStop() {
+        for (stop in listOf(false, true)) {
+            val source = RuntimePageObservationTest.Source()
+            source.rootId = "first-page"
+            var listener: GestureListener? = null
+            val engine = object : GestureApi {
+                override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                    listener = callback
+                    return true
+                }
+                override fun cancel(id: String) = false
+                override fun close() = Unit
+            }
+            PublicRuntimeImpl(source).use { runtime ->
+                runtime.bindGestureHost(source.state.connectionGeneration, engine)
+                val first = Business("first") { it.nodes.viewId == "first-page" }
+                val second = Business("second") { it.nodes.viewId == "second-page" }
+                val third = Business("third") { it.nodes.viewId == "third-page" }
+                runtime.register(first)
+                runtime.register(second)
+                runtime.register(third)
+                runtime.start()
+                await { first.pages.isNotEmpty() }
+                val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+                val rect = ScreenRect(10, 10, 30, 30)
+                val request = GestureIntentRequest("closing", GestureIntent.Tap(rect, rect, 90),
+                    GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+                assertTrue(runtime.submitClosingNavigation(root, first.version(), request, second.id) {
+                    ScreenBounds(10, 10, 30, 30)
+                } is ActionResult.Submitted)
+                assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { true })
+                if (stop) {
+                    runtime.stop()
+                    listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+                } else {
+                    source.rootId = "third-page"
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    source.event()
+                    listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+                    await { third.pages.last().nodes.viewId == "third-page" }
+                    assertTrue(runtime.requestAdmission(third.id) is Admission.Granted)
+                }
+                assertFalse(runtime.isCurrent(root))
+            }
+        }
+    }
+
     @Test fun nestedChildReturnsOnlyToItsDirectParentWithoutReadmission() {
         val source = RuntimePageObservationTest.Source()
         PublicRuntimeImpl(source).use { runtime ->

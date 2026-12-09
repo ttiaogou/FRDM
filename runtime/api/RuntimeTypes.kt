@@ -298,6 +298,17 @@ interface PublicRuntime : PageAccess {
         request: GestureIntentRequest
     ): ActionResult
 
+    /** One root-owned closing route: tap, then a fresh target-bound double tap on the
+     * declared destination. No independent lease, child, or general write authority there.
+     * The runtime commits the handoff only after both actual receipts and destination evidence. */
+    fun submitClosingNavigation(
+        lease: OperationLease,
+        pageVersion: Long,
+        request: GestureIntentRequest,
+        destinationBusinessId: String,
+        locateContinuation: (PageSnapshot) -> ScreenBounds?
+    ): ActionResult = ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
+
     /** The calling transaction owns the reported fact; a missing page condition is not itself a fault. */
     fun reportPageFact(
         authorization: OperationAuthorization,

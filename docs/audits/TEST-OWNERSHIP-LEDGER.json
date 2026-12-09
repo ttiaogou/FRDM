@@ -249,7 +249,9 @@
         "continuationRejectsTopologyChangeDuringFinalValidation",
         "establishedChildGestureSurvivesContentButHandoffWaitsForPhysicalDrain",
         "sameLeafMayChooseDifferentActionDuringUndispatchedBackoff",
-        "handoffReportsFinishedRoundOnlyForCurrentRootWithoutOutstandingChild"
+        "handoffReportsFinishedRoundOnlyForCurrentRootWithoutOutstandingChild",
+        "closingNavigationRetainsOnlyDeclaredContinuationAndCompletesOnFreshDestination",
+        "closingNavigationDoesNotHoldUnrelatedPageOrSurviveStop"
       ]
     },
     {

@@ -56,6 +56,33 @@ internal object NearbyPage {
 
     private fun NodeSnapshot.usable() = visibleToUser && enabled && bounds.valid()
 
+    /** Only navigation controls; destination business keeps its own admission authority. */
+    fun dynamicControl(page: PageSnapshot): ScreenBounds? {
+        if (!matches(page)) return null
+        val home = page.nodes.nodes().singleOrNull { it.id("home_page_layout") } ?: return null
+        val tabs = home.nodes().singleOrNull { it.id("tablayout_id") } ?: return null
+        val tab = tabs.nodes().singleOrNull { it.kind("ActionBar\$Tab") && it.clickable && it.usable() &&
+            it.nodes().any { title -> title.id("tab_title") && title.text == "动态" && title.visibleToUser }
+        } ?: return null
+        return tab.bounds.takeIf { tabs.bounds.contains(it) && page.window.bounds.contains(it) }
+    }
+
+    fun homeControl(page: PageSnapshot): ScreenBounds? {
+        if (page.partialReason != null || !page.window.isActive || page.window.packageName != MOMO ||
+            page.nodes.nodes().any { it.truncated }) return null
+        val home = page.nodes.nodes().singleOrNull { it.id("home_page_layout") && it.kind("ViewGroup") } ?: return null
+        val tabs = home.nodes().singleOrNull { it.id("tablayout_id") } ?: return null
+        val selected = tabs.nodes().singleOrNull { it.id("tab_title") && it.kind("TextView") && it.selected }
+            ?: return null
+        if (selected.text != "动态") return null
+        val bottom = page.nodes.nodes().singleOrNull { it.id("maintab_bottom_container") } ?: return null
+        val control = bottom.nodes().singleOrNull { it.id("maintab_layout_nearby") && it.kind("FrameLayout") &&
+            it.selected && it.clickable && it.usable() &&
+            it.nodes().any { label -> label.id("tab_item_tv_label") && label.text == "首页" && label.visibleToUser }
+        } ?: return null
+        return control.bounds.takeIf { bottom.bounds.contains(it) && page.window.bounds.contains(it) }
+    }
+
     internal data class Advertisement(val close: ScreenBounds?)
 
     internal data class ListContent(
