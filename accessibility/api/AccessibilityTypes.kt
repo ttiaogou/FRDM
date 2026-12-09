@@ -29,7 +29,9 @@ data class AccessibilityStatus(
     val configurationGeneration: Long,
     val configurationApplied: Boolean,
     /** Raw platform evidence revision; not a business page identity. */
-    val windowRevision: Long = 0L
+    val windowRevision: Long = 0L,
+    /** Window/state signals, not ordinary content events or business identity. */
+    val windowTopologyRevision: Long = 0L
 )
 
 data class NormalizedAccessibilityEvent(

@@ -19,11 +19,14 @@ fun interface GestureListener {
     fun onDrained(id: String) = Unit
 }
 
-/** Host authorization of the exact queued request, checked at each actual dispatch. */
+/** Host authorization of the exact queued request, checked at each actual dispatch.
+ * Segment zero is the first dispatch; a positive index comes only from the physical
+ * adapter after the previous retained pointer's completed receipt. */
 fun interface GestureRequestGuard {
     fun dispatchIfAllowed(
         request: GestureIntentRequest,
         trajectoryBounds: ScreenRect,
+        segmentIndex: Int,
         action: () -> Boolean
     ): Boolean
 }
@@ -46,5 +49,5 @@ interface GestureApi : AutoCloseable {
 /** The caller owns permission and current target evidence. Invoke the supplied action at most
  * once, synchronously, within the caller's authorization boundary. Never defer or retain it. */
 internal fun interface GestureDispatchGuard {
-    fun dispatchIfAllowed(action: () -> Boolean): Boolean
+    fun dispatchIfAllowed(segmentIndex: Int, action: () -> Boolean): Boolean
 }

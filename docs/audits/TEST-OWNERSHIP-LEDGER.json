@@ -33,7 +33,8 @@
         "boundedWaitsRejectInvalidProfiles",
         "queuedCancellationAndPlatformReceiptKeepExecutionSerial",
         "unknownReceiptKeepsPhysicalSlotUntilLateTerminalDrain",
-        "trajectoryBoundsIncludeControlPointsAndEveryStroke"
+        "trajectoryBoundsIncludeControlPointsAndEveryStroke",
+        "continuationGuardRejectsSkippedAndDuplicatePhysicalSegments"
       ]
     },
     {
@@ -207,7 +208,9 @@
         "persistentAutomaticRejectionCapturesReadOnlySceneBeforeAnyLease",
         "newBudgetRejectionsRequestFaultEvidenceBeforeAdmission",
         "differentMainPageRevokesRootAndChildButUnknownPageDoesNot",
-        "undispatchedAutomaticActionsUseBoundedRetryDespiteWindowEvents"
+        "undispatchedAutomaticActionsUseBoundedRetryDespiteWindowEvents",
+        "continuousDispatchKeepsOriginalReservationAcrossContentRefresh",
+        "continuationRejectsTopologyChangeDuringFinalValidation"
       ]
     },
     {
