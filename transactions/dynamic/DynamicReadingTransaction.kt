@@ -147,7 +147,16 @@ internal class DynamicReadingTransaction(
                         val progressed = if (p.kind == Kind.HORIZONTAL)
                             surface.position?.current == p.expectedImage && surface.position?.total == p.before?.position?.total
                         else surface.progress != p.before?.progress
-                        if (!progressed && clock() < deadline && !surface.bottom && !stable(p, page)) return 250L
+                        if (!progressed && clock() < deadline && !surface.bottom) {
+                            if (!stable(p, page)) return 250L
+                            if (status == GestureStatus.COMPLETED) {
+                                val unchanged = if (p.kind == Kind.HORIZONTAL)
+                                    surface.position == p.before?.position
+                                else surface.progress == p.before?.progress
+                                if (unchanged) runtime.reportPageFact(auth,
+                                    "DYNAMIC_${p.kind.name}_NO_PROGRESS", faultConfirmed = true)
+                            }
+                        }
                         // A dispatched or unresolved action occupies its time slot, not a
                         // successful page turn. Never replay it to make up missing progress.
                         index++

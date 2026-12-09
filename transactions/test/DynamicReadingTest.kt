@@ -170,6 +170,7 @@ class DynamicReadingTest {
         var outcome: ChildResult? = null
         var modifyDetail: (NodeSnapshot) -> NodeSnapshot = { it }
         val faults = mutableListOf<String>()
+        val confirmedFaults = mutableListOf<String>()
         val requests = mutableListOf<GestureIntentRequest>()
         var swipeStatus = GestureStatus.COMPLETED
         var rejectSwipe = false
@@ -221,7 +222,11 @@ class DynamicReadingTest {
                     active = false
                     true
                 }
-                "reportPageFact" -> { faults += args[1] as String; Unit }
+                "reportPageFact" -> {
+                    faults += args[1] as String
+                    if (args[2] == true) confirmedFaults += args[1] as String
+                    Unit
+                }
                 "reportWaitFact" -> Unit
                 else -> error("Unexpected detail runtime call")
             }
@@ -346,6 +351,7 @@ class DynamicReadingTest {
             // the current slot. The fake clock stays inside that same slot.
             repeat(2) { if (h.swipes().size == 1) h.advance() }
             check(h.swipes().size == 2)
+            check(h.confirmedFaults.isEmpty())
             h.now += 60_000L
             h.advance()
             check(h.swipes().size == 2)
@@ -360,6 +366,7 @@ class DynamicReadingTest {
         h.advanceUntilSwipes(2)
         val turns = h.swipes().map { it.intent as GestureIntent.HorizontalPagingSwipe }
         check(turns.size == 2 && turns[0].direction == turns[1].direction)
+        check(h.confirmedFaults == listOf("DYNAMIC_HORIZONTAL_NO_PROGRESS"))
         h.now += 60_000L
         h.advance()
         check(h.swipes().size == 2)
