@@ -64,7 +64,14 @@ class ObservationTest {
                     read.countDown()
                     ObservationFaultScene(nodeReason = "BUSY", screenshotReason = "BUSY")
                 }
-                val first = observation.submit(fact, evidence) as ObservationSubmission.Accepted
+                // Ordinary admission observations are not incidents or capture requests.
+                val waiting = observation.submit(fact) as ObservationSubmission.Accepted
+                assertNull(waiting.incidentId)
+                assertFalse(waiting.captureScene)
+                assertEquals(0L, calls.get())
+                val authorized = fact.copy(eventType = "PAGE_FAULT", reason = "TEST_FAULT",
+                    correlation = fact.correlation.copy(taskId = "task-1", transactionId = "transaction-1"))
+                val first = observation.submit(authorized, evidence) as ObservationSubmission.Accepted
                 assertTrue(first.captureScene)
                 assertTrue(read.await(2, TimeUnit.SECONDS))
                 val deadline = System.nanoTime() + 2_000_000_000L
@@ -72,7 +79,8 @@ class ObservationTest {
                     System.nanoTime() < deadline) Thread.sleep(10)
                 assertTrue(observation.recent().any { it.eventType == "PAGE_FAULT_SCENE" })
                 assertTrue(observation.recent().any { it.result == ObservationResult.UNKNOWN && it.eventType == "ADMISSION" })
-                assertFalse(observation.recent().any { it.result == ObservationResult.FAILURE && it.eventType == "ADMISSION" })
+                assertFalse(observation.recent().any { it.eventType == "ADMISSION" && it.incident != null })
+                assertTrue(observation.recent().any { it.result == ObservationResult.UNKNOWN && it.eventType == "PAGE_FAULT" && it.incident != null })
                 assertEquals(1L, calls.get())
             }
         } finally {
