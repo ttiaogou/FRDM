@@ -519,6 +519,91 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun establishedChildGestureSurvivesContentButHandoffWaitsForPhysicalDrain() {
+        val source = RuntimePageObservationTest.Source()
+        source.rootId = "first-page"
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val cancelled = CopyOnWriteArrayList<String>()
+        var listener: GestureListener? = null
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { fact ->
+                facts += fact
+                if (fact.kind == RuntimeFactKind.ACTION_GUARD_DENIED) error("observation unavailable")
+            }
+            runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                    listener = callback
+                    return true
+                }
+                override fun cancel(id: String): Boolean {
+                    cancelled += id
+                    return true
+                }
+                override fun close() = Unit
+            })
+            val first = Business("first") { it.nodes.viewId == "first-page" }
+            val second = Business("second") { it.nodes.viewId == "second-page" }
+            val child = Transaction("child")
+            runtime.register(first)
+            runtime.register(second)
+            runtime.start()
+            await { first.pages.isNotEmpty() && second.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+            val auth = checkNotNull(runtime.authorizeChild(root, first.version(), child) { _, _ ->
+                error("revoked child cannot return a completed result")
+            })
+            await { child.pages.isNotEmpty() }
+            source.rootId = "child-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event(revision = source.state.windowRevision)
+            await { child.pages.last().nodes.viewId == "child-page" }
+            val original = child.version()
+            val rect = ScreenRect(10, 10, 90, 90)
+            val trajectory = ScreenRect(40, 20, 50, 80)
+            val request = GestureIntentRequest("child-continuation-handoff",
+                GestureIntent.VerticalSwipe(rect, VerticalSwipeDirection.UP, 520),
+                GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(auth, original, request))
+            val guard = runtime.gestureGuard(source.state.connectionGeneration)
+            assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { true })
+
+            // Same-window content revisions may retire evidence but not the established leaf.
+            source.rootId = "child-page-updated"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event(revision = source.state.windowRevision)
+            await { child.version() > original && child.pages.last().nodes.viewId == "child-page-updated" }
+            assertTrue(runtime.isCurrent(auth))
+            assertFalse(runtime.isCurrent(root))
+            assertTrue(guard.dispatchIfAllowed(request, trajectory, 1) { true })
+            assertFalse(runtime.completeChild(auth, child.version(), ChildResult(ChildResult.Status.COMPLETED, true)))
+
+            // Real positive other-main-page evidence revokes the old leaf even in the same window.
+            source.rootId = "second-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event(revision = source.state.windowRevision)
+            await { second.pages.lastOrNull()?.nodes?.viewId == "second-page" && cancelled.contains(request.id) }
+            assertFalse(runtime.isCurrent(auth))
+            assertFalse(runtime.isCurrent(root))
+            assertFalse(guard.dispatchIfAllowed(request, trajectory, 2) { error("revoked continuation moved") })
+            assertTrue(facts.any {
+                it.kind == RuntimeFactKind.ACTION_GUARD_DENIED &&
+                    it.reason == "CONTINUATION_2_STALE_AUTHORIZATION"
+            })
+            assertTrue(runtime.requestAdmission(second.id) is Admission.Rejected)
+            listener!!.onResult(GestureResult(request.id, GestureStatus.UNKNOWN))
+            assertTrue(runtime.requestAdmission(second.id) is Admission.Rejected)
+            listener!!.onDrained(request.id)
+            val next = (runtime.requestAdmission(second.id) as Admission.Granted).lease
+            assertTrue(runtime.isCurrent(next))
+            listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+            listener!!.onDrained(request.id)
+            assertTrue(runtime.isCurrent(next))
+            assertTrue(child.receipts.isEmpty())
+            assertTrue(child.drained.isEmpty())
+            assertTrue(second.receipts.isEmpty())
+        }
+    }
+
     @Test fun continuationRejectsTopologyChangeDuringFinalValidation() {
         val source = RuntimePageObservationTest.Source()
         var listener: GestureListener? = null
