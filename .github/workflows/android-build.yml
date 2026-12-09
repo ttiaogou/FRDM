@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, work/run-s3-pm-r2-final-20261209]
   workflow_dispatch:
 
 permissions:
