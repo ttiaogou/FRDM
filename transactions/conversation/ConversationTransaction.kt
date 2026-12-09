@@ -24,11 +24,14 @@ class ConversationEntry(
     val locateSelectedRow: (PageSnapshot) -> NodeSnapshot?,
     val locateSelectedAvatar: (PageSnapshot) -> NodeSnapshot?,
     /** The caller persists the verified peer binding before entering the conversation. */
-    val onIdentity: (String) -> Unit
+    val onCapturedIdentity: (String) -> Unit,
+    val matchedContactId: String? = null
 ) {
     init {
         require(peerName.isNotBlank() && peerName.length <= 256)
         require(expectedContactId == null || expectedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
+        require(matchedContactId == null || matchedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
+        require(matchedContactId == null || expectedContactId == null || matchedContactId == expectedContactId)
     }
     internal fun avatarBounds(page: PageSnapshot): ScreenBounds? {
         val tree = PageTree.read(page) ?: return null
@@ -138,7 +141,7 @@ internal class ConversationTransactionImpl(
     private var chatWindow: Int? = null
     private var profile: ProfileTransaction? = null
     private var profileAuth: ChildAuthorization? = null
-    private var contactId: String? = null
+    private var contactId: String? = selected.matchedContactId
     private var message: MessageTransaction? = null
     private var messageAuth: ChildAuthorization? = null
     private var messageResult: MessageResult? = null
@@ -162,8 +165,8 @@ internal class ConversationTransactionImpl(
             authorization = auth
             if (profileAuth == null && messageAuth == null && !nav.active(auth))
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_REVOKED")
-            // Identity capture is a list-origin child transaction. It returns to the list
-            // before the visit binding is persisted and before any conversation entry action.
+            // A caller-bound unique nickname hit starts with its ID. Otherwise capture
+            // the list avatar ID and return before persisting the binding and entering.
             if (final == null && (contactId == null || profileAuth != null)) {
                 if (profile == null) {
                     val page = nav.read(auth, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
@@ -189,7 +192,7 @@ internal class ConversationTransactionImpl(
                     final = ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED")
                 } else {
                     try {
-                        selected.onIdentity(captured)
+                        selected.onCapturedIdentity(captured)
                     } catch (_: RuntimeException) {
                         final = retry("IDENTITY_BINDING_UNCONFIRMED")
                     }

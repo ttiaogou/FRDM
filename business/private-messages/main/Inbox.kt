@@ -104,6 +104,7 @@ internal class Inbox(
     val bottom get() = list.canScrollForward == false
     val top get() = list.canScrollBackward == false
     val duplicates = rows.groupingBy { it.hint }.eachCount().filterValues { it > 1 }.keys
+    fun uniqueNickname(nickname: String) = rows.count { it.hint.name == nickname } == 1
     // Direction uses visible unread evidence, not click eligibility or history coverage.
     val readBoundary get() = !hasPrivateUnread
     val position by lazy { rows.map { it.hint to it.bounds } }

@@ -40,6 +40,19 @@ class PublicTransactionTest {
         return page(node("", "FrameLayout", children = listOf(root)))
     }
 
+    @Test fun cachedEntryCannotReplaceAnAlreadyBoundContact() {
+        val match = ConversationEntry("目标", null, { true }, { null }, { null }, {}, "12345678")
+        assertEquals("12345678", match.matchedContactId)
+        val same = ConversationEntry("目标", "12345678", { true }, { null }, { null }, {}, "12345678")
+        assertEquals("12345678", same.matchedContactId)
+        assertTrue(runCatching {
+            ConversationEntry("目标", "87654321", { true }, { null }, { null }, {}, "12345678")
+        }.isFailure)
+        assertTrue(runCatching {
+            ConversationEntry("目标", null, { true }, { null }, { null }, {}, " ")
+        }.isFailure)
+    }
+
     @Test fun profileEntryUsesOwnedListAvatarWithoutConversationMessages() {
         val avatar = node("chatlist_item_iv_face", "FrameLayout", ScreenBounds(10, 210, 60, 260), click = true)
         val other = node("chatlist_item_iv_face", "FrameLayout", ScreenBounds(10, 310, 60, 360), click = true)

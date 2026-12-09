@@ -8,6 +8,7 @@ internal const val MAX_CONVERSATIONS = 512
 internal const val MAX_MESSAGES = 2000
 internal const val MAX_TASKS = 1024
 internal const val MAX_VISITS = 512
+internal const val MAX_IDENTITIES = 8192
 internal const val MAX_SEGMENTS = 30
 internal const val MAX_BYTES = 8 * 1024 * 1024
 
@@ -19,10 +20,23 @@ internal class History(
     val latestChainStart: String? = null
 )
 
-internal class State(
+internal data class ContactIdentity(
+    val platform: String,
+    val contactId: String,
+    val nickname: String
+) {
+    init {
+        requireId(platform)
+        requireId(nickname)
+        require(contactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
+    }
+}
+
+internal data class State(
     val histories: List<History> = emptyList(),
     val tasks: List<ReplyTask> = emptyList(),
-    val visits: List<VisitCheckpoint> = emptyList()
+    val visits: List<VisitCheckpoint> = emptyList(),
+    val identities: List<ContactIdentity> = emptyList()
 )
 
 internal interface ConversationStorage {

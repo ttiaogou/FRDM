@@ -526,6 +526,12 @@ internal class PrivateMessagesBusiness(
             if (!runtime.isPageCurrent(auth, page)) return false
             val resumeOnly = selected.historical && visit.rowKey != selected.hint.rowKey
             val child = try {
+                // A changed historical row must recapture the expected ID; a local name hit
+                // must not replace an already bound visit or choose between visible same-name rows.
+                val matched = if (resumeOnly || !inbox.uniqueNickname(selected.hint.name)) null
+                else data.lookupContactId(visit.platform, selected.hint.name)
+                    ?.takeIf { visit.contactId == null || visit.contactId == it }
+                if (matched != null) data.bindVisit(visit, matched)
                 val request = MessageRequest(
                     visit.replyTaskId ?: visit.taskId,
                     MessageMode.Generated(count, true, selected.hint.preview.takeIf { count == null }),
@@ -534,9 +540,15 @@ internal class PrivateMessagesBusiness(
                 val entry = ConversationEntry(
                     selected.hint.name, visit.contactId,
                     { Inbox.matches(it) },
-                    { freshPage -> list(freshPage)?.let { locateSelectedRow(selected, it)?.target } },
+                    { freshPage -> list(freshPage)?.takeIf {
+                        matched == null || it.uniqueNickname(selected.hint.name)
+                    }?.let { locateSelectedRow(selected, it)?.target } },
                     { freshPage -> list(freshPage)?.let { locateSelectedRow(selected, it)?.avatar } },
-                    { contact -> data.bindVisit(visit, contact); Unit }
+                    { contact ->
+                        data.bindVisit(visit, contact)
+                        data.rememberIdentity(visit.platform, selected.hint.name, contact)
+                    },
+                    matchedContactId = matched
                 )
                 createConversation(entry, request)
             } catch (_: RuntimeException) {

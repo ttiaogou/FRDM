@@ -119,6 +119,15 @@ class PrivateMessagesBusinessTest {
         assertNull(Inbox.read(expanded.copy(partialReason = ReadRejection.BUDGET_NODES)))
     }
 
+    @Test fun nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows() {
+        val a = row(200, "同名", "甲")
+        val b = row(300, "同名", "乙")
+        assertTrue(inbox(a).uniqueNickname("同名"))
+        assertFalse(inbox(a, b).uniqueNickname("同名"))
+        assertFalse(inbox(a).uniqueNickname("陌生"))
+        assertTrue(inbox(a, row(300, "不同")).uniqueNickname("同名"))
+    }
+
     @Test fun listAvatarBelongsToItsOwnCompleteSelectedRow() {
         val first = row(200, "同名", "甲")
         val second = row(300, "同名", "乙")
