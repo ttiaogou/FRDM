@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main, audit/ocr-reading-repair-20261209]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
