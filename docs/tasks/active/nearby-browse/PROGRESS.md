@@ -30,3 +30,5 @@ NB-04 部分施工：每个新租约首次执行时以单调时钟生成一次 6
 阻塞证据：runtime/control/PublicRuntimeImpl.kt 的 handoffOnPage（约 802–835 行）在另一主业务指纹匹配后无条件 clearOwnershipLocked；business/dynamic-browsing/main/DynamicFeed.kt 的 homePager 在顶部动态选中时即可准入。RuntimeBusiness.roundOutcomeOnHandoff 仅能报告结果，不能保留原租约；GestureIntent.DoubleTap 仅允许同一目标双击，不能合并两个不同组件的动作。故点击动态即可能撤权，无法合法继续双击首页。未擅改公共授权规则、未阻止动态自主准入、未提交不完整导航；到期仅报告 NEARBY_END_NAVIGATION_AUTHORITY_UNAVAILABLE 并保持只读等待，不假报任务完成。需在现有唯一运行层设计有界的、与实际动作及目标绑定的收尾交接契约，之后完成 NB-04 并验证现有正常切换、停止、撤权和子事务保护。此阶段不得进入 NB-05 或合入 Main。基线 ee3b8c83d115ed1b4bfd44547b31a8d07fe59c69。
 
 NB-04 收尾授权（用户明确批准）：在唯一 PublicRuntimeImpl 根槽中登记有限单击→目标主业务上的双击，首次实际派发及完成后仅声明目的页可保持原根；续步仅原声明控件、新鲜证据、同窗口、精确双击，禁止普通提交和子授权；第二次实际回执及最新目标证据后由运行层原位交接并报告 COMPLETE。30秒上限，撤权、停止、其他主业务仍按原有规则；未确认不算成功。无需改动态业务、不改规范。部分计时 CI 48419890164 success；本批待CI，真机NOT_RUN，未整合Main。
+
+首次收尾候选 CI 48422955934 的架构测试失败：原 PublicRuntime 夹具缺少新批准方法；仅同步该合同并增补未授权调用方负向断言。运行槽不留存原整页树，仅存窗口与连接/配置代次；续步匹配版本在原权威锁内获取，回归待复验。

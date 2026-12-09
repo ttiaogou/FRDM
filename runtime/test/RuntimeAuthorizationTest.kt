@@ -497,7 +497,7 @@ class RuntimeAuthorizationTest {
                     source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
                     source.event()
                     listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
-                    await { third.pages.last().nodes.viewId == "third-page" }
+                    await { third.pages.lastOrNull()?.nodes?.viewId == "third-page" }
                     assertTrue(runtime.requestAdmission(third.id) is Admission.Granted)
                 }
                 assertFalse(runtime.isCurrent(root))

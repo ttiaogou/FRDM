@@ -725,7 +725,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             "interface EditorRuntime : PageAccess { fun operateEditor() }\n"
             "interface CaptureRuntime : PageEvidence { fun capturePage() }\n"
             "interface PublicRuntime : PageAccess { fun authorizeChild(); fun completeChild(); "
-            "fun release(); fun submitAction(); fun reportPageFact(); fun reportWaitFact(); fun gestureCoordinates() }",
+            "fun release(); fun submitAction(); fun submitClosingNavigation(); fun reportPageFact(); fun reportWaitFact(); fun gestureCoordinates() }",
             encoding="utf-8",
         )
         verify.runtime_capability_boundary(self.root, [])
@@ -740,6 +740,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("business/example/Bypass.kt", "val runtime: RuntimeControl"),
             ("app/src/main/java/com/freedom/ui/Bypass.kt", "val runtime: PublicRuntime"),
             ("input/api/Bypass.kt", "val runtime: CaptureRuntime"),
+            ("business/example/Bypass.kt", "runtime.submitClosingNavigation(lease, version, request, destination, locate)"),
         ):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)

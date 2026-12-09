@@ -82,7 +82,9 @@ class PublicRuntimeImpl(
     /** A bounded two-action closing route belongs to the existing root operation slot. */
     private class ClosingNavigation(
         val owner: OperationLease,
-        val source: PageSnapshot,
+        val sourceWindow: WindowSnapshot,
+        val connectionGeneration: Long,
+        val configurationGeneration: Long,
         val destination: String,
         val locate: (PageSnapshot) -> ScreenBounds?,
         val firstId: String,
@@ -94,10 +96,10 @@ class PublicRuntimeImpl(
         var secondCompleted = false
         fun expired() = System.nanoTime() - expiresAt >= 0L
         fun sameWindow(evidence: PageSnapshot) =
-            evidence.window.windowId == source.window.windowId &&
-                evidence.window.packageName == source.window.packageName &&
-                evidence.connectionGeneration == source.connectionGeneration &&
-                evidence.configurationGeneration == source.configurationGeneration
+            evidence.window.windowId == sourceWindow.windowId &&
+                evidence.window.packageName == sourceWindow.packageName &&
+                evidence.connectionGeneration == connectionGeneration &&
+                evidence.configurationGeneration == configurationGeneration
     }
 
     private var closingNavigation: ClosingNavigation? = null
@@ -1421,11 +1423,14 @@ class PublicRuntimeImpl(
         route: Pair<String, (PageSnapshot) -> ScreenBounds?>?
     ): ActionResult {
         // Business-owned component projection runs outside the authority lock.
-        val candidate = synchronized(lock) { closingNavigation?.let { it to page } }
+        val candidate = synchronized(lock) {
+            closingNavigation?.let { closing ->
+                closing to page?.takeIf { it.version == pageVersion && closing.destinationVersion == it.version }
+            }
+        }
         val expected = if (route != null && request.intent is GestureIntent.DoubleTap) {
             candidate?.let { (closing, evidence) ->
-                evidence?.takeIf { it.version == pageVersion && closing.destinationVersion == it.version }
-                    ?.let { runCatching { closing.locate(it) }.getOrNull() }
+                evidence?.let { runCatching { closing.locate(it) }.getOrNull() }
             }
         } else null
         val reservation = synchronized(lock) {
@@ -1454,7 +1459,7 @@ class PublicRuntimeImpl(
             if (closing != null) {
                 val intent = request.intent as? GestureIntent.DoubleTap
                 if (route == null || closing.owner !== authorization || route.first != closing.destination ||
-                    candidate?.first !== closing || candidate.second !== evidence ||
+                    candidate == null || candidate.first !== closing || candidate.second !== evidence ||
                     !closing.firstCompleted || closing.secondId != null || closing.expired() ||
                     closing.destinationVersion != evidence.version || !closing.sameWindow(evidence) ||
                     intent == null || expected == null || area != expected ||
@@ -1477,7 +1482,8 @@ class PublicRuntimeImpl(
             if (executionThread === Thread.currentThread()) deferredRetry = null
             if (route != null) {
                 if (closing == null) {
-                    closingNavigation = ClosingNavigation(authorization as OperationLease, evidence, route.first,
+                    closingNavigation = ClosingNavigation(authorization as OperationLease, evidence.window,
+                        evidence.connectionGeneration, evidence.configurationGeneration, route.first,
                         route.second, request.id, System.nanoTime() + TimeUnit.SECONDS.toNanos(30))
                 } else {
                     closing.secondId = request.id
