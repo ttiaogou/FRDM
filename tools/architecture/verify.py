@@ -639,7 +639,7 @@ def runtime_capability_boundary(root, paths):
         "PageAccess": {"refreshPage", "isCurrent"},
         "EditorRuntime": {"operateEditor"},
         "CaptureRuntime": {"capturePage"},
-        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "reportPageFact", "gestureCoordinates"},
+        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "reportPageFact", "reportWaitFact", "gestureCoordinates"},
     }.items():
         match = re.search(r"\binterface\s+" + contract + r"\b[^{}]*\{([^{}]*)\}", api, re.S)
         assert match is not None, f"Missing runtime capability: {contract}"

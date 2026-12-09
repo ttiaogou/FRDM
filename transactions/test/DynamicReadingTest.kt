@@ -212,6 +212,7 @@ class DynamicReadingTest {
                     true
                 }
                 "reportPageFact" -> { faults += args[1] as String; Unit }
+                "reportWaitFact" -> Unit
                 else -> error("Unexpected detail runtime call")
             }
         } as PublicRuntime

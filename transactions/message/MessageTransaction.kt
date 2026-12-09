@@ -546,7 +546,7 @@ internal class MessageTransactionImpl(
                                             it.text
                                         )
                                     },
-                                    diagnosticScope = auth.diagnosticScope,
+                                    diagnosticScope = auth.diagnosticWaitScope,
                                     isCurrent = aiPageValidity(auth, initial.page)
                                 )
                             )

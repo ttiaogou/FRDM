@@ -453,7 +453,10 @@ class RuntimeAuthorizationTest {
             assertFalse(runtime.completeChild(authorization, child.version(), success))
             val before = child.version()
             assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { true })
+            listener!!.onReceiptWaitStarted("unrelated-action", 9999L)
+            listener!!.onReceiptWaitStarted(request.id, 3100L)
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+            listener!!.onReceiptWaitStarted(request.id, 9999L)
             listener!!.onDrained(request.id)
             await { child.version() > before && child.receipts.size == 1 }
             assertEquals(GestureStatus.COMPLETED, child.receipts.single().result.status)
@@ -486,6 +489,13 @@ class RuntimeAuthorizationTest {
             val receipt = facts.first { it.kind == RuntimeFactKind.ACTION_RESULT }
             assertEquals(submitted.actionId, dispatched.actionId)
             assertEquals(submitted.transactionId, dispatched.transactionId)
+            val limit = facts.single { it.kind == RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED }
+            assertEquals(3100L, limit.waitLimitMs)
+            assertEquals(submitted.actionId, limit.actionId)
+            assertEquals(submitted.transactionId, limit.transactionId)
+            assertTrue(facts.indexOf(dispatched) < facts.indexOf(limit))
+            assertTrue(facts.indexOf(limit) < facts.indexOf(receipt))
+            assertEquals(authorization.diagnosticScope + "/" + submitted.transactionId, authorization.diagnosticWaitScope)
             assertTrue(facts.indexOf(submitted) < facts.indexOf(dispatched))
             assertTrue(facts.indexOf(dispatched) < facts.indexOf(receipt))
             assertNotNull(granted.taskId)

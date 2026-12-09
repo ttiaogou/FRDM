@@ -77,7 +77,7 @@ internal class DynamicText(
                         val lines = recognizer.recognize(
                             it.bitmap, requestDeadlineElapsedMs = deadline,
                             correlationId = "dynamic-${page.generation.value}-${page.version}",
-                            diagnosticScope = auth.diagnosticScope
+                            diagnosticScope = auth.diagnosticWaitScope
                         )
                         if (reader.isPageCurrent(auth, page) && elapsedMs() < deadline) {
                             val accepted = lines.filter { line -> line.confidence.isFinite() && line.confidence >= .65f }

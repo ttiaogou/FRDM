@@ -1,10 +1,10 @@
 # Main 检查点
 
-## A12-01 等待事实统一契约（候选 CI_PENDING）
-- Main 基线 58ab04eeaa713cc524521e2e5fcdd3787749fcb4，原 Main CI 48358026767 success；A12 分六阶段连续施工，本批仅真实等待事实开始/变更/结束，复用原结构化事件、事务与请求/动作关联、现有时间线及持久化，不新增模块、接口、计时器或状态机。
-- 契约：wait_phase=STARTED（wait_object、wait_reason，wait_limit_ms 可选）；CHANGED（wait_stage 或责任方实际 wait_limit_ms）；ENDED（原 result、wait_end_reason）。标识使用原 correlation.requestId 或 actionId，必须具备原 transactionId，按实际来源和身份关联；等待本身不声明故障，开始/变更不允许 faultClass，结束仅可保留源端已确认故障。期限是已知真实等待上限，不把局部 timeout 当作总截止。
-- 首个接入：原 ACTION_REQUESTED / ACTION_DISPATCHED / ACTION_RESULT 和实际 ENGINE_REJECTED 事实，保留原事件类型、关联及结果；不把普通拒绝、父事务等待或通道释放冒充等待完成。等待物理回执与业务结果、物理通道排空不同。A12-02～06（实际期限覆盖、推进时间观察、叶事务跟随/10秒预保留、证据归属及未知事件独立取证）尚待施工；不恢复主动节点查询，不提前实施 CAP-R。
-- 规范核对：第07节固定值仅作为明确时限，本批不改变业务时限；第02/14节未知事件不终止业务，预保留不能认定故障；第11/12/15节资源、隐私及测试保护不变。当前 B05 增加 waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults；实际 CI、真机、最终合入待核，不核销。
+## A12-02 复用责任方真实等待上限（候选 CI_PENDING）
+- Main 基线 58ab04eeaa713cc524521e2e5fcdd3787749fcb4；A12-01 adbc3bc9bf0c16bed9435c0f6ffcec7c8beae543，独立 CI 48360117728 success（CodeQL 按原条件跳过）。三阶段契约及等待非故障裁决有效，仍保持原结构化存储。
+- 手势执行者报告自己实际已安排的最长 stroke 时长加 3000ms 回执预算，复用既有 GestureListener，原动作身份及叶事务不变；实际派发前不得宣称回执超时已启动。导航复用原 CompletableFuture.get 的 8s 调用者等待，开始/结束用独立等待标识关联原动作，未重复建立定时器，仍由原导航责任方判断实际超时。A12-04 必须在同一物理动作与调用者等待间选择实际执行阶段，不重复预取证。
+- OCR 在原 operationLock 获得后提交原 min(调用方期限,60s) 剩余预算，锁外等待没有虚构截止，0 表示已到期限，原 Binder/恢复/取消规则不变。传递不可变根+叶摘要（非授权能力）以保持 AI/OCR 原始事务归属；无事务的管理/UI 请求只保留宿主预算，不绑定业务。AI 的 socket connect/read 配置分别保留，不冒充整体请求期限；准备/读取软预算、普通重检退避及阅读计划不冒充整体故障期限，现有截图局部限时留在原能力及 CAP 专项。
+- 未增加业务调度器、观测计时器、主动节点查询、故障裁决、业务恢复限制或模块；不修改 AGENTS/规范。扩大 PublicRuntime 仅为源端事实报告，保持原写权接口，架构允许清单及负向 fixture 同步，既有有效测试断言未删除；现有手势/导航/授权/OCR/AI 回归补充边界验证。A12-03～06（无期限推进观察、叶跟随/10秒阈值、证据归属、未知事件）待施工；CI、T14、真机待核，不核销。
 
 ## OBS-G8 最新 Main 整合（整合 CI_PASS，T14_PASS，Main CI_PENDING）
 - 本次基线 Main `1ee38957b8f78d6d4cc71235ca0a69ef2e10eea4`；观测成果 `b2ea06a57d047f0dd2a8d473f4accb0e742f9f28`；用户排除 OBS-R `01e98974`，A12 与 CAP-R1～R5 未施工。保留 RG、DB-R、OCR-R/B1–B5；动态事务沿用 Main 迁移位置与等待算法，只收敛显式事实接口；旧动态测试迁移位置同步。T14 旧 CI 48337090703 failure：删除观测后 OCR 适配测试无法编译；修正仅作用于 detached 副本，普通 CI 全部原断言保留；整合 CI 48356859632 success，T14 输出 OBS_T14_PASS；普通架构、全模块测试及登记、负向真实编译、主程序与 OCR APK 构建签名及发布均通过；CodeQL 按原条件跳过。

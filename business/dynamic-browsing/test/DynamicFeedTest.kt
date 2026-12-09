@@ -346,6 +346,7 @@ class DynamicFeedTest {
                     released = true
                     true
                 }
+                "reportWaitFact" -> Unit
                 else -> error("Unexpected closure runtime call: ${method.name}")
             }
         } as PublicRuntime

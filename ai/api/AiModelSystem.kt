@@ -165,6 +165,9 @@ class AiModelSystem internal constructor(
                 attempt, "ATTEMPT",
                 mapOf(
                     "mode" to mode.name,
+                    // Socket connect/read limits are not an end-to-end request deadline.
+                    "connectTimeoutMs" to snapshot.model.timeoutMillis.toString(),
+                    "readTimeoutMs" to snapshot.model.timeoutMillis.toString(),
                     "wireDigest" to digest(payload.toString()), "contextCount" to safeContext.size.toString(),
                     "wireMessageCount" to payload.getJSONArray("messages").length().toString()
                 )

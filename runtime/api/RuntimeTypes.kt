@@ -97,6 +97,8 @@ sealed interface OperationAuthorization {
     val token: String
     val rootTaskId: String
     val diagnosticScope: String get() = "$businessId/${generation.value}/$rootTaskId"
+    /** Detached root plus actual leaf identity for source-owned wait facts. */
+    val diagnosticWaitScope: String get() = "$diagnosticScope/${requireNotNull(diagnosticId(token))}"
 }
 
 internal fun diagnosticId(value: String?): String? = value?.let {
@@ -180,6 +182,9 @@ enum class RuntimeFactKind {
     ACTION_REQUESTED,
     ACTION_SUBMISSION,
     ACTION_DISPATCHED,
+    ACTION_RECEIPT_WAIT_STARTED,
+    WAIT_STARTED,
+    WAIT_ENDED,
     ACTION_GUARD_DENIED,
     ACTION_RESULT,
     ACTION_CHANNEL_RELEASED,
@@ -221,7 +226,10 @@ data class RuntimeFact(
     val pageSnapshot: PageSnapshot? = null,
     /** Source-declared continuity and collection boundary; never a recovery instruction. */
     val faultSeries: String? = null,
-    val faultBoundary: String? = null
+    val faultBoundary: String? = null,
+    val waitRequestId: String? = null,
+    val waitObject: String? = null,
+    val waitLimitMs: Long? = null
 )
 
 /** User-facing run intent only. No business registration or action authority. */
@@ -290,6 +298,18 @@ interface PublicRuntime : PageAccess {
         authorization: OperationAuthorization,
         reason: String,
         faultConfirmed: Boolean
+    )
+
+    /** Source-owned waiting facts only; never grants or changes operation authority. */
+    fun reportWaitFact(
+        authorization: OperationAuthorization,
+        waitId: String,
+        kind: RuntimeFactKind,
+        reason: String,
+        waitObject: String? = null,
+        waitLimitMs: Long? = null,
+        outcome: RuntimeFactOutcome = RuntimeFactOutcome.UNKNOWN,
+        actionId: String? = null
     )
 
     fun gestureCoordinates(

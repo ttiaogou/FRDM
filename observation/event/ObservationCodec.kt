@@ -95,7 +95,7 @@ internal object ObservationCodec {
             val fields = record.attributes
             val limit = fields["wait_limit_ms"]
             if (c.transactionId == null || (c.requestId == null && c.actionId == null) ||
-                (limit != null && limit.toLongOrNull()?.let { it > 0 && it.toString() == limit } != true))
+                (limit != null && limit.toLongOrNull()?.let { it >= 0 && it.toString() == limit } != true))
                 return ObservationRejectReason.INVALID_INPUT
             val valid = when (waitPhase) {
                 "STARTED" -> fields["wait_object"]?.let(::isCode) == true &&

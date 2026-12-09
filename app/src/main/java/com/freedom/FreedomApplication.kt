@@ -203,7 +203,7 @@ class FreedomApplication : Application() {
             fact.faultBoundary?.let { attributes["fault_boundary"] = it }
             // These are actual reservation, dispatch and result facts from the
             // action owner, not a second timer or an interpretation of business progress.
-            if (fact.actionId != null && fact.transactionId != null) {
+            if ((fact.actionId != null || fact.waitRequestId != null) && fact.transactionId != null) {
                 when (fact.kind) {
                     RuntimeFactKind.ACTION_REQUESTED -> {
                         attributes["wait_phase"] = "STARTED"
@@ -213,6 +213,19 @@ class FreedomApplication : Application() {
                     RuntimeFactKind.ACTION_DISPATCHED -> {
                         attributes["wait_phase"] = "CHANGED"
                         attributes["wait_stage"] = "PLATFORM_DISPATCHED"
+                    }
+                    RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED -> {
+                        attributes["wait_phase"] = "CHANGED"
+                        attributes["wait_stage"] = "PLATFORM_CALLBACK_WAIT"
+                    }
+                    RuntimeFactKind.WAIT_STARTED -> {
+                        attributes["wait_phase"] = "STARTED"
+                        fact.waitObject?.let { attributes["wait_object"] = it }
+                        fact.reason?.let { attributes["wait_reason"] = it }
+                    }
+                    RuntimeFactKind.WAIT_ENDED -> {
+                        attributes["wait_phase"] = "ENDED"
+                        fact.reason?.let { attributes["wait_end_reason"] = it }
                     }
                     RuntimeFactKind.ACTION_RESULT -> {
                         attributes["wait_phase"] = "ENDED"
@@ -224,6 +237,7 @@ class FreedomApplication : Application() {
                     }
                     else -> Unit
                 }
+                fact.waitLimitMs?.let { attributes["wait_limit_ms"] = it.toString() }
             }
             fact.obstruction?.let { blocked ->
                 attributes["blocked_window_id"] = blocked.windowId.toString()
@@ -269,6 +283,7 @@ class FreedomApplication : Application() {
                 correlation = ObservationCorrelation(
                     runId = "run-${fact.generation}", generation = fact.generation,
                     taskId = fact.taskId, transactionId = fact.transactionId, actionId = fact.actionId,
+                    requestId = fact.waitRequestId,
                     pageIdentity = fact.pageVersion?.let { "page-$it" },
                     windowIdentity = fact.windowId?.let { "window-$it" }
                 ),
@@ -393,13 +408,17 @@ private fun AccessibilityFaultScreenshot.toObservationScene(prior: PageSnapshot?
 /** Convert only a producer-supplied immutable root identity; no lookup of the currently running task. */
 internal fun ObservationRecord.inRound(scope: String?): ObservationRecord {
     val parts = scope?.split('/') ?: return this
-    if (parts.size != 3 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
+    if (parts.size !in 3..4 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
         !parts[2].matches(Regex("[a-f0-9]{64}"))) return this
+    val leaf = parts.getOrNull(3)
+    if (leaf != null && (!leaf.matches(Regex("[a-f0-9]{64}")) ||
+            (correlation.transactionId != null && correlation.transactionId != leaf))) return this
     val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return this
     if (correlation.generation != null && correlation.generation != generation) return this
     return copy(
         correlation = correlation.copy(runId = "run-$generation", generation = generation,
-            taskId = parts[2], traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != parts[2] }),
+            taskId = parts[2], transactionId = leaf ?: correlation.transactionId,
+            traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != parts[2] }),
         cycle = ObservationCycle(parts[0], parts[2], ObservationCyclePhase.STEP)
     )
 }
@@ -455,7 +474,7 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
     val generation = parts?.takeIf { it.size == 4 && it[0] == "message" && it[3].toIntOrNull()?.let { n -> n >= 0 } == true }
         ?.get(1)?.toLongOrNull()?.takeIf { it >= 0 }
     val page = if (generation != null) parts?.get(2)?.toLongOrNull()?.takeIf { it > 0 } else null
-    return ObservationRecord(
+    val record = ObservationRecord(
         level = level,
         component = "ocr.host",
         eventType = event.code,
@@ -472,6 +491,25 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
         attributes = attributes,
         nonSensitiveContentConfirmed = true,
     ).inRound(event.diagnosticScope)
+    // UI/management calls have no transaction. Keep the actual budget without
+    // attributing it to an unrelated live business.
+    if (record.correlation.transactionId == null || event.requestId == null) {
+        return if (event.waitLimitMs != null)
+            record.copy(attributes = record.attributes + ("host_request_budget_ms" to event.waitLimitMs.toString()))
+        else record
+    }
+    val wait = when (event.code) {
+        "OCR_CLIENT_REQUEST_STARTED" -> mapOf(
+            "wait_phase" to "STARTED", "wait_object" to "OCR_RECOGNITION",
+            "wait_reason" to "REQUEST_RECEIVED")
+        "OCR_CLIENT_REQUEST_BUDGET" -> mapOf(
+            "wait_phase" to "CHANGED", "wait_stage" to "HOST_BUDGET_ARMED",
+            "wait_limit_ms" to requireNotNull(event.waitLimitMs).toString())
+        "OCR_CLIENT_REQUEST_FINISHED" -> mapOf(
+            "wait_phase" to "ENDED", "wait_end_reason" to (event.failureKind?.name ?: event.result))
+        else -> emptyMap()
+    }
+    return record.copy(attributes = record.attributes + wait)
 }
 
 /**

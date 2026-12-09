@@ -126,7 +126,10 @@ class PublicRuntimeImpl(
         roundOutcome: RuntimeRoundOutcome? = null,
         obstruction: WindowObstruction? = null,
         childResultStatus: ChildResult.Status? = null,
-        faultConfirmed: Boolean = false
+        faultConfirmed: Boolean = false,
+        waitRequestId: String? = null,
+        waitObject: String? = null,
+        waitLimitMs: Long? = null
     ) {
         val sink = observationSink ?: return
         runCatching {
@@ -178,7 +181,8 @@ class PublicRuntimeImpl(
                         RuntimeFactKind.ACTION_CHANNEL_RELEASED -> "ACTION_ENDED"
                         RuntimeFactKind.STOPPED -> "RUN_ENDED"
                         else -> null
-                    }
+                    },
+                    waitRequestId = waitRequestId, waitObject = waitObject, waitLimitMs = waitLimitMs
                 )
             )
         }
@@ -208,6 +212,32 @@ class PublicRuntimeImpl(
         }
     }
 
+    override fun reportWaitFact(
+        authorization: OperationAuthorization,
+        waitId: String,
+        kind: RuntimeFactKind,
+        reason: String,
+        waitObject: String?,
+        waitLimitMs: Long?,
+        outcome: RuntimeFactOutcome,
+        actionId: String?
+    ) {
+        if (kind != RuntimeFactKind.WAIT_STARTED && kind != RuntimeFactKind.WAIT_ENDED) return
+        if (waitId.isBlank() || !reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
+        synchronized(lock) {
+            val issuer = when (authorization) {
+                is OperationLease -> authorization.factIssuer
+                is ChildAuthorization -> authorization.factIssuer
+            }
+            if (issuer !== factIssuer) return
+            // A historical end retains its original identity, not a new leaf's page.
+            factLocked(kind, outcome, reason,
+                evidence = page?.takeIf { currentAuthorizationLocked() === authorization },
+                owner = authorization, actionId = actionId,
+                waitRequestId = diagnosticId(waitId), waitObject = waitObject, waitLimitMs = waitLimitMs)
+        }
+    }
+
     private fun actionFactLocked(
         action: PendingAction,
         kind: RuntimeFactKind,
@@ -215,11 +245,12 @@ class PublicRuntimeImpl(
         reason: String? = null,
         missing: Boolean = false,
         obstruction: WindowObstruction? = null,
-        faultConfirmed: Boolean = false
+        faultConfirmed: Boolean = false,
+        waitLimitMs: Long? = null
     ) = factLocked(
         kind, outcome, reason, action.page, action.authorization, action.taskId,
         action.request.id, action.authorization.generation.value, missing,
-        obstruction = obstruction, faultConfirmed = faultConfirmed
+        obstruction = obstruction, faultConfirmed = faultConfirmed, waitLimitMs = waitLimitMs
     )
 
     private fun rejectAdmission(
@@ -1285,6 +1316,15 @@ class PublicRuntimeImpl(
                 request,
                 object : GestureListener {
                     override fun onResult(result: GestureResult) = handleActionResult(reservation, result)
+
+                    override fun onReceiptWaitStarted(id: String, limitMs: Long) {
+                        synchronized(lock) {
+                            if (pendingAction === reservation && id == reservation.request.id &&
+                                !reservation.reported && limitMs > 0L
+                            ) actionFactLocked(reservation, RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED,
+                                RuntimeFactOutcome.UNKNOWN, waitLimitMs = limitMs)
+                        }
+                    }
 
                     override fun onDrained(id: String) = handleActionDrained(reservation, id)
                 }
