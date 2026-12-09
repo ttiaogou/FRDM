@@ -460,7 +460,9 @@
         "visitIntentSurvivesRestartBindsOnceAndClearsWithoutDeletingMessageState",
         "visitWriteFailureDoesNotAuthorizeAnUnpersistedIntent",
         "visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates",
-        "directConversationUsesPeerIdentityWithoutLoginAndPreservesLegacyPartition"
+        "directConversationUsesPeerIdentityWithoutLoginAndPreservesLegacyPartition",
+        "unknownUnreadVisitPersistsAndVersionSixExactCountsStillDecode",
+        "explicitLatestIncomingRowReconcilesWithoutInventingAnUnreadCount"
       ]
     },
     {
@@ -478,7 +480,8 @@
         "latestReliablePartialTextCanReplyDespiteEarlierUnreadMediaOrUnqualifiedContent",
         "changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend",
         "actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText",
-        "modelRequestRebindsFreshSameConversationButRejectsChangedTargetOrRevocation"
+        "modelRequestRebindsFreshSameConversationButRejectsChangedTargetOrRevocation",
+        "numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview"
       ]
     },
     {
@@ -522,7 +525,8 @@
         "localUnavailableRowsDoNotBlockOtherRowsOrNextViewport",
         "emptyOrSystemOnlyViewportCanContinueButCannotClearHistoryWithoutCoverage",
         "coverageCapacityDoesNotFreezeTraversalOrRetireAbsentVisit",
-        "drainedUnknownScrollUsesFreshEvidenceWithoutBlindReplay"
+        "drainedUnknownScrollUsesFreshEvidenceWithoutBlindReplay",
+        "ownedRedPointAndLargeCountAreUnreadWithoutASelectionCapacityGate"
       ]
     },
     {

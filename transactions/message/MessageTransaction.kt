@@ -45,13 +45,15 @@ sealed interface MessageMode {
         val text: String
     ) : MessageMode
 
-    /** Actual unread count from the admitted entry; never guessed from message text. */
+    /** Exact count when exposed; otherwise the admitted entry's independently checkable latest preview.
+     * A preview identifies one actual incoming row, never an invented unread count. */
     class Generated(
-        val unreadCount: Int,
-        val includeHistory: Boolean
+        val unreadCount: Int?,
+        val includeHistory: Boolean,
+        val latestIncomingPreview: String? = null
     ) : MessageMode {
         init {
-            require(unreadCount in 1..48)
+            require(unreadCount == null || unreadCount > 0)
         }
     }
 }
@@ -230,6 +232,22 @@ internal fun unreadTrigger(
     return null
 }
 
+/** Unknown count is not a license to use the entire history or an arbitrary tail.
+ * The admitted list preview must match the actual latest, verified incoming text. */
+internal fun previewIncoming(
+    rows: List<MessageEvidence>,
+    preview: String?
+): MessageEvidence? {
+    if (preview.isNullOrBlank()) return null
+    return rows.lastOrNull()?.takeIf {
+        it.direction == Direction.INCOMING &&
+            it.quality == Quality.VERIFIED &&
+            it.projectionCoverage == ProjectionCoverage.COMPLETE &&
+            it.rawText == preview &&
+            it.qualifiedText() == preview
+    }
+}
+
 /** Same raw revision does not imply the same independently recognized projection. */
 internal fun sameVisibleProjection(
     before: List<MessageEvidence>,
@@ -349,7 +367,8 @@ internal class MessageTransactionImpl(
 
     private fun frame(
         auth: ChildAuthorization,
-        unreadCount: Int? = null
+        unreadCount: Int? = null,
+        latestIncomingPreview: String? = null
     ): Frame? {
         repeat(3) { attempt ->
             if (!active(auth)) return null
@@ -366,10 +385,12 @@ internal class MessageTransactionImpl(
                     val effectiveUnread = unreadCount?.takeIf { it in 1..actualCount }?.let { count ->
                         raw?.size?.let { minOf(count, it) }?.takeIf { it > 0 }
                     }
+                    val previewRow = raw?.let { previewIncoming(it, latestIncomingPreview) }
                     val evidence = if (raw != null &&
                         (unreadCount == null || effectiveUnread != null) &&
+                        (latestIncomingPreview == null || previewRow != null) &&
                         runtime.isPageCurrent(auth, page)
-                    ) data.reconcileLatest(scope, raw, effectiveUnread) else null
+                    ) data.reconcileLatest(scope, raw, effectiveUnread, previewRow?.rowIndex) else null
                     if (evidence != null && runtime.isPageCurrent(auth, page)) {
                         val wrapped = if (observed.status == ObservationStatus.COMPLETE &&
                             observed.ocrStatus == OcrBatchStatus.COMPLETE
@@ -447,11 +468,14 @@ internal class MessageTransactionImpl(
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REQUIRES_ORIGINAL_TASK")
                 if (existing != null && existing.state !in setOf(TaskState.PENDING, TaskState.FAILED))
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "EXISTING_TASK_NOT_REPLAYED")
-                val unread = (request.mode as? MessageMode.Generated)
-                    ?.unreadCount
+                val generated = (request.mode as? MessageMode.Generated)
                     ?.takeIf { existing == null || existing?.state == TaskState.PENDING }
+                val unread = generated?.unreadCount
+                val preview = generated?.latestIncomingPreview?.takeIf { unread == null }
+                if (generated != null && unread == null && preview.isNullOrBlank())
+                    return@execution MessageResult(MessageOutcome.RETRYABLE, "UNREAD_RANGE_NOT_PROVEN")
                 val initial =
-                    frame(auth, unread) ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
+                    frame(auth, unread, preview) ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
                 if (MomoComposer.resolve(initial.page) == null)
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE")
                 val mode = request.mode
@@ -483,13 +507,14 @@ internal class MessageTransactionImpl(
                         }
                         is MessageMode.Generated -> {
                             val count = initial.unreadCount
-                                ?: return@execution MessageResult(MessageOutcome.RETRYABLE, "UNREAD_COUNT_NOT_PROVEN")
-                            trigger = unreadTrigger(initial.rows, count)
+                            trigger = (if (count != null) unreadTrigger(initial.rows, count)
+                            else previewIncoming(initial.rows, mode.latestIncomingPreview)?.takeIf { it.stableMessageId != null })
                                 ?: return@execution MessageResult(MessageOutcome.RETRYABLE, "LATEST_UNREAD_TEXT_NOT_PROVEN")
-                            val unreadIds = initial.rows
+                            val unreadIds = if (count != null) initial.rows
                                 .takeLast(count)
                                 .mapNotNull { it.stableMessageId }
                                 .toSet()
+                            else setOf(checkNotNull(trigger.stableMessageId))
                             val stored = initial.context
                             context = if (mode.includeHistory && initial.existingContact) stored
                             else stored.filter { it.current && it.stableMessageId in unreadIds }
@@ -653,7 +678,7 @@ internal class MessageTransactionImpl(
             // Explicit page-related outcomes only; storage, AI and normal cancellations never capture.
             if (result.reason in setOf(
                     "LATEST_IDENTITY_NOT_PROVEN", "COMPOSER_UNAVAILABLE", "REMAINDER_CHECKPOINT_NOT_PROVEN",
-                    "UNREAD_COUNT_NOT_PROVEN", "LATEST_UNREAD_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT",
+                    "UNREAD_RANGE_NOT_PROVEN", "LATEST_UNREAD_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT",
                     "BEFORE_INPUT_UNAVAILABLE", "CONVERSATION_CHANGED", "INPUT_CONTENT_CONFLICT",
                     "BEFORE_SEND_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE", "COORDINATES_UNAVAILABLE",
                     "FINAL_INPUT_NOT_VERIFIED", "FINAL_EVIDENCE_STALE", "SEND_NOT_CONFIRMED",

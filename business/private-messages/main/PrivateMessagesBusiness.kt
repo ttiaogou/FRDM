@@ -5,6 +5,8 @@ import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.conversation.api.ConversationVisits
 import com.freedom.conversation.api.VisitCheckpoint
+import com.freedom.conversation.api.Badge
+import com.freedom.conversation.api.Unread
 import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.ConversationOutcome
 import com.freedom.transactions.conversation.ConversationTransaction
@@ -175,7 +177,6 @@ internal class Traversal {
         observe(inbox)
         val candidate = inbox.rows.asReversed().firstOrNull {
             it.full && it.target != null && it.badge.status == Unread.UNREAD &&
-                it.badge.count?.let { count -> count in 1..48 } == true &&
                 it.hint !in inbox.duplicates && it.hint !in attempted
         }
         if (candidate != null) {
@@ -500,7 +501,7 @@ internal class PrivateMessagesBusiness(
                 }
             }
             val selected = checkNotNull(traversal.selection)
-            val count = checkNotNull(selected.unreadCount)
+            val count = selected.unreadCount
             if (locateSelectedRow(selected, inbox) == null) {
                 // Retract only a never-dispatched new intent; failure keeps the record.
                 if (selected.newVisit) {
@@ -525,7 +526,11 @@ internal class PrivateMessagesBusiness(
             if (!runtime.isPageCurrent(auth, page)) return false
             val resumeOnly = selected.historical && visit.rowKey != selected.hint.rowKey
             val child = try {
-                val request = MessageRequest(visit.replyTaskId ?: visit.taskId, MessageMode.Generated(count, true), resumeOnly)
+                val request = MessageRequest(
+                    visit.replyTaskId ?: visit.taskId,
+                    MessageMode.Generated(count, true, selected.hint.preview.takeIf { count == null }),
+                    resumeOnly
+                )
                 val entry = ConversationEntry(
                     selected.hint.name, visit.contactId,
                     { Inbox.matches(it) },

@@ -2,6 +2,8 @@ package com.freedom.business.privatemessages
 
 import com.freedom.accessibility.api.*
 import com.freedom.conversation.api.VisitCheckpoint
+import com.freedom.conversation.api.Badge
+import com.freedom.conversation.api.Unread
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.runtime.api.*
@@ -317,14 +319,40 @@ class PrivateMessagesBusinessTest {
         val capped = row(300, "未知数量", count = "99+")
         val malformed = row(400, "缺组件", timestamp = false)
         t.next(inbox(valid, capped, malformed, forward = false))
-        val selected = t.next(inbox(valid, capped, malformed, forward = false, version = 2, time = 1600)) as Decision.Select
+        val unknownCount = t.next(inbox(valid, capped, malformed, forward = false, version = 2, time = 1600)) as Decision.Select
+        assertEquals("未知数量", unknownCount.row.hint.name)
+        assertEquals(Badge(Unread.UNREAD), unknownCount.row.badge)
+        // A failed detail range proof is local; the parent still processes the other row.
+        t.defer()
+        assertTrue(t.returned(unknownCount.row.hint))
+        val selected = t.next(inbox(valid, capped, malformed, forward = false, version = 3, time = 2200)) as Decision.Select
         assertEquals("可处理", selected.row.hint.name)
         assertTrue(t.returned(selected.row.hint))
         assertEquals(VerticalSwipeDirection.DOWN,
-            (t.next(inbox(valid, capped, malformed, forward = false, version = 3, time = 2200)) as Decision.Scroll).direction)
+            (t.next(inbox(valid, capped, malformed, forward = false, version = 4, time = 2800)) as Decision.Scroll).direction)
         assertTrue(t.deferred)
-        val next = t.next(inbox(row(200, "下一屏"), version = 4, time = 2800)) as Decision.Select
+        val next = t.next(inbox(row(200, "下一屏"), version = 5, time = 3400)) as Decision.Select
         assertEquals("下一屏", next.row.hint.name)
+    }
+
+    @Test fun ownedRedPointAndLargeCountAreUnreadWithoutASelectionCapacityGate() {
+        val dot = row(200, count = null).let { original ->
+            node("item_layout", "FrameLayout", original.bounds, click = true,
+                children = original.children + node("chatlist_item_iv_status_point", "ImageView",
+                    ScreenBounds(350, 205, 380, 225)))
+        }
+        val visible = inbox(dot, forward = false)
+        assertEquals(Badge(Unread.UNREAD), visible.rows.single().badge)
+        assertFalse(visible.readBoundary)
+        val t = Traversal()
+        t.next(visible)
+        val selected = t.next(inbox(dot, forward = false, version = 2, time = 1600)) as Decision.Select
+        assertNull(selected.row.badge.count)
+        val large = Traversal()
+        val many = row(200, count = "49")
+        large.next(inbox(many, forward = false))
+        val selectedMany = large.next(inbox(many, forward = false, version = 2, time = 1600)) as Decision.Select
+        assertEquals(Badge(Unread.UNREAD, 49), selectedMany.row.badge)
     }
 
     @Test fun emptyOrSystemOnlyViewportCanContinueButCannotClearHistoryWithoutCoverage() {

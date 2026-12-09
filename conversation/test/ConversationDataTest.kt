@@ -99,6 +99,51 @@ class ConversationDataTest {
         assertNotNull(f.restart().task(scope, v.taskId))
     }
 
+    @Test fun unknownUnreadVisitPersistsAndVersionSixExactCountsStillDecode() {
+        val f = Fixture()
+        val visit = VisitCheckpoint("business", "momo", "no-count",
+            hashText("name"), hashText("row"), null)
+        val many = visit.copy(taskId = "large-count", unreadCount = 49)
+        f.data.rememberVisit(visit)
+        f.data.rememberVisit(many)
+        val saved = f.restart().pendingVisits("business", "momo")
+        assertEquals(setOf(visit, many), saved.toSet())
+        val old = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(old).use { d ->
+            d.writeInt(6)
+            d.writeInt(0)
+            d.writeInt(0)
+            d.writeInt(1)
+            d.writeUTF(visit.owner)
+            d.writeUTF(visit.platform)
+            d.writeUTF(visit.taskId)
+            d.writeUTF(visit.nameKey)
+            d.writeUTF(visit.rowKey)
+            d.writeInt(2)
+            d.writeBoolean(false)
+            d.writeBoolean(false)
+        }
+        assertEquals(visit.copy(unreadCount = 2), ConversationCodec.decode(old.toByteArray()).visits.single())
+        assertTrue(runCatching { visit.copy(unreadCount = 0) }.isFailure)
+    }
+
+    @Test fun explicitLatestIncomingRowReconcilesWithoutInventingAnUnreadCount() {
+        val f = Fixture()
+        val prior = f.observe(f.row(null, "旧消息")).rows.single()
+        f.time += 1000
+        val incoming = f.row(null, "新的招呼", index = 5, batch = "fresh")
+        assertNull(f.data.reconcileLatest(f.scope, listOf(incoming), latestIncomingRowIndex = 4))
+        assertNull(f.data.reconcileLatest(f.scope, listOf(incoming), 1, 5))
+        val outgoing = f.row(null, "已发", index = 6, batch = "fresh", direction = Direction.OUTGOING)
+        assertNull(f.data.reconcileLatest(f.scope, listOf(incoming, outgoing), latestIncomingRowIndex = 5))
+        assertNull(f.data.reconcileLatest(f.scope, listOf(outgoing), latestIncomingRowIndex = 6))
+        val actual = checkNotNull(f.data.reconcileLatest(f.scope, listOf(incoming), latestIncomingRowIndex = 5))
+        assertNotEquals(prior.stableMessageId, actual.rows.single().stableMessageId)
+        assertEquals(listOf("新的招呼"), actual.context.map { it.text })
+        val same = checkNotNull(f.restart().reconcileLatest(f.scope, listOf(incoming), latestIncomingRowIndex = 5))
+        assertEquals(actual.rows.single().stableMessageId, same.rows.single().stableMessageId)
+    }
+
     @Test fun visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates() {
         val f = Fixture()
         val scope = ConversationScope(f.scope.platform, f.scope.contactId)

@@ -143,7 +143,7 @@ def execution_public_symbols(path, source):
             "AiSettings", "AiRole", "AiMessage", "AiRequest", "AiError", "ContentState", "AiUsage", "AiMetadata",
             "AiResult", "AiFact"},
         "conversation/api/ConversationData.kt": {"ConversationVisits", "ConversationReplies", "ConversationData"},
-        "conversation/api/ConversationModels.kt": {"ConversationScope", "VisitCheckpoint", "Direction", "Kind", "Quality",
+        "conversation/api/ConversationModels.kt": {"ConversationScope", "VisitCheckpoint", "Unread", "Badge", "Direction", "Kind", "Quality",
             "ProjectionCoverage", "MessageEvidence", "LatestObservation", "ContextMessage", "TaskState", "SegmentState",
             "DataError", "ConversationDataException", "ReplyRequest", "BaselineRow", "SendBaseline", "ReplySegment",
             "ReplyTask", "ClaimResult", "DispatchTicket", "SendReceipt", "DataFactKind", "DataFact"},

@@ -3,6 +3,8 @@ package com.freedom.business.privatemessages
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.runtime.api.PageSnapshot
+import com.freedom.conversation.api.Badge
+import com.freedom.conversation.api.Unread
 
 private const val MOMO = "com.immomo.momo"
 
@@ -39,13 +41,6 @@ private fun NodeSnapshot.visibleIn(b: ScreenBounds) =
         !password &&
         !editable &&
         b.contains(bounds)
-
-internal enum class Unread { READ, UNREAD, UNKNOWN }
-
-internal data class Badge(
-    val status: Unread,
-    val count: Int? = null
-)
 
 private val unknown = Badge(Unread.UNKNOWN)
 private val read = Badge(Unread.READ, 0)
@@ -200,11 +195,16 @@ internal class Inbox(
                 val nonUser = avatar != null && avatar.kind("FrameLayout") &&
                     !avatar.clickable && avatar.focusable == false && avatar.hasClickAction == false
                 val badges = inside.filter { it.id("chatlist_item_tv_status_new") }
-                    .map { it to badge(it.text) }
+                    .map { it to badge(it.text) } +
+                    inside.filter { it.id("chatlist_item_iv_status_point") }
+                        .map { it to Badge(Unread.UNREAD) }
+                fun markerKind(node: NodeSnapshot) =
+                    if (node.id("chatlist_item_iv_status_point")) node.kind("ImageView")
+                    else node.kind("TextView")
                 // Inspect the existing owned badge before checking click eligibility.
                 // Known system rows do not participate; incomplete rows can still show unread.
                 if (!nonUser && badges.any { (node, state) ->
-                        node.kind("TextView") && node.visibleToUser && node.enabled &&
+                        markerKind(node) && node.visibleToUser && node.enabled &&
                             !node.password && !node.editable && node.bounds.intersects(item.bounds) &&
                             node.bounds.intersects(list.bounds) && state.status == Unread.UNREAD
                     }
@@ -265,16 +265,14 @@ internal class Inbox(
                         .substringAfterLast('/')
                         .lowercase(java.util.Locale.ROOT)
                     !it.id("chatlist_item_tv_status_new") &&
+                        !it.id("chatlist_item_iv_status_point") &&
                         !it.id("session_fire") &&
-                        (
-                            id == "chatlist_item_iv_status_point" ||
-                                listOf("unread", "msg_count", "message_count", "msg_badge", "message_badge", "new_msg", "new_message").any(id::contains)
-                        )
+                        listOf("unread", "msg_count", "message_count", "msg_badge", "message_badge", "new_msg", "new_message").any(id::contains)
                 }
                 val state = when {
                     otherMarker || badges.size > 1 -> unknown
                     badges.isEmpty() -> if (full) read else unknown
-                    !badges[0].first.kind("TextView") || !badges[0].first.visibleIn(item.bounds) ||
+                    !markerKind(badges[0].first) || !badges[0].first.visibleIn(item.bounds) ||
                         !badges[0].first.visibleIn(list.bounds) -> unknown
                     // Keep incomplete rows UNKNOWN for selection and coverage, not direction.
                     !full && badges[0].first.text.isNullOrBlank() -> unknown

@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(6);
+            d.writeInt(7);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -203,7 +203,8 @@ internal object ConversationCodec {
                 d.writeUTF(v.taskId)
                 d.writeUTF(v.nameKey);
                 d.writeUTF(v.rowKey);
-                d.writeInt(v.unreadCount);
+                d.writeBoolean(v.unreadCount != null)
+                v.unreadCount?.let(d::writeInt)
                 d.nullable(v.contactId);
                 d.nullable(v.replyTaskId)
             }
@@ -215,7 +216,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..6)
+            check(version in 1..7)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -282,7 +283,9 @@ internal object ConversationCodec {
             val visits = if (version >= 6) List(d.count(MAX_VISITS)) {
                 VisitCheckpoint(
                     d.readUTF(), d.readUTF(), d.readUTF(),
-                    d.readUTF(), d.readUTF(), d.readInt(), d.nullable(), d.nullable()
+                    d.readUTF(), d.readUTF(),
+                    if (version < 7 || d.readBoolean()) d.readInt() else null,
+                    d.nullable(), d.nullable()
                 )
             } else emptyList()
             check(d.read() == -1)
