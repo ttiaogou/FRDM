@@ -31,7 +31,8 @@ fun createNearbyBrowseBusiness(
 internal class NearbyBrowseBusiness(
     private val runtime: PublicRuntime,
     private val createProfile: ((PageSnapshot) -> Boolean, (PageSnapshot) -> ScreenBounds?) -> ProfileVisitTransaction,
-    private val random: Random = Random.Default
+    private val random: Random = Random.Default,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
 ) : RuntimeBusiness {
     override val id = "nearby-browse"
     override val needsPageText = true
@@ -46,6 +47,8 @@ internal class NearbyBrowseBusiness(
     }
 
     private var owner: OperationLease? = null
+    private var deadline = 0L
+    private var endingReported = false
     @Volatile private var closing: ComponentReturn? = null
     @Volatile private var swipe: Swipe? = null
     private var readyToSelect = false
@@ -73,6 +76,8 @@ internal class NearbyBrowseBusiness(
         if (owner !== lease) {
             if (!runtime.isCurrent(lease)) return null
             owner = lease
+            deadline = clock() + random.nextLong(600L, 801L) * 1_000L
+            endingReported = false
             closing = null
             swipe = null
             visit = null
@@ -100,6 +105,19 @@ internal class NearbyBrowseBusiness(
             swipe = null
             if (status != GestureStatus.COMPLETED) return null
             readyToSelect = true
+        }
+
+        // The active profile and reserved physical action above must settle first.
+        // A closure already in flight may also finish; no new visit starts after expiry.
+        if (closing == null && clock() >= deadline) {
+            readyToSelect = false
+            if (!endingReported) {
+                runtime.reportPageFact(lease, "NEARBY_END_NAVIGATION_AUTHORITY_UNAVAILABLE", faultConfirmed = false)
+                endingReported = true
+            }
+            // NB-04 is blocked: first selecting the dynamic tab would revoke this root
+            // before the required double tap. Do not claim completion or dispatch it.
+            return null
         }
 
         if (closing != null || NearbyPage.advertisement(page) != null) {

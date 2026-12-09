@@ -662,7 +662,9 @@
         "incompleteOrForeignEvidenceCannotAdmit",
         "positivePersonStructureKeepsEntireProfileBody",
         "advertisementRequiresIndependentCloseAndActualDisappearance",
-        "oneSwipeOneChildAndRealReturnBeforeNextSwipe"
+        "oneSwipeOneChildAndRealReturnBeforeNextSwipe",
+        "totalStayExpiresInsideChildWithoutAbortingIt",
+        "expiryWhileSwipePendingPreventsNewProfileAuthorization"
       ]
     }
   ],

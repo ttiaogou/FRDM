@@ -157,7 +157,11 @@ class NearbyPageTest {
         check(NearbyPage.advertisement(page(raw, partial = ReadRejection.BUDGET_NODES)) == null)
     }
 
-    @Test fun oneSwipeOneChildAndRealReturnBeforeNextSwipe() {
+    @Test fun oneSwipeOneChildAndRealReturnBeforeNextSwipe() = verifyVisit(false)
+
+    @Test fun totalStayExpiresInsideChildWithoutAbortingIt() = verifyVisit(true)
+
+    private fun verifyVisit(expireDuringChild: Boolean) {
         val root = nearby(rows = listOf(person(347,523)))
         val initial = page(root)
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
@@ -169,6 +173,8 @@ class NearbyPageTest {
         val requests = mutableListOf<GestureIntentRequest>()
         var advances = 0
         var grants = 0
+        var now = 0L
+        var endingFacts = 0
         var target: ((PageSnapshot) -> ScreenBounds?)? = null
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
@@ -177,6 +183,11 @@ class NearbyPageTest {
                 "isPageCurrent" -> args[0] === (auth ?: lease) && args[1] === snapshot
                 "refreshPage" -> AccessibilityReadResult.Success(snapshot)
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                "reportPageFact" -> {
+                    check(args[0] === lease && args[1] == "NEARBY_END_NAVIGATION_AUTHORITY_UNAVAILABLE" && args[2] == false)
+                    endingFacts++
+                    Unit
+                }
                 "submitAction" -> {
                     check(args[0] === lease && args[1] == snapshot.version)
                     val request = args[2] as GestureIntentRequest
@@ -205,7 +216,7 @@ class NearbyPageTest {
                 override val id = "test-profile"
                 override fun advance(auth: ChildAuthorization) { advances++ }
             }
-        }, Random(1))
+        }, Random(1), { now })
         business.execute(lease)
         check(requests.size == 1 && requests[0].intent is GestureIntent.VerticalSwipe)
         business.execute(lease)
@@ -221,8 +232,9 @@ class NearbyPageTest {
         check(grants == 1 && advances == 1 && requests.size == 1)
         check(target?.invoke(snapshot) == ScreenBounds(30,347,690,523))
         check(target?.invoke(page(nearby(rows = listOf(person(523,699))))) == null)
+        if (expireDuringChild) now = 800_000L
         business.execute(lease)
-        check(advances == 2 && requests.size == 1)
+        check(advances == 2 && requests.size == 1 && endingFacts == 0)
         val child = checkNotNull(auth)
         auth = null
         checkNotNull(callback)(child, ChildResult(ChildResult.Status.COMPLETED, true))
@@ -232,7 +244,56 @@ class NearbyPageTest {
         snapshot = initial.copy(version = ++sequence)
         business.execute(lease)
         business.execute(lease)
-        check(requests.size == 2)
+        if (expireDuringChild) {
+            business.execute(lease)
+            check(requests.size == 1 && grants == 1 && endingFacts == 1)
+        } else {
+            check(requests.size == 2 && endingFacts == 0)
+        }
+    }
+
+    @Test fun expiryWhileSwipePendingPreventsNewProfileAuthorization() {
+        val initial = page(nearby(rows = listOf(person(347,523))))
+        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", initial.generation, "time-test")
+        var snapshot = initial
+        var now = 0L
+        var facts = 0
+        val requests = mutableListOf<GestureIntentRequest>()
+        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "isCurrent" -> args[0] === lease
+                "isPageCurrent" -> args[0] === lease && args[1] === snapshot
+                "refreshPage" -> AccessibilityReadResult.Success(snapshot)
+                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                "submitAction" -> {
+                    val request = args[2] as GestureIntentRequest
+                    requests += request
+                    ActionResult.Submitted(request.id)
+                }
+                "reportPageFact" -> { facts++; Unit }
+                else -> error("Unexpected runtime call: ${method.name}")
+            }
+        } as PublicRuntime
+        val seed = 42
+        val budget = Random(seed).nextLong(600L, 801L) * 1_000L
+        check(budget in 600_000L..800_000L)
+        val business = NearbyBrowseBusiness(runtime, { _, _ -> error("No new visit after deadline") },
+            Random(seed), { now })
+        business.execute(lease)
+        now = budget - 1L
+        business.execute(lease)
+        check(requests.size == 1 && facts == 0)
+        now = budget
+        business.execute(lease)
+        check(facts == 0) // In-flight action has not settled.
+        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
+            GestureResult(requests.single().id, GestureStatus.COMPLETED)))
+        snapshot = initial.copy(version = 2L)
+        business.execute(lease)
+        business.execute(lease)
+        check(requests.size == 1 && facts == 1)
     }
 
     // Both supplied child pages use the personal root and its own pager, not the home shell.
