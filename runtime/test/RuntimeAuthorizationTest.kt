@@ -123,6 +123,7 @@ class RuntimeAuthorizationTest {
             runtime.reportPageFault(lease, "TEST_FAULT")
             val fault = facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }
             assertEquals(RuntimeFactOutcome.FAILURE, fault.outcome)
+            assertTrue(fault.faultConfirmed)
             assertEquals(lease.rootTaskId, fault.taskId)
             assertNotNull(fault.transactionId)
             assertEquals(source.window, source.readFaultScene(requireNotNull(fault.faultContext),
@@ -156,7 +157,7 @@ class RuntimeAuthorizationTest {
             source.failure = ReadRejection.PLATFORM_ERROR
             source.event()
             await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
-                it.reason == "PLATFORM_ERROR" && it.outcome == RuntimeFactOutcome.FAILURE && it.faultContext != null } }
+                it.reason == "PLATFORM_ERROR" && it.outcome == RuntimeFactOutcome.FAILURE && it.faultConfirmed && it.faultContext != null } }
             source.failure = null
             source.event()
             await { business.pages.isNotEmpty() }
@@ -165,8 +166,8 @@ class RuntimeAuthorizationTest {
                 source.failure = reason
                 source.event()
                 await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
-                    it.reason == reason.name && it.outcome == RuntimeFactOutcome.FAILURE &&
-                    it.taskId == lease.rootTaskId && it.faultContext != null } }
+                    it.reason == reason.name && it.outcome == RuntimeFactOutcome.UNKNOWN &&
+                    it.taskId == lease.rootTaskId && !it.faultConfirmed && it.faultContext == null } }
             }
             assertTrue(runtime.isCurrent(lease))
         }
@@ -415,7 +416,8 @@ class RuntimeAuthorizationTest {
             assertEquals(ActionResult.Submitted(unknownRequest.id),
                 runtime.submitAction(next, nextChild.version(), unknownRequest))
             val unknownVersion = nextChild.version()
-            listener!!.onResult(GestureResult(unknownRequest.id, GestureStatus.UNKNOWN))
+            listener!!.onResult(GestureResult(unknownRequest.id, GestureStatus.UNKNOWN,
+                "platform_callback_timeout", faultConfirmed = true))
             await { nextChild.version() > unknownVersion }
             assertFalse(runtime.completeChild(next, nextChild.version(), success))
             assertFalse(runtime.release(root))
@@ -449,7 +451,8 @@ class RuntimeAuthorizationTest {
             assertNotEquals(root.token, granted.taskId)
             assertNotEquals(request.id, submitted.actionId)
             assertTrue(facts.any { it.kind == RuntimeFactKind.ACTION_SUBMISSION && it.outcome == RuntimeFactOutcome.FAILURE })
-            assertTrue(facts.any { it.kind == RuntimeFactKind.ACTION_RESULT && it.outcome == RuntimeFactOutcome.UNKNOWN && it.evidenceMissing })
+            assertTrue(facts.any { it.kind == RuntimeFactKind.ACTION_RESULT && it.outcome == RuntimeFactOutcome.UNKNOWN &&
+                it.evidenceMissing && it.faultConfirmed && it.reason == "platform_callback_timeout" && it.faultContext != null })
             runtime.stop()
             assertTrue(facts.any { it.kind == RuntimeFactKind.STOPPED && it.generation == root.generation.value })
         }
@@ -638,7 +641,7 @@ class RuntimeAuthorizationTest {
             assertFalse(guard.dispatchIfAllowed(request, trajectory, 2) { error("changed topology moved") })
             assertTrue(facts.any {
                 it.kind == RuntimeFactKind.ACTION_GUARD_DENIED &&
-                    it.reason == "CONTINUATION_2_WINDOW_TOPOLOGY_CHANGED"
+                    it.reason == "CONTINUATION_2_WINDOW_TOPOLOGY_CHANGED" && !it.faultConfirmed && it.faultContext == null
             })
             assertEquals(reads, source.reads.get())
             // The result stops further dispatch. Positive other-main evidence can

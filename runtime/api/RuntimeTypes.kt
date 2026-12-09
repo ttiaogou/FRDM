@@ -206,7 +206,9 @@ data class RuntimeFact(
     val roundOutcome: RuntimeRoundOutcome? = null,
     val obstruction: WindowObstruction? = null,
     val parentTransactionId: String? = null,
-    val childResultStatus: ChildResult.Status? = null
+    val childResultStatus: ChildResult.Status? = null,
+    /** A responsibility owner explicitly confirmed a fault, independent of the outcome. */
+    val faultConfirmed: Boolean = false
 )
 
 /** User-facing run intent only. No business registration or action authority. */

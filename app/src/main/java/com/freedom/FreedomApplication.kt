@@ -233,9 +233,7 @@ class FreedomApplication : Application() {
                 attributes = attributes,
                 nonSensitiveContentConfirmed = true,
                 cycle = cycle,
-                // The existing reportPageFault API explicitly declares PAGE_FAULT.
-                // Other source contracts are audited in G2.
-                faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.kind == RuntimeFactKind.PAGE_FAULT }
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed }
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) { screenshotExecutor ->

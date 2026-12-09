@@ -125,14 +125,15 @@ class PublicRuntimeImpl(
         missing: Boolean = false,
         roundOutcome: RuntimeRoundOutcome? = null,
         obstruction: WindowObstruction? = null,
-        childResultStatus: ChildResult.Status? = null
+        childResultStatus: ChildResult.Status? = null,
+        faultConfirmed: Boolean = false
     ) {
         val sink = observationSink ?: return
         runCatching {
             // A historical report without proven platform evidence is still a real fact,
             // but must not be associated with an unrelated new page.
             val attributable = evidence != null || owner == null || currentAuthorizationLocked() === owner
-            val scope = if (missing) runCatching { accessibility.status() }.getOrNull()
+            val scope = if (missing && faultConfirmed) runCatching { accessibility.status() }.getOrNull()
                 ?.takeIf { evidence == null || it.target?.packageName == evidence.window.packageName }
             else null
             val fallback = platform?.takeIf { attributable && run == generation }
@@ -142,7 +143,7 @@ class PublicRuntimeImpl(
                     value.configurationGeneration == scope.configurationGeneration &&
                     value.windowRevision == scope.windowRevision
             }?.version
-            val context = if (missing) AccessibilityFaultContext(
+            val context = if (missing && faultConfirmed) AccessibilityFaultContext(
                 scope, evidence?.window?.takeIf { window ->
                     scope != null && scope.target?.packageName == window.packageName &&
                         evidence.connectionGeneration == scope.connectionGeneration &&
@@ -164,7 +165,7 @@ class PublicRuntimeImpl(
                     (owner as? ChildAuthorization)?.parentToken?.takeIf {
                         kind in setOf(RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.CHILD_RESULT_CONSUMED,
                             RuntimeFactKind.CHILD_RESULT_REJECTED)
-                    }?.let(::diagnosticId), childResultStatus
+                    }?.let(::diagnosticId), childResultStatus, faultConfirmed
                 )
             )
         }
@@ -185,7 +186,7 @@ class PublicRuntimeImpl(
             // another transaction's current page.
             val evidence = page?.takeIf { currentAuthorizationLocked() === authorization }
             factLocked(RuntimeFactKind.PAGE_FAULT, RuntimeFactOutcome.FAILURE, reason,
-                evidence = evidence, owner = authorization, missing = true)
+                evidence = evidence, owner = authorization, missing = true, faultConfirmed = true)
         }
     }
 
@@ -195,11 +196,12 @@ class PublicRuntimeImpl(
         outcome: RuntimeFactOutcome = RuntimeFactOutcome.SUCCESS,
         reason: String? = null,
         missing: Boolean = false,
-        obstruction: WindowObstruction? = null
+        obstruction: WindowObstruction? = null,
+        faultConfirmed: Boolean = false
     ) = factLocked(
         kind, outcome, reason, action.page, action.authorization, action.taskId,
         action.request.id, action.authorization.generation.value, missing,
-        obstruction = obstruction
+        obstruction = obstruction, faultConfirmed = faultConfirmed
     )
 
     private fun rejectAdmission(
@@ -492,7 +494,7 @@ class PublicRuntimeImpl(
                         if (currentRun(expected) && lease === issued) {
                             factLocked(
                                 RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
-                                "BUSINESS_STEP_FAILED", owner = issued
+                                "BUSINESS_STEP_FAILED", owner = issued, missing = true, faultConfirmed = true
                             )
                         }
                     }
@@ -742,16 +744,16 @@ class PublicRuntimeImpl(
                 ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
                 ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD
             )
-            // Before admission, incomplete/unstable page evidence is ordinary waiting.
-            // An actual platform error remains an infrastructure fault at any stage.
-            val pageFault = reason == ReadRejection.PLATFORM_ERROR ||
-                lease != null && (budgetFault || reason == ReadRejection.NODE_UNAVAILABLE)
-            if (repeated && !pageFault) return
+            // Budget exhaustion and unavailable nodes are bounded query results, not
+            // proof of a failed runtime capability, even with a valid lease.
+            val platformFault = reason == ReadRejection.PLATFORM_ERROR
+            val recordRepeated = platformFault || lease != null && (budgetFault || reason == ReadRejection.NODE_UNAVAILABLE)
+            if (repeated && !recordRepeated) return
             lastUnavailable = reason
             factLocked(
                 RuntimeFactKind.PAGE_UNAVAILABLE,
-                if (pageFault) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN, reason.name,
-                evidence = null, missing = pageFault
+                if (platformFault) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN, reason.name,
+                evidence = null, missing = platformFault, faultConfirmed = platformFault
             )
             if (repeated) return
             observers.toList() to recipientsLocked()
@@ -790,7 +792,8 @@ class PublicRuntimeImpl(
             } catch (_: Exception) {
                 synchronized(lock) {
                     factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
-                        "ADMISSION_CALLBACK_FAILED", evidence = currentPage, owner = null, taskId = null)
+                        "ADMISSION_CALLBACK_FAILED", evidence = currentPage, owner = null, taskId = null,
+                        missing = true, faultConfirmed = true)
                 }
                 return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
             }
@@ -907,7 +910,8 @@ class PublicRuntimeImpl(
                     ChildResult.Status.UNKNOWN -> RuntimeFactOutcome.UNKNOWN
                 },
                 reason = if (consumed) result.reason ?: result.status.name else "PARENT_CONSUMER_FAILED",
-                owner = child, missing = !result.returnedToParent, childResultStatus = result.status
+                owner = child, missing = !consumed || !result.returnedToParent, childResultStatus = result.status,
+                faultConfirmed = !consumed
             )
             if (consumed) children.removeAt(children.lastIndex)
             invalidateLocked()
@@ -1256,7 +1260,8 @@ class PublicRuntimeImpl(
                 }
             )
         } catch (_: RuntimeException) {
-            handleActionResult(reservation, GestureResult(request.id, GestureStatus.UNKNOWN, "submission_exception"))
+            handleActionResult(reservation, GestureResult(request.id, GestureStatus.UNKNOWN,
+                "submission_exception", faultConfirmed = true))
             return rejectAction(ActionResult.Reason.ACTION_PENDING, authorization, request, pageVersion)
         }
         synchronized(lock) {
@@ -1279,6 +1284,7 @@ class PublicRuntimeImpl(
             if (pendingAction !== action || result.id != action.request.id || action.reported) return
             action.reported = true
             action.unknown = result.status == GestureStatus.UNKNOWN
+            val confirmed = result.faultConfirmed
             actionFactLocked(
                 action, RuntimeFactKind.ACTION_RESULT,
                 when (result.status) {
@@ -1287,7 +1293,8 @@ class PublicRuntimeImpl(
                     GestureStatus.UNKNOWN -> RuntimeFactOutcome.UNKNOWN
                     else -> RuntimeFactOutcome.FAILURE
                 },
-                result.status.name, missing = result.status != GestureStatus.COMPLETED
+                if (confirmed) result.reason else result.status.name,
+                missing = result.status != GestureStatus.COMPLETED, faultConfirmed = confirmed
             )
             if (!action.unknown) pendingAction = null
             val current = ownsLocked(action.authorization) && gestureHost === action.host
@@ -1318,7 +1325,8 @@ class PublicRuntimeImpl(
             runCatching { action.transaction.onActionResult(RuntimeActionReceipt(action.authorization, action.page.version, result)) }
                 .onFailure {
                     synchronized(lock) {
-                        actionFactLocked(action, RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE, "ACTION_RESULT_CONSUMER")
+                        actionFactLocked(action, RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                            "ACTION_RESULT_CONSUMER", missing = true, faultConfirmed = true)
                     }
                 }
     }
