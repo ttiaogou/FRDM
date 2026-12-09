@@ -17,6 +17,8 @@ import com.freedom.runtime.api.ChildResult
 import com.freedom.runtime.api.OperationLease
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
+import com.freedom.runtime.api.CaptureRuntime
+import com.freedom.ocr.OcrRecognition
 import com.freedom.runtime.api.RuntimeActionReceipt
 import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.runtime.api.RuntimeGeneration
@@ -282,7 +284,16 @@ class DynamicFeedTest {
                 "submitAction" -> {
                     check(auth != null && owns(args[0]) && args[1] == page.version)
                     val request = args[2] as GestureIntentRequest
-                    check(request.intent is GestureIntent.Tap)
+                    val tap = request.intent as GestureIntent.Tap
+                    val target = tap.targetBounds.let { bounds ->
+                        ScreenBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                    }
+                    if (inVideo) {
+                        check(target == DynamicReadingPage.read(page)?.close)
+                    } else {
+                        val card = checkNotNull(DynamicFeed.read(page)).cards[returns]
+                        check(target in card.safeRegions)
+                    }
                     taps++
                     inVideo = !inVideo
                     checkNotNull(child).onActionResult(RuntimeActionReceipt(checkNotNull(auth), page.version,
@@ -311,13 +322,19 @@ class DynamicFeedTest {
                 else -> error("Unexpected closure runtime call: ${method.name}")
             }
         } as PublicRuntime
-        val business = DynamicBrowsingBusiness(runtime)
+        val capture = Proxy.newProxyInstance(CaptureRuntime::class.java.classLoader,
+            arrayOf(CaptureRuntime::class.java)) { _, _, _ -> error("Video must not capture") } as CaptureRuntime
+        val ocr = Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
+            arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Video must not recognize") } as OcrRecognition
+        val business = createDynamicBrowsingBusiness(runtime, capture, ocr)
+        check(business.automatic && business.id == "dynamic-browsing")
+        check(business.admissionRejection(snapshot(fixture("video"))) != null)
         check(business.admissionRejection(first) == null)
         repeat(32) {
             if (!released) business.execute(lease)
         }
         check(released && grants == 2 && returns == 2 && taps == 4)
-        check(business.admissionRejection(page) != null)
+        check(business.admissionRejection(page) == "ADMISSION_IDLE")
     }
 
     private fun NodeSnapshot.kindForTest(name: String) = className?.substringAfterLast('.') == name

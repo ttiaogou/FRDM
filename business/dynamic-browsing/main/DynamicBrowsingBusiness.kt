@@ -66,7 +66,7 @@ internal sealed interface ListStep {
     data object Waiting : ListStep
 }
 
-/** Root feed selection and direct child authorization. Process registration remains DB-04. */
+/** Root feed selection and direct child authorization. Registered through the process host's existing runtime. */
 fun createDynamicBrowsingBusiness(
     runtime: PublicRuntime,
     capture: CaptureRuntime,
@@ -79,7 +79,6 @@ internal class DynamicBrowsingBusiness(
 ) : RuntimeBusiness {
     override val id = "dynamic-browsing"
     override val needsPageText = true
-    // Not registered or automatically scheduled until the detail transaction is implemented.
     private var owner: OperationLease? = null
     private var cursor = FeedCursor()
     private var ended: RuntimeGeneration? = null
