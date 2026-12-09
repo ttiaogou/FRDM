@@ -20,6 +20,7 @@ import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -62,7 +63,8 @@ internal data class ObservationStats(
     val recentBytes: Int,
     val historyEvictions: Long = 0,
     val normalCycleRetired: Long = 0,
-    val attachmentFailures: Long = 0
+    val attachmentFailures: Long = 0,
+    val sceneProcessingDrops: Long = 0
 )
 
 internal enum class ObservationExitState { NORMAL, CRASH, UNKNOWN_EXIT, CORRUPT_TAIL, EMPTY, EVENT_FILE_MISSING, UNREADABLE }
@@ -133,7 +135,7 @@ class ObservationFaultImage(
 
 data class ObservationFaultScene(
     val windowId: Int? = null, val windowBounds: ObservationFaultBounds? = null,
-    val pageVersion: Long? = null, val nodes: ObservationFaultNode? = null,
+    val pageVersion: Long? = null, val nodes: (() -> ObservationFaultNode)? = null,
     val nodeReason: String? = null, val nodePartial: Boolean = false,
     val image: ObservationFaultImage? = null, val screenshotReason: String? = null,
     val screenshotStage: String? = null, val screenshotErrorCode: Int? = null,
@@ -143,7 +145,7 @@ data class ObservationFaultScene(
     val nodeCapturedElapsedMillis: Long? = null,
     val screenshotUptimeMillis: Long? = null,
     /** Separately dated snapshot already held at unknown-event delivery; never a screenshot mask. */
-    val priorNodes: ObservationFaultNode? = null
+    val priorNodes: (() -> ObservationFaultNode)? = null
 )
 
 class ObservationFaultRequest(val occurredAtNanos: Long, val read: () -> ObservationFaultScene)
@@ -177,6 +179,12 @@ class Observation internal constructor(
     // taking a later screenshot. The platform reader owns its callback timeout.
     private val sceneWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
         SynchronousQueue(), { task -> Thread(task, "Freedom-Fault-Scene").apply { isDaemon = true } })
+
+    // Only detached evidence is queued here, never a screenshot request. Bound
+    // the raw-image backlog to one in processing and one waiting.
+    private val evidenceWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(1), { task -> Thread(task, "Freedom-Fault-Evidence").apply { isDaemon = true } })
+
     fun submit(
         record: ObservationRecord,
         fault: ObservationFaultRequest? = null,
@@ -231,7 +239,7 @@ class Observation internal constructor(
                              parent: CompletableFuture<ObservationSubmission>, prePreserved: Boolean) {
         val correlation = original.correlation
         fun finish(scene: ObservationFaultScene?, missing: String, submission: ObservationSubmission,
-                   startedAt: Long? = null) {
+                   startedAt: Long? = null, readMillis: Long? = null) {
             val accepted = submission as? ObservationSubmission.Accepted
             val retain = prePreserved || accepted == null || accepted.captureScene
             val contents = linkedMapOf<String, ByteArray>()
@@ -267,18 +275,18 @@ class Observation internal constructor(
                     availability = AttachmentAvailability.NOT_AVAILABLE,
                     missingReason = if (bytes != null) "ATTACHMENT_BUDGET" else reason)
             }
-            val nodes = scene?.nodes
             if (scene?.nodePartial == true) scene.nodeReason?.let { attributes["node_read"] = it }
             val image = scene?.image
             try {
-                val nodeBytes = nodes?.takeIf { retain }?.let { runCatching { sceneNodes(it) }.getOrNull() }
+                val nodes = scene?.nodes?.takeIf { retain }?.let { runCatching { it() }.getOrNull() }
+                val nodeBytes = nodes?.let { runCatching { sceneNodes(it) }.getOrNull() }
                 add("node-tree", "node-tree.json", "application/json", nodeBytes,
-                    if (nodes != null) {
+                    if (scene?.nodes != null) {
                         if (retain) "NODE_ENCODING_FAILED" else "REPRESENTATIVE_RETENTION"
                     } else scene?.nodeReason ?: missing)
-                if (unknownEvent && (scene?.priorNodes != null || nodes == null)) {
+                if (unknownEvent && (scene?.priorNodes != null || scene?.nodes == null)) {
                     val prior = scene?.priorNodes
-                    val priorBytes = prior?.let { runCatching { sceneNodes(it) }.getOrNull() }
+                    val priorBytes = prior?.let { runCatching { sceneNodes(it()) }.getOrNull() }
                     add("prior-node-tree", "prior-node-tree.json", "application/json", priorBytes,
                         if (prior != null) "NODE_ENCODING_FAILED" else "NO_PRIOR_SNAPSHOT")
                 }
@@ -321,6 +329,7 @@ class Observation internal constructor(
                 ((it - request.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
             }
             delay?.let { attributes["capture_delay_ms"] = it.toString() }
+            readMillis?.let { attributes["capture_read_ms"] = it.toString() }
             attributes["scene_relation"] = when {
                 scene?.windowId == null -> "NOT_CAPTURED"
                 scene.pageVersion != null -> "SAME_OBSERVED_REVISION"
@@ -346,21 +355,36 @@ class Observation internal constructor(
         try {
             sceneWorker.execute {
                 val startedAt = System.nanoTime()
-                try {
+                var missing = "CAPTURE_FAILED"
+                val scene = try {
                     // One read at the actual capture time; no retry or stale-scene replacement.
-                    val scene = request.read()
-                    // Only evidence association waits for the synchronous submission
-                    // result; no platform read depends on it.
-                    finish(scene, "CAPTURE_FAILED", parent.join(), startedAt)
+                    request.read()
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    runCatching { finish(null, "CAPTURE_CANCELLED", parent.join(), startedAt) }
+                    missing = "CAPTURE_CANCELLED"
+                    null
                 } catch (_: Exception) {
-                    runCatching { finish(null, "CAPTURE_FAILED", parent.join(), startedAt) }
+                    null
+                }
+                val readMillis = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0)
+                try {
+                    evidenceWorker.execute {
+                        // Only the bounded evidence path waits for association.
+                        // The capture worker never waits for admission, encoding or storage.
+                        finish(scene, missing, parent.join(), startedAt, readMillis)
+                    }
+                } catch (_: RejectedExecutionException) {
+                    // No caller-runs fallback, no queueing of later captures, no
+                    // raw image retained when the evidence budget is exhausted.
+                    try {
+                        scene?.image?.close()
+                    } finally {
+                        pipeline.recordSceneProcessingDrop()
+                    }
                 }
             }
         } catch (_: RejectedExecutionException) {
-            // No blocking wait on the submitting/runtime thread when capture is busy.
+            // Metadata-only refusal, associated when the original event returns.
             parent.thenAccept { finish(null, "CAPTURE_BUSY", it) }
         }
     }
@@ -520,9 +544,21 @@ class Observation internal constructor(
         pipeline.close()
         sceneSource = null
         sceneWorker.shutdown()
+        evidenceWorker.shutdown()
     }
 
-    internal fun awaitTermination(timeoutMillis: Long = 5_000): Boolean = pipeline.awaitTermination(timeoutMillis)
+    internal fun awaitTermination(timeoutMillis: Long = 5_000): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceIn(1L, 5_000L))
+        fun remaining() = (deadline - System.nanoTime()).coerceAtLeast(0L)
+        return try {
+            sceneWorker.awaitTermination(remaining(), TimeUnit.NANOSECONDS) &&
+                evidenceWorker.awaitTermination(remaining(), TimeUnit.NANOSECONDS) &&
+                pipeline.awaitTermination(TimeUnit.NANOSECONDS.toMillis(remaining()))
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+    }
 
     internal fun recordUncaught(error: Throwable) {
         try {
@@ -535,6 +571,8 @@ class Observation internal constructor(
                 )
             )
         } finally {
+            sceneWorker.shutdown()
+            evidenceWorker.shutdown()
             pipeline.closeAfterCrash()
         }
     }

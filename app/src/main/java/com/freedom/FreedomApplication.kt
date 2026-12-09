@@ -331,7 +331,7 @@ class FreedomApplication : Application() {
                         fact.generation, fact.taskId, fact.transactionId, context.occurredAtNanos) != null
                     fun ended() = ObservationFaultScene(nodeReason = "ORIGIN_ENDED",
                         screenshotReason = "ORIGIN_ENDED",
-                        priorNodes = fact.pageSnapshot?.takeIf { unknown }?.nodes?.toObservationNode())
+                        priorNodes = fact.pageSnapshot?.takeIf { unknown }?.let { prior -> { prior.nodes.toObservationNode() } })
                     if (!originCurrent()) ended() else {
                         val scene = platform.readFaultScreenshot(context)
                             .toObservationScene(fact.pageSnapshot, retainPrior = unknown)
@@ -434,7 +434,7 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
         val rejected = imageResult as? AccessibilityReadResult.Rejected
         return ObservationFaultScene(
             windowId = window?.windowId, windowBounds = window?.bounds?.toObservationBounds(),
-            pageVersion = pageVersion, nodes = exact?.nodes?.toObservationNode(),
+            pageVersion = pageVersion, nodes = exact?.let { snapshot -> { snapshot.nodes.toObservationNode() } },
             nodeReason = exact?.partialReason?.name ?: if (exact == null) "NO_EXACT_PRIOR_NODE" else null,
             nodePartial = exact?.partialReason != null,
             image = image?.let { ObservationFaultImage(it.bitmap, it.bounds.toObservationBounds(), it::close) },
@@ -448,7 +448,7 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
             screenshotWindowIsolated = image?.windowIsolated,
             nodeCapturedElapsedMillis = exact?.capturedAtMillis,
             screenshotUptimeMillis = image?.frameUptimeMillis,
-            priorNodes = prior?.takeIf { retainPrior && exact == null }?.nodes?.toObservationNode()
+            priorNodes = prior?.takeIf { retainPrior && exact == null }?.let { snapshot -> { snapshot.nodes.toObservationNode() } }
         )
     } catch (failure: Throwable) {
         image?.close()

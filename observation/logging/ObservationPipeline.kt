@@ -34,6 +34,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 internal class ObservationPipeline(
     private val rootDirectory: File,
@@ -103,6 +104,7 @@ internal class ObservationPipeline(
     private var accepted = 0L
     private var processed = 0L
     private var queueDrops = 0L
+    private val sceneProcessingDrops = AtomicLong()
     private var invalidInputs = 0L
     private var internalFailures = 0L
     private var persistenceFailures = 0L
@@ -483,12 +485,16 @@ internal class ObservationPipeline(
         }
     }
 
+    // The capture worker can report pressure without acquiring the log/store lock.
+    fun recordSceneProcessingDrop() { sceneProcessingDrops.incrementAndGet() }
+
     fun stats() =
         synchronized(lock) {
             val (evictions, retired, attachmentFailures) = store.retentionLosses()
             ObservationStats(
                 accepted, processed, queue.size, queueHighWater, queueDrops, invalidInputs, internalFailures,
-                persistenceFailures, storageDrops, recent.size, recentBytes, evictions, retired, attachmentFailures
+                persistenceFailures, storageDrops, recent.size, recentBytes, evictions, retired, attachmentFailures,
+                sceneProcessingDrops.get()
             )
         }
 

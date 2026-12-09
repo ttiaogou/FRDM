@@ -151,7 +151,7 @@ class ObservationTest {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
                 ObservationFaultScene(windowId = 3, windowBounds = bounds, pageVersion = 3,
-                    nodes = node.copy(text = "page 3"), screenshotReason = "PLATFORM_ERROR",
+                    nodes = { node.copy(text = "page 3") }, screenshotReason = "PLATFORM_ERROR",
                     captureDelayMillis = 4, capturedRevision = 3, finishedRevision = 3,
                     nodeCapturedElapsedMillis = 3)
             }) as ObservationSubmission.Accepted
@@ -370,7 +370,7 @@ class ObservationTest {
                 repeat(3) { index ->
                     val accepted = observation.submit(trigger, ObservationFaultRequest(System.nanoTime()) {
                         calls.incrementAndGet()
-                        ObservationFaultScene(nodes = node, screenshotReason = "PLATFORM_ERROR")
+                        ObservationFaultScene(nodes = { node }, screenshotReason = "PLATFORM_ERROR")
                     }) as ObservationSubmission.Accepted
                     assertEquals(index < 2, accepted.captureScene)
                     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
@@ -725,7 +725,7 @@ class ObservationTest {
                 assertEquals(operation, origin)
                 captures.incrementAndGet()
                 ObservationFaultScene(windowId = 3, windowBounds = bounds, pageVersion = 4,
-                    nodes = node, screenshotReason = "PLATFORM_ERROR", capturedRevision = 5,
+                    nodes = { node }, screenshotReason = "PLATFORM_ERROR", capturedRevision = 5,
                     finishedRevision = 5, nodeCapturedElapsedMillis = 1)
             }
             observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
@@ -831,7 +831,7 @@ class ObservationTest {
                 captures.incrementAndGet()
                 ObservationFaultScene(windowId = 3, windowBounds = bounds, pageVersion = null,
                     nodeReason = "NO_EXACT_PRIOR_NODE", screenshotReason = "PLATFORM_ERROR",
-                    capturedRevision = 6, finishedRevision = 6, priorNodes = prior)
+                    capturedRevision = 6, finishedRevision = 6, priorNodes = { prior })
             }) as ObservationSubmission.Accepted
             assertNull(accepted.incidentId)
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
@@ -1689,7 +1689,9 @@ class ObservationTest {
         assertEquals(1L, observation.stats().attachmentFailures)
         val loss = File(root, "sessions/${events[0].processSessionId}/losses.csv")
         assertTrue(loss.isFile)
-        assertEquals("1", loss.readText().trim().split(',').last())
+        val lossColumns = loss.readText().trim().split(',')
+        assertEquals("1", lossColumns[7]) // attachmentFailures retains its existing column.
+        assertEquals("0", lossColumns[8]) // sceneProcessingDrops
         root.deleteRecursively()
     }
 

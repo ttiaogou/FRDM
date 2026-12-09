@@ -385,12 +385,13 @@ internal class ObservationExporter(
                     "queueDrops" to stats.queueDrops, "storageDrops" to stats.storageDrops,
                     "persistenceFailures" to stats.persistenceFailures, "internalFailures" to stats.internalFailures,
                     "invalidInputs" to stats.invalidInputs, "historyEvictions" to stats.historyEvictions,
-                    "normalCycleRetired" to stats.normalCycleRetired, "attachmentFailures" to stats.attachmentFailures
+                    "normalCycleRetired" to stats.normalCycleRetired, "attachmentFailures" to stats.attachmentFailures,
+                    "sceneProcessingDrops" to stats.sceneProcessingDrops
                 ),
                 "unavailableAttachments" to attachmentsMissing,
                 "lossCheckpointColumns" to listOf(
                     "queueDrops", "invalidInputs", "internalFailures", "persistenceFailures",
-                    "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures"
+                    "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures", "sceneProcessingDrops"
                 ),
                 "missing" to if (attachmentsMissing > 0) listOf("unavailable_attachment_references") else emptyList<String>()
             )

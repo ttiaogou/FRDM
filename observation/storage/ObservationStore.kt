@@ -632,7 +632,8 @@ internal class ObservationStore(
         val directory = current ?: return
         val payload = listOf(
             stats.queueDrops, stats.invalidInputs, stats.internalFailures, stats.persistenceFailures,
-            stats.storageDrops, stats.historyEvictions, stats.normalCycleRetired, stats.attachmentFailures
+            stats.storageDrops, stats.historyEvictions, stats.normalCycleRetired, stats.attachmentFailures,
+            stats.sceneProcessingDrops
         ).joinToString(",") + "\n"
         if (lastLossCheckpoint == payload) return
         val file = checkedFile(directory, File(directory, "losses.csv"))
@@ -935,7 +936,7 @@ internal class ObservationStore(
                     .trim()
                     .split(',')
                     .map { it.toLong() }
-                    .takeIf { it.size == 8 && it.all { n -> n >= 0 } }
+                    .takeIf { it.size in 8..9 && it.all { n -> n >= 0 } }
             }.getOrNull() else null
             snapshotPins[id] = (snapshotPins[id] ?: 0) + 1
             return SnapshotFile(id, parts, File(directory, SEALED).isFile, losses) {
