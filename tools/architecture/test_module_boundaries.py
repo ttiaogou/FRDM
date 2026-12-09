@@ -151,6 +151,11 @@ class ModuleBoundariesTest(unittest.TestCase):
         verify.accessibility_entrypoints(self.root, list(allowed))
         capture = "accessibility/capture/NodeCapture.kt"
         candidate = self.root / capture
+        candidate.write_text("val writable = AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT.id in actionIds", encoding="utf-8")
+        verify.accessibility_entrypoints(self.root, [capture])
+        candidate.write_text("val action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT.id", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Node/global action bypass"):
+            verify.accessibility_entrypoints(self.root, [capture])
         candidate.write_text("node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Node capture authority bypass"):
             verify.accessibility_entrypoints(self.root, [capture])

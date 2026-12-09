@@ -409,6 +409,8 @@ def accessibility_entrypoints(root, paths):
             assert not re.search(r"\b(?:AccessibilityNodeInfo|AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId)\b|\.\s*windows\b", source), f"Platform window/node bypass: {path}"
         if path == ACC_CAPTURE:
             assert not re.search(r"\b(?:AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId|performAction|performGlobalAction|takeScreenshot|takeScreenshotOfWindow)\b|\.\s*windows\b", source), f"Node capture authority bypass: {path}"
+            # Exact action-list membership only; a SET_TEXT dispatch is still forbidden above.
+            source = re.sub(r"\bAccessibilityNodeInfo\.AccessibilityAction\.ACTION_SET_TEXT\.id in actionIds\b", "approvedEditorMetadata", source)
             source = re.sub(r"\bAccessibilityNodeInfo\.AccessibilityAction\.ACTION_(?:CLICK|SCROLL_FORWARD|SCROLL_BACKWARD)\.id\b", "approvedActionMetadata", source)
         if path != ACC_CAPTURE and path.startswith("accessibility/"):
             assert not re.search(r"(?<!class )\bNodeSnapshot\s*\(", source), f"Duplicate node snapshot construction: {path}"

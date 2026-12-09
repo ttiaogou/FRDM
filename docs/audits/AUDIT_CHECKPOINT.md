@@ -536,3 +536,4 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 ## DB-OCR-01（CI_PENDING）
 - Main 基线 `7b7b57166a012fb046d047cac7a546488777fa25` CI 48239414244 success；PP-DEV 只读基线 b61a5b7eed16bdbefa381ceb5146ae64a2ac4412。PP-DEV MainActivity/应用/OcrManager 已有后台预检、前台显式授权激活、复用 Binder；实际 bindService(BIND_AUTO_CREATE) 与 Main 一致，不能据此认定 Android 拒绝已修复。真机独立识别 3891ms/25行，动态 1s 批次限制，后续独立扫描仍实际返回 false。采用唯一进程宿主一次 service-only 预检，无 Activity 启动、不等待业务准入、不新增管理器。连接等待、重新发现和重试消费真实 OCR 请求期限；取消时不继续尝试。
 - 动态仍以原生安全文字优先，统一批次准备使用现有60s上限，保留每组最多4个缺失裁剪，首次 OCR 异常停止本批余下识别、保留两组原生计数；阅读时间从准备结束开始计算，原阅读算法/手势和返回保持不变。原始图片评论 TextView 实际具有 editable=true、ACTION_SET_TEXT，不将其冒充只读，不放开原生文本保护；CAP 的原始结构不变，只强化真实 EditText/SET_TEXT 的文本排除并维持后代保护。既有断言保留，补3项测试与原 A04/B03 断言。平台根因未闭合；真机 OCR 冷启动/后台连接/跨业务复用均 NOT_RUN。待全仓 CI，不核销。
+- 首轮 CI 48241017062 架构门禁拒绝 `NodeCapture.kt` 的 `ACTION_SET_TEXT.id in actionIds`：该语句只读取已经采集的动作元数据，强化输入保护，并无执行入口。沿用 CAP 唯一采集器原有元数据登记方式，只增加该精确成员表达式；原 performAction 等动作阻断不变，补充允许只读成员检查及拒绝独立取动作常量、真实写入的反例。复验待执行。
