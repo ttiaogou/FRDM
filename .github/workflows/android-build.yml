@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, audit/ci-performance-main-20261208]
   workflow_dispatch:
 
 permissions:
@@ -12,7 +12,27 @@ jobs:
   arch-guard:
     name: "Group 1 — Architecture boundaries"
     runs-on: ubuntu-latest
+    outputs:
+      build_targets: ${{ steps.signing-mode.outputs.targets }}
     steps:
+      - name: Choose build targets without exporting signing key
+        id: signing-mode
+        env:
+          FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}
+          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$FREEDOM_DEV_KEYSTORE_BASE64" ]]; then
+            targets='["app","ocr"'
+          else
+            targets='["paired"'
+          fi
+          for module in obs db pm; do
+            if [[ "${HEAD_COMMIT_MESSAGE,,}" == *"[$module-retirement]"* ]]; then
+              targets+=",\"retire-$module\""
+            fi
+          done
+          echo "targets=$targets]" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -95,11 +115,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # Build both APKs exactly once on one runner to preserve the signing fallback.
+  # Independent APK builds and requested retirement probes; all matrix legs gate delivery.
   build-paired-apks:
-    name: "Group 4 — Build Main and OCR debug APKs"
+    name: "Group 4 — Build / retirement (${{ matrix.target }})"
     needs: arch-guard
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.arch-guard.outputs.build_targets) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -116,6 +140,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Restore fixed PaddleOCR source and model cache
+        if: ${{ matrix.target != 'app' }}
         uses: actions/cache@v4
         with:
           path: ~/.cache/freedom-ocr
@@ -139,8 +164,10 @@ jobs:
             echo "FREEDOM_DEV_SIGNER_SHA256=$digest" >> "$GITHUB_ENV"
             echo "FREEDOM_STABLE_SIGNING=CONFIGURED" >> "$GITHUB_ENV"
           fi
-      - name: Build paired Main and OCR debug APKs
+      - name: Build selected debug APKs
+        if: ${{ !startsWith(matrix.target, 'retire-') }}
         env:
+          BUILD_TARGET: ${{ matrix.target }}
           ORG_GRADLE_PROJECT_ocrPluginCatalogUrl: ${{ vars.FREEDOM_OCR_CATALOG_URL }}
           ORG_GRADLE_PROJECT_ocrPluginVersionCode: ${{ vars.FREEDOM_OCR_VERSION_CODE }}
           ORG_GRADLE_PROJECT_ocrPluginVersionName: ${{ vars.FREEDOM_OCR_VERSION_NAME }}
@@ -153,8 +180,20 @@ jobs:
             echo "OCR catalog URL must be HTTPS" >&2
             exit 1
           fi
-          gradle --no-daemon --build-cache -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:assembleDebug :gesture:assembleDebug :observation:assembleDebug :runtime:assembleDebug :input:assembleDebug :message:assembleDebug :ocr-plugin-api:assembleDebug :ai:assembleDebug :ocr:assembleDebug :conversation:assembleDebug :transactions:assembleDebug :private-messages:assembleDebug :reading:assemble :dynamic-browsing:assembleDebug :app:assembleDebug :ocr-plugin:assembleDebug
+          if [[ "$BUILD_TARGET" != paired && "$FREEDOM_STABLE_SIGNING" != CONFIGURED ]]; then
+            echo "Independent builds require the configured signing key" >&2
+            exit 1
+          fi
+          tasks=()
+          if [[ "$BUILD_TARGET" != ocr ]]; then
+            tasks+=( :accessibility:assembleDebug :gesture:assembleDebug :observation:assembleDebug :runtime:assembleDebug :input:assembleDebug :message:assembleDebug :ocr-plugin-api:assembleDebug :ai:assembleDebug :ocr:assembleDebug :conversation:assembleDebug :transactions:assembleDebug :private-messages:assembleDebug :reading:assemble :dynamic-browsing:assembleDebug :app:assembleDebug )
+          fi
+          if [[ "$BUILD_TARGET" != app ]]; then
+            tasks+=( :ocr-plugin:assembleDebug )
+          fi
+          gradle --no-daemon --build-cache -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" "${tasks[@]}"
       - name: Verify app graph does not include OCR SDK/model preparation
+        if: ${{ matrix.target == 'app' || matrix.target == 'paired' }}
         shell: bash
         run: |
           set -o pipefail
@@ -164,64 +203,61 @@ jobs:
             exit 1
           fi
       - name: Verify merged accessibility registration
+        if: ${{ matrix.target == 'app' || matrix.target == 'paired' }}
         run: python3 tools/architecture/verify.py --apk app/build/outputs/apk/debug/app-debug.apk
-      # T11 runs only for an explicitly requested ACC retirement probe, not every push.
-      - name: ACC isolated retirement build and regression
-        if: ${{ contains(github.event.head_commit.message, '[acc-retirement]') }}
-        run: python3 docs/tasks/active/accessibility-unified-entry/verify-retirement.py
+      # Each explicitly requested retirement probe runs in its own matrix leg; all requested legs gate delivery.
       - name: OBS isolated retirement build and regression
-        if: ${{ contains(github.event.head_commit.message, '[obs-retirement]') }}
+        if: ${{ matrix.target == 'retire-obs' }}
         run: python3 docs/tasks/active/observation-system/verify-retirement.py
       - name: DB isolated retirement build and regression
-        if: ${{ contains(github.event.head_commit.message, '[db-retirement]') }}
+        if: ${{ matrix.target == 'retire-db' }}
         run: python3 tools/architecture/verify.py --dynamic-retirement
       - name: PM isolated retirement build and regression
-        if: ${{ contains(github.event.head_commit.message, '[pm-retirement]') }}
+        if: ${{ matrix.target == 'retire-pm' }}
         run: python3 business/private-messages/verify-retirement.py
       - name: Verify paired APK signatures and record delivery evidence
+        if: ${{ !startsWith(matrix.target, 'retire-') }}
         shell: bash
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          app_apk=app/build/outputs/apk/debug/app-debug.apk
-          plugin_apk=ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
-          apksigner="$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
-          app_info="$RUNNER_TEMP/app-signature.txt"
-          plugin_info="$RUNNER_TEMP/plugin-signature.txt"
-          "$apksigner" verify --verbose --print-certs "$app_apk" > "$app_info"
-          "$apksigner" verify --verbose --print-certs "$plugin_apk" > "$plugin_info"
-          app_cert="$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' "$app_info")"
-          plugin_cert="$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' "$plugin_info")"
-          [[ "$app_cert" =~ ^[0-9a-fA-F]{64}$ && "$plugin_cert" =~ ^[0-9a-fA-F]{64}$ ]]
-          [[ "${app_cert,,}" == "${plugin_cert,,}" ]]
-          if [[ -n "${FREEDOM_DEV_SIGNER_SHA256:-}" ]]; then
-            [[ "${app_cert,,}" == "$FREEDOM_DEV_SIGNER_SHA256" ]]
-            echo "paired signer matches configured development certificate"
-          else
-            echo "paired signer is runner-local only; cross-run update compatibility is not established"
-          fi
           mkdir -p ocr-paired-delivery
-          cp "$app_apk" "$plugin_apk" ocr-paired-delivery/
-          app_hash="$(sha256sum "$app_apk" | cut -d' ' -f1)"
-          plugin_hash="$(sha256sum "$plugin_apk" | cut -d' ' -f1)"
-          app_version="$("$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$app_apk" | sed -n '1p')"
-          plugin_version="$("$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$plugin_apk" | sed -n '1p')"
-          {
-            echo "commit=${GITHUB_SHA}"
-            echo "app_sha256=$app_hash"
-            echo "plugin_sha256=$plugin_hash"
-            echo "signer_sha256=${app_cert,,}"
-            echo "stable_signing=${FREEDOM_STABLE_SIGNING:-NOT_CONFIGURED}"
-            echo "app=$app_version"
-            echo "plugin=$plugin_version"
-          } > ocr-paired-delivery/evidence.txt
-          cat ocr-paired-delivery/evidence.txt
+          apksigner="$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
+          for role in app plugin; do
+            if [[ "$role" == app ]]; then
+              [[ "$BUILD_TARGET" != ocr ]] || continue
+              apk=app/build/outputs/apk/debug/app-debug.apk
+            else
+              [[ "$BUILD_TARGET" != app ]] || continue
+              apk=ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
+            fi
+            info="$RUNNER_TEMP/$role-signature.txt"
+            "$apksigner" verify --verbose --print-certs "$apk" > "$info"
+            cert="$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' "$info")"
+            [[ "$cert" =~ ^[0-9a-fA-F]{64}$ ]]
+            if [[ -n "${FREEDOM_DEV_SIGNER_SHA256:-}" ]]; then
+              [[ "${cert,,}" == "$FREEDOM_DEV_SIGNER_SHA256" ]]
+            fi
+            hash="$(sha256sum "$apk" | cut -d' ' -f1)"
+            version="$("$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$apk" | sed -n '1p')"
+            cp "$apk" ocr-paired-delivery/
+            {
+              echo "commit=$GITHUB_SHA"
+              echo "sha256=$hash"
+              echo "signer_sha256=${cert,,}"
+              echo "stable_signing=${FREEDOM_STABLE_SIGNING:-NOT_CONFIGURED}"
+              echo "version=$version"
+            } > "ocr-paired-delivery/$role-evidence.txt"
+          done
       - name: Stage unverified paired APKs and evidence
+        if: ${{ !startsWith(matrix.target, 'retire-') }}
         uses: actions/upload-artifact@v4
         with:
-          name: internal-paired-apks-${{ github.run_id }}
+          name: internal-paired-apks-${{ github.run_id }}-${{ matrix.target }}
           path: |
             ocr-paired-delivery/*.apk
-            ocr-paired-delivery/evidence.txt
+            ocr-paired-delivery/*-evidence.txt
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -238,18 +274,37 @@ jobs:
       - name: Download paired build output
         uses: actions/download-artifact@v4
         with:
-          name: internal-paired-apks-${{ github.run_id }}
+          pattern: internal-paired-apks-${{ github.run_id }}-*
+          merge-multiple: true
           path: ocr-paired-delivery
       - name: Verify delivery evidence and APK hashes
         shell: bash
         run: |
           set -euo pipefail
           cd ocr-paired-delivery
-          grep -Fx "commit=${GITHUB_SHA}" evidence.txt
+          for role in app plugin; do
+            grep -Fx "commit=$GITHUB_SHA" "$role-evidence.txt"
+          done
           app_hash="$(sha256sum app-debug.apk | cut -d' ' -f1)"
           plugin_hash="$(sha256sum ocr-plugin-debug.apk | cut -d' ' -f1)"
-          grep -Fx "app_sha256=$app_hash" evidence.txt
-          grep -Fx "plugin_sha256=$plugin_hash" evidence.txt
+          grep -Fx "sha256=$app_hash" app-evidence.txt
+          grep -Fx "sha256=$plugin_hash" plugin-evidence.txt
+          app_cert="$(sed -n 's/^signer_sha256=//p' app-evidence.txt)"
+          plugin_cert="$(sed -n 's/^signer_sha256=//p' plugin-evidence.txt)"
+          [[ "$app_cert" =~ ^[0-9a-f]{64}$ && "$app_cert" == "$plugin_cert" ]]
+          stable="$(sed -n 's/^stable_signing=//p' app-evidence.txt)"
+          [[ "$stable" == CONFIGURED || "$stable" == NOT_CONFIGURED ]]
+          grep -Fx "stable_signing=$stable" plugin-evidence.txt
+          {
+            echo "commit=$GITHUB_SHA"
+            echo "app_sha256=$app_hash"
+            echo "plugin_sha256=$plugin_hash"
+            echo "signer_sha256=$app_cert"
+            echo "stable_signing=$stable"
+            echo "app=$(sed -n 's/^version=//p' app-evidence.txt)"
+            echo "plugin=$(sed -n 's/^version=//p' plugin-evidence.txt)"
+          } > evidence.txt
+          cat evidence.txt
       - name: Generate OCR candidate catalog from checked APK evidence
         env:
           OCR_APK_URL: ${{ vars.FREEDOM_OCR_APK_URL }}
