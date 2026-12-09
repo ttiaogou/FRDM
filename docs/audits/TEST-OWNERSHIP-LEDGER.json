@@ -581,7 +581,7 @@
         "homeIdentityDoesNotDependOnNavigationOrListUsability",
         "positiveRegionsExcludeIndependentControlsAndScaleWithEvidence",
         "scheduledClicksRequireReturnAndMayRevisitSameVisibleCard",
-        "endRequiresFreshStableForwardEvidenceAndNonemptyList",
+        "temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit",
         "authorizedScrollWaitsForReceiptAndFreshViewport",
         "completedVisitDoesNotImmediatelyReadmit",
         "rootAuthorizesVideoChildReturnsAndCompletesRound",

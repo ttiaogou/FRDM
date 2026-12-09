@@ -96,9 +96,8 @@ class DynamicFeedTest {
         }
         val feed = checkNotNull(DynamicFeed.read(snapshot(empty)))
         check(feed.cards.isEmpty())
-        val bottom = FeedBottomEvidence()
-        check(!bottom.atBottom(feed, snapshot(empty)))
-        check(!bottom.atBottom(feed, snapshot(empty, 2, 2_000)))
+        check(DynamicFeed.matches(snapshot(empty)))
+        check(feed.scrollRegion == null)
         val nested = fixture("feed").transform { n ->
             if (n.isList()) n.copyNode(children = n.children + NodeSnapshot(
                 "androidx.recyclerview.widget.RecyclerView", null, null, null, n.bounds,
@@ -223,22 +222,6 @@ class DynamicFeedTest {
         check(h.released == 0 && h.requests.isEmpty())
     }
 
-    @Test fun endRequiresFreshStableForwardEvidenceAndNonemptyList() {
-        val raw = fixture("feed")
-        val bottom = raw.transform { if (it.isList()) it.copyNode(forward = false) else it }
-        val page = snapshot(bottom)
-        val feed = checkNotNull(DynamicFeed.read(page))
-        val evidence = FeedBottomEvidence()
-        check(!evidence.atBottom(feed, page))
-        check(!evidence.atBottom(feed, snapshot(bottom, 2, 1_100)))
-        check(evidence.atBottom(feed, snapshot(bottom, 3, 1_500)))
-        val unknown = raw.transform { if (it.isList()) it.copyNode(forward = null) else it }
-        val unconfirmed = checkNotNull(DynamicFeed.read(snapshot(unknown)))
-        check(!evidence.atBottom(unconfirmed, snapshot(unknown, 4, 2_000)))
-        val loading = feed.copy(loading = true)
-        check(!evidence.atBottom(loading, snapshot(bottom, 5, 3_000)))
-    }
-
     /** Test only: issue a detached fake lease and observe the real business API calls.
      * The process runtime's actual authorization and dispatch are verified at DB-04. */
     private class RuntimeHarness(var page: PageSnapshot) {
@@ -293,6 +276,27 @@ class DynamicFeedTest {
         check(h.requests.size == 1)
     }
 
+    @Test fun temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit() {
+        val root = fixture("feed")
+        val unavailable = root.transform { if (it.isList()) it.copyNode(forward = false) else it }
+        val h = RuntimeHarness(snapshot(unavailable))
+        val seed = seedFor(ListReadingAction.SWIPE)
+        val plan = homePlan(seed)
+        val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.now = 1_000L + plan.actions.first().timing.startOffsetMs
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.page = snapshot(unavailable, 2, 2_000)
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.page = snapshot(unavailable, 3, 3_000)
+        check(business.advance(h.lease) == ListStep.Waiting)
+        check(h.released == 0 && h.requests.isEmpty())
+        // The same still-due action may run when the live list becomes scrollable.
+        h.page = snapshot(root, 4, 4_000)
+        check(business.advance(h.lease) == ListStep.Scrolling)
+        check(h.released == 0 && h.requests.size == 1)
+    }
+
     @Test fun completedVisitDoesNotImmediatelyReadmit() {
         val root = fixture("feed").transform { if (it.isList()) it.copyNode(forward = false) else it }
         val h = RuntimeHarness(snapshot(root))
@@ -303,7 +307,7 @@ class DynamicFeedTest {
         h.page = snapshot(root, 2, 1_600)
         h.now = 1_000L + plan.actions.first().timing.startOffsetMs
         check(business.advance(h.lease) == ListStep.Waiting && h.released == 0)
-        // The real bottom prevents scrolling, but does not shorten the chosen root budget.
+        // Unavailable scrolling does not shorten the chosen root budget.
         h.now = 1_000L + plan.totalMs - 1
         check(business.advance(h.lease) == ListStep.Waiting && h.released == 0)
         h.now++

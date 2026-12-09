@@ -29,31 +29,6 @@ import com.freedom.reading.ReadingPolicy
 import java.util.UUID
 import kotlin.random.Random
 
-/** Fresh forward-boundary evidence only; no selected/visited card index. */
-internal class FeedBottomEvidence {
-    private var shape: FeedShape? = null
-    private var bottomVersion: Long? = null
-    private var bottomAt = 0L
-
-    fun atBottom(feed: DynamicFeed, page: PageSnapshot): Boolean {
-        if (shape != feed.shape) {
-            shape = feed.shape
-            bottomVersion = null
-        }
-        if (feed.forward != false || feed.loading || feed.shape.rows.isEmpty()) {
-            bottomVersion = null
-            return false
-        }
-        val first = bottomVersion
-        if (first == null) {
-            bottomVersion = page.version
-            bottomAt = page.capturedAtMillis
-            return false
-        }
-        return page.version > first && page.capturedAtMillis - bottomAt >= 500L
-    }
-}
-
 internal sealed interface ListStep {
     data class Selected(val page: PageSnapshot, val card: DynamicCard) : ListStep
     data object Scrolling : ListStep
@@ -80,7 +55,6 @@ internal class DynamicBrowsingBusiness(
     override val id = "dynamic-browsing"
     override val needsPageText = true
     private var owner: OperationLease? = null
-    private var bottom = FeedBottomEvidence()
     private var plan: ListReadingPlan? = null
     private var started = 0L
     private var index = 0
@@ -142,7 +116,6 @@ internal class DynamicBrowsingBusiness(
         if (!DynamicFeed.matches(page)) return ListStep.Waiting
         if (owner !== lease) {
             owner = lease
-            bottom = FeedBottomEvidence()
             plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), 1800L, 1000L, random)
             started = clock()
             index = 0
@@ -184,7 +157,6 @@ internal class DynamicBrowsingBusiness(
             return ListStep.Waiting
         }
         if (feed == null) return ListStep.Waiting
-        val atBottom = bottom.atBottom(feed, page)
         if (feed.loading) return ListStep.Waiting
         while (index + 1 < current.actions.size &&
             elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
@@ -199,11 +171,7 @@ internal class DynamicBrowsingBusiness(
             val card = feed.cards.randomOrNull(random) ?: return ListStep.Waiting
             return ListStep.Selected(page, card).also { selection = it }
         }
-        if (atBottom) {
-            // Proven unavailable forward movement; skip this opportunity, not a completed swipe.
-            index++
-            return ListStep.Waiting
-        }
+        // Current scroll capability is local to this action, not a list-end decision.
         if (feed.forward == false || !feed.scrollable) return ListStep.Waiting
         val region = feed.scrollRegion ?: return ListStep.Waiting
         val coordinates = runtime.gestureCoordinates(lease, page) ?: return ListStep.Waiting
