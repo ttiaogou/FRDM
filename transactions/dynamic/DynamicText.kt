@@ -67,8 +67,7 @@ internal class DynamicText(
                     }
                     is AccessibilityReadResult.Rejected -> {
                         val stage = captured.captureStage?.name
-                        onFailure(listOfNotNull("DYNAMIC_CAPTURE", stage, captured.reason.name,
-                            captured.screenshotErrorCode?.let { "CODE_" + it.toString().replace("-", "NEG_") }).joinToString("_"))
+                        onFailure(listOfNotNull("DYNAMIC_CAPTURE", stage, captured.reason.name).joinToString("_"))
                         continue
                     }
                 }
