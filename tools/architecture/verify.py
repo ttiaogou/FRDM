@@ -856,7 +856,6 @@ def independent_capability_boundary(root, paths):
         "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt",
     }
     observation_hosts = {RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt"}
-    parser_paths = {"message/api/MessageParser.kt", "message/momo/MessageVisualOcr.kt"}
     for path in paths:
         file = root / path
         if Path(path).suffix not in {".kt", ".java"} or test_source(path) or not file.is_file():

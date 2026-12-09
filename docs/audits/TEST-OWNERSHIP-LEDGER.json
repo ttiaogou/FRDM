@@ -599,6 +599,7 @@
         "test_ocr_app_cannot_depend_on_plugin_apk",
         "test_ocr_plugin_runtime_protection_tests_cannot_be_removed",
         "test_ocr_host_rejects_old_business_diagnostics_ownership",
+        "test_ocr_host_rejects_external_page_state_callback",
         "test_screenshot_uses_existing_platform_and_runtime_authority",
         "test_ai_rejects_reverse_dependency_and_network_bypass",
         "test_conversation_rejects_reverse_dependency_and_storage_bypass",
