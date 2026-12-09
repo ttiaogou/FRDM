@@ -155,7 +155,10 @@
         "transientQueryFactsRemainInNormalPoolWithoutCreatingIncidents",
         "guardCauseAndUndispatchedResultAggregateWithinExactFaultScope",
         "repeatedFactsRetainExactCountsAndMaterialChangesUnderQueuePressure",
-        "identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences"
+        "identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences",
+        "ordinaryLogEvidencePressureCannotEvictRollingNodes",
+        "nodeCapacityPressureCannotEvictOrdinaryEvidenceAcrossRestart",
+        "normalLogAndNodePersistenceDoNotAcquireEachOthersStorageLock"
       ]
     },
     {
