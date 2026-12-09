@@ -55,6 +55,7 @@ dependencies {
     implementation project(':private-messages')
     implementation project(':dynamic-browsing')
     implementation project(':received-greetings')
+    implementation project(':nearby-browse')
     implementation project(':gesture')
     implementation project(':ocr')
     testImplementation 'junit:junit:4.13.2'
