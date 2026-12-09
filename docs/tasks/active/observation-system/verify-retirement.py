@@ -112,9 +112,55 @@ def retire(root):
     edit(root, gate,
          'assert "AccessibilityAccess.installDiagnosticSink" in host and "Observation.forProcess(" in host and ".submit(ObservationRecord(" in host',
          'assert "AccessibilityAccess.client(" in host and "PublicRuntimeImpl(" in host')
+    # Only in the detached copy, remove tests of the deleted observation adapter.
+    # The mixed OCR empty-result test retains its real UI assertion. Production
+    # test sources and the ordinary full-CI ledger are never changed.
+    ocr_test = "app/src/test/java/com/freedom/ui/ocr/OcrPreviewScreensContractTest.kt"
+    observation_cases = {
+        "observationKeepsFailureCancellationAndIncompleteDiagnosticsDistinct",
+        "messageOcrEvidenceCorrelatesExactOriginatingPageWithoutAttributingManagementCalls",
+        "completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity",
+        "observationReceivesOnlyStructuredOcrFactsAndNoBusinessContext",
+        "structuredOcrDiagnosticIsVisibleThroughExistingObservationExport",
+        "managementBindFactsAreAcceptedByExistingObservation",
+        "ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy",
+    }
+    # OCR-B2 introduced another observation-only case on the parallel Main.
+    extra = "restoredBindingFactsSurviveExistingScopedObservationAndExport"
+    source = (root / ocr_test).read_text(encoding="utf-8")
+    if f"    fun {extra}(" in source:
+        observation_cases.add(extra)
+    for case in sorted(observation_cases):
+        anchor = f"    @Test\n    fun {case}("
+        assert source.count(anchor) == 1, (ocr_test, case)
+        start = source.index(anchor)
+        end = source.index("\n    }", start) + len("\n    }")
+        source = source[:start] + source[end:].lstrip("\n")
+    # Preserve the non-observation assertion in this mixed test.
+    start = source.index("        val empty = ocrObservationRecord(")
+    end = source.index("\n    }", start)
+    source = source[:start] + source[end:]
+    helper = "    /** Test-only isolation: execute the real observation implementation"
+    assert source.count(helper) == 1
+    source = source[:source.index(helper)].rstrip() + "\n}\n"
+    (root / ocr_test).write_text(source, encoding="utf-8")
+    strip_lines(root, ocr_test, lambda line:
+                line.startswith(("import com.freedom.observation.", "import com.freedom.ocrObservation",
+                                 "import com.freedom.ocr.OcrDiagnosticEvent", "import com.freedom.ocr.api.OcrPerformanceDiagnostics",
+                                 "import java.nio.file.Files", "import java.util.concurrent.", "import java.util.zip.ZipFile")))
+    residual_test = (root / ocr_test).read_text(encoding="utf-8")
+    assert not re.search(r"com\\.freedom\\.observation|ocrObservationRecord|isolatedObservation|exportPersistedEvents", residual_test)
+    print("OBS T14 removed adapter-only test cases:", sorted(observation_cases), flush=True)
     ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
     data = json.loads(ledger.read_text(encoding="utf-8"))
     data["gradle"] = [entry for entry in data["gradle"] if not entry["path"].startswith("observation/")]
+    entries = [entry for entry in data["gradle"] if entry["path"] == ocr_test]
+    assert len(entries) == 1
+    registered = entries[0]["cases"]
+    assert observation_cases <= set(registered), "Unregistered observation test removal"
+    entries[0]["cases"] = [case for case in registered if case not in observation_cases]
+    assert "successfulEmptyOcrResultRemainsDistinctFromFailure" in entries[0]["cases"]
+    assert len(entries[0]["cases"]) == len(registered) - len(observation_cases)
     ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     workflow = root / ".github/workflows/android-build.yml"
