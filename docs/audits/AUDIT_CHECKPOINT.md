@@ -1,6 +1,12 @@
 # Main 检查点
 
-## CAP-R1 采集前置依赖收敛（候选 CI_PENDING）
+## CAP-R2 线程转接及嵌套等待收敛（候选 CI_PENDING）
+- 基线 Main 8283f93a；R1 正式候选 44010a3469ed563ee0ad9da977024f9e94220590，CI 48392771463 架构、全模块回归、真实编译边界、双 APK 构建签名发布 success（CodeQL 按原配置跳过），设备 NOT_RUN。未合入 Main。
+- Observation 原场景 worker 改为 SynchronousQueue 单在途无排队；退役 screenshotWorker 及宿主/请求的 Executor 参数，AccessibilityClient.readFaultScreenshot 在原场景线程直接调用统一 captureWindow，退役外层 CompletableFuture/get(4s) 及外层迟到结果释放转接；ScreenshotCapture.kt 原唯一平台调用、2 秒系统回调等待、错误码、迟到 HardwareBuffer 释放及全部窗口/权限/范围/图片资源安全保护不改。业务截图入口及 QueryAdmission 单在途边界不改。
+- 真实同步系统调用本身不保证在 2 秒内返回；异常卡死只占有界单采集槽，后续请求拒绝而不创建新线程、不补采；不声称整次截图严格2秒。R1 的采集后父事件关联等待、证据加工占槽与 Runtime 归属锁不在本阶段删除，分别待 R4/R3。新增 B05 忙拒绝用例，原 A04/B05 适配签名及同线程断言，保留全部原保护。CI_PENDING，T14 在 R5 集中执行，真机 NOT_RUN。
+- 已完整阅读 AGENTS、00/01/02/03/04/11/12/13/14/15、持续治理及业务保护规范，无需修改规范。未新增线程、文件、补偿、队列或业务状态。
+
+## CAP-R1 采集前置依赖收敛（候选 CI_PASS）
 - 基线 Main 8283f93aac5551bc3a9ac58be4c25edabd01855d；Main CI 48386539307 success；A12 整合 CI 48384809160 success、T14_PASS，真机 NOT_RUN。未重复引入 A12 或旧候选。
 - 明确故障、未知事件及等待阈值复用 Observation.observeScene：先提交现有有界场景执行，再提交日志；阈值事实在锁内形成、锁外分发，不依赖 Accepted。保留取证自身身份和声明校验、平台/隐私/范围安全、Incident 聚合与统一存储；日志拒绝时用真实 trigger_rejection 保留独立滚动证据，不伪造 parentEventId、Incident 或正常业务闭环。已受理显式采集请求的触发事件保持独立身份，代表性保留裁决仅作用于采集后的附件；非代表性结果标记 REPRESENTATIVE_RETENTION，不改变故障裁决。
 - 本阶段只解除单次采集对日志接收及 Incident 结果的前置依赖；原场景线程及其有界队列、既有截图内外等待、归属验证与证据加工暂保留。采集后的关联仍需要实际提交结果，下一阶段 CAP-R2/R3/R4 继续收敛；NODE-R1 未施工。B05 新增5项回归（拒收、队列满、接收锁内阻塞、代表性留存、阈值分发）；候选 CI_PENDING，最终 T14 与真机待验。源端 FreedomApplication 未知事件前后调用 PublicRuntimeImpl.observationSceneContext（Runtime 锁）；factLocked 同步提交事实时仍持该锁，故真实平台采集可能间接受原提交时长影响。本批保留原现场安全复核，不将入口解耦夸称完全物理解耦；CAP-R3 须核实必要归属校验的锁边界，CAP-R4 须收敛采集后关联等待占用执行资源。

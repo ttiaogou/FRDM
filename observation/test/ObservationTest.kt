@@ -389,6 +389,47 @@ class ObservationTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun busyCaptureRejectsWithoutQueueingOrRetrying() {
+        val root = Files.createTempDirectory("obs-capture-no-queue").toFile()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicLong(0)
+        val observation = Observation(root, FakeClock(), startWorker = false)
+        try {
+            val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "task-1",
+                transactionId = "leaf-1")
+            val trigger = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "UNKNOWN_EVENT",
+                ObservationResult.UNKNOWN, correlation = scope,
+                attributes = mapOf("event_origin" to "UNKNOWN"), nonSensitiveContentConfirmed = true)
+            val first = observation.submit(trigger, ObservationFaultRequest(System.nanoTime()) {
+                calls.incrementAndGet()
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                ObservationFaultScene(nodeReason = "NO_EXACT_PRIOR_NODE", screenshotReason = "PLATFORM_ERROR")
+            }) as ObservationSubmission.Accepted
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val busy = observation.submit(trigger, ObservationFaultRequest(System.nanoTime()) {
+                calls.incrementAndGet()
+                ObservationFaultScene(nodeReason = "NO_EXACT_PRIOR_NODE", screenshotReason = "PLATFORM_ERROR")
+            }) as ObservationSubmission.Accepted
+            val missing = observation.recent().single { it.eventType == "PAGE_PREPRESERVED_SCENE" &&
+                it.correlation.parentEventId == busy.eventId }
+            assertEquals("CAPTURE_BUSY", missing.attachments.single { it.attachmentId == "screenshot" }.missingReason)
+            assertEquals(1L, calls.get())
+            release.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (observation.recent().none { it.eventType == "PAGE_PREPRESERVED_SCENE" &&
+                    it.correlation.parentEventId == first.eventId } && System.nanoTime() < deadline) Thread.sleep(5)
+            assertEquals("PLATFORM_ERROR", observation.recent().single { it.eventType == "PAGE_PREPRESERVED_SCENE" &&
+                it.correlation.parentEventId == first.eventId }.attachments.single { it.attachmentId == "screenshot" }.missingReason)
+            assertEquals(1L, calls.get())
+        } finally {
+            release.countDown()
+            observation.close()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun thresholdDispatchIsIndependentOfRejectedLogAdmission() {
         val root = Files.createTempDirectory("obs-threshold-full").toFile()
         val elapsed = AtomicLong(0)
@@ -680,7 +721,7 @@ class ObservationTest {
             assertTrue(observation.stats().processed >= sequence)
         }
         try {
-            observation.installSceneSource { origin, _, _ ->
+            observation.installSceneSource { origin, _ ->
                 assertEquals(operation, origin)
                 captures.incrementAndGet()
                 ObservationFaultScene(windowId = 3, windowBounds = bounds, pageVersion = 4,

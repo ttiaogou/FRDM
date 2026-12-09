@@ -19,8 +19,6 @@ import com.google.gson.stream.JsonWriter
 import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
 import java.security.MessageDigest
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.Executor
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -148,7 +146,7 @@ data class ObservationFaultScene(
     val priorNodes: ObservationFaultNode? = null
 )
 
-class ObservationFaultRequest(val occurredAtNanos: Long, val read: (Executor) -> ObservationFaultScene)
+class ObservationFaultRequest(val occurredAtNanos: Long, val read: () -> ObservationFaultScene)
 
 /** The only public event-write API. Submission never waits for persistence or a consumer. */
 class Observation internal constructor(
@@ -160,28 +158,25 @@ class Observation internal constructor(
 ) : Closeable {
     private constructor(rootDirectory: File) : this(rootDirectory, ObservationPipeline.SystemClock, 512, 128, true)
 
-    @Volatile private var sceneSource: ((com.freedom.observation.event.ObservationCorrelation, Long, Executor) -> ObservationFaultScene)? = null
+    @Volatile private var sceneSource: ((com.freedom.observation.event.ObservationCorrelation, Long) -> ObservationFaultScene)? = null
     private val pipeline = ObservationPipeline(rootDirectory, clock, queueCapacity, reservedCapacity, startWorker) { record, at ->
-        val request = ObservationFaultRequest(at) { executor ->
-            sceneSource?.invoke(record.correlation, at, executor)
+        val request = ObservationFaultRequest(at) {
+            sceneSource?.invoke(record.correlation, at)
                 ?: ObservationFaultScene(nodeReason = "SOURCE_UNAVAILABLE", screenshotReason = "SOURCE_UNAVAILABLE")
         }
         observeScene(record, request, prePreserved = true)
     }
 
     /** Process composition only: supplies scoped pixels and already observed nodes, not a query or business authority. */
-    @Synchronized fun installSceneSource(reader: (com.freedom.observation.event.ObservationCorrelation, Long, Executor) -> ObservationFaultScene) {
+    @Synchronized fun installSceneSource(reader: (com.freedom.observation.event.ObservationCorrelation, Long) -> ObservationFaultScene) {
         check(sceneSource == null)
         sceneSource = reader
     }
 
-    // Capture does not occupy the persistence or business threads. No unbounded screenshot queue.
+    // One isolated capture worker. If occupied, reject immediately instead of
+    // taking a later screenshot. The platform reader owns its callback timeout.
     private val sceneWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(1), { task -> Thread(task, "Freedom-Fault-Scene").apply { isDaemon = true } })
-    // One independent screenshot worker, no queue. A stalled native call never blocks
-    // a node read or creates another screenshot worker.
-    private val screenshotWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-        SynchronousQueue(), { task -> Thread(task, "Freedom-Fault-Screenshot").apply { isDaemon = true } })
+        SynchronousQueue(), { task -> Thread(task, "Freedom-Fault-Scene").apply { isDaemon = true } })
     fun submit(
         record: ObservationRecord,
         fault: ObservationFaultRequest? = null,
@@ -351,7 +346,7 @@ class Observation internal constructor(
                 val startedAt = System.nanoTime()
                 try {
                     // One read at the actual capture time; no retry or stale-scene replacement.
-                    val scene = request.read(screenshotWorker)
+                    val scene = request.read()
                     // Only evidence association waits for the synchronous submission
                     // result; no platform read depends on it.
                     finish(scene, "CAPTURE_FAILED", parent.join(), startedAt)
@@ -523,7 +518,6 @@ class Observation internal constructor(
         pipeline.close()
         sceneSource = null
         sceneWorker.shutdown()
-        screenshotWorker.shutdown()
     }
 
     internal fun awaitTermination(timeoutMillis: Long = 5_000): Boolean = pipeline.awaitTermination(timeoutMillis)

@@ -7,7 +7,6 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -112,25 +111,22 @@ class RuntimePageObservationTest {
             runtime.start()
             await { consumer.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission("reader") as Admission.Granted).lease
+            val captureThread = Thread.currentThread()
             source.captureCall = { guard ->
+                assertSame(captureThread, Thread.currentThread())
                 assertTrue(guard())
                 AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
                     captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 6)
             }
             runtime.reportPageFact(lease, "TEST_FAULT", faultConfirmed = true)
             val readsBeforeFault = source.reads.get()
-            val worker = Executors.newSingleThreadExecutor()
-            val scene = try {
-                source.readFaultScreenshot(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext), worker)
-            } finally {
-                worker.shutdownNow()
-            }
+            val scene = source.readFaultScreenshot(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext))
             assertEquals(readsBeforeFault, source.reads.get())
             val failure = scene.screenshot as AccessibilityReadResult.Rejected
             assertEquals(CaptureStage.PLATFORM_CALLBACK, failure.captureStage)
             assertEquals(6, failure.screenshotErrorCode)
             assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE), source.capturePurposes)
-            val independent = source.readFaultScreenshot(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext), java.util.concurrent.Executor { it.run() })
+            val independent = source.readFaultScreenshot(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext))
             assertEquals(readsBeforeFault, source.reads.get())
             assertEquals(failure, independent.screenshot)
             assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE, CapturePurpose.FAULT_EVIDENCE), source.capturePurposes)

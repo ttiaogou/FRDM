@@ -95,6 +95,7 @@
         "rejectedTriggerPreservesIndependentSceneWithoutInventingIncident",
         "captureStartsWhileTriggerLogAdmissionIsStillRunning",
         "representativeRetentionDoesNotSuppressExplicitCaptureAttempt",
+        "busyCaptureRejectsWithoutQueueingOrRetrying",
         "thresholdDispatchIsIndependentOfRejectedLogAdmission",
         "faultNodeTreePreservesLabelsHierarchyAndSensitiveFieldBoundary",
         "generatedIncidentUuidDoesNotBecomeSensitivePhoneText",

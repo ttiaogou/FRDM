@@ -193,7 +193,7 @@ class FreedomApplication : Application() {
             null
         }
         // Only the process host knows observation. The runtime remains removable/portable.
-        observation?.installSceneSource { origin, at, executor ->
+        observation?.installSceneSource { origin, at ->
             val run = origin.generation
             val task = origin.taskId
             val transaction = origin.transactionId
@@ -202,7 +202,7 @@ class FreedomApplication : Application() {
             if (context == null) {
                 ObservationFaultScene(nodeReason = "ORIGIN_ENDED", screenshotReason = "ORIGIN_ENDED")
             } else {
-                val scene = platform.readFaultScreenshot(context.first, executor).toObservationScene(context.second)
+                val scene = platform.readFaultScreenshot(context.first).toObservationScene(context.second)
                 // A different task may have acquired the target during the asynchronous capture.
                 if (runtimeImpl.observationSceneContext(requireNotNull(run), requireNotNull(task),
                         requireNotNull(transaction), at) == null) {
@@ -322,7 +322,7 @@ class FreedomApplication : Application() {
                 faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed }
             )
             source.submit(record, fact.faultContext?.let { context ->
-                ObservationFaultRequest(context.occurredAtNanos) { screenshotExecutor ->
+                ObservationFaultRequest(context.occurredAtNanos) {
                     if (fact.kind == RuntimeFactKind.UNKNOWN_EVENT) {
                         // The detached old snapshot is evidence even if the original
                         // owner has ended. Never use a later task's pixels as its scene.
@@ -331,14 +331,14 @@ class FreedomApplication : Application() {
                         fun ended() = ObservationFaultScene(nodeReason = "ORIGIN_ENDED",
                             screenshotReason = "ORIGIN_ENDED", priorNodes = fact.pageSnapshot?.nodes?.toObservationNode())
                         if (!originCurrent()) ended() else {
-                            val scene = platform.readFaultScreenshot(context, screenshotExecutor)
+                            val scene = platform.readFaultScreenshot(context)
                                 .toObservationScene(fact.pageSnapshot, retainPrior = true)
                             if (!originCurrent()) {
                                 scene.image?.close()
                                 ended()
                             } else scene
                         }
-                    } else platform.readFaultScreenshot(context, screenshotExecutor).toObservationScene(fact.pageSnapshot)
+                    } else platform.readFaultScreenshot(context).toObservationScene(fact.pageSnapshot)
                 }
             }, nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
                 // The snapshot is immutable. Conversion and privacy encoding run on the

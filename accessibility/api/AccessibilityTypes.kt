@@ -7,11 +7,6 @@ import com.freedom.accessibility.service.FreedomAccessibilityService
 import android.content.Intent
 import android.graphics.Bitmap
 import java.util.Collections
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 data class AccessibilityTarget(
     val packageName: String
@@ -334,11 +329,11 @@ internal fun AccessibilityStatus.sameCaptureScope(expected: AccessibilityStatus,
     else copy(interruptCount = expected.interruptCount, windowRevision = expected.windowRevision,
         windowTopologyRevision = expected.windowTopologyRevision) == expected
 
-/** The observer reads the currently configured target. Historical page identity is
- * retained only when actually proven; a later page is identified as later evidence. */
+/** Run on the observer's single capture worker, never on a business or UI thread.
+ * Historical page identity is retained only when actually proven. The platform
+ * screenshot reader owns the callback deadline and late resource release. */
 fun AccessibilityClient.readFaultScreenshot(
-    context: AccessibilityFaultContext,
-    screenshotExecutor: Executor
+    context: AccessibilityFaultContext
 ): AccessibilityFaultScreenshot {
     fun missing(reason: ReadRejection, stage: CaptureStage = CaptureStage.FAULT_SCOPE) =
         AccessibilityFaultScreenshot(null, AccessibilityReadResult.Rejected(reason, captureStage = stage))
@@ -379,40 +374,11 @@ fun AccessibilityClient.readFaultScreenshot(
     val started = status()
     val delay = ((System.nanoTime() - context.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
     // Only the screenshot is acquired. Node evidence comes from already completed normal reads.
-    val screenshot = CompletableFuture<AccessibilityReadResult<WindowImage>>()
-    try {
-        screenshotExecutor.execute {
-            val result = try {
-                captureWindow(window, scope, window.bounds, purpose, ::current)
-            } catch (_: RuntimeException) {
-                AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
-                    captureStage = CaptureStage.PLATFORM_REQUEST)
-            }
-            if (!screenshot.complete(result)) {
-                when (result) {
-                    is AccessibilityReadResult.Success -> result.value.close()
-                    is AccessibilityReadResult.Partial -> result.value.close()
-                    is AccessibilityReadResult.Rejected -> Unit
-                }
-            }
-        }
-    } catch (_: RejectedExecutionException) {
-        screenshot.complete(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
-            captureStage = CaptureStage.READ_ADMISSION))
-    }
-    // Native callback wait is bounded by the screenshot reader; also bound the join.
-    // A late detached bitmap is released by its producer rather than replacing evidence.
-    fun finishMissing(reason: ReadRejection, stage: CaptureStage): AccessibilityReadResult<WindowImage> {
-        val missing = AccessibilityReadResult.Rejected(reason, captureStage = stage)
-        return if (screenshot.complete(missing)) missing else screenshot.getNow(missing)
-    }
     val image = try {
-        screenshot.get(4, TimeUnit.SECONDS)
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
-        finishMissing(ReadRejection.STALE, CaptureStage.PLATFORM_REQUEST)
-    } catch (_: TimeoutException) {
-        finishMissing(ReadRejection.PLATFORM_ERROR, CaptureStage.PLATFORM_TIMEOUT)
+        captureWindow(window, scope, window.bounds, purpose, ::current)
+    } catch (_: RuntimeException) {
+        AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
+            captureStage = CaptureStage.PLATFORM_REQUEST)
     }
     val finished = status()
     val exactPage = context.pageVersion?.takeIf {
