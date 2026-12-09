@@ -102,6 +102,113 @@ class ObservationTest {
         }
     }
 
+    @Test fun faultFreezesRetainedPriorNodesAndReusesExactPayloadWithoutAbsorbingLaterPages() {
+        val root = Files.createTempDirectory("obs-freeze-nodes").toFile()
+        val observation = Observation(root, FakeClock())
+        val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
+            transactionId = "child-1", windowIdentity = "window-3")
+        val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 100, 100)
+        val node = com.freedom.observation.api.ObservationFaultNode(
+            "android.view.View", null, bounds, true, false, emptyList(),
+            false, false, true, false, false, false, false, null, null, null, null, text = "original")
+        fun awaitWritten(sequence: Long) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (observation.stats().processed < sequence && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(observation.stats().processed >= sequence)
+        }
+        fun page(version: Long, task: String = "root-1", transaction: String = "child-1"): ObservationSubmission.Accepted {
+            val accepted = observation.submit(ObservationRecord(
+                ObservationLevel.INFO, "runtime.foundation", "PAGE_SNAPSHOT", ObservationResult.SUCCESS,
+                correlation = scope.copy(taskId = task, transactionId = transaction, pageIdentity = "page-$version"),
+                attributes = mapOf("captured_elapsed_ms" to "ms$version", "window_revision" to version.toString(),
+                    "connection_generation" to "1", "configuration_generation" to "1"),
+                nonSensitiveContentConfirmed = true
+            ), nodes = { node.copy(text = "page $version") }) as ObservationSubmission.Accepted
+            awaitWritten(accepted.sequence)
+            return accepted
+        }
+        val release = CountDownLatch(1)
+        try {
+            val before = page(1, transaction = "earlier-child")
+            val unrelated = page(2, task = "other-task")
+            // These facts crowd the old node out of the incident's short event-reference list.
+            for (i in 1..40) {
+                val accepted = observation.submit(record("step $i").copy(correlation = scope))
+                    as ObservationSubmission.Accepted
+                awaitWritten(accepted.sequence)
+            }
+            val exact = page(3)
+            val entered = CountDownLatch(1)
+            val captures = AtomicLong(0)
+            val occurrence = System.nanoTime()
+            val fault = observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_FAULT", ObservationResult.FAILURE, reason = "TEST_FAULT",
+                correlation = scope.copy(pageIdentity = "page-3"),
+                attributes = mapOf("connection_generation" to "1", "configuration_generation" to "1",
+                    "window_revision" to "3"), nonSensitiveContentConfirmed = true,
+                faultClass = ObservationFailureClass.UNKNOWN), ObservationFaultRequest(occurrence) {
+                captures.incrementAndGet()
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                ObservationFaultScene(windowId = 3, windowBounds = bounds, pageVersion = 3,
+                    nodes = node.copy(text = "page 3"), screenshotReason = "PLATFORM_ERROR",
+                    captureDelayMillis = 4, capturedRevision = 3, finishedRevision = 3,
+                    nodeCapturedElapsedMillis = 3)
+            }) as ObservationSubmission.Accepted
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            awaitWritten(fault.sequence)
+            val later = page(4)
+            release.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (observation.recent().none { it.eventType == "PAGE_FAULT_SCENE" &&
+                    it.attributes["node_ref_seq"] == "seq${exact.sequence}" } &&
+                System.nanoTime() < deadline) Thread.sleep(5)
+            val scene = observation.recent().single { it.eventType == "PAGE_FAULT_SCENE" }
+            awaitWritten(scene.sequence)
+            assertEquals(1L, captures.get())
+            assertEquals(fault.eventId, scene.correlation.parentEventId)
+            assertEquals("seq${exact.sequence}", scene.attributes["node_ref_seq"])
+            assertEquals("seq${fault.sequence}", scene.attributes["fault_seq"])
+            assertEquals("ms3", scene.attributes["node_capture_elapsed_ms"])
+            assertEquals("ms${occurrence / 1_000_000L}", scene.attributes["fault_elapsed_ms"])
+            assertEquals("PRIOR_SNAPSHOT", scene.attributes["node_origin"])
+            assertEquals("4", scene.attributes["capture_delay_ms"])
+            assertEquals("PLATFORM_ERROR", scene.attachments.single { it.attachmentId == "screenshot" }.missingReason)
+            val incident = File(root, "incidents").listFiles().orEmpty().single()
+            val frozen = incident.listFiles().orEmpty().filter { it.name.contains("--nodes-") }
+                .flatMap { it.readLines().map(ObservationCodec::decode) }
+            assertEquals(setOf(before.eventId, exact.eventId), frozen.map { it.eventId }.toSet())
+            assertEquals(2, incident.listFiles().orEmpty().count { it.name.startsWith("attachment-") })
+            val normal = File(root, "normal").listFiles().orEmpty().filter { it.name.contains("--nodes-") }
+                .flatMap { it.readLines().map(ObservationCodec::decode) }
+            assertEquals(setOf(unrelated.eventId, later.eventId), normal.map { it.eventId }.toSet())
+
+            val done = CountDownLatch(1)
+            val exported = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            observation.export { exported.set(it); done.countDown() }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            val result = exported.get()
+            assertEquals(ObservationExportStatus.SUCCESS, result.status)
+            ZipFile(checkNotNull(result.file)).use { zip ->
+                val events = archiveLines(zip).map(ObservationCodec::decode)
+                val source = events.single { it.eventId == exact.eventId }.attachments.single()
+                val captured = events.single { it.eventId == scene.eventId }.attachments.single { it.attachmentId == "node-tree" }
+                assertEquals(AttachmentAvailability.AVAILABLE, captured.availability)
+                assertEquals(source.sha256, captured.sha256)
+                assertEquals(source.path, captured.path)
+                assertTrue(zip.getInputStream(zip.getEntry(checkNotNull(captured.path))).bufferedReader()
+                    .use { it.readText() }.contains("page 3"))
+            }
+            assertTrue(result.confirmSaved())
+            assertTrue(File(root, "incidents").walkTopDown().none { it.isFile && it.name.startsWith("attachment-") })
+        } finally {
+            release.countDown()
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun explicitFaultEvidencePreservesOutcomeAndReadsOnce() {
         val dir = Files.createTempDirectory("obs-admission-evidence").toFile()
         try {
