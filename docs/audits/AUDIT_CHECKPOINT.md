@@ -1,6 +1,7 @@
 # Main 检查点
 
-## A12-02 复用责任方真实等待上限（候选 CI_PENDING）
+## A12-02 复用责任方真实等待上限（首次 CI_BLOCKED，修复候选 CI_PENDING）
+- 初次 CI 48363313894：架构及主程序/OCR APK 构建成功，received-greetings 12 项中 6 项闭环失败。源链复核：公共返回 Navigation.submit 开始/结束新增 reportWaitFact，GreetingListTest.RoundHarness 动态代理未接收该接口；在原测试夹具补充原租约、实际返回动作、8000ms 期限及开始/结束同 ID、实际成功结果断言。保留全部原业务断言，不改生产代码、规范或工作流；完整复验待执行。
 - Main 基线 58ab04eeaa713cc524521e2e5fcdd3787749fcb4；A12-01 adbc3bc9bf0c16bed9435c0f6ffcec7c8beae543，独立 CI 48360117728 success（CodeQL 按原条件跳过）。三阶段契约及等待非故障裁决有效，仍保持原结构化存储。
 - 手势执行者报告自己实际已安排的最长 stroke 时长加 3000ms 回执预算，复用既有 GestureListener，原动作身份及叶事务不变；实际派发前不得宣称回执超时已启动。导航复用原 CompletableFuture.get 的 8s 调用者等待，开始/结束用独立等待标识关联原动作，未重复建立定时器，仍由原导航责任方判断实际超时。A12-04 必须在同一物理动作与调用者等待间选择实际执行阶段，不重复预取证。
 - OCR 在原 operationLock 获得后提交原 min(调用方期限,60s) 剩余预算，锁外等待没有虚构截止，0 表示已到期限，原 Binder/恢复/取消规则不变。传递不可变根+叶摘要（非授权能力）以保持 AI/OCR 原始事务归属；无事务的管理/UI 请求只保留宿主预算，不绑定业务。AI 的 socket connect/read 配置分别保留，不冒充整体请求期限；准备/读取软预算、普通重检退避及阅读计划不冒充整体故障期限，现有截图局部限时留在原能力及 CAP 专项。

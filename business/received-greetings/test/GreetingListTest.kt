@@ -230,6 +230,9 @@ class GreetingListTest {
         val selected = mutableListOf<String>()
         var swipes = 0
         var returns = 0
+        private var returnActionId: String? = null
+        private var returnWaitId: String? = null
+        private var completedReturnWaits = 0
         var released: RuntimeRoundOutcome? = null
         val saved get() = data.saved
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
@@ -285,6 +288,7 @@ class GreetingListTest {
                             check(intent.targetBounds.left == back.left && intent.targetBounds.right == back.right)
                             arrived = true
                             returns++
+                            returnActionId = request.id
                         }
                         else -> error("Unexpected gesture")
                     }
@@ -292,8 +296,32 @@ class GreetingListTest {
                         GestureResult(request.id, GestureStatus.COMPLETED)))
                     ActionResult.Submitted(request.id)
                 }
+                "reportWaitFact" -> {
+                    check(owns(args[0]) && args[0] === lease && childAuth == null)
+                    check(args[7] == checkNotNull(returnActionId))
+                    when (args[2]) {
+                        RuntimeFactKind.WAIT_STARTED -> {
+                            check(returnWaitId == null)
+                            check(args[3] == "AWAIT_ACTION_RECEIPT")
+                            check(args[4] == "NAVIGATION_RECEIPT" && args[5] == 8000L)
+                            check(args[6] == RuntimeFactOutcome.UNKNOWN)
+                            returnWaitId = args[1] as String
+                        }
+                        RuntimeFactKind.WAIT_ENDED -> {
+                            check(args[1] == checkNotNull(returnWaitId))
+                            check(args[3] == GestureStatus.COMPLETED.name)
+                            check(args[4] == null && args[5] == null)
+                            check(args[6] == RuntimeFactOutcome.SUCCESS)
+                            returnWaitId = null
+                            completedReturnWaits++
+                        }
+                        else -> error("Unexpected navigation wait fact")
+                    }
+                    Unit
+                }
                 "release" -> {
                     check(owns(args[0]) && arrived && childAuth == null)
+                    check(returnActionId != null && returnWaitId == null)
                     released = args[1] as RuntimeRoundOutcome
                     true
                 }
@@ -346,6 +374,7 @@ class GreetingListTest {
             check(business.admissionRejection(page(messagesPage())) != null)
             repeat(80) { if (released == null) business.execute(lease) }
             check(released != null && returns == 1)
+            check(returnActionId != null && returnWaitId == null && completedReturnWaits == 1)
             check(business.roundOutcomeOnHandoff(lease, evidence) == released)
         }
     }
