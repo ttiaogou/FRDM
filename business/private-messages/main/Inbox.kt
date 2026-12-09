@@ -107,10 +107,24 @@ internal class Inbox(
     val bottom get() = list.canScrollForward == false
     val top get() = list.canScrollBackward == false
     val duplicates = rows.groupingBy { it.hint }.eachCount().filterValues { it > 1 }.keys
-    val allRead get() = hasFullRow &&
+    /** Direction evidence only. A clipped upper row will be exposed by the upward
+     * list scan; an unverified lower row would be left behind. Neither is full coverage. */
+    val readBoundary get() = hasFullRow &&
         !anonymous &&
         duplicates.isEmpty() &&
-        rows.all { it.full && it.badge.status == Unread.READ }
+        rows.all { row ->
+            val bounds = row.bounds
+            val viewport = list.bounds
+            if (row.full) row.badge.status == Unread.READ
+            else if (bounds.left < viewport.left || bounds.right > viewport.right) false
+            else when {
+                bounds.top < viewport.top && bounds.bottom <= viewport.bottom ->
+                    row.badge.status != Unread.UNREAD
+                bounds.bottom > viewport.bottom && bounds.top >= viewport.top ->
+                    row.badge.status == Unread.READ
+                else -> false
+            }
+        }
     val position by lazy { rows.map { it.hint to it.bounds } }
     val signature by lazy {
         listOf(list.bounds, list.canScrollForward, list.canScrollBackward,
@@ -265,9 +279,13 @@ internal class Inbox(
                         )
                 }
                 val state = when {
-                    !full || otherMarker || badges.size > 1 -> unknown
-                    badges.isEmpty() -> read
-                    !badges[0].kind("TextView") || !badges[0].visibleIn(item.bounds) -> unknown
+                    otherMarker || badges.size > 1 -> unknown
+                    badges.isEmpty() -> if (full) read else unknown
+                    !badges[0].kind("TextView") || !badges[0].visibleIn(item.bounds) ||
+                        !badges[0].visibleIn(list.bounds) -> unknown
+                    // A clipped row can still supply an explicit, fully visible badge.
+                    // Absence or empty text cannot establish its unread state.
+                    !full && badges[0].text.isNullOrBlank() -> unknown
                     else -> badge(badges[0].text)
                 }
                 val target = if (!full) null else listOf(item, holder).firstOrNull {

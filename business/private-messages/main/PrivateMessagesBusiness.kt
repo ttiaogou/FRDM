@@ -162,7 +162,7 @@ internal class Traversal {
         if (phase == Phase.HISTORY_DOWN) return historical(inbox, history)
         if (phase == Phase.SEEK_READ_BOUNDARY) {
             val boundary = when {
-                inbox.allRead -> "READ_PAGE"
+                inbox.readBoundary -> "READ_BOUNDARY"
                 inbox.bottom -> "PHYSICAL_BOTTOM"
                 else -> null
             }
