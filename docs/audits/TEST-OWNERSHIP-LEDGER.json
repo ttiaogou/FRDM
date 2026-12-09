@@ -129,6 +129,7 @@
         "snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure",
         "independentFaultArchivesUseFirstOccurrenceTimeAndSurviveProcessRestart",
         "sceneFailureAllowsRecaptureAndRoundEndLinksWithoutClaimingRecovery",
+        "sourceRecoveryAndTransactionEndCloseOnlyTheirOwnIncidentsAndLateEvidenceDoesNotReopen",
         "fullSizeSceneAttachmentsSurviveQueueStorageRestartAndExport",
         "confirmedExportRemovesOnlySavedPrefixAndItsPayloads",
         "transientQueryFactsRemainInNormalPoolWithoutCreatingIncidents",

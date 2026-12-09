@@ -1415,7 +1415,8 @@ class ObservationTest {
                 eventType = "ACTION_GUARD_DENIED", result = ObservationResult.FAILURE, reason = "NOT_TARGET",
                 faultClass = ObservationFailureClass.UNKNOWN,
                 correlation = base, attributes = mapOf("scene_state" to "REQUESTED", "window_revision" to "31",
-                    "connection_generation" to "1", "configuration_generation" to "1"),
+                    "connection_generation" to "1", "configuration_generation" to "1",
+                    "fault_series" to "SOURCE_CONFIRMED_CONTINUITY"),
                 exception = ObservationException("runtime.page_fault", "NOT_TARGET", ObservationFailureClass.UNKNOWN,
                     "ACTION_GUARD_DENIED"))
             var incidentId: String? = null
@@ -1438,7 +1439,12 @@ class ObservationTest {
             }
             val changed = observation.submit(failure.copy(correlation = base.copy(actionId = "action-new"),
                 attributes = failure.attributes + ("window_revision" to "32"))) as ObservationSubmission.Accepted
-            assertNotEquals(incidentId, changed.incidentId)
+            assertEquals(incidentId, changed.incidentId)
+            val withoutContinuity = failure.copy(attributes = failure.attributes - "fault_series")
+            val firstIndependent = observation.submit(withoutContinuity) as ObservationSubmission.Accepted
+            val secondIndependent = observation.submit(withoutContinuity.copy(
+                correlation = base.copy(actionId = "independent-action"))) as ObservationSubmission.Accepted
+            assertNotEquals(firstIndependent.incidentId, secondIndependent.incidentId)
             val other = observation.submit(failure.copy(correlation = base.copy(actionId = "action-other",
                 taskId = "task-2", transactionId = "transaction-2"))) as ObservationSubmission.Accepted
             assertNotEquals(incidentId, other.incidentId)
@@ -1543,6 +1549,71 @@ class ObservationTest {
         assertEquals(0, payloadCount())
         assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
         store.sealSession()
+        root.deleteRecursively()
+    }
+
+    @Test fun sourceRecoveryAndTransactionEndCloseOnlyTheirOwnIncidentsAndLateEvidenceDoesNotReopen() {
+        val root = Files.createTempDirectory("obs-independent-lifecycle").toFile()
+        Observation(root, FakeClock(), startWorker = false).use { observation ->
+            val scope = ObservationCorrelation(runId = "run-1", generation = 1,
+                taskId = "root-1", transactionId = "child-1", windowIdentity = "window-3")
+            val platform = mapOf("connection_generation" to "1", "configuration_generation" to "1")
+            val failure = record("query failure", ObservationLevel.WARN).copy(
+                component = "runtime.foundation", eventType = "PAGE_UNAVAILABLE",
+                result = ObservationResult.FAILURE, reason = "PLATFORM_ERROR",
+                faultClass = ObservationFailureClass.UNKNOWN, correlation = scope,
+                attributes = platform + mapOf("fault_series" to "PAGE_SUPPLY",
+                    "scene_state" to "REQUESTED", "window_revision" to "10"))
+            fun submit(fact: ObservationRecord) = observation.submit(fact) as ObservationSubmission.Accepted
+            val first = submit(failure)
+            val repeated = submit(failure.copy(correlation = scope.copy(pageIdentity = "page-11"),
+                attributes = failure.attributes + ("window_revision" to "11")))
+            assertEquals(first.incidentId, repeated.incidentId)
+            assertEquals(2, observation.recent().last().incident!!.occurrenceCount)
+            val other = submit(failure.copy(correlation = scope.copy(transactionId = "child-2")))
+            val business = submit(failure.copy(eventType = "PAGE_FAULT", reason = "SEND_NOT_CONFIRMED",
+                attributes = platform, correlation = scope))
+            assertNotEquals(first.incidentId, other.incidentId)
+            assertNotEquals(first.incidentId, business.incidentId)
+            val ordinary = record("page refreshed").copy(component = "runtime.foundation",
+                eventType = "PAGE_AVAILABLE", correlation = scope, attributes = platform)
+            submit(ordinary)
+            assertTrue(observation.recent().none { it.eventType == "incident.scope_ended" })
+            val recovered = ordinary.copy(attributes = platform + mapOf(
+                "fault_series" to "PAGE_SUPPLY", "fault_boundary" to "SERIES_RECOVERED"))
+            submit(recovered.copy(attributes = recovered.attributes + ("connection_generation" to "2")))
+            assertTrue(observation.recent().none { it.eventType == "incident.scope_ended" })
+            val boundary = submit(recovered)
+            val ended = observation.recent().single { it.eventType == "incident.scope_ended" }
+            assertEquals(first.incidentId, ended.incident!!.incidentId)
+            assertEquals(ObservationIncidentState.ENDED, ended.incident.state)
+            assertEquals("SOURCE_RECOVERED", ended.incident.finishReason)
+            assertEquals(boundary.eventId, ended.correlation.parentEventId)
+            val next = submit(failure)
+            assertNotEquals(first.incidentId, next.incidentId)
+            val late = submit(record("late capture", ObservationLevel.WARN).copy(
+                component = "runtime.foundation", eventType = "PAGE_FAULT_SCENE",
+                result = ObservationResult.UNKNOWN, correlation = scope.copy(parentEventId = first.eventId)))
+            assertNull(late.incidentId)
+            val lateEvent = observation.recent().last()
+            assertEquals(first.incidentId, lateEvent.incident!!.incidentId)
+            assertEquals(ObservationIncidentState.ENDED, lateEvent.incident.state)
+            assertEquals("SOURCE_RECOVERED", lateEvent.incident.finishReason)
+            submit(record("child ended").copy(component = "runtime.foundation", eventType = "CHILD_RESULT_CONSUMED",
+                correlation = scope, result = ObservationResult.FAILURE,
+                attributes = mapOf("fault_boundary" to "TRANSACTION_ENDED", "child_result_status" to "FAILED")))
+            val terminals = observation.recent().filter { it.eventType == "incident.scope_ended" }
+            assertEquals(setOf(first.incidentId, next.incidentId, business.incidentId), terminals.map { it.incident!!.incidentId }.toSet())
+            assertTrue(terminals.filter { it.incident!!.incidentId != first.incidentId }
+                .all { it.incident!!.finishReason == "TRANSACTION_FAILED" })
+            assertFalse(terminals.any { it.incident!!.incidentId == other.incidentId })
+            val round = submit(record("round ended").copy(correlation = scope.copy(transactionId = "root-tx"),
+                cycle = ObservationCycle("private-messages", "root-1", ObservationCyclePhase.DEFERRED)))
+            val last = observation.recent().last()
+            assertEquals(other.incidentId, last.incident!!.incidentId)
+            assertEquals("ROUND_DEFERRED", last.incident.finishReason)
+            assertEquals(round.eventId, last.correlation.parentEventId)
+        }
         root.deleteRecursively()
     }
 

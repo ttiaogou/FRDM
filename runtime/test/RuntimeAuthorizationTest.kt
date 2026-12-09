@@ -163,10 +163,13 @@ class RuntimeAuthorizationTest {
             source.failure = ReadRejection.PLATFORM_ERROR
             source.event()
             await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
-                it.reason == "PLATFORM_ERROR" && it.outcome == RuntimeFactOutcome.FAILURE && it.faultConfirmed && it.faultContext != null } }
+                it.reason == "PLATFORM_ERROR" && it.outcome == RuntimeFactOutcome.FAILURE && it.faultConfirmed && it.faultContext != null &&
+                it.faultSeries == "PAGE_SUPPLY" && it.faultBoundary == null } }
             source.failure = null
             source.event()
             await { business.pages.isNotEmpty() }
+            assertTrue(facts.any { it.kind == RuntimeFactKind.PAGE_AVAILABLE &&
+                it.faultSeries == "PAGE_SUPPLY" && it.faultBoundary == "SERIES_RECOVERED" })
             val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             for (reason in budgetReasons) {
                 source.failure = reason
