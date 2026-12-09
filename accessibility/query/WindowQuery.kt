@@ -9,8 +9,6 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.freedom.accessibility.api.*
 import com.freedom.accessibility.capture.captureNodeTree
 import com.freedom.accessibility.screenshot.captureScreenshot
-import com.freedom.accessibility.screenshot.requiresDisplayScopeCheck
-import com.freedom.accessibility.screenshot.intersectScreenshotBounds
 import java.util.Collections
 
 internal fun matchesTargetNode(
@@ -150,8 +148,7 @@ internal class WindowQuery(
         area: ScreenBounds,
         checkObstructions: Boolean,
         allowVisualization: Boolean,
-        faultEvidence: Boolean = false,
-        maskAreas: MutableList<ScreenBounds>? = null
+        faultEvidence: Boolean = false
     ): AccessibilityReadResult<Unit> {
         // Fault screenshot validation reads a bounded window list, not a lightweight
         // business action query. Preserve the latter's original budget unchanged.
@@ -201,12 +198,11 @@ internal class WindowQuery(
                 // Inspect only the candidate accessibility overlay root. Never copy foreign text.
                 // The sole TrailView uses an explicit identity marker and immutable NOT_TOUCHABLE
                 // and NOT_FOCUSABLE layout flags; other overlays cannot qualify by title alone.
-                val root = if (faultEvidence || otherStamp.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY)
+                val root = if (otherStamp.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY)
                     other.root else null
                 val owner: WindowObstruction.Owner
                 val markerMatches: Boolean
                 val visualization: Boolean
-                val scopedOverlay: Boolean
                 try {
                     val pkg = root?.packageName?.toString()
                     owner = when (pkg) {
@@ -214,8 +210,6 @@ internal class WindowQuery(
                         service.packageName -> WindowObstruction.Owner.SELF
                         else -> WindowObstruction.Owner.OTHER
                     }
-                    scopedOverlay = root?.windowId == otherStamp.id &&
-                        (pkg == service.packageName || pkg == targetPackage)
                     markerMatches = owner == WindowObstruction.Owner.SELF &&
                         root?.contentDescription?.toString() == VISUALIZATION_MARKER
                     visualization = verifiedGestureVisualization(
@@ -226,17 +220,8 @@ internal class WindowQuery(
                 } finally {
                     root?.recycle()
                 }
-                // The observer does not perform an action. Its own overlay pixels are in
-                // the authorized application scope; foreign/unknown overlapping pixels are not.
-                if (!(faultEvidence && scopedOverlay) &&
-                    (!visualization || !allowVisualization)) {
+                if (!visualization || !allowVisualization) {
                     if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                    if (faultEvidence && maskAreas != null) {
-                        // An action may not touch this region, but fault evidence may keep
-                        // the remaining target pixels. Never copy unverified overlay pixels.
-                        intersectScreenshotBounds(otherStamp.bounds, area)?.let(maskAreas::add)
-                        continue
-                    }
                     return@withWindows AccessibilityReadResult.Rejected(
                         ReadRejection.NOT_TARGET,
                         WindowObstruction(
@@ -260,10 +245,9 @@ internal class WindowQuery(
         purpose: CapturePurpose,
         stillOwned: () -> Boolean
     ): AccessibilityReadResult<WindowImage> =
-        captureScreenshot(service, expected, region, purpose, { isCurrent() && stillOwned() }) { masks ->
-            validateWindow(expected, region, requiresDisplayScopeCheck(Build.VERSION.SDK_INT),
-                allowVisualization = false, faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE,
-                maskAreas = masks.takeIf { purpose == CapturePurpose.FAULT_EVIDENCE })
+        captureScreenshot(service, expected, region, { isCurrent() && stillOwned() }) {
+            validateWindow(expected, region, checkObstructions = false,
+                allowVisualization = false, faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE)
         }
 
     fun targetWindows(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<List<WindowSnapshot>> {

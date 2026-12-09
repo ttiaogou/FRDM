@@ -175,21 +175,12 @@ class AccessibilityQueryTest {
             .sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))
     }
 
-    @Test fun isolatedWindowFaultCaptureDoesNotRequireActionObstructionGuard() {
-        for (sdk in listOf(29, 30, 31, 32, 33, 34, 35)) {
-            assertEquals(sdk < 34,
-                com.freedom.accessibility.screenshot.requiresDisplayScopeCheck(sdk))
-        }
-        // Fault read scope already ignores topology notifications, but business scope does not.
+    @Test fun captureRetainsPurposeSpecificTargetRevisionContract() {
+        // Fault read scope ignores topology notifications, but business scope does not.
         val expected = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
             AccessibilityTarget("com.example.target"), 1, 1, true, 4, 7)
         assertTrue(expected.copy(windowTopologyRevision = 8).sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))
         assertFalse(expected.copy(windowTopologyRevision = 8).sameCaptureScope(expected, CapturePurpose.BUSINESS))
-        val target = ScreenBounds(10, 20, 110, 220)
-        assertEquals(ScreenBounds(10, 20, 110, 40),
-            com.freedom.accessibility.screenshot.intersectScreenshotBounds(target, ScreenBounds(0, 0, 120, 40)))
-        assertNull(com.freedom.accessibility.screenshot.intersectScreenshotBounds(target, ScreenBounds(0, 0, 120, 20)))
-        assertEquals(target, com.freedom.accessibility.screenshot.intersectScreenshotBounds(target, target))
     }
 
     @Test fun onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard() {

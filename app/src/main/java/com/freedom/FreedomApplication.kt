@@ -439,7 +439,7 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
             captureDelayMillis = captureDelayMillis,
             capturedRevision = capturedRevision,
             finishedRevision = finishedRevision,
-            screenshotMaskedAreaCount = image?.maskedAreaCount ?: 0,
+            screenshotWindowIsolated = image?.windowIsolated,
             nodeCapturedElapsedMillis = exact?.capturedAtMillis,
             screenshotUptimeMillis = image?.frameUptimeMillis,
             priorNodes = prior?.takeIf { retainPrior && exact == null }?.nodes?.toObservationNode()

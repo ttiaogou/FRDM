@@ -2,10 +2,6 @@ package com.freedom.accessibility.screenshot
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Region
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.SystemClock
@@ -16,49 +12,29 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 
-/** A platform window image is isolated by Android. Display images still require
- * the existing target-pixel protection until the legacy scope contract is resolved. */
-internal fun requiresDisplayScopeCheck(sdk: Int): Boolean = sdk < 34
-
-internal fun intersectScreenshotBounds(a: ScreenBounds, b: ScreenBounds): ScreenBounds? {
-    val result = ScreenBounds(maxOf(a.left, b.left), maxOf(a.top, b.top),
-        minOf(a.right, b.right), minOf(a.bottom, b.bottom))
-    return result.takeIf { it.left < it.right && it.top < it.bottom }
-}
-
 private class ScreenshotCallbackFailure(val code: Int) : RuntimeException()
 
-/** The only platform screenshot site. No persistence and no display image escapes on API 30–33.
- * A caller supplies the requested target region and the appropriate platform guard. */
+/** The only platform screenshot site. Returns the requested crop, not an ownership claim
+ * about visible display pixels. Target identity and authorization remain caller supplied. */
 internal fun captureScreenshot(
     service: AccessibilityService,
     expected: WindowSnapshot,
     region: ScreenBounds,
-    purpose: CapturePurpose,
     current: () -> Boolean,
-    validate: (MutableList<ScreenBounds>) -> AccessibilityReadResult<Unit>
+    validate: () -> AccessibilityReadResult<Unit>
 ): AccessibilityReadResult<WindowImage> {
     fun fail(reason: ReadRejection, stage: CaptureStage, code: Int? = null) =
         AccessibilityReadResult.Rejected(reason, captureStage = stage, screenshotErrorCode = code)
 
     if (Build.VERSION.SDK_INT < 30) return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.PLATFORM_UNSUPPORTED)
     if (!current()) return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
-    val checkObstructions = requiresDisplayScopeCheck(Build.VERSION.SDK_INT)
-    val masks = ArrayList<ScreenBounds>()
-    val validation = validate(masks)
+    val validation = validate()
     if (validation !is AccessibilityReadResult.Success)
         return when (validation) {
             is AccessibilityReadResult.Rejected -> validation.copy(captureStage = CaptureStage.PRE_CAPTURE)
-            is AccessibilityReadResult.Partial -> fail(
-                if (purpose == CapturePurpose.FAULT_EVIDENCE) validation.reason else ReadRejection.STALE,
-                CaptureStage.PRE_CAPTURE)
+            is AccessibilityReadResult.Partial -> fail(validation.reason, CaptureStage.PRE_CAPTURE)
             is AccessibilityReadResult.Success -> error("unreachable")
         }
-    if (masks.isNotEmpty()) {
-        val visible = Region(region.left, region.top, region.right, region.bottom)
-        for (mask in masks) visible.op(mask.left, mask.top, mask.right, mask.bottom, Region.Op.DIFFERENCE)
-        if (visible.isEmpty) return fail(ReadRejection.NOT_TARGET, CaptureStage.PRIVACY_SCOPE)
-    }
     val displayMetrics = if (Build.VERSION.SDK_INT < 34) {
         val display = service.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
             ?: return fail(ReadRejection.NO_WINDOW, CaptureStage.PRE_CAPTURE)
@@ -141,37 +117,21 @@ internal fun captureScreenshot(
             // Copy only the requested rectangle out of the platform buffer.
             val crop = Bitmap.createBitmap(hardware, x, y, right - x, bottom - y)
             try {
-                val detached = crop.copy(Bitmap.Config.ARGB_8888, masks.isNotEmpty())
+                val detached = crop.copy(Bitmap.Config.ARGB_8888, false)
                     ?: return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.IMAGE_CONVERSION)
                 var published = false
                 try {
                     if (!current()) return fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
-                    if (purpose == CapturePurpose.BUSINESS || checkObstructions) {
-                        val postMasks = ArrayList<ScreenBounds>()
-                        val post = validate(postMasks)
-                        if (post !is AccessibilityReadResult.Success)
-                            return if (purpose == CapturePurpose.FAULT_EVIDENCE) when (post) {
-                                is AccessibilityReadResult.Rejected -> post.copy(captureStage = CaptureStage.POST_CAPTURE)
-                                is AccessibilityReadResult.Partial -> fail(post.reason, CaptureStage.POST_CAPTURE)
-                                is AccessibilityReadResult.Success -> error("unreachable")
-                            } else fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
-                        if (postMasks.toSet() != masks.toSet())
-                            return fail(ReadRejection.STALE, CaptureStage.PRIVACY_SCOPE)
-                    }
-                    if (masks.isNotEmpty()) {
-                        // API 30–33 display frames use exact 1:1 default-display coordinates.
-                        // Mask before transferring any image to a caller, not during export.
-                        val canvas = Canvas(detached)
-                        val paint = Paint().apply { color = Color.BLACK; isAntiAlias = false }
-                        for (mask in masks) {
-                            canvas.drawRect((mask.left - region.left).toFloat(),
-                                (mask.top - region.top).toFloat(), (mask.right - region.left).toFloat(),
-                                (mask.bottom - region.top).toFloat(), paint)
+                    val post = validate()
+                    if (post !is AccessibilityReadResult.Success)
+                        return when (post) {
+                            is AccessibilityReadResult.Rejected -> post.copy(captureStage = CaptureStage.POST_CAPTURE)
+                            is AccessibilityReadResult.Partial -> fail(post.reason, CaptureStage.POST_CAPTURE)
+                            is AccessibilityReadResult.Success -> error("unreachable")
                         }
-                    }
                     if (!current()) return fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
                     val result = AccessibilityReadResult.Success(WindowImage(detached, region, sourceBounds, w, h, x, y,
-                        masks.distinct().size, shot.timestamp))
+                        windowIsolated = displayMetrics == null, frameUptimeMillis = shot.timestamp))
                     published = true
                     return result
                 } finally {

@@ -151,7 +151,7 @@ enum class CapturePurpose { BUSINESS, FAULT_EVIDENCE }
 enum class CaptureStage {
     FAULT_SCOPE, TARGET_WINDOW, READ_ADMISSION, PRE_CAPTURE,
     PLATFORM_UNSUPPORTED, PLATFORM_REQUEST, PLATFORM_CALLBACK, PLATFORM_TIMEOUT,
-    FRAME_VALIDATION, IMAGE_CONVERSION, POST_CAPTURE, PRIVACY_SCOPE
+    FRAME_VALIDATION, IMAGE_CONVERSION, POST_CAPTURE
 }
 
 /** Detached obstruction evidence, never a live window, package name or node label. */
@@ -222,7 +222,8 @@ class WindowImage internal constructor(
     val sourceHeight: Int,
     val pixelLeft: Int,
     val pixelTop: Int,
-    val maskedAreaCount: Int = 0,
+    /** False means a display-region crop that may contain other visible windows. */
+    val windowIsolated: Boolean,
     val frameUptimeMillis: Long? = null
 ) : AutoCloseable {
     override fun close() {
