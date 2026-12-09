@@ -6,6 +6,9 @@ import com.freedom.runtime.control.PublicRuntimeImpl
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class RuntimePageObservationTest {
@@ -15,6 +18,7 @@ class RuntimePageObservationTest {
         @Volatile var rootId = "root-id"
         @Volatile var failure: ReadRejection? = null
         @Volatile var faultNodeFailure: ReadRejection? = null
+        var faultNodeRead: (() -> Unit)? = null
         @Volatile var actionWindowAllowed = true
         var actionAreaAllowed: (ScreenBounds) -> Boolean = { true }
         @Volatile var editorNode: NodeSnapshot? = null
@@ -47,8 +51,10 @@ class RuntimePageObservationTest {
         override fun targetWindows(purpose: CapturePurpose): AccessibilityReadResult<List<WindowSnapshot>> =
             AccessibilityReadResult.Success(listOf(window))
         override fun nodeSnapshot(windowId: Int, includeText: Boolean, purpose: CapturePurpose): AccessibilityReadResult<NodeSnapshot> {
-            if (purpose == CapturePurpose.FAULT_EVIDENCE)
+            if (purpose == CapturePurpose.FAULT_EVIDENCE) {
+                faultNodeRead?.invoke()
                 faultNodeFailure?.let { return AccessibilityReadResult.Rejected(it) }
+            }
             reads.incrementAndGet()
             assertEquals(window.windowId, windowId)
             return AccessibilityReadResult.Success(NodeSnapshot("root", rootId, if (includeText) "label" else null,
@@ -109,20 +115,34 @@ class RuntimePageObservationTest {
             runtime.start()
             await { consumer.pages.isNotEmpty() }
             val lease = (runtime.requestAdmission("reader") as Admission.Granted).lease
+            val screenshotEntered = CountDownLatch(1)
+            val nodeEntered = CountDownLatch(1)
             source.captureCall = { guard ->
+                screenshotEntered.countDown()
+                assertTrue(nodeEntered.await(2, TimeUnit.SECONDS))
                 assertTrue(guard())
                 AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
                     captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 6)
             }
+            source.faultNodeRead = {
+                nodeEntered.countDown()
+                assertTrue(screenshotEntered.await(2, TimeUnit.SECONDS))
+            }
             runtime.reportPageFault(lease, "TEST_FAULT")
-            val scene = source.readFaultScene(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext))
+            val worker = Executors.newSingleThreadExecutor()
+            val scene = try {
+                source.readFaultScene(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext), worker)
+            } finally {
+                worker.shutdownNow()
+            }
+            source.faultNodeRead = null
             assertTrue(scene.nodes is AccessibilityReadResult.Success)
             val failure = scene.screenshot as AccessibilityReadResult.Rejected
             assertEquals(CaptureStage.PLATFORM_CALLBACK, failure.captureStage)
             assertEquals(6, failure.screenshotErrorCode)
             assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE), source.capturePurposes)
             source.faultNodeFailure = ReadRejection.BUDGET_TIME
-            val independent = source.readFaultScene(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext))
+            val independent = source.readFaultScene(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext), java.util.concurrent.Executor { it.run() })
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME), independent.nodes)
             assertEquals(failure, independent.screenshot)
             assertEquals(listOf(CapturePurpose.FAULT_EVIDENCE, CapturePurpose.FAULT_EVIDENCE), source.capturePurposes)

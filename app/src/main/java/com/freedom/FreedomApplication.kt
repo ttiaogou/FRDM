@@ -236,7 +236,9 @@ class FreedomApplication : Application() {
                         fact.transactionId != null)
             )
             source.submit(record, fact.faultContext?.let { context ->
-                ObservationFaultRequest(context.occurredAtNanos) { platform.readFaultScene(context).toObservationScene() }
+                ObservationFaultRequest(context.occurredAtNanos) { screenshotExecutor ->
+                    platform.readFaultScene(context, screenshotExecutor).toObservationScene()
+                }
             })
         }
         AccessibilityAccess.installDiagnosticSink { fact ->

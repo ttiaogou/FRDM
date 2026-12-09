@@ -5,7 +5,6 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -369,14 +368,11 @@ class FreedomAccessibilityService : AccessibilityService() {
             val start = status()
             if (!start.sameCaptureScope(expectedStatus, purpose) || !isCurrent())
                 return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)
-            // Only display fault images require stable actual window topology for privacy.
-            // Ordinary content revisions (including scrolling) do not revoke fault capture.
-            fun currentCaptureScope(): Boolean {
-                val now = status()
-                return now.sameCaptureScope(expectedStatus, purpose) && isCurrent() &&
-                    (purpose != CapturePurpose.FAULT_EVIDENCE || Build.VERSION.SDK_INT >= 34 ||
-                        now.windowTopologyRevision == start.windowTopologyRevision)
-            }
+            // A topology notification alone does not establish loss of target scope.
+            // The screenshot reader checks real target geometry and excluded pixels
+            // before and after the display frame. Business scope remains exact.
+            fun currentCaptureScope(): Boolean =
+                status().sameCaptureScope(expectedStatus, purpose) && isCurrent()
             var image: WindowImage? = null
             val result = read(purpose = purpose, screenshotRequest = true) { query ->
                 val value = query.captureWindow(expected, region, purpose, ::currentCaptureScope)

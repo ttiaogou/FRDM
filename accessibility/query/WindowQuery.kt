@@ -153,7 +153,10 @@ internal class WindowQuery(
         faultEvidence: Boolean = false,
         maskAreas: MutableList<ScreenBounds>? = null
     ): AccessibilityReadResult<Unit> {
-        val budget = ReadBudget()
+        // Fault screenshot validation reads a bounded window list, not a lightweight
+        // business action query. Preserve the latter's original budget unchanged.
+        val budget = if (faultEvidence) ReadBudget(maxNanos = 1_500_000_000L, detailed = true)
+            else ReadBudget()
 
         fun contains(
             outer: ScreenBounds,
@@ -171,23 +174,28 @@ internal class WindowQuery(
         ) = a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
         return withWindows { list ->
             if (list.size > MAX_WINDOWS) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.BUDGET_EXCEEDED)
-            val before = list.map(::stamp)
+            val before = if (faultEvidence) emptyList() else list.map(::stamp)
             val target = list.firstOrNull { it.id == expected.windowId && (faultEvidence || it.isActive) }
-                ?: return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                ?: return@withWindows AccessibilityReadResult.Rejected(
+                    if (faultEvidence) ReadRejection.NO_WINDOW else ReadRejection.STALE)
             val current = stamp(target)
             fun matches(value: WindowStamp) = if (faultEvidence)
                 value.id == expected.windowId && value.type == expected.type && value.bounds == expected.bounds
             else snapshot(value) == expected
-            if (!isCurrent() ||
-                packageOf(target) != targetPackage ||
-                expected.packageName != targetPackage ||
-                !matches(current) ||
-                !contains(current.bounds, area)
-            )
+            if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            val actualPackage = packageOf(target)
+            if (actualPackage != targetPackage || expected.packageName != targetPackage)
+                return@withWindows AccessibilityReadResult.Rejected(
+                    if (!faultEvidence) ReadRejection.STALE
+                    else if (actualPackage == null) ReadRejection.WINDOW_PACKAGE_UNKNOWN
+                    else ReadRejection.NOT_TARGET)
+            if (!matches(current) || !contains(current.bounds, area))
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             for (other in if (checkObstructions) list else emptyList()) {
-                if (!budget.timeAvailable() || !isCurrent())
-                    return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                if (!budget.timeAvailable())
+                    return@withWindows AccessibilityReadResult.Rejected(
+                        if (faultEvidence) checkNotNull(budget.reason) else ReadRejection.STALE)
+                if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 val otherStamp = stamp(other)
                 if (otherStamp.layer <= current.layer || !intersects(otherStamp.bounds, area)) continue
                 // Inspect only the candidate accessibility overlay root. Never copy foreign text.

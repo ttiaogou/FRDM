@@ -19,6 +19,8 @@ import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
 import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Executor
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.RejectedExecutionException
@@ -140,7 +142,7 @@ data class ObservationFaultScene(
     val screenshotMaskedAreaCount: Int = 0
 )
 
-class ObservationFaultRequest(val occurredAtNanos: Long, val read: () -> ObservationFaultScene)
+class ObservationFaultRequest(val occurredAtNanos: Long, val read: (Executor) -> ObservationFaultScene)
 
 /** The only public event-write API. Submission never waits for persistence or a consumer. */
 class Observation internal constructor(
@@ -157,6 +159,10 @@ class Observation internal constructor(
     // Capture does not occupy the persistence or business threads. No unbounded screenshot queue.
     private val sceneWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue(1), { task -> Thread(task, "Freedom-Fault-Scene").apply { isDaemon = true } })
+    // One independent screenshot worker, no queue. A stalled native call never blocks
+    // a node read or creates another screenshot worker.
+    private val screenshotWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+        SynchronousQueue(), { task -> Thread(task, "Freedom-Fault-Screenshot").apply { isDaemon = true } })
     fun submit(record: ObservationRecord, fault: ObservationFaultRequest? = null): ObservationSubmission {
         // The producer supplies the actual fault request. Do not reinterpret its outcome,
         // wait for an arbitrary duration, or decide business admission in the observer.
@@ -262,7 +268,7 @@ class Observation internal constructor(
                 val startedAt = System.nanoTime()
                 try {
                     // One read at the actual capture time; no retry or stale-scene replacement.
-                    finish(request.read(), "CAPTURE_FAILED", startedAt)
+                    finish(request.read(screenshotWorker), "CAPTURE_FAILED", startedAt)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     runCatching { finish(null, "CAPTURE_CANCELLED", startedAt) }
@@ -429,6 +435,7 @@ class Observation internal constructor(
     /** Requests shutdown; the writer drains and releases its own resources off the caller thread. */
     override fun close() {
         sceneWorker.shutdown()
+        screenshotWorker.shutdown()
         pipeline.close()
     }
 

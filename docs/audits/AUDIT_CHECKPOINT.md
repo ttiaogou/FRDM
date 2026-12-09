@@ -1,9 +1,9 @@
 # Main 检查点
 
-## CAP-01–03 基础采集能力独立化（CAP-03 CI_PENDING）
-- CAP-01 候选 4ab9ee68d7c9adfcc77a97977f6c8e59347b015b，CI 48231759247 success；CAP-02 候选 f298a4c379ea2a826e8954b30ceec06e962cd074，CI 48233347214 success；均未合入 Main，设备 NOT_RUN。修复 XML 与动态非重要视图配置，唯一整树遍历及原始结构属性位于 capture；唯一系统截图位于 screenshot，API30–33 目标范围与局部遮蔽、API34+窗口截图；旧实现同步退役。
-- CAP-03 收敛原 QueryAdmission 为业务查询/编辑器、故障窗口及节点查询、系统截图三条进程级单在途槽；原权限、连接、目标、业务页面及动作校验不变；不新增重试、线程或管理器。A04 原并发用例增加实际准入选择、双向隔离、同槽 BUSY 及异常释放验证；系统截图仍共享平台资源，不承诺并发截图成功。
-- 真实调用链：runtime 页面观察 -> AccessibilityClient.nodeSnapshot -> WindowQuery -> capture；runtime 授权 OCR 截图 -> captureWindow -> screenshot；App 故障上下文 -> readFaultScene -> 相同两采集入口 -> observation 附件。InspectorPreview 仍为既有纯视觉示例，未接入真实节点，不属于本次基础采集验收，不擅改 UI。现有 A01 唯一入口/旧位置禁止规则保留。CI_PENDING；Android 12 同静止页与 AutoJs6 对照、开关悬浮窗截图及业务运行下取证不阻断待真机验证，未核销。
+## CAP 截图稳定性专项（CI_PENDING）
+- 基线 ccaffdca1b41d0916cd92d66c8849523ab97b377，CAP-01/02/03 CI 48231759247/48233347214/48234048825 success，Main 未合入。用户 Android 12 多次测试取得真实截图与深层节点，但截图间歇性 PRE_CAPTURE/STALE。源码证据：AccessibilityTypes 原先串行节点后截图；Service 对故障显示图强制拓扑计数一致；WindowQuery 截图继承50ms业务校验预算并归并 STALE；ScreenshotCapture 丢弃 Partial 原因。无法以既有日志还原每次具体分支。
+- 本次仅截图链路：原场景 worker 与单在途无队列截图 worker 并行采集，独立结果在既有附件关联处汇合；节点异常不阻断截图、截图异常不丢弃节点；超时晚到图片释放。删除全局拓扑通知计数强等式，保留真实权限、连接、目标窗口与区域、前后遮蔽范围等校验；故障截图窗口查询独立1500ms软预算，实际超限和包名未知/目标缺失分别记录，业务截图及动作门禁仍用原合同。API30–33 非原子显示截图仍需真机验证实际隐私范围，不能承诺任意瞬时窗口变化可证明。
+- A04 现有故障取证测试用双锁存器证明节点与截图互相独立启动、失败证据保留；A03 旧验证调用显式执行器，既有保护不删除。CI_PENDING；真实截图成功率、节点采集稳定性、业务内部 BUSY 尚待验证，未核销。
 
 ## MAIN-OBS-001 / OBS-F01–07 故障现场取证根因修复候选
 - 基线 `3adb982e7c97dd5d3b24dcc6d4becb863a0155d8`；真机 ZIP 20261209_102324：7次现场记录，2份独立节点树（无文本），0张截图；3次 PRE_CAPTURE/NOT_TARGET、1次 TARGET_WINDOW/STALE、3次 FAULT_SCOPE/STALE；无容量或写入丢失。

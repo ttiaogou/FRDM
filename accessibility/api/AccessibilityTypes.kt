@@ -7,6 +7,11 @@ import com.freedom.accessibility.service.FreedomAccessibilityService
 import android.content.Intent
 import android.graphics.Bitmap
 import java.util.Collections
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 data class AccessibilityTarget(
     val packageName: String
@@ -328,7 +333,10 @@ internal fun AccessibilityStatus.sameCaptureScope(expected: AccessibilityStatus,
 
 /** The observer reads the currently configured target. Historical page identity is
  * retained only when actually proven; a later page is identified as later evidence. */
-fun AccessibilityClient.readFaultScene(context: AccessibilityFaultContext): AccessibilityFaultScene {
+fun AccessibilityClient.readFaultScene(
+    context: AccessibilityFaultContext,
+    screenshotExecutor: Executor
+): AccessibilityFaultScene {
     fun missing(reason: ReadRejection, stage: CaptureStage = CaptureStage.FAULT_SCOPE) =
         AccessibilityFaultScene(null, AccessibilityReadResult.Rejected(reason),
             AccessibilityReadResult.Rejected(reason, captureStage = stage))
@@ -352,7 +360,7 @@ fun AccessibilityClient.readFaultScene(context: AccessibilityFaultContext): Acce
         is AccessibilityReadResult.Success -> active.value
         is AccessibilityReadResult.Partial -> active.value
         is AccessibilityReadResult.Rejected -> {
-            if (expected == null || active.reason !in setOf(ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW))
+            if (expected == null || active.reason !in setOf(ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW, ReadRejection.WINDOW_PACKAGE_UNKNOWN))
                 return missing(active.reason, CaptureStage.TARGET_WINDOW)
             val windows = targetWindows(purpose)
             val candidates = when (windows) {
@@ -368,10 +376,48 @@ fun AccessibilityClient.readFaultScene(context: AccessibilityFaultContext): Acce
         return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
     val started = status()
     val delay = ((System.nanoTime() - context.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
-    // Read each evidence kind once. A failed tree cannot prevent a platform screenshot,
-    // and a later screenshot failure cannot discard the already detached tree.
-    val nodes = nodeSnapshot(window.windowId, includeText = true, purpose = purpose)
-    val image = captureWindow(window, scope, window.bounds, purpose, ::current)
+    // Dispatch the screenshot before traversing nodes. Both reads complete independently;
+    // the scene joins detached results only for association and privacy-aware persistence.
+    val screenshot = CompletableFuture<AccessibilityReadResult<WindowImage>>()
+    try {
+        screenshotExecutor.execute {
+            val result = try {
+                captureWindow(window, scope, window.bounds, purpose, ::current)
+            } catch (_: RuntimeException) {
+                AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
+                    captureStage = CaptureStage.PLATFORM_REQUEST)
+            }
+            if (!screenshot.complete(result)) {
+                when (result) {
+                    is AccessibilityReadResult.Success -> result.value.close()
+                    is AccessibilityReadResult.Partial -> result.value.close()
+                    is AccessibilityReadResult.Rejected -> Unit
+                }
+            }
+        }
+    } catch (_: RejectedExecutionException) {
+        screenshot.complete(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+            captureStage = CaptureStage.READ_ADMISSION))
+    }
+    val nodes = try {
+        nodeSnapshot(window.windowId, includeText = true, purpose = purpose)
+    } catch (_: RuntimeException) {
+        AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+    }
+    // Native callback wait is bounded by the screenshot reader; also bound the join.
+    // A late detached bitmap is released by its producer rather than replacing evidence.
+    fun finishMissing(reason: ReadRejection, stage: CaptureStage): AccessibilityReadResult<WindowImage> {
+        val missing = AccessibilityReadResult.Rejected(reason, captureStage = stage)
+        return if (screenshot.complete(missing)) missing else screenshot.getNow(missing)
+    }
+    val image = try {
+        screenshot.get(4, TimeUnit.SECONDS)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        finishMissing(ReadRejection.STALE, CaptureStage.PLATFORM_REQUEST)
+    } catch (_: TimeoutException) {
+        finishMissing(ReadRejection.PLATFORM_ERROR, CaptureStage.PLATFORM_TIMEOUT)
+    }
     val finished = status()
     val exactPage = context.pageVersion?.takeIf {
         expected?.windowId == window.windowId && scope.windowRevision == started.windowRevision &&

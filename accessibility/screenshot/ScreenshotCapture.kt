@@ -48,8 +48,13 @@ internal fun captureScreenshot(
     val masks = ArrayList<ScreenBounds>()
     val validation = validate(masks)
     if (validation !is AccessibilityReadResult.Success)
-        return (validation as? AccessibilityReadResult.Rejected)?.copy(captureStage = CaptureStage.PRE_CAPTURE)
-            ?: fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
+        return when (validation) {
+            is AccessibilityReadResult.Rejected -> validation.copy(captureStage = CaptureStage.PRE_CAPTURE)
+            is AccessibilityReadResult.Partial -> fail(
+                if (purpose == CapturePurpose.FAULT_EVIDENCE) validation.reason else ReadRejection.STALE,
+                CaptureStage.PRE_CAPTURE)
+            is AccessibilityReadResult.Success -> error("unreachable")
+        }
     if (masks.isNotEmpty()) {
         val visible = Region(region.left, region.top, region.right, region.bottom)
         for (mask in masks) visible.op(mask.left, mask.top, mask.right, mask.bottom, Region.Op.DIFFERENCE)
@@ -146,9 +151,11 @@ internal fun captureScreenshot(
                         val postMasks = ArrayList<ScreenBounds>()
                         val post = validate(postMasks)
                         if (post !is AccessibilityReadResult.Success)
-                            return if (purpose == CapturePurpose.FAULT_EVIDENCE && post is AccessibilityReadResult.Rejected)
-                                post.copy(captureStage = CaptureStage.POST_CAPTURE)
-                            else fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
+                            return if (purpose == CapturePurpose.FAULT_EVIDENCE) when (post) {
+                                is AccessibilityReadResult.Rejected -> post.copy(captureStage = CaptureStage.POST_CAPTURE)
+                                is AccessibilityReadResult.Partial -> fail(post.reason, CaptureStage.POST_CAPTURE)
+                                is AccessibilityReadResult.Success -> error("unreachable")
+                            } else fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
                         if (postMasks.toSet() != masks.toSet())
                             return fail(ReadRejection.STALE, CaptureStage.PRIVACY_SCOPE)
                     }

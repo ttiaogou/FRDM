@@ -181,6 +181,11 @@ class AccessibilityQueryTest {
             assertEquals(sdk < 34,
                 com.freedom.accessibility.screenshot.requiresDisplayScopeCheck(sdk, CapturePurpose.FAULT_EVIDENCE))
         }
+        // Fault read scope already ignores topology notifications, but business scope does not.
+        val expected = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget("com.example.target"), 1, 1, true, 4, 7)
+        assertTrue(expected.copy(windowTopologyRevision = 8).sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))
+        assertFalse(expected.copy(windowTopologyRevision = 8).sameCaptureScope(expected, CapturePurpose.BUSINESS))
         val target = ScreenBounds(10, 20, 110, 220)
         assertEquals(ScreenBounds(10, 20, 110, 40),
             com.freedom.accessibility.screenshot.intersectScreenshotBounds(target, ScreenBounds(0, 0, 120, 40)))
