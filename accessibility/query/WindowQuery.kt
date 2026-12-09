@@ -150,16 +150,16 @@ internal class WindowQuery(
             val window = prefix.firstOrNull { it.isActive }
                 ?: return@withWindows AccessibilityReadResult.Rejected(
                     if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW,
-                    queryStage = QueryStage.WINDOW_SELECTION
+                    queryStage = QueryStage.WINDOW_SELECTION.name
                 )
             if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE,
-                queryStage = QueryStage.PRE_READ_SCOPE)
+                queryStage = QueryStage.PRE_READ_SCOPE.name)
             val pkg = packageOf(window)
-            if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN, queryStage = QueryStage.ROOT_IDENTITY)
-            if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET, queryStage = QueryStage.ROOT_IDENTITY)
+            if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN, queryStage = QueryStage.ROOT_IDENTITY.name)
+            if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET, queryStage = QueryStage.ROOT_IDENTITY.name)
             val value = snapshot(stamp(window))
             if (purpose == CapturePurpose.BUSINESS && !verifyReadWindow(value))
-                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.WINDOW_RECHECK)
+                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.WINDOW_RECHECK.name)
             budget.result(value)
         }
     }
@@ -323,25 +323,25 @@ internal class WindowQuery(
             val window = prefix.firstOrNull { it.id == windowId }
                 ?: return@withWindows AccessibilityReadResult.Rejected(
                     if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW,
-                    queryStage = QueryStage.WINDOW_SELECTION
+                    queryStage = QueryStage.WINDOW_SELECTION.name
                 )
             if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE,
-                queryStage = QueryStage.PRE_READ_SCOPE)
+                queryStage = QueryStage.PRE_READ_SCOPE.name)
             val expected = snapshot(stamp(window))
-            val root = window.root ?: return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NODE_UNAVAILABLE, queryStage = QueryStage.ROOT_IDENTITY)
+            val root = window.root ?: return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NODE_UNAVAILABLE, queryStage = QueryStage.ROOT_IDENTITY.name)
             val value = try {
                 val pkg = root.packageName?.toString()
-                if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN, queryStage = QueryStage.ROOT_IDENTITY)
-                if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET, queryStage = QueryStage.ROOT_IDENTITY)
+                if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN, queryStage = QueryStage.ROOT_IDENTITY.name)
+                if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET, queryStage = QueryStage.ROOT_IDENTITY.name)
                 if (!matchesTargetNode(pkg, root.windowId, targetPackage, windowId))
-                    return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.ROOT_IDENTITY)
-                if (!budget.visit(0)) return@withWindows AccessibilityReadResult.Rejected(checkNotNull(budget.reason), queryStage = QueryStage.TREE_TRAVERSAL)
+                    return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.ROOT_IDENTITY.name)
+                if (!budget.visit(0)) return@withWindows AccessibilityReadResult.Rejected(checkNotNull(budget.reason), queryStage = QueryStage.TREE_TRAVERSAL.name)
                 captureNodeTree(root, targetPackage, windowId, includeText, budget, isCurrent)
             } finally {
                 root.recycle()
             }
             if (!verifyReadWindow(expected))
-                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.WINDOW_RECHECK)
+                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.WINDOW_RECHECK.name)
             budget.result(value)
         }
     }

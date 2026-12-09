@@ -294,9 +294,9 @@ class FreedomAccessibilityService : AccessibilityService() {
                     AccessibilityDiagnostic(
                         AccessibilityDiagnosticKind.QUERY_REJECTED, scope.connectionGeneration,
                         scope.configurationGeneration, reason = result.reason,
-                        queryOperation = queryOperation,
+                        queryOperation = queryOperation?.name,
                         queryStage = queryOperation?.let {
-                            result.queryStage ?: if (result.reason == ReadRejection.BUSY) QueryStage.ADMISSION else QueryStage.QUERY
+                            result.queryStage ?: (if (result.reason == ReadRejection.BUSY) QueryStage.ADMISSION else QueryStage.QUERY).name
                         }
                     )
                 )
@@ -304,9 +304,9 @@ class FreedomAccessibilityService : AccessibilityService() {
                     AccessibilityDiagnostic(
                         AccessibilityDiagnosticKind.QUERY_PARTIAL, scope.connectionGeneration,
                         scope.configurationGeneration, reason = result.reason,
-                        queryOperation = queryOperation,
+                        queryOperation = queryOperation?.name,
                         queryStage = queryOperation?.let {
-                            if (it == QueryOperation.NODE_SNAPSHOT) QueryStage.TREE_TRAVERSAL else QueryStage.QUERY
+                            (if (it == QueryOperation.NODE_SNAPSHOT) QueryStage.TREE_TRAVERSAL else QueryStage.QUERY).name
                         }
                     )
                 )
@@ -324,7 +324,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             block: (WindowQuery) -> AccessibilityReadResult<T>
         ): AccessibilityReadResult<T> {
             fun reject(reason: ReadRejection, stage: QueryStage) =
-                AccessibilityReadResult.Rejected(reason, queryStage = stage.takeIf { queryOperation != null })
+                AccessibilityReadResult.Rejected(reason, queryStage = stage.name.takeIf { queryOperation != null })
             scope.rejection(authorization(context))?.let { return reject(it, QueryStage.ADMISSION) }
             if (Looper.myLooper() == Looper.getMainLooper())
                 return reject(ReadRejection.CALLER_THREAD, QueryStage.ADMISSION)
