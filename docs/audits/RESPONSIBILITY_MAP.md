@@ -9,7 +9,7 @@
 | gesture/algorithm | 原始手势几何、运动、概率、配置及纯校准计算，内部可见性 |
 | gesture/execution | 命令编译校验、唯一队列、同一命令连续段序、计时、取消、回执 |
 | gesture/android | Android 物理派发、前段真实回执供给连续段序、连续指针原地释放及同源可视化 |
-| accessibility/api | 唯一 AccessibilityAccess 入口；用户 AccessibilityControl 与 runtime 专属 AccessibilityClient 分权、状态、事件、诊断事实合同、分发统计与不可变原始读取合同；不拥有业务准入或写权 |
+| accessibility/api | 唯一 AccessibilityAccess 入口；用户 AccessibilityControl 与 runtime 专属 AccessibilityClient 分权、状态、事件、诊断事实合同、分发统计与不可变原始读取合同；故障截图只消费调用方提供的窗口，不主动查询或替换目标；不拥有业务准入或写权 |
 | accessibility/service | 唯一 AccessibilityService、进程内连接/配置代次、内容证据失效版本、窗口拓扑/状态修订证据和显式目标所有者、系统授权查询、脱敏基础事实出口；仅传递实际读取结果，不维护观测抽样计数 |
 | accessibility/event | 归一化事件的入队前有限去重、进程级订阅容量、每订阅者有界邮箱及隔离分发；范围由服务入口核验 |
 | accessibility/query | 唯一窗口、目标复核、进程级有界准入（业务查询/编辑器、故障证据查询、系统截图各单在途，无等待队列）与资源预算；整页5000节点/64层/1500ms/4096字符；在 runtime 现有授权锁内执行指定编辑器精确读写；提供实际目标窗口及遮挡范围事实，不持整树遍历或平台截图实现。 |

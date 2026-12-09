@@ -335,8 +335,8 @@ internal fun AccessibilityStatus.sameCaptureScope(expected: AccessibilityStatus,
     else copy(interruptCount = expected.interruptCount, windowRevision = expected.windowRevision,
         windowTopologyRevision = expected.windowTopologyRevision) == expected
 
-/** The observer reads the currently configured target. Historical page identity is
- * retained only when actually proven; a later page is identified as later evidence. */
+/** Capture only the supplied target window. Never discover a substitute window.
+ * Historical page identity is retained only when actually proven. */
 fun AccessibilityClient.readFaultScreenshot(
     context: AccessibilityFaultContext,
     screenshotExecutor: Executor
@@ -356,25 +356,9 @@ fun AccessibilityClient.readFaultScreenshot(
     }
     if (rejection != null) return missing(rejection)
     if (!current()) return missing(ReadRejection.STALE)
-    val expected = context.expectedWindow
+    val window = context.expectedWindow
+        ?: return missing(ReadRejection.NO_WINDOW, CaptureStage.TARGET_WINDOW)
     val purpose = CapturePurpose.FAULT_EVIDENCE
-    val active = activeWindow(purpose)
-    val window = when (active) {
-        is AccessibilityReadResult.Success -> active.value
-        is AccessibilityReadResult.Partial -> active.value
-        is AccessibilityReadResult.Rejected -> {
-            if (expected == null || active.reason !in setOf(ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW, ReadRejection.WINDOW_PACKAGE_UNKNOWN))
-                return missing(active.reason, CaptureStage.TARGET_WINDOW)
-            val windows = targetWindows(purpose)
-            val candidates = when (windows) {
-                is AccessibilityReadResult.Success -> windows.value
-                is AccessibilityReadResult.Partial -> windows.value
-                is AccessibilityReadResult.Rejected -> return missing(windows.reason, CaptureStage.TARGET_WINDOW)
-            }
-            candidates.singleOrNull { it.windowId == expected.windowId && it.packageName == scope.target?.packageName }
-                ?: return missing(ReadRejection.NO_WINDOW, CaptureStage.TARGET_WINDOW)
-        }
-    }
     if (window.packageName != scope.target?.packageName || !current())
         return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
     val started = status()
@@ -417,7 +401,7 @@ fun AccessibilityClient.readFaultScreenshot(
     }
     val finished = status()
     val exactPage = context.pageVersion?.takeIf {
-        expected?.windowId == window.windowId && scope.windowRevision == started.windowRevision &&
+        scope.windowRevision == started.windowRevision &&
             started.windowRevision == finished.windowRevision && current()
     }
     return AccessibilityFaultScreenshot(window, image, exactPage, delay,

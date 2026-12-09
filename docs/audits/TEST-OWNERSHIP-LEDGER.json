@@ -201,6 +201,7 @@
         "failedReadInvalidatesOldPageAndRecoversFromEvent",
         "reconnectionReplacesSubscriptionAndRejectsOldLease",
         "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage",
+        "faultScreenshotUsesOnlySuppliedWindowAndNeverSearchesOrRetries",
         "unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery",
         "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes"
       ]
