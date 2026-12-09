@@ -45,7 +45,30 @@ def remove_lines(root, name, predicate):
                             if not predicate(line)), encoding="utf-8")
 
 
+def require_independent_retirement(root):
+    """Reject physical removal when retained modules still compile against ACC."""
+    consumers = []
+    dependency = re.compile(r"""project\s*\(\s*["']:accessibility["']\s*\)""")
+    for name in sorted(verify.tracked_paths(root)):
+        path = root / name
+        if path.name not in {"build.gradle", "build.gradle.kts"} or not path.is_file():
+            continue
+        if name == "app/build.gradle":
+            # The disposable probe already owns removal of the direct App integration.
+            continue
+        if dependency.search(verify.code_without_comments(path.read_text(encoding="utf-8"))):
+            consumers.append(name)
+    if consumers:
+        raise AssertionError(
+            "ACC_RETIREMENT_BLOCKED: retained production modules directly depend on :accessibility:\n"
+            + "\n".join(f"  {name}" for name in consumers)
+            + "\nIndependent physical retirement requires an authorized architecture change; "
+              "do not remove dependent modules or weaken their tests to make this probe pass."
+        )
+
+
 def retire(root):
+    require_independent_retirement(root)
     # All external runtime/build connections; preserve the remaining UI and observation.
     shutil.rmtree(root / "accessibility")
     edit(root, "settings.gradle.kts", ', ":accessibility"', "")
@@ -131,6 +154,7 @@ def retire(root):
 
 if __name__ == "__main__":
     assert (ROOT / "accessibility").is_dir(), "Run from the full checked-out repository"
+    require_independent_retirement(ROOT)
     with tempfile.TemporaryDirectory(prefix="acc-retirement-") as temp:
         scratch = Path(temp) / "worktree"
         run(ROOT, "git", "worktree", "add", "--detach", str(scratch), "HEAD")
