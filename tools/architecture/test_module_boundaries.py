@@ -413,6 +413,25 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.ocr_module_boundaries(self.root)
             candidate.unlink()
 
+    def test_ocr_plugin_cannot_terminate_its_service_or_process(self):
+        self._ocr_fixture()
+        verify.ocr_module_boundaries(self.root)
+        for name, call in (
+            ("Retired.kt", "android.os.Process.killProcess(android.os.Process.myPid())"),
+            ("Retired.kt", "kotlin.system.exitProcess(1)"),
+            ("Retired.java", "System.exit(1);"),
+            ("Retired.java", "Runtime.getRuntime().halt(1);"),
+            ("Retired.kt", "stopSelf()"),
+            ("Retired.kt", "stopSelfResult(startId)"),
+            ("Retired.kt", "stopService(intent)"),
+        ):
+            candidate = self.root / "ocr-plugin/src/main/java/com/freedom/ocr/plugin" / name
+            candidate.write_text(call, encoding="utf-8")
+            with self.subTest(call=call):
+                with self.assertRaisesRegex(AssertionError, "must not terminate its service or process"):
+                    verify.ocr_module_boundaries(self.root)
+            candidate.unlink()
+
     def test_ocr_host_rejects_external_page_state_callback(self):
         self._ocr_host_fixture("fun recognize(isRequestCurrent: () -> Boolean) {}")
         with self.assertRaisesRegex(AssertionError, "OCR recognition must not depend on business page state"):

@@ -275,6 +275,11 @@ def ocr_module_boundaries(root):
         "OCR plugin must depend on the shared API"
     assert not re.search(r'project\s*\(\s*":(?:app|ocr|gesture|accessibility|observation)"', plugin_build), \
         "OCR plugin must not depend on host or business modules"
+    for path in (plugin / "src/main").rglob("*"):
+        if path.is_file() and path.suffix in {".kt", ".java"}:
+            source = code_without_comments(path.read_text(encoding="utf-8"))
+            assert not re.search(r"\b(?:killProcess|exitProcess|stopSelf|stopSelfResult|stopService|forceStopPackage|restartOcrPluginProcess)\s*\(|\bSystem\s*\.\s*exit\s*\(|\bRuntime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*(?:exit|halt)\s*\(", source), \
+                f"OCR plugin must not terminate its service or process: {path}"
     plugin_sources = sorted(p for p in plugin.rglob("*.kt") if "/src/main/" in p.as_posix())
     for path in plugin_sources:
         source = path.read_text(encoding="utf-8")
