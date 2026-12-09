@@ -99,6 +99,65 @@ class ConversationDataTest {
         assertNotNull(f.restart().task(scope, v.taskId))
     }
 
+    @Test fun identityRecordSurvivesVisitCleanupHistoryExpiryAndRestart() {
+        val f = Fixture()
+        val platform = f.scope.platform
+        val id = "12345678"
+        val v = VisitCheckpoint("business", platform, "visit-id", hashText("新用户"), hashText("row"), 1)
+        assertNull(f.data.lookupContactId(platform, "新用户"))
+        f.data.rememberVisit(v)
+        val bound = f.data.bindVisit(v, id)
+        f.data.rememberIdentity(platform, "新用户", id)
+        assertTrue(f.disk.load().histories.isEmpty())
+        assertEquals(id, f.restart().lookupContactId(platform, "新用户"))
+        f.observe(f.row(null, "历史"))
+        assertTrue(f.data.clearVisit(bound))
+        f.time += RETENTION_MS
+        val reopened = f.restart()
+        assertEquals(id, reopened.lookupContactId(platform, "新用户"))
+        assertTrue(reopened.pendingVisits("business", platform).isEmpty())
+        assertTrue(f.disk.load().histories.isEmpty())
+    }
+
+    @Test fun identityLookupPreservesSameNameAmbiguityAndUpdatesById() {
+        val f = Fixture()
+        f.data.rememberIdentity("momo", "同名", "12345678")
+        f.data.rememberIdentity("momo", "同名", "87654321")
+        f.data.rememberIdentity("other", "同名", "12345678")
+        assertNull(f.data.lookupContactId("momo", "同名"))
+        assertEquals("12345678", f.data.lookupContactId("other", "同名"))
+        f.data.rememberIdentity("momo", "新昵称", "12345678")
+        val reopened = f.restart()
+        assertEquals("12345678", reopened.lookupContactId("momo", "新昵称"))
+        assertEquals("87654321", reopened.lookupContactId("momo", "同名"))
+        reopened.rememberIdentity("momo", "新昵称", "12345678")
+        assertEquals(3, f.disk.load().identities.size)
+        assertNull(reopened.lookupContactId("momo", "从未见过"))
+    }
+
+    @Test fun identityCodecReadsVersionSevenAndDoesNotPublishFailedWrites() {
+        val f = Fixture()
+        val old = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(old).use { d ->
+            d.writeInt(7)
+            d.writeInt(0)
+            d.writeInt(0)
+            d.writeInt(0)
+        }
+        f.disk.encoded = old.toByteArray()
+        assertNull(f.data.lookupContactId("momo", "新用户"))
+        f.disk.failSave = true
+        fails(DataError.STORAGE_FAILED) { f.data.rememberIdentity("momo", "新用户", "12345678") }
+        f.disk.failSave = false
+        assertNull(f.restart().lookupContactId("momo", "新用户"))
+        f.data.rememberIdentity("momo", "新用户", "12345678")
+        assertEquals("12345678", f.restart().lookupContactId("momo", "新用户"))
+        val identity = f.disk.load().identities.single()
+        assertTrue(runCatching { ConversationCodec.encode(State(identities = listOf(identity, identity))) }.isFailure)
+        f.disk.broken = true
+        fails(DataError.STORAGE_FAILED) { f.restart().lookupContactId("momo", "新用户") }
+    }
+
     @Test fun unknownUnreadVisitPersistsAndVersionSixExactCountsStillDecode() {
         val f = Fixture()
         val visit = VisitCheckpoint("business", "momo", "no-count",

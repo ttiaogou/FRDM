@@ -88,7 +88,8 @@ internal class InboxRow(
     val target: NodeSnapshot?,
     val full: Boolean,
     val fire: Boolean,
-    val badge: Badge
+    val badge: Badge,
+    val avatar: NodeSnapshot?
 )
 
 internal class Inbox(
@@ -103,6 +104,7 @@ internal class Inbox(
     val bottom get() = list.canScrollForward == false
     val top get() = list.canScrollBackward == false
     val duplicates = rows.groupingBy { it.hint }.eachCount().filterValues { it > 1 }.keys
+    fun uniqueNickname(nickname: String) = rows.count { it.hint.name == nickname } == 1
     // Direction uses visible unread evidence, not click eligibility or history coverage.
     val readBoundary get() = !hasPrivateUnread
     val position by lazy { rows.map { it.hint to it.bounds } }
@@ -281,7 +283,10 @@ internal class Inbox(
                 val target = if (!full) null else listOf(item, holder).firstOrNull {
                     it.clickable && it.visibleIn(list.bounds) && it.bounds.contains(item.bounds)
                 }
-                rows += InboxRow(RowHint(n, p, if (timeOk) t else "fire"), item.bounds, target, full, fireOk, state)
+                rows += InboxRow(
+                    RowHint(n, p, if (timeOk) t else "fire"), item.bounds, target, full, fireOk, state,
+                    avatar.takeIf { full && target != null }
+                )
             }
             val blocked = entries
                 .filter { p ->

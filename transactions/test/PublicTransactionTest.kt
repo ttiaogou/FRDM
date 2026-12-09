@@ -3,6 +3,7 @@ package com.freedom.transactions.navigation
 import com.freedom.accessibility.api.*
 import com.freedom.runtime.api.*
 import com.freedom.transactions.profile.*
+import com.freedom.transactions.conversation.ConversationEntry
 import com.freedom.transactions.conversation.chatSurface
 import com.freedom.transactions.conversation.matchesOrigin
 import com.freedom.transactions.conversation.matchesMessageTarget
@@ -37,6 +38,38 @@ class PublicTransactionTest {
         val root = node("root_layout", "ViewGroup", children = listOf(bar,
             node("pagertabcontent", "ViewPager", children = listOf(list))))
         return page(node("", "FrameLayout", children = listOf(root)))
+    }
+
+    @Test fun cachedEntryCannotReplaceAnAlreadyBoundContact() {
+        val match = ConversationEntry("目标", null, { true }, { null }, { null }, {}, "12345678")
+        assertEquals("12345678", match.matchedContactId)
+        val same = ConversationEntry("目标", "12345678", { true }, { null }, { null }, {}, "12345678")
+        assertEquals("12345678", same.matchedContactId)
+        assertTrue(runCatching {
+            ConversationEntry("目标", "87654321", { true }, { null }, { null }, {}, "12345678")
+        }.isFailure)
+        assertTrue(runCatching {
+            ConversationEntry("目标", null, { true }, { null }, { null }, {}, " ")
+        }.isFailure)
+    }
+
+    @Test fun profileEntryUsesOwnedListAvatarWithoutConversationMessages() {
+        val avatar = node("chatlist_item_iv_face", "FrameLayout", ScreenBounds(10, 210, 60, 260), click = true)
+        val other = node("chatlist_item_iv_face", "FrameLayout", ScreenBounds(10, 310, 60, 360), click = true)
+        val row = node("item_layout", "FrameLayout", ScreenBounds(0, 200, 400, 280), click = true,
+            children = listOf(avatar))
+        val otherRow = node("item_layout", "FrameLayout", ScreenBounds(0, 300, 400, 380), click = true,
+            children = listOf(other))
+        val source = page(node("", "FrameLayout", children = listOf(row, otherRow)))
+        val entry = ConversationEntry("目标", null, { true }, { row }, { avatar }, {})
+        assertNull(chatSurface(source))
+        assertEquals(avatar.bounds, entry.avatarBounds(source))
+        val wrong = ConversationEntry("目标", null, { true }, { row }, { other }, {})
+        assertNull(wrong.avatarBounds(source))
+        val absent = ConversationEntry("目标", null, { true }, { row }, { null }, {})
+        assertNull(absent.avatarBounds(source))
+        assertNull(entry.avatarBounds(source.copy(partialReason = ReadRejection.BUDGET_NODES)))
+        assertNull(entry.avatarBounds(page(node("", "FrameLayout", children = listOf(otherRow)))))
     }
 
     @Test fun profileIdRequiresRealLabelOrObservedNameIconHierarchy() {

@@ -4,7 +4,7 @@ import android.content.Context
 import com.freedom.conversation.storage.*
 import java.util.UUID
 
-/** Main business owns visit selection only, not reply task state or dispatch receipts. */
+/** Main business consumes visit and contact-identity data, not reply task state or dispatch receipts. */
 interface ConversationVisits {
     fun pendingVisits(
         owner: String,
@@ -19,6 +19,12 @@ interface ConversationVisits {
     ): VisitCheckpoint
 
     fun clearVisit(visit: VisitCheckpoint): Boolean
+
+    /** Exact nickname lookup; missing or multiple IDs do not identify a contact. */
+    fun lookupContactId(platform: String, nickname: String): String?
+
+    /** Record only a newly captured platform ID, not an inferred nickname match. */
+    fun rememberIdentity(platform: String, nickname: String, contactId: String)
 }
 
 /** Message transaction owns reply and receipt operations, not list traversal checkpoints. */
@@ -144,7 +150,8 @@ class ConversationData internal constructor(
         if (next.histories.size > MAX_CONVERSATIONS ||
             next.histories.sumOf { it.rows.size } > MAX_MESSAGES ||
             next.tasks.size > MAX_TASKS ||
-            next.visits.size > MAX_VISITS
+            next.visits.size > MAX_VISITS ||
+            next.identities.size > MAX_IDENTITIES
         ) {
             fact(DataFactKind.CAPACITY_REACHED, taskId);
             fail(DataError.CAPACITY)
@@ -177,7 +184,7 @@ class ConversationData internal constructor(
                 if (t.state == TaskState.EXECUTING) change(t, TaskState.FAILED, at) else t
             }
             if (recovered.zip(restored.tasks).any { (a, b) -> a !== b })
-                persist(State(restored.histories, recovered, restored.visits))
+                persist(restored.copy(tasks = recovered))
             else loaded = restored
             checkNotNull(loaded)
         }
@@ -193,7 +200,7 @@ class ConversationData internal constructor(
                 elapsed(at, t.updatedAtMillis)
         }
         if (histories.size != existing.histories.size || tasks.size != existing.tasks.size) {
-            persist(State(histories, tasks, existing.visits));
+            persist(existing.copy(histories = histories, tasks = tasks));
             fact(DataFactKind.HISTORY_EXPIRED)
         }
         return checkNotNull(loaded)
@@ -220,7 +227,7 @@ class ConversationData internal constructor(
                 return@synchronized old
             }
             if (visit.contactId != null || visit.replyTaskId != null) fail(DataError.INVALID_EVIDENCE)
-            persist(State(s.histories, s.tasks, s.visits + visit), visit.taskId)
+            persist(s.copy(visits = s.visits + visit), visit.taskId)
             visit
         }
 
@@ -239,7 +246,7 @@ class ConversationData internal constructor(
             ) fail(DataError.CONFLICT)
             if (old.contactId == contactId) return@synchronized old
             val next = old.copy(contactId = contactId)
-            persist(State(s.histories, s.tasks, s.visits.map { if (it === old) next else it }), visit.taskId)
+            persist(s.copy(visits = s.visits.map { if (it === old) next else it }), visit.taskId)
             next
         }
 
@@ -249,9 +256,30 @@ class ConversationData internal constructor(
             val s = state(now())
             val old = s.visits.singleOrNull { it.sameKey(visit) } ?: return@synchronized true
             if (old != visit) return@synchronized false
-            persist(State(s.histories, s.tasks, s.visits.filterNot { it === old }), visit.taskId)
+            persist(s.copy(visits = s.visits.filterNot { it === old }), visit.taskId)
             true
         }
+
+    override fun lookupContactId(platform: String, nickname: String): String? =
+        synchronized(lock) {
+            requireId(platform)
+            requireId(nickname)
+            state(now()).identities.singleOrNull {
+                it.platform == platform && it.nickname == nickname
+            }?.contactId
+        }
+
+    override fun rememberIdentity(platform: String, nickname: String, contactId: String) {
+        synchronized(lock) {
+            val identity = ContactIdentity(platform, contactId, nickname)
+            val s = state(now())
+            val old = s.identities.singleOrNull { it.platform == platform && it.contactId == contactId }
+            if (old == identity) return
+            // One current nickname per verified ID; distinct IDs may share a nickname.
+            // This record is independent of history expiry and visit cleanup.
+            persist(s.copy(identities = s.identities.filterNot { it === old } + identity))
+        }
+    }
 
     /** Sole message intake. Match only within the verified latest conversation;
      * caller supplies observed rows, never permanent message IDs or guessed time order. */
@@ -405,7 +433,7 @@ class ConversationData internal constructor(
                 val linkedIds = linked.mapNotNull { it.stableMessageId }.toSet()
                 val rows = history.filterNot { it.stableMessageId in linkedIds } + linked
                 val next = History(scope, saved?.firstRecordedAtMillis ?: at, rows, linked.first().stableMessageId)
-                persist(State(s.histories.filterNot { it.scope == scope } + next, s.tasks, s.visits))
+                persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
                 fact(DataFactKind.OBSERVATION_SAVED)
             }
             LatestObservation(mapped, context, history.isNotEmpty())
@@ -445,9 +473,8 @@ class ConversationData internal constructor(
                         if (visit.replyTaskId != null && visit.replyTaskId != existing.request.taskId)
                             fail(DataError.CONFLICT)
                         if (visit.replyTaskId == null) persist(
-                            State(
-                                s.histories, s.tasks,
-                                s.visits.map { if (it === visit) it.copy(replyTaskId = existing.request.taskId) else it }
+                            s.copy(
+                                visits = s.visits.map { if (it === visit) it.copy(replyTaskId = existing.request.taskId) else it }
                             ), visit.taskId
                         )
                     }
@@ -456,7 +483,7 @@ class ConversationData internal constructor(
             }
             verifyTrigger(s, request)
             val task = ReplyTask(request, TaskState.PENDING, null, 0, at, at, 0, emptyList())
-            persist(State(s.histories, s.tasks + task, s.visits), request.taskId);
+            persist(s.copy(tasks = s.tasks + task), request.taskId);
             task
         }
 
@@ -807,5 +834,5 @@ class ConversationData internal constructor(
         s: State,
         old: ReplyTask,
         next: ReplyTask
-    ) = persist(State(s.histories, s.tasks.map { if (it === old) next else it }, s.visits), next.request.taskId)
+    ) = persist(s.copy(tasks = s.tasks.map { if (it === old) next else it }), next.request.taskId)
 }

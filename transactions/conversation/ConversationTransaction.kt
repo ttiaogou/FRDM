@@ -15,19 +15,32 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The admitted parent owns list recognition and the selected direct-chat row, not detail-page
- * recognition. A fresh locator must return the actual currently selected row node, never cached
- * coordinates. The verified peer profile identifies the direct conversation. */
+ * recognition. Fresh locators must return the actual selected row and its owned list avatar,
+ * never cached coordinates. The verified peer ID is acquired before conversation entry. */
 class ConversationEntry(
     val peerName: String,
     val expectedContactId: String?,
     val sourceMatches: (PageSnapshot) -> Boolean,
     val locateSelectedRow: (PageSnapshot) -> NodeSnapshot?,
-    /** The caller persists the verified peer binding before message work starts. */
-    val onIdentity: (String) -> Unit
+    val locateSelectedAvatar: (PageSnapshot) -> NodeSnapshot?,
+    /** The caller persists the verified peer binding before entering the conversation. */
+    val onCapturedIdentity: (String) -> Unit,
+    val matchedContactId: String? = null
 ) {
     init {
         require(peerName.isNotBlank() && peerName.length <= 256)
         require(expectedContactId == null || expectedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
+        require(matchedContactId == null || matchedContactId.matches(Regex("[A-Za-z0-9_-]{4,32}")))
+        require(matchedContactId == null || expectedContactId == null || matchedContactId == expectedContactId)
+    }
+    internal fun avatarBounds(page: PageSnapshot): ScreenBounds? {
+        val tree = PageTree.read(page) ?: return null
+        val row = locateSelectedRow(page) ?: return null
+        val avatar = locateSelectedAvatar(page) ?: return null
+        return tree.entries.singleOrNull {
+            it.node === avatar && tree.usable(it) && it.node.clickable &&
+                it.parents.any { parent -> parent === row } && row.bounds.contains(it.node.bounds)
+        }?.node?.bounds
     }
 }
 
@@ -43,26 +56,6 @@ internal class ChatSurface(
         it.canScrollForward == false && (it.canScrollBackward == true || !it.scrollable)
     } == true
 
-    fun peerAvatar(): ScreenBounds? {
-        // Use the parser's exact same-root incoming ownership. Never choose the other side
-        // by geometry, toolbar avatar alone, or a generic visible image.
-        val row = messages.rows.lastOrNull {
-            it.direction == MessageDirection.INCOMING &&
-                it.directionEvidence == DirectionEvidence.SAME_ROOT_AVATAR &&
-                it.avatarBounds != null
-        } ?: return null
-        return tree.visible
-            .singleOrNull { e ->
-                e.id == "message_iv_userphoto" &&
-                    e.kind == "ImageView" &&
-                    tree.usable(e) &&
-                    e.parents.any { it.viewId == "$MOMO:id/message_iv_avatar_container" && it.bounds == row.avatarBounds } &&
-                    e.ancestor("message_root") &&
-                    row.rowBounds.contains(e.node.bounds)
-            }?.node
-            ?.bounds
-    }
-
     // Transient return evidence only; never a persistent identity or a replacement for the profile ID.
     val anchors by lazy {
         messages.rows.filter {
@@ -74,7 +67,7 @@ internal class ChatSurface(
     }
 }
 
-/** The selected row/authorized navigation and later profile ID prove identity.
+/** The verified list avatar ID and authorized row navigation establish identity.
  * Same-window continuity does not require a particular message to remain visible.
  * A changed window needs positive overlap in addition to the same title. */
 internal fun ChatSurface.matchesOrigin(name: String, window: Int?, anchors: Set<String>): Boolean =
@@ -148,8 +141,7 @@ internal class ConversationTransactionImpl(
     private var chatWindow: Int? = null
     private var profile: ProfileTransaction? = null
     private var profileAuth: ChildAuthorization? = null
-    private var profileResult: ProfileResult? = null
-    private var identityBound = false
+    private var contactId: String? = selected.matchedContactId
     private var message: MessageTransaction? = null
     private var messageAuth: ChildAuthorization? = null
     private var messageResult: MessageResult? = null
@@ -173,6 +165,39 @@ internal class ConversationTransactionImpl(
             authorization = auth
             if (profileAuth == null && messageAuth == null && !nav.active(auth))
                 return ConversationResult(ConversationOutcome.CANCELLED, "AUTH_REVOKED")
+            // A caller-bound unique nickname hit starts with its ID. Otherwise capture
+            // the list avatar ID and return before persisting the binding and entering.
+            if (final == null && (contactId == null || profileAuth != null)) {
+                if (profile == null) {
+                    val page = nav.read(auth, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
+                    val child = ProfileTransaction(
+                        runtime, selected.sourceMatches, selected::avatarBounds, selected.expectedContactId
+                    )
+                    val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
+                        contactId = child.resultFor(owner)
+                            ?.takeIf { it.outcome == ProfileOutcome.CAPTURED }
+                            ?.contactId
+                    } ?: return retry("PROFILE_AUTHORIZATION_PENDING")
+                    profile = child
+                    profileAuth = granted
+                }
+                val child = checkNotNull(profile)
+                val owner = checkNotNull(profileAuth)
+                val result = child.execute(owner)
+                if (!result.returnedToParent || !nav.active(auth)) return retry("PROFILE_" + result.outcome.name)
+                profileAuth = null
+                profile = null
+                val captured = contactId
+                if (captured == null) {
+                    final = ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED")
+                } else {
+                    try {
+                        selected.onCapturedIdentity(captured)
+                    } catch (_: RuntimeException) {
+                        final = retry("IDENTITY_BINDING_UNCONFIRMED")
+                    }
+                }
+            }
             if (final == null && chatWindow == null) {
                 if (!entry.submitted) {
                     val page = nav.read(auth, selected.sourceMatches) ?: return retry("SOURCE_NOT_CONFIRMED")
@@ -202,43 +227,6 @@ internal class ConversationTransactionImpl(
                     }
                 }
             }
-            if (final == null && (profileResult == null || profileAuth != null)) {
-                if (profile == null) {
-                    val page = nav.read(auth) { sameChat(it)?.peerAvatar() != null }
-                    if (page == null) {
-                        // Missing message/avatar evidence limits identity capture, not return.
-                        final = ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PEER_AVATAR_UNAVAILABLE")
-                    } else {
-                        val child = ProfileTransaction(
-                            runtime, { sameChat(it) != null }, { sameChat(it)?.peerAvatar() },
-                            selected.expectedContactId
-                        )
-                        val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
-                            profileResult = child.resultFor(owner)
-                        } ?: return retry("PROFILE_AUTHORIZATION_PENDING")
-                        profile = child
-                        profileAuth = granted
-                    }
-                }
-                if (final == null) {
-                    val child = checkNotNull(profile)
-                    val owner = checkNotNull(profileAuth)
-                    val result = child.execute(owner)
-                    if (!result.returnedToParent || !nav.active(auth)) return retry("PROFILE_" + result.outcome.name)
-                    profileAuth = null
-                }
-            }
-            if (final == null && profileResult?.outcome != ProfileOutcome.CAPTURED)
-                final = ConversationResult(ConversationOutcome.IDENTITY_UNAVAILABLE, "PROFILE_ID_UNCONFIRMED")
-            if (final == null && !identityBound) {
-                val contact = checkNotNull(profileResult?.contactId)
-                try {
-                    selected.onIdentity(contact)
-                    identityBound = true
-                } catch (_: RuntimeException) {
-                    final = retry("IDENTITY_BINDING_UNCONFIRMED")
-                }
-            }
             if (final == null && (messageResult == null || messageAuth != null)) {
                 if (message == null) {
                     val page = nav.confirmed(auth) { sameChat(it)?.atLatest == true }
@@ -247,7 +235,7 @@ internal class ConversationTransactionImpl(
                     } else {
                         val window = page.window.windowId
                         val anchors = originalAnchors.orEmpty().ifEmpty { checkNotNull(sameChat(page)).anchors }
-                        val contact = checkNotNull(profileResult?.contactId)
+                        val contact = checkNotNull(contactId)
                         val conversationScope = ConversationScope(MOMO, contact)
                         val target = object : MessageTarget {
                             override val scope = conversationScope

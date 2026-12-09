@@ -12,7 +12,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** One authenticated snapshot for history, claims and receipts. No separate success ledger. */
+/** One authenticated snapshot for history, claims, receipts, visits and contact identities. */
 internal class EncryptedConversationStorage(
     context: Context
 ) : ConversationStorage {
@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(7);
+            d.writeInt(8);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -208,6 +208,12 @@ internal object ConversationCodec {
                 d.nullable(v.contactId);
                 d.nullable(v.replyTaskId)
             }
+            d.writeInt(state.identities.size)
+            state.identities.forEach { identity ->
+                d.writeUTF(identity.platform)
+                d.writeUTF(identity.contactId)
+                d.writeUTF(identity.nickname)
+            }
         }
         return out.toByteArray()
     }
@@ -216,7 +222,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..7)
+            check(version in 1..8)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -288,13 +294,18 @@ internal object ConversationCodec {
                     d.nullable(), d.nullable()
                 )
             } else emptyList()
+            val identities = if (version >= 8) List(d.count(MAX_IDENTITIES)) {
+                ContactIdentity(d.readUTF(), d.readUTF(), d.readUTF())
+            } else emptyList()
             check(d.read() == -1)
-            State(histories, tasks, visits).also(::validate)
+            State(histories, tasks, visits, identities).also(::validate)
         }
     }
 
     private fun validate(s: State) {
         check(s.visits.size <= MAX_VISITS)
+        check(s.identities.size <= MAX_IDENTITIES)
+        check(s.identities.map { it.platform to it.contactId }.distinct().size == s.identities.size)
         check(
             s.visits
                 .map { listOf(it.owner, it.platform, it.taskId) }

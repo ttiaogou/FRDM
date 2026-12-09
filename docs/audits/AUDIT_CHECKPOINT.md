@@ -557,3 +557,14 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 候选 `5a2a134097223ff9194d72447ce5a3616b0c325d` CI 48241256866 success；架构、全仓回归、DB/PM 退役、配对 APK 构建及发布通过，CodeQL 按配置跳过。按用户授权把进程启动预检线程及一次性启动状态、关闭取消和退出清理移至原 OcrManager；现有 operationLock 串行资源复用，后台等待可中断。FreedomApplication 只调用 `ocrOwner.startBackgroundPreflight()`；不扩展 OcrManagement/OcrRecognition 接口，不建立新线程所有者。A01 原业务能力边界测试新增宿主同步预检和外部启动旁路反例；不改变原三项修复的行为目标，复验待执行。
 - CI 48242636705 新增预检归属反例未触发：测试误调用 business_capability_boundary，而实际门禁在 independent_capability_boundary。将两条反例和正例移入既有独立公共能力测试，断言内容与生产规则不变；原有效测试均保留。复验待执行。
 - 最终独立候选 `0ecd2e4d94c70ee501112a0e228a82d687027f7c` CI 48242807196 success：架构硬检测、全仓回归、实际编译拒绝、DB/PM退役及双 APK 构建签名发布通过，CodeQL按配置跳过。最新 Main `573c20c250969a3f4c5d7c38ce9d88b6504c163d` 已并入 PM-R2 简化未读边界，生产代码无交集；保留其全部私聊生产/测试及账本、责任记录，OCR 相关三项登记用例独立增量合并，原候选所有生产/测试 blob 不变。整合复验待执行；真机绑定根因未闭合，不核销。
+
+## PM-ORDER-01｜私聊执行顺序与昵称ID关联（整合候选 CI_PASS）
+
+- 基线 `08c2e71cfd46cf25390449e0957f142e2735fce1`，Main CI 48290666739 success。授权范围仅业务顺序及旧链路退役，不修改规范、模块依赖、存储格式、消息发送及正常/历史遍历契约。
+- 原流程：列表行→会话→消息解析/方向/同根头像→资料ID→返回会话。新流程：选中列表行→同一行归属头像→现有 ProfileTransaction（继承授权）→真实返回列表→原 bindVisit→重新定位同一列表行→会话→消息→返回列表。旧 peerAvatar、PEER_AVATAR_UNAVAILABLE、profileResult、identityBound 退役；原资料页、消息解析、统一导航、原预期ID冲突保护不变。资料页事务仍位于既有公共事务边界内部，前置状态在归还后释放。
+- 本阶段不把临时历史检查点当长期身份库，尚无长期匹配时仍需采集；第二阶段再接入长期昵称与ID匹配。无有效ID、绑定失败或目标失效不发送，原检查点保留，正常业务续接不改。
+- B01 listAvatarBelongsToItsOwnCompleteSelectedRow（同名不同目标、裁切、非用户）；A03 profileEntryUsesOwnedListAvatarWithoutConversationMessages（直接列表头像、跨行、缺失、部分及失效目标）。第一阶段候选 ba8c5ab87da3e105c48538551569b1e119f63686 CI 48316610546 success；Android实际列表头像导航、完整业务闭环 NOT_RUN，不核销。
+- 第二阶段：原数据所有者中新增独立 ContactIdentity，按 platform/contactId 唯一存当前昵称，精确查询仅唯一 ID 命中；同名多ID保留歧义，同ID改名替换旧昵称，未建立身份时直接采集，新ID正常新增。独立于任务检查点/消息历史，复用同一加密快照，所有原数据变更用命名 copy 保留身份记录；codec v8 读取 v1–7 不猜测身份；8192 条及既有8MiB限制，实际存储失败明确延期而非伪造成功。原单账号本地范围不扩大。
+- 正常/历史精确目标的唯一匹配先持久化 visit 绑定，再跳过 ProfileTransaction；可见同名多行或历史变更行继续采集，历史预期ID冲突保护保留；重新定位仍使用当前行。实际采集先 bindVisit 再 rememberIdentity，不用缓存命中刷新身份。昵称本地唯一不等于平台全球唯一，未见过的同名/改名身份无法仅凭昵称排除，真机未测。
+- 现有 ConversationVisits 精确增加 lookupContactId/rememberIdentity 两个方法，独立能力硬检测同步登记这两项，其他权限/边界/安全检测不变；无新增模块/文件。B06 identityRecordSurvivesVisitCleanupHistoryExpiryAndRestart、identityLookupPreservesSameNameAmbiguityAndUpdatesById、identityCodecReadsVersionSevenAndDoesNotPublishFailedWrites；B01 nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows；A03 cachedEntryCannotReplaceAnAlreadyBoundContact。第二阶段整合候选 85a31d930ff13ae05e8efc706980553226bec647 CI 48318611298 success（架构、全部登记回归及实际测试结果、真实编译拒绝、配对APK构建签名及发布均通过；CodeQL按原配置跳过；当前工作流无完整私聊模块删除模拟步骤，本轮未执行）。
+- 最终阶段核对实际 main HEAD 与基线 08c2e71cfd46cf25390449e0957f142e2735fce1 一致，无并行变更；检查16个相关源码/测试文件，peerAvatar、profileResult、identityBound、PEER_AVATAR_UNAVAILABLE、onIdentity 无残留，原资料页及消息解析保留，确认长期身份记录与未完成访问记忆及30天消息清理分离。整合提交仅恢复 main 原工作流触发配置并补记事实，生产及测试源码和检测规则与已通过候选一致；Main CI_PENDING，真机 NOT_RUN，不核销。
