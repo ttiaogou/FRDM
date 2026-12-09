@@ -5,6 +5,7 @@ import com.freedom.accessibility.query.QueryAdmission
 import com.freedom.accessibility.query.editorActualText
 import com.freedom.accessibility.query.ReadBudget
 import com.freedom.accessibility.query.matchesTargetNode
+import com.freedom.accessibility.query.matchesReadWindow
 import com.freedom.accessibility.capture.nodeTextAllowed
 import com.freedom.accessibility.query.verifiedGestureVisualization
 import android.view.accessibility.AccessibilityWindowInfo
@@ -159,6 +160,20 @@ class AccessibilityQueryTest {
         assertFalse(matchesTargetNode(null, 4, "target.app", 4))
         assertFalse(matchesTargetNode("foreign.app", 4, "target.app", 4))
         assertFalse(matchesTargetNode("target.app", 5, "target.app", 4))
+    }
+
+    @Test fun singleWindowReadRequiresUnchangedTargetAndActualRoot() {
+        val target = WindowSnapshot(4, "target.app", AccessibilityWindowInfo.TYPE_APPLICATION,
+            ScreenBounds(0, 0, 720, 1600), true, true)
+        assertTrue(matchesReadWindow(target, target.copy(), "target.app", 4))
+        assertFalse(matchesReadWindow(target, target.copy(windowId = 5), "target.app", 5))
+        assertFalse(matchesReadWindow(target, target.copy(bounds = ScreenBounds(0, 0, 720, 1500)), "target.app", 4))
+        assertFalse(matchesReadWindow(target, target.copy(isActive = false), "target.app", 4))
+        assertFalse(matchesReadWindow(target, target.copy(isFocused = false), "target.app", 4))
+        assertFalse(matchesReadWindow(target, target.copy(type = AccessibilityWindowInfo.TYPE_SYSTEM), "target.app", 4))
+        assertFalse(matchesReadWindow(target, target, "foreign.app", 4))
+        assertFalse(matchesReadWindow(target, target, null, 4))
+        assertFalse(matchesReadWindow(target, target, "target.app", 5))
     }
 
     @Test fun faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization() {

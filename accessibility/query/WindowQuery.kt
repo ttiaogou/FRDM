@@ -20,6 +20,16 @@ internal fun matchesTargetNode(
     targetWindowId: Int
 ): Boolean = packageName != null && packageName == targetPackage && windowId == targetWindowId
 
+/** A single-window read depends on its own observed identity and geometry, not
+ * the relative layer or stamp of an unrelated window. */
+internal fun matchesReadWindow(
+    expected: WindowSnapshot,
+    actual: WindowSnapshot,
+    rootPackage: String?,
+    rootWindowId: Int
+): Boolean = actual == expected &&
+    matchesTargetNode(rootPackage, rootWindowId, expected.packageName, expected.windowId)
+
 /** A missing actual value is not guessed empty; a platform-confirmed hint is not a draft. */
 internal fun editorActualText(
     showingHint: Boolean,
@@ -93,11 +103,27 @@ internal class WindowQuery(
         }
     }
 
-    /**
-     * The platform has no atomic window+tree snapshot. Check topology and selected target
-     * packages again, in addition to the caller's connection/configuration/window revision.
-     * This single bounded recheck is allowed after the soft traversal time budget expires.
-     */
+    /** A single bounded recheck of the selected window and its actual root. The caller
+     * still enforces connection, configuration, interrupt and content revision freshness. */
+    private fun verifyReadWindow(expected: WindowSnapshot): Boolean {
+        if (!isCurrent()) return false
+        return withWindows { list ->
+            val selected = list.take(MAX_WINDOWS).singleOrNull { it.id == expected.windowId }
+                ?: return@withWindows false
+            if (!isCurrent()) return@withWindows false
+            val actual = snapshot(stamp(selected))
+            val root = selected.root ?: return@withWindows false
+            try {
+                matchesReadWindow(expected, actual, root.packageName?.toString(), root.windowId) &&
+                    isCurrent()
+            } finally {
+                root.recycle()
+            }
+        }
+    }
+
+    /** Full topology is relevant to actions, editors and enumeration of the window set.
+     * Their existing safety and completeness checks remain unchanged. */
     private fun verify(
         before: List<WindowStamp>,
         total: Int,
@@ -121,7 +147,6 @@ internal class WindowQuery(
         val budget = ReadBudget()
         return withWindows { list ->
             val prefix = list.take(MAX_WINDOWS)
-            val before = prefix.map(::stamp)
             val window = prefix.firstOrNull { it.isActive }
                 ?: return@withWindows AccessibilityReadResult.Rejected(
                     if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW
@@ -131,7 +156,7 @@ internal class WindowQuery(
             if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN)
             if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
             val value = snapshot(stamp(window))
-            if (purpose == CapturePurpose.BUSINESS && !verify(before, list.size, listOf(value.windowId)))
+            if (purpose == CapturePurpose.BUSINESS && !verifyReadWindow(value))
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             budget.result(value)
         }
@@ -293,12 +318,12 @@ internal class WindowQuery(
         val budget = ReadBudget.fullTree()
         return withWindows { list ->
             val prefix = list.take(MAX_WINDOWS)
-            val before = prefix.map(::stamp)
             val window = prefix.firstOrNull { it.id == windowId }
                 ?: return@withWindows AccessibilityReadResult.Rejected(
                     if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW
                 )
             if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            val expected = snapshot(stamp(window))
             val root = window.root ?: return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NODE_UNAVAILABLE)
             val value = try {
                 val pkg = root.packageName?.toString()
@@ -311,7 +336,7 @@ internal class WindowQuery(
             } finally {
                 root.recycle()
             }
-            if (!verify(before, list.size, listOf(windowId)))
+            if (!verifyReadWindow(expected))
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             budget.result(value)
         }

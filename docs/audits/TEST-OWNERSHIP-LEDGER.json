@@ -178,7 +178,8 @@
         "fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit",
         "onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard",
         "isolatedWindowFaultCaptureDoesNotRequireActionObstructionGuard",
-        "faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization"
+        "faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization",
+        "singleWindowReadRequiresUnchangedTargetAndActualRoot"
       ]
     },
     {
