@@ -64,6 +64,29 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Production source outside approved module"):
             verify.module_graph_boundary(self.root, ["Rogue.kt"])
 
+    def test_greetings_parser_cannot_own_execution_or_leak_into_runtime(self):
+        module = self.root / "business/received-greetings"
+        names = ("main/GreetingList.kt", "main/GreetingConfiguration.kt",
+                 "test/GreetingListTest.kt", "test/GreetingConfigurationTest.kt",
+                 "test/fixtures/greeting-list.tsv", "test/fixtures/greeting-history.tsv")
+        for name in names:
+            file = module / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("package com.freedom.business.receivedgreetings\n", encoding="utf-8")
+        parser = module / names[0]
+        verify.received_greetings_boundary(self.root, [])
+        for source in ("val x: PublicRuntime", "runtime.submitAction(auth, version, request)",
+                       "import android.content.SharedPreferences"):
+            parser.write_text(source, encoding="utf-8")
+            with self.subTest(source=source), self.assertRaises(AssertionError):
+                verify.received_greetings_boundary(self.root, [])
+        parser.write_text("internal class GreetingList {}", encoding="utf-8")
+        bypass = self.root / "runtime/Bypass.kt"
+        bypass.parent.mkdir()
+        bypass.write_text("val x: GreetingList", encoding="utf-8")
+        with self.assertRaises(AssertionError):
+            verify.received_greetings_boundary(self.root, ["runtime/Bypass.kt"])
+
     def test_public_contracts_cannot_expand_outside_existing_entrypoints(self):
         for path in ("accessibility/api/AccessibilityTypes.kt", "runtime/api/RuntimeTypes.kt",
                      "ai/api/AiModels.kt", "conversation/api/ConversationData.kt", "observation/event/ObservationEvent.kt",

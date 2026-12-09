@@ -186,6 +186,7 @@ def execution_public_symbols(path, source):
                                         "VerticalSwipeDirection", "GestureCoordinateContext", "GestureExecutionContext", "GestureIntentRequest"},
         "gesture/api/GesturePhysicalTypes.kt": {"ScreenRect"},
         "input/api/TextInput.kt": {"TextInput", "InputStatus", "InputResult"},
+        "business/received-greetings/main/GreetingConfiguration.kt": {"GreetingSetting", "GreetingSettings", "GreetingConfiguration"},
         "business/private-messages/main/PrivateMessagesBusiness.kt": {"createPrivateMessagesBusiness"},
         "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt": {"createDynamicBrowsingBusiness"},
         "transactions/navigation/Navigation.kt": {"ComponentReturn", "createComponentReturn"},
@@ -332,6 +333,7 @@ def architecture(root):
     reading_boundary(root)
     dynamic_browsing_boundary(root)
     paths = tracked_paths(root)
+    received_greetings_boundary(root, paths)
     module_graph_boundary(root, paths)
     independent_capability_boundary(root, paths)
     business_capability_boundary(root, paths)
@@ -1007,6 +1009,42 @@ def dynamic_browsing_boundary(root):
             assert "com.freedom.business.dynamicbrowsing" not in code_without_comments(path.read_text(encoding="utf-8")), f"Reverse dynamic browsing dependency: {path}"
 
 
+def received_greetings_boundary(root, paths):
+    directory = "business/received-greetings"
+    module = root / directory
+    ui = "app/src/main/java/com/freedom/ui/home/HomePage.kt"
+    marker = "com.freedom.business.receivedgreetings"
+    for path in paths:
+        file = root / path
+        if file.suffix not in {".kt", ".java"} or test_source(path) or not file.is_file():
+            continue
+        code = code_without_comments(file.read_text(encoding="utf-8"))
+        if not path.startswith(directory + "/"):
+            assert not re.search(r"\b(?:GreetingList|GreetingRow|GreetingFacts)\b", code), f"Greeting parser implementation bypass: {path}"
+            if path != ui:
+                assert marker not in code and not re.search(r"\b(?:GreetingSetting|GreetingSettings|GreetingConfiguration)\b", code), f"Greeting configuration bypass: {path}"
+            elif not module.exists():
+                assert marker not in code, "Greeting removal leaves UI reference"
+    if not module.exists():
+        return
+    required = {"main/GreetingList.kt", "main/GreetingConfiguration.kt"}
+    sources = {p.relative_to(module).as_posix() for p in module.rglob("*.kt")
+               if "build" not in p.relative_to(module).parts and not test_source(p.relative_to(root).as_posix())}
+    assert sources == required, "RG-03 owns only parser and configuration"
+    for name in sources:
+        code = code_without_comments((module / name).read_text(encoding="utf-8"))
+        assert not re.search(r"\b(?:RuntimeBusiness|PublicRuntime|requestAdmission|submitAction|authorizeChild|completeChild|GestureEngine|OcrRecognition|AiReplyGenerator|ConversationReplies|ExecutorService)\b", code), "RG-03 must not execute business or own shared capabilities"
+        imports = re.findall(r"^\s*import\s+([^\n]+)", code, re.M)
+        if name == "main/GreetingConfiguration.kt":
+            assert all(i in {"android.content.Context", "android.content.SharedPreferences"} for i in imports), "Greeting configuration dependency"
+        else:
+            assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.runtime.api.", "kotlin.")) for i in imports), "Greeting parser dependency"
+    assert (module / "test/GreetingListTest.kt").is_file(), "Missing B02 protection"
+    assert (module / "test/GreetingConfigurationTest.kt").is_file(), "Missing configuration protection"
+    assert (module / "test/fixtures/greeting-list.tsv").is_file(), "Missing anonymized greeting sample"
+    assert (module / "test/fixtures/greeting-history.tsv").is_file(), "Missing anonymized greeting history sample"
+
+
 def business_capability_boundary(root, paths):
     """Keep the host's construction-only role and hide business/transaction implementations."""
     pm = "business/private-messages/main/PrivateMessagesBusiness.kt"
@@ -1087,16 +1125,18 @@ MODULE_DEPENDENCIES = {
     ":conversation": (),
     ":transactions": (":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"),
     ":private-messages": (":runtime", ":accessibility", ":gesture", ":transactions", ":conversation"),
+    ":received-greetings": (":runtime", ":accessibility", ":conversation"),
     ":dynamic-browsing": (":runtime", ":accessibility", ":gesture", ":transactions", ":ocr"),
     ":reading": (),
     ":ocr-plugin-api": (),
     ":ocr-plugin": (":ocr-plugin-api",),
     ":ocr": (":ocr-plugin-api",),
     ":app": (":accessibility", ":observation", ":runtime", ":input", ":message", ":ai", ":conversation",
-             ":transactions", ":private-messages", ":dynamic-browsing", ":gesture", ":ocr"),
+             ":transactions", ":private-messages", ":dynamic-browsing", ":received-greetings", ":gesture", ":ocr"),
 }
 BUSINESS_DIRECTORIES = {
     ":private-messages": "business/private-messages",
+    ":received-greetings": "business/received-greetings",
     ":dynamic-browsing": "business/dynamic-browsing",
 }
 

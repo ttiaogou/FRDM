@@ -55,7 +55,8 @@
       "suite": "com.freedom.ui.home.HomeInputValidationTest",
       "cases": [
         "emptyIntegerUsesZeroAndRejectsOverflow",
-        "packageNameFeedbackChecksOnlyTheEnteredFormat"
+        "packageNameFeedbackChecksOnlyTheEnteredFormat",
+        "greetingCardChangesOnlyOnDirectionalHorizontalSwipe"
       ],
       "reason": "Existing UI preview contract; fixed B/A categories do not explicitly cover standalone UI behavior. Preserve execution; ownership requires decision."
     },
@@ -573,6 +574,27 @@
         "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
         "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime"
       ]
+    },
+    {
+      "path": "business/received-greetings/test/GreetingListTest.kt",
+      "owner": "B02",
+      "report": "business/received-greetings/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.business.receivedgreetings.GreetingListTest",
+      "cases": [
+        "realListBindsSameRowAndDoesNotUseRecommendationCardsOrSummaryCount",
+        "historicalRowsAreReadAndActivityDoesNotUseGreetingClock",
+        "enabledConditionsAreInclusiveAndUnknownNeverBecomesZero",
+        "numericBadgeAndConflictingMarkersKeepSharedUnreadMeaning"
+      ]
+    },
+    {
+      "path": "business/received-greetings/test/GreetingConfigurationTest.kt",
+      "owner": "B06",
+      "report": "business/received-greetings/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.business.receivedgreetings.GreetingConfigurationTest",
+      "cases": [
+        "savedValuesAreReadByNewConfigurationAndZeroRemainsUnlimited"
+      ]
     }
   ],
   "python": [
@@ -624,7 +646,8 @@
         "test_business_capability_rejects_implementation_and_host_bypass",
         "test_dynamic_browsing_rejects_private_implementation_and_platform_ownership",
         "test_whole_module_graph_rejects_new_edges_and_scope_changes",
-        "test_public_contracts_cannot_expand_outside_existing_entrypoints"
+        "test_public_contracts_cannot_expand_outside_existing_entrypoints",
+        "test_greetings_parser_cannot_own_execution_or_leak_into_runtime"
       ]
     },
     {

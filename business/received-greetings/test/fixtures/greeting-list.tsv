@@ -1,0 +1,156 @@
+0	android.widget.FrameLayout		0,0,720,1600	ve	
+1	android.widget.LinearLayout		0,0,720,1600	ve	
+2	android.widget.FrameLayout		0,56,720,1600	ve	
+3	android.widget.LinearLayout	com.immomo.momo:id/action_bar_root	0,56,720,1600	ve	
+4	android.widget.FrameLayout	com.immomo.momo:id/content	0,56,720,1600	ve	
+5	android.widget.FrameLayout		0,56,720,1600	ve	
+6	android.widget.FrameLayout		0,56,720,1600	ve	
+7	android.view.View		0,56,720,1600	ve	
+7	android.view.ViewGroup		0,56,720,1600	ve	
+8	android.widget.RelativeLayout	com.immomo.momo:id/appbar_id	0,56,720,168	ve	
+9	android.view.ViewGroup	com.immomo.momo:id/toolbar_id	0,56,720,168	ve	
+10	android.widget.ImageButton		0,56,112,168	vce	
+10	android.widget.TextView		120,86,416,137	ve	收到的招呼 (99+)
+10	android.widget.ImageView	com.immomo.momo:id/ic_toolbar_all_unread	516,76,588,148	vce	
+10	android.widget.ImageView	com.immomo.momo:id/ic_toolbar_all_harass	618,76,690,148	vce	
+8	android.widget.LinearLayout	com.immomo.momo:id/layout_content	0,168,720,1600	ve	
+9	android.widget.LinearLayout	com.immomo.momo:id/view_harass_tip	30,168,690,248	vce	
+10	android.widget.ImageView		54,192,86,224	ve	
+10	android.widget.TextView		96,187,634,228	ve	示例文本
+10	android.widget.ImageView		634,192,666,224	ve	
+9	androidx.recyclerview.widget.RecyclerView	com.immomo.momo:id/listview	0,248,720,1600	vesf	
+10	android.view.ViewGroup		0,248,720,612	vce	
+11	android.widget.ImageView	com.immomo.momo:id/ic_title_unread	28,282,84,338	ve	
+11	android.widget.TextView	com.immomo.momo:id/title_unread_new	94,289,286,332	ve	示例文本
+11	android.widget.TextView	com.immomo.momo:id/title_check	543,294,639,327	ve	示例文本
+11	android.widget.TextView	com.immomo.momo:id/hilist_tv_count	650,295,690,325	ve	9
+11	androidx.recyclerview.widget.RecyclerView	com.immomo.momo:id/card_list	0,357,720,564	vesf	
+12	android.view.ViewGroup	com.immomo.momo:id/card_container	23,357,191,564	vce	
+13	android.widget.ImageView	com.immomo.momo:id/icon	30,364,184,557	ve	
+13	android.widget.ImageView	com.immomo.momo:id/new_hi_red	161,357,191,387	ve	
+13	android.widget.ImageView	com.immomo.momo:id/iv_holder	30,457,184,557	ve	
+13	android.widget.TextView	com.immomo.momo:id/tv_name	46,476,174,509	ve	示例用户
+13	android.widget.LinearLayout	com.immomo.momo:id/tv_imprint	48,515,102,539	ve	
+14	android.widget.LinearLayout		48,515,102,539	vce	
+15	android.widget.ImageView		56,519,72,535	ve	
+15	android.widget.TextView		74,515,94,539	ve	21
+12	android.view.ViewGroup	com.immomo.momo:id/card_container	191,357,359,564	vce	
+13	android.widget.ImageView	com.immomo.momo:id/icon	198,364,352,557	ve	
+13	android.widget.ImageView	com.immomo.momo:id/iv_holder	198,457,352,557	ve	
+13	android.widget.TextView	com.immomo.momo:id/tv_name	214,476,342,509	ve	示例用户
+13	android.widget.LinearLayout	com.immomo.momo:id/tv_imprint	216,515,270,539	ve	
+14	android.widget.LinearLayout		216,515,270,539	vce	
+15	android.widget.ImageView		224,519,240,535	ve	
+15	android.widget.TextView		242,515,262,539	ve	31
+12	android.view.ViewGroup	com.immomo.momo:id/card_container	359,357,527,564	vce	
+13	android.widget.ImageView	com.immomo.momo:id/icon	366,364,520,557	ve	
+13	android.widget.ImageView	com.immomo.momo:id/iv_holder	366,457,520,557	ve	
+13	android.widget.TextView	com.immomo.momo:id/tv_name	382,476,510,509	ve	示例用户
+13	android.widget.LinearLayout	com.immomo.momo:id/tv_imprint	384,515,440,539	ve	
+14	android.widget.LinearLayout		384,515,440,539	vce	
+15	android.widget.ImageView		392,519,408,535	ve	
+15	android.widget.TextView		410,515,432,539	ve	33
+12	android.view.ViewGroup	com.immomo.momo:id/card_container	527,357,695,564	vce	
+13	android.widget.ImageView	com.immomo.momo:id/icon	534,364,688,557	ve	
+13	android.widget.ImageView	com.immomo.momo:id/iv_holder	534,457,688,557	ve	
+13	android.widget.TextView	com.immomo.momo:id/tv_name	550,476,678,509	ve	示例用户
+13	android.widget.LinearLayout	com.immomo.momo:id/tv_imprint	552,515,609,539	ve	
+14	android.widget.LinearLayout		552,515,609,539	vce	
+15	android.widget.ImageView		560,519,576,535	ve	
+15	android.widget.TextView		578,515,601,539	ve	24
+12	android.view.ViewGroup	com.immomo.momo:id/card_container	695,357,720,564	ce	
+13	android.widget.ImageView	com.immomo.momo:id/icon	702,364,720,557	e	
+13	android.widget.ImageView	com.immomo.momo:id/iv_holder	702,457,720,557	e	
+13	android.widget.TextView	com.immomo.momo:id/tv_name	718,476,720,509	e	示例用户
+13	android.widget.LinearLayout	com.immomo.momo:id/tv_imprint	720,515,720,539	e	
+14	android.widget.LinearLayout		720,515,720,539	ce	
+15	android.widget.ImageView		728,519,720,535	e	
+15	android.widget.TextView		746,515,720,539	e	39
+11	android.view.View	com.immomo.momo:id/listitem_section_bar	30,604,690,612	ve	
+10	android.view.ViewGroup		0,612,720,675	ve	
+11	android.widget.TextView	com.immomo.momo:id/title	30,642,126,675	ve	示例文本
+10	android.view.ViewGroup		0,675,720,935	vce	
+11	android.widget.RelativeLayout	com.immomo.momo:id/avatar_container	30,705,140,815	ve	
+12	android.widget.FrameLayout	com.immomo.momo:id/userlist_item_iv_face	30,705,140,815	vce	
+13	android.widget.FrameLayout		30,705,140,815	ve	
+14	android.widget.ImageView	com.immomo.momo:id/img_avatar	30,705,140,815	ve	
+12	android.widget.TextView	com.immomo.momo:id/user_image_count_tip	54,776,116,811	ve	5
+11	android.widget.LinearLayout	com.immomo.momo:id/profile_container	140,675,720,793	ve	
+12	android.widget.LinearLayout		164,713,483,793	ve	
+13	android.widget.LinearLayout		164,713,207,753	ve	
+14	android.widget.TextView	com.immomo.momo:id/userlist_item_tv_name	164,713,207,753	ve	示例用户
+13	android.widget.LinearLayout	com.immomo.momo:id/userlist_item_layout_badgeContainer	164,761,230,793	ve	
+14	android.widget.LinearLayout	com.immomo.momo:id/view_badge	164,761,230,793	ve	
+15	android.widget.LinearLayout		164,761,230,793	vce	
+16	android.widget.ImageView		176,769,192,785	ve	
+16	android.widget.TextView		196,761,218,793	ve	21
+12	android.widget.TextView	com.immomo.momo:id/hi_message_timestamp	483,723,690,756	ve	2.99km · 1分钟前
+11	android.widget.LinearLayout	com.immomo.momo:id/hi_message_msg_container	156,817,690,905	ve	
+12	android.widget.TextView	com.immomo.momo:id/hilist_tv_distance	186,842,268,880	ve	08:34
+12	android.widget.RelativeLayout		268,835,682,886	ve	
+13	android.widget.TextView	com.immomo.momo:id/hilist_tv_msgcontent	268,841,636,879	ve	示例招呼
+13	android.widget.ImageView	com.immomo.momo:id/hilist_tv_red	646,852,662,868	ve	
+10	android.view.ViewGroup		0,935,720,1195	vce	
+11	android.widget.RelativeLayout	com.immomo.momo:id/avatar_container	30,965,140,1075	ve	
+12	android.widget.FrameLayout	com.immomo.momo:id/userlist_item_iv_face	30,965,140,1075	vce	
+13	android.widget.FrameLayout		30,965,140,1075	ve	
+14	android.widget.ImageView	com.immomo.momo:id/img_avatar	30,965,140,1075	ve	
+11	android.widget.LinearLayout	com.immomo.momo:id/profile_container	140,935,720,1053	ve	
+12	android.widget.LinearLayout		164,973,483,1053	ve	
+13	android.widget.LinearLayout		164,973,334,1013	ve	
+14	android.widget.TextView	com.immomo.momo:id/userlist_item_tv_name	164,973,334,1013	ve	示例用户
+13	android.widget.LinearLayout	com.immomo.momo:id/userlist_item_layout_badgeContainer	164,1021,346,1053	ve	
+14	android.widget.LinearLayout	com.immomo.momo:id/view_badge	164,1021,346,1053	ve	
+15	android.widget.LinearLayout		164,1021,230,1053	vce	
+16	android.widget.ImageView		176,1029,192,1045	ve	
+16	android.widget.TextView		196,1021,218,1053	ve	31
+15	android.widget.TextView		236,1021,346,1053	vce	财富等级1
+12	android.widget.TextView	com.immomo.momo:id/hi_message_timestamp	483,983,690,1016	ve	0.26km · 1分钟前
+11	android.widget.LinearLayout	com.immomo.momo:id/hi_message_msg_container	156,1077,690,1165	ve	
+12	android.widget.TextView	com.immomo.momo:id/hilist_tv_distance	186,1102,268,1140	ve	08:34
+12	android.widget.RelativeLayout		268,1095,682,1146	ve	
+13	android.widget.TextView	com.immomo.momo:id/hilist_tv_msgcontent	268,1101,636,1139	ve	示例招呼
+13	android.widget.ImageView	com.immomo.momo:id/hilist_tv_red	646,1112,662,1128	ve	
+10	android.view.ViewGroup		0,1195,720,1455	vce	
+11	android.widget.RelativeLayout	com.immomo.momo:id/avatar_container	30,1225,140,1335	ve	
+12	android.widget.FrameLayout	com.immomo.momo:id/userlist_item_iv_face	30,1225,140,1335	vce	
+13	android.widget.FrameLayout		30,1225,140,1335	ve	
+14	android.widget.ImageView	com.immomo.momo:id/img_avatar	30,1225,140,1335	ve	
+12	android.widget.TextView	com.immomo.momo:id/user_image_count_tip	54,1296,116,1331	ve	3
+11	android.widget.LinearLayout	com.immomo.momo:id/profile_container	140,1195,720,1317	ve	
+12	android.widget.LinearLayout		164,1233,472,1317	ve	
+13	android.widget.LinearLayout		164,1233,244,1277	ve	
+14	android.widget.TextView	com.immomo.momo:id/userlist_item_tv_name	164,1235,198,1275	ve	示例用户
+14	android.widget.ImageView	com.immomo.momo:id/real_man_auth_icon	200,1233,244,1277	vce	
+13	android.widget.LinearLayout	com.immomo.momo:id/userlist_item_layout_badgeContainer	164,1285,233,1317	ve	
+14	android.widget.LinearLayout	com.immomo.momo:id/view_badge	164,1285,233,1317	ve	
+15	android.widget.LinearLayout		164,1285,233,1317	vce	
+16	android.widget.ImageView		176,1293,192,1309	ve	
+16	android.widget.TextView		196,1285,221,1317	ve	24
+12	android.widget.TextView	com.immomo.momo:id/hi_message_timestamp	472,1243,690,1276	ve	10.33km · 1分钟前
+11	android.widget.LinearLayout	com.immomo.momo:id/hi_message_msg_container	156,1341,690,1429	ve	
+12	android.widget.TextView	com.immomo.momo:id/hilist_tv_distance	186,1366,268,1404	ve	08:34
+12	android.widget.RelativeLayout		268,1359,682,1410	ve	
+13	android.widget.TextView	com.immomo.momo:id/hilist_tv_msgcontent	268,1365,636,1403	ve	示例招呼
+13	android.widget.ImageView	com.immomo.momo:id/hilist_tv_red	646,1376,662,1392	ve	
+10	android.view.ViewGroup		0,1455,720,1600	vce	
+11	android.widget.RelativeLayout	com.immomo.momo:id/avatar_container	30,1485,140,1595	ve	
+12	android.widget.FrameLayout	com.immomo.momo:id/userlist_item_iv_face	30,1485,140,1595	vce	
+13	android.widget.FrameLayout		30,1485,140,1595	ve	
+14	android.widget.ImageView	com.immomo.momo:id/img_avatar	30,1485,140,1595	ve	
+11	android.widget.LinearLayout	com.immomo.momo:id/profile_container	140,1455,720,1573	ve	
+12	android.widget.LinearLayout		164,1493,471,1573	ve	
+13	android.widget.LinearLayout		164,1493,300,1533	ve	
+14	android.widget.TextView	com.immomo.momo:id/userlist_item_tv_name	164,1493,300,1533	ve	示例用户
+13	android.widget.LinearLayout	com.immomo.momo:id/userlist_item_layout_badgeContainer	164,1541,232,1573	ve	
+14	android.widget.LinearLayout	com.immomo.momo:id/view_badge	164,1541,232,1573	ve	
+15	android.widget.LinearLayout		164,1541,232,1573	vce	
+16	android.widget.ImageView		176,1549,192,1565	ve	
+16	android.widget.TextView		196,1541,220,1573	ve	33
+12	android.widget.TextView	com.immomo.momo:id/hi_message_timestamp	471,1503,690,1536	ve	42.57km · 1分钟前
+11	android.widget.LinearLayout	com.immomo.momo:id/hi_message_msg_container	156,1597,690,1600	e	
+12	android.widget.TextView	com.immomo.momo:id/hilist_tv_distance	186,1622,268,1600	e	08:34
+12	android.widget.RelativeLayout		268,1615,682,1600	e	
+13	android.widget.TextView	com.immomo.momo:id/hilist_tv_msgcontent	268,1621,636,1600	e	示例招呼
+13	android.widget.ImageView	com.immomo.momo:id/hilist_tv_red	646,1632,662,1600	e	
+1	android.view.View	com.immomo.momo:id/statusBarBackground	0,0,720,56	e	

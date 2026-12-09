@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main, work/rg-02-public-dynamics-08c2e71]
+    branches: [main, work/rg-03-greetings-08c2e71]
   workflow_dispatch:
 
 permissions:
@@ -61,7 +61,7 @@ jobs:
             ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
       - name: Run all current module tests
         # Re-execute each test task, while allowing compilation and resource cache hits.
-        run: gradle --no-daemon --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :transactions:testDebugUnitTest --rerun :private-messages:testDebugUnitTest --rerun :reading:test --rerun :dynamic-browsing:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
+        run: gradle --no-daemon --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :transactions:testDebugUnitTest --rerun :private-messages:testDebugUnitTest --rerun :reading:test --rerun :dynamic-browsing:testDebugUnitTest --rerun :received-greetings:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
       - name: Require actual registered test results
         run: python3 tools/architecture/verify.py --gradle-results
       - name: Verify real compiler rejects forbidden cross-module access
@@ -96,6 +96,8 @@ jobs:
             reading/build/reports/tests/**
             business/dynamic-browsing/build/test-results/**
             business/dynamic-browsing/build/reports/tests/**
+            business/received-greetings/build/test-results/**
+            business/received-greetings/build/reports/tests/**
             ocr-plugin-api/build/test-results/**
             ocr-plugin-api/build/reports/tests/**
             ocr/build/test-results/**
@@ -177,7 +179,7 @@ jobs:
           fi
           tasks=()
           if [[ "$BUILD_TARGET" != ocr ]]; then
-            tasks+=( :accessibility:assembleDebug :gesture:assembleDebug :observation:assembleDebug :runtime:assembleDebug :input:assembleDebug :message:assembleDebug :ocr-plugin-api:assembleDebug :ai:assembleDebug :ocr:assembleDebug :conversation:assembleDebug :transactions:assembleDebug :private-messages:assembleDebug :reading:assemble :dynamic-browsing:assembleDebug :app:assembleDebug )
+            tasks+=( :accessibility:assembleDebug :gesture:assembleDebug :observation:assembleDebug :runtime:assembleDebug :input:assembleDebug :message:assembleDebug :ocr-plugin-api:assembleDebug :ai:assembleDebug :ocr:assembleDebug :conversation:assembleDebug :transactions:assembleDebug :private-messages:assembleDebug :reading:assemble :dynamic-browsing:assembleDebug :received-greetings:assembleDebug :app:assembleDebug )
           fi
           if [[ "$BUILD_TARGET" != app ]]; then
             tasks+=( :ocr-plugin:assembleDebug )
@@ -363,7 +365,7 @@ jobs:
           build-mode: manual
           queries: security-extended,security-and-quality
       - name: Compile current Main modules for CodeQL
-        run: gradle --no-daemon --no-build-cache :accessibility:compileDebugKotlin :accessibility:compileDebugJavaWithJavac :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac :observation:compileDebugKotlin :observation:compileDebugJavaWithJavac :runtime:compileDebugKotlin :runtime:compileDebugJavaWithJavac :input:compileDebugKotlin :input:compileDebugJavaWithJavac :message:compileDebugKotlin :message:compileDebugJavaWithJavac :ocr-plugin-api:compileDebugKotlin :ocr-plugin-api:compileDebugJavaWithJavac :ocr:compileDebugKotlin :ocr:compileDebugJavaWithJavac :ai:compileDebugKotlin :ai:compileDebugJavaWithJavac :conversation:compileDebugKotlin :conversation:compileDebugJavaWithJavac :transactions:compileDebugKotlin :transactions:compileDebugJavaWithJavac :private-messages:compileDebugKotlin :private-messages:compileDebugJavaWithJavac :reading:compileKotlin :reading:compileJava :dynamic-browsing:compileDebugKotlin :dynamic-browsing:compileDebugJavaWithJavac :app:compileDebugKotlin :app:compileDebugJavaWithJavac :ocr-plugin:compileDebugKotlin :ocr-plugin:compileDebugJavaWithJavac
+        run: gradle --no-daemon --no-build-cache :accessibility:compileDebugKotlin :accessibility:compileDebugJavaWithJavac :gesture:compileDebugKotlin :gesture:compileDebugJavaWithJavac :observation:compileDebugKotlin :observation:compileDebugJavaWithJavac :runtime:compileDebugKotlin :runtime:compileDebugJavaWithJavac :input:compileDebugKotlin :input:compileDebugJavaWithJavac :message:compileDebugKotlin :message:compileDebugJavaWithJavac :ocr-plugin-api:compileDebugKotlin :ocr-plugin-api:compileDebugJavaWithJavac :ocr:compileDebugKotlin :ocr:compileDebugJavaWithJavac :ai:compileDebugKotlin :ai:compileDebugJavaWithJavac :conversation:compileDebugKotlin :conversation:compileDebugJavaWithJavac :transactions:compileDebugKotlin :transactions:compileDebugJavaWithJavac :private-messages:compileDebugKotlin :private-messages:compileDebugJavaWithJavac :reading:compileKotlin :reading:compileJava :dynamic-browsing:compileDebugKotlin :dynamic-browsing:compileDebugJavaWithJavac :received-greetings:compileDebugKotlin :received-greetings:compileDebugJavaWithJavac :app:compileDebugKotlin :app:compileDebugJavaWithJavac :ocr-plugin:compileDebugKotlin :ocr-plugin:compileDebugJavaWithJavac
       - name: Analyze Kotlin and Java
         uses: github/codeql-action/analyze@v4
         with:
