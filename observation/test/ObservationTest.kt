@@ -102,6 +102,91 @@ class ObservationTest {
         }
     }
 
+    /** Store-level fixture: no background timing or synthetic export delay is needed. */
+    private fun persistRollingNode(store: ObservationStore, session: String, sequence: Long, padding: Int = 0): ObservationEvent {
+        val bytes = """{"class":"android.view.View","text":"page $sequence ${"x".repeat(padding)}","children":[]}""".toByteArray(Charsets.UTF_8)
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val attachment = ObservationAttachment("node-tree", "node-tree.json", "application/json",
+            bytes.size.toLong(), hash, AttachmentAvailability.AVAILABLE)
+        val event = ObservationEvent(1, UUID.randomUUID().toString(), session, sequence, 100 + sequence, sequence,
+            ObservationLevel.INFO, "runtime.foundation", "PAGE_SNAPSHOT", ObservationResult.SUCCESS, null, "",
+            ObservationCorrelation(pageIdentity = "page-$sequence", windowIdentity = "window-3"), null,
+            emptyMap(), null, null, null, listOf(attachment))
+        val persisted = store.persistAttachments(event, mapOf("node-tree" to bytes))
+        assertEquals("Node $sequence must retain its payload", AttachmentAvailability.AVAILABLE,
+            persisted.attachments.single().availability)
+        val result = store.append(persisted, normal = true)
+        assertTrue(result is ObservationStore.AppendResult.Written || result is ObservationStore.AppendResult.Rolled)
+        assertArrayEquals(bytes, store.readAttachment(persisted, "node-tree"))
+        return persisted
+    }
+
+    @Test fun ordinaryLogEvidencePressureCannotEvictRollingNodes() {
+        val root = Files.createTempDirectory("obs-node-log-pressure").toFile()
+        try {
+            val store = ObservationStore(root)
+            val session = UUID.randomUUID().toString()
+            store.openSession(session)
+            val node = persistRollingNode(store, session, 1L)
+            val bytes = ByteArray(2 * 1024 * 1024) { 7 }
+            val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            val attachment = ObservationAttachment("sample", "sample.bin", "application/octet-stream",
+                bytes.size.toLong(), hash, AttachmentAvailability.AVAILABLE)
+            for (sequence in 2L..6L) {
+                val event = ObservationEvent(1, UUID.randomUUID().toString(), session, sequence, 100 + sequence,
+                    sequence, ObservationLevel.INFO, "runtime.foundation", "NORMAL_EVIDENCE", ObservationResult.SUCCESS,
+                    null, "", ObservationCorrelation(), null, emptyMap(), null, null, null, listOf(attachment))
+                val persisted = store.persistAttachments(event, mapOf("sample" to bytes))
+                assertEquals(AttachmentAvailability.AVAILABLE, persisted.attachments.single().availability)
+                val result = store.append(persisted, normal = true)
+                assertTrue(result is ObservationStore.AppendResult.Written || result is ObservationStore.AppendResult.Rolled)
+            }
+            assertNotNull("Ordinary evidence pressure must not delete the independent node payload",
+                store.readAttachment(node, "node-tree"))
+            val retained = store.snapshotSessions().flatMap { snapshot ->
+                snapshot.use { it.records().map { line -> line.event }.toList() }
+            }
+            assertTrue(retained.any { it.eventId == node.eventId })
+            store.sealSession()
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun nodeCapacityPressureCannotEvictOrdinaryEvidenceAcrossRestart() {
+        val root = Files.createTempDirectory("obs-node-capacity-isolation").toFile()
+        try {
+            val store = ObservationStore(root)
+            val session = UUID.randomUUID().toString()
+            store.openSession(session)
+            val bytes = ByteArray(2 * 1024 * 1024) { 7 }
+            val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            val attachment = ObservationAttachment("sample", "sample.bin", "application/octet-stream",
+                bytes.size.toLong(), hash, AttachmentAvailability.AVAILABLE)
+            val logs = (1L..3L).map { sequence ->
+                val event = ObservationEvent(1, UUID.randomUUID().toString(), session, sequence, 100 + sequence,
+                    sequence, ObservationLevel.INFO, "runtime.foundation", "NORMAL_EVIDENCE", ObservationResult.SUCCESS,
+                    null, "", ObservationCorrelation(), null, emptyMap(), null, null, null, listOf(attachment))
+                val persisted = store.persistAttachments(event, mapOf("sample" to bytes))
+                assertEquals(AttachmentAvailability.AVAILABLE, persisted.attachments.single().availability)
+                assertTrue(store.append(persisted, true) is ObservationStore.AppendResult.Written)
+                persisted
+            }
+            val nodes = (4L..13L).map { persistRollingNode(store, session, it, 600 * 1024) }
+            assertNull(store.readAttachment(nodes.first(), "node-tree"))
+            assertNotNull(store.readAttachment(nodes.last(), "node-tree"))
+            logs.forEach { assertArrayEquals(bytes, store.readAttachment(it, "sample")) }
+            store.sealSession()
+            val reopened = ObservationStore(root)
+            reopened.openSession(UUID.randomUUID().toString())
+            logs.forEach { assertArrayEquals(bytes, reopened.readAttachment(it, "sample")) }
+            assertNotNull(reopened.readAttachment(nodes.last(), "node-tree"))
+            reopened.sealSession()
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun repeatedNodeBytesSharePhysicalStorageAndSurviveRollingAndExportPrefixCleanup() {
         val root = Files.createTempDirectory("obs-shared-normal-nodes").toFile()
         val observation = Observation(root, FakeClock())
