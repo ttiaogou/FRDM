@@ -52,6 +52,8 @@ jobs:
         run: gradle --no-daemon --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :transactions:testDebugUnitTest --rerun :private-messages:testDebugUnitTest --rerun :reading:test --rerun :dynamic-browsing:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
       - name: Require actual registered test results
         run: python3 tools/architecture/verify.py --gradle-results
+      - name: Verify real compiler rejects forbidden cross-module access
+        run: python3 tools/architecture/verify.py --compile-boundary-probe
       - name: Upload Gradle test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -172,7 +174,7 @@ jobs:
         run: python3 docs/tasks/active/observation-system/verify-retirement.py
       - name: DB isolated retirement build and regression
         if: ${{ contains(github.event.head_commit.message, '[db-retirement]') }}
-        run: python3 business/dynamic-browsing/verify-retirement.py
+        run: python3 tools/architecture/verify.py --dynamic-retirement
       - name: PM isolated retirement build and regression
         if: ${{ contains(github.event.head_commit.message, '[pm-retirement]') }}
         run: python3 business/private-messages/verify-retirement.py

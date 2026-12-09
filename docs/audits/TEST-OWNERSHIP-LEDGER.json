@@ -535,11 +535,11 @@
         "endRequiresFreshStableForwardEvidenceAndNonemptyList",
         "authorizedScrollWaitsForReceiptAndFreshViewport",
         "completedVisitDoesNotImmediatelyReadmit",
+        "rootAuthorizesVideoChildReturnsAndCompletesRound",
         "ordinaryDetailsRetainIdentityAfterScrollAndDetectRealEnd",
         "imageCommentAndVideoContainersUseTheirOwnControls",
         "videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe",
-        "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay",
-        "registeredFactoryClosesRootRoundThroughRealChildrenWithoutReadmittingAtBottom"
+        "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay"
       ]
     }
   ],
@@ -591,7 +591,8 @@
         "test_independent_capability_rejects_reexposure",
         "test_business_capability_rejects_implementation_and_host_bypass",
         "test_dynamic_browsing_rejects_private_implementation_and_platform_ownership",
-        "test_dynamic_browsing_registration_and_retirement_reject_residue"
+        "test_whole_module_graph_rejects_new_edges_and_scope_changes",
+        "test_public_contracts_cannot_expand_outside_existing_entrypoints"
       ]
     },
     {

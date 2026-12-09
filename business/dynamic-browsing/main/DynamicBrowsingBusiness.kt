@@ -66,7 +66,7 @@ internal sealed interface ListStep {
     data object Waiting : ListStep
 }
 
-/** Root feed selection and direct child authorization. The process host registers the returned RuntimeBusiness contract. */
+/** Root feed selection and direct child authorization. Registered through the process host's existing runtime. */
 fun createDynamicBrowsingBusiness(
     runtime: PublicRuntime,
     capture: CaptureRuntime,

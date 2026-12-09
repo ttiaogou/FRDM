@@ -21,6 +21,59 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.build = self.gesture / "build.gradle.kts"
         self.build.write_text("dependencies { }", encoding="utf-8")
 
+    def test_whole_module_graph_rejects_new_edges_and_scope_changes(self):
+        modules = verify.MODULE_DEPENDENCIES
+        for name, dependencies in modules.items():
+            directory = verify.BUSINESS_DIRECTORIES.get(name, name[1:])
+            build = self.root / directory / ("build.gradle" if name == ":app" else "build.gradle.kts")
+            build.parent.mkdir(parents=True, exist_ok=True)
+            build.write_text("dependencies {\n" + "\n".join(
+                f'    {"api" if name == ":ocr" else "implementation"}(project("{dep}"))'
+                for dep in dependencies) + "\n}\n", encoding="utf-8")
+        settings = self.root / "settings.gradle.kts"
+        settings.write_text("include(" + ", ".join(f'"{name}"' for name in modules) + ")\n"
+                            + "\n".join(f'project("{name}").projectDir = file("{directory}")'
+                                        for name, directory in verify.BUSINESS_DIRECTORIES.items()) + "\n",
+                            encoding="utf-8")
+        verify.module_graph_boundary(self.root, [])
+        build = self.root / "ocr/build.gradle.kts"
+        original = build.read_text(encoding="utf-8")
+        for changed in (
+            original.replace("api(", "implementation("),
+            original.replace('project(":ocr-plugin-api")', 'project(":app")'),
+            original.replace("}", '    implementation(project(":app"))\n}'),
+            original.replace("}", '    testImplementation(project(":app"))\n}'),
+            original.replace("}", '    api(project(":ocr-plugin-api"))\n}'),
+        ):
+            build.write_text(changed, encoding="utf-8")
+            with self.subTest(changed=changed), self.assertRaises(AssertionError):
+                verify.module_graph_boundary(self.root, [])
+        build.write_text(original, encoding="utf-8")
+        original = settings.read_text(encoding="utf-8")
+        for changed in (
+            original + 'include(":rogue")\n',
+            original + 'includeBuild("rogue")\n',
+            original.replace('file("business/private-messages")', 'file("business/dynamic-browsing")'),
+        ):
+            settings.write_text(changed, encoding="utf-8")
+            with self.assertRaises(AssertionError):
+                verify.module_graph_boundary(self.root, [])
+        settings.write_text(original, encoding="utf-8")
+        rogue = self.root / "Rogue.kt"
+        rogue.write_text("class Rogue {}", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Production source outside approved module"):
+            verify.module_graph_boundary(self.root, ["Rogue.kt"])
+
+    def test_public_contracts_cannot_expand_outside_existing_entrypoints(self):
+        for path in ("accessibility/api/AccessibilityTypes.kt", "runtime/api/RuntimeTypes.kt",
+                     "ai/api/AiModels.kt", "conversation/api/ConversationData.kt", "observation/event/ObservationEvent.kt",
+                     "ocr/src/main/java/com/freedom/ocr/OcrManager.kt", "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginContract.kt",
+                     "ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt",
+                     "reading/algorithm/ReadingPolicy.kt", "business/dynamic-browsing/main/DynamicFeed.kt"):
+            verify.execution_public_symbols(path, "internal class NewlyInternal {}")
+            with self.subTest(path=path), self.assertRaisesRegex(AssertionError, "Unexpected public execution implementation"):
+                verify.execution_public_symbols(path, "class NewlyPublic {}")
+
     def test_current_physical_boundaries_are_accepted(self):
         verify.module_boundaries(self.root, verify.gesture_sources(self.root))
 
@@ -580,10 +633,23 @@ class ModuleBoundariesTest(unittest.TestCase):
         (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))\nimplementation(project(":reading"))\nimplementation(project(":transactions"))\nimplementation(project(":ocr"))', encoding="utf-8")
         host = self.root / verify.RUNTIME_HOST
         host.parent.mkdir(parents=True, exist_ok=True)
-        (self.root / "app/build.gradle").write_text("implementation project(':dynamic-browsing')", encoding="utf-8")
-        host.write_text("import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness\n"
-                        "runtimeImpl.register(createDynamicBrowsingBusiness(runtimeImpl, runtimeImpl, ocrOwner))", encoding="utf-8")
+        app = self.root / "app/build.gradle"
+        dependency = "implementation project(':dynamic-browsing')"
+        registration = ("import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness\n"
+                        "runtimeImpl.register(createDynamicBrowsingBusiness(runtimeImpl, runtimeImpl, ocrOwner))")
+        app.write_text(dependency, encoding="utf-8")
+        host.write_text(registration, encoding="utf-8")
         verify.dynamic_browsing_boundary(self.root)
+        for invalid in ("package com.freedom", registration + "\n" + registration,
+                        registration.replace("ocrOwner", "otherOwner")):
+            host.write_text(invalid, encoding="utf-8")
+            with self.subTest(invalid=invalid), self.assertRaises(AssertionError):
+                verify.dynamic_browsing_boundary(self.root)
+        host.write_text(registration, encoding="utf-8")
+        app.write_text("", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "not packaged"):
+            verify.dynamic_browsing_boundary(self.root)
+        app.write_text(dependency, encoding="utf-8")
         source = module / "main/DynamicFeed.kt"
         for code in ("import com.freedom.runtime.control.PublicRuntimeImpl", "import android.view.View", "val x = ScheduledExecutorService()", "import com.freedom.runtime.api.CaptureRuntime", "import com.freedom.ocr.OcrRecognition"):
             source.write_text(code, encoding="utf-8")
@@ -598,18 +664,14 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Dynamic OCR must remain read-only"):
             verify.dynamic_browsing_boundary(self.root)
 
-    def test_dynamic_browsing_registration_and_retirement_reject_residue(self):
+        # Removal must leave neither build references nor process entry calls.
+        import shutil
+        shutil.rmtree(module)
         (self.root / "settings.gradle.kts").write_text("", encoding="utf-8")
-        host = self.root / verify.RUNTIME_HOST
-        host.parent.mkdir(parents=True, exist_ok=True)
-        app = self.root / "app/build.gradle"
+        with self.assertRaisesRegex(AssertionError, "removal leaves build registration"):
+            verify.dynamic_browsing_boundary(self.root)
         app.write_text("", encoding="utf-8")
-        host.write_text("package com.freedom", encoding="utf-8")
-        verify.dynamic_browsing_boundary(self.root)
-        host.write_text("import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "removal leaves production references"):
             verify.dynamic_browsing_boundary(self.root)
         host.write_text("package com.freedom", encoding="utf-8")
-        app.write_text("implementation project(':dynamic-browsing')", encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "removal leaves build registration"):
-            verify.dynamic_browsing_boundary(self.root)
+        verify.dynamic_browsing_boundary(self.root)

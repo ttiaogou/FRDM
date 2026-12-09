@@ -125,6 +125,58 @@ def gesture_sources(root):
 def execution_public_symbols(path, source):
     """Only the current cross-module contracts may be exported; implementations stay internal."""
     allowed = {
+        "accessibility/api/AccessibilityTypes.kt": {"AccessibilityTarget", "AccessibilityAuthorization", "AccessibilityStatus",
+            "NormalizedAccessibilityEvent", "ScreenBounds", "WindowSnapshot", "NodeSnapshot", "EventDeliveryStats",
+            "AccessibilityReadResult", "CapturePurpose", "CaptureStage", "WindowObstruction", "ReadRejection",
+            "AccessibilityObserver", "EditorTarget", "EditorOperation", "EditorOutcome", "EditorDispatchGuard",
+            "WindowImage", "AccessibilityControl", "AccessibilityClient", "AccessibilityDiagnosticKind",
+            "AccessibilityDiagnostic", "AccessibilityAccess"},
+        "accessibility/service/FreedomAccessibilityService.kt": {"FreedomAccessibilityService"},
+        "runtime/api/RuntimeTypes.kt": {"RuntimeGeneration", "PageSnapshot", "RuntimeTransaction", "RuntimeBusiness",
+            "Admission", "OperationAuthorization", "OperationLease", "ChildAuthorization", "ChildResult",
+            "RuntimeActionReceipt", "ActionResult", "RuntimeEvent", "RuntimeFactKind", "RuntimeFactOutcome",
+            "RuntimeRoundOutcome", "RuntimeFact", "RuntimeFaultScene", "RuntimeControl", "PageEvidence",
+            "PageAccess", "EditorRuntime", "CaptureRuntime", "PublicRuntime"},
+        "runtime/control/PublicRuntimeImpl.kt": {"PublicRuntimeImpl"},
+        "ai/api/AiModelSystem.kt": {"AiReplyGenerator", "AiConfiguration", "AiModelSystem"},
+        "ai/api/AiModels.kt": {"AiProvider", "ModelPreset", "AiCatalog", "Personalization", "ModelSettings", "KeyChange",
+            "AiSettings", "AiRole", "AiMessage", "AiRequest", "AiError", "ContentState", "AiUsage", "AiMetadata",
+            "AiResult", "AiFact"},
+        "conversation/api/ConversationData.kt": {"ConversationVisits", "ConversationReplies", "ConversationData"},
+        "conversation/api/ConversationModels.kt": {"ConversationScope", "VisitCheckpoint", "Direction", "Kind", "Quality",
+            "ProjectionCoverage", "MessageEvidence", "LatestObservation", "ContextMessage", "TaskState", "SegmentState",
+            "DataError", "ConversationDataException", "ReplyRequest", "BaselineRow", "SendBaseline", "ReplySegment",
+            "ReplyTask", "ClaimResult", "DispatchTicket", "SendReceipt", "DataFactKind", "DataFact"},
+        "observation/api/Observation.kt": {"ObservationRejectReason", "ObservationSubmission", "ObservationExportStatus",
+            "ObservationExportResult", "ObservationExportHandle", "Observation"},
+        "observation/event/ObservationEvent.kt": {"ObservationLevel", "ObservationResult", "ObservationFailureClass",
+            "AttachmentAvailability", "ObservationCorrelation", "ObservationException", "ObservationIncidentState",
+            "ObservationCaptureState", "ObservationIncident", "ObservationMetric", "ObservationAttachment",
+            "ObservationCyclePhase", "ObservationCycle", "ObservationRecord"},
+        "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {"OcrLineResult", "OcrDiagnosticEvent", "OcrRequestCancellation",
+            "OcrRecognition", "OcrManagement", "OcrManager"},
+        "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt": {"OcrLifecycleState", "OcrPluginFailureKind"},
+        "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt": {"InstalledOcrPlugin", "OcrPluginDiscoveryReport",
+            "OcrPluginException", "OcrPluginUnavailableException"},
+        "ocr/src/main/java/com/freedom/ocr/OcrPluginInstaller.kt": {"OcrPluginInstallAction", "DownloadedOcrPluginApk",
+            "OcrPluginRelease", "OcrPluginCatalogEntry", "OcrPluginInstaller"},
+        "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPerformanceDiagnostics.kt": {"OcrPerformanceDiagnostics", "OcrSlowCallObservation"},
+        "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginContract.kt": {"OcrPluginContract"},
+        "ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginDiagnosticWire.kt": {"OcrPluginDiagnosticWire"},
+        "ocr-plugin-api/src/main/java/com/freedom/ocr/api/PaddleOcrOptionExtraKeys.kt": {"PaddleOcrOptionExtraKeys"},
+        "ocr-plugin-api/src/main/java/com/freedom/ocr/api/PaddleOcrPluginCapabilityKeys.kt": {"PaddleOcrPluginCapabilityKeys"},
+        "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginCapabilityKeys.kt": {"PluginCapabilityKeys"},
+        "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginInfo.kt": {"PluginInfo"},
+        "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt": {"OcrPluginService"},
+        "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginWakeActivity.kt": {"OcrPluginWakeActivity"},
+        "ocr-plugin/src/main/java/com/paddle/ocr/PaddleOCR.kt": {"PaddleOCR"},
+        "ocr-plugin/src/main/java/com/paddle/ocr/engine/DetectionEngine.kt": {"DetectionEngine"},
+        "ocr-plugin/src/main/java/com/paddle/ocr/engine/OCREngine.kt": {"OCREngine"},
+        "ocr-plugin/src/main/java/com/paddle/ocr/engine/ORTSessionManager.kt": {"ORTSessionManager"},
+        "ocr-plugin/src/main/java/com/paddle/ocr/model/ModelConfig.kt": {"ModelConfig"},
+        "ocr-plugin/src/main/java/com/paddle/ocr/util/OpenCVUtils.kt": {"OpenCVUtils"},
+        "reading/algorithm/ReadingPolicy.kt": {"ReadingContent", "Richness", "ContentRichness", "TimedSwipe", "ReadingPlan",
+            "ImagePosition", "ImageDirection", "ImageTurn", "ImageReadingPlan", "ReadingPolicy"},
         "gesture/android/AndroidGestureSystem.kt": {"AndroidGestureSystem"},
         "gesture/api/GestureApi.kt": {"GestureStatus", "GestureResult", "GestureListener", "GestureRequestGuard", "GestureApi"},
         "gesture/api/GestureIntent.kt": {"GestureIntent", "GestureIntentAxis", "HorizontalPagingDirection",
@@ -277,6 +329,7 @@ def architecture(root):
     reading_boundary(root)
     dynamic_browsing_boundary(root)
     paths = tracked_paths(root)
+    module_graph_boundary(root, paths)
     independent_capability_boundary(root, paths)
     business_capability_boundary(root, paths)
 
@@ -989,11 +1042,202 @@ def business_capability_boundary(root, paths):
             assert not re.search(r"\b(?:runtimeImpl|aiOwner|ocrOwner|conversationData|messageTransaction|conversationTransaction)\b", source), f"UI host owner bypass: {path}"
 
 
+# All current projects and their approved direct dependency scopes. The two business
+# directories deliberately do not live at the repository root.
+MODULE_DEPENDENCIES = {
+    ":accessibility": (),
+    ":gesture": (),
+    ":observation": (),
+    ":runtime": (":accessibility", ":gesture"),
+    ":input": (":runtime", ":accessibility"),
+    ":message": (":runtime", ":accessibility", ":ocr"),
+    ":ai": (),
+    ":conversation": (),
+    ":transactions": (":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr"),
+    ":private-messages": (":runtime", ":accessibility", ":gesture", ":transactions", ":conversation"),
+    ":dynamic-browsing": (":runtime", ":accessibility", ":gesture", ":reading", ":transactions", ":ocr"),
+    ":reading": (),
+    ":ocr-plugin-api": (),
+    ":ocr-plugin": (":ocr-plugin-api",),
+    ":ocr": (":ocr-plugin-api",),
+    ":app": (":accessibility", ":observation", ":runtime", ":input", ":message", ":ai", ":conversation",
+             ":transactions", ":private-messages", ":dynamic-browsing", ":gesture", ":ocr"),
+}
+BUSINESS_DIRECTORIES = {
+    ":private-messages": "business/private-messages",
+    ":dynamic-browsing": "business/dynamic-browsing",
+}
+
+
+def module_graph_boundary(root, paths):
+    """Reject unapproved modules, dependency edges, scope changes and loose production sources."""
+    settings = code_without_comments((root / "settings.gradle.kts").read_text(encoding="utf-8"))
+    include = re.findall(r"^[ \t]*include\s*\(([^()]*)\)[ \t]*$", settings, re.M)
+    assert len(include) == len(re.findall(r"\binclude\s*\(", settings)), "Unsupported module registration"
+    assert not re.search(r"\bincludeBuild\s*\(", settings), "Unapproved composite build"
+    modules = []
+    for group in include:
+        names = re.findall(r"""["'](:[a-z0-9-]+)["']""", group)
+        residue = re.sub(r"""["']:[a-z0-9-]+["']|[\s,]""", "", group)
+        assert names and not residue, "Nonliteral module registration"
+        modules.extend(names)
+    assert len(modules) == len(set(modules)), "Duplicate module registration"
+    assert set(modules) <= MODULE_DEPENDENCIES.keys(), "Unapproved project module"
+    directories = {name: BUSINESS_DIRECTORIES.get(name, name[1:]) for name in MODULE_DEPENDENCIES}
+    present = {name for name, directory in directories.items() if (root / directory).is_dir()}
+    assert set(modules) == present, "Module directory/registration mismatch"
+    mappings = re.findall(r"""project\s*\(\s*["'](:[a-z0-9-]+)["']\s*\)\s*\.projectDir\s*=\s*file\s*\(\s*["']([^"']+)["']\s*\)""", settings)
+    assert len(mappings) == len(re.findall(r"\bprojectDir\b", settings)), "Unapproved project directory expression"
+    assert len(mappings) == len(dict(mappings)), "Duplicate project directory mapping"
+    assert dict(mappings) == {name: directory for name, directory in BUSINESS_DIRECTORIES.items() if name in present}, "Project directory ownership mismatch"
+    builds = {"build.gradle.kts"}
+    for name in sorted(present):
+        relative = directories[name] + ("/build.gradle" if name == ":app" else "/build.gradle.kts")
+        builds.add(relative)
+        build = root / relative
+        assert build.is_file(), f"Missing module build: {relative}"
+        code = code_without_comments(build.read_text(encoding="utf-8"))
+        edges = re.findall(r"""^[ \t]*(implementation|api)[ \t]*(?:\([ \t]*)?project[ \t]*\([ \t]*["'](:[a-z0-9-]+)["'][ \t]*\)[ \t]*\)?[ \t]*$""", code, re.M)
+        assert len(edges) == len(re.findall(r"\bproject\s*\(", code)), f"Unsupported project dependency: {name}"
+        assert len(edges) == len(set(edges)), f"Duplicate project dependency: {name}"
+        approved = {("api" if name == ":ocr" else "implementation", dependency)
+                    for dependency in MODULE_DEPENDENCIES[name] if dependency in present}
+        assert set(edges) == approved, f"Unapproved project dependency/scope: {name}: {set(edges) ^ approved}"
+    for path in paths:
+        file = root / path
+        if not file.is_file():
+            continue
+        if file.name in {"build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"}:
+            assert path in builds | {"settings.gradle.kts"}, f"Unapproved build file: {path}"
+        if file.suffix not in {".kt", ".java", ".aidl"} or test_source(path):
+            continue
+        owners = [name for name in present if path.startswith(directories[name] + "/")]
+        assert len(owners) == 1, f"Production source outside approved module: {path}"
+        if file.suffix == ".kt" and owners[0] != ":app":
+            execution_public_symbols(path, file.read_text(encoding="utf-8"))
+
+
+def compile_boundary_probe(root):
+    """Compile real forbidden calls after a successful normal compile; reject only expected diagnostics."""
+    source = root / "business/private-messages/main/ArchitectureCompileProbe.kt"
+    assert not source.exists(), "Compile probe would overwrite a source file"
+    command = ["gradle", "--no-daemon", "--console=plain", "--no-build-cache", ":private-messages:compileDebugKotlin"]
+    subprocess.run(command, cwd=root, check=True)
+    try:
+        source.write_text(
+            "package com.freedom.business.privatemessages\n"
+            "import com.freedom.core.accessibility.gesture.GestureGeometryPolicy\n"
+            "import com.freedom.transactions.message.MessageTransactionImpl\n"
+            "import com.freedom.runtime.api.PublicRuntime\n"
+            "internal fun forbidden(runtime: PublicRuntime) {\n"
+            "    runtime.start()\n"
+            "    runtime.operateEditor()\n"
+            "}\n", encoding="utf-8")
+        rejected = subprocess.run(command, cwd=root, text=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, check=False)
+        print(rejected.stdout, flush=True)
+        assert rejected.returncode != 0, "Forbidden code compiled successfully"
+        diagnostics = [line for line in rejected.stdout.splitlines()
+                       if "ArchitectureCompileProbe.kt" in line]
+        for symbol in ("GestureGeometryPolicy", "MessageTransactionImpl"):
+            assert any(symbol in line and "internal" in line.lower() for line in diagnostics), f"Missing internal visibility rejection: {symbol}"
+        for symbol in ("start", "operateEditor"):
+            assert any(symbol in line and "unresolved reference" in line.lower() for line in diagnostics), f"Missing capability rejection: {symbol}"
+    finally:
+        source.unlink(missing_ok=True)
+    subprocess.run(command, cwd=root, check=True)
+    print("Real Kotlin compilation rejected all four forbidden accesses; normal compilation restored", flush=True)
+
+
+def dynamic_retirement_probe(root):
+    """Remove the registered dynamic business and its call sites in a detached worktree and prove the retained APK."""
+    import sys
+    import tempfile
+    import zipfile
+
+    def run(work, *args):
+        print("+", " ".join(args), flush=True)
+        subprocess.run(args, cwd=work, check=True)
+
+    def retire(work):
+        shutil.rmtree(work / "business/dynamic-browsing")
+        settings = work / "settings.gradle.kts"
+        source = settings.read_text(encoding="utf-8")
+        for line in ('include(":dynamic-browsing")', 'project(":dynamic-browsing").projectDir = file("business/dynamic-browsing")'):
+            assert source.splitlines().count(line) == 1, f"Missing retirement anchor: {line}"
+            source = source.replace(line + "\n", "")
+        settings.write_text(source, encoding="utf-8")
+        for name, line in (
+            ("app/build.gradle", "    implementation project(':dynamic-browsing')"),
+            (RUNTIME_HOST, "import com.freedom.business.dynamicbrowsing.createDynamicBrowsingBusiness"),
+            (RUNTIME_HOST, "        check(runtimeImpl.register(createDynamicBrowsingBusiness(runtimeImpl, runtimeImpl, ocrOwner)))"),
+        ):
+            path = work / name
+            source = path.read_text(encoding="utf-8")
+            assert source.splitlines().count(line) == 1, f"Missing retirement call site: {name}: {line}"
+            path.write_text(source.replace(line + "\n", ""), encoding="utf-8")
+        ledger = work / LEDGER
+        data = json.loads(ledger.read_text(encoding="utf-8"))
+        data["gradle"] = [entry for entry in data["gradle"]
+                          if not entry["path"].startswith("business/dynamic-browsing/")]
+        ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        workflow = work / ".github/workflows/android-build.yml"
+        source = workflow.read_text(encoding="utf-8")
+        source = re.sub(r" :dynamic-browsing:[A-Za-z0-9_]+(?: --rerun)?", "", source)
+        source = "".join(line for line in source.splitlines(keepends=True)
+                         if "business/dynamic-browsing/build/" not in line)
+        start = source.index("      - name: DB isolated retirement build and regression")
+        end = source.index("      - name: PM isolated retirement build and regression", start)
+        workflow.write_text(source[:start] + source[end:], encoding="utf-8")
+        run(work, "git", "add", "-A")
+        residue = re.compile(r"com[./]freedom[./]business[./]dynamicbrowsing|\b(?:DynamicBrowsingBusiness|createDynamicBrowsingBusiness)\b|:dynamic-browsing")
+        for name in tracked_paths(work):
+            file = work / name
+            if name.startswith(("docs/", "tools/architecture/")) or test_source(name):
+                continue
+            if file.is_file() and file.suffix in {".kt", ".java", ".xml", ".gradle", ".kts", ".yml"}:
+                assert not residue.search(file.read_text(encoding="utf-8")), f"Dynamic retirement residue: {name}"
+        run(work, sys.executable, "-m", "unittest", "discover", "-s", "tools/architecture", "-p", "test_*.py", "-v")
+        run(work, sys.executable, "tools/architecture/verify.py")
+        tasks = sorted({f":{Path(module).name}:{report.split('/')[-1]}"
+                        for entry in data["gradle"]
+                        for module, report in [entry["report"].split("/build/", 1)]})
+        run(work, "gradle", "--no-daemon", "--build-cache",
+            f"-PfreedomOcrCacheDir={Path.home() / '.cache/freedom-ocr'}",
+            *tasks, ":app:assembleDebug", ":ocr-plugin:assembleDebug")
+        run(work, sys.executable, "tools/architecture/verify.py", "--gradle-results")
+        apk = work / "app/build/outputs/apk/debug/app-debug.apk"
+        run(work, sys.executable, "tools/architecture/verify.py", "--apk", str(apk))
+        with zipfile.ZipFile(apk) as archive:
+            dex = [name for name in archive.namelist() if re.fullmatch(r"classes\d*\.dex", name)]
+            assert dex, "No DEX evidence"
+            for name in dex:
+                assert b"Lcom/freedom/business/dynamicbrowsing/" not in archive.read(name), name
+        print("DB_RETIREMENT_PASS: source removal, retained regression and real APK", flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="db-retirement-") as temp:
+        scratch = Path(temp) / "worktree"
+        run(root, "git", "worktree", "add", "--detach", str(scratch), "HEAD")
+        try:
+            assert scratch.resolve() != root.resolve()
+            retire(scratch)
+        finally:
+            run(root, "git", "worktree", "remove", "--force", str(scratch))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gradle-results", action="store_true")
+    parser.add_argument("--compile-boundary-probe", action="store_true")
+    parser.add_argument("--dynamic-retirement", action="store_true")
     parser.add_argument("--apk", type=Path, help="Verify the actual merged accessibility service in a built APK")
     args = parser.parse_args()
+    if args.dynamic_retirement:
+        dynamic_retirement_probe(ROOT)
+        return 0
+    if args.compile_boundary_probe:
+        compile_boundary_probe(ROOT)
+        return 0
     if args.apk is not None:
         assert_accessibility_manifest(apk_manifest(args.apk), merged=True)
         print("Merged APK accessibility manifest passed")
