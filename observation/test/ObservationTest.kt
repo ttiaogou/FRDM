@@ -47,6 +47,61 @@ class ObservationTest {
     private fun record(message: String = "safe summary", level: ObservationLevel = ObservationLevel.INFO) =
         ObservationRecord(level, "app.lifecycle", "started", ObservationResult.SUCCESS, message = message, nonSensitiveContentConfirmed = true)
 
+    @Test fun rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes() {
+        val root = Files.createTempDirectory("obs-node-roll").toFile()
+        val observation = Observation(root, FakeClock())
+        fun awaitWritten(count: Long) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (observation.stats().processed < count && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(observation.stats().processed >= count)
+        }
+        try {
+            for (i in 1..36) {
+                val fact = ObservationRecord(ObservationLevel.INFO, "runtime.foundation", "PAGE_SNAPSHOT",
+                    if (i == 36) ObservationResult.UNKNOWN else ObservationResult.SUCCESS,
+                    reason = if (i == 36) "BUDGET_NODES" else null,
+                    correlation = ObservationCorrelation(runId = "run-1", generation = 1,
+                        pageIdentity = "page-$i", windowIdentity = "window-3"),
+                    attributes = mapOf("window_revision" to i.toString()),
+                    nonSensitiveContentConfirmed = true)
+                val accepted = observation.submit(fact, nodes = {
+                    com.freedom.observation.api.ObservationFaultNode(
+                        "android.view.View", null, com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10),
+                        true, false, emptyList(), false, false, true, false, false, false, false,
+                        null, null, null, null, text = "page $i")
+                }) as ObservationSubmission.Accepted
+                assertNull(accepted.incidentId)
+                awaitWritten(i.toLong())
+            }
+            val normal = File(root, "normal")
+            assertEquals(32, normal.listFiles().orEmpty().count { it.name.contains("--nodes-") })
+            assertEquals(32, normal.listFiles().orEmpty().count { it.name.startsWith("attachment-") })
+            assertTrue(normal.listFiles().orEmpty().sumOf { it.length() } <= 4L * 1024 * 1024)
+            assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
+            val done = CountDownLatch(1)
+            val exported = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            observation.export { exported.set(it); done.countDown() }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            val result = exported.get()
+            assertEquals(ObservationExportStatus.SUCCESS, result.status)
+            ZipFile(checkNotNull(result.file)).use { zip ->
+                val events = archiveLines(zip).map(ObservationCodec::decode)
+                assertEquals((5..36).map { "page-$it" }, events.map { it.correlation.pageIdentity })
+                assertEquals("BUDGET_NODES", events.last().reason)
+                assertTrue(events.all { it.incident == null && it.attachments.single().availability == AttachmentAvailability.AVAILABLE })
+                val last = events.last().attachments.single()
+                val json = zip.getInputStream(zip.getEntry(checkNotNull(last.path))).bufferedReader().use { it.readText() }
+                assertTrue(json.contains("page 36"))
+            }
+            assertTrue(result.confirmSaved())
+            assertTrue(normal.listFiles().orEmpty().none { it.name.startsWith("attachment-") || it.name.contains("--nodes-") })
+        } finally {
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun explicitFaultEvidencePreservesOutcomeAndReadsOnce() {
         val dir = Files.createTempDirectory("obs-admission-evidence").toFile()
         try {

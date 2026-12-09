@@ -87,6 +87,7 @@
       "report": "observation/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.observation.ObservationTest",
       "cases": [
+        "rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes",
         "explicitFaultEvidencePreservesOutcomeAndReadsOnce",
         "faultNodeTreePreservesLabelsHierarchyAndSensitiveFieldBoundary",
         "generatedIncidentUuidDoesNotBecomeSensitivePhoneText",
