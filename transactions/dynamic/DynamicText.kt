@@ -3,6 +3,7 @@ package com.freedom.transactions.dynamic
 import android.os.SystemClock
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.ocr.OcrRecognition
+import com.freedom.ocr.OcrPluginException
 import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.PageSnapshot
@@ -18,7 +19,8 @@ internal class DynamicText(
         auth: ChildAuthorization,
         page: PageSnapshot,
         body: List<ReadingTextSample>,
-        comments: List<ReadingTextSample>
+        comments: List<ReadingTextSample>,
+        onFailure: (String) -> Unit
     ): Pair<Int?, Int?> {
         val reader = capture
         val recognizer = ocr
@@ -38,27 +40,59 @@ internal class DynamicText(
             }
             // Native text is authoritative where available; never OCR those samples.
             samples.mapNotNull { it.text }.forEach { add(characters(it)) }
-            if (reader == null || recognizer == null || recognitionFailed) return total.takeIf { known }
+            if (samples.none { it.text == null }) return total.takeIf { known }
+            if (reader == null || recognizer == null) {
+                onFailure(if (reader == null) "DYNAMIC_CAPTURE_UNAVAILABLE" else "DYNAMIC_OCR_UNAVAILABLE")
+                return total.takeIf { known }
+            }
+            if (recognitionFailed) return total.takeIf { known }
             for (sample in samples.asSequence().filter { it.text == null }.take(4)) {
-                if (elapsedMs() >= deadline || !reader.isPageCurrent(auth, page)) break
+                if (elapsedMs() >= deadline) {
+                    onFailure("DYNAMIC_OCR_PREPARATION_TIMEOUT")
+                    break
+                }
+                // Source validation belongs to the screenshot provider.
+                val captured = try {
+                    reader.capturePage(auth, page, sample.bounds)
+                } catch (_: RuntimeException) {
+                    onFailure("DYNAMIC_CAPTURE_PLATFORM_ERROR")
+                    continue
+                }
+                val frame = when (captured) {
+                    is AccessibilityReadResult.Success -> captured.value
+                    is AccessibilityReadResult.Partial -> {
+                        captured.value.close()
+                        onFailure("DYNAMIC_CAPTURE_${captured.reason.name}")
+                        continue
+                    }
+                    is AccessibilityReadResult.Rejected -> {
+                        val stage = captured.captureStage?.name
+                        onFailure(listOfNotNull("DYNAMIC_CAPTURE", stage, captured.reason.name).joinToString("_"))
+                        continue
+                    }
+                }
                 try {
-                    val frame = (reader.capturePage(auth, page, sample.bounds) as? AccessibilityReadResult.Success)?.value
-                        ?: continue
                     frame.use {
-                        if (elapsedMs() >= deadline || !reader.isPageCurrent(auth, page)) return@use
+                        // Detached pixels remain valid OCR input even if the page changes.
                         val lines = recognizer.recognize(
                             it.bitmap, requestDeadlineElapsedMs = deadline,
-                            diagnosticScope = auth.diagnosticScope,
-                            isRequestCurrent = { reader.isPageCurrent(auth, page) }
+                            correlationId = "dynamic-${page.generation.value}-${page.version}",
+                            diagnosticScope = auth.diagnosticScope
                         )
                         if (reader.isPageCurrent(auth, page) && elapsedMs() < deadline) {
                             val accepted = lines.filter { line -> line.confidence.isFinite() && line.confidence >= .65f }
                             if (accepted.isNotEmpty()) add(accepted.sumOf { line -> characters(line.text) })
                         }
                     }
-                } catch (_: Exception) {
-                    // The shared OCR owner records the actual failure and owns reconnection.
-                    // Do not start a new binding/retry sequence for every crop in this batch.
+                } catch (failure: Exception) {
+                    val reason = when (failure) {
+                        is OcrPluginException -> failure.failureKind.name
+                        is java.util.concurrent.CancellationException -> "REQUEST_CANCELLED"
+                        else -> "UNEXPECTED_EXCEPTION"
+                    }
+                    onFailure("DYNAMIC_OCR_$reason")
+                    // A recognition exception ends this bounded batch, not access
+                    // to the independent recognition capability.
                     recognitionFailed = true
                     break
                 }

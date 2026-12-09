@@ -22,7 +22,6 @@ class UiHost(
     private val onFloatingChanged: (Boolean) -> Unit,
     private val onUiEvent: (String, Boolean, String) -> Unit,
     private val onOcrImagePicker: () -> Boolean,
-    private val allowOcrActivityWake: () -> Boolean,
 ) : FrameLayout(context) {
     private lateinit var homePage: HomePage
     private var currentPage: android.view.View? = null
@@ -113,7 +112,7 @@ class UiHost(
                 if (settingsMenu === closed) settingsMenu = null
             },
             onFloatingChanged = onFloatingChanged,
-            onDestination = { destination, userInitiated ->
+            onDestination = { destination ->
                 when (destination) {
                     MenuDestination.AI_MODEL -> AiModelPage(
                         context,
@@ -127,10 +126,9 @@ class UiHost(
                             (context.applicationContext as com.freedom.FreedomApplication).ocrManager,
                             com.freedom.ocr.OcrPluginInstaller(context, com.freedom.BuildConfig.OCR_PLUGIN_CATALOG_URL),
                             onOcrImagePicker,
-                            allowOcrActivityWake,
                         )
                         ocrScreens = screens
-                        screens.managerContent(allowWake = userInitiated)
+                        screens.managerContent()
                     }
                 }
             },

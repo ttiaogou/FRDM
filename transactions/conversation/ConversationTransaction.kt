@@ -143,7 +143,7 @@ fun createConversationTransaction(
     selected: ConversationEntry,
     request: MessageRequest,
     createMessage: (MessageTarget) -> MessageTransaction,
-    createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>) -> DynamicDetailTransaction =
+    createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(runtime, null, null, source, locate) }
 ): ConversationTransaction = ConversationTransactionImpl(runtime, selected, request, createMessage, createDetail)
 
@@ -152,7 +152,7 @@ internal class ConversationTransactionImpl(
     private val selected: ConversationEntry,
     private val request: MessageRequest,
     private val createMessage: (MessageTarget) -> MessageTransaction,
-    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>) -> DynamicDetailTransaction
+    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction
 ) : ConversationTransaction {
     override val id = "conversation-" + UUID.randomUUID()
     override val needsPageText = true

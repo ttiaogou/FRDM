@@ -40,8 +40,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.Future
-import java.util.concurrent.FutureTask
-import java.util.concurrent.TimeUnit
 
 /** OCR UI uses the process-owned Manager for both management and foreground image tests. */
 class OcrPreviewScreens(
@@ -49,7 +47,6 @@ class OcrPreviewScreens(
     private val manager: OcrManagement,
     private val installer: OcrPluginInstaller,
     private val onImagePicker: () -> Boolean,
-    private val allowActivityWake: () -> Boolean,
 ) {
     private val activity = context as Activity
     private val appContext = context.applicationContext
@@ -95,10 +92,7 @@ class OcrPreviewScreens(
         val uninstallablePackages: Set<String>,
     )
 
-    private fun refreshManager(
-        loadCatalog: Boolean,
-        allowWake: Boolean = false
-    ) {
+    private fun refreshManager(loadCatalog: Boolean) {
         if (disposed || managerView?.isAttachedToWindow != true) return
         val token = ++managerGeneration
         managerScanGeneration = token
@@ -106,12 +100,7 @@ class OcrPreviewScreens(
         managerStatus?.text = "正在读取已安装插件和发行目录…"
         worker.submit {
             val report = runCatching {
-                manager.discoverInstalledPluginsWithDiagnostics(allowActivityWake = {
-                    allowWake &&
-                        canWakeFromFocusedWindow {
-                            isManagerCurrent(token) && managerView?.hasWindowFocus() == true
-                        }
-                }, correlationId = newOcrUiCorrelation())
+                manager.discoverInstalledPluginsWithDiagnostics(correlationId = newOcrUiCorrelation())
             }.getOrElse { failure ->
                 OcrPluginDiscoveryReport(
                     emptyList(), 0, 0, 0, false,
@@ -144,24 +133,6 @@ class OcrPreviewScreens(
     private fun isManagerCurrent(token: Long): Boolean =
         !disposed && token == managerGeneration && managerView?.isAttachedToWindow == true
 
-    // The host probes on a worker; the actual foreground view and its generation are UI-owned.
-    // A stalled/detached/background window must not authorize an Activity launch.
-    private fun canWakeFromFocusedWindow(isCurrentFocusedWindow: () -> Boolean): Boolean {
-        val check = FutureTask<Boolean> {
-            !disposed && allowActivityWake() && isCurrentFocusedWindow()
-        }
-        if (!mainHandler.post(check)) return false
-        return try {
-            check.get(500, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        } catch (_: Exception) {
-            false
-        } finally {
-            check.cancel(false)
-        }
-    }
 
     private fun renderManager(snapshot: ManagerSnapshot) {
         val rows = pluginRows ?: return
@@ -181,8 +152,7 @@ class OcrPreviewScreens(
             addPluginRow(
                 title = entry?.title?.takeIf { it.isNotBlank() } ?: installed.packageName,
                 detail = buildString {
-                    append("已安装 ${installed.versionName} · ")
-                    append(if (installed.enabled) "已启用" else "已禁用")
+                    append("已验证安装 ${installed.versionName} · 服务可用")
                     entry?.latestRelease?.let { release ->
                         val currentCode = snapshot.installedVersions[installed.packageName]
                         if (currentCode != null && release.versionCode > currentCode) append(" · 可更新至 ${release.versionName}")
@@ -247,25 +217,7 @@ class OcrPreviewScreens(
         rows.addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)))
     }
 
-    private fun runManagerAction(
-        action: () -> Unit,
-        onComplete: () -> Unit
-    ) {
-        if (disposed || operationBusy) return
-        operationBusy = true
-        worker.submit {
-            val result = runCatching(action)
-            mainHandler.post {
-                operationBusy = false
-                if (disposed || activity.isFinishing || activity.isDestroyed) return@post
-                result.fold(onSuccess = { onComplete() }, onFailure = { failure ->
-                    pluginActionStatus?.text = failure.message ?: failure.javaClass.simpleName
-                })
-            }
-        }
-    }
-
-    fun managerContent(allowWake: Boolean): View {
+    fun managerContent(): View {
         val root = vertical(context).apply {
             setPadding(context.dp(18), context.dp(12), context.dp(18), context.dp(14))
         }
@@ -307,7 +259,7 @@ class OcrPreviewScreens(
                     showTest()
                 }
                 val refresh = actionButton("刷新", pale = true) {
-                    refreshManager(loadCatalog = true, allowWake = true)
+                    refreshManager(loadCatalog = true)
                 }
                 addView(test, LinearLayout.LayoutParams(0, context.dp(44), 1f))
                 addView(refresh, LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) })
@@ -318,7 +270,7 @@ class OcrPreviewScreens(
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) {
                 view.removeOnAttachStateChangeListener(this)
-                refreshManager(loadCatalog = true, allowWake = allowWake)
+                refreshManager(loadCatalog = true)
             }
 
             override fun onViewDetachedFromWindow(view: View) = Unit
@@ -552,11 +504,7 @@ class OcrPreviewScreens(
         updateTestControls()
         operation = worker.submit {
             val result = runCatching {
-                manager.preflight(allowActivityWake = {
-                    canWakeFromFocusedWindow {
-                        isTestCurrent(token) && operationBusy && testDialog?.window?.decorView?.hasWindowFocus() == true
-                    }
-                }, correlationId = correlation)
+                manager.preflight(correlationId = correlation)
             }
             mainHandler.post {
                 if (!isTestCurrent(token)) return@post
@@ -592,12 +540,6 @@ class OcrPreviewScreens(
                         ownedBitmap,
                         OcrOptions(),
                         correlationId = correlation,
-                        allowActivityWake = {
-                            canWakeFromFocusedWindow {
-                                isTestCurrent(token) && recognizing && testDialog?.window?.decorView?.hasWindowFocus() == true
-                            }
-                        },
-                        isRequestCurrent = { !disposed && testGeneration == token },
                         cancellation = cancellation,
                     )
                 )
@@ -692,7 +634,7 @@ class OcrPreviewScreens(
         pluginActionStatus = label(
             context,
             buildString {
-                if (installed != null) append("已验证安装 ${installed.versionName} · ${if (installed.enabled) "已启用" else "已禁用"}")
+                if (installed != null) append("已验证安装 ${installed.versionName} · 服务可用")
                 else if (installedVersion != null) append(installedOcrFailureDetail(installedVersion, snapshot?.report))
                 else append("当前未发现已验证安装。")
                 if (release != null) append("\n发行目录版本 ${release.versionName} (${release.versionCode})")
@@ -702,16 +644,6 @@ class OcrPreviewScreens(
             12f, UiColors.muted
         )
         root.addView(pluginActionStatus, LinearLayout.LayoutParams(-1, context.dp(72)))
-        if (installed != null) {
-            root.addView(
-                actionButton(if (installed.enabled) "禁用插件" else "启用插件", pale = true) {
-                    runManagerAction({ manager.setPluginEnabled(packageName, !installed.enabled) }) {
-                        closePluginActions(showManager = true)
-                    }
-                },
-                LinearLayout.LayoutParams(-1, context.dp(44)).apply { bottomMargin = context.dp(8) }
-            )
-        }
         if (release != null && (installedVersion == null || release.versionCode >= installedVersion)) {
             val action = when {
                 installedVersion == null -> "安装插件"

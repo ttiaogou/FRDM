@@ -80,7 +80,7 @@ fun createDynamicBrowsingBusiness(
 
 internal class DynamicBrowsingBusiness(
     private val runtime: PublicRuntime,
-    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>) -> DynamicDetailTransaction =
+    private val createDetail: ((PageSnapshot) -> Boolean, (PageSnapshot) -> List<ScreenBounds>?) -> DynamicDetailTransaction =
         { source, locate -> createDynamicDetailTransaction(runtime, null, null, source, locate) }
 ) : RuntimeBusiness {
     override val id = "dynamic-browsing"
@@ -107,7 +107,7 @@ internal class DynamicBrowsingBusiness(
     @Synchronized override fun admissionRejection(page: PageSnapshot): String? {
         observeVisit(page)
         if (ended == page.generation) return "ADMISSION_IDLE"
-        return if (DynamicFeed.read(page) != null) null else "DYNAMIC_HOME_UNCONFIRMED"
+        return if (DynamicFeed.matches(page)) null else "DYNAMIC_HOME_UNCONFIRMED"
     }
 
     @Synchronized override fun onPage(snapshot: PageSnapshot) = observeVisit(snapshot)
@@ -225,7 +225,7 @@ internal class DynamicBrowsingBusiness(
             if (active.result == null || !runtime.isCurrent(lease)) return active.child.execute(active.owner)
             val result = active.result ?: return null
             val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return null
-            if (!result.returnedToParent || !runtime.isPageCurrent(lease, page) || DynamicFeed.read(page) == null) return null
+            if (!result.returnedToParent || !runtime.isPageCurrent(lease, page) || !DynamicFeed.matches(page)) return null
             if (result.status == ChildResult.Status.COMPLETED) {
                 if (!acceptReturned(lease, active.chosen, result, page)) return null
             } else if (!runtime.release(lease, RuntimeRoundOutcome.DEFERRED)) return null
@@ -238,9 +238,15 @@ internal class DynamicBrowsingBusiness(
             is ListStep.Selected -> {
                 val feed = DynamicFeed.read(next.page) ?: return null
                 val child = createDetail(
-                    { DynamicFeed.read(it) != null },
-                    { page -> DynamicFeed.read(page)?.takeIf { it.shape == feed.shape }
-                        ?.cards?.singleOrNull { it.slot == next.card.slot }?.safeRegions.orEmpty() }
+                    DynamicFeed::matches,
+                    { page ->
+                        val current = DynamicFeed.read(page)
+                        when {
+                            current == null -> emptyList()
+                            current.shape != feed.shape -> null
+                            else -> current.cards.singleOrNull { it.slot == next.card.slot }?.safeRegions.orEmpty()
+                        }
+                    }
                 )
                 var holder: Flight? = null
                 val auth = runtime.authorizeChild(lease, next.page.version, child) { owner, result ->

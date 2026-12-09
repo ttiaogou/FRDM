@@ -210,6 +210,46 @@ class OcrPreviewScreensContractTest {
     }
 
     @Test
+    fun restoredBindingFactsSurviveExistingScopedObservationAndExport() {
+        val root = Files.createTempDirectory("ocr-binding-facts").toFile()
+        val observation = isolatedObservation(root)
+        try {
+            val facts = mapOf(
+                "service_exported" to "true", "service_enabled" to "true",
+                "package_enabled" to "true", "package_stopped" to "false",
+                "service_component" to "com.freedom.ocr.plugin/.OcrPluginService",
+                "registration_generation" to "g29", "apk_version_code" to "v987654321",
+                "apk_last_update_utc" to "2009-02-13T23:31:30.123Z",
+                "service_uid" to "uid10451", "service_process" to "com.freedom.ocr.plugin",
+                "service_permission" to OcrPluginContract.HOST_PERMISSION
+            )
+            val source = event("INFO", "OCR_BIND_ATTEMPT").copy(
+                requestId = "ocr-29", correlationId = "message-7-24-2",
+                diagnosticScope = "private-messages/7/" + "a".repeat(64),
+                hostFacts = facts
+            )
+            val records = ocrObservationRecords(source)
+            assertTrue(records.size > 1)
+            for (record in records) {
+                assertTrue(record.attributes.size <= 11)
+                assertEquals(source.requestId, record.correlation.requestId)
+                assertEquals("2", record.attributes["attempt"])
+                assertTrue(observation.submit(record) is com.freedom.observation.api.ObservationSubmission.Accepted)
+            }
+            val (persisted, manifest) = exportPersistedEvents(observation, records.size)
+            assertEquals("0", invalidInputs(manifest))
+            for ((key, value) in facts) {
+                assertTrue("$key missing in persisted evidence", persisted.any {
+                    it.contains("\"$key\":\"$value\"")
+                })
+            }
+        } finally {
+            observation.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy() {
         val root = Files.createTempDirectory("ocr-relative-timing").toFile()
         val observation = isolatedObservation(root)

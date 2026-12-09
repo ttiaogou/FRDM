@@ -59,8 +59,9 @@ class DynamicFeedTest {
         children: List<NodeSnapshot> = this.children, text: String? = this.text,
         bounds: ScreenBounds = this.bounds, selected: Boolean = this.selected,
         forward: Boolean? = this.canScrollForward, scrollable: Boolean = this.scrollable,
-        editable: Boolean = this.editable
-    ) = NodeSnapshot(className, viewId, text, contentDescription, bounds, visibleToUser, clickable, children,
+        editable: Boolean = this.editable, visible: Boolean = this.visibleToUser,
+        enabled: Boolean = this.enabled
+    ) = NodeSnapshot(className, viewId, text, contentDescription, bounds, visible, clickable, children,
         truncated, editable, enabled, password, longClickable, scrollable, selected, forward, canScrollBackward,
         focusable, hasClickAction)
 
@@ -110,6 +111,30 @@ class DynamicFeedTest {
         check(DynamicFeed.read(snapshot(wrongTab)) == null)
         check(DynamicFeed.confirmedDeparture(snapshot(wrongTab)))
         check(DynamicFeed.read(snapshot(fixture("feed"), partial = ReadRejection.BUDGET_NODES)) == null)
+    }
+
+    @Test fun homeIdentityDoesNotDependOnNavigationOrListUsability() {
+        val raw = fixture("feed")
+        val disabled = raw.transform { node ->
+            if (node.viewId?.substringAfterLast('/') in setOf("appbar_id", "tablayout_id",
+                    "maintab_bottom_container", "maintab_layout_nearby", "tab_title"))
+                node.copyNode(visible = false, enabled = false, bounds = ScreenBounds(0, 0, 0, 0))
+            else node
+        }
+        check(DynamicFeed.matches(snapshot(disabled)))
+        val hiddenList = disabled.transform { node ->
+            if (node.isList()) node.copyNode(visible = false, enabled = false) else node
+        }
+        check(DynamicFeed.matches(snapshot(hiddenList)))
+        check(DynamicFeed.read(snapshot(hiddenList)) == null)
+        val wrong = disabled.transform { node ->
+            if (node.viewId?.endsWith("/tab_title") == true)
+                node.copyNode(selected = node.text == "附近") else node
+        }
+        check(!DynamicFeed.matches(snapshot(wrong)))
+        check(DynamicFeed.confirmedDeparture(snapshot(wrong)))
+        check(!DynamicFeed.matches(snapshot(fixture("video"))))
+        check(!DynamicFeed.matches(snapshot(raw, partial = ReadRejection.BUDGET_NODES)))
     }
 
     @Test fun positiveRegionsExcludeIndependentControlsAndScaleWithEvidence() {
@@ -340,5 +365,4 @@ class DynamicFeedTest {
     }
 
     private fun NodeSnapshot.kindForTest(name: String) = className?.substringAfterLast('.') == name
-
 }

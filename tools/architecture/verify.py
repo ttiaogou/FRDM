@@ -169,7 +169,6 @@ def execution_public_symbols(path, source):
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginCapabilityKeys.kt": {"PluginCapabilityKeys"},
         "ocr-plugin-api/src/main/java/com/freedom/ocr/api/common/PluginInfo.kt": {"PluginInfo"},
         "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt": {"OcrPluginService"},
-        "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginWakeActivity.kt": {"OcrPluginWakeActivity"},
         "ocr-plugin/src/main/java/com/paddle/ocr/PaddleOCR.kt": {"PaddleOCR"},
         "ocr-plugin/src/main/java/com/paddle/ocr/engine/DetectionEngine.kt": {"DetectionEngine"},
         "ocr-plugin/src/main/java/com/paddle/ocr/engine/OCREngine.kt": {"OCREngine"},
@@ -237,6 +236,18 @@ def ocr_module_boundaries(root):
     if not present:
         return
     assert api.is_dir() and plugin.is_dir(), "OCR API and standalone plugin must be introduced together"
+    # The retired OCR-specific Activity launch must not re-enter the service-only contract.
+    retired = re.compile(r"\b(?:OcrPluginWakeActivity|ACTION_WAKE|allowActivityWake|allowOcrActivityWake|allowWake|wakePlugin|ocrProbeMayWake|ocrActivityWakeRejection|canWakeFromFocusedWindow|WAKE_RESULT|OCR_WAKE)\b|com\.freedom\.ocr\.plugin\.action\.WAKE")
+    for module in (api, plugin, host, root / "app"):
+        for path in (module / "src/main").rglob("*"):
+            if path.is_file() and path.suffix in {".kt", ".java", ".xml", ".aidl"}:
+                source = path.read_text(encoding="utf-8")
+                assert not retired.search(code_without_comments(source)), f"Retired OCR Activity activation: {path}"
+                assert not re.search(r"\b(?:OcrPluginSettingsStore|setPluginEnabled|shouldRetireOcrBindingOnDisable|ocr_plugin_manager)\b", code_without_comments(source)), \
+                    f"Retired FRDM OCR enablement switch: {path}"
+                if path.name in {"OcrPluginHost.kt", "OcrManager.kt"}:
+                    assert not re.search(r"\bstartActivity\s*\(", code_without_comments(source)), \
+                        f"OCR service owner must not launch an Activity: {path}"
     settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
     for module in (api.name, plugin.name):
         assert f'":{module}"' in settings, f"OCR module is not registered: {module}"
@@ -269,6 +280,11 @@ def ocr_module_boundaries(root):
         "OCR plugin must depend on the shared API"
     assert not re.search(r'project\s*\(\s*":(?:app|ocr|gesture|accessibility|observation)"', plugin_build), \
         "OCR plugin must not depend on host or business modules"
+    for path in (plugin / "src/main").rglob("*"):
+        if path.is_file() and path.suffix in {".kt", ".java"}:
+            source = code_without_comments(path.read_text(encoding="utf-8"))
+            assert not re.search(r"\b(?:killProcess|exitProcess|stopSelf|stopSelfResult|stopService|forceStopPackage|restartOcrPluginProcess)\s*\(|\bSystem\s*\.\s*exit\s*\(|\bRuntime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*(?:exit|halt)\s*\(", source), \
+                f"OCR plugin must not terminate its service or process: {path}"
     plugin_sources = sorted(p for p in plugin.rglob("*.kt") if "/src/main/" in p.as_posix())
     for path in plugin_sources:
         source = path.read_text(encoding="utf-8")
@@ -296,6 +312,8 @@ def ocr_module_boundaries(root):
             assert "com.freedom.BuildConfig" not in source, f"OCR host may not depend on app BuildConfig: {path}"
             assert not re.search(r"RunDiagnosticsManager|BusinessCycleOrigin|OcrObservationContext|RunLogLevel", source), \
                 f"OCR host retains old business diagnostics ownership: {path}"
+            assert not re.search(r"\bisRequestCurrent\b|\b(?:PageSnapshot|OperationAuthorization|CaptureRuntime)\b", code_without_comments(source)), \
+                f"OCR recognition must not depend on business page state: {path}"
         host_test = host / "src/test/java/com/freedom/ocr/OcrHostContractTest.kt"
         assert host_test.is_file(), "Missing OCR host security/contract tests"
         host_test_count = len(re.findall(r"@Test\b", host_test.read_text(encoding="utf-8")))
@@ -774,7 +792,7 @@ def transaction_boundary(root):
             assert imp.startswith(("com.freedom.transactions.", "com.freedom.runtime.api.",
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.",
                 "com.freedom.core.accessibility.gesture.", "com.freedom.input.api.", "com.freedom.message.api.",
-                "com.freedom.ai.api.", "com.freedom.conversation.api.")) or imp == "com.freedom.ocr.OcrRecognition" or (ownership == "dynamic" and imp.startswith("com.freedom.reading.")), \
+                "com.freedom.ai.api.", "com.freedom.conversation.api.")) or imp == "com.freedom.ocr.OcrRecognition" or (ownership == "dynamic" and imp.startswith("com.freedom.reading.")) or (path == module / "dynamic/DynamicText.kt" and imp == "com.freedom.ocr.OcrPluginException"), \
                 f"Transaction implementation dependency: {imp}"
         assert not re.search(r"\b(?:RuntimeBusiness|requestAdmission|AccessibilityAccess|AccessibilityClient|operateEditor|dispatchGesture|AndroidGestureSystem|GestureEngine|AtomicFile|SharedPreferences|openConnection|ExecutorService|ScheduledExecutorService)\b", source), "Public message child must not own admission, platform actions, storage or scheduling"
         if path == module / "dynamic/DynamicText.kt":
@@ -870,7 +888,6 @@ def independent_capability_boundary(root, paths):
         "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt",
     }
     observation_hosts = {RUNTIME_HOST, "app/src/main/java/com/freedom/MainActivity.kt"}
-    parser_paths = {"message/api/MessageParser.kt", "message/momo/MessageVisualOcr.kt"}
     for path in paths:
         file = root / path
         if Path(path).suffix not in {".kt", ".java"} or test_source(path) or not file.is_file():
@@ -892,7 +909,7 @@ def independent_capability_boundary(root, paths):
             "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {
                 "OcrRecognition": {"recognize"},
                 "OcrManagement : OcrRecognition": {"cancelRequest", "preflight", "discoverInstalledPluginsWithDiagnostics",
-                    "setPluginEnabled", "installedPluginVersionCode", "canUninstallPlugin"},
+                    "installedPluginVersionCode", "canUninstallPlugin"},
             },
         }
         for contract, methods in contracts.get(path, {}).items():
@@ -905,7 +922,6 @@ def independent_capability_boundary(root, paths):
             execution_public_symbols(path, source)
         hidden = {
             "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt": ("OcrPluginHost", "BoundOcrPlugin"),
-            "ocr/src/main/java/com/freedom/ocr/settings/OcrPluginSettingsStore.kt": ("OcrPluginSettingsStore",),
             "observation/api/Observation.kt": ("ObservationStats", "ObservationExitState", "ObservationRecovery"),
             "observation/event/ObservationEvent.kt": ("ObservationEvent",),
         }
@@ -949,11 +965,10 @@ def independent_capability_boundary(root, paths):
             else:
                 assert not re.search(r"\bstartBackgroundPreflight\b", source), f"OCR startup ownership bypass: {path}"
                 assert not re.search(r"\bOcrManager\b", source), f"OCR owner bypass: {path}"
-            if path not in parser_paths | {message_child, RUNTIME_HOST, "transactions/dynamic/DynamicText.kt", "transactions/dynamic/DynamicReadingTransaction.kt", "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"}:
-                assert not re.search(r"\bOcrRecognition\b", source), f"OCR recognition capability bypass: {path}"
+            # Detached-image recognition is public; owner/management/internals remain isolated.
             if path not in ocr_ui | {RUNTIME_HOST}:
                 assert not re.search(r"\b(?:OcrManagement|OcrPluginInstaller)\b", source), f"OCR management capability bypass: {path}"
-            assert not re.search(r"\b(?:OcrPluginHost|BoundOcrPlugin|OcrPluginSettingsStore)\b", source), f"OCR internal implementation bypass: {path}"
+            assert not re.search(r"\b(?:OcrPluginHost|BoundOcrPlugin)\b", source), f"OCR internal implementation bypass: {path}"
         if not path.startswith("observation/"):
             assert not re.search(r"\bObservation\s*\(", source), f"Duplicate observation owner: {path}"
             if path not in observation_hosts:
@@ -999,12 +1014,12 @@ def dynamic_browsing_boundary(root):
                     "com.freedom.transactions.dynamic.intersect", "com.freedom.transactions.dynamic.subtract",
                     "com.freedom.transactions.dynamic.valid", "com.freedom.transactions.dynamic.DynamicDetailTransaction",
                     "com.freedom.transactions.dynamic.createDynamicDetailTransaction"
-                } or (path.name == "DynamicBrowsingBusiness.kt" and imp == "com.freedom.ocr.OcrRecognition"), f"Dynamic browsing implementation dependency: {imp}"
+                } or imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrPluginException"}, f"Dynamic browsing implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Dynamic browsing cannot own platform, storage or scheduler"
         if path.name == "DynamicBrowsingBusiness.kt":
             code = re.sub(r"^import com\.freedom\.(?:runtime\.api\.CaptureRuntime|ocr\.OcrRecognition)\s*$", "", code, flags=re.M)
             code = re.sub(r"^fun createDynamicBrowsingBusiness\(\s*runtime: PublicRuntime,\s*capture: CaptureRuntime,\s*ocr: OcrRecognition\s*\): RuntimeBusiness = DynamicBrowsingBusiness\(runtime\)\s*\{\s*source, locate ->\s*createDynamicDetailTransaction\(runtime, capture, ocr, source, locate\)\s*\}", "", code, flags=re.M)
-        assert not re.search(r"^\s*import\s+android\.|\b(?:CaptureRuntime|OcrRecognition|capturePage)\b", code, re.M), "Only dynamic text adapter may read OCR crops"
+        assert not re.search(r"^\s*import\s+android\.|\b(?:CaptureRuntime|capturePage)\b", code, re.M), "Only dynamic text adapter may capture page crops"
     assert (module / "test/DynamicFeedTest.kt").is_file(), "Missing B03 dynamic list protection"
     for name in ("mixed-ad.tsv", "mixed-room.tsv"):
         assert (module / "test/fixtures" / name).is_file(), f"Missing anonymized feed sample: {name}"

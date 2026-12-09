@@ -411,6 +411,63 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "old business diagnostics ownership"):
             verify.ocr_module_boundaries(self.root)
 
+    def test_ocr_service_only_contract_rejects_retired_activity_activation(self):
+        self._ocr_host_fixture()
+        verify.ocr_module_boundaries(self.root)
+        for path, source in (
+            ("ocr-plugin/src/main/AndroidManifest.xml", '<activity android:name=".OcrPluginWakeActivity"/>'),
+            ("ocr-plugin-api/src/main/java/com/freedom/ocr/api/Retired.kt", 'const val ACTION_WAKE = "obsolete"'),
+            ("ocr/src/main/java/com/freedom/ocr/Retired.kt", 'fun bind(allowActivityWake: () -> Boolean) {}'),
+            ("app/src/main/java/com/freedom/ui/Retired.kt", 'val allowOcrActivityWake = true'),
+            ("ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt", 'fun connect() { context.startActivity(intent) }'),
+        ):
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(source, encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "Retired OCR Activity activation|must not launch an Activity"):
+                verify.ocr_module_boundaries(self.root)
+            candidate.unlink()
+
+    def test_ocr_internal_enablement_switch_cannot_return(self):
+        self._ocr_host_fixture()
+        verify.ocr_module_boundaries(self.root)
+        for path, source in (
+            ("ocr/src/main/java/com/freedom/ocr/settings/OcrPluginSettingsStore.kt", "internal class OcrPluginSettingsStore {}"),
+            ("ocr/src/main/java/com/freedom/ocr/Retired.kt", 'val preferences = "ocr_plugin_manager"'),
+            ("app/src/main/java/com/freedom/ui/Retired.kt", "manager.setPluginEnabled(packageName, false)"),
+            ("ocr/src/main/java/com/freedom/ocr/Retired.kt", "fun shouldRetireOcrBindingOnDisable() = true"),
+        ):
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(source, encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "Retired FRDM OCR enablement switch"):
+                verify.ocr_module_boundaries(self.root)
+            candidate.unlink()
+
+    def test_ocr_plugin_cannot_terminate_its_service_or_process(self):
+        self._ocr_fixture()
+        verify.ocr_module_boundaries(self.root)
+        for name, call in (
+            ("Retired.kt", "android.os.Process.killProcess(android.os.Process.myPid())"),
+            ("Retired.kt", "kotlin.system.exitProcess(1)"),
+            ("Retired.java", "System.exit(1);"),
+            ("Retired.java", "Runtime.getRuntime().halt(1);"),
+            ("Retired.kt", "stopSelf()"),
+            ("Retired.kt", "stopSelfResult(startId)"),
+            ("Retired.kt", "stopService(intent)"),
+        ):
+            candidate = self.root / "ocr-plugin/src/main/java/com/freedom/ocr/plugin" / name
+            candidate.write_text(call, encoding="utf-8")
+            with self.subTest(call=call):
+                with self.assertRaisesRegex(AssertionError, "must not terminate its service or process"):
+                    verify.ocr_module_boundaries(self.root)
+            candidate.unlink()
+
+    def test_ocr_host_rejects_external_page_state_callback(self):
+        self._ocr_host_fixture("fun recognize(isRequestCurrent: () -> Boolean) {}")
+        with self.assertRaisesRegex(AssertionError, "OCR recognition must not depend on business page state"):
+            verify.ocr_module_boundaries(self.root)
+
     def test_screenshot_uses_existing_platform_and_runtime_authority(self):
         path = self.root / "app/src/main/ForbiddenCapture.kt"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -534,7 +591,8 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.independent_capability_boundary(self.root, [path])
         allowed = {
             "transactions/message/MessageTransaction.kt": "val ai: AiReplyGenerator; val data: ConversationReplies; val ocr: OcrRecognition",
-            "business/example/Example.kt": "val visits: ConversationVisits",
+            "business/example/Example.kt": "val visits: ConversationVisits; val ocr: OcrRecognition",
+            "app/src/main/IndependentImageReader.kt": "val recognizer: OcrRecognition",
             "business/received-greetings/main/ReceivedGreetingsBusiness.kt": "val visits: VisitRounds; val round: VisitRoundCheckpoint",
             "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt": "val manager: OcrManagement",
             verify.RUNTIME_HOST: "ocrOwner.startBackgroundPreflight()",
@@ -561,10 +619,12 @@ class ModuleBoundariesTest(unittest.TestCase):
         candidate.write_text("class Store {}", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Unexpected public execution implementation"):
             verify.independent_capability_boundary(self.root, [path])
-        path = "ocr/src/main/java/com/freedom/ocr/settings/OcrPluginSettingsStore.kt"
+        path = "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt"
         candidate = self.root / path
         candidate.parent.mkdir(parents=True, exist_ok=True)
-        candidate.write_text("class OcrPluginSettingsStore {}", encoding="utf-8")
+        candidate.write_text("internal class OcrPluginHost {}\ninternal class BoundOcrPlugin {}", encoding="utf-8")
+        verify.independent_capability_boundary(self.root, [path])
+        candidate.write_text("class OcrPluginHost {}\ninternal class BoundOcrPlugin {}", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Internal implementation exposed"):
             verify.independent_capability_boundary(self.root, [path])
 
@@ -718,11 +778,14 @@ class ModuleBoundariesTest(unittest.TestCase):
             verify.dynamic_browsing_boundary(self.root)
         app.write_text(dependency, encoding="utf-8")
         source = module / "main/DynamicFeed.kt"
-        for code in ("import com.freedom.runtime.control.PublicRuntimeImpl", "import android.view.View", "val x = ScheduledExecutorService()", "import com.freedom.runtime.api.CaptureRuntime", "import com.freedom.ocr.OcrRecognition"):
+        for code in ("import com.freedom.runtime.control.PublicRuntimeImpl", "import android.view.View", "val x = ScheduledExecutorService()", "import com.freedom.runtime.api.CaptureRuntime"):
             source.write_text(code, encoding="utf-8")
             with self.subTest(code=code), self.assertRaises(AssertionError):
                 verify.dynamic_browsing_boundary(self.root)
 
+        source.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
+        source.write_text("import com.freedom.ocr.OcrRecognition", encoding="utf-8")
+        verify.dynamic_browsing_boundary(self.root)
         source.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
         # Removal must leave neither build references nor process entry calls.
         import shutil

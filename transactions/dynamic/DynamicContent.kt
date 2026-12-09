@@ -19,7 +19,8 @@ fun ScreenBounds.subtract(b: ScreenBounds): List<ScreenBounds> {
 }
 
 private fun NodeSnapshot.kind(name: String) = className?.substringAfterLast('.') == name
-private fun NodeSnapshot.usable() = visibleToUser && enabled && bounds.valid()
+private fun NodeSnapshot.visibleRegion() = visibleToUser && bounds.valid()
+private fun NodeSnapshot.usable() = visibleRegion() && enabled
 private fun NodeSnapshot.nodes(): Sequence<NodeSnapshot> = sequence {
     yield(this@nodes)
     for (child in children) yieldAll(child.nodes())
@@ -45,7 +46,7 @@ fun dynamicContentRegions(row: NodeSnapshot): List<ScreenBounds> {
     return targets.flatMap { target ->
         val region = target.bounds.intersect(body.bounds) ?: return@flatMap emptyList()
         // An independent child control has not been proved to be a reading target.
-        val blocked = target.nodes().drop(1).filter { it.usable() && it.control() && it !in targets }
+        val blocked = target.nodes().drop(1).filter { it.visibleRegion() && it.control() && it !in targets }
         blocked.fold(listOf(region)) { areas, node -> areas.flatMap { it.subtract(node.bounds) } }
     }
 }
@@ -66,7 +67,7 @@ fun dynamicObstacles(root: NodeSnapshot, list: NodeSnapshot, viewport: ScreenBou
     val outside = mutableListOf<ScreenBounds>()
     fun visit(node: NodeSnapshot) {
         if (node === list) return
-        if (node.usable() && node.control() && node.nodes().none { it === list }) {
+        if (node.visibleRegion() && node.control() && node.nodes().none { it === list }) {
             node.bounds.intersect(viewport)?.let(outside::add)
             return
         }

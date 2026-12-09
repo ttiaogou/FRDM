@@ -48,25 +48,22 @@ internal object DynamicReadingPage {
 
     fun read(page: PageSnapshot): ReadingSurface? {
         if (page.partialReason != null || !page.window.isActive ||
-            page.window.packageName != "com.immomo.momo" || !page.window.bounds.valid()) return null
+            page.window.packageName != "com.immomo.momo") return null
         val all = page.nodes.walk().toList()
         if (all.any { it.truncated }) return null
-        val visible = all.filter { it.visible() }
         val w = page.window.bounds
-        // Detail identity is independent of a currently executable close or scroll control.
-        if (visible.any { it.id("home_page_layout") && it.kind("ViewGroup") }) return null
+        // A selected feed is not a detail. The remaining recognizers use detached
+        // structural evidence, without visibility, enabled or geometric predicates.
+        if (all.any { it.id("home_page_layout") && it.kind("ViewGroup") }) return null
         fun named(id: String, kind: String? = null) =
-            visible.singleOrNull { it.id(id) && (kind == null || it.kind(kind)) }
+            all.singleOrNull { it.id(id) && (kind == null || it.kind(kind)) }
 
         val media = named("lua_global_media_view", "RelativeLayout")
-        val videoTabs = visible.filter { it.id("tab_title_lua") && it.kind("TextView") }
-        if (media != null && videoTabs.size >= 2 &&
-            videoTabs.any { it.selected && it.label() == "广场" } &&
-            visible.any { it.kind("ViewPager") && it.bounds.intersect(media.bounds) == media.bounds }) {
-            val toolbar = visible.singleOrNull { n ->
-                n.kind("ViewGroup") && n.children.any { it.kind("ImageView") } &&
-                    n.walk().any { it.id("tab_title_lua") } &&
-                    n.walk().any { it.id("root_btn") }
+        if (media != null && media.children.any { it.kind("View") } &&
+            all.any { it.kind("ViewPager") && it.walk().any { child -> child === media } }) {
+            val toolbar = all.singleOrNull { n ->
+                n.kind("ViewGroup") && n.children.firstOrNull()?.kind("ImageView") == true &&
+                    n.children.drop(1).any { child -> child.walk().any { it.id("tab_title_lua") } }
             }
             val close = toolbar?.children?.firstOrNull()?.takeIf { it.kind("ImageView") }?.safe(w)
             return ReadingSurface(ReadingKind.VIDEO, close, null)
@@ -75,10 +72,11 @@ internal object DynamicReadingPage {
         val top = named("include_feed_top", "FrameLayout")
         val pager = named("viewpager", "ViewPager")
         val functions = named("include_feed_function_layout", "LinearLayout")
-        if (top != null && pager != null && functions != null &&
-            top.walk().any { it.id("include_feed_tv_index") } &&
-            functions.walk().any { it.id("include_feed_comment_container") }) {
-            val close = top.walk().singleOrNull { it.id("include_feed_img_close") && it.kind("ImageView") }?.safe(w)
+        if (pager != null && pager.walk().any {
+                it.id("imagebrowser_iv_switcher") && it.kind("ViewSwitcher") &&
+                    it.children.any { child -> child.kind("ImageView") }
+            }) {
+            val close = named("include_feed_img_close", "ImageView")?.safe(w)
             val match = imageIndex.matchEntire(named("include_feed_tv_index")?.label().orEmpty())
             val current = match?.groupValues?.get(1)?.toIntOrNull()
             val total = match?.groupValues?.get(2)?.toIntOrNull()
@@ -88,12 +86,15 @@ internal object DynamicReadingPage {
             }
             val like = named("include_feed_tv_like")?.label()?.toIntOrNull()?.takeIf { it >= 0 }
             val info = named("image_info_view")
-            val overlay = named("comment_layout", "FrameLayout")
+            // The comment container also exists while collapsed. Its displayed
+            // panel state, unlike image identity, is a geometric UI-state fact.
+            val overlay = named("comment_layout", "FrameLayout")?.takeIf { it.visible() && it.bounds.intersect(w) != null }
             if (overlay != null) {
-                val list = overlay.walk().singleOrNull { it.id("list_view_feed_comment") && it.kind("RecyclerView") && it.visible() }
+                val list = overlay.walk().singleOrNull { it.id("list_view_feed_comment") && it.kind("RecyclerView") }
                 val input = overlay.walk().singleOrNull { it.id("feed_comment_input_layout") && it.visible() }
-                val region = safeViewport(list?.bounds?.intersect(w)?.intersect(overlay.bounds),
+                val readingRegion = safeViewport(list?.takeIf { it.visible() }?.bounds?.intersect(w)?.intersect(overlay.bounds),
                     listOfNotNull(input?.bounds))
+                val region = readingRegion.takeIf { list?.enabled == true && list.scrollable }
                 // The platform can mark rendered comment TextViews editable. Only the
                 // confirmed comment row's body qualifies for a read-only visual sample.
                 // Actual input fields and protected native text remain excluded.
@@ -108,27 +109,29 @@ internal object DynamicReadingPage {
                             !it.password && !it.clickable && it.focusable != true }
                 }?.toList().orEmpty()
                 val commentSamples = if (input == null) emptyList() else bodies.mapNotNull { node ->
-                    val bounds = region?.intersect(node.bounds) ?: return@mapNotNull null
+                    val bounds = readingRegion?.intersect(node.bounds) ?: return@mapNotNull null
                     if (input.bounds.intersect(bounds) != null) return@mapNotNull null
                     ReadingTextSample(bounds, node.text?.takeIf { !node.editable && it.isNotBlank() })
                 }.distinctBy { it.bounds }
                 val end = list?.walk()?.any { it.visible() && it.label() in setOf("没有更多评论了", "暂无评论") } == true
                 val headerCount = list?.walk()?.firstNotNullOfOrNull { commentCount(it.label()) }
                 return ReadingSurface(ReadingKind.IMAGE_COMMENTS, close, region,
-                    end || list?.canScrollForward == false, position,
+                    end || (list?.visible() == true && list.enabled && list.canScrollForward == false), position,
                     comments = commentSamples, images = total, commentCount = headerCount ?: count,
-                    likes = like, progress = projection(list, region))
+                    likes = like, progress = projection(list, readingRegion))
             }
-            val viewport = safeViewport(pager.bounds.intersect(w), listOfNotNull(top.bounds, info?.bounds, functions.bounds))
+            val exclusions = listOfNotNull(top, info, functions).filter { it.visible() }.map { it.bounds }
+            val viewport = safeViewport(pager.takeIf { it.visible() && it.enabled && it.scrollable }?.bounds?.intersect(w),
+                exclusions)
             val body = named("include_feed_text")?.let { textSamples(listOf(it), it.bounds.intersect(w)) }.orEmpty()
-            val comment = functions.walk().singleOrNull { it.id("include_feed_comment_container") && it.kind("LinearLayout") }?.safe(w)
+            val comment = named("include_feed_comment_container", "LinearLayout")?.safe(w)
             return ReadingSurface(ReadingKind.IMAGE, close, viewport, position = position, commentControl = comment,
                 body = body, images = total, commentCount = count, likes = like)
         }
 
-        // Actual ordinary-detail toolbar: back, avatar and author group, followed by
-        // follow/more controls in the enclosing header; the list shares their screen root.
-        val headers = visible.filter { n ->
+        // Ordinary detail lacks unique resource IDs in the observed samples:
+        // the author header and its sibling list under one frame identify the surface.
+        val headers = all.filter { n ->
             n.kind("ViewGroup") && n.children.size >= 3 &&
                 n.children[0].kind("ImageView") && n.children[1].kind("FrameLayout") &&
                 n.children[1].walk().any { it.kind("ImageView") } &&
@@ -136,36 +139,28 @@ internal object DynamicReadingPage {
         }
         val matches = mutableListOf<Triple<NodeSnapshot, NodeSnapshot, NodeSnapshot>>()
         for (header in headers) {
-            for (container in visible) {
+            for (container in all) {
                 if (!container.kind("FrameLayout")) continue
                 val headerHolder = container.children.singleOrNull { ch -> ch.walk().any { it === header } } ?: continue
-                // The actual header contains the author group plus the follow/more siblings.
-                if (headerHolder.walk().none { it.kind("TextView") && it.label() == "关注" } &&
-                    headerHolder.walk().none { it.kind("TextView") && it.label() == "已关注" }) {
-                    // Follow text may change. Require the stable direct sibling control structure.
-                    if (headerHolder.walk().none { n ->
-                            n.children.firstOrNull() === header && n.children.drop(1).any { it.kind("ImageView") }
-                        }) continue
-                }
                 val list = container.children.filter { it !== headerHolder && it.kind("ViewGroup") }
-                    .flatMap { it.children }.singleOrNull { it.kind("RecyclerView") && it.visible() } ?: continue
-                if (header.bounds.bottom > list.bounds.top + (header.bounds.bottom - header.bounds.top)) continue
+                    .flatMap { it.children }.singleOrNull { it.kind("RecyclerView") } ?: continue
                 matches += Triple(header, headerHolder, list)
             }
         }
         val (header, holder, list) = matches.singleOrNull() ?: return null
-        val screen = visible.singleOrNull { n -> n.children.any { it === holder } &&
+        val screen = all.singleOrNull { n -> n.children.any { it === holder } &&
             n.children.any { child -> child.children.any { it === list } } } ?: return null
         val outside = screen.children.filter { it !== holder && it.children.none { child -> child === list } }
-            .filter { it.visible() && it.control() }.map { it.bounds }
+            .filter { it.visible() && (it.clickable || it.longClickable || it.editable || it.hasClickAction == true) }.map { it.bounds }
         val relevant = list.walk().filter { it.visible() }.toList()
         val terminal = relevant.firstOrNull { it.label() in setOf("没有更多评论了", "暂无评论", "相似动态") }
         val limit = terminal?.bounds?.top ?: list.bounds.bottom
-        val readingArea = list.bounds.intersect(w)?.let {
-            ScreenBounds(it.left, maxOf(it.top, holder.bounds.bottom), it.right, minOf(it.bottom, limit))
+        val readingArea = list.takeIf { it.visible() }?.bounds?.intersect(w)?.let {
+            ScreenBounds(it.left, maxOf(it.top, holder.takeIf { h -> h.visible() }?.bounds?.bottom ?: it.top),
+                it.right, minOf(it.bottom, limit))
                 .takeIf(ScreenBounds::valid)
         }
-        val viewport = safeViewport(readingArea, outside)
+        val viewport = safeViewport(readingArea.takeIf { list.enabled && list.scrollable }, outside)
         val commentCount = relevant.firstNotNullOfOrNull { commentCount(it.label()) }
             ?: 0.takeIf { relevant.any { n -> n.label() == "暂无评论" } }
         val post = list.children.asSequence().flatMap { it.walk() }.firstOrNull { n ->
@@ -195,7 +190,7 @@ internal object DynamicReadingPage {
             }
         }
         return ReadingSurface(ReadingKind.ORDINARY, header.children.first().safe(w), viewport,
-            terminal != null || list.canScrollForward == false || !list.scrollable,
+            terminal != null || (list.visible() && list.enabled && list.canScrollForward == false),
             body = textSamples(bodyNodes, readingArea, outside),
             comments = textSamples(commentBodies, readingArea, outside),
             images = imageCount, commentCount = commentCount, likes = likes,

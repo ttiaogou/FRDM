@@ -36,7 +36,7 @@ class SettingsMenu(
     private val onUiEvent: (String, Boolean, String) -> Unit,
     private val onClosed: (SettingsMenu) -> Unit,
     private val onFloatingChanged: (Boolean) -> Unit,
-    private val onDestination: (MenuDestination, Boolean) -> View,
+    private val onDestination: (MenuDestination) -> View,
     private val onLeaveDestination: () -> Unit,
 ) : FrameLayout(context) {
     private val root = FrameLayout(context)
@@ -148,7 +148,7 @@ class SettingsMenu(
         val page = vertical(context).apply {
             addView(header(context, next), LinearLayout.LayoutParams(-1, context.dp(72)))
             addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)))
-            addView(onDestination(next, animate), LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(onDestination(next), LinearLayout.LayoutParams(-1, 0, 1f))
         }
         destination = next
         secondary = page
