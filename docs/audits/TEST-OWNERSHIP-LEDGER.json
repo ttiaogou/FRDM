@@ -89,6 +89,8 @@
       "suite": "com.freedom.observation.ObservationTest",
       "cases": [
         "rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes",
+        "rollingNodesContinueWhileExportSnapshotIsOpen",
+        "ordinaryLogEvidencePressureCannotEvictRollingNodes",
         "nodeWriterRetainsLatestPendingWhileLogsContinueAndExportKeepsLateNode",
         "repeatedNodeBytesSharePhysicalStorageAndSurviveRollingAndExportPrefixCleanup",
         "sharedNodeFreezeKeepsOtherOwnersAndRestartPreservesBothArchives",
