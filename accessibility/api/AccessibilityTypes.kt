@@ -43,7 +43,9 @@ data class NormalizedAccessibilityEvent(
     val connectionGeneration: Long,
     val configurationGeneration: Long,
     val contentChangeTypes: Int,
-    val invalidationOnly: Boolean = false
+    val invalidationOnly: Boolean = false,
+    // Source revision at normalization, not the subscriber's later delivery time.
+    val windowRevision: Long? = null
 )
 
 /** Detached screen coordinates; unlike IntArray, cannot be modified by callers. */

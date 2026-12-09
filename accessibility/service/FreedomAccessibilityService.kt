@@ -160,13 +160,13 @@ class FreedomAccessibilityService : AccessibilityService() {
             return
         }
 
-        windowRevision.incrementAndGet()
+        val revision = windowRevision.incrementAndGet()
         val normalized = NormalizedAccessibilityEvent(
             type, if (invalidationOnly) null else source,
             if (invalidationOnly) -1 else event.windowId,
             event.eventTime, sequence.incrementAndGet(), scope.connectionGeneration,
             scope.configurationGeneration, if (invalidationOnly) 0 else event.contentChangeTypes,
-            invalidationOnly
+            invalidationOnly, revision
         )
         dispatcher.dispatch(normalized) { connection.isCurrent(scope, authorization(this)) }?.let {
             report(AccessibilityDiagnosticKind.EVENT_OVERFLOW, stats = it)
