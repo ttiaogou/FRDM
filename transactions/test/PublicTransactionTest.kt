@@ -88,6 +88,24 @@ class PublicTransactionTest {
         assertNull(conflict.value)
     }
 
+    @Test fun capturedProfileIdentityAndDynamicCompletionRemainIndependent() {
+        val captured = ProfileResult(ProfileOutcome.CAPTURED, "12345678")
+        assertEquals(ChildResult.Status.COMPLETED, captured.completion().status)
+        for (status in listOf(ChildResult.Status.FAILED, ChildResult.Status.CANCELLED, ChildResult.Status.UNKNOWN)) {
+            val dynamic = ChildResult(status, true, "DYNAMIC_RESULT")
+            val result = ProfileResult(ProfileOutcome.CAPTURED, "12345678", dynamicResult = dynamic)
+            assertEquals(ProfileOutcome.CAPTURED, result.outcome)
+            assertEquals("12345678", result.contactId)
+            assertSame(dynamic, result.dynamicResult)
+            assertEquals(ChildResult.Status.FAILED, result.completion().status)
+            assertEquals("PROFILE_DYNAMICS_" + status.name, result.completion().reason)
+        }
+        val success = ProfileResult(ProfileOutcome.CAPTURED, "12345678",
+            dynamicResult = ChildResult(ChildResult.Status.COMPLETED, true))
+        assertEquals(ChildResult.Status.COMPLETED, success.completion().status)
+        assertEquals(ChildResult.Status.FAILED, ProfileResult(ProfileOutcome.CONFLICT).completion().status)
+    }
+
     @Test fun profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions() {
         val fixed = node("", "TextView", ScreenBounds(20, 620, 180, 660), "对话")
         val surface = checkNotNull(profileSurface(profile(fixed)))

@@ -202,6 +202,21 @@ class MessageParserTest {
         assertEquals(21, many.rows.count { it.status == RowStatus.OCR_REQUIRED })
     }
 
+    @Test fun unverifiedBodyAliasesCannotAdmitNativeText() {
+        for (id in listOf("message_text", "msg_text", "chat_content", "bubble_text")) {
+            val ordinary = MessageParser.parse(page(listOf(row(text = "未经证明", id = id))))
+            assertNull(ordinary.rows.single().textProjection)
+            val structured = MessageParser.parse(page(listOf(row(text = "未经证明",
+                hint = "message_layout_rightcontainer", id = id))))
+            val candidate = structured.rows.single()
+            assertEquals(RowStatus.OCR_REQUIRED, candidate.status)
+            assertNull(candidate.rawText)
+            assertNull(candidate.textProjection)
+            assertNotNull(candidate.ocrRegion)
+        }
+        assertEquals("你好", MessageParser.parse(page(listOf(row()))).rows.single().textProjection)
+    }
+
     @Test fun identityDoesNotDependOnTextRevisionOrFollowingRow() {
         val first = MessageParser.parse(page(listOf(row(text = "甲")))).rows.single()
         val second = MessageParser.parse(page(listOf(row(text = "乙"), row(220, "甲")), version = 2))

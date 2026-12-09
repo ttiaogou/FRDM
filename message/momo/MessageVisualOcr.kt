@@ -7,6 +7,8 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.api.*
 import com.freedom.message.separation.ContentSeparation
 import com.freedom.message.separation.ContentSeparation.Projection
+import com.freedom.message.momo.MomoMessages.contains
+import com.freedom.message.momo.MomoMessages.digest
 import com.freedom.ocr.OcrRecognition
 import com.freedom.ocr.OcrLineResult
 import com.freedom.runtime.api.PageSnapshot
@@ -253,19 +255,4 @@ internal object MessageVisualOcr {
         ).takeIf { it.right - it.left >= 8 && it.bottom - it.top >= 8 }
     }
 
-    private fun contains(
-        outer: ScreenBounds,
-        inner: ScreenBounds
-    ) = inner.left < inner.right &&
-        inner.top < inner.bottom &&
-        inner.left >= outer.left &&
-        inner.top >= outer.top &&
-        inner.right <= outer.right &&
-        inner.bottom <= outer.bottom
-
-    private fun digest(text: String) =
-        MessageDigest
-            .getInstance("SHA-256")
-            .digest(text.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
 }

@@ -292,6 +292,7 @@
         "nativeTextAndEmojiPreserveOriginalAndUnknownGraphicsNeverBecomeText",
         "classifiesScopedMediaWithoutReadingItsDecorationAsMessageText",
         "missingTextCreatesBoundedScreenCropAndDoesNotFakeOcrResult",
+        "unverifiedBodyAliasesCannotAdmitNativeText",
         "identityDoesNotDependOnTextRevisionOrFollowingRow",
         "nestedFormalBodyUsesOnlyUnambiguousStructuralEvidence",
         "clippingAndRowBudgetCannotProduceAConfirmedBody",
@@ -539,6 +540,7 @@
       "suite": "com.freedom.transactions.navigation.PublicTransactionTest",
       "cases": [
         "profileIdRequiresRealLabelOrObservedNameIconHierarchy",
+        "capturedProfileIdentityAndDynamicCompletionRemainIndependent",
         "profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions",
         "returnControlsRequirePageContextAndUniqueClickableTarget",
         "onlyExplicitNotDispatchedReopensAnActionStep",
@@ -558,6 +560,7 @@
       "cases": [
         "admissionUsesIndependentWorkspaceFingerprintsNotRowCompleteness",
         "unreadCountUsesOwnedBadgeAndFireCannotCreateUnread",
+        "unknownResourceNamesNeitherCreateNorVetoOwnedUnreadEvidence",
         "readBoundaryImmediatelyReversesEvenAtStartup",
         "unreadDirectionDoesNotDependOnRowIdentityOrActionability",
         "upperClippedRowDoesNotBlockBoundaryAndIsProcessedWhenExposed",

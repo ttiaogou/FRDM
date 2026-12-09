@@ -25,7 +25,8 @@ class PrivateMessagesBusinessTest {
     private fun row(y: Int, name: String = "联系人", preview: String = "消息", count: String? = "1",
                     fire: Boolean = false, user: Boolean = true, badgeVisible: Boolean = true,
                     timestamp: Boolean = !fire, truncated: Boolean = false,
-                    bounds: ScreenBounds = ScreenBounds(0, y, 400, y + 65)): NodeSnapshot {
+                    bounds: ScreenBounds = ScreenBounds(0, y, 400, y + 65),
+                    extra: List<NodeSnapshot> = emptyList()): NodeSnapshot {
         fun field(id: String, text: String, x: Int, top: Int) =
             node(id, "TextView", ScreenBounds(x, y + top, x + 70, y + top + 20), text)
         val fields = mutableListOf(
@@ -37,7 +38,7 @@ class PrivateMessagesBusinessTest {
         if (fire) fields += node("session_fire", "ImageView", ScreenBounds(290, y + 5, 325, y + 30))
         if (count != null) fields += node("chatlist_item_tv_status_new", "TextView",
             ScreenBounds(350, y + 5, 380, y + 25), count, visible = badgeVisible)
-        return node("item_layout", "FrameLayout", bounds, click = true, children = fields, truncated = truncated)
+        return node("item_layout", "FrameLayout", bounds, click = true, children = fields + extra, truncated = truncated)
     }
     private fun page(vararg rows: NodeSnapshot, version: Long = 1, time: Long = 1000,
                      forward: Boolean? = true, backward: Boolean? = true,
@@ -150,6 +151,24 @@ class PrivateMessagesBusinessTest {
         assertEquals(Badge(Unread.UNKNOWN), state(row(200, count = "异常")))
         assertEquals(Badge(Unread.UNKNOWN), state(row(200, count = "1", badgeVisible = false)))
     }
+    @Test fun unknownResourceNamesNeitherCreateNorVetoOwnedUnreadEvidence() {
+        val decoration = listOf("unread", "msg_count", "message_count", "msg_badge", "message_badge",
+            "new_msg", "new_message").map { key ->
+            node("decoration_$key", "TextView", ScreenBounds(150, 205, 200, 225), "9")
+        }
+        val unread = inbox(row(200, count = "3", extra = decoration))
+        assertEquals(Badge(Unread.UNREAD, 3), unread.rows.single().badge)
+        assertTrue(unread.hasPrivateUnread)
+        val read = inbox(row(200, count = null, extra = decoration))
+        assertEquals(Badge(Unread.READ, 0), read.rows.single().badge)
+        assertFalse(read.hasPrivateUnread)
+        val malformed = inbox(row(200, count = "异常", extra = decoration))
+        assertEquals(Badge(Unread.UNKNOWN), malformed.rows.single().badge)
+        val conflicting = decoration + node("chatlist_item_iv_status_point", "ImageView",
+            ScreenBounds(350, 205, 380, 225))
+        assertEquals(Badge(Unread.UNKNOWN), inbox(row(200, count = "3", extra = conflicting)).rows.single().badge)
+    }
+
     @Test fun completedRoundWaitsForChangedRowsOrBoundedRecheck() {
         val read = row(200, count = null)
         val completed = CompletedInbox(inbox(read, time = 1000))

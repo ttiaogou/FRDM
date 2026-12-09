@@ -154,8 +154,22 @@ internal enum class ProfileOutcome { CAPTURED, RETRYABLE, CONFLICT, MISSING, CAN
 internal class ProfileResult(
     val outcome: ProfileOutcome,
     val contactId: String? = null,
-    val returnedToParent: Boolean = false
-)
+    val returnedToParent: Boolean = false,
+    val dynamicResult: ChildResult? = null
+) {
+    /** The overall visit must not claim completed browsing when the dynamic child failed.
+     * Independently captured identity remains available to the direct parent. */
+    fun completion(): ChildResult {
+        val dynamicFailure = dynamicResult?.takeIf { it.status != ChildResult.Status.COMPLETED }
+        return ChildResult(
+            if (outcome == ProfileOutcome.CAPTURED && dynamicFailure == null)
+                ChildResult.Status.COMPLETED else ChildResult.Status.FAILED,
+            true,
+            if (dynamicFailure == null) "PROFILE_ID_" + outcome.name
+            else "PROFILE_DYNAMICS_" + dynamicFailure.status.name
+        )
+    }
+}
 
 /** Positive profile-tab evidence from the real tabs hierarchy, not the text node's coordinates. */
 internal data class PersonalTab(val count: Int, val bounds: ScreenBounds?, val selected: Boolean)
@@ -232,7 +246,10 @@ internal class ProfileTransaction(
         execute(auth)
     }
 
-    fun resultFor(auth: ChildAuthorization): ProfileResult? = readout.takeIf { authorization === auth }
+    fun resultFor(auth: ChildAuthorization): ProfileResult? =
+        readout?.takeIf { authorization === auth }?.let {
+            ProfileResult(it.outcome, it.contactId, dynamicResult = dynamicResult)
+        }
 
     fun execute(auth: ChildAuthorization): ProfileResult {
         if (Looper.myLooper() == Looper.getMainLooper() ||
@@ -321,11 +338,9 @@ internal class ProfileTransaction(
                         return ProfileResult(ProfileOutcome.RETRYABLE)
                     dynamicAuth = null
                     dynamicDone = true
-                    if (dynamicResult?.status != ChildResult.Status.COMPLETED)
-                        readout = ProfileResult(ProfileOutcome.RETRYABLE, readout?.contactId)
                 }
             }
-            val result = checkNotNull(readout)
+            val result = checkNotNull(resultFor(auth))
             if (result.outcome in setOf(ProfileOutcome.CONFLICT, ProfileOutcome.MISSING))
                 runCatching { runtime.reportPageFact(auth, "PROFILE_ID_" + result.outcome.name, faultConfirmed = false) }
             val returned = nav.returnTo(
@@ -333,14 +348,8 @@ internal class ProfileTransaction(
                 { it.window.windowId == profileWindow && profileSurface(it) != null }, origin
             )
                 ?: return result
-            val ok = runtime.completeChild(
-                auth, returned.version,
-                ChildResult(
-                    if (result.outcome == ProfileOutcome.CAPTURED) ChildResult.Status.COMPLETED else ChildResult.Status.FAILED,
-                    true, "PROFILE_ID_" + result.outcome.name
-                )
-            )
-            return ProfileResult(result.outcome, result.contactId, ok)
+            val ok = runtime.completeChild(auth, returned.version, result.completion())
+            return ProfileResult(result.outcome, result.contactId, ok, result.dynamicResult)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return ProfileResult(ProfileOutcome.CANCELLED)

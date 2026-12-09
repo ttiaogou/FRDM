@@ -18,7 +18,7 @@ internal object MomoMessages {
     private const val LIST = "message_chat_recycler_view"
     private const val GALLERY = "message_editor_gallery"
     private const val EDITOR = "message_ed_msgeditor"
-    private val bodies = setOf("message_tv_layouttextview", "message_text", "msg_text", "chat_content", "bubble_text")
+    private const val BODY = "message_tv_layouttextview"
     private val ignored = setOf(
         "message_tv_timestamp", "message_tv_noticemessage", "tv_show", "rd_tv_show",
         "tv_tips", "tv_desc", "tv_loading_tips"
@@ -63,7 +63,7 @@ internal object MomoMessages {
 
     private fun good(b: ScreenBounds) = b.left < b.right && b.top < b.bottom
 
-    private fun contains(
+    internal fun contains(
         a: ScreenBounds,
         b: ScreenBounds
     ) = good(a) &&
@@ -252,7 +252,7 @@ internal object MomoMessages {
         if (roots.isEmpty()) {
             // A complete row without positive payload evidence is outside the message sequence.
             // A misplaced formal payload is unresolved, not proof of a non-message.
-            if (entries.any { it.id in bodies || it.id in mediaIds } || notice.size > 1) return unresolved()
+            if (entries.any { it.id == BODY || it.id in mediaIds } || notice.size > 1) return unresolved()
             if (notice.size == 1) return build(
                 MessageKind.SYSTEM, RowStatus.CONFIRMED, ContentQuality.NOT_TEXT,
                 raw = notice.single().node.text
@@ -295,7 +295,7 @@ internal object MomoMessages {
         }
 
         fun payloadBranch(e: Entry) = bodyBranch(e)?.takeIf(::payloadPath)
-        val formal = entries.filter { it.id in bodies && payloadBranch(it) != null }
+        val formal = entries.filter { it.id == BODY && payloadBranch(it) != null }
         val mediaBodies = entries.mapNotNull { e ->
             val parents = payloadBranch(e) ?: return@mapNotNull null
             if (parents.none { resource(it) == CONTAINER }) return@mapNotNull null
@@ -303,7 +303,7 @@ internal object MomoMessages {
             e to kind
         }
         val possibleBody = entries.any { e ->
-            e.id in bodies ||
+            e.id == BODY ||
                 e.id in mediaIds &&
                 (
                     scoped(e)?.let { parents ->
@@ -329,7 +329,7 @@ internal object MomoMessages {
                     cls(e.node, "TextView") &&
                     e.node.children.isEmpty() &&
                     e.id !in ignored &&
-                    e.id !in bodies &&
+                    e.id != BODY &&
                     ids.size >= 3 &&
                     ids[0] == CONTENT &&
                     ids[1] in setOf("message_layout_leftcontainer", "message_layout_rightcontainer") &&
@@ -423,7 +423,7 @@ internal object MomoMessages {
         return crop.takeIf { it.right.toLong() - it.left >= 8 && it.bottom.toLong() - it.top >= 8 }
     }
 
-    private fun digest(value: String): String =
+    internal fun digest(value: String): String =
         MessageDigest
             .getInstance("SHA-256")
             .digest(value.toByteArray(Charsets.UTF_8))
