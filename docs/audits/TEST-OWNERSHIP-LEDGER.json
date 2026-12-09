@@ -187,6 +187,7 @@
       "cases": [
         "sharedNodeEvidenceAndOwnedDistribution",
         "failedReadInvalidatesOldPageAndRecoversFromEvent",
+        "failedNodeQueryRetainsVerifiedWindowAndOriginalPhase",
         "reconnectionReplacesSubscriptionAndRejectsOldLease",
         "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage",
         "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes"
@@ -212,7 +213,7 @@
         "automaticAdmissionEvaluatesEachBusinessOnlyOnce",
         "blockedBusinessDoesNotDelayPlatformRevocationOrPermitOverlappingSteps",
         "automaticAdmissionWaitingIsNotAFaultAndAuthorizedFaultStillCaptures",
-        "budgetWaitingBeforeAdmissionAndActualFaultEvidenceAfterAdmission",
+        "budgetWaitingDoesNotBecomeExecutionFailureAfterAdmission",
         "differentMainPageRevokesRootAndChildButUnknownPageDoesNot",
         "undispatchedAutomaticActionsUseBoundedRetryDespiteWindowEvents",
         "continuousDispatchDefersPageReadsUntilResult",

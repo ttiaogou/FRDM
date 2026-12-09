@@ -563,3 +563,4 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 施工基线 Main `08c2e71cfd46cf25390449e0957f142e2735fce1`，CI 48290666739 success；独立分支 `work/obs-r-20261209`。S1/S2 已确认故障窗口、原始证据、请求次数裁决、暂态查询分类及共享调用缺陷；S3 修改原入口、原运行层、宿主与观测实现，不修改动态页面识别及操作条件。
 - 业务提交自身快照，查询传递已证实窗口及实际阶段原因；明确取证请求不重新选活动窗口，不按次数跳过，不排队等待重新取证；原始节点附件使用原脱敏编码，实时截图/节点采集独立，容量不足及窗口未知如实记录。原任务授权、平台目标隔离、资源上限、导出及归档保护保留。
 - A03/A04/B05 原测试补充故障窗口切换、节点失败窗口传递、重复明确请求及原始节点附件；旧计数限制及租约误分类测试按批准契约替换，其他安全断言不变。候选 CI_PENDING、真机 NOT_RUN，未合入 Main；临时分支工作流触发配置不得合入 Main。
+- 候选 `fe204b2f` CI 48298358541：架构硬检测、全部 Gradle 测试、主程序/OCR APK 编译签名通过；测试归属核验因新增 `failedNodeQueryRetainsVerifiedWindowAndOriginalPhase` 未登记阻断（实际编译拒绝、正式发布未执行）。同步 A04 新增用例与 A03 契约更名 `budgetWaitingBeforeAdmissionAndActualFaultEvidenceAfterAdmission` → `budgetWaitingDoesNotBecomeExecutionFailureAfterAdmission`；不改生产、测试源码及门禁。复验 CI_PENDING，真机 NOT_RUN，不核销。
