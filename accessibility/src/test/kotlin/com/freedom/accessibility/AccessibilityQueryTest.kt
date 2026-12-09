@@ -122,18 +122,12 @@ class AccessibilityQueryTest {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
                 admission.run { AccessibilityReadResult.Success(2) })
-            // Exercise the same process-wide admission selection as the real service.
-            assertEquals(AccessibilityReadResult.Success(4),
-                admission.run(CapturePurpose.FAULT_EVIDENCE) {
+            // A business read cannot block screenshot admission; screenshots share one slot.
+            assertEquals(AccessibilityReadResult.Success(5),
+                admission.run(screenshotRequest = true) {
                     assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
-                        admission.run(CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(0) })
-                    assertEquals(AccessibilityReadResult.Success(5),
-                        admission.run(CapturePurpose.FAULT_EVIDENCE, screenshotRequest = true) {
-                            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
-                                admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(0) })
-                            AccessibilityReadResult.Success(5)
-                        })
-                    AccessibilityReadResult.Success(4)
+                        admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(0) })
+                    AccessibilityReadResult.Success(5)
                 })
         } finally { release.countDown(); worker.join(3000) }
         assertFalse(worker.isAlive)
@@ -141,17 +135,19 @@ class AccessibilityQueryTest {
         assertTrue(runCatching { admission.run<Int> { error("platform failure") } }.isFailure)
         assertEquals(AccessibilityReadResult.Success(3), admission.run { AccessibilityReadResult.Success(3) })
         assertEquals(AccessibilityReadResult.Success(6),
-            admission.run(CapturePurpose.FAULT_EVIDENCE) {
+            admission.run(screenshotRequest = true) {
                 assertEquals(AccessibilityReadResult.Success(7), admission.run { AccessibilityReadResult.Success(7) })
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+                    admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(0) })
                 AccessibilityReadResult.Success(6)
             })
         assertTrue(runCatching {
-            admission.run<Int>(CapturePurpose.FAULT_EVIDENCE) { error("evidence failure") }
+            admission.run<Int>(screenshotRequest = true) { error("screenshot failure") }
         }.isFailure)
         assertEquals(AccessibilityReadResult.Success(8),
-            admission.run(CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(8) })
+            admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(8) })
         assertEquals(AccessibilityReadResult.Success(9),
-            admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(9) })
+            admission.run { AccessibilityReadResult.Success(9) })
     }
 
     @Test fun foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot() {

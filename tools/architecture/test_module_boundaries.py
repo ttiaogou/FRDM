@@ -546,13 +546,18 @@ class ModuleBoundariesTest(unittest.TestCase):
         # Source-boundary regression; device pixels still require Android validation.
         root = Path(__file__).resolve().parents[2]
         query = (root / "accessibility/query/WindowQuery.kt").read_text(encoding="utf-8")
-        capture = query.split("    fun captureWindow(", 1)[1].split("    fun targetWindows(", 1)[0]
+        capture = query.split("    fun captureWindow(", 1)[1].split("    fun nodeSnapshot(", 1)[0]
         action = query.split("    fun validateActionWindow(", 1)[1].split("    private fun validateWindow(", 1)[0]
         self.assertIn("checkObstructions = false", capture)
         self.assertIn("checkObstructions = true", action)
         self.assertNotIn("validateActionWindow(", capture)
         self.assertNotIn("maskAreas", query)
         self.assertNotIn("scopedOverlay", query)
+        self.assertNotIn("fun targetWindows(", query)
+        api = (root / "accessibility/api/AccessibilityTypes.kt").read_text(encoding="utf-8")
+        fault = api.split("fun AccessibilityClient.readFaultScreenshot(", 1)[1]
+        for retired in ("activeWindow(", "targetWindows(", "nodeSnapshot("):
+            self.assertNotIn(retired, fault)
         reader = (root / "accessibility/screenshot/ScreenshotCapture.kt").read_text(encoding="utf-8")
         for retired in ("requiresDisplayScopeCheck", "intersectScreenshotBounds", "CapturePurpose", "maskAreas", "postMasks", "Canvas(", "Region("):
             self.assertNotIn(retired, reader)

@@ -9,7 +9,6 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.freedom.accessibility.api.*
 import com.freedom.accessibility.capture.captureNodeTree
 import com.freedom.accessibility.screenshot.captureScreenshot
-import java.util.Collections
 
 internal fun matchesTargetNode(
     packageName: String?,
@@ -115,7 +114,7 @@ internal class WindowQuery(
         }
     }
 
-    fun activeWindow(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<WindowSnapshot> {
+    fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
         val budget = ReadBudget()
         return withWindows { list ->
             val prefix = list.take(MAX_WINDOWS)
@@ -129,7 +128,7 @@ internal class WindowQuery(
             if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN)
             if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
             val value = snapshot(stamp(window))
-            if (purpose == CapturePurpose.BUSINESS && !verify(before, list.size, listOf(value.windowId)))
+            if (!verify(before, list.size, listOf(value.windowId)))
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             budget.result(value)
         }
@@ -249,26 +248,6 @@ internal class WindowQuery(
             validateWindow(expected, region, checkObstructions = false,
                 allowVisualization = false, faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE)
         }
-
-    fun targetWindows(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<List<WindowSnapshot>> {
-        val budget = ReadBudget()
-        return withWindows { list ->
-            val prefix = list.take(MAX_WINDOWS)
-            val before = prefix.map(::stamp)
-            val result = ArrayList<WindowSnapshot>()
-            if (list.size > MAX_WINDOWS) budget.mark(ReadRejection.BUDGET_EXCEEDED)
-            for (window in prefix) {
-                if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                if (!budget.timeAvailable()) break
-                val pkg = packageOf(window)
-                if (pkg == null) budget.mark(ReadRejection.WINDOW_PACKAGE_UNKNOWN)
-                else if (pkg == targetPackage) result += snapshot(stamp(window))
-            }
-            if (purpose == CapturePurpose.BUSINESS && !verify(before, list.size, result.map { it.windowId }))
-                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
-            budget.result(Collections.unmodifiableList(ArrayList(result)))
-        }
-    }
 
     fun nodeSnapshot(
         windowId: Int,

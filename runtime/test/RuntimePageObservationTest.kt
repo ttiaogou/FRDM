@@ -28,7 +28,7 @@ class RuntimePageObservationTest {
         var captureCall: ((() -> Boolean) -> AccessibilityReadResult<WindowImage>)? = null
         val capturePurposes = CopyOnWriteArrayList<CapturePurpose>()
         val captureTargets = CopyOnWriteArrayList<WindowSnapshot>()
-        val faultWindowQueries = AtomicInteger()
+        val activeWindowQueries = AtomicInteger()
         override fun captureWindow(expected: WindowSnapshot, expectedStatus: AccessibilityStatus, region: ScreenBounds,
                                    purpose: CapturePurpose, isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> {
             capturePurposes += purpose
@@ -45,17 +45,13 @@ class RuntimePageObservationTest {
             return AccessibilityReadResult.Success(AutoCloseable { closedSubscriptions.incrementAndGet() })
         }
         override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
-        override fun activeWindow(purpose: CapturePurpose): AccessibilityReadResult<WindowSnapshot> {
-            if (purpose == CapturePurpose.FAULT_EVIDENCE) faultWindowQueries.incrementAndGet()
+        override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+            activeWindowQueries.incrementAndGet()
             return failure?.let { AccessibilityReadResult.Rejected(it) } ?: AccessibilityReadResult.Success(window)
         }
         override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
             if (actionWindowAllowed && expected == window && actionAreaAllowed(area)) AccessibilityReadResult.Success(Unit)
             else AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
-        override fun targetWindows(purpose: CapturePurpose): AccessibilityReadResult<List<WindowSnapshot>> {
-            if (purpose == CapturePurpose.FAULT_EVIDENCE) faultWindowQueries.incrementAndGet()
-            return AccessibilityReadResult.Success(listOf(window))
-        }
         override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> {
             reads.incrementAndGet()
             assertEquals(window.windowId, windowId)
@@ -178,7 +174,7 @@ class RuntimePageObservationTest {
         val second = source.readFaultScreenshot(context, executor)
         assertEquals(unavailable, second.screenshot)
         assertEquals(listOf(target, target), source.captureTargets)
-        assertEquals(0, source.faultWindowQueries.get())
+        assertEquals(0, source.activeWindowQueries.get())
         assertEquals(0, source.reads.get())
 
         source.state = source.state.copy(authorization = AccessibilityAuthorization.NOT_GRANTED)

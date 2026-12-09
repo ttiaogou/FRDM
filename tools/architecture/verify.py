@@ -599,7 +599,7 @@ def accessibility(root):
     api = code_without_comments((root / ACC_API).read_text(encoding="utf-8"))
     for name, allowed in {
         "AccessibilityControl": {"status", "setTarget", "accessibilitySettingsComponent", "accessibilitySettingsIntent"},
-        "AccessibilityClient": {"status", "subscribe", "eventStats", "activeWindow", "targetWindows", "nodeSnapshot",
+        "AccessibilityClient": {"status", "subscribe", "eventStats", "activeWindow", "nodeSnapshot",
                                 "validateActionWindow", "accessEditor", "captureWindow"},
     }.items():
         match = re.search(r"\binterface\s+" + name + r"\s*\{([^{}]*)\}", api, re.S)
@@ -608,7 +608,9 @@ def accessibility(root):
     node_signature = re.search(r"\bfun\s+nodeSnapshot\s*\(([^)]*)\)", api, re.S)
     assert node_signature and "CapturePurpose" not in node_signature.group(1), "Fault node query capability must stay retired"
     screenshot_entry = api.split("fun AccessibilityClient.readFaultScreenshot(", 1)
-    assert len(screenshot_entry) == 2 and not re.search(r"\bnodeSnapshot\s*\(", screenshot_entry[1]), "Fault screenshot must not query a node tree"
+    assert len(screenshot_entry) == 2 and not re.search(r"\b(?:nodeSnapshot|activeWindow|targetWindows)\s*\(", screenshot_entry[1]), "Fault screenshot must not query or substitute a target window or node tree"
+    assert not re.search(r"\bfun\s+targetWindows\s*\(", api), "Retired window enumeration capability"
+    assert re.search(r"\bfun\s+activeWindow\s*\(\s*\)", api), "Active window lookup is not a fault screenshot capability"
     host = code_without_comments((root / RUNTIME_HOST).read_text(encoding="utf-8"))
     assert not re.search(r"\bnodeSnapshot\s*\(", host), "Observer host must not query node trees"
     owners = []

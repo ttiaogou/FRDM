@@ -319,7 +319,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 return AccessibilityReadResult.Rejected(ReadRejection.CALLER_THREAD)
             val service = scope.owner ?: return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
             val target = scope.target ?: return AccessibilityReadResult.Rejected(ReadRejection.NOT_CONFIGURED)
-            return queryAdmission.run(purpose, screenshotRequest) {
+            return queryAdmission.run(screenshotRequest) {
                 // The actual WindowQuery still checks topology, package and obstruction.
                 val revisionSource = if (topologyOnly) service.windowTopologyRevision else service.windowRevision
                 val revision = revisionSource.get()
@@ -343,16 +343,13 @@ class FreedomAccessibilityService : AccessibilityService() {
             }
         }
 
-        override fun activeWindow(purpose: CapturePurpose): AccessibilityReadResult<WindowSnapshot> =
-            read(purpose = purpose) { it.activeWindow(purpose) }
+        override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
+            read { it.activeWindow() }
 
         override fun validateActionWindow(
             expected: WindowSnapshot,
             area: ScreenBounds
         ): AccessibilityReadResult<Unit> = read(topologyOnly = true) { it.validateActionWindow(expected, area) }
-
-        override fun targetWindows(purpose: CapturePurpose): AccessibilityReadResult<List<WindowSnapshot>> =
-            read(purpose = purpose) { it.targetWindows(purpose) }
 
         override fun nodeSnapshot(
             windowId: Int,

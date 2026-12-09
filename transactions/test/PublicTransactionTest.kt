@@ -181,9 +181,7 @@ class PublicTransactionTest {
             override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                 AccessibilityReadResult.Success(AutoCloseable {})
             override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
-            override fun activeWindow(purpose: CapturePurpose): AccessibilityReadResult<WindowSnapshot> = AccessibilityReadResult.Success(initial.window)
-            override fun targetWindows(purpose: CapturePurpose): AccessibilityReadResult<List<WindowSnapshot>> =
-                AccessibilityReadResult.Success(listOf(initial.window))
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> = AccessibilityReadResult.Success(initial.window)
             override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> =
                 AccessibilityReadResult.Success(shown)
             override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
