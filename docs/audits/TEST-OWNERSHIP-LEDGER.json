@@ -55,8 +55,7 @@
       "suite": "com.freedom.ui.home.HomeInputValidationTest",
       "cases": [
         "emptyIntegerUsesZeroAndRejectsOverflow",
-        "packageNameFeedbackChecksOnlyTheEnteredFormat",
-        "greetingCardChangesOnlyOnDirectionalHorizontalSwipe"
+        "packageNameFeedbackChecksOnlyTheEnteredFormat"
       ],
       "reason": "Existing UI preview contract; fixed B/A categories do not explicitly cover standalone UI behavior. Preserve execution; ownership requires decision."
     },
@@ -576,34 +575,6 @@
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",
         "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
         "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime"
-      ]
-    },
-    {
-      "path": "business/received-greetings/test/GreetingListTest.kt",
-      "owner": "B02",
-      "report": "business/received-greetings/build/test-results/testDebugUnitTest",
-      "suite": "com.freedom.business.receivedgreetings.GreetingListTest",
-      "cases": [
-        "realListBindsSameRowAndDoesNotUseRecommendationCardsOrSummaryCount",
-        "historicalRowsAreReadAndActivityDoesNotUseGreetingClock",
-        "enabledConditionsAreInclusiveAndUnknownNeverBecomesZero",
-        "numericBadgeAndConflictingMarkersKeepSharedUnreadMeaning",
-        "normalRoundStopsAtFiveOrActualBottomAndZeroHasNoCountLimit",
-        "skippedReadAndFilteredRowsNeverOpenAndUnknownSendDoesNotCount",
-        "interruptedRoundRestoresOriginalFivePersonTargetAndCountsRemainingTwo",
-        "normalTraversalRestoresReadVisitWithoutPrioritySearchOrDuplicateSend",
-        "durableCountLostAcknowledgementReloadsWithoutOpeningAnotherConversation",
-        "pendingVisitNotEncounteredIsRetainedAndClosingRoundDoesNotRestart",
-        "changedPreviewRequiresVerifiedBindingAndUnboundOrAmbiguousNameIsNotRecovered"
-      ]
-    },
-    {
-      "path": "business/received-greetings/test/GreetingConfigurationTest.kt",
-      "owner": "B06",
-      "report": "business/received-greetings/build/test-results/testDebugUnitTest",
-      "suite": "com.freedom.business.receivedgreetings.GreetingConfigurationTest",
-      "cases": [
-        "savedValuesAreReadByNewConfigurationAndZeroRemainsUnlimited"
       ]
     }
   ],

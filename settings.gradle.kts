@@ -8,5 +8,3 @@ include(":reading")
 include(":dynamic-browsing")
 project(":dynamic-browsing").projectDir = file("business/dynamic-browsing")
 
-include(":received-greetings")
-project(":received-greetings").projectDir = file("business/received-greetings")
