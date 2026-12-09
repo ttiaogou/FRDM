@@ -193,6 +193,24 @@ class FreedomApplication : Application() {
             null
         }
         // Only the process host knows observation. The runtime remains removable/portable.
+        observation?.installSceneSource { origin, at, executor ->
+            val run = origin.generation
+            val task = origin.taskId
+            val transaction = origin.transactionId
+            val context = if (run != null && task != null && transaction != null)
+                runtimeImpl.observationSceneContext(run, task, transaction, at) else null
+            if (context == null) {
+                ObservationFaultScene(nodeReason = "ORIGIN_ENDED", screenshotReason = "ORIGIN_ENDED")
+            } else {
+                val scene = platform.readFaultScreenshot(context.first, executor).toObservationScene(context.second)
+                // A different task may have acquired the target during the asynchronous capture.
+                if (runtimeImpl.observationSceneContext(requireNotNull(run), requireNotNull(task),
+                        requireNotNull(transaction), at) == null) {
+                    scene.image?.close()
+                    ObservationFaultScene(nodeReason = "ORIGIN_ENDED", screenshotReason = "ORIGIN_ENDED")
+                } else scene
+            }
+        }
         runtimeImpl.installObservationSink { fact ->
             val source = observation ?: return@installObservationSink
             val attributes = mutableMapOf<String, String>()
@@ -203,6 +221,44 @@ class FreedomApplication : Application() {
             fact.childResultStatus?.let { attributes["child_result_status"] = it.name }
             fact.faultSeries?.let { attributes["fault_series"] = it }
             fact.faultBoundary?.let { attributes["fault_boundary"] = it }
+            // These are actual reservation, dispatch and result facts from the
+            // action owner, not a second timer or an interpretation of business progress.
+            if ((fact.actionId != null || fact.waitRequestId != null) && fact.transactionId != null) {
+                when (fact.kind) {
+                    RuntimeFactKind.ACTION_REQUESTED -> {
+                        attributes["wait_phase"] = "STARTED"
+                        attributes["wait_object"] = "GESTURE_RESULT"
+                        attributes["wait_reason"] = "ACTION_RESERVED"
+                    }
+                    RuntimeFactKind.ACTION_DISPATCHED -> {
+                        attributes["wait_phase"] = "CHANGED"
+                        attributes["wait_stage"] = "PLATFORM_DISPATCHED"
+                    }
+                    RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED -> {
+                        attributes["wait_phase"] = "CHANGED"
+                        attributes["wait_stage"] = "PLATFORM_CALLBACK_WAIT"
+                    }
+                    RuntimeFactKind.WAIT_STARTED -> {
+                        attributes["wait_phase"] = "STARTED"
+                        fact.waitObject?.let { attributes["wait_object"] = it }
+                        fact.reason?.let { attributes["wait_reason"] = it }
+                    }
+                    RuntimeFactKind.WAIT_ENDED -> {
+                        attributes["wait_phase"] = "ENDED"
+                        fact.reason?.let { attributes["wait_end_reason"] = it }
+                    }
+                    RuntimeFactKind.ACTION_RESULT -> {
+                        attributes["wait_phase"] = "ENDED"
+                        attributes["wait_end_reason"] = fact.reason?.takeIf { it.isNotBlank() } ?: fact.outcome.name
+                    }
+                    RuntimeFactKind.ACTION_SUBMISSION -> if (fact.reason == "ENGINE_REJECTED") {
+                        attributes["wait_phase"] = "ENDED"
+                        attributes["wait_end_reason"] = "ENGINE_REJECTED"
+                    }
+                    else -> Unit
+                }
+                fact.waitLimitMs?.let { attributes["wait_limit_ms"] = it.toString() }
+            }
             fact.obstruction?.let { blocked ->
                 attributes["blocked_window_id"] = blocked.windowId.toString()
                 attributes["blocked_window_type"] = blocked.windowType.toString()
@@ -213,7 +269,15 @@ class FreedomApplication : Application() {
                 attributes["blocked_visualization"] =
                     "title=${blocked.visualizationTitle};marker=${blocked.visualizationMarker};verified=${blocked.verifiedVisualization}"
             }
-            fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
+            fact.unknownEvent?.let { event ->
+                attributes["event_origin"] = "UNKNOWN"
+                attributes["event_type"] = event.eventType.toString()
+                attributes["event_uptime_ms"] = "ms${event.eventTimeMillis}"
+                event.windowRevision?.let { attributes["event_revision"] = it.toString() }
+            }
+            fact.pageSnapshot?.takeIf {
+                fact.kind == RuntimeFactKind.PAGE_SNAPSHOT || fact.kind == RuntimeFactKind.UNKNOWN_EVENT
+            }?.let { snapshot ->
                 // Prefix distinguishes monotonic time from unstructured sensitive numeric text.
                 attributes["captured_elapsed_ms"] = "ms${snapshot.capturedAtMillis}"
             }
@@ -247,6 +311,8 @@ class FreedomApplication : Application() {
                 correlation = ObservationCorrelation(
                     runId = "run-${fact.generation}", generation = fact.generation,
                     taskId = fact.taskId, transactionId = fact.transactionId, actionId = fact.actionId,
+                    requestId = fact.waitRequestId,
+                    traceId = fact.unknownEvent?.let { "event-${it.sequence}" },
                     pageIdentity = fact.pageVersion?.let { "page-$it" },
                     windowIdentity = fact.windowId?.let { "window-$it" }
                 ),
@@ -257,7 +323,22 @@ class FreedomApplication : Application() {
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) { screenshotExecutor ->
-                    platform.readFaultScreenshot(context, screenshotExecutor).toObservationScene(fact.pageSnapshot)
+                    if (fact.kind == RuntimeFactKind.UNKNOWN_EVENT) {
+                        // The detached old snapshot is evidence even if the original
+                        // owner has ended. Never use a later task's pixels as its scene.
+                        fun originCurrent() = runtimeImpl.observationSceneContext(
+                            fact.generation, fact.taskId, fact.transactionId, context.occurredAtNanos) != null
+                        fun ended() = ObservationFaultScene(nodeReason = "ORIGIN_ENDED",
+                            screenshotReason = "ORIGIN_ENDED", priorNodes = fact.pageSnapshot?.nodes?.toObservationNode())
+                        if (!originCurrent()) ended() else {
+                            val scene = platform.readFaultScreenshot(context, screenshotExecutor)
+                                .toObservationScene(fact.pageSnapshot, retainPrior = true)
+                            if (!originCurrent()) {
+                                scene.image?.close()
+                                ended()
+                            } else scene
+                        }
+                    } else platform.readFaultScreenshot(context, screenshotExecutor).toObservationScene(fact.pageSnapshot)
                 }
             }, nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
                 // The snapshot is immutable. Conversion and privacy encoding run on the
@@ -331,7 +412,9 @@ private fun NodeSnapshot.toObservationNode(): ObservationFaultNode = Observation
     actionIds = actionIds
 )
 
-private fun AccessibilityFaultScreenshot.toObservationScene(prior: PageSnapshot?): ObservationFaultScene {
+private fun AccessibilityFaultScreenshot.toObservationScene(
+    prior: PageSnapshot?, retainPrior: Boolean = false
+): ObservationFaultScene {
     val imageResult = screenshot
     val image = (imageResult as? AccessibilityReadResult.Success)?.value
     val partial = (imageResult as? AccessibilityReadResult.Partial)?.value
@@ -358,7 +441,8 @@ private fun AccessibilityFaultScreenshot.toObservationScene(prior: PageSnapshot?
             finishedRevision = finishedRevision,
             screenshotMaskedAreaCount = image?.maskedAreaCount ?: 0,
             nodeCapturedElapsedMillis = exact?.capturedAtMillis,
-            screenshotUptimeMillis = image?.frameUptimeMillis
+            screenshotUptimeMillis = image?.frameUptimeMillis,
+            priorNodes = prior?.takeIf { retainPrior && exact == null }?.nodes?.toObservationNode()
         )
     } catch (failure: Throwable) {
         image?.close()
@@ -371,13 +455,17 @@ private fun AccessibilityFaultScreenshot.toObservationScene(prior: PageSnapshot?
 /** Convert only a producer-supplied immutable root identity; no lookup of the currently running task. */
 internal fun ObservationRecord.inRound(scope: String?): ObservationRecord {
     val parts = scope?.split('/') ?: return this
-    if (parts.size != 3 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
+    if (parts.size !in 3..4 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
         !parts[2].matches(Regex("[a-f0-9]{64}"))) return this
+    val leaf = parts.getOrNull(3)
+    if (leaf != null && (!leaf.matches(Regex("[a-f0-9]{64}")) ||
+            (correlation.transactionId != null && correlation.transactionId != leaf))) return this
     val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return this
     if (correlation.generation != null && correlation.generation != generation) return this
     return copy(
         correlation = correlation.copy(runId = "run-$generation", generation = generation,
-            taskId = parts[2], traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != parts[2] }),
+            taskId = parts[2], transactionId = leaf ?: correlation.transactionId,
+            traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != parts[2] }),
         cycle = ObservationCycle(parts[0], parts[2], ObservationCyclePhase.STEP)
     )
 }
@@ -433,7 +521,7 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
     val generation = parts?.takeIf { it.size == 4 && it[0] == "message" && it[3].toIntOrNull()?.let { n -> n >= 0 } == true }
         ?.get(1)?.toLongOrNull()?.takeIf { it >= 0 }
     val page = if (generation != null) parts?.get(2)?.toLongOrNull()?.takeIf { it > 0 } else null
-    return ObservationRecord(
+    val record = ObservationRecord(
         level = level,
         component = "ocr.host",
         eventType = event.code,
@@ -450,6 +538,25 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
         attributes = attributes,
         nonSensitiveContentConfirmed = true,
     ).inRound(event.diagnosticScope)
+    // UI/management calls have no transaction. Keep the actual budget without
+    // attributing it to an unrelated live business.
+    if (record.correlation.transactionId == null || event.requestId == null) {
+        return if (event.waitLimitMs != null)
+            record.copy(attributes = record.attributes + ("host_request_budget_ms" to event.waitLimitMs.toString()))
+        else record
+    }
+    val wait = when (event.code) {
+        "OCR_CLIENT_REQUEST_STARTED" -> mapOf(
+            "wait_phase" to "STARTED", "wait_object" to "OCR_RECOGNITION",
+            "wait_reason" to "REQUEST_RECEIVED")
+        "OCR_CLIENT_REQUEST_BUDGET" -> mapOf(
+            "wait_phase" to "CHANGED", "wait_stage" to "HOST_BUDGET_ARMED",
+            "wait_limit_ms" to requireNotNull(event.waitLimitMs).toString())
+        "OCR_CLIENT_REQUEST_FINISHED" -> mapOf(
+            "wait_phase" to "ENDED", "wait_end_reason" to (event.failureKind?.name ?: event.result))
+        else -> emptyMap()
+    }
+    return record.copy(attributes = record.attributes + wait)
 }
 
 /**

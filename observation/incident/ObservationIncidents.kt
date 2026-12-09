@@ -53,6 +53,16 @@ internal class ObservationIncidents {
 
     private val active = LinkedHashMap<String, Active>()
 
+    // A common round or a matching page is not proof that a pre-capture
+    // belongs to a subsequently confirmed fault. Require the actual operation.
+    private fun sameWaitOperation(a: ObservationCorrelation, b: ObservationCorrelation): Boolean =
+        a.runId != null && a.runId == b.runId && a.generation != null && a.generation == b.generation &&
+            a.taskId != null && a.taskId == b.taskId && a.transactionId != null &&
+            a.transactionId == b.transactionId &&
+            (if (a.actionId != null || b.actionId != null)
+                a.actionId != null && a.actionId == b.actionId
+            else a.requestId != null && a.requestId == b.requestId)
+
     fun prepare(
         record: ObservationRecord,
         eventId: String,
@@ -61,7 +71,7 @@ internal class ObservationIncidents {
         prior: List<ObservationEvent>
     ): Prepared {
         // A normal page snapshot is rolling evidence, not a new incident or a scene retry.
-        if (record.faultClass == null && (record.eventType == "PAGE_SNAPSHOT" ||
+        if (record.faultClass == null && (record.eventType in setOf("PAGE_SNAPSHOT", "WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT") ||
                 record.attributes["fault_boundary"] != null)) return Prepared(null) {}
         if (record.faultClass == null && record.cycle?.phase in setOf(
                 ObservationCyclePhase.COMPLETE, ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT
@@ -75,7 +85,22 @@ internal class ObservationIncidents {
         }
         val correlation = correlationKey(record.correlation)
         // Explicit provenance only. Shared scope is context, not proven causality.
-        val causeEvent = if (failure == null) record.correlation.parentEventId?.let { parentId ->
+        val prePreserved = record.eventType == "PAGE_PREPRESERVED_SCENE"
+        val causeEvent = if (prePreserved) {
+            // The original threshold remains the parent. A real, later fault
+            // may receive this late evidence only when its operation is proven.
+            val trigger = prior.singleOrNull { event ->
+                event.eventId == record.correlation.parentEventId &&
+                    event.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT") &&
+                    event.correlation.traceId == record.correlation.traceId &&
+                    sameWaitOperation(event.correlation, record.correlation)
+            }
+            val matches = if (trigger == null) emptyList() else prior.filter { event ->
+                event.sequence > trigger.sequence && event.incident?.firstSequence == event.sequence &&
+                    sameWaitOperation(event.correlation, record.correlation)
+            }.distinctBy { it.incident?.incidentId }
+            matches.singleOrNull() ?: return Prepared(null) {}
+        } else if (failure == null) record.correlation.parentEventId?.let { parentId ->
             prior.singleOrNull { event ->
                 val source = event.correlation
                 val current = record.correlation
@@ -162,6 +187,8 @@ internal class ObservationIncidents {
             prior
                 .asSequence()
                 .filter { previous ->
+                    if (previous.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT", "PAGE_PREPRESERVED_SCENE"))
+                        return@filter sameWaitOperation(previous.correlation, record.correlation)
                     correlationKey(previous.correlation) == correlation ||
                         (record.cycle != null && record.correlation.taskId != null &&
                             previous.correlation.taskId == record.correlation.taskId &&

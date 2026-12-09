@@ -123,6 +123,19 @@ class RuntimeAuthorizationTest {
             runtime.reportPageFact(lease, "PAGE_MATCH_UNCONFIRMED", faultConfirmed = false)
             val ordinary = facts.last { it.kind == RuntimeFactKind.PAGE_ISSUE }
             assertFalse(ordinary.faultConfirmed)
+            runtime.reportWaitFact(lease, "test-unbounded-ai", RuntimeFactKind.WAIT_STARTED,
+                "AI_GENERATION_REQUESTED", waitObject = "AI_GENERATION")
+            runtime.reportWaitFact(lease, "test-unbounded-ai", RuntimeFactKind.WAIT_ENDED,
+                "REPLY", outcome = RuntimeFactOutcome.SUCCESS)
+            val waitStart = facts.single { it.kind == RuntimeFactKind.WAIT_STARTED }
+            val waitEnd = facts.single { it.kind == RuntimeFactKind.WAIT_ENDED }
+            assertNotNull(waitStart.waitRequestId)
+            assertEquals(waitStart.waitRequestId, waitEnd.waitRequestId)
+            assertEquals(waitStart.transactionId, waitEnd.transactionId)
+            assertEquals(lease.rootTaskId, waitStart.taskId)
+            assertNull(waitStart.waitLimitMs)
+            assertFalse(waitStart.faultConfirmed)
+            assertFalse(waitEnd.faultConfirmed)
             assertEquals(RuntimeFactOutcome.UNKNOWN, ordinary.outcome)
             assertNull(ordinary.faultContext)
             assertTrue(facts.none { it.kind == RuntimeFactKind.PAGE_FAULT })
@@ -211,7 +224,9 @@ class RuntimeAuthorizationTest {
         val interrupted = java.util.concurrent.CountDownLatch(1)
         val exit = java.util.concurrent.CountDownLatch(1)
         val calls = java.util.concurrent.atomic.AtomicInteger()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
         PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
             val business = object : Transaction("automatic"), RuntimeBusiness {
                 override val automatic = true
                 override fun admissionRejection(page: PageSnapshot): String? = null
@@ -232,6 +247,12 @@ class RuntimeAuthorizationTest {
             runtime.start()
             try {
                 assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                val invocation = facts.single { it.kind == RuntimeFactKind.EXECUTION_STARTED }
+                assertNotNull(invocation.waitRequestId)
+                assertNotNull(invocation.transactionId)
+                assertNull(invocation.waitLimitMs)
+                assertFalse(invocation.faultConfirmed)
+                assertTrue(facts.none { it.kind == RuntimeFactKind.EXECUTION_ENDED })
                 source.state = source.state.copy(bound = false)
                 source.event()
                 assertTrue(interrupted.await(5, java.util.concurrent.TimeUnit.SECONDS))
@@ -241,10 +262,23 @@ class RuntimeAuthorizationTest {
                 runtime.start()
                 Thread.sleep(700)
                 assertEquals(1, calls.get())
+                assertEquals(1, facts.count { it.kind == RuntimeFactKind.EXECUTION_STARTED })
+                assertTrue(facts.none { it.kind == RuntimeFactKind.EXECUTION_ENDED })
             } finally {
                 exit.countDown()
             }
             await { calls.get() > 1 }
+            val first = facts.first { it.kind == RuntimeFactKind.EXECUTION_STARTED }
+            val returned = facts.single { it.kind == RuntimeFactKind.EXECUTION_ENDED && it.waitRequestId == first.waitRequestId }
+            assertEquals(first.generation, returned.generation)
+            assertEquals(first.transactionId, returned.transactionId)
+            assertEquals(first.taskId, returned.taskId)
+            assertNull(returned.pageVersion)
+            assertFalse(returned.faultConfirmed)
+            assertNull(returned.roundOutcome)
+            val next = facts.last { it.kind == RuntimeFactKind.EXECUTION_STARTED }
+            assertNotEquals(first.generation, next.generation)
+            assertNotEquals(first.waitRequestId, next.waitRequestId)
         }
     }
 
@@ -453,7 +487,10 @@ class RuntimeAuthorizationTest {
             assertFalse(runtime.completeChild(authorization, child.version(), success))
             val before = child.version()
             assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { true })
+            listener!!.onReceiptWaitStarted("unrelated-action", 9999L)
+            listener!!.onReceiptWaitStarted(request.id, 3100L)
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+            listener!!.onReceiptWaitStarted(request.id, 9999L)
             listener!!.onDrained(request.id)
             await { child.version() > before && child.receipts.size == 1 }
             assertEquals(GestureStatus.COMPLETED, child.receipts.single().result.status)
@@ -486,6 +523,13 @@ class RuntimeAuthorizationTest {
             val receipt = facts.first { it.kind == RuntimeFactKind.ACTION_RESULT }
             assertEquals(submitted.actionId, dispatched.actionId)
             assertEquals(submitted.transactionId, dispatched.transactionId)
+            val limit = facts.single { it.kind == RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED }
+            assertEquals(3100L, limit.waitLimitMs)
+            assertEquals(submitted.actionId, limit.actionId)
+            assertEquals(submitted.transactionId, limit.transactionId)
+            assertTrue(facts.indexOf(dispatched) < facts.indexOf(limit))
+            assertTrue(facts.indexOf(limit) < facts.indexOf(receipt))
+            assertEquals(authorization.diagnosticScope + "/" + submitted.transactionId, authorization.diagnosticWaitScope)
             assertTrue(facts.indexOf(submitted) < facts.indexOf(dispatched))
             assertTrue(facts.indexOf(dispatched) < facts.indexOf(receipt))
             assertNotNull(granted.taskId)
@@ -1002,6 +1046,15 @@ class RuntimeAuthorizationTest {
                 assertTrue(guard())
                 AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
             }
+            val at = System.nanoTime()
+            val observed = requireNotNull(runtime.observationSceneContext(
+                lease.generation.value, lease.rootTaskId, lease.rootTaskId, at))
+            assertEquals(at, observed.first.occurredAtNanos)
+            assertEquals(observed.second?.version, observed.first.pageVersion)
+            assertNotNull(observed.second)
+            assertEquals(0, called)
+            assertNull(runtime.observationSceneContext(lease.generation.value, lease.rootTaskId, "other-leaf", at))
+            assertNull(runtime.observationSceneContext(lease.generation.value + 1, lease.rootTaskId, lease.rootTaskId, at))
             runtime.reportPageFact(lease, "PAGE_MATCH_UNCONFIRMED", faultConfirmed = true)
             val fact = facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }
             assertEquals(lease.generation.value, fact.generation)
@@ -1024,6 +1077,7 @@ class RuntimeAuthorizationTest {
             runtime.reportPageFact(lease, "RETURN_CONTROL_UNAVAILABLE", faultConfirmed = true)
             val beforeStop = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext)
             runtime.stop()
+            assertNull(runtime.observationSceneContext(lease.generation.value, lease.rootTaskId, lease.rootTaskId, at))
             // Stopping changes write authority, not already proven platform evidence.
             assertEquals(source.window, source.readFaultScreenshot(beforeStop, java.util.concurrent.Executor { it.run() }).window)
             val count = facts.count { it.kind == RuntimeFactKind.PAGE_FAULT }

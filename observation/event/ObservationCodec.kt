@@ -33,11 +33,20 @@ internal object ObservationCodec {
         submitting: Boolean = false,
         authorizedFaultEvidence: Boolean = false
     ): ObservationRejectReason? {
-        if (authorizedFaultEvidence && (!submitting || record.eventType != "PAGE_FAULT_SCENE" ||
+        if (authorizedFaultEvidence && (!submitting || record.eventType !in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") ||
                 record.attachments.any {
                     (it.attachmentId to it.mediaType) !in setOf(
-                        "node-tree" to "application/json", "screenshot" to "image/jpeg")
+                        "node-tree" to "application/json", "screenshot" to "image/jpeg") &&
+                        !(record.eventType == "PAGE_PREPRESERVED_SCENE" &&
+                            record.attributes["capture_trigger"] == "UNKNOWN_EVENT" &&
+                            it.attachmentId == "prior-node-tree" && it.mediaType == "application/json")
                 })) return ObservationRejectReason.INVALID_INPUT
+        if (record.eventType == "UNKNOWN_EVENT" && (record.faultClass != null ||
+            record.result != ObservationResult.UNKNOWN || record.attributes["event_origin"] != "UNKNOWN"))
+            return ObservationRejectReason.INVALID_INPUT
+        if (submitting && record.eventType == "PAGE_PREPRESERVED_SCENE" &&
+            (!authorizedFaultEvidence || record.faultClass != null || record.correlation.parentEventId == null))
+            return ObservationRejectReason.INVALID_INPUT
         if (submitting &&
             (
                 (
@@ -51,7 +60,8 @@ internal object ObservationCodec {
         )
             return ObservationRejectReason.SENSITIVE_INPUT
         if (submitting && record.attributes.keys.any { it.startsWith("obs_cycle_") || it == "node_ref_seq" }) return ObservationRejectReason.INVALID_INPUT
-        val attributeLimit = if (record.eventType == "PAGE_FAULT_SCENE" && (!submitting || authorizedFaultEvidence)) 24 else MAX_ATTRIBUTES
+        val attributeLimit = if (record.eventType in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") &&
+            (!submitting || authorizedFaultEvidence)) 24 else MAX_ATTRIBUTES
         if (submitting &&
             record.attributes.keys.any { key -> key in forbiddenFieldParts || key.split('_').any { it in forbiddenFieldParts } }
         )
@@ -87,6 +97,28 @@ internal object ObservationCodec {
         }
         if (record.attributes.size > attributeLimit || record.attributes.keys.any { !fieldKey.matches(it) })
             return ObservationRejectReason.INVALID_INPUT
+        // A source-owned wait is an ordinary fact, never an inferred failure.
+        // Reuse the original transaction and request/action identities rather than
+        // assigning another identity or changing the persisted event schema.
+        val waitPhase = record.attributes["wait_phase"]
+        if (waitPhase != null) {
+            val fields = record.attributes
+            val limit = fields["wait_limit_ms"]
+            if (c.transactionId == null || (c.requestId == null && c.actionId == null) ||
+                (limit != null && limit.toLongOrNull()?.let { it >= 0 && it.toString() == limit } != true))
+                return ObservationRejectReason.INVALID_INPUT
+            val valid = when (waitPhase) {
+                "STARTED" -> fields["wait_object"]?.let(::isCode) == true &&
+                    fields["wait_reason"]?.let(::isCode) == true && record.faultClass == null
+                "CHANGED" -> (fields["wait_stage"]?.let(::isCode) == true || limit != null) &&
+                    record.faultClass == null
+                "ENDED" -> fields["wait_end_reason"]?.let(::isCode) == true
+                else -> false
+            }
+            if (!valid) return ObservationRejectReason.INVALID_INPUT
+        } else if (record.attributes.keys.any { it in setOf(
+                "wait_object", "wait_reason", "wait_stage", "wait_limit_ms", "wait_end_reason"
+            ) }) return ObservationRejectReason.INVALID_INPUT
         record.attributes.forEach { (key, value) ->
             // The incident owner generates a UUIDv4, not a phone number. Only this
             // typed link on a scene with a parent event is exempt from free-text screening.

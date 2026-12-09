@@ -44,6 +44,10 @@ class AiModelSystemTest {
         assertTrue(f.system.generate(request) is AiResult.Decision)
         assertTrue(f.facts.isNotEmpty())
         assertTrue(f.facts.all { it.diagnosticScope == scope })
+        val attempt = f.facts.single { it.code == "ATTEMPT" }
+        assertEquals("30000", attempt.attributes["connectTimeoutMs"])
+        assertEquals("30000", attempt.attributes["readTimeoutMs"])
+        assertFalse(attempt.attributes.containsKey("waitLimitMs"))
     }
 
     @Test fun catalogAndPromptPreserveAllSixDimensions() {

@@ -17,6 +17,9 @@ data class GestureResult(
 fun interface GestureListener {
     fun onResult(result: GestureResult)
 
+    /** The execution owner has armed its existing platform receipt timeout. */
+    fun onReceiptWaitStarted(id: String, limitMs: Long) = Unit
+
     /** The physical slot actually drained, including a late terminal receipt or host disposal. */
     fun onDrained(id: String) = Unit
 }

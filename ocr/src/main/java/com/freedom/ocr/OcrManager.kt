@@ -109,6 +109,7 @@ data class OcrDiagnosticEvent(
     val hostFacts: Map<String, String> = emptyMap(),
     val diagnosticScope: String? = null,
     val faultConfirmed: Boolean = false,
+    val waitLimitMs: Long? = null,
 )
 
 internal fun ocrDiagnosticOutcome(outcome: String): String =
@@ -532,6 +533,11 @@ class OcrManager private constructor(
                 requestDeadlineElapsedMs ?: (requestStartedAt + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS),
                 requestStartedAt + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS
             )
+            // The budget begins only after operationLock has been acquired.
+            // Do not present time queued for the lock as a bounded wait.
+            emitFact(origin, "OCR_CLIENT_REQUEST_BUDGET", requestId,
+                waitLimitMs = if (hostDeadlineElapsedMs <= requestStartedAt) 0L
+                else hostDeadlineElapsedMs - requestStartedAt)
             var requestGeneration = -1L
 
             fun requireCurrentRead() {
@@ -1299,13 +1305,15 @@ class OcrManager private constructor(
         previousState: OcrLifecycleState? = null,
         stateSequence: Long? = null,
         faultConfirmed: Boolean = false,
+        waitLimitMs: Long? = null,
     ) {
         publishDiagnostic(
             OcrDiagnosticEvent(
                 code, requestId, attempt, phase, result,
                 failureKind, elapsedMs, origin?.first, level,
                 performanceFields = performanceFields, previousState = previousState,
-                stateSequence = stateSequence, diagnosticScope = origin?.second, faultConfirmed = faultConfirmed
+                stateSequence = stateSequence, diagnosticScope = origin?.second, faultConfirmed = faultConfirmed,
+                waitLimitMs = waitLimitMs
             )
         )
     }

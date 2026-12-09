@@ -500,7 +500,7 @@ def accessibility_entrypoints(root, paths):
         if path not in {GESTURE_HOST, RUNTIME_HOST}:
             assert not re.search(r"\bAndroidGestureSystem\b", source), f"Gesture factory bypass: {path}"
         if path not in {RUNTIME_HOST, RUNTIME_IMPL}:
-            assert not re.search(r"\b(?:bindGestureHost|gestureGuard|installObservationSink)\b", source), f"Runtime host boundary bypass: {path}"
+            assert not re.search(r"\b(?:bindGestureHost|gestureGuard|installObservationSink|observationSceneContext)\b", source), f"Runtime host boundary bypass: {path}"
         if path not in {ACC_QUERY, ACC_CAPTURE}:
             assert not re.search(r"\b(?:AccessibilityNodeInfo|AccessibilityWindowInfo|rootInActiveWindow|getRootInActiveWindow|getWindows|windowsOnAllDisplays|getWindowsOnAllDisplays|findAccessibilityNodeInfosByText|findAccessibilityNodeInfosByViewId)\b|\.\s*windows\b", source), f"Platform window/node bypass: {path}"
         if path == ACC_CAPTURE:
@@ -711,7 +711,7 @@ def runtime_capability_boundary(root, paths):
         "PageAccess": {"refreshPage", "isCurrent"},
         "EditorRuntime": {"operateEditor"},
         "CaptureRuntime": {"capturePage"},
-        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "reportPageFact", "gestureCoordinates"},
+        "PublicRuntime": {"authorizeChild", "completeChild", "release", "submitAction", "reportPageFact", "reportWaitFact", "gestureCoordinates"},
     }.items():
         match = re.search(r"\binterface\s+" + contract + r"\b[^{}]*\{([^{}]*)\}", api, re.S)
         assert match is not None, f"Missing runtime capability: {contract}"

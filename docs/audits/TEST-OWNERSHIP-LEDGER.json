@@ -93,6 +93,13 @@
         "explicitFaultEvidencePreservesOutcomeAndReadsOnce",
         "faultNodeTreePreservesLabelsHierarchyAndSensitiveFieldBoundary",
         "generatedIncidentUuidDoesNotBecomeSensitivePhoneText",
+        "waitObservationFollowsLeafAndIgnoresRepeatedDriverCalls",
+        "waitObservationUsesActualLimitAndDeduplicatesPhysicalAction",
+        "waitObservationFiresWithoutFurtherSourceFacts",
+        "waitThresholdPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault",
+        "latePrepreservationKeepsItsTriggerAndRequiresExactFaultOperation",
+        "unknownEventPreservesPriorNodesIndependentlyOfWaitAndFault",
+        "waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults",
         "structuredEventRoundTripsAndRejectsSensitiveText",
         "accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection",
         "queueReservesCapacityForImportantEventsAndBoundsTimeline",
@@ -194,6 +201,7 @@
         "failedReadInvalidatesOldPageAndRecoversFromEvent",
         "reconnectionReplacesSubscriptionAndRejectsOldLease",
         "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage",
+        "unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery",
         "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes"
       ]
     },

@@ -235,16 +235,22 @@ class GestureStandaloneTest {
         val calls = java.util.concurrent.LinkedBlockingQueue<Pair<String, GestureResultListener>>()
         val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()
         val drained = java.util.concurrent.LinkedBlockingQueue<String>()
+        val limits = java.util.concurrent.LinkedBlockingQueue<Pair<String, Long>>()
+        val expected = java.util.concurrent.ConcurrentHashMap<String, Long>()
         fun listener() = object : GestureListener {
             override fun onResult(result: GestureResult) { results.add(result) }
             override fun onDrained(id: String) { drained.add(id) }
+            override fun onReceiptWaitStarted(id: String, limitMs: Long) { limits.add(id to limitMs) }
         }
         val port = object : GestureExecutionPort {
             override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener,
                 commandId: String?, guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit): GestureSubmission {
                 val accepted = guard.dispatchIfAllowed(0) {
                     onPlatformDispatch()
-                    calls.add(commandId!! to listener)
+                    val id = checkNotNull(commandId)
+                    expected[id] = (listOf(spec.startDelayMs + spec.durationMs) +
+                        spec.additionalStrokes.map { it.startDelayMs + it.durationMs }).max() + 3000L
+                    calls.add(id to listener)
                     true
                 }
                 return if (accepted) GestureSubmission.ACCEPTED else GestureSubmission.DEFERRED_NOT_READY
@@ -259,6 +265,7 @@ class GestureStandaloneTest {
             assertTrue(engine.submit(request("first"), listener()))
             val first = nextCall()
             assertEquals("first", first.first)
+            assertEquals("first" to expected.getValue("first"), limits.poll(8, TimeUnit.SECONDS))
             assertFalse(engine.submit(request("first")) { results.add(it) })
             assertTrue(engine.submit(request("discard"), listener()))
             assertTrue(engine.submit(request("second"), listener()))
@@ -273,6 +280,8 @@ class GestureStandaloneTest {
             assertEquals(GestureStatus.CANCELLED, cancelled.status)
             val second = nextCall()
             assertEquals("second", second.first)
+            assertEquals("second" to expected.getValue("second"), limits.poll(8, TimeUnit.SECONDS))
+            assertTrue(limits.isEmpty())
             first.second.onResult(GestureCompletion.COMPLETED)
             second.second.onResult(GestureCompletion.COMPLETED)
             val completed = nextResult()

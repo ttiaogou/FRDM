@@ -112,6 +112,22 @@ class PublicRuntimeImpl(
             observationSink = sink
         }
 
+    /** Host-only read of existing immutable evidence; never refreshes a page or obtains write authority. */
+    fun observationSceneContext(run: Long, task: String?, transaction: String?, occurredAtNanos: Long):
+        Pair<AccessibilityFaultContext, PageSnapshot?>? = synchronized(lock) {
+        val owner = currentAuthorizationLocked()
+        if (!running || closed || generation != run || owner?.rootTaskId != task ||
+            diagnosticId(owner?.token) != transaction || (owner == null && lease != null)) return@synchronized null
+        val scope = platform
+        val snapshot = page?.takeIf {
+            scope != null && it.generation.value == run &&
+                it.connectionGeneration == scope.connectionGeneration &&
+                it.configurationGeneration == scope.configurationGeneration &&
+                it.windowRevision == scope.windowRevision
+        }
+        AccessibilityFaultContext(scope, snapshot?.window, occurredAtNanos, snapshot?.version) to snapshot
+    }
+
     // Only called at existing authority transitions. No new queue, persistence, or decision state.
     private fun factLocked(
         kind: RuntimeFactKind,
@@ -126,16 +142,26 @@ class PublicRuntimeImpl(
         roundOutcome: RuntimeRoundOutcome? = null,
         obstruction: WindowObstruction? = null,
         childResultStatus: ChildResult.Status? = null,
-        faultConfirmed: Boolean = false
+        faultConfirmed: Boolean = false,
+        waitRequestId: String? = null,
+        waitObject: String? = null,
+        waitLimitMs: Long? = null,
+        unknownEvent: NormalizedAccessibilityEvent? = null
     ) {
         val sink = observationSink ?: return
         runCatching {
             // A historical report without proven platform evidence is still a real fact,
             // but must not be associated with an unrelated new page.
             val attributable = evidence != null || owner == null || currentAuthorizationLocked() === owner
-            val scope = if (missing && faultConfirmed) runCatching { accessibility.status() }.getOrNull()
-                ?.takeIf { evidence == null || it.target?.packageName == evidence.window.packageName }
-            else null
+            val scope = when {
+                unknownEvent != null -> platform?.takeIf {
+                    it.connectionGeneration == unknownEvent.connectionGeneration &&
+                        it.configurationGeneration == unknownEvent.configurationGeneration
+                }
+                missing && faultConfirmed -> runCatching { accessibility.status() }.getOrNull()
+                    ?.takeIf { evidence == null || it.target?.packageName == evidence.window.packageName }
+                else -> null
+            }
             val fallback = platform?.takeIf { attributable && run == generation }
             val exactPage = evidence?.takeIf { value ->
                 scope != null && value.generation.value == run &&
@@ -143,7 +169,7 @@ class PublicRuntimeImpl(
                     value.configurationGeneration == scope.configurationGeneration &&
                     value.windowRevision == scope.windowRevision
             }?.version
-            val context = if (missing && faultConfirmed) AccessibilityFaultContext(
+            val context = if ((missing && faultConfirmed) || unknownEvent != null) AccessibilityFaultContext(
                 scope, evidence?.window?.takeIf { window ->
                     scope != null && scope.target?.packageName == window.packageName &&
                         evidence.connectionGeneration == scope.connectionGeneration &&
@@ -166,7 +192,8 @@ class PublicRuntimeImpl(
                         kind in setOf(RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.CHILD_RESULT_CONSUMED,
                             RuntimeFactKind.CHILD_RESULT_REJECTED)
                     }?.let(::diagnosticId), childResultStatus, faultConfirmed,
-                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || (context != null && exactPage == it?.version) },
+                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || unknownEvent != null ||
+                        (context != null && exactPage == it?.version) },
                     faultSeries = "PAGE_SUPPLY".takeIf {
                         kind == RuntimeFactKind.PAGE_AVAILABLE ||
                             (kind == RuntimeFactKind.PAGE_UNAVAILABLE && faultConfirmed)
@@ -178,7 +205,9 @@ class PublicRuntimeImpl(
                         RuntimeFactKind.ACTION_CHANNEL_RELEASED -> "ACTION_ENDED"
                         RuntimeFactKind.STOPPED -> "RUN_ENDED"
                         else -> null
-                    }
+                    },
+                    waitRequestId = waitRequestId, waitObject = waitObject, waitLimitMs = waitLimitMs,
+                    unknownEvent = unknownEvent
                 )
             )
         }
@@ -208,6 +237,32 @@ class PublicRuntimeImpl(
         }
     }
 
+    override fun reportWaitFact(
+        authorization: OperationAuthorization,
+        waitId: String,
+        kind: RuntimeFactKind,
+        reason: String,
+        waitObject: String?,
+        waitLimitMs: Long?,
+        outcome: RuntimeFactOutcome,
+        actionId: String?
+    ) {
+        if (kind != RuntimeFactKind.WAIT_STARTED && kind != RuntimeFactKind.WAIT_ENDED) return
+        if (waitId.isBlank() || !reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
+        synchronized(lock) {
+            val issuer = when (authorization) {
+                is OperationLease -> authorization.factIssuer
+                is ChildAuthorization -> authorization.factIssuer
+            }
+            if (issuer !== factIssuer) return
+            // A historical end retains its original identity, not a new leaf's page.
+            factLocked(kind, outcome, reason,
+                evidence = page?.takeIf { currentAuthorizationLocked() === authorization },
+                owner = authorization, actionId = actionId,
+                waitRequestId = diagnosticId(waitId), waitObject = waitObject, waitLimitMs = waitLimitMs)
+        }
+    }
+
     private fun actionFactLocked(
         action: PendingAction,
         kind: RuntimeFactKind,
@@ -215,11 +270,12 @@ class PublicRuntimeImpl(
         reason: String? = null,
         missing: Boolean = false,
         obstruction: WindowObstruction? = null,
-        faultConfirmed: Boolean = false
+        faultConfirmed: Boolean = false,
+        waitLimitMs: Long? = null
     ) = factLocked(
         kind, outcome, reason, action.page, action.authorization, action.taskId,
         action.request.id, action.authorization.generation.value, missing,
-        obstruction = obstruction, faultConfirmed = faultConfirmed
+        obstruction = obstruction, faultConfirmed = faultConfirmed, waitLimitMs = waitLimitMs
     )
 
     private fun rejectAdmission(
@@ -501,12 +557,30 @@ class PublicRuntimeImpl(
             scheduleLocked(1000)
             execution.execute {
                 var nextDelay: Long? = null
+                // The actual driver call, not a scheduler poll or business completion.
+                // Its original leaf is kept even if the call grants a child or is revoked.
+                var invocationOwner: OperationAuthorization? = null
+                var invocationId: String? = null
+                var invocationReturned = false
                 try {
                     val active = synchronized(lock) {
                         executionThread = Thread.currentThread()
-                        currentRun(expected) && lease === issued
+                        (currentRun(expected) && lease === issued).also { active ->
+                            if (active && observationSink != null) {
+                                invocationOwner = currentAuthorizationLocked()
+                                invocationOwner?.let { owner ->
+                                    invocationId = diagnosticId(UUID.randomUUID().toString())
+                                    factLocked(RuntimeFactKind.EXECUTION_STARTED, RuntimeFactOutcome.UNKNOWN,
+                                        "DRIVER_INVOCATION_STARTED", owner = owner,
+                                        waitRequestId = invocationId)
+                                }
+                            }
+                        }
                     }
-                    if (active) nextDelay = business.execute(issued)
+                    if (active) {
+                        nextDelay = business.execute(issued)
+                        invocationReturned = true
+                    }
                 } catch (_: RuntimeException) {
                     synchronized(lock) {
                         if (currentRun(expected) && lease === issued) {
@@ -518,6 +592,13 @@ class PublicRuntimeImpl(
                     }
                 } finally {
                     synchronized(lock) {
+                        invocationOwner?.let { owner ->
+                            factLocked(RuntimeFactKind.EXECUTION_ENDED,
+                                if (invocationReturned) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.UNKNOWN,
+                                if (invocationReturned) "DRIVER_INVOCATION_RETURNED" else "DRIVER_INVOCATION_ABORTED",
+                                owner = owner, evidence = page?.takeIf { currentAuthorizationLocked() === owner },
+                                waitRequestId = invocationId)
+                        }
                         executionThread = null
                         executing = null
                         val remaining = deferredRetry?.takeIf {
@@ -575,6 +656,16 @@ class PublicRuntimeImpl(
                     ) return@synchronized
                     val revision = event.windowRevision
                     val previous = platform
+                    // Preserve the existing source classification before invalidating the
+                    // current immutable snapshot. A topology signal proves neither a user
+                    // operation nor a failure, including when its revision is already covered.
+                    if (event.invalidationOnly) {
+                        val owner = currentAuthorizationLocked()
+                        factLocked(RuntimeFactKind.UNKNOWN_EVENT, RuntimeFactOutcome.UNKNOWN,
+                            "INVALIDATION_ONLY", owner = owner, taskId = owner?.rootTaskId,
+                            actionId = pendingAction?.takeIf { it.authorization === owner }?.request?.id,
+                            evidence = page, unknownEvent = event)
+                    }
                     if (revision != null && previous != null &&
                         previous.connectionGeneration == event.connectionGeneration &&
                         previous.configurationGeneration == event.configurationGeneration &&
@@ -1285,6 +1376,15 @@ class PublicRuntimeImpl(
                 request,
                 object : GestureListener {
                     override fun onResult(result: GestureResult) = handleActionResult(reservation, result)
+
+                    override fun onReceiptWaitStarted(id: String, limitMs: Long) {
+                        synchronized(lock) {
+                            if (pendingAction === reservation && id == reservation.request.id &&
+                                !reservation.reported && limitMs > 0L
+                            ) actionFactLocked(reservation, RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED,
+                                RuntimeFactOutcome.UNKNOWN, waitLimitMs = limitMs)
+                        }
+                    }
 
                     override fun onDrained(id: String) = handleActionDrained(reservation, id)
                 }

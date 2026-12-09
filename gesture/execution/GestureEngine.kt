@@ -153,16 +153,25 @@ internal class GestureEngine(
             else GestureSubmission.DEFERRED_NOT_READY
         }
         when (submission) {
-            GestureSubmission.ACCEPTED -> synchronized(lock) {
-                if (!closed && active === entry) {
-                    val duration = (
-                        listOf(command.gesture.startDelayMs + command.gesture.durationMs) +
-                            command.gesture.additionalStrokes.map { it.startDelayMs + it.durationMs }
-                    ).max()
-                    entry.timeout = worker.schedule(
-                        { unknown(entry, "platform_callback_timeout") },
-                        duration + 3000L, TimeUnit.MILLISECONDS
-                    )
+            GestureSubmission.ACCEPTED -> {
+                val limitMs = synchronized(lock) {
+                    if (closed || active !== entry) null
+                    else {
+                        val duration = (
+                            listOf(command.gesture.startDelayMs + command.gesture.durationMs) +
+                                command.gesture.additionalStrokes.map { it.startDelayMs + it.durationMs }
+                        ).max()
+                        val limit = duration + 3000L
+                        entry.timeout = worker.schedule(
+                            { unknown(entry, "platform_callback_timeout") },
+                            limit, TimeUnit.MILLISECONDS
+                        )
+                        limit
+                    }
+                }
+                // Report the limit already armed by this owner, outside its lock.
+                if (limitMs != null) runCatching {
+                    entry.listener.onReceiptWaitStarted(entry.request.id, limitMs)
                 }
             }
             GestureSubmission.DEFERRED_NOT_READY -> finish(entry, GestureStatus.NOT_DISPATCHED, "platform_guard_denied")

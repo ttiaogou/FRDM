@@ -190,6 +190,8 @@ class PublicTransactionTest {
                 AccessibilityReadResult.Success(Unit)
         }
         PublicRuntimeImpl(source).use { runtime ->
+            val facts = java.util.concurrent.CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts += it }
             val nav = Navigation(runtime)
             val requests = mutableListOf<GestureIntentRequest>()
             val api = object : GestureApi {
@@ -246,6 +248,20 @@ class PublicTransactionTest {
             assertTrue(to(returned))
             assertEquals(2, requests.size)
             assertNotEquals(requests[0].id, requests[1].id)
+            val starts = facts.filter { it.kind == RuntimeFactKind.WAIT_STARTED }
+            val ends = facts.filter { it.kind == RuntimeFactKind.WAIT_ENDED }
+            assertEquals(2, starts.size)
+            assertEquals(2, ends.size)
+            assertEquals(2, starts.map { it.waitRequestId }.distinct().size)
+            for ((start, end) in starts.zip(ends)) {
+                assertEquals(8000L, start.waitLimitMs)
+                assertEquals("NAVIGATION_RECEIPT", start.waitObject)
+                assertEquals(start.waitRequestId, end.waitRequestId)
+                assertEquals(start.actionId, end.actionId)
+                assertEquals(start.transactionId, end.transactionId)
+                assertEquals(RuntimeFactOutcome.UNKNOWN, end.outcome)
+                assertFalse(end.faultConfirmed)
+            }
             assertTrue(runtime.completeChild(auth, returned.version, ChildResult(ChildResult.Status.COMPLETED, true)))
             assertTrue(runtime.isCurrent(root))
         }
