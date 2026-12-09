@@ -130,7 +130,9 @@ class MessageRow internal constructor(
     val projectionStatus: ProjectionStatus = if (textProjection == null) ProjectionStatus.NONE else ProjectionStatus.COMPLETE,
     val ocrEvidence: MessageOcrEvidence? = null,
     /** Proven row structure/ownership, independent of whether its body text can be read. */
-    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED, RowStatus.AUXILIARY)
+    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED, RowStatus.AUXILIARY),
+    /** Transient exact pixel evidence; never a permanent message identity or persisted history. */
+    internal val cropDigest: String? = null
 ) {
     /** Native node evidence has no OCR score; do not invent a value of 1.0. */
     val projectionConfidence: Float? get() = if (textProjection == null) null else ocrEvidence?.projectionConfidence
@@ -178,6 +180,7 @@ object MessageParser {
         runtime: CaptureRuntime,
         authorization: OperationAuthorization,
         ocr: OcrRecognition,
+        previous: MessageObservation? = null,
         callerCurrent: () -> Boolean
-    ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, callerCurrent)
+    ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, previous, callerCurrent)
 }

@@ -242,20 +242,6 @@ internal fun previewIncoming(
     }
 }
 
-/** Same raw revision does not imply the same independently recognized projection. */
-internal fun sameVisibleProjection(
-    before: List<MessageEvidence>,
-    after: List<MessageEvidence>
-): Boolean =
-    before.size == after.size &&
-        before.zip(after).all { (a, b) ->
-            a.stableMessageId == b.stableMessageId &&
-                a.contentRevision == b.contentRevision &&
-                a.direction == b.direction &&
-                a.qualifiedText() == b.qualifiedText() &&
-                (a.qualifiedText() == null || a.projectionCoverage == b.projectionCoverage)
-        }
-
 /** Reuse a current snapshot, or rebind to fresh evidence of the same authorized conversation.
  * A draft still needs the existing exact message/projection checks before any input/send. */
 internal fun currentConversationEvidence(
@@ -328,9 +314,14 @@ internal class MessageTransactionImpl(
         val wrapped: Map<Int, String>,
         val context: List<ContextMessage>,
         val existingContact: Boolean,
-        val replyRows: List<MessageEvidence>
+        val replyRows: List<MessageEvidence>,
+        val observation: MessageObservation
     ) {
-        fun baseline() = SendBaseline(rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) })
+        val baseline by lazy { SendBaseline(rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }) }
+        val projection by lazy { continuationProjection(rows) }
+
+        fun matches(expected: Frame, generated: Boolean): Boolean =
+            if (generated) projection == expected.projection else baseline.rows == expected.baseline.rows
 
         fun confirmedText(
             row: MessageEvidence,
@@ -363,14 +354,17 @@ internal class MessageTransactionImpl(
         auth: ChildAuthorization,
         unreadCount: Int? = null,
         latestIncomingPreview: String? = null,
-        replyRequested: Boolean = false
+        replyRequested: Boolean = false,
+        previous: Frame? = null
     ): Frame? {
+        // Reuse the actual frame only while the runtime still owns that exact snapshot.
+        if (previous != null && active(auth) && runtime.isPageCurrent(auth, previous.page)) return previous
         repeat(3) { attempt ->
             if (!active(auth)) return null
             val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
             val proof = page?.let(target::prove)
             if (page != null && proof != null && runtime.isPageCurrent(auth, page)) {
-                val observed = MessageParser.parse(page, capture, auth, ocr) { active(auth) }
+                val observed = MessageParser.parse(page, capture, auth, ocr, previous?.observation) { active(auth) }
                 if (runtime.isPageCurrent(auth, page)) {
                     val raw = bindObservation(
                         observed, proof, scope,
@@ -394,7 +388,7 @@ internal class MessageTransactionImpl(
                                 ) null
                                 else verifiedWrappedText(row.rawText, row.textProjection, row.ocrEvidence)?.let { row.rowIndex to it }
                             }.toMap() else emptyMap()
-                        return Frame(page, evidence.rows, wrapped, evidence.context, evidence.existingContact, evidence.replyRows)
+                        return Frame(page, evidence.rows, wrapped, evidence.context, evidence.existingContact, evidence.replyRows, observed)
                     }
                 }
             }
@@ -474,8 +468,8 @@ internal class MessageTransactionImpl(
                     val remaining = saved.segments.filter { it.state == SegmentState.PREPARED }
                     if (remaining.isEmpty() ||
                         remaining.any { it.originalText == null } ||
-                        saved.continuationBaseline?.rows != initial.baseline().rows ||
-                        saved.continuationProjection != continuationProjection(initial.rows)
+                        saved.continuationBaseline?.rows != initial.baseline.rows ||
+                        saved.continuationProjection != initial.projection
                     )
                         return@execution MessageResult(MessageOutcome.RETRYABLE, "REMAINDER_CHECKPOINT_NOT_PROVEN", confirmedCount)
                     if (!active(auth)) return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED", confirmedCount)
@@ -566,20 +560,16 @@ internal class MessageTransactionImpl(
                         return@execution failKnown("INVALID_DRAFT", MessageOutcome.FAILED)
                     segments = data
                         .prepare(
-                            scope, taskId, owner, draft, initial.baseline(),
-                            continuationProjection(initial.rows)
+                            scope, taskId, owner, draft, initial.baseline, initial.projection
                         ).segments
                 }
-                var expected = initial.baseline()
-                var expectedRows = initial.rows
+                var expected = initial
+                val generatedReply = request.mode is MessageMode.Generated
                 for (segment in segments) {
                     val index = segment.index
                     val text = checkNotNull(segment.originalText)
-                    val before = frame(auth) ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
-                    if (before.baseline().rows != expected.rows ||
-                        request.mode is MessageMode.Generated &&
-                        !sameVisibleProjection(expectedRows, before.rows)
-                    )
+                    val before = frame(auth, previous = expected) ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
+                    if (!before.matches(expected, generatedReply))
                         return@execution failKnown("CONVERSATION_CHANGED")
                     val prefix = text.take(segment.verifiedInputPrefix)
                     val verifiedPrefix = if (prefix.isEmpty()) "" else {
@@ -601,11 +591,8 @@ internal class MessageTransactionImpl(
                         data.recordInputProgress(scope, taskId, owner, index, entered.confirmedUtf16Length)
                     if (entered.status != InputStatus.COMPLETE)
                         return@execution failKnown("INPUT_" + entered.status.name)
-                    val ready = frame(auth) ?: return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
-                    if (ready.baseline().rows != expected.rows ||
-                        request.mode is MessageMode.Generated &&
-                        !sameVisibleProjection(expectedRows, ready.rows)
-                    )
+                    val ready = frame(auth, previous = before) ?: return@execution failKnown("BEFORE_SEND_UNAVAILABLE")
+                    if (!ready.matches(expected, generatedReply))
                         return@execution failKnown("CONVERSATION_CHANGED")
                     val controls = MomoComposer.resolve(ready.page) ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
                     val button = controls.send ?: return@execution failKnown("SEND_CONTROL_UNAVAILABLE")
@@ -620,7 +607,7 @@ internal class MessageTransactionImpl(
                         return@execution failKnown("FINAL_INPUT_NOT_VERIFIED")
                     // Persist the pre-dispatch baseline before any platform submission.
                     dispatched = true
-                    val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, expected)
+                    val ticket = data.reserveDispatch(scope, taskId, owner, index, text, action, ready.baseline)
                     if (!active(auth) || !input.matches(auth, ready.page, controls.editor, text)) {
                         data.confirmNotDispatched(ticket);
                         dispatched = false;
@@ -645,12 +632,11 @@ internal class MessageTransactionImpl(
                             ticket.dispatchId, checkNotNull(row.stableMessageId),
                             row.contentRevision, verified.first.confirmedText(row, ticket.textHash)
                         ),
-                        verified.first.baseline(), continuationProjection(verified.first.rows)
+                        verified.first.baseline, verified.first.projection
                     )
                     confirmedCount++;
                     dispatched = false
-                    expected = verified.first.baseline()
-                    expectedRows = verified.first.rows
+                    expected = verified.first
                 }
                 claim = null
                 MessageResult(MessageOutcome.SENT, "SEND_CONFIRMED", confirmedCount)
@@ -718,6 +704,7 @@ internal class MessageTransactionImpl(
         var priorVersion = -1L
         repeat(3) { attempt ->
             if (!active(auth)) return null
+            // Each receipt sample requires its own fresh observation and OCR.
             val fresh = frame(auth)
             val controls = fresh?.let { MomoComposer.resolve(it.page) }
             val candidate = if (fresh != null &&
@@ -754,7 +741,7 @@ internal class MessageTransactionImpl(
                 ticket.dispatchId, checkNotNull(row.stableMessageId),
                 row.contentRevision, confirmed.first.confirmedText(row, ticket.textHash)
             ),
-            confirmed.first.baseline(), continuationProjection(confirmed.first.rows)
+            confirmed.first.baseline, confirmed.first.projection
         )
         val count = task.segments.count { it.state == SegmentState.CONFIRMED }
         if (task.state != TaskState.COMPLETED) {

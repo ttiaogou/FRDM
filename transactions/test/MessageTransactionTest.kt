@@ -171,12 +171,16 @@ class MessageTransactionTest {
 
     @Test fun changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend() {
         val first = partial("m1", "你好", 0)
-        assertTrue(sameVisibleProjection(listOf(first), listOf(partial("m1", "你好", 0))))
-        assertFalse(sameVisibleProjection(listOf(first), listOf(partial("m1", "你号", 0))))
-        assertEquals(continuationProjection(listOf(first)), continuationProjection(listOf(partial("m1", "你好", 0))))
-        assertNotEquals(continuationProjection(listOf(first)), continuationProjection(listOf(partial("m1", "你号", 0))))
-        assertFalse(sameVisibleProjection(listOf(first), listOf(row("m1", "e你好", 0,
+        val expected = continuationProjection(listOf(first))
+        assertEquals(expected, continuationProjection(listOf(partial("m1", "你好", 0))))
+        assertNotEquals(expected, continuationProjection(listOf(partial("m1", "你号", 0))))
+        assertNotEquals(expected, continuationProjection(listOf(row("m1", "e你好", 0,
             Direction.INCOMING, Quality.PARTIAL))))
+        assertNotEquals(expected, continuationProjection(listOf(partial("m2", "你好", 0))))
+        assertNotEquals(expected, continuationProjection(listOf(partial("m1", "你好", 0, raw = "x你好"))))
+        assertNotEquals(expected, continuationProjection(listOf(partial("m1", "你好", 0, direction = Direction.OUTGOING))))
+        val second = partial("m2", "你好", 1)
+        assertNotEquals(continuationProjection(listOf(first, second)), continuationProjection(listOf(second, first)))
         val outgoing = partial("new", "回复", 1, raw = "回复", direction = Direction.OUTGOING)
         assertNull(newOutgoing(baseline(first), listOf(first, outgoing), messageHash("回复")))
         assertNotNull(newOutgoing(baseline(first), listOf(first, row("new", "回复", 1)), messageHash("回复")))

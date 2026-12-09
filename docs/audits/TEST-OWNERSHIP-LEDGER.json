@@ -298,6 +298,7 @@
         "screenshotCoordinatesScaleAndClampWithoutGuessingForeignBounds",
         "colorRegionsUseMeasuredBackgroundAndEightConnectedMerge",
         "ordinaryInkUsesSingleReadAndLateGraphicStillRequiresEvidence",
+        "completeOcrReuseRequiresExactFreshPixelsAndScope",
         "ocrLineGeometryAndTokenReconstructionAreRequired",
         "unknownGraphicCannotBecomeTextAndOtherLinesRemainPartial",
         "edgeIsolationIsBoundedDisjointExactAndNeverUpgradesOriginalQuality",

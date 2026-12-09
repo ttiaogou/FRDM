@@ -292,6 +292,49 @@ class MessageParserTest {
         assertNotEquals(ContentQuality.VERIFIED, unresolved.quality)
     }
 
+    @Test fun completeOcrReuseRequiresExactFreshPixelsAndScope() {
+        val first = MessageParser.parse(page(listOf(row(text = null))))
+        val fresh = MessageParser.parse(page(listOf(row(text = null)), version = 2))
+        val image = pixels()
+        val fingerprint = MessageVisualOcr.cropDigest(image, true)
+        val result = ContentSeparation.project(image, listOf(line("你好", ScreenBounds(4, 4, 70, 20))))
+        val recognized = MessageVisualOcr.update(first.rows.single(), result, fingerprint)
+        fun previous(candidate: MessageRow = recognized, id: MessageObservationId = first.id) =
+            MessageObservation(id, true, ObservationStatus.COMPLETE, first.listBounds,
+                listOf(candidate), OcrBatchStatus.COMPLETE)
+        fun reuse(old: MessageObservation? = previous(), hash: String = fingerprint,
+                  current: MessageObservation = fresh) =
+            MessageVisualOcr.reusableProjection(current, current.rows.single(), old, hash)
+
+        val reused = checkNotNull(reuse())
+        assertEquals("你好", reused.text)
+        assertSame(result.evidence, reused.evidence)
+        assertEquals(ProjectionStatus.COMPLETE, reused.status)
+        assertNull(reuse(null))
+        assertNull(reuse(current = first))
+        val changed = ContentSeparation.Pixels(image.width, image.height, image.values.copyOf().also {
+            it[it.lastIndex] = 0xff000000.toInt()
+        })
+        assertNull(reuse(hash = MessageVisualOcr.cropDigest(changed, true)))
+        assertNull(reuse(hash = MessageVisualOcr.cropDigest(image, false)))
+        assertNull(reuse(hash = MessageVisualOcr.cropDigest(pixels(w = 40, h = 80), true)))
+        for (id in listOf(first.id.copy(generation = 9), first.id.copy(connection = 9),
+            first.id.copy(configuration = 9), first.id.copy(windowId = 9))) {
+            assertNull(reuse(previous(id = id)))
+        }
+        val moved = MessageParser.parse(page(listOf(row(y = 220, text = null)), version = 2))
+        assertNull(reuse(current = moved))
+        val outgoing = MessageParser.parse(page(listOf(row(text = null,
+            marks = listOf("message_layout_avatarcontainer"))), version = 2))
+        assertNull(reuse(current = outgoing))
+        val unresolved = MessageVisualOcr.update(first.rows.single(),
+            ContentSeparation.failed(OcrFailure.RECOGNITION_FAILED), fingerprint)
+        assertNull(reuse(previous(unresolved)))
+        val partial = MessageVisualOcr.update(first.rows.single(),
+            ContentSeparation.project(image, listOf(line("😊你好", ScreenBounds(4, 4, 70, 20)))), fingerprint)
+        assertNull(reuse(previous(partial)))
+    }
+
     @Test fun ocrLineGeometryAndTokenReconstructionAreRequired() {
         val good = ContentSeparation.project(pixels(), listOf(
             line("第二行", ScreenBounds(5, 24, 55, 35)), line("第一行", ScreenBounds(4, 4, 60, 18))))
