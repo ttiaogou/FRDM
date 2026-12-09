@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'ci/cap-screenshot-stability-20261209']
   workflow_dispatch:
 
 permissions:
