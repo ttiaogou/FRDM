@@ -230,7 +230,7 @@ internal class Traversal {
             }
             val v = matches.singleOrNull() ?: continue
             // Same-name fallback is allowed only for an already verified contact. The
-            // detail transaction must independently recapture and compare that contact ID.
+            // detail transaction captures and compares that contact ID from the list avatar before entry.
             val candidates = inbox.rows.filter { r ->
                 r.hint.nameKey == v.nameKey &&
                     (r.hint.rowKey == v.rowKey || v.contactId != null)
@@ -414,13 +414,13 @@ internal class PrivateMessagesBusiness(
     }
 
     /** Do not retain old nodes/coordinates. Reuse the already parsed current snapshot. */
-    private fun locateSelectedRow(current: SessionSelection, inbox: Inbox): NodeSnapshot? {
+    private fun locateSelectedRow(current: SessionSelection, inbox: Inbox): InboxRow? {
         if (traversal.selection !== current) return null
         return inbox.rows.singleOrNull { it.hint == current.hint }
             ?.takeIf {
-                it.full && it.badge == current.badge &&
+                it.full && it.target != null && it.badge == current.badge &&
                     (current.historical || it.badge.status == Unread.UNREAD)
-            }?.target
+            }
     }
 
     private fun finishRound(auth: OperationLease, inbox: Inbox, reason: String? = null): Boolean {
@@ -534,7 +534,8 @@ internal class PrivateMessagesBusiness(
                 val entry = ConversationEntry(
                     selected.hint.name, visit.contactId,
                     { Inbox.matches(it) },
-                    { freshPage -> list(freshPage)?.let { locateSelectedRow(selected, it) } },
+                    { freshPage -> list(freshPage)?.let { locateSelectedRow(selected, it)?.target } },
+                    { freshPage -> list(freshPage)?.let { locateSelectedRow(selected, it)?.avatar } },
                     { contact -> data.bindVisit(visit, contact); Unit }
                 )
                 createConversation(entry, request)

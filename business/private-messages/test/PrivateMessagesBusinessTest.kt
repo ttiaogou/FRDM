@@ -119,6 +119,18 @@ class PrivateMessagesBusinessTest {
         assertNull(Inbox.read(expanded.copy(partialReason = ReadRejection.BUDGET_NODES)))
     }
 
+    @Test fun listAvatarBelongsToItsOwnCompleteSelectedRow() {
+        val first = row(200, "同名", "甲")
+        val second = row(300, "同名", "乙")
+        val parsed = inbox(first, second)
+        assertSame(first, parsed.rows[0].target)
+        assertSame(first.children.first(), parsed.rows[0].avatar)
+        assertSame(second, parsed.rows[1].target)
+        assertSame(second.children.first(), parsed.rows[1].avatar)
+        assertNull(inbox(row(710)).rows.single().avatar)
+        assertTrue(inbox(row(200, user = false)).rows.isEmpty())
+    }
+
     @Test fun unreadCountUsesOwnedBadgeAndFireCannotCreateUnread() {
         fun state(row: NodeSnapshot) = inbox(row).rows.single().badge
         assertEquals(Badge(Unread.UNREAD, 2), state(row(200, count = "2", fire = true)))
@@ -388,7 +400,7 @@ class PrivateMessagesBusinessTest {
         val history = listOf(VisitCheckpoint("private-messages", "com.immomo.momo", "missing",
             RowHint("不存在", "旧", "11:00").nameKey, sample.hint.rowKey, 1))
         val many = List(4097) { index ->
-            InboxRow(RowHint("联系人$index", "消息", "12:00"), sample.bounds, sample.target, true, false, Badge(Unread.READ, 0))
+            InboxRow(RowHint("联系人$index", "消息", "12:00"), sample.bounds, sample.target, true, false, Badge(Unread.READ, 0), sample.avatar)
         }
         fun view(version: Long) = Inbox(base.page.copy(version = version, capturedAtMillis = version * 600),
             base.list, many, false, base.scrollRegion, false)

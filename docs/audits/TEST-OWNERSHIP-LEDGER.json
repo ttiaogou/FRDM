@@ -490,6 +490,7 @@
       "report": "transactions/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.transactions.navigation.PublicTransactionTest",
       "cases": [
+        "profileEntryUsesOwnedListAvatarWithoutConversationMessages",
         "profileIdRequiresRealLabelOrObservedNameIconHierarchy",
         "profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions",
         "returnControlsRequirePageContextAndUniqueClickableTarget",
@@ -506,6 +507,7 @@
       "report": "business/private-messages/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.business.privatemessages.PrivateMessagesBusinessTest",
       "cases": [
+        "listAvatarBelongsToItsOwnCompleteSelectedRow",
         "admissionUsesIndependentWorkspaceFingerprintsNotRowCompleteness",
         "unreadCountUsesOwnedBadgeAndFireCannotCreateUnread",
         "readBoundaryImmediatelyReversesEvenAtStartup",
