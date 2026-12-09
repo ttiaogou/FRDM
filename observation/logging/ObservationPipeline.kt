@@ -107,6 +107,7 @@ internal class ObservationPipeline(
                 val highPriority = record.level.ordinal >= ObservationLevel.ERROR.ordinal ||
                     record.result == com.freedom.observation.event.ObservationResult.FAILURE ||
                     record.exception != null ||
+                    record.faultClass != null ||
                     record.attributes["scene_state"] == "REQUESTED" ||
                     record.incidentEndId != null ||
                     record.attachments.any { it.requiresEvidenceRetention() } ||
@@ -114,7 +115,7 @@ internal class ObservationPipeline(
                 val correlation = record.correlation
                 val repeatRecord = record.takeIf {
                     it.attachments.isEmpty() && it.attachmentContents.isEmpty() && it.incidentEndId == null &&
-                        !it.followsFailure && correlation.parentEventId == null &&
+                        correlation.parentEventId == null &&
                         it.eventType != "PAGE_FAULT_SCENE" &&
                         (it.cycle == null || it.cycle.phase == ObservationCyclePhase.STEP) &&
                         (correlation.transactionId != null || correlation.actionId != null ||
@@ -127,9 +128,7 @@ internal class ObservationPipeline(
                 val nextSequence = sequence + 1
                 var eventId = previous?.event?.eventId ?: UUID.randomUUID().toString()
                 val wallTime = clock.wallTimeMillis()
-                val prior = if (record.followsFailure || record.exception != null ||
-                    record.attributes["scene_state"] == "REQUESTED" || record.result == ObservationResult.FAILURE ||
-                    record.result == ObservationResult.UNKNOWN && record.level.ordinal >= ObservationLevel.ERROR.ordinal)
+                val prior = if (record.faultClass != null || correlation.parentEventId != null)
                     timelineLocked() else emptyList()
                 var preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)
                 if (previous != null && (preparedIncident.captureScene ||
@@ -154,7 +153,7 @@ internal class ObservationPipeline(
                     ObservationCodec.SCHEMA_VERSION, eventId, sessionId, nextSequence,
                     wallTime, (now - sessionStartNanos).coerceAtLeast(0), record.level, record.component,
                     record.eventType, record.result, record.reason, record.message,
-                    record.correlation.copy(parentEventId = preparedIncident.causeEventId ?: record.correlation.parentEventId), record.stage,
+                    record.correlation, record.stage,
                     (
                         (if (record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY") &&
                             !preparedIncident.captureScene) record.attributes + ("scene_state" to "NOT_REQUESTED")
@@ -367,7 +366,7 @@ internal class ObservationPipeline(
                 event = event.copy(incident = event.incident!!.copy(
                     captureState = com.freedom.observation.event.ObservationCaptureState.COMPLETE, missingReason = null))
             }
-            event = store.prepareCycle(event, normal)
+            event = store.prepareCycle(event)
             if (event != encodedEvent) {
                 encoded = ObservationCodec.encodeLine(event)
                 encodedEvent = event

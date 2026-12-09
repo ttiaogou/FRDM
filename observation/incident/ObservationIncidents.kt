@@ -21,7 +21,6 @@ internal class ObservationIncidents {
     data class Prepared(
         val snapshot: ObservationIncident?,
         val captureScene: Boolean = false,
-        val causeEventId: String? = null,
         private val commitAction: () -> Unit
     ) {
         fun commit() = commitAction()
@@ -56,40 +55,29 @@ internal class ObservationIncidents {
         wallTimeMillis: Long,
         prior: List<ObservationEvent>
     ): Prepared {
-        if (record.cycle?.phase in setOf(ObservationCyclePhase.COMPLETE, ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT))
-            return Prepared(null) {}
-        // Producer-confirmed failures need an incident even when no Throwable was thrown.
-        // This descriptor is only used for signature/classification, not emitted as a fictitious exception.
-        val failure = record.exception?.takeUnless { it.failureClass == ObservationFailureClass.CANCELLED }
-            ?: if (record.exception == null && record.result != ObservationResult.CANCELLED &&
-                (record.result == ObservationResult.FAILURE ||
-                    record.result == ObservationResult.UNKNOWN &&
-                        (record.level.ordinal >= ObservationLevel.ERROR.ordinal ||
-                            record.attributes["scene_state"] == "REQUESTED")))
-                ObservationException(record.component, record.reason ?: record.eventType,
-                    ObservationFailureClass.UNKNOWN, record.stage ?: record.eventType)
-            else null
+        if (record.faultClass == null && record.cycle?.phase in setOf(
+                ObservationCyclePhase.COMPLETE, ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT
+            )
+        ) return Prepared(null) {}
+        // This descriptor is used only for the signature, not as a fictitious exception.
+        val failure = record.faultClass?.let { classification ->
+            record.exception?.copy(failureClass = classification)
+                ?: ObservationException(record.component, record.reason ?: record.eventType,
+                    classification, record.stage ?: record.eventType)
+        }
         val correlation = correlationKey(record.correlation)
-        val causeEvent = if (record.followsFailure) {
-            val current = record.correlation
-            val matches = prior.filter { event ->
+        // Explicit provenance only. Shared scope is context, not proven causality.
+        val causeEvent = if (failure == null) record.correlation.parentEventId?.let { parentId ->
+            prior.singleOrNull { event ->
                 val source = event.correlation
-                event.incident != null &&
-                    (event.result == ObservationResult.FAILURE || event.exception != null) &&
+                val current = record.correlation
+                event.eventId == parentId && event.incident != null &&
                     source.runId == current.runId && source.generation == current.generation &&
-                    source.taskId == current.taskId &&
-                    (current.parentEventId == event.eventId ||
-                        current.actionId != null && source.actionId == current.actionId &&
-                            source.transactionId == current.transactionId ||
-                        current.actionId == null && current.transactionId != null &&
-                            (source.transactionId == current.transactionId ||
-                                event.attributes["parent_transaction_id"] == current.transactionId) &&
-                            event.reason == record.reason)
+                    source.taskId == current.taskId
             }
-            matches.lastOrNull()?.takeIf { matches.map { it.incident?.incidentId }.distinct().size == 1 }
         } else null
         val cause = causeEvent?.incident?.incidentId
-        if (failure == null || cause != null) {
+        if (failure == null) {
             val candidates = active.values.filter {
                 if (cause != null) it.incidentId == cause
                 else if (record.eventType == "PAGE_FAULT_SCENE" &&
@@ -112,7 +100,7 @@ internal class ObservationIncidents {
                 appendEvidence(evidence, eventId, causeEvent?.eventId)
                 return Prepared(previous.copy(
                     lastSequence = sequence, evidenceEventIds = evidence.toList()
-                ), causeEventId = causeEvent?.eventId) {}
+                )) {}
             }
             if (item == null) return Prepared(null) {}
             val evidence = ArrayDeque(item.evidence)
@@ -123,7 +111,7 @@ internal class ObservationIncidents {
                     item, evidence, lastSequence = sequence, hasFollowup = true,
                     state = if (ending) ObservationIncidentState.ENDED else ObservationIncidentState.OPEN,
                     finishReason = record.incidentEndReason
-                ), causeEventId = causeEvent?.eventId
+                )
             ) {
                 item.evidence.clear();
                 item.evidence.addAll(evidence);

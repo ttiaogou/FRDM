@@ -297,17 +297,14 @@ internal class ObservationStore(
     }
 
     /** Normal segments are promoted in place when referenced, with their original IDs and sequence. */
-    @Synchronized fun prepareCycle(
-        input: ObservationEvent,
-        normal: Boolean = true
-    ): ObservationEvent {
+    @Synchronized fun prepareCycle(input: ObservationEvent): ObservationEvent {
         var event = input
         val incident = event.incident
         val round = cycleKey(event)?.let(activeCycles::get)
-        val normalEvent = isNormal(event) && (normal || event.result == ObservationResult.CANCELLED)
-        if (incident != null || (!normalEvent && round != null)) {
+        val normalEvent = isNormal(event)
+        if (incident != null) {
             val destination = incidentDirectory(event)
-            val refs = incident?.evidenceEventIds.orEmpty().filter { it != event.eventId }
+            val refs = incident.evidenceEventIds.filter { it != event.eventId }
             var unavailable = refs.any { recentFiles[it] == null }
             val segments = (refs.mapNotNull(recentFiles::get) + listOfNotNull(round?.segment)).distinct()
             for (segment in segments) {
@@ -333,8 +330,7 @@ internal class ObservationStore(
                 normalBytes -= segment.bytes
                 importantBytes += segment.bytes
             }
-            if (unavailable && incident == null) event = event.copy(attributes = event.attributes + ("obs_cycle_commit" to "FREEZE_INCOMPLETE"))
-            if (unavailable && incident != null) event = event.copy(
+            if (unavailable) event = event.copy(
                 incident = incident.copy(
                     captureState = ObservationCaptureState.PARTIAL,
                     missingReason = "EVIDENCE_FREEZE_LIMIT"
@@ -367,7 +363,7 @@ internal class ObservationStore(
             val phase = event.attributes["obs_cycle_phase"]
             val tracked = key?.let(activeCycles::get)
             val frozenRound = tracked?.segment?.file?.let { partName(it).startsWith("frozen-") } == true
-            val ordinaryEvent = isNormal(event) && (normal || event.result == ObservationResult.CANCELLED) && !frozenRound
+            val ordinaryEvent = isNormal(event) && !frozenRound
             val cycle = if (ordinaryEvent) tracked?.takeIf {
                 it.valid &&
                     partName(it.segment.file).startsWith("cycle-")
@@ -406,7 +402,7 @@ internal class ObservationStore(
             FileOutputStream(segment.file, true).use { output ->
                 output.write(bytes)
                 // Per-record sync for important/cycle completion, otherwise each segment every 32 records.
-                if (!ordinaryEvent || phase == "COMPLETE" || event.repeat != null || (segment.count + 1) % 32 == 0L) output.fd.sync()
+                if (!ordinaryEvent || !normal || phase == "COMPLETE" || event.repeat != null || (segment.count + 1) % 32 == 0L) output.fd.sync()
             }
             if (newPart) partCount++
             segment.count += event.repeat?.count?.toLong() ?: 1L
@@ -666,12 +662,9 @@ internal class ObservationStore(
             if (sha256(bytes).equals(item.sha256, ignoreCase = true)) bytes else null
         }.getOrNull()
 
+    // Queue priority and execution outcome do not create a fault archive.
     private fun isNormal(event: ObservationEvent) =
-        (event.level.ordinal < ObservationLevel.ERROR.ordinal || event.result == ObservationResult.CANCELLED) &&
-            event.result != ObservationResult.FAILURE &&
-            (event.exception == null || event.result == ObservationResult.CANCELLED &&
-                event.exception.failureClass == ObservationFailureClass.CANCELLED) &&
-            event.incident == null &&
+        event.incident == null &&
             event.attachments.none { it.requiresEvidenceRetention() } &&
             event.eventType != "PAGE_FAULT_SCENE"
 

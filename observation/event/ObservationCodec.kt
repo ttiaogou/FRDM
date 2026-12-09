@@ -63,8 +63,9 @@ internal object ObservationCodec {
             ) return ObservationRejectReason.INVALID_INPUT
         }
         if (submitting && record.incident != null) return ObservationRejectReason.INVALID_INPUT // generated snapshots are observation-owned
-        if (record.followsFailure && record.correlation.actionId == null && record.correlation.transactionId == null &&
-            record.correlation.parentEventId == null) return ObservationRejectReason.INVALID_INPUT
+        if (record.faultClass == ObservationFailureClass.NONE ||
+            (record.faultClass != null && record.incidentEndId != null)
+        ) return ObservationRejectReason.INVALID_INPUT
         if ((record.incidentEndId == null) != (record.incidentEndReason == null) ||
             record.incidentEndId?.let { !isCode(it) } == true ||
             record.incidentEndReason?.let { !isCode(it) } == true ||

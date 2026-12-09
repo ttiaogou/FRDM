@@ -35,6 +35,7 @@ import com.freedom.observation.event.ObservationCyclePhase
 import com.freedom.runtime.api.RuntimeFactKind
 import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.observation.event.ObservationLevel
+import com.freedom.observation.event.ObservationFailureClass
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrManager
@@ -232,9 +233,9 @@ class FreedomApplication : Application() {
                 attributes = attributes,
                 nonSensitiveContentConfirmed = true,
                 cycle = cycle,
-                followsFailure = (fact.kind == RuntimeFactKind.ACTION_RESULT && fact.reason == "NOT_DISPATCHED" && fact.actionId != null) ||
-                    (fact.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED && fact.outcome != RuntimeFactOutcome.SUCCESS &&
-                        fact.transactionId != null)
+                // The existing reportPageFault API explicitly declares PAGE_FAULT.
+                // Other source contracts are audited in G2.
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.kind == RuntimeFactKind.PAGE_FAULT }
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) { screenshotExecutor ->

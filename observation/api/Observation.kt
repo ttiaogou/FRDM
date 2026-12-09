@@ -3,6 +3,7 @@ package com.freedom.observation.api
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationException
+import com.freedom.observation.event.ObservationFailureClass
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationResult
 import com.freedom.observation.event.ObservationRecord
@@ -164,9 +165,9 @@ class Observation internal constructor(
     private val screenshotWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
         SynchronousQueue(), { task -> Thread(task, "Freedom-Fault-Screenshot").apply { isDaemon = true } })
     fun submit(record: ObservationRecord, fault: ObservationFaultRequest? = null): ObservationSubmission {
-        // The producer supplies the actual fault request. Do not reinterpret its outcome,
-        // wait for an arbitrary duration, or decide business admission in the observer.
-        if (fault == null || record.result !in setOf(ObservationResult.FAILURE, ObservationResult.UNKNOWN))
+        // A fault declaration and optional scene request are separate.
+        // Neither a result, level, exception nor a scene request declares a fault.
+        if (fault == null || record.faultClass == null)
             return pipeline.submit(record)
         return observePageFault(record, fault)
     }
@@ -447,7 +448,8 @@ class Observation internal constructor(
                 ObservationRecord(
                     ObservationLevel.FATAL, "app.uncaught", "thread.uncaught",
                     ObservationResult.FAILURE, reason = "UNCAUGHT_EXCEPTION", message = "Uncaught exception captured",
-                    exception = ObservationException.capture(error, "uncaught", uncaught = true), nonSensitiveContentConfirmed = true
+                    exception = ObservationException.capture(error, "uncaught", uncaught = true),
+                    faultClass = ObservationFailureClass.CRASH, nonSensitiveContentConfirmed = true
                 )
             )
         } finally {
