@@ -311,6 +311,40 @@ class OcrHostContractTest {
     }
 
     @Test
+    fun terminalBindingRetirementCanReleaseWhileInitializationIsWaitingWithoutDoubleUnbind() {
+        val unbinds = java.util.concurrent.atomic.AtomicInteger()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val resume = java.util.concurrent.CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val registration = OcrBindingRegistration { unbinds.incrementAndGet() }
+        val initializer = Thread {
+            try {
+                registration.initialize(registration::close) {
+                    entered.countDown()
+                    check(resume.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    error("terminal callback rejected connection")
+                }
+            } catch (failure: Throwable) {
+                result.set(failure)
+            }
+        }
+        initializer.start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            registration.close()
+            assertEquals(1, unbinds.get())
+            registration.close()
+            assertEquals(1, unbinds.get())
+        } finally {
+            resume.countDown()
+            initializer.join(5_000)
+        }
+        assertFalse(initializer.isAlive)
+        assertEquals("terminal callback rejected connection", result.get()?.message)
+        assertEquals(1, unbinds.get())
+    }
+
+    @Test
     fun compatibilityRequiresSupportedEngineHostVersionAndBothRecognitionCapabilities() {
         val base = mapOf(
             OcrPluginContract.CAPABILITY_PROTOCOL_VERSION to 1,

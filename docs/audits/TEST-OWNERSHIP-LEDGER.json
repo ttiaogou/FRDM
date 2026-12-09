@@ -360,6 +360,7 @@
         "onlyDedicatedFreedomOcrPackageAndServiceAreAdmitted",
         "packageRevisionRejectsSameVersionReinstallAndRemovedPlugin",
         "failedAndSuccessfulBindingRegistrationsUnbindExactlyOnce",
+        "terminalBindingRetirementCanReleaseWhileInitializationIsWaitingWithoutDoubleUnbind",
         "compatibilityRequiresSupportedEngineHostVersionAndBothRecognitionCapabilities",
         "packageVersionHashAndSignerIdentityChecksRejectMismatches",
         "imageAndRecognitionInputBudgetsRejectMalformedOrOversizedValues",

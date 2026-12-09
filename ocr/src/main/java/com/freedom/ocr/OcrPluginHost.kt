@@ -733,14 +733,13 @@ internal class BoundOcrPlugin internal constructor(
 internal class OcrBindingRegistration(
     private val unbind: () -> Unit
 ) : Closeable {
-    private var attempted = false
+    private val attempted = AtomicBoolean(false)
 
     fun <T> initialize(
         closeBinding: () -> Unit,
         block: () -> T
     ): T {
-        check(!attempted)
-        attempted = true
+        check(attempted.compareAndSet(false, true))
         try {
             return block()
         } catch (error: Throwable) {
@@ -750,9 +749,7 @@ internal class OcrBindingRegistration(
     }
 
     override fun close() {
-        if (!attempted) return
-        attempted = false
-        unbind()
+        if (attempted.compareAndSet(true, false)) unbind()
     }
 }
 
@@ -1050,29 +1047,18 @@ internal class OcrPluginBinding(
         onDiagnostic("OCR_BINDER_PROXY_RETIRED registrationGeneration=$registrationGeneration;proxyGeneration=$proxyGeneration;reason=$reason")
     }
 
-    private fun fail(error: Throwable) {
-        val retired = synchronized(stateLock) {
-            if (closed) return
-            if (failure == null) failure = error
-            val old = connectedBinder to deathRecipient
-            connectedBinder = null
-            connectedService = null
-            deathRecipient = null
-            proxyGeneration++
-            verifiedProxyGeneration = -1L
-            latch.countDown()
-            (stateLock as java.lang.Object).notifyAll()
-            old
-        }
-        retired.second?.let { runCatching { retired.first?.unlinkToDeath(it, 0) } }
-    }
+    /** Terminal callback failures retire the registration, not just its Binder proxy. */
+    private fun fail(error: Throwable) = retire(error)
 
-    override fun close() {
+    override fun close() = retire(null)
+
+    private fun retire(error: Throwable?) {
         val binder: IBinder?
         val recipient: IBinder.DeathRecipient?
         val unbind: Boolean
         synchronized(stateLock) {
             if (closed) return
+            if (error != null && failure == null) failure = error
             closed = true
             binder = connectedBinder
             recipient = deathRecipient
@@ -1081,8 +1067,10 @@ internal class OcrPluginBinding(
             deathRecipient = null
             proxyGeneration++
             verifiedProxyGeneration = -1L
+            // Existing in-flight IPC leases finish before unbinding; no idle timer is involved.
             unbind = activeCallLeases == 0 && !registrationClosed
             if (unbind) registrationClosed = true
+            latch.countDown()
             (stateLock as java.lang.Object).notifyAll()
         }
         if (binder != null && recipient != null) runCatching { binder.unlinkToDeath(recipient, 0) }
