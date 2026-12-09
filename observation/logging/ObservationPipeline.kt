@@ -13,6 +13,9 @@ import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.event.ObservationRepeat
+import com.freedom.observation.event.ObservationCyclePhase
+import com.freedom.observation.event.ObservationResult
 import com.freedom.observation.event.detached
 import com.freedom.observation.event.requiresEvidenceRetention
 import com.freedom.observation.storage.ObservationStore
@@ -48,7 +51,8 @@ internal class ObservationPipeline(
         val event: ObservationEvent,
         val normal: Boolean,
         val contents: Map<String, ByteArray>,
-        val encoded: ByteArray
+        val encoded: ByteArray,
+        val repeatRecord: ObservationRecord? = null
     )
 
     private var payloadBytes = 0L
@@ -105,20 +109,39 @@ internal class ObservationPipeline(
                     record.incidentEndId != null ||
                     record.attachments.any { it.requiresEvidenceRetention() } ||
                     record.eventType == "PAGE_FAULT_SCENE"
-                if (queue.remainingCapacity() == 0 ||
-                    (!highPriority && normalQueued >= normalCapacity) ||
+                val correlation = record.correlation
+                val repeatRecord = record.takeIf {
+                    it.attachments.isEmpty() && it.attachmentContents.isEmpty() && it.incidentEndId == null &&
+                        !it.followsFailure && correlation.parentEventId == null &&
+                        it.eventType != "PAGE_FAULT_SCENE" &&
+                        (it.cycle == null || it.cycle.phase == ObservationCyclePhase.STEP) &&
+                        (correlation.transactionId != null || correlation.actionId != null ||
+                            correlation.requestId != null || correlation.traceId != null || correlation.generation != null)
+                }
+                var previous = queue.lastOrNull()?.takeIf {
+                    repeatRecord != null && it.repeatRecord == repeatRecord && it.event.sequence == sequence &&
+                        (it.event.repeat?.count ?: 1) < 1_000_000
+                }
+                val nextSequence = sequence + 1
+                var eventId = previous?.event?.eventId ?: UUID.randomUUID().toString()
+                val wallTime = clock.wallTimeMillis()
+                val prior = if (record.followsFailure || record.exception != null || record.result == ObservationResult.FAILURE ||
+                    record.result == ObservationResult.UNKNOWN && record.level.ordinal >= ObservationLevel.ERROR.ordinal)
+                    timelineLocked() else emptyList()
+                var preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)
+                if (previous != null && (preparedIncident.captureScene ||
+                    preparedIncident.snapshot?.incidentId != previous.event.incident?.incidentId)) {
+                    previous = null
+                    eventId = UUID.randomUUID().toString()
+                    preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)
+                }
+                if ((previous == null && (queue.remainingCapacity() == 0 ||
+                    (!highPriority && normalQueued >= normalCapacity))) ||
                     payloadBytes + contentSize > Observation.MAX_ATTACHMENT_BYTES
                 ) {
                     queueDrops++
                     return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
                 }
-                val nextSequence = sequence + 1
-                val eventId = UUID.randomUUID().toString()
-                val wallTime = clock.wallTimeMillis()
-                val prior = if (record.exception != null || record.result == com.freedom.observation.event.ObservationResult.FAILURE ||
-                    record.result == com.freedom.observation.event.ObservationResult.UNKNOWN && record.level.ordinal >= ObservationLevel.ERROR.ordinal)
-                    timelineLocked() else emptyList()
-                val preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)
                 if (record.incidentEndId != null && preparedIncident.snapshot == null) {
                     invalidInputs++
                     return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
@@ -127,7 +150,8 @@ internal class ObservationPipeline(
                 val event = ObservationEvent(
                     ObservationCodec.SCHEMA_VERSION, eventId, sessionId, nextSequence,
                     wallTime, (now - sessionStartNanos).coerceAtLeast(0), record.level, record.component,
-                    record.eventType, record.result, record.reason, record.message, record.correlation, record.stage,
+                    record.eventType, record.result, record.reason, record.message,
+                    record.correlation.copy(parentEventId = preparedIncident.causeEventId ?: record.correlation.parentEventId), record.stage,
                     (
                         (if (record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY") &&
                             !preparedIncident.captureScene) record.attributes + ("scene_state" to "NOT_REQUESTED")
@@ -147,6 +171,12 @@ internal class ObservationPipeline(
                             record.attachmentContents
                         ) a
                             .copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "PENDING_PERSISTENCE") else a
+                    },
+                    previous?.event?.let { last ->
+                        val repeat = last.repeat
+                        ObservationRepeat((repeat?.count ?: 1) + 1, repeat?.firstSequence ?: last.sequence,
+                            repeat?.firstWallTimeMillis ?: last.wallTimeMillis,
+                            repeat?.firstElapsedNanos ?: last.elapsedTimeNanos)
                     }
                 )
                 val encoded = ObservationCodec.encodeLine(event)
@@ -156,14 +186,19 @@ internal class ObservationPipeline(
                 }
                 val pending = Pending(
                     event, normal = !highPriority && event.incident == null,
-                    contents = record.attachmentContents.mapValues { it.value.copyOf() }, encoded = encoded
+                    contents = record.attachmentContents.mapValues { it.value.copyOf() }, encoded = encoded,
+                    repeatRecord = repeatRecord?.takeIf { !preparedIncident.captureScene &&
+                        (event.incident == null || event.incident.occurrenceCount > 1) }
+                        ?.copy(attributes = record.attributes.toMap(),
+                            exception = record.exception?.copy(frames = record.exception.frames.toList()))
                 )
+                if (previous != null) check(queue.remove(previous))
                 if (!queue.offer(pending)) {
                     queueDrops++
                     return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
                 }
                 payloadBytes += contentSize
-                available.release()
+                if (previous == null) available.release()
                 sequence = nextSequence
                 preparedIncident.commit()
                 // The authority boundary is already accepted. Generated evidence uses the same bounded queue.
@@ -175,7 +210,7 @@ internal class ObservationPipeline(
                         available.release()
                     } else queueDrops++
                 }
-                if (pending.normal) normalQueued++
+                if (previous == null && pending.normal) normalQueued++
                 accepted++
                 queueHighWater = maxOf(queueHighWater, queue.size)
                 ObservationSubmission.Accepted(
@@ -302,7 +337,8 @@ internal class ObservationPipeline(
             }
             synchronized(lock) {
                 accepting = false
-                if (!drainedNormally) storageDrops += queue.size + if (inFlight != null) 1 else 0
+                if (!drainedNormally) storageDrops += queue.sumOf { it.event.repeat?.count?.toLong() ?: 1L } +
+                    (inFlight?.event?.let { it.repeat?.count?.toLong() ?: 1L } ?: 0L)
                 queue.clear()
                 payloadBytes = 0
                 inFlight = null
@@ -342,16 +378,16 @@ internal class ObservationPipeline(
             if (written) synchronized(lock) { incidents.scenePersisted(event) }
             when (result) {
                 ObservationStore.AppendResult.Written -> Unit
-                ObservationStore.AppendResult.BudgetReached -> synchronized(lock) { storageDrops++ }
-                ObservationStore.AppendResult.Failed -> synchronized(lock) { persistenceFailures++ }
+                ObservationStore.AppendResult.BudgetReached -> synchronized(lock) { storageDrops += event.repeat?.count?.toLong() ?: 1L }
+                ObservationStore.AppendResult.Failed -> synchronized(lock) { persistenceFailures += event.repeat?.count?.toLong() ?: 1L }
                 is ObservationStore.AppendResult.Rolled -> synchronized(lock) { storageDrops += result.droppedNormalEvents }
                 is ObservationStore.AppendResult.FailedAfterRoll -> synchronized(lock) {
                     storageDrops += result.droppedNormalEvents
-                    persistenceFailures++
+                    persistenceFailures += event.repeat?.count?.toLong() ?: 1L
                 }
             }
         } catch (_: Exception) {
-            synchronized(lock) { persistenceFailures++ }
+            synchronized(lock) { persistenceFailures += event.repeat?.count?.toLong() ?: 1L }
             event = notPersisted(event, contents.isNotEmpty())
             runCatching { store.noteCycle(event, false) }
         }
@@ -360,7 +396,7 @@ internal class ObservationPipeline(
             recent.addLast(event to bytes)
             recentBytes += bytes
             while (recent.size > 256 || recentBytes > 2 * 1024 * 1024) recentBytes -= recent.removeFirst().second
-            processed++
+            processed += event.repeat?.count?.toLong() ?: 1L
 
         }
         // Writer-only periodic checkpoint; ordinary callers never perform disk I/O.

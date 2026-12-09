@@ -148,7 +148,8 @@ internal class ObservationExporter(
         var last: Long? = null,
         var firstWall: Long? = null,
         var lastWall: Long? = null,
-        var count: Int = 0
+        var count: Int = 0,
+        var occurrenceCount: Long = 0L
     )
 
     private fun writeArchive(
@@ -260,15 +261,17 @@ internal class ObservationExporter(
                                 entry.write('\n'.code)
                             } else entry.write(ObservationCodec.encodeLine(event))
                             ranges.getValue(snapshot.sessionId).apply {
-                                if (first == null || event.sequence < first!!) {
-                                    first = event.sequence
-                                    firstWall = event.wallTimeMillis
+                                val firstOccurrence = event.repeat?.firstSequence ?: event.sequence
+                                if (first == null || firstOccurrence < first!!) {
+                                    first = firstOccurrence
+                                    firstWall = event.repeat?.firstWallTimeMillis ?: event.wallTimeMillis
                                 }
                                 if (last == null || event.sequence > last!!) {
                                     last = event.sequence
                                     lastWall = event.wallTimeMillis
                                 }
                                 count++
+                                occurrenceCount += event.repeat?.count?.toLong() ?: 1L
                             }
                             attachmentsMissing += event.attachments.count { it.availability.name != "AVAILABLE" }
                         }
@@ -357,7 +360,8 @@ internal class ObservationExporter(
                     mapOf(
                         "sessionId" to snapshot.sessionId, "sealed" to snapshot.sealed, "snapshotBytes" to snapshot.byteLimit,
                         "firstSequence" to range.first, "lastSequence" to range.last, "firstWallTimeMillis" to range.firstWall,
-                        "lastWallTimeMillis" to range.lastWall, "eventCount" to range.count, "lossCheckpoint" to snapshot.losses
+                        "lastWallTimeMillis" to range.lastWall, "eventCount" to range.count,
+                        "occurrenceCount" to range.occurrenceCount, "lossCheckpoint" to snapshot.losses
                     )
                 },
                 "startupRecovery" to recovery.map { report ->

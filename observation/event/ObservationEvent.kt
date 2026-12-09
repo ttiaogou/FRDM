@@ -138,8 +138,12 @@ data class ObservationRecord(
     val incidentEndReason: String? = null,
     val nonSensitiveContentConfirmed: Boolean = false,
     val attachmentContents: Map<String, ByteArray> = emptyMap(),
-    val cycle: ObservationCycle? = null
+    val cycle: ObservationCycle? = null,
+    val followsFailure: Boolean = false
 )
+
+/** Exact queued repetitions represented by one stable evidence ID and the latest occurrence. */
+internal data class ObservationRepeat(val count: Int, val firstSequence: Long, val firstWallTimeMillis: Long, val firstElapsedNanos: Long)
 
 internal data class ObservationEvent(
     val schemaVersion: Int,
@@ -160,7 +164,8 @@ internal data class ObservationEvent(
     val exception: ObservationException?,
     val incident: ObservationIncident?,
     val metric: ObservationMetric?,
-    val attachments: List<ObservationAttachment>
+    val attachments: List<ObservationAttachment>,
+    val repeat: ObservationRepeat? = null
 )
 
 internal fun ObservationEvent.detached() =

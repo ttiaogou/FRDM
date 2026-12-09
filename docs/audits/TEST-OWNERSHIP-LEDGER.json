@@ -129,6 +129,7 @@
         "confirmedExportRemovesOnlySavedPrefixAndItsPayloads",
         "transientQueryFactsRemainInNormalPoolWithoutCreatingIncidents",
         "guardCauseAndUndispatchedResultAggregateWithinExactFaultScope",
+        "repeatedFactsRetainExactCountsAndMaterialChangesUnderQueuePressure",
         "identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences"
       ]
     },

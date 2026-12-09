@@ -56,6 +56,8 @@ internal object ObservationCodec {
             ) return ObservationRejectReason.INVALID_INPUT
         }
         if (submitting && record.incident != null) return ObservationRejectReason.INVALID_INPUT // generated snapshots are observation-owned
+        if (record.followsFailure && record.correlation.actionId == null && record.correlation.transactionId == null &&
+            record.correlation.parentEventId == null) return ObservationRejectReason.INVALID_INPUT
         if ((record.incidentEndId == null) != (record.incidentEndReason == null) ||
             record.incidentEndId?.let { !isCode(it) } == true ||
             record.incidentEndReason?.let { !isCode(it) } == true ||
@@ -176,7 +178,10 @@ internal object ObservationCodec {
                 "attributes" to event.attributes.toSortedMap(), "exception" to event.exception?.let(::encodeException),
                 "incident" to event.incident?.let(::encodeIncident), "metric" to event.metric?.let(::encodeMetric),
                 "attachments" to event.attachments.map(::encodeAttachment)
-            )
+            ).apply {
+                event.repeat?.let { put("repeat", mapOf("count" to it.count, "firstSequence" to it.firstSequence,
+                    "firstWallTimeMillis" to it.firstWallTimeMillis, "firstElapsedNanos" to it.firstElapsedNanos)) }
+            }
         )
 
     fun encodeLine(event: ObservationEvent): ByteArray = (encode(event) + "\n").toByteArray(StandardCharsets.UTF_8)
@@ -189,7 +194,7 @@ internal object ObservationCodec {
             require(reader.peek() == JsonToken.END_DOCUMENT) { "trailing JSON" }
             value as? Map<*, *> ?: error("event is not an object")
         }
-        require(root.keys == EVENT_KEYS) { "event fields do not match schema" }
+        require(root.keys == EVENT_KEYS || root.keys == EVENT_KEYS + "repeat") { "event fields do not match schema" }
         require(root.int("schemaVersion") == SCHEMA_VERSION) { "unsupported schema version" }
         val c = root.obj("correlation")
         val attributes = root.obj("attributes").entries.associate { (key, value) ->
@@ -226,6 +231,10 @@ internal object ObservationCodec {
                 map.optionalString("missingReason"), map.optionalString("path")
             )
         }
+        val repeat = if ("repeat" in root) root.obj("repeat").let { map ->
+            require(map.keys == setOf("count", "firstSequence", "firstWallTimeMillis", "firstElapsedNanos"))
+            ObservationRepeat(map.int("count"), map.long("firstSequence"), map.long("firstWallTimeMillis"), map.long("firstElapsedNanos"))
+        } else null
         return ObservationEvent(
             root.int("schemaVersion"), root.string("eventId"), root.string("processSessionId"), root.long("sequence"),
             root.long("wallTimeMillis"), root.long("elapsedTimeNanos"), ObservationLevel.valueOf(root.string("level")),
@@ -236,8 +245,13 @@ internal object ObservationCodec {
                 c.optionalString("pageIdentity"), c.optionalString("windowIdentity"), c.optionalLong("generation"),
                 c.optionalString("traceId"), c.optionalString("requestId"), c.optionalString("parentEventId")
             ),
-            root.optionalString("stage"), attributes, exception, incident, metric, attachments
+            root.optionalString("stage"), attributes, exception, incident, metric, attachments, repeat
         ).also { event ->
+            repeat?.let {
+                require(it.count in 2..1_000_000 && it.firstSequence > 0 &&
+                    event.sequence - it.firstSequence + 1 == it.count.toLong() &&
+                    it.firstWallTimeMillis >= 0 && it.firstElapsedNanos in 0..event.elapsedTimeNanos)
+            }
             require(event.sequence > 0 && isCode(event.eventId) && isCode(event.processSessionId))
             require(validate(event.asRecord()) == null) { "event contains invalid fields" }
         }

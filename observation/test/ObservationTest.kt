@@ -407,7 +407,7 @@ class ObservationTest {
         assertFalse(original.exists())
         assertArrayEquals(originalBytes, frozen.readBytes())
         var sequence = 2L
-        var rolled = 0
+        var rolled = 0L
         var totalBytes = 0L
         while (totalBytes < 8L * 1024 * 1024 + 256 * 1024) {
             sequence++
@@ -1140,10 +1140,11 @@ class ObservationTest {
                 assertEquals(incidentId, guard.incidentId)
                 assertEquals(index < 2, guard.captureScene)
                 val outcome = observation.submit(failure.copy(eventType = "ACTION_RESULT", reason = "NOT_DISPATCHED",
-                    correlation = correlation.copy(requestId = "result-scope"),
+                    correlation = correlation.copy(requestId = "result-scope"), followsFailure = true,
                     exception = ObservationException("runtime.page_fault", "NOT_DISPATCHED",
                         ObservationFailureClass.UNKNOWN, "ACTION_RESULT"))) as ObservationSubmission.Accepted
                 assertEquals(incidentId, outcome.incidentId)
+                assertEquals(guard.eventId, observation.recent().last().correlation.parentEventId)
                 assertFalse(outcome.captureScene)
                 assertEquals(index + 1, observation.recent().last().incident!!.occurrenceCount)
             }
@@ -1154,10 +1155,36 @@ class ObservationTest {
                 taskId = "task-2", transactionId = "transaction-2"))) as ObservationSubmission.Accepted
             assertNotEquals(incidentId, other.incidentId)
             val unpaired = observation.submit(failure.copy(eventType = "ACTION_RESULT", reason = "NOT_DISPATCHED",
-                correlation = base.copy(actionId = "action-unpaired", requestId = "result-scope"),
+                correlation = base.copy(actionId = "action-unpaired", requestId = "result-scope"), followsFailure = true,
                 exception = ObservationException("runtime.page_fault", "NOT_DISPATCHED",
                     ObservationFailureClass.UNKNOWN, "ACTION_RESULT"))) as ObservationSubmission.Accepted
             assertNotEquals(incidentId, unpaired.incidentId)
+        }
+        root.deleteRecursively()
+    }
+
+    @Test fun repeatedFactsRetainExactCountsAndMaterialChangesUnderQueuePressure() {
+        val root = Files.createTempDirectory("obs-repetition").toFile()
+        Observation(root, FakeClock(), queueCapacity = 8, reservedCapacity = 8, startWorker = false).use { observation ->
+            val scoped = record("same fact").copy(correlation = ObservationCorrelation(requestId = "request-1"))
+            repeat(1000) { assertTrue(observation.submit(scoped).isAccepted()) }
+            val normal = observation.recent().single()
+            assertEquals(1000, normal.repeat!!.count)
+            assertEquals(1L, normal.repeat!!.firstSequence)
+            assertEquals(1000L, normal.sequence)
+            assertEquals(normal, ObservationCodec.decode(ObservationCodec.encode(normal)))
+            val failure = scoped.copy(result = ObservationResult.FAILURE, reason = "ERROR")
+            repeat(1000) { assertTrue(observation.submit(failure).isAccepted()) }
+            val last = observation.recent().last()
+            assertEquals(1000, last.incident!!.occurrenceCount)
+            assertEquals(999, last.repeat!!.count)
+            assertTrue(observation.recent().any { it.incident?.occurrenceCount == 1 })
+            val changed = observation.submit(failure.copy(reason = "OTHER_ERROR")) as ObservationSubmission.Accepted
+            assertNotEquals(last.incident!!.incidentId, changed.incidentId)
+            val unrelated = observation.submit(failure.copy(correlation = ObservationCorrelation(requestId = "request-2"))) as ObservationSubmission.Accepted
+            assertNotEquals(last.incident!!.incidentId, unrelated.incidentId)
+            assertEquals(2002L, observation.stats().accepted)
+            assertEquals(0L, observation.stats().queueDrops)
         }
         root.deleteRecursively()
     }

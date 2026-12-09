@@ -21,6 +21,7 @@ internal class ObservationIncidents {
     data class Prepared(
         val snapshot: ObservationIncident?,
         val captureScene: Boolean = false,
+        val causeEventId: String? = null,
         private val commitAction: () -> Unit
     ) {
         fun commit() = commitAction()
@@ -67,13 +68,23 @@ internal class ObservationIncidents {
                     ObservationFailureClass.UNKNOWN, record.stage ?: record.eventType)
             else null
         val correlation = correlationKey(record.correlation)
-        val causeEvent = if (record.component == "runtime.foundation" &&
-            record.eventType == "ACTION_RESULT" && record.reason == "NOT_DISPATCHED" &&
-            record.correlation.actionId != null
-        ) prior.lastOrNull { event ->
-            event.component == record.component && event.eventType == "ACTION_GUARD_DENIED" &&
-                event.correlation.copy(requestId = null, pageIdentity = null, parentEventId = null) ==
-                record.correlation.copy(requestId = null, pageIdentity = null, parentEventId = null)
+        val causeEvent = if (record.followsFailure) {
+            val current = record.correlation
+            val matches = prior.filter { event ->
+                val source = event.correlation
+                event.incident != null &&
+                    (event.result == ObservationResult.FAILURE || event.exception != null) &&
+                    source.runId == current.runId && source.generation == current.generation &&
+                    source.taskId == current.taskId &&
+                    (current.parentEventId == event.eventId ||
+                        current.actionId != null && source.actionId == current.actionId &&
+                            source.transactionId == current.transactionId ||
+                        current.actionId == null && current.transactionId != null &&
+                            (source.transactionId == current.transactionId ||
+                                event.attributes["parent_transaction_id"] == current.transactionId) &&
+                            event.reason == record.reason)
+            }
+            matches.lastOrNull()?.takeIf { matches.map { it.incident?.incidentId }.distinct().size == 1 }
         } else null
         val cause = causeEvent?.incident?.incidentId
         if (failure == null || cause != null) {
@@ -99,7 +110,7 @@ internal class ObservationIncidents {
                 appendEvidence(evidence, eventId, causeEvent?.eventId)
                 return Prepared(previous.copy(
                     lastSequence = sequence, evidenceEventIds = evidence.toList()
-                )) {}
+                ), causeEventId = causeEvent?.eventId) {}
             }
             if (item == null) return Prepared(null) {}
             val evidence = ArrayDeque(item.evidence)
@@ -110,7 +121,7 @@ internal class ObservationIncidents {
                     item, evidence, lastSequence = sequence, hasFollowup = true,
                     state = if (ending) ObservationIncidentState.ENDED else ObservationIncidentState.OPEN,
                     finishReason = record.incidentEndReason
-                )
+                ), causeEventId = causeEvent?.eventId
             ) {
                 item.evidence.clear();
                 item.evidence.addAll(evidence);
@@ -120,22 +131,25 @@ internal class ObservationIncidents {
             }
         }
         val signature = ObservationException.stableSignature(failure)
-        // The host request digest includes the original window, revision, connection,
-        // configuration, generation, transaction, stage and reason. Different action IDs
-        // are retry facts within that proven scope, not new incidents.
-        val guardScope = record.component == "runtime.foundation" &&
-            record.eventType == "ACTION_GUARD_DENIED" && record.reason == "NOT_TARGET" &&
-            record.correlation.runId != null && record.correlation.taskId != null &&
-            record.correlation.transactionId != null && record.correlation.actionId != null &&
-            record.correlation.generation != null && record.correlation.windowIdentity != null &&
-            record.correlation.requestId != null && record.attributes["window_revision"] != null &&
-            record.attributes["connection_generation"] != null && record.attributes["configuration_generation"] != null
-        val scope = if (guardScope) listOf(
-            correlationKey(record.correlation.copy(actionId = null)),
-            record.correlation.windowIdentity, record.attributes["window_revision"],
-            record.attributes["connection_generation"], record.attributes["configuration_generation"]
-        ).joinToString("|") else correlation
-        val key = scope?.let { "$it|${record.component}|${record.eventType}|$signature|${failure.stage}|${failure.failureClass.name}" }
+        // Only a proven scene scope permits retries with different action IDs to share an incident.
+        val c = record.correlation
+        val sceneScope = record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY") &&
+            c.runId != null && c.taskId != null && c.transactionId != null && c.generation != null &&
+            c.windowIdentity != null && c.requestId != null &&
+            listOf("window_revision", "connection_generation", "configuration_generation").all { record.attributes[it] != null }
+        val scope = if (sceneScope) listOf(
+            correlationKey(c.copy(actionId = null)), c.windowIdentity,
+            record.attributes["window_revision"], record.attributes["connection_generation"],
+            record.attributes["configuration_generation"]
+        ).joinToString("|") else correlation?.let { listOf(it, c.windowIdentity, c.pageIdentity).joinToString("|") }
+        // Canonical structured fields preserve materially different evidence without text-delimiter collisions.
+        val evidenceKey = java.security.MessageDigest.getInstance("SHA-256").digest(
+            com.freedom.observation.event.ObservationCodec.encodeJson(listOf(
+                record.result.name, record.level.name, record.reason, record.message, record.stage, record.exception,
+                record.attributes.filterKeys { it != "scene_state" }.toSortedMap(), record.metric, record.attachments
+            )).toByteArray(Charsets.UTF_8)
+        ).joinToString("") { "%02x".format(it) }
+        val key = scope?.let { "$it|${record.component}|${record.eventType}|$signature|$evidenceKey" }
             ?: "unique:$eventId"
         val existing = active[key]
         val evidence = ArrayDeque(existing?.evidence.orEmpty())
@@ -169,12 +183,17 @@ internal class ObservationIncidents {
             record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY"), false, 0, false, sequence, 0, ArrayDeque()
         )
         val count = (item.count + 1).coerceAtMost(1_000_000)
-        val result = if (existing == null && active.size >= MAX_ACTIVE)
-            snapshot(item, evidence, count, sequence, ObservationIncidentState.INTERRUPTED, "INCIDENT_CAPACITY_LIMIT")
-        else snapshot(item, evidence, count, sequence)
+        val result = when {
+            existing == null && active.size >= MAX_ACTIVE ->
+                snapshot(item, evidence, count, sequence, ObservationIncidentState.INTERRUPTED, "INCIDENT_CAPACITY_LIMIT")
+            item.count == 1_000_000 -> snapshot(item, evidence, count, sequence).copy(
+                captureState = ObservationCaptureState.PARTIAL, missingReason = "INCIDENT_OCCURRENCE_LIMIT")
+            else -> snapshot(item, evidence, count, sequence)
+        }
         // Permit two initial attempts when evidence is incomplete, then bounded representative
         // recapture; a new scope or confirmed export starts a fresh capture opportunity.
-        val capture = item.sceneExpected && ((!item.sceneCaptured && count - item.captureBaseline <= 2) || count % 16 == 0)
+        val capture = item.count < 1_000_000 && item.sceneExpected &&
+            ((!item.sceneCaptured && count - item.captureBaseline <= 2) || count % 16 == 0)
         return Prepared(result, capture) {
             item.count = count
             item.lastSequence = sequence

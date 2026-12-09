@@ -61,7 +61,7 @@ internal class ObservationStore(
                 val event = if (oversized) null else runCatching {
                     ObservationCodec.decode(String(raw, Charsets.UTF_8))
                 }.getOrNull()
-                if (event != null && event.processSessionId == sessionId && event.sequence > previous) {
+                if (event != null && event.processSessionId == sessionId && (event.repeat?.firstSequence ?: event.sequence) > previous) {
                     previous = event.sequence
                     return Line(event, raw)
                 }
@@ -109,7 +109,7 @@ internal class ObservationStore(
                 while (heads.isNotEmpty()) {
                     check()
                     val (line, part) = heads.remove()
-                    if (line.event.sequence > previous) {
+                    if ((line.event.repeat?.firstSequence ?: line.event.sequence) > previous) {
                         previous = line.event.sequence
                         yield(line)
                     } else corrupt()
@@ -134,17 +134,17 @@ internal class ObservationStore(
         object Failed : AppendResult()
 
         data class Rolled(
-            val droppedNormalEvents: Int
+            val droppedNormalEvents: Long
         ) : AppendResult()
 
         data class FailedAfterRoll(
-            val droppedNormalEvents: Int
+            val droppedNormalEvents: Long
         ) : AppendResult()
     }
 
     private data class Segment(
         var file: File,
-        var count: Int = 0,
+        var count: Long = 0,
         var bytes: Long = 0,
         var lastSequence: Long = 0
     )
@@ -359,9 +359,9 @@ internal class ObservationStore(
     ): AppendResult {
         val directory = current ?: return AppendResult.Failed
         if (!writable || bytes.size - 1 > ObservationCodec.MAX_EVENT_BYTES) return AppendResult.Failed
-        var dropped = 0
+        var dropped = 0L
 
-        fun rejected() = if (dropped > 0) AppendResult.FailedAfterRoll(dropped) else AppendResult.BudgetReached
+        fun rejected() = if (dropped > 0L) AppendResult.FailedAfterRoll(dropped) else AppendResult.BudgetReached
         return try {
             val key = cycleKey(event)
             val phase = event.attributes["obs_cycle_phase"]
@@ -406,10 +406,10 @@ internal class ObservationStore(
             FileOutputStream(segment.file, true).use { output ->
                 output.write(bytes)
                 // Per-record sync for important/cycle completion, otherwise each segment every 32 records.
-                if (!ordinaryEvent || phase == "COMPLETE" || (segment.count + 1) % 32 == 0) output.fd.sync()
+                if (!ordinaryEvent || phase == "COMPLETE" || event.repeat != null || (segment.count + 1) % 32 == 0L) output.fd.sync()
             }
             if (newPart) partCount++
-            segment.count++
+            segment.count += event.repeat?.count?.toLong() ?: 1L
             segment.lastSequence = event.sequence
             segment.bytes += bytes.size
             historyBytes += bytes.size
@@ -423,10 +423,10 @@ internal class ObservationStore(
             }
             recentFiles[event.eventId] = segment
             while (recentFiles.size > 4096) recentFiles.remove(recentFiles.keys.first())
-            if (dropped > 0) AppendResult.Rolled(dropped) else AppendResult.Written
+            if (dropped > 0L) AppendResult.Rolled(dropped) else AppendResult.Written
         } catch (_: Exception) {
             writable = false
-            if (dropped > 0) AppendResult.FailedAfterRoll(dropped) else AppendResult.Failed
+            if (dropped > 0L) AppendResult.FailedAfterRoll(dropped) else AppendResult.Failed
         }
     }
 
@@ -443,7 +443,7 @@ internal class ObservationStore(
             (phase == "STEP" || event.result == ObservationResult.SUCCESS) &&
             track.loss == event.attributes["obs_cycle_loss"] &&
             track.segment.lastSequence == event.sequence &&
-            (phase != "START" || track.segment.count == 1)
+            (phase != "START" || track.segment.count == 1L)
         if (phase != "COMPLETE" && phase != "ABORT" && phase != "DEFERRED") return
         activeCycles.remove(key)
         val segment = track.segment
@@ -710,7 +710,7 @@ internal class ObservationStore(
         val temporary = checkedFile(parent, File(parent, file.name + ".export-clean.tmp"))
         val removed = ArrayList<String>()
         val payloads = LinkedHashSet<File>()
-        var retained = 0
+        var retained = 0L
         var last = 0L
         var corrupt = false
         try {
@@ -727,7 +727,7 @@ internal class ObservationStore(
                         } else {
                             output.write(line.bytes)
                             output.write('\n'.code)
-                            retained++
+                            retained += event.repeat?.count?.toLong() ?: 1L
                             last = event.sequence
                         }
                     }
@@ -741,7 +741,7 @@ internal class ObservationStore(
             // A cycle with its exported beginning removed is no longer a complete local
             // sample. Demote before rewriting; a crash during cleanup cannot certify it.
             var target = file
-            if (retained > 0 && (partName(file).startsWith("cycle-") || partName(file).startsWith("done-"))) {
+            if (retained > 0L && (partName(file).startsWith("cycle-") || partName(file).startsWith("done-"))) {
                 target = partFile(normalRoot, directory.name, "normal-" + partName(file).substringAfterLast('-'))
                 if (target.exists() || !file.renameTo(target)) return false
                 segments.forEach { it.file = target }
@@ -750,10 +750,10 @@ internal class ObservationStore(
                 retired.remove(file)
                 segments.forEach { if (it !in ordinary) ordinary.addLast(it) }
             }
-            val committed = if (retained == 0) target.delete() else temporary.renameTo(target)
+            val committed = if (retained == 0L) target.delete() else temporary.renameTo(target)
             if (!committed) return false
             removed.forEach(recentFiles::remove)
-            if (retained == 0) {
+            if (retained == 0L) {
                 ordinary.removeAll { it in segments }
                 if (segments.any { it === importantTail }) importantTail = null
                 activeCycles.entries.removeAll { it.value.segment in segments }
@@ -972,10 +972,13 @@ internal class ObservationStore(
         return !corrupt && file.delete()
     }
 
-    private fun countPart(file: File): Int {
-        var count = 0
+    private fun countPart(file: File): Long {
+        var count = 0L
         Part(checkedFile(requireNotNull(file.parentFile), file), file.length()).use { part ->
-            while (part.next(partSession(file), false, {}, {}) != null) count++
+            while (true) {
+                val event = part.next(partSession(file), false, {}, {})?.event ?: break
+                count += event.repeat?.count?.toLong() ?: 1L
+            }
         }
         return count
     }

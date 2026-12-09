@@ -230,7 +230,10 @@ class FreedomApplication : Application() {
                 ),
                 attributes = attributes,
                 nonSensitiveContentConfirmed = true,
-                cycle = cycle
+                cycle = cycle,
+                followsFailure = (fact.kind == RuntimeFactKind.ACTION_RESULT && fact.reason == "NOT_DISPATCHED" && fact.actionId != null) ||
+                    (fact.kind == RuntimeFactKind.CHILD_RESULT_CONSUMED && fact.outcome != RuntimeFactOutcome.SUCCESS &&
+                        fact.transactionId != null)
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) { platform.readFaultScene(context).toObservationScene() }
