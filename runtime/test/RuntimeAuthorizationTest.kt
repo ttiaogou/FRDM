@@ -145,10 +145,9 @@ class RuntimeAuthorizationTest {
             assertTrue(fault.faultConfirmed)
             assertEquals(lease.rootTaskId, fault.taskId)
             assertNotNull(fault.transactionId)
-            assertEquals(source.window, source.readFaultScreenshot(requireNotNull(fault.faultContext),
-                java.util.concurrent.Executor { it.run() }).window)
+            assertEquals(source.window, source.readFaultScreenshot(requireNotNull(fault.faultContext)).window)
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-            val later = source.readFaultScreenshot(requireNotNull(fault.faultContext), java.util.concurrent.Executor { it.run() })
+            val later = source.readFaultScreenshot(requireNotNull(fault.faultContext))
             assertNotNull(later.window)
             assertNull(later.pageVersion)
         }
@@ -1012,8 +1011,10 @@ class RuntimeAuthorizationTest {
 
     @Test fun screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture() {
         val source = RuntimePageObservationTest.Source()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
         var called = 0
         PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
             val business = Business("capture")
             runtime.register(business); runtime.start()
             await { business.pages.isNotEmpty() }
@@ -1025,14 +1026,28 @@ class RuntimeAuthorizationTest {
                 assertTrue(guard())
                 runtime.stop()
                 assertFalse(guard())
-                AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
+                    captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 6)
             }
-            assertTrue(runtime.capturePage(lease.copy(), page, region) is AccessibilityReadResult.Rejected)
-            assertTrue(runtime.capturePage(lease, page.copy(), region) is AccessibilityReadResult.Rejected)
+            val denied = AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)
+            assertEquals(denied, runtime.capturePage(lease.copy(), page, region))
+            assertEquals(denied, runtime.capturePage(lease, page.copy(), region))
             assertEquals(0, called)
-            assertTrue(runtime.capturePage(lease, page, region) is AccessibilityReadResult.Rejected)
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
+                captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 6),
+                runtime.capturePage(lease, page, region))
             assertEquals(1, called)
             assertFalse(runtime.isPageCurrent(lease, page))
+            val captureFacts = facts.filter { it.reason?.startsWith("BUSINESS_CAPTURE_") == true }
+            assertEquals(2, captureFacts.size) // A copied lease emits no authoritative fact.
+            assertNull(captureFacts.first().pageVersion)
+            val rejected = captureFacts.last()
+            assertEquals("BUSINESS_CAPTURE_PLATFORM_CALLBACK_PLATFORM_ERROR_CODE_6", rejected.reason)
+            assertEquals(page.version, rejected.pageVersion)
+            assertEquals(lease.rootTaskId, rejected.taskId)
+            assertEquals(RuntimeFactKind.PAGE_ISSUE, rejected.kind)
+            assertFalse(rejected.faultConfirmed)
+            assertNull(rejected.faultContext)
         }
     }
 
@@ -1068,7 +1083,7 @@ class RuntimeAuthorizationTest {
             runtime.reportPageFact(lease, "PAGE_MATCH_UNCONFIRMED", faultConfirmed = true)
             val fact = facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }
             assertEquals(lease.generation.value, fact.generation)
-            val scene = source.readFaultScreenshot(requireNotNull(fact.faultContext), java.util.concurrent.Executor { it.run() })
+            val scene = source.readFaultScreenshot(requireNotNull(fact.faultContext))
             assertEquals(source.window, scene.window)
             assertEquals(fact.pageVersion, scene.pageVersion)
             assertNotNull(fact.pageSnapshot)
@@ -1077,7 +1092,7 @@ class RuntimeAuthorizationTest {
             runtime.reportPageFact(lease, "RETURN_CONTROL_UNAVAILABLE", faultConfirmed = true)
             val next = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext)
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-            val later = source.readFaultScreenshot(next, java.util.concurrent.Executor { it.run() })
+            val later = source.readFaultScreenshot(next)
             assertEquals(source.window, later.window)
             assertNotNull(later.window)
             assertNull(later.pageVersion)
@@ -1089,7 +1104,7 @@ class RuntimeAuthorizationTest {
             runtime.stop()
             assertNull(runtime.observationSceneContext(lease.generation.value, lease.rootTaskId, lease.rootTaskId, at))
             // Stopping changes write authority, not already proven platform evidence.
-            assertEquals(source.window, source.readFaultScreenshot(beforeStop, java.util.concurrent.Executor { it.run() }).window)
+            assertEquals(source.window, source.readFaultScreenshot(beforeStop).window)
             val count = facts.count { it.kind == RuntimeFactKind.PAGE_FAULT }
             runtime.reportPageFact(lease, "PAGE_MATCH_UNCONFIRMED", faultConfirmed = true)
             assertEquals(count + 1, facts.count { it.kind == RuntimeFactKind.PAGE_FAULT })

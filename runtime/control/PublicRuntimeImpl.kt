@@ -1300,33 +1300,56 @@ class PublicRuntimeImpl(
         )
     }
 
+    private fun currentPageStatus(
+        authorization: OperationAuthorization,
+        evidence: PageSnapshot
+    ): AccessibilityStatus? = synchronized(lock) {
+        val now = accessibility.status()
+        reconcileLocked(now)
+        now.takeIf { ownsLocked(authorization) && pendingAction == null && freshEvidenceLocked(evidence, now) }
+    }
+
     override fun isPageCurrent(
         authorization: OperationAuthorization,
         evidence: PageSnapshot
-    ): Boolean =
-        synchronized(lock) {
-            val now = accessibility.status()
-            reconcileLocked(now)
-            ownsLocked(authorization) && pendingAction == null && freshEvidenceLocked(evidence, now)
-        }
+    ): Boolean = currentPageStatus(authorization, evidence) != null
 
     override fun capturePage(
         authorization: OperationAuthorization,
         evidence: PageSnapshot,
         region: ScreenBounds
     ): AccessibilityReadResult<WindowImage> {
-        if (!isPageCurrent(authorization, evidence))
-            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
-        val status = accessibility.status()
-        if (!isPageCurrent(authorization, evidence))
-            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        fun rejected(failure: AccessibilityReadResult.Rejected, verifiedPage: PageSnapshot?):
+            AccessibilityReadResult.Rejected {
+            synchronized(lock) {
+                val issuer = when (authorization) {
+                    is OperationLease -> authorization.factIssuer
+                    is ChildAuthorization -> authorization.factIssuer
+                }
+                if (issuer === factIssuer) {
+                    val reason = listOfNotNull(
+                        "BUSINESS_CAPTURE", failure.captureStage?.name, failure.reason.name,
+                        failure.screenshotErrorCode?.let { "CODE_" + it.toString().replace("-", "NEG_") }
+                    ).joinToString("_")
+                    // Associate the original proven request, never a later page or a copied capability.
+                    factLocked(RuntimeFactKind.PAGE_ISSUE, RuntimeFactOutcome.UNKNOWN, reason,
+                        evidence = verifiedPage, owner = authorization)
+                }
+            }
+            return failure
+        }
+        val status = currentPageStatus(authorization, evidence)
+            ?: return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE,
+                captureStage = CaptureStage.READ_ADMISSION), null)
         val result = accessibility.captureWindow(evidence.window, status, region) {
             isPageCurrent(authorization, evidence)
         }
         if (result is AccessibilityReadResult.Success && !isPageCurrent(authorization, evidence)) {
             result.value.close()
-            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE,
+                captureStage = CaptureStage.POST_CAPTURE), evidence)
         }
+        if (result is AccessibilityReadResult.Rejected) return rejected(result, evidence)
         return result
     }
 

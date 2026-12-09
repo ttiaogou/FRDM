@@ -42,24 +42,16 @@ internal object MessageVisualOcr {
                 false
             }
 
-        fun failedBatch(
-            reason: OcrFailure,
-            batch: OcrBatchStatus
-        ) = MessageObservation(
-            native.id, native.chatCandidate,
-            if (batch == OcrBatchStatus.STALE) ObservationStatus.STALE else ObservationStatus.PARTIAL,
-            native.listBounds,
-            if (batch == OcrBatchStatus.STALE) emptyList() else
-                frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
-            batch
-        )
-        if (!current()) return failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
+        if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
         if (candidates.isEmpty()) return native
-        val list = native.listBounds ?: return failedBatch(OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
+        val list = native.listBounds ?: return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
         val frame = when (val captured = runtime.capturePage(authorization, page, list)) {
             is AccessibilityReadResult.Success -> captured.value
-            else -> return if (current()) failedBatch(OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
-            else failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
+            is AccessibilityReadResult.Rejected -> return captureFailed(native, candidates, captured, current())
+            is AccessibilityReadResult.Partial -> {
+                captured.value.close()
+                return captureFailed(native, candidates, AccessibilityReadResult.Rejected(captured.reason), current())
+            }
         }
         frame.use {
             val completed = ArrayList<MessageRow>()
@@ -72,7 +64,7 @@ internal object MessageVisualOcr {
                     completed += row;
                     continue
                 }
-                if (!current()) return failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
+                if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
                 if (attempted++ >= MAX_TARGETS || SystemClock.elapsedRealtime() >= deadline) {
                     completed += update(row, ContentSeparation.failed(OcrFailure.BUDGET));
                     continue
@@ -125,10 +117,10 @@ internal object MessageVisualOcr {
                 } finally {
                     if (crop !== frame.bitmap) crop.recycle()
                 }
-                if (!current()) return failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
+                if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
                 completed += update(row, projection)
             }
-            if (!current()) return failedBatch(OcrFailure.STALE, OcrBatchStatus.STALE)
+            if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
             completed.reverse()
             val allResolved = completed.none {
                 it.status in setOf(RowStatus.OCR_REQUIRED, RowStatus.UNRESOLVED, RowStatus.UNKNOWN_DIRECTION)
@@ -146,6 +138,34 @@ internal object MessageVisualOcr {
             )
         }
     }
+
+    /** A capture failure is batch-wide; preserve its original platform facts without inventing OCR results. */
+    internal fun captureFailed(
+        native: MessageObservation,
+        candidates: List<MessageRow>,
+        rejection: AccessibilityReadResult.Rejected,
+        current: Boolean
+    ): MessageObservation = failedBatch(
+        native, candidates,
+        if (current) OcrFailure.CAPTURE_UNAVAILABLE else OcrFailure.STALE,
+        if (current) OcrBatchStatus.FAILED else OcrBatchStatus.STALE,
+        rejection
+    )
+
+    private fun failedBatch(
+        native: MessageObservation,
+        candidates: List<MessageRow>,
+        reason: OcrFailure,
+        batch: OcrBatchStatus,
+        captureFailure: AccessibilityReadResult.Rejected? = null
+    ) = MessageObservation(
+        native.id, native.chatCandidate,
+        if (batch == OcrBatchStatus.STALE) ObservationStatus.STALE else ObservationStatus.PARTIAL,
+        native.listBounds,
+        if (batch == OcrBatchStatus.STALE) emptyList() else
+            frozen(native.rows.map { row -> if (row in candidates) update(row, ContentSeparation.failed(reason)) else row }),
+        batch, captureFailure
+    )
 
     internal fun update(
         row: MessageRow,

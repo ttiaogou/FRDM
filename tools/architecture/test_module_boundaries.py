@@ -542,6 +542,29 @@ class ModuleBoundariesTest(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     verify.accessibility_entrypoints(self.root, [path.relative_to(self.root).as_posix()])
 
+    def test_screenshot_does_not_inherit_action_obstruction_guard(self):
+        # Source-boundary regression; device pixels still require Android validation.
+        root = Path(__file__).resolve().parents[2]
+        query = (root / "accessibility/query/WindowQuery.kt").read_text(encoding="utf-8")
+        capture = query.split("    fun captureWindow(", 1)[1].split("    fun nodeSnapshot(", 1)[0]
+        action = query.split("    fun validateActionWindow(", 1)[1].split("    private fun validateWindow(", 1)[0]
+        self.assertIn("checkObstructions = false", capture)
+        self.assertIn("checkObstructions = true", action)
+        self.assertNotIn("validateActionWindow(", capture)
+        self.assertNotIn("maskAreas", query)
+        self.assertNotIn("scopedOverlay", query)
+        self.assertNotIn("fun targetWindows(", query)
+        api = (root / "accessibility/api/AccessibilityTypes.kt").read_text(encoding="utf-8")
+        fault = api.split("fun AccessibilityClient.readFaultScreenshot(", 1)[1]
+        for retired in ("activeWindow(", "targetWindows(", "nodeSnapshot("):
+            self.assertNotIn(retired, fault)
+        reader = (root / "accessibility/screenshot/ScreenshotCapture.kt").read_text(encoding="utf-8")
+        for retired in ("requiresDisplayScopeCheck", "intersectScreenshotBounds", "CapturePurpose", "maskAreas", "postMasks", "Canvas(", "Region("):
+            self.assertNotIn(retired, reader)
+        self.assertIn("service.takeScreenshotOfWindow", reader)
+        self.assertIn("service.takeScreenshot(Display.DEFAULT_DISPLAY", reader)
+        self.assertIn("windowIsolated = displayMetrics == null", reader)
+
     def test_ai_rejects_reverse_dependency_and_network_bypass(self):
         module = self.root / "ai"
         (module / "api").mkdir(parents=True)

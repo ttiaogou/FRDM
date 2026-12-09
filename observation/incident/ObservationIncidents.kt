@@ -70,6 +70,9 @@ internal class ObservationIncidents {
         wallTimeMillis: Long,
         prior: List<ObservationEvent>
     ): Prepared {
+        // A rejected trigger never supplies an accepted parent or incident identity.
+        if (record.eventType in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") &&
+            record.attributes["trigger_rejection"] != null) return Prepared(null) {}
         // A normal page snapshot is rolling evidence, not a new incident or a scene retry.
         if (record.faultClass == null && (record.eventType in setOf("PAGE_SNAPSHOT", "WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT") ||
                 record.attributes["fault_boundary"] != null)) return Prepared(null) {}
@@ -187,6 +190,7 @@ internal class ObservationIncidents {
             prior
                 .asSequence()
                 .filter { previous ->
+                    if (previous.attributes["trigger_rejection"] != null) return@filter false
                     if (previous.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT", "PAGE_PREPRESERVED_SCENE"))
                         return@filter sameWaitOperation(previous.correlation, record.correlation)
                     correlationKey(previous.correlation) == correlation ||

@@ -7,11 +7,6 @@ import com.freedom.accessibility.service.FreedomAccessibilityService
 import android.content.Intent
 import android.graphics.Bitmap
 import java.util.Collections
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.Executor
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 data class AccessibilityTarget(
     val packageName: String
@@ -147,7 +142,7 @@ sealed interface AccessibilityReadResult<out T> {
 }
 
 /** Fixed diagnostic codes, never business admission or permission. */
-internal enum class QueryOperation { ACTIVE_WINDOW, TARGET_WINDOWS, NODE_SNAPSHOT, ACTION_WINDOW, EDITOR }
+internal enum class QueryOperation { ACTIVE_WINDOW, NODE_SNAPSHOT, ACTION_WINDOW, EDITOR }
 internal enum class QueryStage { ADMISSION, PRE_READ_SCOPE, WINDOW_SELECTION, ROOT_IDENTITY, TREE_TRAVERSAL, WINDOW_RECHECK, POST_READ_SCOPE, PLATFORM_CALL, QUERY }
 
 /** Read-only fault evidence is distinct from the existing business image contract. */
@@ -156,7 +151,7 @@ enum class CapturePurpose { BUSINESS, FAULT_EVIDENCE }
 enum class CaptureStage {
     FAULT_SCOPE, TARGET_WINDOW, READ_ADMISSION, PRE_CAPTURE,
     PLATFORM_UNSUPPORTED, PLATFORM_REQUEST, PLATFORM_CALLBACK, PLATFORM_TIMEOUT,
-    FRAME_VALIDATION, IMAGE_CONVERSION, POST_CAPTURE, PRIVACY_SCOPE
+    FRAME_VALIDATION, IMAGE_CONVERSION, POST_CAPTURE
 }
 
 /** Detached obstruction evidence, never a live window, package name or node label. */
@@ -227,7 +222,8 @@ class WindowImage internal constructor(
     val sourceHeight: Int,
     val pixelLeft: Int,
     val pixelTop: Int,
-    val maskedAreaCount: Int = 0,
+    /** False means a display-region crop that may contain other visible windows. */
+    val windowIsolated: Boolean,
     val frameUptimeMillis: Long? = null
 ) : AutoCloseable {
     override fun close() {
@@ -255,10 +251,8 @@ interface AccessibilityClient {
     fun eventStats(): AccessibilityReadResult<EventDeliveryStats>
 
     /** Synchronous platform reads: call off the Android main thread. Business queries,
-     * screenshot window-scope checks and the shared platform screenshot channel each have a bounded slot. */
-    fun activeWindow(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<WindowSnapshot>
-
-    fun targetWindows(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<List<WindowSnapshot>>
+     * the shared platform screenshot channel have separate bounded slots. */
+    fun activeWindow(): AccessibilityReadResult<WindowSnapshot>
 
     fun nodeSnapshot(
         windowId: Int,
@@ -299,7 +293,8 @@ enum class AccessibilityDiagnosticKind {
     DISCONNECTED,
     EVENT_OVERFLOW,
     QUERY_REJECTED,
-    QUERY_PARTIAL
+    QUERY_PARTIAL,
+    SCREENSHOT_REJECTED
 }
 
 data class AccessibilityDiagnostic(
@@ -309,6 +304,10 @@ data class AccessibilityDiagnostic(
     val reason: ReadRejection? = null,
     val count: Long = 1,
     val eventStats: EventDeliveryStats? = null,
+    val capturePurpose: CapturePurpose? = null,
+    val captureStage: CaptureStage? = null,
+    val screenshotErrorCode: Int? = null,
+    val requestedWindowId: Int? = null,
     val queryOperation: String? = null,
     val queryStage: String? = null
 ) {
@@ -341,16 +340,16 @@ internal fun AccessibilityStatus.sameCaptureScope(expected: AccessibilityStatus,
     else copy(interruptCount = expected.interruptCount, windowRevision = expected.windowRevision,
         windowTopologyRevision = expected.windowTopologyRevision) == expected
 
-/** The observer reads the currently configured target. Historical page identity is
- * retained only when actually proven; a later page is identified as later evidence. */
+/** Run on the observer's single capture worker, never on a business or UI thread.
+ * Capture only the supplied target window; never discover a substitute window.
+ * Historical page identity is retained only when actually proven. The platform
+ * screenshot reader owns the callback deadline and late resource release. */
 fun AccessibilityClient.readFaultScreenshot(
-    context: AccessibilityFaultContext,
-    screenshotExecutor: Executor
+    context: AccessibilityFaultContext
 ): AccessibilityFaultScreenshot {
     fun missing(reason: ReadRejection, stage: CaptureStage = CaptureStage.FAULT_SCOPE) =
         AccessibilityFaultScreenshot(null, AccessibilityReadResult.Rejected(reason, captureStage = stage))
     val scope = context.status ?: return missing(ReadRejection.STALE)
-    fun current() = status().sameCaptureScope(scope, CapturePurpose.FAULT_EVIDENCE)
     val rejection = when {
         scope.authorization == AccessibilityAuthorization.UNKNOWN -> ReadRejection.AUTHORIZATION_UNKNOWN
         scope.authorization != AccessibilityAuthorization.GRANTED -> ReadRejection.NOT_AUTHORIZED
@@ -361,70 +360,38 @@ fun AccessibilityClient.readFaultScreenshot(
         else -> null
     }
     if (rejection != null) return missing(rejection)
-    if (!current()) return missing(ReadRejection.STALE)
-    val expected = context.expectedWindow
     val purpose = CapturePurpose.FAULT_EVIDENCE
-    val active = activeWindow(purpose)
-    val window = when (active) {
-        is AccessibilityReadResult.Success -> active.value
-        is AccessibilityReadResult.Partial -> active.value
-        is AccessibilityReadResult.Rejected -> {
-            if (expected == null || active.reason !in setOf(ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW, ReadRejection.WINDOW_PACKAGE_UNKNOWN))
-                return missing(active.reason, CaptureStage.TARGET_WINDOW)
-            val windows = targetWindows(purpose)
-            val candidates = when (windows) {
-                is AccessibilityReadResult.Success -> windows.value
-                is AccessibilityReadResult.Partial -> windows.value
-                is AccessibilityReadResult.Rejected -> return missing(windows.reason, CaptureStage.TARGET_WINDOW)
-            }
-            candidates.singleOrNull { it.windowId == expected.windowId && it.packageName == scope.target?.packageName }
-                ?: return missing(ReadRejection.NO_WINDOW, CaptureStage.TARGET_WINDOW)
-        }
-    }
-    if (window.packageName != scope.target?.packageName || !current())
-        return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
     val started = status()
+    if (!started.sameCaptureScope(scope, purpose)) return missing(ReadRejection.STALE)
+    val window = context.expectedWindow
+        ?: return missing(ReadRejection.NO_WINDOW, CaptureStage.TARGET_WINDOW)
+    if (window.packageName != scope.target?.packageName)
+        return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
     val delay = ((System.nanoTime() - context.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
     // Only the screenshot is acquired. Node evidence comes from already completed normal reads.
-    val screenshot = CompletableFuture<AccessibilityReadResult<WindowImage>>()
-    try {
-        screenshotExecutor.execute {
-            val result = try {
-                captureWindow(window, scope, window.bounds, purpose, ::current)
-            } catch (_: RuntimeException) {
-                AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
-                    captureStage = CaptureStage.PLATFORM_REQUEST)
-            }
-            if (!screenshot.complete(result)) {
-                when (result) {
-                    is AccessibilityReadResult.Success -> result.value.close()
-                    is AccessibilityReadResult.Partial -> result.value.close()
-                    is AccessibilityReadResult.Rejected -> Unit
-                }
-            }
-        }
-    } catch (_: RejectedExecutionException) {
-        screenshot.complete(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
-            captureStage = CaptureStage.READ_ADMISSION))
-    }
-    // Native callback wait is bounded by the screenshot reader; also bound the join.
-    // A late detached bitmap is released by its producer rather than replacing evidence.
-    fun finishMissing(reason: ReadRejection, stage: CaptureStage): AccessibilityReadResult<WindowImage> {
-        val missing = AccessibilityReadResult.Rejected(reason, captureStage = stage)
-        return if (screenshot.complete(missing)) missing else screenshot.getNow(missing)
-    }
-    val image = try {
-        screenshot.get(4, TimeUnit.SECONDS)
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
-        finishMissing(ReadRejection.STALE, CaptureStage.PLATFORM_REQUEST)
-    } catch (_: TimeoutException) {
-        finishMissing(ReadRejection.PLATFORM_ERROR, CaptureStage.PLATFORM_TIMEOUT)
+    val captured = try {
+        // captureWindow owns live platform-scope checks at its actual execution
+        // boundaries. This read-only request has no additional business-write guard.
+        captureWindow(window, scope, window.bounds, purpose) { true }
+    } catch (_: RuntimeException) {
+        AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
+            captureStage = CaptureStage.PLATFORM_REQUEST)
     }
     val finished = status()
+    val scopeRetained = finished.sameCaptureScope(scope, purpose)
+    // Reuse the final status for both image scope and historical page identity.
+    // Do not replace an actual platform rejection with another diagnostic.
+    val image = if (scopeRetained || captured is AccessibilityReadResult.Rejected) captured else {
+        when (captured) {
+            is AccessibilityReadResult.Success -> captured.value.close()
+            is AccessibilityReadResult.Partial -> captured.value.close()
+            is AccessibilityReadResult.Rejected -> Unit
+        }
+        AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.POST_CAPTURE)
+    }
     val exactPage = context.pageVersion?.takeIf {
-        expected?.windowId == window.windowId && scope.windowRevision == started.windowRevision &&
-            started.windowRevision == finished.windowRevision && current()
+        scopeRetained && scope.windowRevision == started.windowRevision &&
+            started.windowRevision == finished.windowRevision
     }
     return AccessibilityFaultScreenshot(window, image, exactPage, delay,
         started.windowRevision, finished.windowRevision)

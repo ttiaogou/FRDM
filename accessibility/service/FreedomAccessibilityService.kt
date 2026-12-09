@@ -289,6 +289,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         ): AccessibilityReadResult<T> {
             val scope = connection.snapshot()
             val result = readCurrent(scope, topologyOnly, purpose, screenshotRequest, queryOperation, block)
+            if (screenshotRequest) return result // Report the final screenshot outcome at captureWindow.
             when (result) {
                 is AccessibilityReadResult.Rejected -> diagnostics.emit(
                     AccessibilityDiagnostic(
@@ -330,7 +331,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 return reject(ReadRejection.CALLER_THREAD, QueryStage.ADMISSION)
             val service = scope.owner ?: return reject(ReadRejection.DISCONNECTED, QueryStage.ADMISSION)
             val target = scope.target ?: return reject(ReadRejection.NOT_CONFIGURED, QueryStage.ADMISSION)
-            return queryAdmission.run(purpose, screenshotRequest) {
+            return queryAdmission.run(screenshotRequest) {
                 // The actual WindowQuery still checks topology, package and obstruction.
                 val revisionSource = if (topologyOnly) service.windowTopologyRevision else service.windowRevision
                 val revision = revisionSource.get()
@@ -348,20 +349,20 @@ class FreedomAccessibilityService : AccessibilityService() {
                     reject(ReadRejection.PLATFORM_ERROR, QueryStage.PLATFORM_CALL)
                 }
                 if (current() && authorization(context) == AccessibilityAuthorization.GRANTED && current()) result
-                else reject(ReadRejection.STALE, QueryStage.POST_READ_SCOPE)
+                else if (screenshotRequest && result is AccessibilityReadResult.Rejected) result
+                else AccessibilityReadResult.Rejected(ReadRejection.STALE,
+                    captureStage = CaptureStage.POST_CAPTURE.takeIf { screenshotRequest },
+                    queryStage = QueryStage.POST_READ_SCOPE.name.takeIf { queryOperation != null })
             }
         }
 
-        override fun activeWindow(purpose: CapturePurpose): AccessibilityReadResult<WindowSnapshot> =
-            read(purpose = purpose, queryOperation = QueryOperation.ACTIVE_WINDOW) { it.activeWindow(purpose) }
+        override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
+            read(queryOperation = QueryOperation.ACTIVE_WINDOW) { it.activeWindow() }
 
         override fun validateActionWindow(
             expected: WindowSnapshot,
             area: ScreenBounds
         ): AccessibilityReadResult<Unit> = read(topologyOnly = true, queryOperation = QueryOperation.ACTION_WINDOW) { it.validateActionWindow(expected, area) }
-
-        override fun targetWindows(purpose: CapturePurpose): AccessibilityReadResult<List<WindowSnapshot>> =
-            read(purpose = purpose, queryOperation = QueryOperation.TARGET_WINDOWS) { it.targetWindows(purpose) }
 
         override fun nodeSnapshot(
             windowId: Int,
@@ -377,11 +378,12 @@ class FreedomAccessibilityService : AccessibilityService() {
             isCurrent: () -> Boolean
         ): AccessibilityReadResult<WindowImage> {
             val start = status()
+            fun rejected(result: AccessibilityReadResult.Rejected) =
+                diagnostics.captureRejected(start, purpose, expected.windowId, result)
             if (!start.sameCaptureScope(expectedStatus, purpose) || !isCurrent())
-                return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)
-            // A topology notification alone does not establish loss of target scope.
-            // The screenshot reader checks real target geometry and excluded pixels
-            // before and after the display frame. Business scope remains exact.
+                return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION))
+            // A topology notification alone does not establish loss of fault target scope.
+            // Verify real target identity and geometry, not overlap. Business scope remains exact.
             fun currentCaptureScope(): Boolean =
                 status().sameCaptureScope(expectedStatus, purpose) && isCurrent()
             var image: WindowImage? = null
@@ -392,9 +394,9 @@ class FreedomAccessibilityService : AccessibilityService() {
             }
             if (result is AccessibilityReadResult.Success && currentCaptureScope()) return result
             image?.close()
-            return if (result is AccessibilityReadResult.Rejected)
+            return rejected(if (result is AccessibilityReadResult.Rejected)
                 if (result.captureStage != null) result else result.copy(captureStage = CaptureStage.READ_ADMISSION)
-            else AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.POST_CAPTURE)
+            else AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.POST_CAPTURE))
         }
 
         override fun accessEditor(

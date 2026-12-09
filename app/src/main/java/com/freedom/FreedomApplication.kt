@@ -193,7 +193,7 @@ class FreedomApplication : Application() {
             null
         }
         // Only the process host knows observation. The runtime remains removable/portable.
-        observation?.installSceneSource { origin, at, executor ->
+        observation?.installSceneSource { origin, at ->
             val run = origin.generation
             val task = origin.taskId
             val transaction = origin.transactionId
@@ -202,7 +202,7 @@ class FreedomApplication : Application() {
             if (context == null) {
                 ObservationFaultScene(nodeReason = "ORIGIN_ENDED", screenshotReason = "ORIGIN_ENDED")
             } else {
-                val scene = platform.readFaultScreenshot(context.first, executor).toObservationScene(context.second)
+                val scene = platform.readFaultScreenshot(context.first).toObservationScene(context.second)
                 // A different task may have acquired the target during the asynchronous capture.
                 if (runtimeImpl.observationSceneContext(requireNotNull(run), requireNotNull(task),
                         requireNotNull(transaction), at) == null) {
@@ -328,33 +328,35 @@ class FreedomApplication : Application() {
                 faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed }
             )
             source.submit(record, fact.faultContext?.let { context ->
-                ObservationFaultRequest(context.occurredAtNanos) { screenshotExecutor ->
-                    if (fact.kind == RuntimeFactKind.UNKNOWN_EVENT) {
-                        // The detached old snapshot is evidence even if the original
-                        // owner has ended. Never use a later task's pixels as its scene.
-                        fun originCurrent() = runtimeImpl.observationSceneContext(
-                            fact.generation, fact.taskId, fact.transactionId, context.occurredAtNanos) != null
-                        fun ended() = ObservationFaultScene(nodeReason = "ORIGIN_ENDED",
-                            screenshotReason = "ORIGIN_ENDED", priorNodes = fact.pageSnapshot?.nodes?.toObservationNode())
-                        if (!originCurrent()) ended() else {
-                            val scene = platform.readFaultScreenshot(context, screenshotExecutor)
-                                .toObservationScene(fact.pageSnapshot, retainPrior = true)
-                            if (!originCurrent()) {
-                                scene.image?.close()
-                                ended()
-                            } else scene
-                        }
-                    } else platform.readFaultScreenshot(context, screenshotExecutor).toObservationScene(fact.pageSnapshot)
+                ObservationFaultRequest(context.occurredAtNanos) {
+                    val unknown = fact.kind == RuntimeFactKind.UNKNOWN_EVENT
+                    // The existing origin check applies to both unknown events and
+                    // confirmed faults with an original transaction. No later task's pixels.
+                    val hasOrigin = unknown || fact.taskId != null || fact.transactionId != null
+                    fun originCurrent() = !hasOrigin || runtimeImpl.observationSceneContext(
+                        fact.generation, fact.taskId, fact.transactionId, context.occurredAtNanos) != null
+                    fun ended() = ObservationFaultScene(nodeReason = "ORIGIN_ENDED",
+                        screenshotReason = "ORIGIN_ENDED",
+                        priorNodes = fact.pageSnapshot?.takeIf { unknown }?.let { prior -> { prior.nodes.toObservationNode() } })
+                    if (!originCurrent()) ended() else {
+                        val scene = platform.readFaultScreenshot(context)
+                            .toObservationScene(fact.pageSnapshot, retainPrior = unknown)
+                        if (!originCurrent()) {
+                            scene.image?.close()
+                            ended()
+                        } else scene
+                    }
                 }
             }, nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
                 // The snapshot is immutable. Conversion and privacy encoding run on the
-                // existing observation writer, not under the runtime authority lock.
+                // independent node writer, not under the runtime authority lock.
                 { snapshot.nodes.toObservationNode() }
             })
         }
         AccessibilityAccess.installDiagnosticSink { fact ->
             val source = observation ?: return@installDiagnosticSink
             val failure = fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED ||
+                fact.kind == AccessibilityDiagnosticKind.SCREENSHOT_REJECTED ||
                 fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED && fact.reason?.name in setOf(
                     "PLATFORM_ERROR", "CALLER_THREAD", "SUBSCRIBER_LIMIT"
                 )
@@ -367,6 +369,10 @@ class FreedomApplication : Application() {
             )
             fact.queryOperation?.let { attributes["query_operation"] = it }
             fact.queryStage?.let { attributes["query_stage"] = it }
+            fact.capturePurpose?.let { attributes["capture_purpose"] = it.name }
+            fact.captureStage?.let { attributes["screenshot_stage"] = it.name }
+            fact.screenshotErrorCode?.let { attributes["screenshot_error_code"] = it.toString() }
+            fact.requestedWindowId?.let { attributes["requested_window"] = "window-$it" }
             fact.eventStats?.let {
                 attributes["coalesced"] = it.coalesced.toString()
                 attributes["overflow_content"] = it.overflowContent.toString()
@@ -436,7 +442,7 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
         val rejected = imageResult as? AccessibilityReadResult.Rejected
         return ObservationFaultScene(
             windowId = window?.windowId, windowBounds = window?.bounds?.toObservationBounds(),
-            pageVersion = pageVersion, nodes = exact?.nodes?.toObservationNode(),
+            pageVersion = pageVersion, nodes = exact?.let { snapshot -> { snapshot.nodes.toObservationNode() } },
             nodeReason = exact?.partialReason?.name ?: if (exact == null) "NO_EXACT_PRIOR_NODE" else null,
             nodePartial = exact?.partialReason != null,
             image = image?.let { ObservationFaultImage(it.bitmap, it.bounds.toObservationBounds(), it::close) },
@@ -447,10 +453,10 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
             captureDelayMillis = captureDelayMillis,
             capturedRevision = capturedRevision,
             finishedRevision = finishedRevision,
-            screenshotMaskedAreaCount = image?.maskedAreaCount ?: 0,
+            screenshotWindowIsolated = image?.windowIsolated,
             nodeCapturedElapsedMillis = exact?.capturedAtMillis,
             screenshotUptimeMillis = image?.frameUptimeMillis,
-            priorNodes = prior?.takeIf { retainPrior && exact == null }?.nodes?.toObservationNode()
+            priorNodes = prior?.takeIf { retainPrior && exact == null }?.let { snapshot -> { snapshot.nodes.toObservationNode() } }
         )
     } catch (failure: Throwable) {
         image?.close()
