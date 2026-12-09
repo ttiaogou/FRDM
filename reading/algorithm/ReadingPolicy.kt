@@ -2,6 +2,8 @@ package com.freedom.reading
 
 import kotlin.math.ceil
 import kotlin.math.ln1p
+import kotlin.math.ln
+import kotlin.math.roundToLong
 import kotlin.random.Random
 
 /** Null means unknown; zero means an observed absence. */
@@ -30,6 +32,10 @@ data class ContentRichness(val score: Double, val tier: Richness, val readCommen
 data class TimedSwipe(val startOffsetMs: Long, val durationMs: Long)
 
 data class ReadingPlan(val totalMs: Long, val swipes: List<TimedSwipe>)
+
+enum class ListReadingAction { SWIPE, CLICK }
+data class TimedListAction(val action: ListReadingAction, val timing: TimedSwipe)
+data class ListReadingPlan(val totalMs: Long, val actions: List<TimedListAction>)
 
 data class ImagePosition(val current: Int, val total: Int) {
     init {
@@ -130,6 +136,32 @@ object ReadingPolicy {
         return ImageReadingPlan(total, actual, turns)
     }
 
+    /** Personal-feed reading budget; durations include the existing serial gesture allowance. */
+    fun personalListPlan(
+        count: Int,
+        swipeDurationMs: Long,
+        clickDurationMs: Long,
+        random: Random = Random.Default
+    ): ListReadingPlan {
+        require(count > 10 && swipeDurationMs > 0 && clickDurationMs > 0)
+        val total = (10_000.0 + 8_000.0 * ln(count / 10.0)).roundToLong()
+        val eligible = listOf(ListReadingAction.SWIPE to swipeDurationMs, ListReadingAction.CLICK to clickDurationMs)
+            .filter { (_, duration) -> duration < total - 1 }
+        if (eligible.isEmpty()) return ListReadingPlan(total, emptyList())
+        val minimum = eligible.minOf { it.second }
+        val capacity = ((total - 1) / (minimum + 1)).toInt()
+        val requested = random.nextInt(1, capacity + 1)
+        val actions = mutableListOf<Pair<ListReadingAction, Long>>()
+        var remaining = total - 1
+        repeat(requested) {
+            val next = eligible.filter { it.second < remaining }.randomOrNull(random) ?: return@repeat
+            actions += next
+            remaining -= next.second + 1
+        }
+        val timings = scheduleDurations(total, actions.map { it.second }, random)
+        return ListReadingPlan(total, timings.zip(actions) { timing, action -> TimedListAction(action.first, timing) })
+    }
+
     private data class ImageRange(
         val minimumFraction: Double, val maximumFraction: Double,
         val minimumMs: Long, val maximumMs: Long
@@ -142,9 +174,15 @@ object ReadingPolicy {
         val slot = duration + 1
         val count = minOf(requested.toLong(), (total - 1) / slot).toInt()
         if (count == 0) return emptyList()
-        val slack = total - count * slot - 1
-        return List(count) { random.nextLong(slack + 1) }.sorted().mapIndexed { i, offset ->
-            TimedSwipe(1 + i * slot + offset, duration)
+        return scheduleDurations(total, List(count) { duration }, random)
+    }
+
+    private fun scheduleDurations(total: Long, durations: List<Long>, random: Random): List<TimedSwipe> {
+        val slack = total - durations.sumOf { it + 1 } - 1
+        var reserved = 1L
+        return List(durations.size) { random.nextLong(slack + 1) }.sorted().mapIndexed { i, offset ->
+            val duration = durations[i]
+            TimedSwipe(reserved + offset, duration).also { reserved += duration + 1 }
         }
     }
 }

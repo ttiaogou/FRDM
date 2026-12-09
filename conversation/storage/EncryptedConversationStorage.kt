@@ -12,7 +12,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** One authenticated snapshot for history, claims, receipts, visits and contact identities. */
+/** One authenticated snapshot for history, claims, receipts, visits, contact identities and round progress. */
 internal class EncryptedConversationStorage(
     context: Context
 ) : ConversationStorage {
@@ -125,7 +125,7 @@ internal object ConversationCodec {
         }
         validate(state)
         DataOutputStream(out).use { d ->
-            d.writeInt(8);
+            d.writeInt(9);
             d.writeInt(state.histories.size)
             state.histories.forEach { h ->
                 d.scope(h.scope);
@@ -214,6 +214,15 @@ internal object ConversationCodec {
                 d.writeUTF(identity.contactId)
                 d.writeUTF(identity.nickname)
             }
+            d.writeInt(state.rounds.size)
+            state.rounds.forEach { round ->
+                d.writeUTF(round.owner)
+                d.writeUTF(round.platform)
+                d.writeUTF(round.roundId)
+                val bytes = round.payload.toByteArray(Charsets.UTF_8)
+                d.writeInt(bytes.size)
+                d.write(bytes)
+            }
         }
         return out.toByteArray()
     }
@@ -222,7 +231,7 @@ internal object ConversationCodec {
         check(bytes.size <= MAX_BYTES)
         return DataInputStream(ByteArrayInputStream(bytes)).use { d ->
             val version = d.readInt()
-            check(version in 1..8)
+            check(version in 1..9)
             var rows = 0
             val histories = List(d.count(MAX_CONVERSATIONS)) {
                 val scope = d.scope();
@@ -294,11 +303,39 @@ internal object ConversationCodec {
                     d.nullable(), d.nullable()
                 )
             } else emptyList()
-            val identities = if (version >= 8) List(d.count(MAX_IDENTITIES)) {
+            fun identities() = List(d.count(MAX_IDENTITIES)) {
                 ContactIdentity(d.readUTF(), d.readUTF(), d.readUTF())
-            } else emptyList()
-            check(d.read() == -1)
-            State(histories, tasks, visits, identities).also(::validate)
+            }
+            fun rounds() = List(d.count(MAX_ROUNDS)) {
+                val owner = d.readUTF()
+                val platform = d.readUTF()
+                val id = d.readUTF()
+                val payload = ByteArray(d.count(512 * 1024))
+                d.readFully(payload)
+                val text = payload.toString(Charsets.UTF_8)
+                check(text.toByteArray(Charsets.UTF_8).contentEquals(payload))
+                VisitRoundCheckpoint(owner, platform, id, text)
+            }
+            fun finish(identities: List<ContactIdentity>, rounds: List<VisitRoundCheckpoint>): State {
+                check(d.read() == -1)
+                return State(histories, tasks, visits, identities, rounds).also(::validate)
+            }
+            when {
+                version >= 9 -> finish(identities(), rounds())
+                version == 8 -> {
+                    // Main v8 stored identities; the isolated RG candidate v8 stored rounds.
+                    // Accept only a complete, unambiguous authenticated layout.
+                    d.mark(MAX_BYTES)
+                    val identityState = try { finish(identities(), emptyList()) } catch (_: Exception) { null }
+                    d.reset()
+                    val roundState = try { finish(emptyList(), rounds()) } catch (_: Exception) { null }
+                    check(identityState != null || roundState != null)
+                    check(identityState == null || roundState == null ||
+                        identityState.identities.isEmpty() && roundState.rounds.isEmpty())
+                    identityState ?: checkNotNull(roundState)
+                }
+                else -> finish(emptyList(), emptyList())
+            }
         }
     }
 
@@ -306,6 +343,7 @@ internal object ConversationCodec {
         check(s.visits.size <= MAX_VISITS)
         check(s.identities.size <= MAX_IDENTITIES)
         check(s.identities.map { it.platform to it.contactId }.distinct().size == s.identities.size)
+        check(s.rounds.size <= MAX_ROUNDS && s.rounds.map { it.owner to it.platform }.distinct().size == s.rounds.size)
         check(
             s.visits
                 .map { listOf(it.owner, it.platform, it.taskId) }

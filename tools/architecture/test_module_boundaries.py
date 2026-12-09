@@ -64,6 +64,37 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Production source outside approved module"):
             verify.module_graph_boundary(self.root, ["Rogue.kt"])
 
+    def test_greetings_parser_cannot_own_execution_or_leak_into_runtime(self):
+        module = self.root / "business/received-greetings"
+        names = ("main/GreetingList.kt", "main/GreetingConfiguration.kt", "main/ReceivedGreetingsBusiness.kt",
+                 "test/GreetingListTest.kt", "test/GreetingConfigurationTest.kt",
+                 "test/fixtures/greeting-list.tsv", "test/fixtures/greeting-history.tsv")
+        for name in names:
+            file = module / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("package com.freedom.business.receivedgreetings\n", encoding="utf-8")
+        main = module / "main/ReceivedGreetingsBusiness.kt"
+        main.write_text("fun createReceivedGreetingsBusiness(): RuntimeBusiness = TODO()\ninternal class ReceivedGreetingsBusiness {}", encoding="utf-8")
+        parser = module / names[0]
+        verify.received_greetings_boundary(self.root, [])
+        for source in ("val x: PublicRuntime", "runtime.submitAction(auth, version, request)",
+                       "import android.content.SharedPreferences"):
+            parser.write_text(source, encoding="utf-8")
+            with self.subTest(source=source), self.assertRaises(AssertionError):
+                verify.received_greetings_boundary(self.root, [])
+        parser.write_text("internal class GreetingList {}", encoding="utf-8")
+        original = main.read_text(encoding="utf-8")
+        for source in ("val x: ConversationReplies", "import com.freedom.business.privatemessages.createPrivateMessagesBusiness", "runtime.completeChild(auth, version, result)"):
+            main.write_text(original + "\n" + source, encoding="utf-8")
+            with self.subTest(source=source), self.assertRaises(AssertionError):
+                verify.received_greetings_boundary(self.root, [])
+        main.write_text(original, encoding="utf-8")
+        bypass = self.root / "runtime/Bypass.kt"
+        bypass.parent.mkdir()
+        bypass.write_text("val x: GreetingList", encoding="utf-8")
+        with self.assertRaises(AssertionError):
+            verify.received_greetings_boundary(self.root, ["runtime/Bypass.kt"])
+
     def test_public_contracts_cannot_expand_outside_existing_entrypoints(self):
         for path in ("accessibility/api/AccessibilityTypes.kt", "runtime/api/RuntimeTypes.kt",
                      "ai/api/AiModels.kt", "conversation/api/ConversationData.kt", "observation/event/ObservationEvent.kt",
@@ -439,12 +470,15 @@ class ModuleBoundariesTest(unittest.TestCase):
     def test_message_transaction_cannot_create_parallel_authority_or_module_owners(self):
         module = self.root / "transactions"
         for name in ("message/MessageTransaction.kt", "message/MomoComposer.kt", "test/MessageTransactionTest.kt",
-                     "navigation/Navigation.kt", "profile/ProfileTransaction.kt",
-                     "conversation/ConversationTransaction.kt", "test/PublicTransactionTest.kt"):
+                     "navigation/Navigation.kt", "navigation/MessageInbox.kt", "profile/ProfileTransaction.kt",
+                     "conversation/ConversationTransaction.kt", "test/PublicTransactionTest.kt",
+                     "dynamic/DynamicContent.kt", "dynamic/DynamicReadingPage.kt", "dynamic/DynamicReadingTransaction.kt",
+                     "dynamic/DynamicText.kt", "dynamic/PersonalDynamicTransaction.kt", "test/DynamicReadingTest.kt",
+                     *("test/fixtures/" + name for name in ("feed.tsv", "detail-empty.tsv", "detail-few.tsv", "detail-many.tsv", "detail-text.tsv", "detail-scrolled.tsv", "detail-bottom.tsv", "image-empty.tsv", "image-rich.tsv", "image-comments.tsv", "video.tsv"))):
             path = module / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("package com.freedom.transactions.message", encoding="utf-8")
-        dependencies = (":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr")
+        dependencies = (":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading")
         (module / "build.gradle.kts").write_text("\n".join('implementation(project("%s"))' % x for x in dependencies), encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text('include(":transactions")', encoding="utf-8")
         (self.root / "app").mkdir()
@@ -469,12 +503,22 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.transaction_boundary(self.root)
             candidate.write_text("package com.freedom.transactions", encoding="utf-8")
 
+        adapter = module / "dynamic/DynamicText.kt"
+        adapter.write_text("import com.freedom.runtime.api.CaptureRuntime\nimport com.freedom.ocr.OcrRecognition", encoding="utf-8")
+        verify.transaction_boundary(self.root)
+        adapter.write_text("import com.freedom.runtime.api.PublicRuntime", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Dynamic OCR must remain read-only"):
+            verify.transaction_boundary(self.root)
+
     def test_independent_capability_rejects_owner_and_cross_role_access(self):
         for path, source in (
             ("transactions/message/MessageTransaction.kt", "val ai: AiConfiguration"),
             ("app/src/main/Other.kt", "val ai = AiModelSystem.forProcess(context)"),
             ("business/example/Example.kt", "val data: ConversationReplies"),
             ("transactions/message/MessageTransaction.kt", "val data: ConversationVisits"),
+            ("transactions/message/MessageTransaction.kt", "val data: VisitRounds"),
+            ("business/private-messages/main/PrivateMessagesBusiness.kt", "val data: VisitRounds"),
+            ("runtime/control/PublicRuntimeImpl.kt", "val checkpoint: VisitRoundCheckpoint"),
             ("business/example/Example.kt", "val ocr: OcrManagement"),
             ("message/api/MessageParser.kt", "val ocr = OcrManager.shared(context, 1)"),
             ("app/src/main/Other.kt", "val host: OcrPluginHost"),
@@ -491,6 +535,7 @@ class ModuleBoundariesTest(unittest.TestCase):
         allowed = {
             "transactions/message/MessageTransaction.kt": "val ai: AiReplyGenerator; val data: ConversationReplies; val ocr: OcrRecognition",
             "business/example/Example.kt": "val visits: ConversationVisits",
+            "business/received-greetings/main/ReceivedGreetingsBusiness.kt": "val visits: VisitRounds; val round: VisitRoundCheckpoint",
             "app/src/main/java/com/freedom/ui/ocr/OcrPreviewScreens.kt": "val manager: OcrManagement",
             verify.RUNTIME_HOST: "ocrOwner.startBackgroundPreflight()",
         }
@@ -646,17 +691,13 @@ class ModuleBoundariesTest(unittest.TestCase):
 
     def test_dynamic_browsing_rejects_private_implementation_and_platform_ownership(self):
         module = self.root / "business/dynamic-browsing"
-        for name in ("main/DynamicFeed.kt", "main/DynamicBrowsingBusiness.kt", "main/DynamicReadingPage.kt",
-                     "main/DynamicReadingTransaction.kt", "main/DynamicText.kt", "test/DynamicFeedTest.kt",
-                     "test/fixtures/feed.tsv", "test/fixtures/mixed-ad.tsv", "test/fixtures/mixed-room.tsv",
-                     "test/fixtures/detail-empty.tsv", "test/fixtures/detail-few.tsv", "test/fixtures/detail-many.tsv",
-                     "test/fixtures/detail-text.tsv", "test/fixtures/detail-scrolled.tsv", "test/fixtures/detail-bottom.tsv",
-                     "test/fixtures/image-empty.tsv", "test/fixtures/image-rich.tsv", "test/fixtures/image-comments.tsv", "test/fixtures/video.tsv"):
+        for name in ("main/DynamicFeed.kt", "main/DynamicBrowsingBusiness.kt", "test/DynamicFeedTest.kt",
+                     "test/fixtures/mixed-ad.tsv", "test/fixtures/mixed-room.tsv"):
             path = module / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
         (self.root / "settings.gradle.kts").write_text('include(":dynamic-browsing")\nproject(":dynamic-browsing").projectDir = file("business/dynamic-browsing")', encoding="utf-8")
-        (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))\nimplementation(project(":reading"))\nimplementation(project(":transactions"))\nimplementation(project(":ocr"))', encoding="utf-8")
+        (module / "build.gradle.kts").write_text('implementation(project(":runtime"))\nimplementation(project(":accessibility"))\nimplementation(project(":gesture"))\nimplementation(project(":transactions"))\nimplementation(project(":ocr"))', encoding="utf-8")
         host = self.root / verify.RUNTIME_HOST
         host.parent.mkdir(parents=True, exist_ok=True)
         app = self.root / "app/build.gradle"
@@ -683,13 +724,6 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.dynamic_browsing_boundary(self.root)
 
         source.write_text("package com.freedom.business.dynamicbrowsing", encoding="utf-8")
-        adapter = module / "main/DynamicText.kt"
-        adapter.write_text("import com.freedom.runtime.api.CaptureRuntime\nimport com.freedom.ocr.OcrRecognition", encoding="utf-8")
-        verify.dynamic_browsing_boundary(self.root)
-        adapter.write_text("import com.freedom.runtime.api.PublicRuntime", encoding="utf-8")
-        with self.assertRaisesRegex(AssertionError, "Dynamic OCR must remain read-only"):
-            verify.dynamic_browsing_boundary(self.root)
-
         # Removal must leave neither build references nor process entry calls.
         import shutil
         shutil.rmtree(module)

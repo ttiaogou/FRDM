@@ -93,6 +93,22 @@ data class VisitCheckpoint(
             taskId == other.taskId
 }
 
+/** Opaque caller-owned round progress. Only its owner interprets the encrypted payload. */
+data class VisitRoundCheckpoint(
+    val owner: String,
+    val platform: String,
+    val roundId: String,
+    val payload: String
+) {
+    init {
+        listOf(owner, platform, roundId).forEach(::requireId)
+        require(payload.isNotEmpty() && payload.toByteArray(Charsets.UTF_8).size <= 512 * 1024)
+    }
+
+    internal fun sameScope(other: VisitRoundCheckpoint) =
+        owner == other.owner && platform == other.platform
+}
+
 enum class Direction { INCOMING, OUTGOING, UNKNOWN }
 
 enum class Kind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, CARD, DYNAMIC, INTERACTIVE, SYSTEM, UNKNOWN }

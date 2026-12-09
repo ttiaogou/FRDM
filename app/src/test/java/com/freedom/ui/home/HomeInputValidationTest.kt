@@ -23,4 +23,12 @@ class HomeInputValidationTest {
         assertFalse(isAndroidPackageName("com..client"))
         assertFalse(isAndroidPackageName("com.client/other"))
     }
+
+    @Test fun greetingCardChangesOnlyOnDirectionalHorizontalSwipe() {
+        assertTrue(greetingCardPage(false, -70f, 5f, 48f))
+        assertFalse(greetingCardPage(true, 70f, 5f, 48f))
+        assertTrue(greetingCardPage(true, -70f, 5f, 48f))
+        assertFalse(greetingCardPage(false, -20f, 0f, 48f))
+        assertFalse(greetingCardPage(false, -70f, 100f, 48f))
+    }
 }

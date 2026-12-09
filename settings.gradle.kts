@@ -7,3 +7,6 @@ project(":private-messages").projectDir = file("business/private-messages")
 include(":reading")
 include(":dynamic-browsing")
 project(":dynamic-browsing").projectDir = file("business/dynamic-browsing")
+
+include(":received-greetings")
+project(":received-greetings").projectDir = file("business/received-greetings")

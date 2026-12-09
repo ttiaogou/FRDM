@@ -1,4 +1,4 @@
-package com.freedom.business.dynamicbrowsing
+package com.freedom.transactions.dynamic
 
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
@@ -54,8 +54,7 @@ internal object DynamicReadingPage {
         val visible = all.filter { it.visible() }
         val w = page.window.bounds
         // Detail identity is independent of a currently executable close or scroll control.
-        if (visible.any { it.id("home_page_layout") && it.kind("ViewGroup") } ||
-            DynamicFeed.read(page) != null) return null
+        if (visible.any { it.id("home_page_layout") && it.kind("ViewGroup") }) return null
         fun named(id: String, kind: String? = null) =
             visible.singleOrNull { it.id(id) && (kind == null || it.kind(kind)) }
 
