@@ -397,6 +397,22 @@ class ModuleBoundariesTest(unittest.TestCase):
                 verify.ocr_module_boundaries(self.root)
             candidate.unlink()
 
+    def test_ocr_internal_enablement_switch_cannot_return(self):
+        self._ocr_host_fixture()
+        verify.ocr_module_boundaries(self.root)
+        for path, source in (
+            ("ocr/src/main/java/com/freedom/ocr/settings/OcrPluginSettingsStore.kt", "internal class OcrPluginSettingsStore {}"),
+            ("ocr/src/main/java/com/freedom/ocr/Retired.kt", 'val preferences = "ocr_plugin_manager"'),
+            ("app/src/main/java/com/freedom/ui/Retired.kt", "manager.setPluginEnabled(packageName, false)"),
+            ("ocr/src/main/java/com/freedom/ocr/Retired.kt", "fun shouldRetireOcrBindingOnDisable() = true"),
+        ):
+            candidate = self.root / path
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            candidate.write_text(source, encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "Retired FRDM OCR enablement switch"):
+                verify.ocr_module_boundaries(self.root)
+            candidate.unlink()
+
     def test_ocr_host_rejects_external_page_state_callback(self):
         self._ocr_host_fixture("fun recognize(isRequestCurrent: () -> Boolean) {}")
         with self.assertRaisesRegex(AssertionError, "OCR recognition must not depend on business page state"):
@@ -539,10 +555,12 @@ class ModuleBoundariesTest(unittest.TestCase):
         candidate.write_text("class Store {}", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Unexpected public execution implementation"):
             verify.independent_capability_boundary(self.root, [path])
-        path = "ocr/src/main/java/com/freedom/ocr/settings/OcrPluginSettingsStore.kt"
+        path = "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt"
         candidate = self.root / path
         candidate.parent.mkdir(parents=True, exist_ok=True)
-        candidate.write_text("class OcrPluginSettingsStore {}", encoding="utf-8")
+        candidate.write_text("internal class OcrPluginHost {}\ninternal class BoundOcrPlugin {}", encoding="utf-8")
+        verify.independent_capability_boundary(self.root, [path])
+        candidate.write_text("class OcrPluginHost {}\ninternal class BoundOcrPlugin {}", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Internal implementation exposed"):
             verify.independent_capability_boundary(self.root, [path])
 

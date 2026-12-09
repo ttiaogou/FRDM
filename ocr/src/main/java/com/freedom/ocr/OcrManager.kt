@@ -341,13 +341,6 @@ class OcrRequestCancellation {
     internal fun cancelAgainst(active: OcrRequestCancellation?): Boolean = state.getAndSet(2) == 1 && active === this
 }
 
-/** An unpublished selection must also be retired when its eligibility changes. */
-internal fun shouldRetireOcrBindingOnDisable(
-    enabled: Boolean,
-    packageName: String,
-    boundPackage: String?
-): Boolean = !enabled && (boundPackage == null || boundPackage == packageName)
-
 /**
  * Freedom's sole OCR entry point and owner of the process-wide plugin Binder connection.
  */
@@ -374,11 +367,6 @@ interface OcrManagement : OcrRecognition {
     fun discoverInstalledPluginsWithDiagnostics(
         correlationId: String? = null,
     ): OcrPluginDiscoveryReport
-
-    fun setPluginEnabled(
-        packageName: String,
-        enabled: Boolean
-    )
 
     fun installedPluginVersionCode(packageName: String): Long?
 
@@ -474,7 +462,7 @@ class OcrManager private constructor(
                 })
                 synchronized(activeRequestLock) {
                     synchronized(lock) {
-                        if (activePlugin !== plugin || !host.isEnabled(plugin.descriptor.packageName)) {
+                        if (activePlugin !== plugin || !plugin.isConnectionCurrent()) {
                             throw OcrPluginException("OCR 预检连接已失效", failureKind = OcrPluginFailureKind.SERVICE_DISCONNECTED)
                         }
                         transition(origin, OcrLifecycleState.SERVICE_READY, requestId, packageName = plugin.descriptor.packageName, reason = "Binder 已连接且 PluginInfo 已验证")
@@ -1007,25 +995,6 @@ class OcrManager private constructor(
             )
             throw failure
         }
-    }
-
-    override fun setPluginEnabled(
-        packageName: String,
-        enabled: Boolean
-    ) {
-        val retired = synchronized(activeRequestLock) {
-            synchronized(lock) {
-                val wasEnabled = host.isEnabled(packageName)
-                host.setEnabled(packageName, enabled)
-                if (wasEnabled && shouldRetireOcrBindingOnDisable(enabled, packageName, activePlugin?.descriptor?.packageName)) {
-                    activeRequestGeneration++
-                    val previous = retireBindingLocked()
-                    transition(null, OcrLifecycleState.IDLE, activeRequestId ?: "plugin-setting", reason = "OCR_PLUGIN_DISABLED")
-                    previous
-                } else null
-            }
-        }
-        runCatching { retired?.close() }
     }
 
     override fun installedPluginVersionCode(packageName: String): Long? = host.installedVersionCode(packageName)

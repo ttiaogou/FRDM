@@ -19,7 +19,6 @@ import com.freedom.ocr.api.common.PluginInfo
 import com.freedom.ocr.api.IOcrPlugin
 import com.freedom.ocr.api.OcrPluginContract
 import com.freedom.ocr.api.PaddleOcrPluginCapabilityKeys
-import com.freedom.ocr.settings.OcrPluginSettingsStore
 import java.io.Closeable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
@@ -43,7 +42,6 @@ private val NEXT_REGISTRATION_GENERATION = AtomicLong(0L)
 data class InstalledOcrPlugin(
     val serviceInfo: ServiceInfo,
     val info: PluginInfo,
-    val enabled: Boolean,
 ) {
     val packageName: String get() = serviceInfo.packageName
     val versionName: String get() = info.versionName
@@ -60,10 +58,9 @@ data class OcrPluginDiscoveryReport(
 ) {
     fun diagnosticMessage(): String =
         when {
-            plugins.any { it.enabled } -> "已验证 ${plugins.count { it.enabled }} 个已启用 OCR 插件服务（扫描 ${attempts} 次）"
-            plugins.isNotEmpty() -> "已发现 ${plugins.size} 个 OCR 插件服务，但在 Freedom 插件设置中均处于禁用状态"
+            plugins.isNotEmpty() -> "已验证 ${plugins.size} 个可用 OCR 插件服务（扫描 ${attempts} 次）"
             failureKind == OcrPluginFailureKind.PLUGIN_NOT_INSTALLED -> "未安装 OCR 插件 APK"
-            failureKind == OcrPluginFailureKind.PLUGIN_DISABLED -> "已安装 OCR 插件，但插件或服务处于禁用状态"
+            failureKind == OcrPluginFailureKind.PLUGIN_DISABLED -> "已安装 OCR 插件，但 Android 系统已禁用插件或服务"
             failureKind == OcrPluginFailureKind.UNSUPPORTED_PLATFORM -> "OCR 插件要求 Android API 26 或更高版本"
             failureKind == OcrPluginFailureKind.PERMISSION_DENIED -> "OCR 插件绑定权限不匹配或未授予"
             failureKind == OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE -> "OCR 插件通信协议或主程序版本不兼容"
@@ -109,7 +106,6 @@ internal class OcrPluginHost(
     private val hostVersionCode: Long
 ) {
     private val appContext = context.applicationContext
-    private val settings = OcrPluginSettingsStore(appContext)
 
     internal fun isTrustedPackage(packageName: String): Boolean =
         isFreedomOcrPackage(packageName) && hasTrustedOcrSignature(appContext, packageName)
@@ -126,16 +122,6 @@ internal class OcrPluginHost(
         maxAttempts: Int = DEFAULT_DISCOVERY_ATTEMPTS,
         onDiagnostic: (String) -> Unit = {},
     ): OcrPluginDiscoveryReport = probePlugin(false, maxAttempts, {}, onDiagnostic).first
-
-    fun setEnabled(
-        packageName: String,
-        enabled: Boolean
-    ) {
-        require(isFreedomOcrPackage(packageName)) { "不支持的 OCR 插件包" }
-        settings.setEnabled(packageName, enabled)
-    }
-
-    fun isEnabled(packageName: String): Boolean = isFreedomOcrPackage(packageName) && settings.isEnabled(packageName)
 
     /** Recognition retains the verified connection; management reads metadata and releases it. */
     internal fun bindPlugin(
@@ -220,9 +206,6 @@ internal class OcrPluginHost(
                 component = ComponentName(service.packageName, service.name).flattenToShortString()
                 serviceIneligibility(service)?.let { throw OcrPluginException(it.message, failureKind = it.kind) }
                 eligible = 1
-                if (retainConnection && !isEnabled(service.packageName)) {
-                    throw OcrPluginException("Freedom OCR 插件已禁用", failureKind = OcrPluginFailureKind.PLUGIN_DISABLED)
-                }
                 onEvent(OcrPluginHostEvent(OcrPluginHostStage.BIND_STARTED, attempt, service.packageName, component))
                 requireCurrent()
                 val connection = OcrPluginBinding(
@@ -243,10 +226,7 @@ internal class OcrPluginHost(
                 inspectPluginCompatibility(service, info, diagnostic)?.let {
                     throw OcrPluginException(it.description, failureKind = OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE)
                 }
-                val descriptor = InstalledOcrPlugin(service, info, isEnabled(service.packageName))
-                if (retainConnection && !descriptor.enabled) {
-                    throw OcrPluginException("Freedom OCR 插件已禁用", failureKind = OcrPluginFailureKind.PLUGIN_DISABLED)
-                }
+                val descriptor = InstalledOcrPlugin(service, info)
                 onEvent(
                     OcrPluginHostEvent(
                         OcrPluginHostStage.PLUGIN_INFO_VERIFIED, attempt,
@@ -261,9 +241,6 @@ internal class OcrPluginHost(
             } catch (error: Exception) {
                 if (error is CancellationException || Thread.currentThread().isInterrupted) throw error
                 failureKind = error.toOcrPluginFailureKind()
-                if (!retainConnection && failureKind.isRetryable() && candidates != 0 && !isEnabled(FREEDOM_OCR_PACKAGE)) {
-                    failureKind = OcrPluginFailureKind.PLUGIN_DISABLED
-                }
                 val detail = error.message ?: error.javaClass.simpleName
                 failures += "${failureKind}：$detail"
                 diagnostic("OCR_SERVICE_CANDIDATE_REJECTED kind=$failureKind;component=${component.orEmpty()};type=${error.javaClass.simpleName}")
@@ -292,7 +269,6 @@ internal class OcrPluginHost(
     /** Recheck the live installation before reusing or publishing a previously verified Binder. */
     internal fun cachedBindingFailure(plugin: BoundOcrPlugin): OcrPluginFailureKind? {
         if (!plugin.isConnectionCurrent()) return OcrPluginFailureKind.BINDER_DIED
-        if (!isEnabled(plugin.descriptor.packageName)) return OcrPluginFailureKind.PLUGIN_DISABLED
         val currentService = refreshServiceInfo(plugin.descriptor.serviceInfo)
             ?: return OcrPluginFailureKind.SERVICE_NOT_DISCOVERED
         serviceIneligibility(currentService)?.let { return it.kind }
@@ -360,7 +336,7 @@ internal class OcrPluginHost(
                 failureKind = OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE,
             )
         }
-        plugin.markProxyVerified(proxy, InstalledOcrPlugin(currentService, info, enabled = true))
+        plugin.markProxyVerified(proxy, InstalledOcrPlugin(currentService, info))
         return null
     }
 

@@ -152,8 +152,7 @@ class OcrPreviewScreens(
             addPluginRow(
                 title = entry?.title?.takeIf { it.isNotBlank() } ?: installed.packageName,
                 detail = buildString {
-                    append("已安装 ${installed.versionName} · ")
-                    append(if (installed.enabled) "已启用" else "已禁用")
+                    append("已验证安装 ${installed.versionName} · 服务可用")
                     entry?.latestRelease?.let { release ->
                         val currentCode = snapshot.installedVersions[installed.packageName]
                         if (currentCode != null && release.versionCode > currentCode) append(" · 可更新至 ${release.versionName}")
@@ -216,24 +215,6 @@ class OcrPreviewScreens(
         }
         rows.addView(row, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
         rows.addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)))
-    }
-
-    private fun runManagerAction(
-        action: () -> Unit,
-        onComplete: () -> Unit
-    ) {
-        if (disposed || operationBusy) return
-        operationBusy = true
-        worker.submit {
-            val result = runCatching(action)
-            mainHandler.post {
-                operationBusy = false
-                if (disposed || activity.isFinishing || activity.isDestroyed) return@post
-                result.fold(onSuccess = { onComplete() }, onFailure = { failure ->
-                    pluginActionStatus?.text = failure.message ?: failure.javaClass.simpleName
-                })
-            }
-        }
     }
 
     fun managerContent(): View {
@@ -653,7 +634,7 @@ class OcrPreviewScreens(
         pluginActionStatus = label(
             context,
             buildString {
-                if (installed != null) append("已验证安装 ${installed.versionName} · ${if (installed.enabled) "已启用" else "已禁用"}")
+                if (installed != null) append("已验证安装 ${installed.versionName} · 服务可用")
                 else if (installedVersion != null) append(installedOcrFailureDetail(installedVersion, snapshot?.report))
                 else append("当前未发现已验证安装。")
                 if (release != null) append("\n发行目录版本 ${release.versionName} (${release.versionCode})")
@@ -663,16 +644,6 @@ class OcrPreviewScreens(
             12f, UiColors.muted
         )
         root.addView(pluginActionStatus, LinearLayout.LayoutParams(-1, context.dp(72)))
-        if (installed != null) {
-            root.addView(
-                actionButton(if (installed.enabled) "禁用插件" else "启用插件", pale = true) {
-                    runManagerAction({ manager.setPluginEnabled(packageName, !installed.enabled) }) {
-                        closePluginActions(showManager = true)
-                    }
-                },
-                LinearLayout.LayoutParams(-1, context.dp(44)).apply { bottomMargin = context.dp(8) }
-            )
-        }
         if (release != null && (installedVersion == null || release.versionCode >= installedVersion)) {
             val action = when {
                 installedVersion == null -> "安装插件"

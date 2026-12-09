@@ -94,15 +94,6 @@ class OcrHostContractTest {
     }
 
     @Test
-    fun disableRetiresOnlyMatchingOrUnpublishedSelection() {
-        assertTrue(shouldRetireOcrBindingOnDisable(false, "p", "p"))
-        assertTrue(shouldRetireOcrBindingOnDisable(false, "p", null))
-        assertFalse(shouldRetireOcrBindingOnDisable(false, "p", "other"))
-        assertFalse(shouldRetireOcrBindingOnDisable(true, "p", "p"))
-        assertFalse(shouldRetireOcrBindingOnDisable(true, "p", null))
-    }
-
-    @Test
     fun managerConstructionIsRestrictedToItsExistingSharedFactory() {
         val constructors = OcrManager::class.java.declaredConstructors.filterNot { it.isSynthetic }
         assertEquals(1, constructors.size)

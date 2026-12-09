@@ -238,6 +238,8 @@ def ocr_module_boundaries(root):
             if path.is_file() and path.suffix in {".kt", ".java", ".xml", ".aidl"}:
                 source = path.read_text(encoding="utf-8")
                 assert not retired.search(code_without_comments(source)), f"Retired OCR Activity activation: {path}"
+                assert not re.search(r"\b(?:OcrPluginSettingsStore|setPluginEnabled|shouldRetireOcrBindingOnDisable|ocr_plugin_manager)\b", code_without_comments(source)), \
+                    f"Retired FRDM OCR enablement switch: {path}"
                 if path.name in {"OcrPluginHost.kt", "OcrManager.kt"}:
                     assert not re.search(r"\bstartActivity\s*\(", code_without_comments(source)), \
                         f"OCR service owner must not launch an Activity: {path}"
@@ -884,7 +886,7 @@ def independent_capability_boundary(root, paths):
             "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {
                 "OcrRecognition": {"recognize"},
                 "OcrManagement : OcrRecognition": {"cancelRequest", "preflight", "discoverInstalledPluginsWithDiagnostics",
-                    "setPluginEnabled", "installedPluginVersionCode", "canUninstallPlugin"},
+                    "installedPluginVersionCode", "canUninstallPlugin"},
             },
         }
         for contract, methods in contracts.get(path, {}).items():
@@ -897,7 +899,6 @@ def independent_capability_boundary(root, paths):
             execution_public_symbols(path, source)
         hidden = {
             "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt": ("OcrPluginHost", "BoundOcrPlugin"),
-            "ocr/src/main/java/com/freedom/ocr/settings/OcrPluginSettingsStore.kt": ("OcrPluginSettingsStore",),
             "observation/api/Observation.kt": ("ObservationStats", "ObservationExitState", "ObservationRecovery"),
             "observation/event/ObservationEvent.kt": ("ObservationEvent",),
         }
@@ -942,7 +943,7 @@ def independent_capability_boundary(root, paths):
             # Detached-image recognition is public; owner/management/internals remain isolated.
             if path not in ocr_ui | {RUNTIME_HOST}:
                 assert not re.search(r"\b(?:OcrManagement|OcrPluginInstaller)\b", source), f"OCR management capability bypass: {path}"
-            assert not re.search(r"\b(?:OcrPluginHost|BoundOcrPlugin|OcrPluginSettingsStore)\b", source), f"OCR internal implementation bypass: {path}"
+            assert not re.search(r"\b(?:OcrPluginHost|BoundOcrPlugin)\b", source), f"OCR internal implementation bypass: {path}"
         if not path.startswith("observation/"):
             assert not re.search(r"\bObservation\s*\(", source), f"Duplicate observation owner: {path}"
             if path not in observation_hosts:
