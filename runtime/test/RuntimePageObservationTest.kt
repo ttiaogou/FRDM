@@ -50,9 +50,9 @@ class RuntimePageObservationTest {
             return AccessibilityReadResult.Success(NodeSnapshot("root", rootId, if (includeText) "label" else null,
                 null, window.bounds, true, false, listOfNotNull(editorNode), false))
         }
-        fun event(observer: AccessibilityObserver = subscriptions.last()) {
+        fun event(observer: AccessibilityObserver = subscriptions.last(), revision: Long? = null) {
             observer.onEvent(NormalizedAccessibilityEvent(2048, window.packageName, window.windowId,
-                1, 1, state.connectionGeneration, state.configurationGeneration, 0))
+                1, 1, state.connectionGeneration, state.configurationGeneration, 0, windowRevision = revision))
         }
     }
 
@@ -145,6 +145,34 @@ class RuntimePageObservationTest {
             source.event()
             await { consumer.pages.last().version > first.version }
             assertEquals(3L, consumer.pages.last().windowRevision)
+        }
+    }
+
+    @Test fun coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes() {
+        val source = Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission("reader") as Admission.Granted).lease
+            val original = consumer.pages.last()
+            source.state = source.state.copy(windowRevision = 3)
+            val current = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            assertFalse(runtime.isPageCurrent(lease, original))
+            assertTrue(runtime.isPageCurrent(lease, current))
+            val reads = source.reads.get()
+            source.event(revision = 2)
+            source.event(revision = 3)
+            Thread.sleep(250)
+            assertEquals(reads, source.reads.get())
+            assertTrue(runtime.isPageCurrent(lease, current))
+            source.state = source.state.copy(windowRevision = 4)
+            source.event(revision = 4)
+            assertFalse(runtime.isPageCurrent(lease, current))
+            await { consumer.pages.last().windowRevision == 4L }
+            assertTrue(runtime.isCurrent(lease))
+            assertTrue(runtime.isPageCurrent(lease, consumer.pages.last()))
         }
     }
 

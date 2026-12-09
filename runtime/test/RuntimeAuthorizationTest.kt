@@ -599,6 +599,56 @@ class RuntimeAuthorizationTest {
             assertEquals(3, submissions.size)
             assertTrue(submissions[1] - submissions[0] >= 500_000_000L)
             assertTrue(submissions[2] - submissions[1] >= 1_000_000_000L)
+            assertTrue("Blocked retry must not spin on tree reads", source.reads.get() < 35)
+        }
+    }
+
+    @Test fun sameLeafMayChooseDifferentActionDuringUndispatchedBackoff() {
+        val source = RuntimePageObservationTest.Source()
+        val first = GestureIntent.VerticalSwipe(ScreenRect(10, 10, 90, 90), VerticalSwipeDirection.UP, 520)
+        val other = GestureIntent.VerticalSwipe(ScreenRect(10, 10, 90, 90), VerticalSwipeDirection.DOWN, 520)
+        val submitted = CopyOnWriteArrayList<GestureIntent>()
+        val times = CopyOnWriteArrayList<Long>()
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                override fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean {
+                    submitted += request.intent
+                    times += System.nanoTime()
+                    source.actionWindowAllowed = request.intent == other
+                    val dispatched = runtime.gestureGuard(source.state.connectionGeneration)
+                        .dispatchIfAllowed(request, ScreenRect(40, 20, 50, 80), 0) { true }
+                    listener.onResult(GestureResult(request.id,
+                        if (dispatched) GestureStatus.COMPLETED else GestureStatus.NOT_DISPATCHED))
+                    listener.onDrained(request.id)
+                    return true
+                }
+                override fun cancel(id: String) = true
+                override fun close() = Unit
+            })
+            val business = object : Transaction("local-retry"), RuntimeBusiness {
+                override val automatic = true
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? {
+                    if (receipts.any { it.result.status == GestureStatus.COMPLETED }) return null
+                    val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return null
+                    fun request(intent: GestureIntent) = GestureIntentRequest(
+                        java.util.UUID.randomUUID().toString(), intent,
+                        GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0))
+                    )
+                    val result = runtime.submitAction(lease, page.version, request(first))
+                    if (receipts.size >= 2 && result == ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)) {
+                        runtime.submitAction(lease, page.version, request(other))
+                    }
+                    return 0L
+                }
+            }
+            runtime.register(business)
+            runtime.start()
+            await { business.receipts.any { it.result.status == GestureStatus.COMPLETED } }
+            assertEquals(listOf(first, first, other), submitted)
+            assertTrue(times[1] - times[0] >= 500_000_000L)
+            assertTrue("Different intent must run before the same-intent 1s retry expires",
+                times[2] - times[1] < 1_000_000_000L)
         }
     }
 

@@ -183,7 +183,8 @@
         "sharedNodeEvidenceAndOwnedDistribution",
         "failedReadInvalidatesOldPageAndRecoversFromEvent",
         "reconnectionReplacesSubscriptionAndRejectsOldLease",
-        "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage"
+        "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage",
+        "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes"
       ]
     },
     {
@@ -210,7 +211,8 @@
         "differentMainPageRevokesRootAndChildButUnknownPageDoesNot",
         "undispatchedAutomaticActionsUseBoundedRetryDespiteWindowEvents",
         "continuousDispatchKeepsOriginalReservationAcrossContentRefresh",
-        "continuationRejectsTopologyChangeDuringFinalValidation"
+        "continuationRejectsTopologyChangeDuringFinalValidation",
+        "sameLeafMayChooseDifferentActionDuringUndispatchedBackoff"
       ]
     },
     {

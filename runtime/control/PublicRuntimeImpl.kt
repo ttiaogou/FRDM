@@ -89,6 +89,8 @@ class PublicRuntimeImpl(
     )
 
     private var undispatchedRetry: UndispatchedRetry? = null
+    // A matching retry refusal in this automatic invocation, not a leaf-wide gate.
+    private var deferredRetry: UndispatchedRetry? = null
 
     private fun remainingRetryMillis(wait: UndispatchedRetry): Long =
         if (wait.notBefore - System.nanoTime() <= 0L) 0L
@@ -386,6 +388,17 @@ class PublicRuntimeImpl(
     private fun currentAuthorizationLocked(): OperationAuthorization? =
         if (returning != null) null else children.lastOrNull()?.authorization ?: lease
 
+    private fun ownsLocked(authorization: OperationAuthorization): Boolean =
+        running && !closed && authorization.generation.value == generation &&
+            currentAuthorizationLocked() === authorization
+
+    private fun freshEvidenceLocked(evidence: PageSnapshot, now: AccessibilityStatus): Boolean =
+        page === evidence && evidence.partialReason == null && now.rejection() == null &&
+            now.connectionGeneration == evidence.connectionGeneration &&
+            now.configurationGeneration == evidence.configurationGeneration &&
+            now.windowRevision == evidence.windowRevision &&
+            now.target?.packageName == evidence.window.packageName
+
     private fun invalidateLocked() {
         if (page != null) factLocked(RuntimeFactKind.PAGE_INVALIDATED)
         evidenceEpoch++
@@ -453,10 +466,9 @@ class PublicRuntimeImpl(
 
     private fun tick(expected: RuntimeGeneration) {
         val reason = try {
-            val now = accessibility.status()
-            synchronized(lock) {
+            val now = synchronized(lock) {
                 if (!currentRun(expected)) return
-                reconcileLocked(now)
+                accessibility.status().also { reconcileLocked(it) }
             }
             val unavailable = now.rejection() ?: ensureSubscription(expected, now)
             if (unavailable != null) {
@@ -515,16 +527,6 @@ class PublicRuntimeImpl(
             }
             if (businesses.values.none { it.automatic }) return null
             if (page == null) return false
-            val wait = undispatchedRetry?.takeIf {
-                it.owner === currentAuthorizationLocked() && it.window == page?.window
-            }
-            if (wait != null) {
-                val remaining = remainingRetryMillis(wait)
-                if (remaining > 0L) {
-                    scheduleLocked(remaining)
-                    return true
-                }
-            }
             lease
         }
         val issued = root ?: (admit(null) as? Admission.Granted)?.lease ?: return false
@@ -532,6 +534,7 @@ class PublicRuntimeImpl(
             if (!currentRun(expected) || lease !== issued || executing != null) return false
             val business = businesses[issued.businessId]?.takeIf { it.automatic } ?: return null
             executing = issued
+            deferredRetry = null
             scheduleLocked(1000)
             execution.execute {
                 var nextDelay: Long? = null
@@ -554,6 +557,11 @@ class PublicRuntimeImpl(
                     synchronized(lock) {
                         executionThread = null
                         executing = null
+                        val remaining = deferredRetry?.takeIf {
+                            it === undispatchedRetry && ownsLocked(it.owner) &&
+                                (page == null || it.window == page?.window)
+                        }?.let(::remainingRetryMillis) ?: 0L
+                        deferredRetry = null
                         if (currentRun(expected)) {
                             // A fresh page means no outstanding page-change wakeup is needed.
                             // Replace the in-flight heartbeat with the normal step cadence.
@@ -566,6 +574,9 @@ class PublicRuntimeImpl(
                             if (lease !== issued) {
                                 retry = 0
                                 scheduleLocked(0)
+                            } else if (remaining > 0L) {
+                                // Only the step that actually retried the blocked intent is deferred.
+                                scheduleLocked(maxOf(remaining, delay?.coerceIn(0L, retryDelays.last()) ?: 0L))
                             } else if (delay != null) {
                                 retry = 0
                                 scheduleLocked(delay.coerceIn(0L, retryDelays.last()))
@@ -599,7 +610,24 @@ class PublicRuntimeImpl(
                         event.connectionGeneration != now.connectionGeneration ||
                         event.configurationGeneration != now.configurationGeneration
                     ) return@synchronized
-                    invalidateLocked()
+                    val revision = event.windowRevision
+                    val previous = platform
+                    if (revision != null && previous != null &&
+                        previous.connectionGeneration == event.connectionGeneration &&
+                        previous.configurationGeneration == event.configurationGeneration &&
+                        previous.windowRevision >= revision
+                    ) return@synchronized // Already covered by a status reconciliation/read.
+                    if (revision == null) {
+                        // Unstamped sources have no proof of coverage.
+                        invalidateLocked()
+                    } else {
+                        val fresh = runCatching { accessibility.status() }.getOrNull()
+                        if (fresh == null) invalidateLocked()
+                        else {
+                            reconcileLocked(fresh)
+                            if (fresh.windowRevision < revision) invalidateLocked()
+                        }
+                    }
                     retry = 0
                     scheduleLocked(100)
                 }
@@ -634,13 +662,17 @@ class PublicRuntimeImpl(
 
     private fun refreshPage(expected: RuntimeGeneration): AccessibilityReadResult<PageSnapshot> {
         if (!capturing.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+        var captureEpoch: Long? = null
         try {
-            val before = accessibility.status()
-            val capture = synchronized(lock) {
+            val (before, capture) = synchronized(lock) {
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
-                reconcileLocked(before)
-                invalidateLocked()
-                Triple(evidenceEpoch, businesses.values.any { it.needsPageText } || recipientsLocked().any { it.needsPageText }, subscription != null)
+                captureEpoch = evidenceEpoch
+                val status = accessibility.status()
+                reconcileLocked(status)
+                // Status reconciliation may already have invalidated the old evidence.
+                if (page != null) invalidateLocked()
+                captureEpoch = evidenceEpoch
+                status to Triple(evidenceEpoch, businesses.values.any { it.needsPageText } || recipientsLocked().any { it.needsPageText }, subscription != null)
             }
 
             fun reject(reason: ReadRejection): AccessibilityReadResult.Rejected {
@@ -665,14 +697,13 @@ class PublicRuntimeImpl(
             val partial = (nodeRead as? AccessibilityReadResult.Partial)?.reason
                 ?: ReadRejection.BUDGET_EXCEEDED.takeIf { nodes.truncated }
             val afterWindow = accessibility.activeWindow()
-            val after = accessibility.status()
-            if (after != before || afterWindow !is AccessibilityReadResult.Success || afterWindow.value != window) {
-                synchronized(lock) { if (currentRun(expected)) reconcileLocked(after) }
-                return reject(ReadRejection.STALE)
-            }
             val next = synchronized(lock) {
-                if (!currentRun(expected) || evidenceEpoch != capture.first || platform != before)
-                    return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                val after = accessibility.status()
+                reconcileLocked(after)
+                if (after != before || afterWindow !is AccessibilityReadResult.Success ||
+                    afterWindow.value != window || evidenceEpoch != capture.first || platform != before
+                ) return@synchronized null
                 PageSnapshot(
                     ++version, expected, before.connectionGeneration, before.configurationGeneration,
                     window, System.nanoTime() / 1_000_000L, nodes, before.windowRevision, partial
@@ -683,7 +714,7 @@ class PublicRuntimeImpl(
                         factLocked(RuntimeFactKind.PAGE_AVAILABLE, evidence = it)
                     }
                 }
-            }
+            } ?: return reject(ReadRejection.STALE)
             if (partial != null) {
                 reportUnavailable(expected, partial, capture.first)
                 return AccessibilityReadResult.Partial(next, partial)
@@ -693,7 +724,7 @@ class PublicRuntimeImpl(
             return AccessibilityReadResult.Success(next)
         } catch (_: RuntimeException) {
             // Only this capture owns the read slot. Never clear a replacement run's evidence.
-            reportUnavailable(expected, ReadRejection.PLATFORM_ERROR)
+            captureEpoch?.let { reportUnavailable(expected, ReadRejection.PLATFORM_ERROR, it) }
             return AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
         } finally {
             capturing.set(false)
@@ -715,10 +746,9 @@ class PublicRuntimeImpl(
             }
         }
         if (!matched) return
-        val fresh = accessibility.status()
         synchronized(lock) {
             if (!currentRun(evidence.generation)) return
-            reconcileLocked(fresh)
+            reconcileLocked(accessibility.status())
             if (page !== evidence || lease !== owner) return
             if (alternatives.any { businesses[it.id] !== it }) return
             clearOwnershipLocked("MAIN_PAGE_CHANGED")
@@ -758,7 +788,7 @@ class PublicRuntimeImpl(
     ) {
         val recipients = synchronized(lock) {
             if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
-            page = null
+            if (page != null) invalidateLocked()
             val repeated = lastUnavailable == reason
             val budgetFault = reason in setOf(
                 ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
@@ -793,10 +823,9 @@ class PublicRuntimeImpl(
         if (!admissionEvaluating.compareAndSet(false, true))
             return rejectAdmission(Admission.Reason.CONFLICT)
         try {
-            val now = accessibility.status()
             val (currentPage, candidates) = synchronized(lock) {
                 if (!running) return rejectAdmission(Admission.Reason.NOT_RUNNING)
-                reconcileLocked(now)
+                reconcileLocked(accessibility.status())
                 val currentPage = page ?: run {
                     scheduleLocked(0);
                     return rejectAdmission(Admission.Reason.NO_PAGE)
@@ -815,10 +844,9 @@ class PublicRuntimeImpl(
             }
             val matching = evaluated.filter { it.second == null }.map { it.first }
             val matchingPages = evaluated.count { it.second == null || it.second == "ADMISSION_IDLE" }
-            val fresh = accessibility.status()
             return synchronized(lock) {
                 if (!currentRun(currentPage.generation)) return rejectAdmission(Admission.Reason.STALE, currentPage)
-                reconcileLocked(fresh)
+                reconcileLocked(accessibility.status())
                 if (page !== currentPage ||
                     candidates.size != businesses.size ||
                     candidates.any { businesses[it.id] !== it }
@@ -871,11 +899,11 @@ class PublicRuntimeImpl(
     }
 
     override fun isCurrent(authorization: OperationAuthorization): Boolean {
-        val now = accessibility.status()
         return synchronized(lock) {
+            val now = accessibility.status()
             if (!running) return false
             reconcileLocked(now)
-            currentAuthorizationLocked() === authorization
+            ownsLocked(authorization)
         }
     }
 
@@ -885,11 +913,11 @@ class PublicRuntimeImpl(
         child: RuntimeTransaction,
         onResult: (ChildAuthorization, ChildResult) -> Unit
     ): ChildAuthorization? {
-        val now = accessibility.status()
         return synchronized(lock) {
+            val now = accessibility.status()
             if (!running) return null
             reconcileLocked(now)
-            if (currentAuthorizationLocked() !== parent ||
+            if (!ownsLocked(parent) ||
                 pendingAction != null ||
                 page?.version != pageVersion ||
                 child is RuntimeBusiness ||
@@ -916,11 +944,11 @@ class PublicRuntimeImpl(
         pageVersion: Long,
         result: ChildResult
     ): Boolean {
-        val now = accessibility.status()
         val frame = synchronized(lock) {
+            val now = accessibility.status()
             if (!running) return false
             reconcileLocked(now)
-            if (currentAuthorizationLocked() !== child ||
+            if (!ownsLocked(child) ||
                 pendingAction != null ||
                 (result.returnedToParent && page?.version != pageVersion)
             ) return false
@@ -929,10 +957,9 @@ class PublicRuntimeImpl(
         // No execution is allowed during result consumption. Callback failure is explicit:
         // the child remains the owner, and the parent is not prematurely resumed.
         val consumed = runCatching { frame.onResult(child, result) }.isSuccess
-        val fresh = accessibility.status()
         return synchronized(lock) {
             if (!running || generation != child.generation.value) return false
-            reconcileLocked(fresh)
+            reconcileLocked(accessibility.status())
             if (returning !== frame || children.lastOrNull() !== frame) return false
             returning = null
             factLocked(
@@ -955,11 +982,11 @@ class PublicRuntimeImpl(
     }
 
     override fun release(lease: OperationLease, roundOutcome: RuntimeRoundOutcome?): Boolean {
-        val now = accessibility.status()
         return synchronized(lock) {
+            val now = accessibility.status()
             if (!running) return false
             reconcileLocked(now)
-            if (currentAuthorizationLocked() !== lease || pendingAction != null) return false
+            if (!ownsLocked(lease) || pendingAction != null) return false
             clearOwnershipLocked("BUSINESS_RELEASED", roundOutcome)
             invalidateLocked()
             lastUnavailable = null
@@ -1060,9 +1087,8 @@ class PublicRuntimeImpl(
         now: AccessibilityStatus,
         segmentIndex: Int
     ): String? {
-        if (!running || closed || pendingAction !== action || action.cancelRequested || action.reported ||
-            gestureHost !== action.host || currentAuthorizationLocked() !== action.authorization ||
-            action.authorization.generation.value != generation || now.rejection() != null ||
+        if (!ownsLocked(action.authorization) || pendingAction !== action || action.cancelRequested || action.reported ||
+            gestureHost !== action.host || now.rejection() != null ||
             now.connectionGeneration != action.host.connection ||
             now.configurationGeneration != action.page.configurationGeneration ||
             now.interruptCount != platform?.interruptCount ||
@@ -1070,7 +1096,7 @@ class PublicRuntimeImpl(
         ) return "STALE_AUTHORIZATION"
 
         if (segmentIndex == 0) {
-            if (now.windowRevision != action.page.windowRevision || page !== action.page)
+            if (!freshEvidenceLocked(action.page, now))
                 return "STALE_PAGE"
             if (action.dispatchTopologyRevision != null) return "FIRST_ALREADY_DISPATCHED"
         } else {
@@ -1096,17 +1122,7 @@ class PublicRuntimeImpl(
         fun reject(reason: EditorOutcome.Reason) = EditorOutcome.Rejected(reason)
 
         fun validLocked(now: AccessibilityStatus): Boolean =
-            running &&
-                !closed &&
-                currentAuthorizationLocked() === authorization &&
-                authorization.generation.value == generation &&
-                page === evidence &&
-                evidence.partialReason == null &&
-                now.rejection() == null &&
-                now.connectionGeneration == evidence.connectionGeneration &&
-                now.configurationGeneration == evidence.configurationGeneration &&
-                now.windowRevision == evidence.windowRevision &&
-                now.target?.packageName == evidence.window.packageName
+            ownsLocked(authorization) && freshEvidenceLocked(evidence, now)
         synchronized(lock) {
             val now = accessibility.status()
             if (!running || currentAuthorizationLocked() !== authorization)
@@ -1185,18 +1201,7 @@ class PublicRuntimeImpl(
         synchronized(lock) {
             val now = accessibility.status()
             reconcileLocked(now)
-            running &&
-                !closed &&
-                currentAuthorizationLocked() === authorization &&
-                authorization.generation.value == generation &&
-                page === evidence &&
-                evidence.partialReason == null &&
-                pendingAction == null &&
-                now.rejection() == null &&
-                now.connectionGeneration == evidence.connectionGeneration &&
-                now.configurationGeneration == evidence.configurationGeneration &&
-                now.windowRevision == evidence.windowRevision &&
-                now.target?.packageName == evidence.window.packageName
+            ownsLocked(authorization) && pendingAction == null && freshEvidenceLocked(evidence, now)
         }
 
     override fun capturePage(
@@ -1265,8 +1270,8 @@ class PublicRuntimeImpl(
         pageVersion: Long,
         request: GestureIntentRequest
     ): ActionResult {
-        val now = accessibility.status()
         val reservation = synchronized(lock) {
+            val now = accessibility.status()
             if (!running) return rejectAction(ActionResult.Reason.NOT_RUNNING, authorization, request, pageVersion)
             reconcileLocked(now)
             if (lease == null ||
@@ -1274,10 +1279,10 @@ class PublicRuntimeImpl(
                 authorization.generation.value != generation
             )
                 return rejectAction(ActionResult.Reason.INVALID_LEASE, authorization, request, pageVersion)
-            if (currentAuthorizationLocked() !== authorization)
+            if (!ownsLocked(authorization))
                 return rejectAction(ActionResult.Reason.NOT_CURRENT_OWNER, authorization, request, pageVersion)
             if (pendingAction != null) return rejectAction(ActionResult.Reason.ACTION_PENDING, authorization, request, pageVersion)
-            val evidence = page?.takeIf { it.version == pageVersion } ?: run {
+            val evidence = page?.takeIf { it.version == pageVersion && freshEvidenceLocked(it, now) } ?: run {
                 scheduleLocked(0)
                 return rejectAction(ActionResult.Reason.STALE_PAGE, authorization, request, pageVersion)
             }
@@ -1292,8 +1297,10 @@ class PublicRuntimeImpl(
                 wait.intent == request.intent && remainingRetryMillis(wait) > 0L
             ) {
                 // No engine submission, no new physical receipt, and no repeated failure archive.
+                if (executionThread === Thread.currentThread()) deferredRetry = wait
                 return ActionResult.Rejected(ActionResult.Reason.NOT_AVAILABLE)
             }
+            if (executionThread === Thread.currentThread()) deferredRetry = null
             PendingAction(authorization, owner, host, evidence, request, area, authorization.rootTaskId).also {
                 pendingAction = it
                 actionFactLocked(it, RuntimeFactKind.ACTION_REQUESTED)
@@ -1345,10 +1352,7 @@ class PublicRuntimeImpl(
                 result.status.name, missing = result.status != GestureStatus.COMPLETED
             )
             if (!action.unknown) pendingAction = null
-            val current = running &&
-                currentAuthorizationLocked() === action.authorization &&
-                gestureHost === action.host &&
-                generation == action.authorization.generation.value
+            val current = ownsLocked(action.authorization) && gestureHost === action.host
             if (current) {
                 if (result.status == GestureStatus.NOT_DISPATCHED && !action.cancelRequested) {
                     val previous = undispatchedRetry?.takeIf {
@@ -1360,9 +1364,13 @@ class PublicRuntimeImpl(
                         action.authorization, action.page.window, action.request.intent, stage,
                         System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(retryDelays[stage])
                     )
-                } else undispatchedRetry = null
-                // Observe immediately, including real page handoff; the same leaf's next
-                // automatic execution waits for the existing bounded retry cadence.
+                } else if (undispatchedRetry?.let {
+                        it.owner === action.authorization && it.window == action.page.window &&
+                            it.intent == action.request.intent
+                    } == true
+                ) undispatchedRetry = null
+                // Observe immediately, including real page handoff. Only an attempt to
+                // repeat the same failed intent consumes its existing bounded cadence.
                 invalidateLocked()
                 scheduleLocked(0)
             }
@@ -1385,10 +1393,7 @@ class PublicRuntimeImpl(
             if (pendingAction !== action || id != action.request.id) return
             pendingAction = null
             actionFactLocked(action, RuntimeFactKind.ACTION_CHANNEL_RELEASED)
-            val current = running &&
-                currentAuthorizationLocked() === action.authorization &&
-                gestureHost === action.host &&
-                generation == action.authorization.generation.value
+            val current = ownsLocked(action.authorization) && gestureHost === action.host
             if (running) {
                 // Slot release is a physical fact, never a business success or a new authorization.
                 if (current) invalidateLocked()
