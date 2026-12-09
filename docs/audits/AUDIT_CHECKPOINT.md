@@ -1,5 +1,11 @@
 # Main 检查点
 
+## OBS-G4 主动节点树查询退役（候选，CI_PENDING）
+- G3 6428e8ea9c076ce35ad87e4c8fc0b975f9406de6 / CI 48323226633 success；main 1c70c59c3d71939ef154f3891239afdc7c7803af 并行私聊成果仍待整合。G4A `26431cafc54d5434aabdf147f9185614137a2988`。
+- 已退役原 readFaultScene/AccessibilityFaultScene 及其中 nodeSnapshot(FAULT_EVIDENCE) 调用；唯一普通节点查询接口及 WindowQuery 实现不再接收 CapturePurpose，保留原业务校验和遍历预算。readFaultScreenshot 仅请求截图；保留窗口列表、根节点归属元数据及遮挡校验（非节点树遍历），不削弱隐私或授权。
+- 宿主仅以已存在且同运行/连接/配置/窗口版本证明的节点进行截图遮盖与关联；历史不匹配时报告 NO_EXACT_PRIOR_NODE，不进行重新查询。G5 仍须完成滚动历史的完整冻结、时间关联和消除重复附件；A12 未定义期限的运行停滞仍 OPEN。
+- 旧测试中的故障重查预期按用户授权替换为零新增节点查询、截图失败阶段/错误码和原业务截图用途保护，原权限与范围检查保留。架构检测同步改名并增加禁止故障截图节点查询检查。未新增生产文件、模块及规范变更；CI_PENDING、真机 NOT_RUN，不核销。
+
 ## OBS-G3 正常节点树实时滚动留存（候选，CI_PENDING）
 - G2 CI 48320386661 success；G3A `d5c6677fd2921629953c9f412b02debed6642a63`。main 已前进至 1c70c59c3d71939ef154f3891239afdc7c7803af，含并行私聊、会话数据、公共事务、测试和检测修改。继续独立候选施工，正式整合须保全双方修改后复验。
 - Runtime 已有正常查询产生、通过原新鲜性校验的完整/部分 PageSnapshot 同一对象推送 PAGE_SNAPSHOT；原 PAGE_AVAILABLE 里程碑及业务行为不改。原 submit 增加可选 detached nodes 输入；原观测 writer 异步转换和脱敏，最多4个排队/在途节点；压力下保留明确缺失原因，不发起新查询。

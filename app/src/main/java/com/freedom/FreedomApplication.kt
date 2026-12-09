@@ -203,7 +203,7 @@ class FreedomApplication : Application() {
                 attributes["blocked_visualization"] =
                     "title=${blocked.visualizationTitle};marker=${blocked.visualizationMarker};verified=${blocked.verifiedVisualization}"
             }
-            fact.pageSnapshot?.let { snapshot ->
+            fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
                 // Prefix distinguishes monotonic time from unstructured sensitive numeric text.
                 attributes["captured_elapsed_ms"] = "ms${snapshot.capturedAtMillis}"
             }
@@ -249,7 +249,7 @@ class FreedomApplication : Application() {
                 ObservationFaultRequest(context.occurredAtNanos) { screenshotExecutor ->
                     platform.readFaultScreenshot(context, screenshotExecutor).toObservationScene(fact.pageSnapshot)
                 }
-            }, nodes = fact.pageSnapshot?.let { snapshot ->
+            }, nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
                 // The snapshot is immutable. Conversion and privacy encoding run on the
                 // existing observation writer, not under the runtime authority lock.
                 { snapshot.nodes.toObservationNode() }

@@ -509,6 +509,12 @@ def accessibility(root):
         match = re.search(r"\binterface\s+" + name + r"\s*\{([^{}]*)\}", api, re.S)
         assert match is not None, f"Missing isolated accessibility capability: {name}"
         assert set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == allowed, f"Accessibility capability expansion: {name}"
+    node_signature = re.search(r"\bfun\s+nodeSnapshot\s*\(([^)]*)\)", api, re.S)
+    assert node_signature and "CapturePurpose" not in node_signature.group(1), "Fault node query capability must stay retired"
+    screenshot_entry = api.split("fun AccessibilityClient.readFaultScreenshot(", 1)
+    assert len(screenshot_entry) == 2 and not re.search(r"\bnodeSnapshot\s*\(", screenshot_entry[1]), "Fault screenshot must not query a node tree"
+    host = code_without_comments((root / RUNTIME_HOST).read_text(encoding="utf-8"))
+    assert not re.search(r"\bnodeSnapshot\s*\(", host), "Observer host must not query node trees"
     owners = []
     for path in paths:
         if Path(path).name != "AndroidManifest.xml" or test_source(path) or not (root / path).is_file():

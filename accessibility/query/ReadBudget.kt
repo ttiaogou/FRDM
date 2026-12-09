@@ -5,8 +5,8 @@ import com.freedom.accessibility.api.CapturePurpose
 import com.freedom.accessibility.api.ReadRejection
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Process-wide bounded admission, including reconnects. Read-only evidence never
- * scope checks never occupy the business query/editor slot. The platform screenshot channel remains
+/** Process-wide bounded admission, including reconnects. Screenshot window-scope
+ * checks never occupy the business query/editor slot. The platform screenshot channel remains
  * single in-flight across purposes. No waiting queue or automatic retry. */
 internal class QueryAdmission {
     private val business = AtomicBoolean(false)
