@@ -359,6 +359,8 @@ class FreedomApplication : Application() {
                 "configuration_generation" to fact.configurationGeneration.toString(),
                 "count" to fact.count.toString()
             )
+            fact.queryOperation?.let { attributes["query_operation"] = it.name }
+            fact.queryStage?.let { attributes["query_stage"] = it.name }
             fact.eventStats?.let {
                 attributes["coalesced"] = it.coalesced.toString()
                 attributes["overflow_content"] = it.overflowContent.toString()
