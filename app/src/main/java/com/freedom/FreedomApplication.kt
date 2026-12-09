@@ -35,6 +35,7 @@ import com.freedom.observation.event.ObservationCyclePhase
 import com.freedom.runtime.api.RuntimeFactKind
 import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.observation.event.ObservationLevel
+import com.freedom.observation.event.ObservationMeasurement
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrManager
@@ -414,5 +415,16 @@ internal fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationR
         if (parts.size <= 1) listOf(key to value)
         else parts.mapIndexed { index, part -> "${key}_part_${index + 1}" to part }
     }
-    return groupedObservationFields(record, fields)
+    val grouped = groupedObservationFields(record, fields)
+    // Report the measurement identity and field names, not a carrier preference.
+    val carrier = event.performanceFields["metricsCarrier"]
+    if (event.phase != "REQUEST_PERFORMANCE" || event.requestId == null || event.attempt == null ||
+        carrier !in setOf("RESULT_EXTRAS", "DIAGNOSTIC_PIPE")) return grouped
+    val measured = fields.map { it.first }.filterNot { it == "metrics_carrier" }.toSet()
+    return grouped.map { group ->
+        val keys = group.attributes.keys.intersect(measured)
+        if (keys.isEmpty()) group else group.copy(
+            measurement = ObservationMeasurement("REQUEST_PERFORMANCE-${event.attempt}", keys)
+        )
+    }
 }

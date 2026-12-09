@@ -130,6 +130,9 @@
         "transientQueryFactsRemainInNormalPoolWithoutCreatingIncidents",
         "guardCauseAndUndispatchedResultAggregateWithinExactFaultScope",
         "repeatedFactsRetainExactCountsAndMaterialChangesUnderQueuePressure",
+        "interleavedIndependentFactsAggregateWithoutCrossingMaterialChanges",
+        "faultArchivesContainDerivedCrossArchiveContextWithoutDuplicatingAuthoritativeEvents",
+        "newerMeasurementReferenceRetainsOriginalUntilItsOwnExport",
         "identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences"
       ]
     },
@@ -391,6 +394,7 @@
         "observationKeepsFailureCancellationAndIncompleteDiagnosticsDistinct",
         "messageOcrEvidenceCorrelatesExactOriginatingPageWithoutAttributingManagementCalls",
         "completePerformanceFactsFitExistingObservationAndPreserveRequestIdentity",
+        "matchingPerformanceCarriersReferenceOnlyRetainedIdenticalMeasurementFields",
         "installedBindFailureIsNotDescribedAsSignatureOrProtocolMismatch",
         "managementBindFactsAreAcceptedByExistingObservation",
         "ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy"

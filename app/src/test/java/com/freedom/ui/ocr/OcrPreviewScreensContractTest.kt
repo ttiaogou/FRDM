@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,6 +82,41 @@ class OcrPreviewScreensContractTest {
                 assertEquals("57", record.attributes["elapsed_ms"])
                 assertTrue(observation.submit(record) is com.freedom.observation.api.ObservationSubmission.Accepted)
             }
+        } finally {
+            observation.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun matchingPerformanceCarriersReferenceOnlyRetainedIdenticalMeasurementFields() {
+        val root = Files.createTempDirectory("ocr-carrier-dedup").toFile()
+        val observation = isolatedObservation(root)
+        try {
+            val first = event("INFO", "OCR_STAGE").copy(phase = "REQUEST_PERFORMANCE",
+                performanceFields = mapOf("decodeMs" to "7", "recognitionMs" to "19", "metricsCarrier" to "DIAGNOSTIC_PIPE"))
+            val second = first.copy(code = "OCR_CLIENT_PLUGIN_TIMINGS", elapsedMs = 60,
+                performanceFields = mapOf("decodeMs" to "7", "recognitionMs" to "20", "metricsCarrier" to "RESULT_EXTRAS"))
+            val other = second.copy(requestId = "ocr-request-8")
+            val records = listOf(first, second, other).flatMap(::ocrObservationRecords)
+            assertEquals(3, records.size)
+            assertTrue(records.all { it.measurement?.id == "REQUEST_PERFORMANCE-2" })
+            records.forEach { assertTrue(observation.submit(it) is com.freedom.observation.api.ObservationSubmission.Accepted) }
+            val (events, manifest) = exportPersistedEvents(observation, 3)
+            val pipe = events.single { it.contains("\"eventType\":\"OCR_STAGE\"") }
+            val extras = events.single { it.contains("\"eventType\":\"OCR_CLIENT_PLUGIN_TIMINGS\"") &&
+                it.contains("\"requestId\":\"ocr-request-7\"") }
+            val independent = events.single { it.contains("\"requestId\":\"ocr-request-8\"") }
+            val sourceId = Regex("\\\"eventId\\\":\\\"([^\\\"]+)\\\"").find(pipe)?.groupValues?.get(1)
+            assertNotNull(sourceId)
+            assertTrue(pipe.contains("\"decode_ms\":\"7\""))
+            assertTrue(extras.contains("\"decode_ms\":\"$sourceId\""))
+            assertFalse(extras.contains("\"decode_ms\":\"7\""))
+            assertTrue(extras.contains("\"recognition_ms\":\"20\""))
+            assertTrue(extras.contains("\"metrics_carrier\":\"RESULT_EXTRAS\""))
+            assertTrue(independent.contains("\"decode_ms\":\"7\""))
+            assertTrue(manifest.contains("\"missingMeasurementReferences\":0"))
+            assertEquals("0", invalidInputs(manifest))
         } finally {
             observation.close()
             root.deleteRecursively()

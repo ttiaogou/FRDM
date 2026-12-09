@@ -153,7 +153,7 @@ def execution_public_symbols(path, source):
         "observation/event/ObservationEvent.kt": {"ObservationLevel", "ObservationResult", "ObservationFailureClass",
             "AttachmentAvailability", "ObservationCorrelation", "ObservationException", "ObservationIncidentState",
             "ObservationCaptureState", "ObservationIncident", "ObservationMetric", "ObservationAttachment",
-            "ObservationCyclePhase", "ObservationCycle", "ObservationRecord"},
+            "ObservationCyclePhase", "ObservationCycle", "ObservationMeasurement", "ObservationRecord"},
         "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {"OcrLineResult", "OcrDiagnosticEvent", "OcrRequestCancellation",
             "OcrRecognition", "OcrManagement", "OcrManager"},
         "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt": {"OcrLifecycleState", "OcrPluginFailureKind"},

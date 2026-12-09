@@ -112,15 +112,42 @@ internal class ObservationPipeline(
                 val correlation = record.correlation
                 val repeatRecord = record.takeIf {
                     it.attachments.isEmpty() && it.attachmentContents.isEmpty() && it.incidentEndId == null &&
-                        !it.followsFailure && correlation.parentEventId == null &&
+                        !it.followsFailure && it.measurement == null && correlation.parentEventId == null &&
                         it.eventType != "PAGE_FAULT_SCENE" &&
                         (it.cycle == null || it.cycle.phase == ObservationCyclePhase.STEP) &&
                         (correlation.transactionId != null || correlation.actionId != null ||
                             correlation.requestId != null || correlation.traceId != null || correlation.generation != null)
                 }
-                var previous = queue.lastOrNull()?.takeIf {
-                    repeatRecord != null && it.repeatRecord == repeatRecord && it.event.sequence == sequence &&
-                        (it.event.repeat?.count ?: 1) < 1_000_000
+                // The queue is the bounded pending evidence index. A sparse repetition may
+                // pass unrelated facts, but never a material change in its own scope, an
+                // authority boundary, or a fact that already refers to the earlier event.
+                var previous: Pending? = null
+                if (repeatRecord != null) {
+                    val intervening = ArrayList<Pending>()
+                    for (candidate in queue.toList().asReversed()) {
+                        val earlier = candidate.event
+                        if (candidate.repeatRecord == repeatRecord &&
+                            (earlier.repeat?.count ?: 1) < 1_000_000) {
+                            if (intervening.none {
+                                    it.event.correlation.parentEventId == earlier.eventId ||
+                                        earlier.eventId in it.event.incident?.evidenceEventIds.orEmpty()
+                                }) previous = candidate
+                            break
+                        }
+                        val phase = earlier.attributes["obs_cycle_phase"]
+                        if (phase != null && phase != "STEP") break
+                        val prior = earlier.correlation
+                        val independent = when {
+                            correlation.requestId != null && prior.requestId != null -> correlation.requestId != prior.requestId
+                            correlation.actionId != null && prior.actionId != null -> correlation.actionId != prior.actionId
+                            correlation.transactionId != null && prior.transactionId != null -> correlation.transactionId != prior.transactionId
+                            correlation.taskId != null && prior.taskId != null -> correlation.taskId != prior.taskId
+                            correlation.generation != null && prior.generation != null -> correlation.generation != prior.generation
+                            else -> false
+                        }
+                        if (!independent) break
+                        intervening += candidate
+                    }
                 }
                 val nextSequence = sequence + 1
                 var eventId = previous?.event?.eventId ?: UUID.randomUUID().toString()
@@ -177,7 +204,8 @@ internal class ObservationPipeline(
                         ObservationRepeat((repeat?.count ?: 1) + 1, repeat?.firstSequence ?: last.sequence,
                             repeat?.firstWallTimeMillis ?: last.wallTimeMillis,
                             repeat?.firstElapsedNanos ?: last.elapsedTimeNanos)
-                    }
+                    },
+                    record.measurement?.copy(fields = record.measurement.fields.toSet(), references = emptyMap())
                 )
                 val encoded = ObservationCodec.encodeLine(event)
                 if (encoded.size - 1 > ObservationCodec.MAX_EVENT_BYTES) {
@@ -365,6 +393,7 @@ internal class ObservationPipeline(
                     captureState = com.freedom.observation.event.ObservationCaptureState.COMPLETE, missingReason = null))
             }
             event = store.prepareCycle(event, normal)
+            event = deduplicateMeasurement(event, normal)
             if (event != encodedEvent) {
                 encoded = ObservationCodec.encodeLine(event)
                 encodedEvent = event
@@ -403,6 +432,32 @@ internal class ObservationPipeline(
         if (event.sequence % 32L == 0L || !normal) {
             runCatching { store.checkpointLosses(stats()) }.onFailure { synchronized(lock) { persistenceFailures++ } }
         }
+    }
+
+    /** The writer may reference only a directly retained, matching measurement field.
+     * Conflicting values, unavailable sources, and unrelated scopes retain their own facts. */
+    private fun deduplicateMeasurement(event: ObservationEvent, normal: Boolean): ObservationEvent {
+        val measurement = event.measurement ?: return event
+        val prior = synchronized(lock) {
+            recent.map { it.first }.filter {
+                it.component == event.component && it.correlation == event.correlation &&
+                    it.stage == event.stage && it.measurement?.id == measurement.id
+            }
+        }.filter { store.canReferenceMeasurement(it.eventId, event, normal) }
+        val references = linkedMapOf<String, String>()
+        for (field in measurement.fields) {
+            val value = event.attributes[field] ?: continue
+            val candidates = prior.filter { field in it.measurement!!.fields && field in it.attributes }
+            if (candidates.isNotEmpty() && candidates.all { it.attributes[field] == value }) {
+                // A reference source is a complete original carrier, never another reference chain.
+                candidates.lastOrNull { it.measurement!!.references.isEmpty() }?.let {
+                    references[field] = it.eventId
+                }
+            }
+        }
+        if (references.isEmpty()) return event
+        return event.copy(attributes = event.attributes - references.keys,
+            measurement = measurement.copy(references = references))
     }
 
     private fun notPersisted(

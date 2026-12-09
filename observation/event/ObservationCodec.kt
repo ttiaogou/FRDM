@@ -79,6 +79,20 @@ internal object ObservationCodec {
         if (record.attributes.size > MAX_ATTRIBUTES || record.attributes.keys.any { !fieldKey.matches(it) })
             return ObservationRejectReason.INVALID_INPUT
         record.attributes.values.forEach { value -> textRejectReason(value, 128)?.let { return it } }
+        record.measurement?.let { measurement ->
+            if (!isCode(measurement.id) || measurement.fields.size !in 1..MAX_ATTRIBUTES ||
+                measurement.fields.any { !fieldKey.matches(it) || it.startsWith("obs_cycle_") ||
+                    it in forbiddenFieldParts || it.split('_').any { part -> part in forbiddenFieldParts } } ||
+                measurement.references.keys.any { it !in measurement.fields || it in record.attributes } ||
+                measurement.references.values.any { !isCode(it) } ||
+                measurement.fields.any { it !in record.attributes && it !in measurement.references } ||
+                submitting && measurement.references.isNotEmpty() ||
+                c.requestId == null && c.actionId == null && c.transactionId == null ||
+                record.result !in setOf(ObservationResult.SUCCESS, ObservationResult.UNKNOWN) ||
+                record.exception != null || record.attachments.isNotEmpty() || record.incidentEndId != null ||
+                record.cycle?.phase?.let { it != ObservationCyclePhase.STEP } == true
+            ) return ObservationRejectReason.INVALID_INPUT
+        }
         record.exception?.let { e ->
             if (!isCode(e.type) ||
                 !isCode(e.errorCode) ||
@@ -181,6 +195,8 @@ internal object ObservationCodec {
             ).apply {
                 event.repeat?.let { put("repeat", mapOf("count" to it.count, "firstSequence" to it.firstSequence,
                     "firstWallTimeMillis" to it.firstWallTimeMillis, "firstElapsedNanos" to it.firstElapsedNanos)) }
+                event.measurement?.let { put("measurement", mapOf("id" to it.id,
+                    "fields" to it.fields.sorted(), "references" to it.references.toSortedMap())) }
             }
         )
 
@@ -194,7 +210,9 @@ internal object ObservationCodec {
             require(reader.peek() == JsonToken.END_DOCUMENT) { "trailing JSON" }
             value as? Map<*, *> ?: error("event is not an object")
         }
-        require(root.keys == EVENT_KEYS || root.keys == EVENT_KEYS + "repeat") { "event fields do not match schema" }
+        require(root.keys.containsAll(EVENT_KEYS) && (root.keys - EVENT_KEYS).all { it in setOf("repeat", "measurement") }) {
+            "event fields do not match schema"
+        }
         require(root.int("schemaVersion") == SCHEMA_VERSION) { "unsupported schema version" }
         val c = root.obj("correlation")
         val attributes = root.obj("attributes").entries.associate { (key, value) ->
@@ -235,6 +253,15 @@ internal object ObservationCodec {
             require(map.keys == setOf("count", "firstSequence", "firstWallTimeMillis", "firstElapsedNanos"))
             ObservationRepeat(map.int("count"), map.long("firstSequence"), map.long("firstWallTimeMillis"), map.long("firstElapsedNanos"))
         } else null
+        val measurement = if ("measurement" in root) root.obj("measurement").let { map ->
+            require(map.keys == setOf("id", "fields", "references"))
+            val fields = map.array("fields").map { it as? String ?: error("invalid measurement field") }
+            require(fields.toSet().size == fields.size)
+            ObservationMeasurement(map.string("id"), fields.toSet(), map.obj("references").entries.associate { (field, id) ->
+                (field as? String ?: error("invalid measurement field")) to
+                    (id as? String ?: error("invalid measurement reference"))
+            })
+        } else null
         return ObservationEvent(
             root.int("schemaVersion"), root.string("eventId"), root.string("processSessionId"), root.long("sequence"),
             root.long("wallTimeMillis"), root.long("elapsedTimeNanos"), ObservationLevel.valueOf(root.string("level")),
@@ -245,14 +272,15 @@ internal object ObservationCodec {
                 c.optionalString("pageIdentity"), c.optionalString("windowIdentity"), c.optionalLong("generation"),
                 c.optionalString("traceId"), c.optionalString("requestId"), c.optionalString("parentEventId")
             ),
-            root.optionalString("stage"), attributes, exception, incident, metric, attachments, repeat
+            root.optionalString("stage"), attributes, exception, incident, metric, attachments, repeat, measurement
         ).also { event ->
             repeat?.let {
                 require(it.count in 2..1_000_000 && it.firstSequence > 0 &&
-                    event.sequence - it.firstSequence + 1 == it.count.toLong() &&
+                    event.sequence - it.firstSequence + 1 >= it.count.toLong() &&
                     it.firstWallTimeMillis >= 0 && it.firstElapsedNanos in 0..event.elapsedTimeNanos)
             }
             require(event.sequence > 0 && isCode(event.eventId) && isCode(event.processSessionId))
+            require(measurement == null || event.eventId !in measurement.references.values && repeat == null)
             require(validate(event.asRecord()) == null) { "event contains invalid fields" }
         }
     }
@@ -310,7 +338,7 @@ internal object ObservationCodec {
     private fun ObservationEvent.asRecord() =
         ObservationRecord(
             level, component, eventType, result, reason, message, correlation,
-            stage, attributes, exception, incident, metric, attachments
+            stage, attributes, exception, incident, metric, attachments, measurement = measurement
         )
 
     private fun Map<*, *>.string(key: String) = this[key] as? String ?: error("$key is not text")

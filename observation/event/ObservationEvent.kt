@@ -119,6 +119,13 @@ data class ObservationCycle(
     val phase: ObservationCyclePhase
 )
 
+/** Fields from one actual measurement, irrespective of how its values reached the observer. */
+data class ObservationMeasurement(
+    val id: String,
+    val fields: Set<String>,
+    val references: Map<String, String> = emptyMap()
+)
+
 /** Caller-supplied facts only. Free text is a short, non-sensitive diagnostic summary. */
 data class ObservationRecord(
     val level: ObservationLevel,
@@ -139,10 +146,11 @@ data class ObservationRecord(
     val nonSensitiveContentConfirmed: Boolean = false,
     val attachmentContents: Map<String, ByteArray> = emptyMap(),
     val cycle: ObservationCycle? = null,
-    val followsFailure: Boolean = false
+    val followsFailure: Boolean = false,
+    val measurement: ObservationMeasurement? = null
 )
 
-/** Exact queued repetitions represented by one stable evidence ID and the latest occurrence. */
+/** Exact count and first/last positions of identical queued facts; intervening positions may belong to other facts. */
 internal data class ObservationRepeat(val count: Int, val firstSequence: Long, val firstWallTimeMillis: Long, val firstElapsedNanos: Long)
 
 internal data class ObservationEvent(
@@ -165,7 +173,8 @@ internal data class ObservationEvent(
     val incident: ObservationIncident?,
     val metric: ObservationMetric?,
     val attachments: List<ObservationAttachment>,
-    val repeat: ObservationRepeat? = null
+    val repeat: ObservationRepeat? = null,
+    val measurement: ObservationMeasurement? = null
 )
 
 internal fun ObservationEvent.detached() =
@@ -174,5 +183,6 @@ internal fun ObservationEvent.detached() =
         attributes = attributes.toMap(),
         exception = exception?.copy(frames = exception.frames.toList()),
         incident = incident?.copy(evidenceEventIds = incident.evidenceEventIds.toList()),
-        attachments = attachments.toList()
+        attachments = attachments.toList(),
+        measurement = measurement?.copy(fields = measurement.fields.toSet(), references = measurement.references.toMap())
     )

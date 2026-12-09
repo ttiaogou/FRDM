@@ -161,8 +161,11 @@ internal class ObservationExporter(
     ): Map<String, Long>? {
         val digests = ArrayList<FileDigest>()
         val ranges = snapshots.associate { it.sessionId to SessionRange(it.sessionId) }
-        val eventIds = HashMap<String, MutableSet<String>>()
+        val eventIds = HashMap<String, MutableMap<String, String>>()
         val emitted = HashMap<String, MutableSet<String>>()
+        val latestIncident = LinkedHashMap<String, ObservationEvent>()
+        val measurementContext = LinkedHashMap<String, LinkedHashSet<Pair<String, String>>>()
+        var contextReferenceLimited = 0
         var indexedCount = 0
         var indexLimited = false
         val attachmentRefs = LinkedHashMap<String, AttachmentRef>()
@@ -173,13 +176,60 @@ internal class ObservationExporter(
         var evidenceReferencesMissing = 0
         var referenceIndexLimited = 0
         for (snapshot in snapshots) {
-            val ids = eventIds.getOrPut(snapshot.sessionId) { HashSet() }
+            val ids = eventIds.getOrPut(snapshot.sessionId) { HashMap() }
             for (line in snapshot.records(check = { checkActive(cancelled) }, corrupt = { corruptCount++ })) {
+                val event = line.event
                 if (indexedCount >= MAX_EXPORTED_EVENTS) { indexLimited = true; continue }
-                if (ids.add(line.event.eventId)) indexedCount++ else corruptCount++
+                if (ids.putIfAbsent(event.eventId, line.archiveGroup) == null) indexedCount++ else corruptCount++
+                if (line.archiveGroup != "normal") {
+                    if (event.incident != null) latestIncident[line.archiveGroup] = event
+                    for (reference in event.measurement?.references?.values.orEmpty()) {
+                        val refs = measurementContext.getOrPut(line.archiveGroup) { LinkedHashSet() }
+                        val key = event.processSessionId to reference
+                        if (key in refs) continue
+                        if (refs.size >= 128) contextReferenceLimited++ else refs.add(key)
+                    }
+                }
             }
             snapshot.rewind()
         }
+        // Independently readable fault folders need shared causal context as well as local
+        // events. Export a derived projection of the latest incident's bounded evidence
+        // references, never another authoritative event stream or another payload owner.
+        val externalRefs = latestIncident.mapValues { (group, event) ->
+            (event.incident!!.evidenceEventIds.map { event.processSessionId to it } +
+                measurementContext[group].orEmpty()).distinct().filter { (session, id) ->
+                eventIds[session]?.get(id) != group
+            }
+        }.filterValues { it.isNotEmpty() }
+        val wanted = externalRefs.values.flatten().toSet()
+        val context = HashMap<Pair<String, String>, Map<String, Any?>>()
+        var contextBytes = 0L
+        if (wanted.isNotEmpty()) for (snapshot in snapshots) {
+            for (line in snapshot.records(check = { checkActive(cancelled) })) {
+                val event = line.event
+                val key = event.processSessionId to event.eventId
+                if (key !in wanted || key in context) continue
+                val value = linkedMapOf<String, Any?>(
+                    "sessionId" to event.processSessionId, "eventId" to event.eventId,
+                    "sourcePath" to "${line.archiveGroup}/events.jsonl", "sequence" to event.sequence,
+                    "wallTimeMillis" to event.wallTimeMillis, "elapsedTimeNanos" to event.elapsedTimeNanos,
+                    "component" to event.component, "eventType" to event.eventType, "result" to event.result.name,
+                    "level" to event.level.name, "reason" to event.reason, "stage" to event.stage,
+                    "message" to event.message, "correlation" to event.correlation,
+                    "attributes" to event.attributes, "exception" to event.exception, "metric" to event.metric,
+                    "repeat" to event.repeat, "measurement" to event.measurement,
+                    "attachments" to event.attachments
+                )
+                val size = ObservationCodec.encodeJson(value).toByteArray(StandardCharsets.UTF_8).size
+                if (contextBytes + size > MAX_CONTEXT_BYTES) continue
+                contextBytes += size
+                context[key] = value
+            }
+            snapshot.rewind()
+        }
+        var contextMissing = contextReferenceLimited
+        var missingMeasurementReferences = 0
         val totalBytes = CountingOutputStream(BufferedOutputStream(output.outputStream()))
         val groups = (setOf("normal") + snapshots.flatMap { it.archiveGroups }).sortedWith(compareBy<String> { it != "normal" }.thenBy { it })
         ZipOutputStream(totalBytes).use { zip ->
@@ -195,6 +245,7 @@ internal class ObservationExporter(
                                 corruptCount++
                                 continue
                             }
+                            missingMeasurementReferences += decoded.measurement?.references?.values.orEmpty().count { it !in ids }
                             val incident = decoded.incident?.let { item ->
                                 val missing = item.evidenceEventIds.filterNot { it == decoded.eventId || it in ids }
                                 when {
@@ -278,6 +329,23 @@ internal class ObservationExporter(
                     }
                 }
             }
+            for ((group, refs) in externalRefs) {
+                val owner = requireNotNull(latestIncident[group]?.incident)
+                val entries = refs.map { key ->
+                    context[key] ?: run {
+                        contextMissing++
+                        mapOf("sessionId" to key.first, "eventId" to key.second,
+                            "missingReason" to if (eventIds[key.first]?.containsKey(key.second) == true)
+                                "CONTEXT_BUDGET_LIMIT" else "EVIDENCE_EVENT_NOT_PERSISTED")
+                    }
+                }
+                digests += writeEntry(zip, "$group/context.json") { entry ->
+                    entry.write(ObservationCodec.encodeJson(mapOf(
+                        "kind" to "DERIVED_EVIDENCE_CONTEXT", "incidentId" to owner.incidentId,
+                        "authoritativeEvents" to "$group/events.jsonl", "references" to entries
+                    )).toByteArray(StandardCharsets.UTF_8))
+                }
+            }
             for (ref in attachmentRefs.values) {
                 checkActive(cancelled)
                 val bytes = store.readAttachment(ref.event, ref.id) ?: error("ATTACHMENT_CHANGED_DURING_EXPORT")
@@ -286,7 +354,8 @@ internal class ObservationExporter(
             }
             val manifest = manifestJson(
                 snapshots, ranges.values.toList(), digests, corruptCount,
-                evidenceReferencesMissing, referenceIndexLimited, attachmentsMissing, stats, recovery
+                evidenceReferencesMissing, referenceIndexLimited, contextMissing, missingMeasurementReferences,
+                attachmentsMissing, stats, recovery
             )
             digests += writeEntry(zip, "manifest.json") { it.write(manifest.toByteArray(StandardCharsets.UTF_8)) }
             checkActive(cancelled)
@@ -345,6 +414,8 @@ internal class ObservationExporter(
         corrupt: Int,
         missingEvidenceReferences: Int,
         referenceIndexLimited: Int,
+        contextMissing: Int,
+        missingMeasurementReferences: Int,
         attachmentsMissing: Int,
         stats: ObservationStats,
         recovery: List<ObservationRecovery>
@@ -371,6 +442,8 @@ internal class ObservationExporter(
                 },
                 "corruptLines" to corrupt, "missingEvidenceReferences" to missingEvidenceReferences,
                 "referenceIndexLimitedIncidents" to referenceIndexLimited,
+                "missingIndependentContextReferences" to contextMissing,
+                "missingMeasurementReferences" to missingMeasurementReferences,
                 "lost" to mapOf(
                     "queueDrops" to stats.queueDrops, "storageDrops" to stats.storageDrops,
                     "persistenceFailures" to stats.persistenceFailures, "internalFailures" to stats.internalFailures,
@@ -461,5 +534,6 @@ internal class ObservationExporter(
         private const val MAX_EXPORT_BYTES = 64L * 1024 * 1024
         private const val MAX_ATTACHMENT_ENTRIES = 1024
         private const val MAX_EXPORTED_EVENTS = 100_000
+        private const val MAX_CONTEXT_BYTES = 4L * 1024 * 1024
     }
 }

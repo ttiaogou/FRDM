@@ -19,6 +19,7 @@ import com.freedom.observation.event.ObservationCaptureState
 import com.freedom.observation.event.ObservationException
 import com.freedom.observation.event.ObservationIncidentState
 import com.freedom.observation.event.ObservationMetric
+import com.freedom.observation.event.ObservationMeasurement
 import com.freedom.observation.event.ObservationCycle
 import com.freedom.observation.event.ObservationCyclePhase
 import java.security.MessageDigest
@@ -1187,6 +1188,123 @@ class ObservationTest {
             assertEquals(0L, observation.stats().queueDrops)
         }
         root.deleteRecursively()
+    }
+
+    @Test fun interleavedIndependentFactsAggregateWithoutCrossingMaterialChanges() {
+        val root = Files.createTempDirectory("obs-interleaved").toFile()
+        Observation(root, FakeClock(), queueCapacity = 8, reservedCapacity = 8, startWorker = false).use { observation ->
+            val a = record("first stream").copy(correlation = ObservationCorrelation(requestId = "stream-a"))
+            val b = record("second stream").copy(correlation = ObservationCorrelation(requestId = "stream-b"))
+            repeat(1000) {
+                assertTrue(observation.submit(a).isAccepted())
+                assertTrue(observation.submit(b).isAccepted())
+            }
+            val events = observation.recent()
+            assertEquals(2, events.size)
+            assertEquals(listOf(1999L, 2000L), events.map { it.sequence })
+            assertEquals(listOf(1L, 2L), events.map { it.repeat!!.firstSequence })
+            assertEquals(listOf(1000, 1000), events.map { it.repeat!!.count })
+            assertTrue(events.all { ObservationCodec.decode(ObservationCodec.encode(it)) == it })
+            assertTrue(observation.submit(a.copy(reason = "CHANGED")).isAccepted())
+            assertTrue(observation.submit(a).isAccepted())
+            assertEquals(4, observation.recent().size)
+            assertNull(observation.recent().last().repeat)
+            assertEquals(2002L, observation.stats().accepted)
+            assertEquals(0L, observation.stats().queueDrops)
+        }
+        root.deleteRecursively()
+    }
+
+    @Test fun faultArchivesContainDerivedCrossArchiveContextWithoutDuplicatingAuthoritativeEvents() {
+        val root = Files.createTempDirectory("obs-independent-context").toFile()
+        val producer = Observation(root, FakeClock())
+        val scope = ObservationCorrelation(requestId = "shared-operation")
+        val prior = producer.submit(record("before failure").copy(correlation = scope)) as ObservationSubmission.Accepted
+        val first = producer.submit(record("first failure", ObservationLevel.ERROR).copy(
+            result = ObservationResult.FAILURE, reason = "FIRST_FAILURE", correlation = scope)) as ObservationSubmission.Accepted
+        val second = producer.submit(record("second failure", ObservationLevel.ERROR).copy(
+            result = ObservationResult.FAILURE, reason = "SECOND_FAILURE", correlation = scope)) as ObservationSubmission.Accepted
+        assertNotEquals(first.incidentId, second.incidentId)
+        producer.close()
+        assertTrue(producer.awaitTermination())
+        val reader = Observation(root, FakeClock())
+        try {
+            val done = CountDownLatch(1)
+            val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            reader.export { result.set(it); done.countDown() }
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            assertEquals(ObservationExportStatus.SUCCESS, result.get().status)
+            ZipFile(result.get().file!!).use { zip ->
+                val all = archiveLines(zip).map(ObservationCodec::decode)
+                assertEquals(1, all.count { it.eventId == prior.eventId })
+                assertEquals(1, all.count { it.eventId == first.eventId })
+                assertEquals(1, all.count { it.eventId == second.eventId })
+                val folder = zip.entries().toList().filter { it.name.startsWith("incidents/") && it.name.endsWith("/events.jsonl") }
+                    .single { entry -> zip.getInputStream(entry).bufferedReader().useLines { lines ->
+                        lines.any { ObservationCodec.decode(it).eventId == second.eventId }
+                    } }.name.substringBeforeLast('/')
+                val context = zip.getInputStream(zip.getEntry("$folder/context.json")).bufferedReader().readText()
+                assertTrue(context.contains("DERIVED_EVIDENCE_CONTEXT"))
+                assertTrue(context.contains(first.eventId))
+                assertTrue(context.contains(prior.eventId))
+                assertTrue(context.contains("FIRST_FAILURE"))
+                assertTrue(context.contains("sourcePath"))
+                val manifest = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().readText()
+                assertTrue(manifest.contains("\"missingIndependentContextReferences\":0"))
+            }
+        } finally {
+            reader.close()
+            assertTrue(reader.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun newerMeasurementReferenceRetainsOriginalUntilItsOwnExport() {
+        val root = Files.createTempDirectory("obs-measurement-prefix").toFile()
+        val producer = Observation(root, FakeClock())
+        val scope = ObservationCorrelation(requestId = "measurement-1")
+        val fact = record("measurement").copy(correlation = scope, stage = "MEASURE",
+            attributes = mapOf("duration_ms" to "17", "carrier" to "first"),
+            measurement = ObservationMeasurement("measurement-1", setOf("duration_ms")))
+        fun awaitWritten(count: Long) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (producer.stats().processed < count && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(producer.stats().processed >= count)
+        }
+        fun export(): com.freedom.observation.api.ObservationExportResult {
+            val done = CountDownLatch(1)
+            val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            producer.export { result.set(it); done.countDown() }
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            return result.get().also { assertEquals(ObservationExportStatus.SUCCESS, it.status) }
+        }
+        try {
+            val source = producer.submit(fact) as ObservationSubmission.Accepted
+            awaitWritten(1)
+            val first = export()
+            val newer = producer.submit(fact.copy(attributes = fact.attributes + ("carrier" to "second"))) as ObservationSubmission.Accepted
+            awaitWritten(2)
+            val later = producer.recent().last()
+            assertEquals(source.eventId, later.measurement!!.references["duration_ms"])
+            assertNull(later.attributes["duration_ms"])
+            assertTrue(first.confirmSaved())
+            assertTrue(first.file!!.delete())
+            val session = File(root, "sessions/${later.processSessionId}")
+            assertEquals(listOf(source.eventId, newer.eventId), retainedEvents(session).map { it.eventId })
+            val second = export()
+            ZipFile(second.file!!).use { zip ->
+                val retained = archiveLines(zip).map(ObservationCodec::decode)
+                assertEquals("17", retained.first().attributes["duration_ms"])
+                assertEquals(source.eventId, retained.last().measurement!!.references["duration_ms"])
+            }
+            assertTrue(second.confirmSaved())
+            assertTrue(second.file!!.delete())
+            assertTrue(retainedEvents(session).isEmpty())
+        } finally {
+            producer.close()
+            assertTrue(producer.awaitTermination())
+            root.deleteRecursively()
+        }
     }
 
     @Test fun identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences() {

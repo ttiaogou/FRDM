@@ -21,7 +21,8 @@ internal class ObservationStore(
 ) {
     data class Line(
         val event: ObservationEvent,
-        val bytes: ByteArray
+        val bytes: ByteArray,
+        val archiveGroup: String
     )
 
     class Part(
@@ -61,9 +62,9 @@ internal class ObservationStore(
                 val event = if (oversized) null else runCatching {
                     ObservationCodec.decode(String(raw, Charsets.UTF_8))
                 }.getOrNull()
-                if (event != null && event.processSessionId == sessionId && (event.repeat?.firstSequence ?: event.sequence) > previous) {
+                if (event != null && event.processSessionId == sessionId && event.sequence > previous) {
                     previous = event.sequence
-                    return Line(event, raw)
+                    return Line(event, raw, archiveGroup)
                 }
                 corrupt()
                 if (prefixOnly) return null
@@ -109,7 +110,7 @@ internal class ObservationStore(
                 while (heads.isNotEmpty()) {
                     check()
                     val (line, part) = heads.remove()
-                    if ((line.event.repeat?.firstSequence ?: line.event.sequence) > previous) {
+                    if (line.event.sequence > previous) {
                         previous = line.event.sequence
                         yield(line)
                     } else corrupt()
@@ -307,7 +308,8 @@ internal class ObservationStore(
         val normalEvent = isNormal(event) && (normal || event.result == ObservationResult.CANCELLED)
         if (incident != null || (!normalEvent && round != null)) {
             val destination = incidentDirectory(event)
-            val refs = incident?.evidenceEventIds.orEmpty().filter { it != event.eventId }
+            val refs = (incident?.evidenceEventIds.orEmpty() + event.measurement?.references?.values.orEmpty())
+                .distinct().filter { it != event.eventId }
             var unavailable = refs.any { recentFiles[it] == null }
             val segments = (refs.mapNotNull(recentFiles::get) + listOfNotNull(round?.segment)).distinct()
             for (segment in segments) {
@@ -391,8 +393,10 @@ internal class ObservationStore(
                 while (normalBytes + bytes.size > NORMAL_BUDGET ||
                     (newPart && normalFiles().size >= MAX_NORMAL_PARTS)
                 ) {
+                    val referenced = event.measurement?.references?.values.orEmpty().mapNotNull(recentFiles::get).map { it.file }.toSet()
                     val victim =
-                        ordinary.filter { it !== segment && !pinnedPart(it.file) }.minByOrNull { it.file.lastModified() } ?: return rejected()
+                        ordinary.filter { it !== segment && !pinnedPart(it.file) && it.file !in referenced }
+                            .minByOrNull { it.file.lastModified() } ?: return rejected()
                     if (!deletePart(victim.file)) return rejected()
                     ordinary.remove(victim)
                     normalBytes -= victim.bytes
@@ -512,8 +516,24 @@ internal class ObservationStore(
         return true
     }
 
+    /** A reference must share the source's physical retention unit. Rotation must not
+     * independently discard its value while keeping the reference. */
+    @Synchronized fun canReferenceMeasurement(sourceId: String, event: ObservationEvent, normal: Boolean): Boolean {
+        val source = recentFiles[sourceId]?.takeIf { it.file.isFile } ?: return false
+        val tracked = cycleKey(event)?.let(activeCycles::get)
+        val frozenRound = tracked?.segment?.file?.let { partName(it).startsWith("frozen-") } == true
+        val ordinaryEvent = isNormal(event) && (normal || event.result == ObservationResult.CANCELLED) && !frozenRound
+        if (!ordinaryEvent) return source.file.parentFile != normalRoot && source.file.parentFile == incidentDirectory(event)
+        if (source.file.parentFile != normalRoot) return false
+        val cycle = tracked?.takeIf { it.valid && partName(it.segment.file).startsWith("cycle-") }
+        if (cycle != null) return source === cycle.segment
+        return source === ordinary.peekLast() && partSession(source.file) == current?.name &&
+            source.bytes + ObservationCodec.MAX_EVENT_BYTES + 1 <= SEGMENT_BYTES
+    }
+
     private fun incidentFiles(event: ObservationEvent): Set<File> =
-        event.incident?.evidenceEventIds.orEmpty().mapNotNull(recentFiles::get).map { it.file }.toSet()
+        (event.incident?.evidenceEventIds.orEmpty() + event.measurement?.references?.values.orEmpty())
+            .mapNotNull(recentFiles::get).map { it.file }.toSet()
 
     /** Independent incident directories are evicted as units, never by process count. */
     private fun makeImportantRoom(incoming: Long, newPart: Boolean = false, protected: Set<File> = emptySet()): Boolean {
@@ -683,8 +703,26 @@ internal class ObservationStore(
                 continue
             }
             val cutoff = cutoffs.getValue(directory.name)
+            // A newer carrier may have arrived after the snapshot. Its original measurement
+            // remains a needed dependency, not an independently consumable exported event.
+            val needed = runCatching {
+                val ids = HashSet<String>()
+                var corrupt = false
+                snapshot(directory).use { snap ->
+                    for (line in snap.records(corrupt = { corrupt = true })) {
+                        if (line.event.sequence > cutoff) ids.addAll(line.event.measurement?.references?.values.orEmpty())
+                        check(ids.size <= 100_000)
+                    }
+                }
+                check(!corrupt)
+                ids
+            }.getOrNull()
+            if (needed == null) {
+                complete = false
+                continue
+            }
             for (file in eventFiles(directory)) {
-                val cleaned = runCatching { purgePart(directory, file, cutoff) }.getOrDefault(false)
+                val cleaned = runCatching { purgePart(directory, file, cutoff, needed) }.getOrDefault(false)
                 if (!cleaned) complete = false
             }
             // A historical directory with no remaining events owns no new records.
@@ -703,7 +741,7 @@ internal class ObservationStore(
         return complete
     }
 
-    private fun purgePart(directory: File, input: File, cutoff: Long): Boolean {
+    private fun purgePart(directory: File, input: File, cutoff: Long, needed: Set<String>): Boolean {
         val parent = requireNotNull(input.parentFile)
         val file = checkedFile(parent, input)
         if (partName(file).substringAfterLast('-').removeSuffix(".jsonl").toLong() > cutoff) return true
@@ -719,7 +757,7 @@ internal class ObservationStore(
                     while (true) {
                         val line = part.next(directory.name, false, {}, { corrupt = true }) ?: break
                         val event = line.event
-                        if (event.sequence <= cutoff) {
+                        if (event.sequence <= cutoff && event.eventId !in needed) {
                             removed += event.eventId
                             event.attachments.filter { it.availability == AttachmentAvailability.AVAILABLE }.forEach {
                                 findAttachmentFile(event, it)?.let(payloads::add)
