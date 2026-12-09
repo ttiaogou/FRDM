@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "audit/node-r2-storage-isolation-20261209"]
   workflow_dispatch:
 
 permissions:
