@@ -340,6 +340,7 @@ ACC_SERVICE = "accessibility/service/FreedomAccessibilityService.kt"
 ACC_MANIFEST = "accessibility/AndroidManifest.xml"
 ACC_QUERY = "accessibility/query/WindowQuery.kt"
 ACC_CAPTURE = "accessibility/capture/NodeCapture.kt"
+ACC_SCREENSHOT = "accessibility/screenshot/ScreenshotCapture.kt"
 ACC_API = "accessibility/api/AccessibilityTypes.kt"
 GESTURE_DISPATCH = "gesture/android/AndroidGestureDispatcher.kt"
 GESTURE_HOST = "gesture/android/AndroidGestureSystem.kt"
@@ -370,10 +371,10 @@ def accessibility_entrypoints(root, paths):
             continue
         source = code_without_comments((root / p).read_text(encoding="utf-8"))
         if path.startswith("accessibility/"):
-            assert p.parts[1] in {"api", "service", "event", "query", "capture", "src"}, f"Unapproved accessibility directory: {path}"
+            assert p.parts[1] in {"api", "service", "event", "query", "capture", "screenshot", "src"}, f"Unapproved accessibility directory: {path}"
             for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
                 assert imp.startswith("com.freedom.accessibility."), f"Accessibility reverse dependency: {path}: {imp}"
-        if path not in {ACC_SERVICE, ACC_QUERY, ACC_API, GESTURE_DISPATCH, GESTURE_HOST}:
+        if path not in {ACC_SERVICE, ACC_QUERY, ACC_API, ACC_SCREENSHOT, GESTURE_DISPATCH, GESTURE_HOST}:
             assert not re.search(r"\bAccessibilityService\b|android\.accessibilityservice\.\*", source), f"Platform service bypass: {path}"
         # Even the gesture host/dispatcher cannot declare another platform service or callback.
         if path != ACC_SERVICE:
@@ -423,8 +424,10 @@ def accessibility_entrypoints(root, paths):
             assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard|captureWindow)\b", source), f"Editor/capture platform authority bypass: {path}"
         if path not in {ACC_API, RUNTIME_HOST}:
             assert not re.search(r"\breadFaultScene\b", source), f"Fault read capability bypass: {path}"
-        if path != ACC_QUERY:
+        if path != ACC_SCREENSHOT:
             assert not re.search(r"\b(?:takeScreenshot|takeScreenshotOfWindow|TakeScreenshotCallback)\b", source), f"Screenshot platform bypass: {path}"
+        if path not in {ACC_QUERY, ACC_SCREENSHOT}:
+            assert not re.search(r"\bcaptureScreenshot\s*\(", source), f"Screenshot reader bypass: {path}"
         if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "message/momo/MessageVisualOcr.kt", "business/dynamic-browsing/main/DynamicText.kt"}:
             assert not re.search(r"\bcapturePage\b", source), f"Screenshot runtime authority bypass: {path}"
         if path not in {RUNTIME_IMPL, "runtime/api/RuntimeTypes.kt", "input/api/TextInput.kt"}:
@@ -486,7 +489,7 @@ def accessibility(root):
     required = [module / name for name in ("build.gradle.kts", "AndroidManifest.xml",
                 "service/FreedomAccessibilityService.kt", "service/AccessibilityConnection.kt",
                 "event/AccessibilityEventDispatcher.kt", "api/AccessibilityTypes.kt",
-                "query/WindowQuery.kt", "query/ReadBudget.kt", "capture/NodeCapture.kt",
+                "query/WindowQuery.kt", "query/ReadBudget.kt", "capture/NodeCapture.kt", "screenshot/ScreenshotCapture.kt",
                 "src/main/res/xml/accessibility_service_config.xml")]
     for path in required:
         assert path.is_file(), f"Missing accessibility boundary: {path}"

@@ -141,6 +141,7 @@ class ModuleBoundariesTest(unittest.TestCase):
             "gesture/execution/GestureExecutionPort.kt": "fun dispatchGesture(g: Any)",
             "accessibility/query/WindowQuery.kt": "class WindowQuery(private val service: AccessibilityService, val target: String)",
             "accessibility/capture/NodeCapture.kt": "fun read(node: AccessibilityNodeInfo) = node.childCount",
+            "accessibility/screenshot/ScreenshotCapture.kt": "service.takeScreenshot(display, executor, callback)",
             "gesture/android/AndroidGestureSystem.kt": "fun create(service: AccessibilityService, guard: Any) {}",
         }
         for path, content in allowed.items():
@@ -154,6 +155,16 @@ class ModuleBoundariesTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Node capture authority bypass"):
             verify.accessibility_entrypoints(self.root, [capture])
         candidate.write_text(allowed[capture], encoding="utf-8")
+        query = "accessibility/query/WindowQuery.kt"
+        (self.root / query).write_text("service.takeScreenshot(display, executor, callback)", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Screenshot platform bypass"):
+            verify.accessibility_entrypoints(self.root, [query])
+        (self.root / query).write_text(allowed[query], encoding="utf-8")
+        screenshot = "accessibility/screenshot/ScreenshotCapture.kt"
+        (self.root / screenshot).write_text("val evidence = service.windows", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Platform window/node bypass"):
+            verify.accessibility_entrypoints(self.root, [screenshot])
+        (self.root / screenshot).write_text(allowed[screenshot], encoding="utf-8")
         binder_callback = self.root / "new_module/src/main/BinderCallback.kt"
         binder_callback.parent.mkdir(parents=True, exist_ok=True)
         binder_callback.write_text("override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {}", encoding="utf-8")

@@ -122,6 +122,9 @@ class AccessibilityQueryTest {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
                 admission.run { AccessibilityReadResult.Success(2) })
+            val independent = QueryAdmission()
+            assertEquals(AccessibilityReadResult.Success(4),
+                independent.run { AccessibilityReadResult.Success(4) })
         } finally { release.countDown(); worker.join(3000) }
         assertFalse(worker.isAlive)
         assertEquals(AccessibilityReadResult.Success(1), result.get())
@@ -152,10 +155,15 @@ class AccessibilityQueryTest {
 
     @Test fun isolatedWindowFaultCaptureDoesNotRequireActionObstructionGuard() {
         for (sdk in listOf(29, 30, 31, 32, 33, 34, 35)) {
-            assertTrue(com.freedom.accessibility.query.requiresUnobstructedCapture(sdk, CapturePurpose.BUSINESS))
+            assertTrue(com.freedom.accessibility.screenshot.requiresDisplayScopeCheck(sdk, CapturePurpose.BUSINESS))
             assertEquals(sdk < 34,
-                com.freedom.accessibility.query.requiresUnobstructedCapture(sdk, CapturePurpose.FAULT_EVIDENCE))
+                com.freedom.accessibility.screenshot.requiresDisplayScopeCheck(sdk, CapturePurpose.FAULT_EVIDENCE))
         }
+        val target = ScreenBounds(10, 20, 110, 220)
+        assertEquals(ScreenBounds(10, 20, 110, 40),
+            com.freedom.accessibility.screenshot.intersectScreenshotBounds(target, ScreenBounds(0, 0, 120, 40)))
+        assertNull(com.freedom.accessibility.screenshot.intersectScreenshotBounds(target, ScreenBounds(0, 0, 120, 20)))
+        assertEquals(target, com.freedom.accessibility.screenshot.intersectScreenshotBounds(target, target))
     }
 
     @Test fun onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard() {

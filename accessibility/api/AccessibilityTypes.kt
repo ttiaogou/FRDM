@@ -146,7 +146,7 @@ enum class CapturePurpose { BUSINESS, FAULT_EVIDENCE }
 enum class CaptureStage {
     FAULT_SCOPE, TARGET_WINDOW, NODE_TREE, READ_ADMISSION, PRE_CAPTURE,
     PLATFORM_UNSUPPORTED, PLATFORM_REQUEST, PLATFORM_CALLBACK, PLATFORM_TIMEOUT,
-    FRAME_VALIDATION, IMAGE_CONVERSION, POST_CAPTURE
+    FRAME_VALIDATION, IMAGE_CONVERSION, POST_CAPTURE, PRIVACY_SCOPE
 }
 
 /** Detached obstruction evidence, never a live window, package name or node label. */
@@ -216,7 +216,8 @@ class WindowImage internal constructor(
     val sourceWidth: Int,
     val sourceHeight: Int,
     val pixelLeft: Int,
-    val pixelTop: Int
+    val pixelTop: Int,
+    val maskedAreaCount: Int = 0
 ) : AutoCloseable {
     override fun close() {
         if (!bitmap.isRecycled) bitmap.recycle()
@@ -242,7 +243,7 @@ interface AccessibilityClient {
 
     fun eventStats(): AccessibilityReadResult<EventDeliveryStats>
 
-    /** Synchronous platform reads: call off the Android main thread. Only one read can be in flight. */
+    /** Synchronous platform reads: call off the Android main thread. Node/window queries and screenshots have separate bounded in-flight slots. */
     fun activeWindow(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<WindowSnapshot>
 
     fun targetWindows(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<List<WindowSnapshot>>

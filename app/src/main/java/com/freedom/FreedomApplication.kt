@@ -332,7 +332,8 @@ private fun AccessibilityFaultScene.toObservationScene(): ObservationFaultScene 
             screenshotErrorCode = rejected?.screenshotErrorCode,
             captureDelayMillis = captureDelayMillis,
             capturedRevision = capturedRevision,
-            finishedRevision = finishedRevision
+            finishedRevision = finishedRevision,
+            screenshotMaskedAreaCount = image?.maskedAreaCount ?: 0
         )
     } catch (failure: Throwable) {
         image?.close()

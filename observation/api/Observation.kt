@@ -136,7 +136,8 @@ data class ObservationFaultScene(
     val image: ObservationFaultImage? = null, val screenshotReason: String? = null,
     val screenshotStage: String? = null, val screenshotErrorCode: Int? = null,
     val captureDelayMillis: Long? = null, val capturedRevision: Long? = null,
-    val finishedRevision: Long? = null
+    val finishedRevision: Long? = null,
+    val screenshotMaskedAreaCount: Int = 0
 )
 
 class ObservationFaultRequest(val occurredAtNanos: Long, val read: () -> ObservationFaultScene)
@@ -215,6 +216,9 @@ class Observation internal constructor(
                 scene?.screenshotStage?.let { attributes["screenshot_stage"] = it }
                 scene?.screenshotErrorCode?.let { attributes["screenshot_error_code"] = it.toString() }
                 if (screenshot != null) {
+                    scene?.screenshotMaskedAreaCount?.takeIf { it > 0 }?.let {
+                        attributes["screenshot_scope_masks"] = it.toString()
+                    }
                     // Actual target-scoped pixels. Only known sensitive regions can be masked.
                     attributes["screenshot_redacted"] = when {
                         maskNodes == null -> "TARGET_SCOPE_ONLY"
@@ -239,7 +243,8 @@ class Observation internal constructor(
                 scene.pageVersion != null -> "SAME_OBSERVED_REVISION"
                 else -> "CURRENT_TARGET_AFTER_FAULT"
             }
-            val complete = scene?.nodePartial != true && attachments.all { it.availability == AttachmentAvailability.AVAILABLE }
+            val complete = scene?.nodePartial != true && (scene?.screenshotMaskedAreaCount ?: 0) == 0 &&
+                attachments.all { it.availability == AttachmentAvailability.AVAILABLE }
             pipeline.submit(ObservationRecord(
                 if (complete) ObservationLevel.INFO else ObservationLevel.WARN,
                 original.component, "PAGE_FAULT_SCENE",

@@ -16,7 +16,7 @@ android {
 }
 
 kotlin {
-    sourceSets["main"].kotlin.srcDirs("api", "service", "event", "query", "capture")
+    sourceSets["main"].kotlin.srcDirs("api", "service", "event", "query", "capture", "screenshot")
 }
 
 dependencies { testImplementation("junit:junit:4.13.2") }

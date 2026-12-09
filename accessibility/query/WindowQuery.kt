@@ -2,20 +2,15 @@ package com.freedom.accessibility.query
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
-import android.graphics.Bitmap
-import android.hardware.display.DisplayManager
-import android.util.DisplayMetrics
-import android.view.Display
-import android.os.SystemClock
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.Executor
-import java.util.concurrent.TimeUnit
 import android.os.Bundle
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.freedom.accessibility.api.*
 import com.freedom.accessibility.capture.captureNodeTree
+import com.freedom.accessibility.screenshot.captureScreenshot
+import com.freedom.accessibility.screenshot.requiresDisplayScopeCheck
+import com.freedom.accessibility.screenshot.intersectScreenshotBounds
 import java.util.Collections
 
 internal fun matchesTargetNode(
@@ -50,11 +45,6 @@ internal fun verifiedGestureVisualization(
         rootWindowId == windowId &&
         rootOwner == WindowObstruction.Owner.SELF &&
         markerMatches && !rootInteractive
-
-/** Display capture may include foreign windows; only isolated window fault evidence
- * can omit the action obstruction rule. Business captures retain their existing guard. */
-internal fun requiresUnobstructedCapture(sdk: Int, purpose: CapturePurpose): Boolean =
-    sdk < 34 || purpose != CapturePurpose.FAULT_EVIDENCE
 
 /** Only this directory reads platform windows/nodes. Each invocation uses a fresh bounded read. */
 internal class WindowQuery(
@@ -160,7 +150,8 @@ internal class WindowQuery(
         area: ScreenBounds,
         checkObstructions: Boolean,
         allowVisualization: Boolean,
-        faultEvidence: Boolean = false
+        faultEvidence: Boolean = false,
+        maskAreas: MutableList<ScreenBounds>? = null
     ): AccessibilityReadResult<Unit> {
         val budget = ReadBudget()
 
@@ -232,6 +223,12 @@ internal class WindowQuery(
                 if (!(faultEvidence && scopedOverlay) &&
                     (!visualization || !allowVisualization)) {
                     if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    if (faultEvidence && maskAreas != null) {
+                        // An action may not touch this region, but fault evidence may keep
+                        // the remaining target pixels. Never copy unverified overlay pixels.
+                        intersectScreenshotBounds(otherStamp.bounds, area)?.let(maskAreas::add)
+                        continue
+                    }
                     return@withWindows AccessibilityReadResult.Rejected(
                         ReadRejection.NOT_TARGET,
                         WindowObstruction(
@@ -248,142 +245,18 @@ internal class WindowQuery(
         }
     }
 
-    private class ScreenshotCallbackFailure(val code: Int) : RuntimeException()
-
-    /** The only platform screenshot site. No persistence and no display image escapes on API 30–33.
-     * A caller supplies the requested target region and the appropriate platform guard. */
+    /** The window owner supplies actual target and scope facts to the sole screenshot reader. */
     fun captureWindow(
         expected: WindowSnapshot,
         region: ScreenBounds,
         purpose: CapturePurpose,
         stillOwned: () -> Boolean
-    ): AccessibilityReadResult<WindowImage> {
-        fun fail(reason: ReadRejection, stage: CaptureStage, code: Int? = null) =
-            AccessibilityReadResult.Rejected(reason, captureStage = stage, screenshotErrorCode = code)
-
-        fun current() = isCurrent() && stillOwned()
-        if (Build.VERSION.SDK_INT < 30) return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.PLATFORM_UNSUPPORTED)
-        if (!current()) return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
-        val checkObstructions = requiresUnobstructedCapture(Build.VERSION.SDK_INT, purpose)
-        fun validate() = validateWindow(expected, region, checkObstructions, allowVisualization = false,
-            faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE)
-        val validation = validate()
-        if (validation !is AccessibilityReadResult.Success)
-            return (validation as? AccessibilityReadResult.Rejected)?.copy(captureStage = CaptureStage.PRE_CAPTURE)
-                ?: fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
-        val displayMetrics = if (Build.VERSION.SDK_INT < 34) {
-            val display = service.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
-                ?: return fail(ReadRejection.NO_WINDOW, CaptureStage.PRE_CAPTURE)
-            DisplayMetrics().also { display.getRealMetrics(it) }
-        } else null
-        val future = CompletableFuture<AccessibilityService.ScreenshotResult>()
-        val executor = Executor { it.run() }
-        val callback = object : AccessibilityService.TakeScreenshotCallback {
-            override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                if (!future.complete(result)) result.hardwareBuffer.close()
-            }
-
-            override fun onFailure(errorCode: Int) {
-                future.completeExceptionally(ScreenshotCallbackFailure(errorCode))
-            }
+    ): AccessibilityReadResult<WindowImage> =
+        captureScreenshot(service, expected, region, purpose, { isCurrent() && stillOwned() }) { masks ->
+            validateWindow(expected, region, requiresDisplayScopeCheck(Build.VERSION.SDK_INT, purpose),
+                allowVisualization = false, faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE,
+                maskAreas = masks.takeIf { purpose == CapturePurpose.FAULT_EVIDENCE })
         }
-        val requestedAt = SystemClock.uptimeMillis()
-        val shot = try {
-            if (!current()) return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
-            if (Build.VERSION.SDK_INT >= 34) service.takeScreenshotOfWindow(expected.windowId, executor, callback)
-            else service.takeScreenshot(Display.DEFAULT_DISPLAY, executor, callback)
-            future.get(2, TimeUnit.SECONDS)
-        } catch (_: InterruptedException) {
-            if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
-            Thread.currentThread().interrupt()
-            return fail(ReadRejection.STALE, CaptureStage.PLATFORM_REQUEST)
-        } catch (error: Exception) {
-            if (!future.cancel(false)) runCatching { future.getNow(null)?.hardwareBuffer?.close() }
-            val callbackFailure = (error as? java.util.concurrent.ExecutionException)?.cause as? ScreenshotCallbackFailure
-            val stage = when {
-                callbackFailure != null -> CaptureStage.PLATFORM_CALLBACK
-                error is java.util.concurrent.TimeoutException -> CaptureStage.PLATFORM_TIMEOUT
-                else -> CaptureStage.PLATFORM_REQUEST
-            }
-            return fail(ReadRejection.PLATFORM_ERROR, stage, callbackFailure?.code)
-        }
-        val buffer = shot.hardwareBuffer
-        try {
-            if (!current() || shot.timestamp < requestedAt || shot.timestamp > SystemClock.uptimeMillis())
-                return fail(ReadRejection.STALE, CaptureStage.FRAME_VALIDATION)
-            val w = buffer.width
-            val h = buffer.height
-            if (w !in 8..12000 || h !in 8..12000 || w.toLong() * h > 16_777_216L)
-                return fail(ReadRejection.BUDGET_EXCEEDED, CaptureStage.FRAME_VALIDATION)
-            val sourceBounds = if (displayMetrics == null) expected.bounds else {
-                // The display fallback is admitted only with exact default-display coordinates.
-                if (w != displayMetrics.widthPixels || h != displayMetrics.heightPixels)
-                    return fail(ReadRejection.STALE, CaptureStage.FRAME_VALIDATION)
-                ScreenBounds(0, 0, w, h)
-            }
-            if (region.left < sourceBounds.left ||
-                region.top < sourceBounds.top ||
-                region.right > sourceBounds.right ||
-                region.bottom > sourceBounds.bottom ||
-                sourceBounds.left >= sourceBounds.right ||
-                sourceBounds.top >= sourceBounds.bottom
-            )
-                return fail(ReadRejection.STALE, CaptureStage.FRAME_VALIDATION)
-            val sx = w.toDouble() / (sourceBounds.right.toLong() - sourceBounds.left)
-            val sy = h.toDouble() / (sourceBounds.bottom.toLong() - sourceBounds.top)
-            val x = kotlin.math
-                .floor((region.left.toLong() - sourceBounds.left) * sx)
-                .toInt()
-                .coerceIn(0, w)
-            val y = kotlin.math
-                .floor((region.top.toLong() - sourceBounds.top) * sy)
-                .toInt()
-                .coerceIn(0, h)
-            val right = kotlin.math
-                .ceil((region.right.toLong() - sourceBounds.left) * sx)
-                .toInt()
-                .coerceIn(0, w)
-            val bottom = kotlin.math
-                .ceil((region.bottom.toLong() - sourceBounds.top) * sy)
-                .toInt()
-                .coerceIn(0, h)
-            if (right - x < 8 || bottom - y < 8) return fail(ReadRejection.STALE, CaptureStage.FRAME_VALIDATION)
-            val hardware = Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace) ?: return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.IMAGE_CONVERSION)
-            try {
-                // Copy only the requested rectangle out of the platform buffer.
-                val crop = Bitmap.createBitmap(hardware, x, y, right - x, bottom - y)
-                try {
-                    val detached = crop.copy(Bitmap.Config.ARGB_8888, false)
-                        ?: return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.IMAGE_CONVERSION)
-                    var published = false
-                    try {
-                        if (!current()) return fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
-                        if (purpose == CapturePurpose.BUSINESS || checkObstructions) {
-                            val post = validate()
-                            if (post !is AccessibilityReadResult.Success)
-                                return if (purpose == CapturePurpose.FAULT_EVIDENCE && post is AccessibilityReadResult.Rejected)
-                                    post.copy(captureStage = CaptureStage.POST_CAPTURE)
-                                else fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
-                        }
-                        if (!current()) return fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
-                        val result = AccessibilityReadResult.Success(WindowImage(detached, region, sourceBounds, w, h, x, y))
-                        published = true
-                        return result
-                    } finally {
-                        if (!published) detached.recycle()
-                    }
-                } finally {
-                    if (crop !== hardware) crop.recycle()
-                }
-            } finally {
-                hardware.recycle()
-            }
-        } catch (_: RuntimeException) {
-            return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.IMAGE_CONVERSION)
-        } finally {
-            buffer.close()
-        }
-    }
 
     fun targetWindows(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<List<WindowSnapshot>> {
         val budget = ReadBudget()
