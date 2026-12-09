@@ -120,6 +120,20 @@ class AccessibilityQueryTest {
         assertFalse(matchesTargetNode("target.app", 5, "target.app", 4))
     }
 
+    @Test fun faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization() {
+        val expected = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget("com.example.target"), 1, 1, true, 7, 4)
+        val later = expected.copy(windowRevision = 19, windowTopologyRevision = 8, interruptCount = 1)
+        assertTrue(later.sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))
+        assertFalse(later.sameCaptureScope(expected, CapturePurpose.BUSINESS))
+        assertFalse(later.copy(authorization = AccessibilityAuthorization.NOT_GRANTED)
+            .sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))
+        assertFalse(later.copy(target = AccessibilityTarget("com.example.other"))
+            .sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))
+        assertFalse(later.copy(connectionGeneration = 2)
+            .sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))
+    }
+
     @Test fun isolatedWindowFaultCaptureDoesNotRequireActionObstructionGuard() {
         for (sdk in listOf(29, 30, 31, 32, 33, 34, 35)) {
             assertTrue(com.freedom.accessibility.query.requiresUnobstructedCapture(sdk, CapturePurpose.BUSINESS))

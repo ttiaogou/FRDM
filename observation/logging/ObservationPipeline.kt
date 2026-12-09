@@ -93,9 +93,10 @@ internal class ObservationPipeline(
         worker?.start()
     }
 
-    fun submit(record: ObservationRecord): ObservationSubmission {
+    fun submit(record: ObservationRecord, authorizedFaultEvidence: Boolean = false): ObservationSubmission {
         return try {
-            val invalid = ObservationCodec.validate(record, submitting = true)
+            val invalid = ObservationCodec.validate(record, submitting = true,
+                authorizedFaultEvidence = authorizedFaultEvidence)
             if (invalid != null) {
                 synchronized(lock) { invalidInputs++ }
                 return ObservationSubmission.Rejected(invalid)
@@ -106,6 +107,7 @@ internal class ObservationPipeline(
                 val highPriority = record.level.ordinal >= ObservationLevel.ERROR.ordinal ||
                     record.result == com.freedom.observation.event.ObservationResult.FAILURE ||
                     record.exception != null ||
+                    record.attributes["scene_state"] == "REQUESTED" ||
                     record.incidentEndId != null ||
                     record.attachments.any { it.requiresEvidenceRetention() } ||
                     record.eventType == "PAGE_FAULT_SCENE"
@@ -125,7 +127,8 @@ internal class ObservationPipeline(
                 val nextSequence = sequence + 1
                 var eventId = previous?.event?.eventId ?: UUID.randomUUID().toString()
                 val wallTime = clock.wallTimeMillis()
-                val prior = if (record.followsFailure || record.exception != null || record.result == ObservationResult.FAILURE ||
+                val prior = if (record.followsFailure || record.exception != null ||
+                    record.attributes["scene_state"] == "REQUESTED" || record.result == ObservationResult.FAILURE ||
                     record.result == ObservationResult.UNKNOWN && record.level.ordinal >= ObservationLevel.ERROR.ordinal)
                     timelineLocked() else emptyList()
                 var preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)

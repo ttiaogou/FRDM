@@ -132,7 +132,7 @@ internal class WindowQuery(
         }
     }
 
-    fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+    fun activeWindow(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<WindowSnapshot> {
         val budget = ReadBudget()
         return withWindows { list ->
             val prefix = list.take(MAX_WINDOWS)
@@ -146,7 +146,7 @@ internal class WindowQuery(
             if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN)
             if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
             val value = snapshot(stamp(window))
-            if (!verify(before, list.size, listOf(value.windowId)))
+            if (purpose == CapturePurpose.BUSINESS && !verify(before, list.size, listOf(value.windowId)))
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             budget.result(value)
         }
@@ -165,7 +165,7 @@ internal class WindowQuery(
         area: ScreenBounds,
         checkObstructions: Boolean,
         allowVisualization: Boolean,
-        isolatedEvidence: Boolean = false
+        faultEvidence: Boolean = false
     ): AccessibilityReadResult<Unit> {
         val budget = ReadBudget()
 
@@ -186,10 +186,10 @@ internal class WindowQuery(
         return withWindows { list ->
             if (list.size > MAX_WINDOWS) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.BUDGET_EXCEEDED)
             val before = list.map(::stamp)
-            val target = list.firstOrNull { it.id == expected.windowId && (isolatedEvidence || it.isActive) }
+            val target = list.firstOrNull { it.id == expected.windowId && (faultEvidence || it.isActive) }
                 ?: return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             val current = stamp(target)
-            fun matches(value: WindowStamp) = if (isolatedEvidence)
+            fun matches(value: WindowStamp) = if (faultEvidence)
                 value.id == expected.windowId && value.type == expected.type && value.bounds == expected.bounds
             else snapshot(value) == expected
             if (!isCurrent() ||
@@ -207,11 +207,12 @@ internal class WindowQuery(
                 // Inspect only the candidate accessibility overlay root. Never copy foreign text.
                 // The sole TrailView uses an explicit identity marker and immutable NOT_TOUCHABLE
                 // and NOT_FOCUSABLE layout flags; other overlays cannot qualify by title alone.
-                val root = if (otherStamp.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY)
+                val root = if (faultEvidence || otherStamp.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY)
                     other.root else null
                 val owner: WindowObstruction.Owner
                 val markerMatches: Boolean
                 val visualization: Boolean
+                val scopedOverlay: Boolean
                 try {
                     val pkg = root?.packageName?.toString()
                     owner = when (pkg) {
@@ -219,6 +220,8 @@ internal class WindowQuery(
                         service.packageName -> WindowObstruction.Owner.SELF
                         else -> WindowObstruction.Owner.OTHER
                     }
+                    scopedOverlay = root?.windowId == otherStamp.id &&
+                        (pkg == service.packageName || pkg == targetPackage)
                     markerMatches = owner == WindowObstruction.Owner.SELF &&
                         root?.contentDescription?.toString() == VISUALIZATION_MARKER
                     visualization = verifiedGestureVisualization(
@@ -229,7 +232,10 @@ internal class WindowQuery(
                 } finally {
                     root?.recycle()
                 }
-                if (!visualization || !allowVisualization) {
+                // The observer does not perform an action. Its own overlay pixels are in
+                // the authorized application scope; foreign/unknown overlapping pixels are not.
+                if (!(faultEvidence && scopedOverlay) &&
+                    (!visualization || !allowVisualization)) {
                     if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
                     return@withWindows AccessibilityReadResult.Rejected(
                         ReadRejection.NOT_TARGET,
@@ -240,13 +246,8 @@ internal class WindowQuery(
                     )
                 }
             }
-            val verified = if (!isolatedEvidence) verify(before, list.size, listOf(expected.windowId))
-            else withWindows { fresh ->
-                fresh.size <= MAX_WINDOWS && isCurrent() &&
-                    fresh.singleOrNull { it.id == expected.windowId }?.let {
-                        matches(stamp(it)) && packageOf(it) == targetPackage
-                    } == true && isCurrent()
-            }
+            val verified = if (!faultEvidence) verify(before, list.size, listOf(expected.windowId))
+            else isCurrent()
             if (!verified) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             budget.result(Unit)
         }
@@ -255,7 +256,7 @@ internal class WindowQuery(
     private class ScreenshotCallbackFailure(val code: Int) : RuntimeException()
 
     /** The only platform screenshot site. No persistence and no display image escapes on API 30–33.
-     * A caller supplies the requested screen region and a current runtime evidence guard. */
+     * A caller supplies the requested target region and the appropriate platform guard. */
     fun captureWindow(
         expected: WindowSnapshot,
         region: ScreenBounds,
@@ -270,7 +271,7 @@ internal class WindowQuery(
         if (!current()) return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
         val checkObstructions = requiresUnobstructedCapture(Build.VERSION.SDK_INT, purpose)
         fun validate() = validateWindow(expected, region, checkObstructions, allowVisualization = false,
-            isolatedEvidence = !checkObstructions)
+            faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE)
         val validation = validate()
         if (validation !is AccessibilityReadResult.Success)
             return (validation as? AccessibilityReadResult.Rejected)?.copy(captureStage = CaptureStage.PRE_CAPTURE)
@@ -362,11 +363,13 @@ internal class WindowQuery(
                     var published = false
                     try {
                         if (!current()) return fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
-                        val post = validate()
-                        if (post !is AccessibilityReadResult.Success)
-                            return if (purpose == CapturePurpose.FAULT_EVIDENCE && post is AccessibilityReadResult.Rejected)
-                                post.copy(captureStage = CaptureStage.POST_CAPTURE)
-                            else fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
+                        if (purpose == CapturePurpose.BUSINESS || checkObstructions) {
+                            val post = validate()
+                            if (post !is AccessibilityReadResult.Success)
+                                return if (purpose == CapturePurpose.FAULT_EVIDENCE && post is AccessibilityReadResult.Rejected)
+                                    post.copy(captureStage = CaptureStage.POST_CAPTURE)
+                                else fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
+                        }
                         if (!current()) return fail(ReadRejection.STALE, CaptureStage.POST_CAPTURE)
                         val result = AccessibilityReadResult.Success(WindowImage(detached, region, sourceBounds, w, h, x, y))
                         published = true
@@ -387,7 +390,7 @@ internal class WindowQuery(
         }
     }
 
-    fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>> {
+    fun targetWindows(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<List<WindowSnapshot>> {
         val budget = ReadBudget()
         return withWindows { list ->
             val prefix = list.take(MAX_WINDOWS)
@@ -401,7 +404,7 @@ internal class WindowQuery(
                 if (pkg == null) budget.mark(ReadRejection.WINDOW_PACKAGE_UNKNOWN)
                 else if (pkg == targetPackage) result += snapshot(stamp(window))
             }
-            if (!verify(before, list.size, result.map { it.windowId }))
+            if (purpose == CapturePurpose.BUSINESS && !verify(before, list.size, result.map { it.windowId }))
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             budget.result(Collections.unmodifiableList(ArrayList(result)))
         }
@@ -409,7 +412,8 @@ internal class WindowQuery(
 
     fun nodeSnapshot(
         windowId: Int,
-        includeText: Boolean
+        includeText: Boolean,
+        purpose: CapturePurpose = CapturePurpose.BUSINESS
     ): AccessibilityReadResult<NodeSnapshot> {
         val budget = ReadBudget.fullTree()
         return withWindows { list ->
@@ -432,7 +436,7 @@ internal class WindowQuery(
             } finally {
                 root.recycle()
             }
-            if (!verify(before, list.size, listOf(windowId)))
+            if (purpose == CapturePurpose.BUSINESS && !verify(before, list.size, listOf(windowId)))
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
             budget.result(value)
         }

@@ -63,7 +63,9 @@ internal class ObservationIncidents {
         val failure = record.exception?.takeUnless { it.failureClass == ObservationFailureClass.CANCELLED }
             ?: if (record.exception == null && record.result != ObservationResult.CANCELLED &&
                 (record.result == ObservationResult.FAILURE ||
-                    record.result == ObservationResult.UNKNOWN && record.level.ordinal >= ObservationLevel.ERROR.ordinal))
+                    record.result == ObservationResult.UNKNOWN &&
+                        (record.level.ordinal >= ObservationLevel.ERROR.ordinal ||
+                            record.attributes["scene_state"] == "REQUESTED")))
                 ObservationException(record.component, record.reason ?: record.eventType,
                     ObservationFailureClass.UNKNOWN, record.stage ?: record.eventType)
             else null

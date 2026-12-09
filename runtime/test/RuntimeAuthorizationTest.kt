@@ -108,7 +108,9 @@ class RuntimeAuthorizationTest {
             // The runtime reports actual rejections; representative capture is the observer's decision.
             await { facts.count { it.kind == RuntimeFactKind.ADMISSION && it.faultContext != null } >= 2 }
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), source.readFaultScene(requireNotNull(fault.faultContext)).nodes)
+            val later = source.readFaultScene(requireNotNull(fault.faultContext))
+            assertTrue(later.nodes is AccessibilityReadResult.Success)
+            assertNull(later.pageVersion)
             ready.set(true)
             source.event()
             await { facts.any { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS } }
@@ -863,7 +865,7 @@ class RuntimeAuthorizationTest {
         }
     }
 
-    @Test fun explicitFaultSceneUsesOnlyCurrentAuthorizedTargetAndRejectsChangedRevision() {
+    @Test fun explicitFaultSceneCapturesChangedRevisionWithoutClaimingOriginalPage() {
         val source = RuntimePageObservationTest.Source()
         val facts = CopyOnWriteArrayList<RuntimeFact>()
         PublicRuntimeImpl(source).use { runtime ->
@@ -888,18 +890,19 @@ class RuntimeAuthorizationTest {
             assertEquals(lease.generation.value, fact.generation)
             val scene = source.readFaultScene(requireNotNull(fact.faultContext))
             assertEquals(source.window, scene.window)
-            assertNull((scene.nodes as AccessibilityReadResult.Success<NodeSnapshot>).value.text)
+            assertEquals("label", (scene.nodes as AccessibilityReadResult.Success<NodeSnapshot>).value.text)
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR), scene.screenshot)
             assertEquals(1, called)
             runtime.reportPageFault(lease, "RETURN_CONTROL_UNAVAILABLE")
             val next = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext)
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-            val stale = source.readFaultScene(next)
-            assertNull(stale.window)
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), stale.nodes)
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE,
-                captureStage = CaptureStage.FAULT_SCOPE), stale.screenshot)
-            assertEquals(1, called)
+            val later = source.readFaultScene(next)
+            assertEquals(source.window, later.window)
+            assertTrue(later.nodes is AccessibilityReadResult.Success)
+            assertNull(later.pageVersion)
+            assertEquals(source.state.windowRevision, later.capturedRevision)
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR), later.screenshot)
+            assertEquals(2, called)
             runtime.reportPageFault(lease, "RETURN_CONTROL_UNAVAILABLE")
             val beforeStop = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext)
             runtime.stop()
@@ -911,7 +914,8 @@ class RuntimeAuthorizationTest {
             val late = facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }
             assertEquals(lease.rootTaskId, late.taskId)
             assertEquals(lease.generation.value, late.generation)
-            assertNull(requireNotNull(late.faultContext).status)
+            assertNotNull(requireNotNull(late.faultContext).status)
+            assertNull(late.faultContext?.pageVersion)
             runtime.reportPageFault(lease.copy(), "PAGE_MATCH_UNCONFIRMED")
             assertEquals(count + 1, facts.count { it.kind == RuntimeFactKind.PAGE_FAULT })
             assertTrue(facts.filter { it.kind == RuntimeFactKind.STOPPED }.all { it.faultContext == null })

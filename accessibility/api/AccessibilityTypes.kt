@@ -223,13 +223,14 @@ interface AccessibilityClient {
     fun eventStats(): AccessibilityReadResult<EventDeliveryStats>
 
     /** Synchronous platform reads: call off the Android main thread. Only one read can be in flight. */
-    fun activeWindow(): AccessibilityReadResult<WindowSnapshot>
+    fun activeWindow(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<WindowSnapshot>
 
-    fun targetWindows(): AccessibilityReadResult<List<WindowSnapshot>>
+    fun targetWindows(purpose: CapturePurpose = CapturePurpose.BUSINESS): AccessibilityReadResult<List<WindowSnapshot>>
 
     fun nodeSnapshot(
         windowId: Int,
-        includeText: Boolean = false
+        includeText: Boolean = false,
+        purpose: CapturePurpose = CapturePurpose.BUSINESS
     ): AccessibilityReadResult<NodeSnapshot>
 
     /** Bounded off-main check of current action-window topology. */
@@ -290,15 +291,21 @@ data class AccessibilityFaultScene(
     val window: WindowSnapshot?,
     val nodes: AccessibilityReadResult<NodeSnapshot>,
     val screenshot: AccessibilityReadResult<WindowImage>,
-    val pageVersion: Long? = null
+    val pageVersion: Long? = null,
+    val captureDelayMillis: Long? = null,
+    val capturedRevision: Long? = null,
+    val finishedRevision: Long? = null
 )
 
-/** An interrupt counter alone is neither a different target nor revoked permission. */
+/** Fault reads need the actual platform permission, connection and configured target,
+ * not the historical page revision, topology or interrupt counter. */
 internal fun AccessibilityStatus.sameCaptureScope(expected: AccessibilityStatus, purpose: CapturePurpose): Boolean =
     if (purpose == CapturePurpose.BUSINESS) this == expected
-    else copy(interruptCount = expected.interruptCount) == expected
+    else copy(interruptCount = expected.interruptCount, windowRevision = expected.windowRevision,
+        windowTopologyRevision = expected.windowTopologyRevision) == expected
 
-/** The observer chooses when to read. Only the original proven target may be inspected. */
+/** The observer reads the currently configured target. Historical page identity is
+ * retained only when actually proven; a later page is identified as later evidence. */
 fun AccessibilityClient.readFaultScene(context: AccessibilityFaultContext): AccessibilityFaultScene {
     fun missing(reason: ReadRejection, stage: CaptureStage = CaptureStage.FAULT_SCOPE) =
         AccessibilityFaultScene(null, AccessibilityReadResult.Rejected(reason),
@@ -317,39 +324,39 @@ fun AccessibilityClient.readFaultScene(context: AccessibilityFaultContext): Acce
     if (rejection != null) return missing(rejection)
     if (!current()) return missing(ReadRejection.STALE)
     val expected = context.expectedWindow
-    fun matches(window: WindowSnapshot) = expected == null ||
-        window.windowId == expected.windowId && window.packageName == expected.packageName &&
-        window.type == expected.type && window.bounds == expected.bounds
-    val active = activeWindow()
+    val purpose = CapturePurpose.FAULT_EVIDENCE
+    val active = activeWindow(purpose)
     val window = when (active) {
-        is AccessibilityReadResult.Success -> active.value.takeIf { matches(it) }
-            ?: return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
-        is AccessibilityReadResult.Partial -> return missing(active.reason, CaptureStage.TARGET_WINDOW)
+        is AccessibilityReadResult.Success -> active.value
+        is AccessibilityReadResult.Partial -> active.value
         is AccessibilityReadResult.Rejected -> {
-            // A known window can be obscured by an overlay. Do not select arbitrary
-            // background windows for a fault with no original window identity.
             if (expected == null || active.reason !in setOf(ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW))
                 return missing(active.reason, CaptureStage.TARGET_WINDOW)
-            when (val windows = targetWindows()) {
-                is AccessibilityReadResult.Success -> windows.value.singleOrNull { matches(it) }
-                    ?: return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
-                is AccessibilityReadResult.Partial -> return missing(windows.reason, CaptureStage.TARGET_WINDOW)
+            val windows = targetWindows(purpose)
+            val candidates = when (windows) {
+                is AccessibilityReadResult.Success -> windows.value
+                is AccessibilityReadResult.Partial -> windows.value
                 is AccessibilityReadResult.Rejected -> return missing(windows.reason, CaptureStage.TARGET_WINDOW)
             }
+            candidates.singleOrNull { it.windowId == expected.windowId && it.packageName == scope.target?.packageName }
+                ?: return missing(ReadRejection.NO_WINDOW, CaptureStage.TARGET_WINDOW)
         }
     }
     if (window.packageName != scope.target?.packageName || !current())
         return missing(ReadRejection.STALE, CaptureStage.TARGET_WINDOW)
-    val nodes = nodeSnapshot(window.windowId, includeText = false)
-    if (!current()) return missing(ReadRejection.STALE)
-    val image = if (nodes is AccessibilityReadResult.Success && !nodes.value.truncated)
-        captureWindow(window, scope, window.bounds, CapturePurpose.FAULT_EVIDENCE, ::current)
-    else AccessibilityReadResult.Rejected(
-        (nodes as? AccessibilityReadResult.Rejected)?.reason ?: ReadRejection.NODE_UNAVAILABLE,
-        captureStage = CaptureStage.NODE_TREE
-    )
-    // A later screenshot failure cannot discard an independently verified node tree.
-    return AccessibilityFaultScene(window, nodes, image, context.pageVersion?.takeIf { expected != null && matches(window) })
+    val started = status()
+    val delay = ((System.nanoTime() - context.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
+    // Read each evidence kind once. A failed tree cannot prevent a platform screenshot,
+    // and a later screenshot failure cannot discard the already detached tree.
+    val nodes = nodeSnapshot(window.windowId, includeText = true, purpose = purpose)
+    val image = captureWindow(window, scope, window.bounds, purpose, ::current)
+    val finished = status()
+    val exactPage = context.pageVersion?.takeIf {
+        expected?.windowId == window.windowId && scope.windowRevision == started.windowRevision &&
+            started.windowRevision == finished.windowRevision && current()
+    }
+    return AccessibilityFaultScene(window, nodes, image, exactPage, delay,
+        started.windowRevision, finished.windowRevision)
 }
 
 /** Obtain the single platform contract even before the system connects the service. */

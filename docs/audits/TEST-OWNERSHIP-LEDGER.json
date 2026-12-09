@@ -87,7 +87,8 @@
       "report": "observation/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.observation.ObservationTest",
       "cases": [
-        "persistentAdmissionEvidenceIsDecidedByObservationNotRuntime",
+        "explicitFaultEvidencePreservesOutcomeAndReadsOnce",
+        "faultNodeTreePreservesLabelsHierarchyAndSensitiveFieldBoundary",
         "generatedIncidentUuidDoesNotBecomeSensitivePhoneText",
         "structuredEventRoundTripsAndRejectsSensitiveText",
         "accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection",
@@ -164,7 +165,8 @@
         "editorHintIsNotDraftAndUnavailableTextIsNotInvented",
         "fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit",
         "onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard",
-        "isolatedWindowFaultCaptureDoesNotRequireActionObstructionGuard"
+        "isolatedWindowFaultCaptureDoesNotRequireActionObstructionGuard",
+        "faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization"
       ]
     },
     {
@@ -204,7 +206,7 @@
         "stoppedOrRevokedChildrenCannotReturnOrReacquire",
         "editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch",
         "screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture",
-        "explicitFaultSceneUsesOnlyCurrentAuthorizedTargetAndRejectsChangedRevision",
+        "explicitFaultSceneCapturesChangedRevisionWithoutClaimingOriginalPage",
         "coordinatesComeFromCurrentBoundHostAndRejectStaleOrCopiedEvidence",
         "automaticDriverAdmitsOnlyOnMatchingPageResumesChildAndStopsWithRoot",
         "automaticAdmissionEvaluatesEachBusinessOnlyOnce",

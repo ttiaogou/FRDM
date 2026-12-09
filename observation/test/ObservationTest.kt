@@ -47,31 +47,64 @@ class ObservationTest {
     private fun record(message: String = "safe summary", level: ObservationLevel = ObservationLevel.INFO) =
         ObservationRecord(level, "app.lifecycle", "started", ObservationResult.SUCCESS, message = message, nonSensitiveContentConfirmed = true)
 
-    @Test fun persistentAdmissionEvidenceIsDecidedByObservationNotRuntime() {
+    @Test fun explicitFaultEvidencePreservesOutcomeAndReadsOnce() {
         val dir = Files.createTempDirectory("obs-admission-evidence").toFile()
         try {
             Observation(dir, FakeClock(), startWorker = false).use { observation ->
                 val read = CountDownLatch(1)
+                val calls = AtomicLong(0)
                 val now = System.nanoTime()
                 val fact = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "ADMISSION",
                     ObservationResult.UNKNOWN, reason = "automatic:INBOX_SEARCH_STRUCTURE",
                     correlation = ObservationCorrelation(runId = "run-1", generation = 1L, windowIdentity = "window-3"),
                     attributes = mapOf("connection_generation" to "1", "configuration_generation" to "1",
                         "window_revision" to "1"), nonSensitiveContentConfirmed = true)
-                fun evidence(at: Long) = ObservationFaultRequest(at) {
+                val evidence = ObservationFaultRequest(now) {
+                    calls.incrementAndGet()
                     read.countDown()
-                    ObservationFaultScene(nodeReason = "NODE_UNAVAILABLE", screenshotReason = "PLATFORM_ERROR")
+                    ObservationFaultScene(nodeReason = "BUSY", screenshotReason = "BUSY")
                 }
-                val first = observation.submit(fact, evidence(now - 2_100_000_000L)) as ObservationSubmission.Accepted
-                assertFalse(first.captureScene)
-                val persistent = observation.submit(fact, evidence(now)) as ObservationSubmission.Accepted
-                assertTrue(persistent.captureScene)
+                val first = observation.submit(fact, evidence) as ObservationSubmission.Accepted
+                assertTrue(first.captureScene)
                 assertTrue(read.await(2, TimeUnit.SECONDS))
                 val deadline = System.nanoTime() + 2_000_000_000L
                 while (observation.recent().none { it.eventType == "PAGE_FAULT_SCENE" } &&
                     System.nanoTime() < deadline) Thread.sleep(10)
                 assertTrue(observation.recent().any { it.eventType == "PAGE_FAULT_SCENE" })
-                assertTrue(observation.recent().any { it.result == ObservationResult.FAILURE && it.eventType == "ADMISSION" })
+                assertTrue(observation.recent().any { it.result == ObservationResult.UNKNOWN && it.eventType == "ADMISSION" })
+                assertFalse(observation.recent().any { it.result == ObservationResult.FAILURE && it.eventType == "ADMISSION" })
+                assertEquals(1L, calls.get())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun faultNodeTreePreservesLabelsHierarchyAndSensitiveFieldBoundary() {
+        val dir = Files.createTempDirectory("obs-node-evidence").toFile()
+        try {
+            Observation(dir, FakeClock(), startWorker = false).use { observation ->
+                val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 100, 100)
+                val node = com.freedom.observation.api.ObservationFaultNode(
+                    "android.widget.TextView", "com.example.target:id/title", bounds,
+                    true, true, emptyList(), false, false, true, false,
+                    false, false, false, null, null, true, true, "消息", "打开会话")
+                val root = node.copy(children = listOf(node.copy(editable = true, text = "draft"),
+                    node.copy(password = true, text = "secret123"),
+                    node.copy(text = "password: abc123"),
+                    node.copy(text = "下一页", truncated = true)))
+                val bytes = observation.sceneNodes(root)
+                val json = com.google.gson.JsonParser.parseString(bytes.toString(Charsets.UTF_8)).asJsonObject
+                assertEquals("消息", json.get("text").asString)
+                assertEquals("打开会话", json.get("contentDescription").asString)
+                val children = json.getAsJsonArray("children")
+                assertEquals(4, children.size())
+                assertTrue(children[0].asJsonObject.get("text").isJsonNull)
+                assertTrue(children[1].asJsonObject.get("text").isJsonNull)
+                assertEquals("[REDACTED]", children[2].asJsonObject.get("text").asString)
+                assertEquals("下一页", children[3].asJsonObject.get("text").asString)
+                assertTrue(children[3].asJsonObject.get("truncated").asBoolean)
+                assertFalse(bytes.toString(Charsets.UTF_8).contains("secret123"))
             }
         } finally {
             dir.deleteRecursively()
