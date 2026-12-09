@@ -68,7 +68,7 @@ jobs:
         run: python3 tools/architecture/verify.py --compile-boundary-probe
       - name: Verify independent observation retirement in a detached worktree
         run: python3 docs/tasks/active/observation-system/verify-retirement.py
-    - name: Upload Gradle test reports
+      - name: Upload Gradle test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
