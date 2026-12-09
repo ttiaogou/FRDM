@@ -9,6 +9,23 @@ import com.freedom.conversation.api.Unread
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeGeneration
 import org.junit.Test
+import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.conversation.api.ConversationVisits
+import com.freedom.conversation.api.VisitCheckpoint
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
+import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
+import com.freedom.gesture.api.GestureResult
+import com.freedom.gesture.api.GestureStatus
+import com.freedom.runtime.api.*
+import com.freedom.transactions.conversation.ConversationEntry
+import com.freedom.transactions.conversation.ConversationOutcome
+import com.freedom.transactions.conversation.ConversationResult
+import com.freedom.transactions.conversation.ConversationTransaction
+import com.freedom.transactions.message.MessageMode
+import com.freedom.transactions.message.MessageRequest
+import java.lang.reflect.Proxy
 
 class GreetingListTest {
     private val window = ScreenBounds(0, 0, 720, 1600)
@@ -95,5 +112,233 @@ class GreetingListTest {
         check(GreetingFacts.read("2.99km · 18天前").activeMinutes == 25920L)
         check(GreetingFacts.read("08:34").distanceKm == null)
         check(GreetingFacts.read("999999999999999999999天前").activeMinutes == null)
+    }
+
+    private fun copyNode(
+        node: NodeSnapshot, children: List<NodeSnapshot> = node.children,
+        text: String? = node.text, forward: Boolean? = node.canScrollForward,
+        backward: Boolean? = node.canScrollBackward
+    ) = NodeSnapshot(node.className, node.viewId, text, node.contentDescription,
+        node.bounds, node.visibleToUser, node.clickable, children, node.truncated,
+        enabled = node.enabled, editable = node.editable, password = node.password,
+        scrollable = node.scrollable, selected = node.selected, canScrollForward = forward,
+        canScrollBackward = backward)
+
+    private fun NodeSnapshot.all(): Sequence<NodeSnapshot> = sequence {
+        yield(this@all)
+        children.forEach { yieldAll(it.all()) }
+    }
+
+    private fun viewport(start: Int, count: Int, forward: Boolean, excluded: Set<Int> = emptySet(),
+                         read: Set<Int> = emptySet()): NodeSnapshot {
+        val root = fixture("greeting-list")
+        fun replace(node: NodeSnapshot): NodeSnapshot {
+            if (node.viewId == "com.immomo.momo:id/listview") {
+                val rows = node.children.filter { row ->
+                    row.all().any { it.viewId == "com.immomo.momo:id/hilist_tv_red" && it.visibleToUser }
+                }.take(count).mapIndexed { index, row ->
+                    val number = start + index
+                    fun anonymize(n: NodeSnapshot): NodeSnapshot {
+                        val newText = when (n.viewId) {
+                            "com.immomo.momo:id/userlist_item_tv_name" -> "用户$number"
+                            "com.immomo.momo:id/hilist_tv_msgcontent" -> "招呼$number"
+                            "com.immomo.momo:id/hi_message_timestamp" ->
+                                if (number in excluded) "50km · 1小时前" else "1km · 1分钟前"
+                            else -> n.text
+                        }
+                        return copyNode(n, n.children.filterNot {
+                            number in read && it.viewId == "com.immomo.momo:id/hilist_tv_red"
+                        }.map(::anonymize), newText)
+                    }
+                    anonymize(row)
+                }
+                check(rows.size == count)
+                return copyNode(node, rows, forward = forward, backward = start > 1)
+            }
+            return copyNode(node, node.children.map(::replace))
+        }
+        return replace(root)
+    }
+
+    private fun messagesPage(): NodeSnapshot {
+        fun node(id: String, kind: String, bounds: ScreenBounds, children: List<NodeSnapshot> = emptyList(),
+                 text: String? = null, selected: Boolean = false) =
+            NodeSnapshot("android.widget.$kind", "com.immomo.momo:id/$id", text, null,
+                bounds, true, false, children, false, enabled = true, selected = selected)
+        return node("root", "FrameLayout", window, listOf(
+            node("tablayout_id", "LinearLayout", ScreenBounds(0, 0, 720, 150), listOf(
+                node("tab_title", "TextView", ScreenBounds(10, 20, 120, 80), text = "消息", selected = true)
+            )),
+            node("pagertabcontent", "ViewPager", ScreenBounds(0, 150, 720, 1600), listOf(
+                node("recyclerview", "RecyclerView", ScreenBounds(0, 150, 720, 1600))
+            ))
+        ))
+    }
+
+    /** Drives the actual root business and shared component return. Conversation results are
+     * controlled at the existing public child contract, not fabricated as device/AI evidence. */
+    private inner class RoundHarness(
+        settings: GreetingSettings,
+        private val screens: List<NodeSnapshot>,
+        private val failed: Set<String> = emptySet()
+    ) {
+        private var sequence = 1L
+        private var index = 0
+        private var arrived = false
+        var evidence = page(screens.first())
+        private var childAuth: ChildAuthorization? = null
+        private var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
+        val selected = mutableListOf<String>()
+        var swipes = 0
+        var returns = 0
+        var released: RuntimeRoundOutcome? = null
+        val saved = mutableListOf<VisitCheckpoint>()
+        private val data = object : ConversationVisits {
+            override fun pendingVisits(owner: String, platform: String) =
+                saved.filter { it.owner == owner && it.platform == platform }
+            override fun rememberVisit(visit: VisitCheckpoint): VisitCheckpoint = visit.also { saved += it }
+            override fun bindVisit(visit: VisitCheckpoint, contactId: String): VisitCheckpoint {
+                val i = saved.indexOfFirst { it.taskId == visit.taskId }
+                check(i >= 0)
+                return visit.copy(contactId = contactId).also { saved[i] = it }
+            }
+            override fun clearVisit(visit: VisitCheckpoint) = saved.remove(visit)
+        }
+        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java).newInstance("received-greetings", evidence.generation, "root-test")
+        private fun owns(value: Any?) = released == null && (childAuth?.let { value === it } ?: (value === lease))
+        private val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "isCurrent" -> owns(args[0])
+                "isPageCurrent" -> owns(args[0]) && args[1] === evidence
+                "refreshPage" -> {
+                    sequence++
+                    evidence = page(if (arrived) messagesPage() else screens[index])
+                        .copy(version = sequence, capturedAtMillis = sequence * 600)
+                    AccessibilityReadResult.Success(evidence)
+                }
+                "authorizeChild" -> {
+                    check(owns(args[0]) && childAuth == null && args[1] == evidence.version && !arrived)
+                    val child = args[2] as RuntimeTransaction
+                    @Suppress("UNCHECKED_CAST")
+                    val result = args[3] as (ChildAuthorization, ChildResult) -> Unit
+                    callback = result
+                    ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
+                        RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
+                        .newInstance(lease.token, child.id, lease.generation, lease.businessId,
+                            "child-${selected.size}", lease.rootTaskId).also { childAuth = it }
+                }
+                "completeChild" -> {
+                    val auth = checkNotNull(childAuth)
+                    check(args[0] === auth && args[1] == evidence.version && !arrived)
+                    val result = args[2] as ChildResult
+                    val notify = checkNotNull(callback)
+                    childAuth = null
+                    callback = null
+                    notify(auth, result)
+                    true
+                }
+                "gestureCoordinates" -> {
+                    check(owns(args[0]) && args[1] === evidence)
+                    GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                }
+                "submitAction" -> {
+                    check(owns(args[0]) && childAuth == null && args[1] == evidence.version)
+                    val request = args[2] as GestureIntentRequest
+                    when (val intent = request.intent) {
+                        is GestureIntent.VerticalSwipe -> {
+                            check(intent.direction == VerticalSwipeDirection.UP && index + 1 < screens.size)
+                            index++
+                            swipes++
+                        }
+                        is GestureIntent.Tap -> {
+                            val back = checkNotNull(GreetingList.read(evidence)?.back).bounds
+                            check(intent.targetBounds.left == back.left && intent.targetBounds.right == back.right)
+                            arrived = true
+                            returns++
+                        }
+                        else -> error("Unexpected gesture")
+                    }
+                    business.onActionResult(RuntimeActionReceipt(lease, evidence.version,
+                        GestureResult(request.id, GestureStatus.COMPLETED)))
+                    ActionResult.Submitted(request.id)
+                }
+                "release" -> {
+                    check(owns(args[0]) && arrived && childAuth == null)
+                    released = args[1] as RuntimeRoundOutcome
+                    true
+                }
+                else -> error("Unexpected runtime call: ${method.name}")
+            }
+        } as PublicRuntime
+        val business: ReceivedGreetingsBusiness by lazy {
+            ReceivedGreetingsBusiness(runtime, data, { settings }, ::child)
+        }
+
+        private fun child(entry: ConversationEntry, request: MessageRequest): ConversationTransaction {
+            val mode = request.mode as MessageMode.Generated
+            check(!mode.includeHistory && entry.browsePersonalDynamics && entry.expectedContactId == null)
+            check(mode.unreadCount == null && mode.latestIncomingPreview == "招呼" + entry.peerName.removePrefix("用户"))
+            val visit = saved.single { it.taskId == request.taskId }
+            check(visit.contactId == null)
+            return object : ConversationTransaction {
+                override val id = "conversation-" + request.taskId
+                private var final: ConversationResult? = null
+                override fun resultFor(auth: ChildAuthorization) = final
+                override fun execute(auth: ChildAuthorization): ConversationResult {
+                    check(auth === childAuth && entry.sourceMatches(evidence))
+                    val node = checkNotNull(entry.locateSelectedRow(evidence))
+                    val region = checkNotNull(entry.locateEntryRegion(evidence, node))
+                    check(region == GreetingList.read(evidence)?.rows?.single { it.name == entry.peerName }?.targetRegion)
+                    selected += entry.peerName
+                    entry.onIdentity("id-" + entry.peerName.removePrefix("用户").padStart(4, '0'))
+                    val success = entry.peerName !in failed
+                    val result = ConversationResult(if (success) ConversationOutcome.SENT else ConversationOutcome.SEND_UNKNOWN,
+                        if (success) "CONFIRMED" else "UNKNOWN", true)
+                    final = result
+                    check(runtime.completeChild(auth, evidence.version, ChildResult(
+                        if (success) ChildResult.Status.COMPLETED else ChildResult.Status.UNKNOWN, true)))
+                    return result
+                }
+            }
+        }
+
+        fun run() {
+            check(business.admissionRejection(evidence) == null)
+            check(business.admissionRejection(page(messagesPage())) != null)
+            repeat(80) { if (released == null) business.execute(lease) }
+            check(released != null && returns == 1)
+            check(business.roundOutcomeOnHandoff(lease, evidence) == released)
+        }
+    }
+
+    @Test fun normalRoundStopsAtFiveOrActualBottomAndZeroHasNoCountLimit() {
+        val first = viewport(1, 3, true)
+        val second = viewport(4, 3, false)
+        val limited = RoundHarness(GreetingSettings(roundLimit = 5), listOf(first, second))
+        limited.run()
+        check(limited.selected == (1..5).map { "用户$it" } && limited.swipes == 1)
+        check(limited.saved.isEmpty() && limited.released == RuntimeRoundOutcome.COMPLETE)
+        val fewer = RoundHarness(GreetingSettings(roundLimit = 5), listOf(viewport(1, 3, false)))
+        fewer.run()
+        check(fewer.selected.size == 3 && fewer.swipes == 0 && fewer.released == RuntimeRoundOutcome.COMPLETE)
+        val unlimited = RoundHarness(GreetingSettings(roundLimit = 0), listOf(first, second))
+        unlimited.run()
+        check(unlimited.selected == (1..6).map { "用户$it" } && unlimited.released == RuntimeRoundOutcome.COMPLETE)
+        val empty = RoundHarness(GreetingSettings(roundLimit = 5), listOf(viewport(1, 0, false)))
+        empty.run()
+        check(empty.selected.isEmpty() && empty.released == RuntimeRoundOutcome.COMPLETE)
+    }
+
+    @Test fun skippedReadAndFilteredRowsNeverOpenAndUnknownSendDoesNotCount() {
+        val first = viewport(1, 3, true, excluded = setOf(2), read = setOf(1))
+        val second = viewport(4, 3, false)
+        val h = RoundHarness(GreetingSettings(activeMinutes = 5, maxDistanceKm = 5, roundLimit = 2),
+            listOf(first, second), failed = setOf("用户3"))
+        h.run()
+        check(h.selected == listOf("用户3", "用户4", "用户5"))
+        check(h.saved.size == 1 && h.saved.single().contactId == "id-0003")
+        check(h.released == RuntimeRoundOutcome.DEFERRED)
     }
 }

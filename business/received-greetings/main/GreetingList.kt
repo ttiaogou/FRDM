@@ -50,6 +50,10 @@ internal data class GreetingFacts(val distanceKm: Double?, val activeMinutes: Lo
     }
 }
 
+private fun greetingKey(vararg parts: String) = java.security.MessageDigest.getInstance("SHA-256")
+    .digest(parts.joinToString("") { "${it.length}:$it" }.toByteArray(Charsets.UTF_8))
+    .joinToString("") { "%02x".format(it) }
+
 /** Same-holder temporary evidence; none of these fields is a platform identity. */
 internal data class GreetingRow(
     val name: String,
@@ -62,9 +66,13 @@ internal data class GreetingRow(
     val age: Int?,
     val facts: GreetingFacts
 ) {
+    val nameKey = greetingKey(name)
+    val rowKey = greetingKey(name, preview, greetingTime)
+
     fun rejection(settings: GreetingSettings): String? = when {
         target == null || targetRegion == null -> "ROW_INCOMPLETE"
         badge.status != Unread.UNREAD -> "NOT_CONFIRMED_UNREAD"
+        name.length > 256 || (badge.count == null && preview.isBlank()) -> "ROW_EVIDENCE_UNAVAILABLE"
         settings.activeMinutes > 0 && facts.activeMinutes == null -> "ACTIVE_UNKNOWN"
         settings.activeMinutes > 0 && facts.activeMinutes!! > settings.activeMinutes -> "ACTIVE_OUTSIDE"
         settings.maxDistanceKm > 0 && facts.distanceKm == null -> "DISTANCE_UNKNOWN"
@@ -83,8 +91,14 @@ internal class GreetingList(
     val back: NodeSnapshot?,
     val scrollRegion: ScreenBounds?,
     val forward: Boolean?,
-    val backward: Boolean?
+    val backward: Boolean?,
+    val loading: Boolean,
+    val unresolvedRows: Boolean
 ) {
+    val position = rows.map { it.rowKey to it.bounds }
+    val signature = listOf(list.bounds, forward, backward, loading, unresolvedRows,
+        list.children.filter { it.visibleToUser }.map { it.bounds }, rows.map { it.rowKey to it.badge })
+
     companion object {
         fun read(page: PageSnapshot): GreetingList? {
             val window = page.window
@@ -151,8 +165,21 @@ internal class GreetingList(
                         preview.nodes().none { it.clickable || it.longClickable || it.editable || it.password } }, badge, age,
                     GreetingFacts.read(timestamp?.takeIf { it.usable(holder.bounds) }?.label().orEmpty()))
             }.sortedBy { it.bounds.top }
-            return GreetingList(list, rows, back, list.bounds.takeIf { list.scrollable },
-                list.canScrollForward, list.canScrollBackward)
+            val visibleHolders = list.children.filter { it.visibleToUser && it.bounds.overlaps(list.bounds) }
+            val recommendationBottom = visibleHolders.filter { holder ->
+                holder.nodes().any { it.id("card_list") && it.kind("RecyclerView") && it.visibleToUser }
+            }.maxOfOrNull { it.bounds.bottom } ?: list.bounds.top
+            val scroll = ScreenBounds(list.bounds.left, maxOf(list.bounds.top, recommendationBottom),
+                list.bounds.right, list.bounds.bottom).takeIf {
+                list.scrollable && it.valid() && it.bottom - it.top >= (list.bounds.bottom - list.bounds.top) / 4
+            }
+            val loading = list.nodes().any { it.kind("ProgressBar") && it.visibleToUser && it.bounds.overlaps(list.bounds) }
+            val unresolved = visibleHolders.any { holder ->
+                holder.nodes().any { it.id("profile_container") || it.id("hilist_tv_red") } &&
+                    rows.none { it.bounds == holder.bounds && it.target != null && it.badge.status != Unread.UNKNOWN }
+            }
+            return GreetingList(list, rows, back, scroll,
+                list.canScrollForward, list.canScrollBackward, loading, unresolved)
         }
     }
 }

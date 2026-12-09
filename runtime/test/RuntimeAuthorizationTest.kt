@@ -311,6 +311,51 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun handoffReportsFinishedRoundOnlyForCurrentRootWithoutOutstandingChild() {
+        for (withChild in listOf(false, true)) {
+            val source = RuntimePageObservationTest.Source()
+            source.rootId = "first-page"
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            val reported = CopyOnWriteArrayList<OperationLease>()
+            PublicRuntimeImpl(source).use { runtime ->
+                runtime.installObservationSink { facts += it }
+                val first = object : Transaction("first"), RuntimeBusiness {
+                    override val automatic = false
+                    override fun admissionRejection(page: PageSnapshot): String? =
+                        if (page.nodes.viewId == "first-page") null else "BUSINESS_REJECTED"
+                    override fun execute(lease: OperationLease): Long? = null
+                    override fun roundOutcomeOnHandoff(lease: OperationLease, destination: PageSnapshot): RuntimeRoundOutcome? {
+                        if (destination.nodes.viewId != "second-page") return null
+                        reported += lease
+                        return RuntimeRoundOutcome.COMPLETE
+                    }
+                }
+                val second = Business("second") { it.nodes.viewId == "second-page" }
+                runtime.register(first)
+                runtime.register(second)
+                runtime.start()
+                await { first.pages.isNotEmpty() && second.pages.isNotEmpty() }
+                val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+                if (withChild) {
+                    val child = Transaction("child")
+                    checkNotNull(runtime.authorizeChild(root, first.version(), child) { _, _ -> })
+                    await { child.pages.isNotEmpty() }
+                }
+                source.rootId = "second-page"
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                source.event()
+                await { second.pages.lastOrNull()?.nodes?.viewId == "second-page" }
+                val release = facts.single { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED && it.reason == "MAIN_PAGE_CHANGED" }
+                assertEquals(if (withChild) null else RuntimeRoundOutcome.COMPLETE, release.roundOutcome)
+                assertEquals(if (withChild) emptyList<OperationLease>() else listOf(root), reported.toList())
+                assertFalse(runtime.isCurrent(root))
+                val next = (runtime.requestAdmission(second.id) as Admission.Granted).lease
+                assertTrue(runtime.isCurrent(next))
+                assertTrue(runtime.isRunning())
+            }
+        }
+    }
+
     @Test fun nestedChildReturnsOnlyToItsDirectParentWithoutReadmission() {
         val source = RuntimePageObservationTest.Source()
         PublicRuntimeImpl(source).use { runtime ->

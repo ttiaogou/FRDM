@@ -187,6 +187,8 @@ def execution_public_symbols(path, source):
         "gesture/api/GesturePhysicalTypes.kt": {"ScreenRect"},
         "input/api/TextInput.kt": {"TextInput", "InputStatus", "InputResult"},
         "business/received-greetings/main/GreetingConfiguration.kt": {"GreetingSetting", "GreetingSettings", "GreetingConfiguration"},
+        "business/received-greetings/main/ReceivedGreetingsBusiness.kt": {"createReceivedGreetingsBusiness"},
+        "transactions/navigation/MessageInbox.kt": {"messageInboxWorkspace"},
         "business/private-messages/main/PrivateMessagesBusiness.kt": {"createPrivateMessagesBusiness"},
         "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt": {"createDynamicBrowsingBusiness"},
         "transactions/navigation/Navigation.kt": {"ComponentReturn", "createComponentReturn"},
@@ -759,7 +761,7 @@ def transaction_boundary(root):
     }, "Public transaction dependency boundary"
     sources = {p for p in module.rglob("*.kt") if not test_source(p.relative_to(root).as_posix()) and "build" not in p.relative_to(module).parts}
     assert {module / name for name in (
-        "message/MessageTransaction.kt", "message/MomoComposer.kt", "navigation/Navigation.kt",
+        "message/MessageTransaction.kt", "message/MomoComposer.kt", "navigation/Navigation.kt", "navigation/MessageInbox.kt",
         "profile/ProfileTransaction.kt", "conversation/ConversationTransaction.kt",
         "dynamic/DynamicContent.kt", "dynamic/DynamicReadingPage.kt", "dynamic/DynamicReadingTransaction.kt",
         "dynamic/DynamicText.kt", "dynamic/PersonalDynamicTransaction.kt"
@@ -826,7 +828,7 @@ def private_messages_boundary(root):
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.",
                 "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.",
                 "com.freedom.conversation.api.", "com.freedom.transactions.conversation.",
-                "com.freedom.transactions.message.")), f"Private messages implementation dependency: {imp}"
+                "com.freedom.transactions.message.")) or imp == "com.freedom.transactions.navigation.messageInboxWorkspace", f"Private messages implementation dependency: {imp}"
         assert not re.search(r"\b(?:AccessibilityAccess|AccessibilityClient|GestureEngine|AndroidGestureSystem|operateEditor|capturePage|SharedPreferences|AtomicFile|ExecutorService|ScheduledExecutorService)\b", code), "Private messages cannot own platform, storage or scheduler"
     assert (module / "test/PrivateMessagesBusinessTest.kt").is_file(), "Missing B01 list protection"
     for other in ("accessibility", "gesture", "runtime", "transactions", "message", "input", "ai", "conversation", "ocr", "observation"):
@@ -1020,25 +1022,38 @@ def received_greetings_boundary(root, paths):
             continue
         code = code_without_comments(file.read_text(encoding="utf-8"))
         if not path.startswith(directory + "/"):
-            assert not re.search(r"\b(?:GreetingList|GreetingRow|GreetingFacts)\b", code), f"Greeting parser implementation bypass: {path}"
-            if path != ui:
-                assert marker not in code and not re.search(r"\b(?:GreetingSetting|GreetingSettings|GreetingConfiguration)\b", code), f"Greeting configuration bypass: {path}"
+            assert not re.search(r"\b(?:GreetingList|GreetingRow|GreetingFacts|GreetingRound|ReceivedGreetingsBusiness)\b", code), f"Greeting implementation bypass: {path}"
+            if path not in {ui, RUNTIME_HOST}:
+                assert marker not in code and not re.search(r"\b(?:GreetingSetting|GreetingSettings|GreetingConfiguration|createReceivedGreetingsBusiness)\b", code), f"Greeting configuration bypass: {path}"
             elif not module.exists():
-                assert marker not in code, "Greeting removal leaves UI reference"
+                assert marker not in code and not re.search(r"\b(?:GreetingSetting|GreetingSettings|GreetingConfiguration|createReceivedGreetingsBusiness)\b", code), "Greeting removal leaves production reference"
+            elif path == ui:
+                assert not re.search(r"\bcreateReceivedGreetingsBusiness\b", code), "UI must not create a main business"
+            else:
+                assert len(re.findall(r"\bcreateReceivedGreetingsBusiness\s*\(", code)) == 1, "Greeting registration must be unique"
+                assert re.search(r"runtimeImpl\.register\(\s*createReceivedGreetingsBusiness\(runtimeImpl,\s*conversationData,\s*GreetingConfiguration\(this\),\s*::conversationTransaction\)\s*\)", code), "Greeting registration must reuse process capabilities"
     if not module.exists():
         return
-    required = {"main/GreetingList.kt", "main/GreetingConfiguration.kt"}
+    required = {"main/GreetingList.kt", "main/GreetingConfiguration.kt", "main/ReceivedGreetingsBusiness.kt"}
     sources = {p.relative_to(module).as_posix() for p in module.rglob("*.kt")
                if "build" not in p.relative_to(module).parts and not test_source(p.relative_to(root).as_posix())}
-    assert sources == required, "RG-03 owns only parser and configuration"
+    assert sources == required, "Greeting module source ownership"
     for name in sources:
         code = code_without_comments((module / name).read_text(encoding="utf-8"))
-        assert not re.search(r"\b(?:RuntimeBusiness|PublicRuntime|requestAdmission|submitAction|authorizeChild|completeChild|GestureEngine|OcrRecognition|AiReplyGenerator|ConversationReplies|ExecutorService)\b", code), "RG-03 must not execute business or own shared capabilities"
+        execution_public_symbols(directory + "/" + name, code)
+        assert not re.search(r"\b(?:requestAdmission|completeChild|GestureEngine|AndroidGestureSystem|AccessibilityAccess|AccessibilityClient|operateEditor|capturePage|dispatchGesture|OcrRecognition|AiReplyGenerator|ConversationReplies|ExecutorService|ScheduledExecutorService|AtomicFile)\b", code), "Greetings cannot own shared capabilities"
         imports = re.findall(r"^\s*import\s+([^\n]+)", code, re.M)
         if name == "main/GreetingConfiguration.kt":
+            assert not re.search(r"\b(?:RuntimeBusiness|PublicRuntime|submitAction|authorizeChild)\b", code), "Configuration cannot execute business"
             assert all(i in {"android.content.Context", "android.content.SharedPreferences"} for i in imports), "Greeting configuration dependency"
-        else:
+        elif name == "main/GreetingList.kt":
+            assert not re.search(r"\b(?:RuntimeBusiness|PublicRuntime|submitAction|authorizeChild|SharedPreferences)\b", code), "Greeting parser cannot execute business"
             assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.runtime.api.", "kotlin.")) for i in imports), "Greeting parser dependency"
+        else:
+            assert all(i.startswith(("com.freedom.accessibility.api.", "com.freedom.conversation.api.", "com.freedom.runtime.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.", "com.freedom.core.accessibility.gesture.", "com.freedom.transactions.conversation.", "com.freedom.transactions.message.", "kotlin."))
+                       or i in {"java.util.UUID", "com.freedom.transactions.navigation.createComponentReturn", "com.freedom.transactions.navigation.messageInboxWorkspace"} for i in imports), "Greeting main business dependency"
+            assert not re.search(r"\b(?:SharedPreferences|PrivateMessagesBusiness|createPrivateMessagesBusiness)\b|com\.freedom\.business\.privatemessages\.", code), "Greeting main business must not own configuration storage or other business"
+            assert re.search(r"^internal class ReceivedGreetingsBusiness\b", code, re.M) and re.search(r"^fun createReceivedGreetingsBusiness\([\s\S]*?\): RuntimeBusiness\s*=", code, re.M), "Greeting main business capability must remain internal"
     assert (module / "test/GreetingListTest.kt").is_file(), "Missing B02 protection"
     assert (module / "test/GreetingConfigurationTest.kt").is_file(), "Missing configuration protection"
     assert (module / "test/fixtures/greeting-list.tsv").is_file(), "Missing anonymized greeting sample"
@@ -1076,8 +1091,10 @@ def business_capability_boundary(root, paths):
             assert re.search(r"^internal class ComponentReturnImpl\b", source, re.M), "Component return implementation exposed"
         else:
             assert not re.search(r"\bComponentReturnImpl\b", source), f"Navigation implementation bypass: {path}"
-            if path != "transactions/dynamic/DynamicReadingTransaction.kt":
+            if path not in {"transactions/dynamic/DynamicReadingTransaction.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
                 assert not re.search(r"\b(?:ComponentReturn|createComponentReturn)\b", source), f"Component return access bypass: {path}"
+        if path not in {"transactions/navigation/MessageInbox.kt", "business/private-messages/main/Inbox.kt", "business/received-greetings/main/ReceivedGreetingsBusiness.kt"}:
+            assert not re.search(r"\bmessageInboxWorkspace\b", source), f"Message inbox recognition bypass: {path}"
         if path == pm:
             assert re.search(r"^internal class PrivateMessagesBusiness\b", source, re.M), "Private messages implementation exposed"
             assert re.search(r"^fun createPrivateMessagesBusiness\([\s\S]*?\): RuntimeBusiness\s*=", source, re.M), "Private messages entry must return runtime contract"
@@ -1125,7 +1142,7 @@ MODULE_DEPENDENCIES = {
     ":conversation": (),
     ":transactions": (":runtime", ":accessibility", ":gesture", ":input", ":message", ":ai", ":conversation", ":ocr", ":reading"),
     ":private-messages": (":runtime", ":accessibility", ":gesture", ":transactions", ":conversation"),
-    ":received-greetings": (":runtime", ":accessibility", ":conversation"),
+    ":received-greetings": (":runtime", ":accessibility", ":conversation", ":gesture", ":transactions"),
     ":dynamic-browsing": (":runtime", ":accessibility", ":gesture", ":transactions", ":ocr"),
     ":reading": (),
     ":ocr-plugin-api": (),

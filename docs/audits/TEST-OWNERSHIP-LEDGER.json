@@ -219,7 +219,8 @@
         "continuousDispatchDefersPageReadsUntilResult",
         "continuationRejectsTopologyChangeDuringFinalValidation",
         "establishedChildGestureSurvivesContentButHandoffWaitsForPhysicalDrain",
-        "sameLeafMayChooseDifferentActionDuringUndispatchedBackoff"
+        "sameLeafMayChooseDifferentActionDuringUndispatchedBackoff",
+        "handoffReportsFinishedRoundOnlyForCurrentRootWithoutOutstandingChild"
       ]
     },
     {
@@ -584,7 +585,9 @@
         "realListBindsSameRowAndDoesNotUseRecommendationCardsOrSummaryCount",
         "historicalRowsAreReadAndActivityDoesNotUseGreetingClock",
         "enabledConditionsAreInclusiveAndUnknownNeverBecomesZero",
-        "numericBadgeAndConflictingMarkersKeepSharedUnreadMeaning"
+        "numericBadgeAndConflictingMarkersKeepSharedUnreadMeaning",
+        "normalRoundStopsAtFiveOrActualBottomAndZeroHasNoCountLimit",
+        "skippedReadAndFilteredRowsNeverOpenAndUnknownSendDoesNotCount"
       ]
     },
     {

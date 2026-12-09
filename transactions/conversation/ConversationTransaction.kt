@@ -26,7 +26,8 @@ class ConversationEntry(
     val locateSelectedRow: (PageSnapshot) -> NodeSnapshot?,
     /** The caller persists the verified peer binding before message work starts. */
     val onIdentity: (String) -> Unit,
-    val browsePersonalDynamics: Boolean = false
+    val browsePersonalDynamics: Boolean = false,
+    val locateEntryRegion: (PageSnapshot, NodeSnapshot) -> ScreenBounds? = { _, node -> node.bounds }
 ) {
     init {
         require(peerName.isNotBlank() && peerName.length <= 256)
@@ -187,10 +188,15 @@ internal class ConversationTransactionImpl(
                     val exact = tree.entries.singleOrNull {
                         it.node === target && tree.usable(it) && it.node.clickable
                     }
-                    if (exact == null) {
+                    val region = exact?.let { entry ->
+                        selected.locateEntryRegion(page, entry.node)?.takeIf {
+                            entry.node.bounds.contains(it) && tree.window.contains(it)
+                        }
+                    }
+                    if (region == null) {
                         runtime.reportPageFault(auth, "SELECTED_ROW_NOT_ACTIONABLE")
                         final = retry("SELECTED_ROW_NOT_ACTIONABLE")
-                    } else if (nav.tap(auth, page, exact.node.bounds, entry) == GestureStatus.NOT_DISPATCHED) {
+                    } else if (nav.tap(auth, page, region, entry) == GestureStatus.NOT_DISPATCHED) {
                         final = retry("ENTRY_NOT_DISPATCHED")
                     }
                 }

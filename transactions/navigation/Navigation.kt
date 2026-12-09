@@ -157,7 +157,7 @@ internal class Navigation(
     private val runtime: PublicRuntime
 ) {
     private class Pending(
-        val auth: ChildAuthorization,
+        val auth: OperationAuthorization,
         val pageVersion: Long,
         val id: String,
         val step: ActionStep
@@ -178,10 +178,10 @@ internal class Navigation(
         }
     }
 
-    fun active(auth: ChildAuthorization) = !Thread.currentThread().isInterrupted && runtime.isCurrent(auth)
+    fun active(auth: OperationAuthorization) = !Thread.currentThread().isInterrupted && runtime.isCurrent(auth)
 
     fun read(
-        auth: ChildAuthorization,
+        auth: OperationAuthorization,
         accept: (PageSnapshot) -> Boolean
     ): PageSnapshot? {
         repeat(5) { index ->
@@ -195,7 +195,7 @@ internal class Navigation(
     }
 
     fun confirmed(
-        auth: ChildAuthorization,
+        auth: OperationAuthorization,
         first: PageSnapshot? = null,
         accept: (PageSnapshot) -> Boolean
     ): PageSnapshot? {
@@ -207,7 +207,7 @@ internal class Navigation(
     /** An unchanged source and an arrived destination must each have two matching samples.
      * A source sample followed by a destination sample is not stable arrival. */
     fun settledTransition(
-        auth: ChildAuthorization,
+        auth: OperationAuthorization,
         source: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean
     ): PageSnapshot? {
@@ -222,7 +222,7 @@ internal class Navigation(
     }
 
     fun tap(
-        auth: ChildAuthorization,
+        auth: OperationAuthorization,
         page: PageSnapshot,
         target: ScreenBounds,
         step: ActionStep
@@ -232,7 +232,7 @@ internal class Navigation(
     }
 
     fun swipeUp(
-        auth: ChildAuthorization,
+        auth: OperationAuthorization,
         page: PageSnapshot,
         viewport: ScreenBounds,
         step: ActionStep,
@@ -246,7 +246,7 @@ internal class Navigation(
     }
 
     private fun perform(
-        auth: ChildAuthorization,
+        auth: OperationAuthorization,
         page: PageSnapshot,
         intent: GestureIntent,
         step: ActionStep,
@@ -264,7 +264,7 @@ internal class Navigation(
 
     /** Shared physical receipt wait; durable send reservation remains with MessageTransaction. */
     fun submit(
-        auth: ChildAuthorization,
+        auth: OperationAuthorization,
         page: PageSnapshot,
         request: GestureIntentRequest,
         step: ActionStep
@@ -302,7 +302,7 @@ internal class Navigation(
     }
 
     fun returnTo(
-        auth: ChildAuthorization,
+        auth: OperationAuthorization,
         source: ReturnSource,
         step: ActionStep,
         sourceMatches: (PageSnapshot) -> Boolean,
@@ -312,7 +312,7 @@ internal class Navigation(
     }
 
     fun returnToComponent(
-        auth: ChildAuthorization,
+        auth: OperationAuthorization,
         step: ActionStep,
         sourceMatches: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean,
@@ -350,7 +350,7 @@ internal class Navigation(
 interface ComponentReturn {
     fun onActionResult(receipt: RuntimeActionReceipt)
     fun returnTo(
-        auth: ChildAuthorization,
+        auth: OperationAuthorization,
         sourceMatches: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean,
         control: (PageSnapshot) -> ScreenBounds?
@@ -366,7 +366,7 @@ internal class ComponentReturnImpl(runtime: PublicRuntime) : ComponentReturn {
     override fun onActionResult(receipt: RuntimeActionReceipt) = navigation.receipt(receipt)
 
     override fun returnTo(
-        auth: ChildAuthorization,
+        auth: OperationAuthorization,
         sourceMatches: (PageSnapshot) -> Boolean,
         destination: (PageSnapshot) -> Boolean,
         control: (PageSnapshot) -> ScreenBounds?

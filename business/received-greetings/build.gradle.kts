@@ -21,5 +21,7 @@ dependencies {
     implementation(project(":runtime"))
     implementation(project(":accessibility"))
     implementation(project(":conversation"))
+    implementation(project(":gesture"))
+    implementation(project(":transactions"))
     testImplementation("junit:junit:4.13.2")
 }

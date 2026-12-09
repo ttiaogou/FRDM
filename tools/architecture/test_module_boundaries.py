@@ -66,13 +66,15 @@ class ModuleBoundariesTest(unittest.TestCase):
 
     def test_greetings_parser_cannot_own_execution_or_leak_into_runtime(self):
         module = self.root / "business/received-greetings"
-        names = ("main/GreetingList.kt", "main/GreetingConfiguration.kt",
+        names = ("main/GreetingList.kt", "main/GreetingConfiguration.kt", "main/ReceivedGreetingsBusiness.kt",
                  "test/GreetingListTest.kt", "test/GreetingConfigurationTest.kt",
                  "test/fixtures/greeting-list.tsv", "test/fixtures/greeting-history.tsv")
         for name in names:
             file = module / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text("package com.freedom.business.receivedgreetings\n", encoding="utf-8")
+        main = module / "main/ReceivedGreetingsBusiness.kt"
+        main.write_text("fun createReceivedGreetingsBusiness(): RuntimeBusiness = TODO()\ninternal class ReceivedGreetingsBusiness {}", encoding="utf-8")
         parser = module / names[0]
         verify.received_greetings_boundary(self.root, [])
         for source in ("val x: PublicRuntime", "runtime.submitAction(auth, version, request)",
@@ -81,6 +83,12 @@ class ModuleBoundariesTest(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(AssertionError):
                 verify.received_greetings_boundary(self.root, [])
         parser.write_text("internal class GreetingList {}", encoding="utf-8")
+        original = main.read_text(encoding="utf-8")
+        for source in ("val x: ConversationReplies", "import com.freedom.business.privatemessages.createPrivateMessagesBusiness", "runtime.completeChild(auth, version, result)"):
+            main.write_text(original + "\n" + source, encoding="utf-8")
+            with self.subTest(source=source), self.assertRaises(AssertionError):
+                verify.received_greetings_boundary(self.root, [])
+        main.write_text(original, encoding="utf-8")
         bypass = self.root / "runtime/Bypass.kt"
         bypass.parent.mkdir()
         bypass.write_text("val x: GreetingList", encoding="utf-8")
@@ -462,7 +470,7 @@ class ModuleBoundariesTest(unittest.TestCase):
     def test_message_transaction_cannot_create_parallel_authority_or_module_owners(self):
         module = self.root / "transactions"
         for name in ("message/MessageTransaction.kt", "message/MomoComposer.kt", "test/MessageTransactionTest.kt",
-                     "navigation/Navigation.kt", "profile/ProfileTransaction.kt",
+                     "navigation/Navigation.kt", "navigation/MessageInbox.kt", "profile/ProfileTransaction.kt",
                      "conversation/ConversationTransaction.kt", "test/PublicTransactionTest.kt",
                      "dynamic/DynamicContent.kt", "dynamic/DynamicReadingPage.kt", "dynamic/DynamicReadingTransaction.kt",
                      "dynamic/DynamicText.kt", "dynamic/PersonalDynamicTransaction.kt", "test/DynamicReadingTest.kt",

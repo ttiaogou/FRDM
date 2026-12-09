@@ -70,6 +70,11 @@ interface RuntimeBusiness : RuntimeTransaction {
     /** A bounded invocation under the root lease. The business requests its next normal wake delay;
      * null uses the common recovery/recheck cadence. A child retains its own leaf write authority. */
     fun execute(lease: OperationLease): Long?
+
+    /** Optional outcome of a finished round when the existing main-page handoff occurs.
+     * Pure evidence read: no actions, state mutation, I/O, admission or delayed handoff.
+     * The runtime may discard this result if the root or fresh destination no longer matches. */
+    fun roundOutcomeOnHandoff(lease: OperationLease, destination: PageSnapshot): RuntimeRoundOutcome? = null
 }
 
 sealed interface Admission {
