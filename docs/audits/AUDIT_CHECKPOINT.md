@@ -1,10 +1,10 @@
 # Main 检查点
 
-## RG-01 公共未读语义及首次回复契约候选（CI_PENDING）
+## RG-01 公共未读语义及首次回复契约（独立 CI_PASS，整合 CI_PENDING）
 - 基线 `83f03e990b599e9daa6cf21e4a854c3dee80da65`，基线 CI 48245574214 success。公共未读标记保留 READ/UNREAD/UNKNOWN 与可选精确数量；私聊取消选择阶段 1..48 门槛，已知数量仍由实际采集范围证明。未知数量采用与已准入行预览完全相同的最新已验证入站文本作为明确行边界，不伪造数量、不把可见旧消息当作本次消息。原数据对齐、历史上下文选择、幂等任务、输入及发送确认保护不变。
 - 原访问记录数量可空，编解码 v7 兼容 v1–6；在现有 B01/公共消息/B06 用例及原登记文件增加范围、方向、预览、持久化和回归保护；公共值类型精确准入，不放宽其他架构检测。当前候选未运行本地 Gradle，独立远端 CI 待核；真实设备首轮招呼主业务尚未接入，RG-02–06 待施工，不核销。
 
-- 候选 407818857e0726f4a0a9f6f4dc8948d7cb72e4f6 CI 48247016270 failure：架构及 app/ocr APK 构建通过，唯一失败为既有 RuntimeAuthorizationTest.conflictingAdmissionsAndChangedEvidenceNeverGrantOwnership:233（ClassCastException）。注销冲突业务后旧回调可能满足仅按版本增长的等待；原测试改为等待注销后新建窗口修订对应的真实页面，保留冲突、STALE、唯一有效租约和复制租约拒绝断言，成功断言显式报告实际 Admission。未修改运行层生产代码或检测门禁；修复候选 CI_PENDING，具体拒绝类型未留于现有日志。当前 Main 已前移至 5e85832e6729b8d540a17e82d303f78a7c6d107d，合入前需整合并复验。
+- 候选 407818857e0726f4a0a9f6f4dc8948d7cb72e4f6 CI 48247016270 failure：架构及 app/ocr APK 构建通过，唯一失败为既有 RuntimeAuthorizationTest.conflictingAdmissionsAndChangedEvidenceNeverGrantOwnership:233（ClassCastException）。注销冲突业务后旧回调可能满足仅按版本增长的等待；原测试改为等待注销后新建窗口修订对应的真实页面，保留冲突、STALE、唯一有效租约和复制租约拒绝断言，成功断言显式报告实际 Admission。未修改运行层生产代码或检测门禁；修复候选 e8371e04c3fc3d77cb9d3ceeb10a41d03ebefa30 CI 48285673654 success，具体拒绝类型未留于现有日志。当前 Main 已前移至 5e85832e6729b8d540a17e82d303f78a7c6d107d，本次整合验证以该 Main 为第二父提交，保留 RUN-S4/S5 全部生产与测试成果及 RG-01 修复。Main CI 48284831605 success；整合 CI_PENDING，真机 NOT_RUN，不核销。
 
 ## CAP 截图稳定性专项（CI_PENDING）
 - 基线 ccaffdca1b41d0916cd92d66c8849523ab97b377，CAP-01/02/03 CI 48231759247/48233347214/48234048825 success，Main 未合入。用户 Android 12 多次测试取得真实截图与深层节点，但截图间歇性 PRE_CAPTURE/STALE。源码证据：AccessibilityTypes 原先串行节点后截图；Service 对故障显示图强制拓扑计数一致；WindowQuery 截图继承50ms业务校验预算并归并 STALE；ScreenshotCapture 丢弃 Partial 原因。无法以既有日志还原每次具体分支。
@@ -515,6 +515,14 @@ MAIN-TEST-001：第一批独立测试基础设施已提交；CI 47948089418 的 
 - 仅在 Inbox 原行解析提前复用归属徽标及现有 badge()，已知系统行排除；仍具未读徽标但缺时间或完整身份的行不能漏掉方向证据。readBoundary 直接取反；正常边界双采样退役，含未读的物理底部及顶部/历史底部证据确认保留；完整行/重复/匿名检查仅用于原可操作性和历史完整覆盖，UNKNOWN 不点击、不核销。既有单一运行授权、手势、回执、历史补查与清除规则不变。动态浏览非消息列表，不适用该契约。
 - B01 替代原方向限制断言：boundaryNeedsTwoIndependentStableReadObservations → readBoundaryImmediatelyReversesEvenAtStartup（启动整屏无未读、从未读到已读立即反向、partial/truncated拒绝）；unknownBadgeAndClippedRowsCannotProveReadBoundary → unreadDirectionDoesNotDependOnRowIdentityOrActionability（匿名、重复、缺时间有未读、UNKNOWN 不点击）；lowerClippedRowRequiresPositiveReadEvidenceBeforeReversing → lowerClippedRowUsesOnlyVisibleUnreadEvidenceForDirection（无徽标/不可见徽标不阻断、明确未读阻断、目标不可点击）；upperClippedRowDoesNotBlockBoundaryAndIsProcessedWhenExposed 保留并加强 7px 裁切场景、后续露出真实未读。系统单独/混合、物理底部选择顺序、顶部独立证据、历史清除否定保护与容量测试保留，因删除正常边界等待而调整相应调用次数，不取消其独立断言。
 - 无新增生产文件或状态机；仅当前私聊范围。前次候选 e24ea4c8c8766c4cf13677678a62dad0f01eaddf CI 48214413646 success，Main 3adb982e7c97dd5d3b24dcc6d4becb863a0155d8 CI 48215921756 重跑 success（历史结果不等于本次真机验收）。候选 cea37009aa95c3496663bd00fe90d1e5362c99ae CI 48241497811 failure：架构与双 APK 构建通过，私聊测试编译因 NodeSnapshot 非 data class 不支持 copy() 失败；仅修正原测试夹具构造，保持全部断言和生产源码，修正 `f0cd48161cd510024d2c1972c79682690647cde6` CI 48242506284 success（架构硬检测、全模块回归、实际登记测试、真实编译拒绝、主程序与 OCR APK 构建签名及发布均通过；CodeQL 按原配置跳过）；正式合入只恢复 Main 原工作流触发配置及补记验证事实，生产/测试/测试登记与验证候选一致；Main CI_PENDING；设备 NOT_RUN，不核销。
+
+## RUN-S4/S5（联合候选 CI_PASS，Main CI_PENDING）
+
+- Main 基线 `83f03e990b599e9daa6cf21e4a854c3dee80da65`（并行变更保留，CI 48245574214 success；前一基线 573c20c250969a3f4c5d7c38ce9d88b6504c163d CI 48243256504 success）。真机事件 661–667 出现 CONTINUATION_3_BUSY 后 CANCELLED；旧日志未标识具体占用者。QueryAdmission 现将业务查询/动作窗口检查共用 business 槽，故障节点树与截图已有独立槽。运行层 tick、私聊/浏览、公共会话/消息/资料/导航事务经统一 refreshPage；编辑器/业务截图走原授权和空闲检查；观测走独立故障入口，未发现已接入宿主另设业务节点查询链路。
+- S4 原处修改 tick、driveAutomatic、refreshPage：未收到结果的 pendingAction 持有动作区间，暂停普通采样，直接请求返回 BUSY 但不访问平台、不制造页面故障；复用预约，不引入新槽、优先级队列、状态机或重试。采样开始前锁内对账/失效旧页，提交仍需要真实新鲜页；已预约动作阻止后续采样，首次及每续段的窗口/遮挡/授权/拓扑校验不变。结果唤醒原采样；UNKNOWN 只读重检，物理写槽等 drain。真实拓扑变化立即阻止续段；同窗主业务身份在恢复新鲜采样后确认，不能靠内容变化猜测；真实异主证据仍撤权，排空前不授权新业务。
+- S5 自动无匹配仅记录 UNKNOWN 原因、不提交 faultContext；显式正常拒绝不再 FAILURE 或误关联旧任务；真实准入回调异常仍 CALLBACK_FAILED。未准入的 budget/node unavailable 是观察等待，PLATFORM_ERROR 为独立基础设施故障；已建立主权后原页面/动作故障和已签发对象历史取证保留。观测宿主/归档算法不改，不增加冷却或去重。
+- 测试：continuousDispatchKeepsOriginalReservationAcrossContentRefresh → continuousDispatchDefersPageReadsUntilResult（原请求/首次/续段/回执断言保留，追加主动及后台读次数和结果后新页）；establishedChildGestureSurvivesContentButHandoffWaitsForPhysicalDrain（拓扑变化拒绝续段，UNKNOWN 后确认异主，禁止新权直至 drain，旧回调不得污染新权；同窗身份确认时序依授权新契约调整）；persistentAutomaticRejectionCapturesReadOnlySceneBeforeAnyLease → automaticAdmissionWaitingIsNotAFaultAndAuthorizedFaultStillCaptures（两次等待不取证、真实授予后故障仍取证，保留变化修订证据）；newBudgetRejectionsRequestFaultEvidenceBeforeAdmission → budgetWaitingBeforeAdmissionAndActualFaultEvidenceAfterAdmission（四类预算前后分层及前置真实平台故障）；B05 explicitFaultEvidencePreservesOutcomeAndReadsOnce 增普通等待不建 Incident、明确授权故障仍取证，观测不改写结果。
+- 两个独立原因，同一原责任文件联合验证；无新增生产文件，不改业务、无障碍、手势和观测生产实现。候选 `2a1ab646914ccd311e412ee50eb9d194721a5537` CI 48246186103 success（架构硬检测、全模块回归、实际登记测试、真实编译拒绝、配对 APK 构建签名及发布通过，CodeQL 按原配置跳过）；正式合入仅恢复 Main 原工作流触发配置及补记验证事实，生产、测试及测试登记与已验证候选一致；Main CI_PENDING；Android 实际竞争、同窗内容交接及取证设备复测 NOT_RUN，不核销。
 
 ## RUN-S3（最终组合 CI_PASS，Main CI_PENDING）
 - 基线 `76e81628dcb1b7e1f39c3a7f67bfde6c7726b450`；RUN-S2 候选 CI 48199445132 success，Main CI 48200952990 success。按原任务书 22–24 节，本批验证为主；不改变生产算法、规范、架构门禁或业务期待。实际宿主 FreedomApplication 181–185 已注册私聊及动态（DB-04），纠正固定审计基线“动态未注册”的历史事实，不据此宣称真机闭环。

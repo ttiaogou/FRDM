@@ -207,10 +207,10 @@ class PublicRuntimeImpl(
         attemptedPage: PageSnapshot? = null
     ): Admission.Rejected =
         synchronized(lock) {
-            if (attemptedPage == null) factLocked(RuntimeFactKind.ADMISSION, RuntimeFactOutcome.FAILURE, reason.name)
-            else factLocked(
-                RuntimeFactKind.ADMISSION, RuntimeFactOutcome.FAILURE, reason.name,
-                evidence = attemptedPage, owner = null, taskId = null
+            // Refusal is a normal admission outcome, not a failed business operation.
+            factLocked(
+                RuntimeFactKind.ADMISSION, RuntimeFactOutcome.UNKNOWN, reason.name,
+                evidence = attemptedPage ?: page, owner = null, taskId = null
             )
             Admission.Rejected(reason)
         }
@@ -418,6 +418,7 @@ class PublicRuntimeImpl(
                 unavailable
             } else if (synchronized(lock) {
                 currentRun(expected) &&
+                    pendingAction?.reported != false &&
                     ((page == null && (executing == null || businesses.size > 1)) ||
                         (executing == null && lease == null && businesses.values.any { it.automatic } &&
                             page != null && System.nanoTime() / 1_000_000L - checkNotNull(page).capturedAtMillis >= retryDelays.last()))
@@ -467,7 +468,7 @@ class PublicRuntimeImpl(
                 scheduleLocked(1000)
                 return true
             }
-            if (businesses.values.none { it.automatic }) return null
+            if (businesses.values.none { it.automatic } || pendingAction?.reported == false) return null
             if (page == null) return false
             lease
         }
@@ -611,6 +612,10 @@ class PublicRuntimeImpl(
                 captureEpoch = evidenceEpoch
                 val status = accessibility.status()
                 reconcileLocked(status)
+                // A reserved gesture owns the action interval until its result. Keep
+                // status/event reconciliation live, but do not compete for platform reads.
+                // UNKNOWN results still hold the write slot until physical drain.
+                if (pendingAction?.reported == false) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                 // Status reconciliation may already have invalidated the old evidence.
                 if (page != null) invalidateLocked()
                 captureEpoch = evidenceEpoch
@@ -737,7 +742,10 @@ class PublicRuntimeImpl(
                 ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
                 ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD
             )
-            val pageFault = budgetFault || reason == ReadRejection.PLATFORM_ERROR || reason == ReadRejection.NODE_UNAVAILABLE
+            // Before admission, incomplete/unstable page evidence is ordinary waiting.
+            // An actual platform error remains an infrastructure fault at any stage.
+            val pageFault = reason == ReadRejection.PLATFORM_ERROR ||
+                lease != null && (budgetFault || reason == ReadRejection.NODE_UNAVAILABLE)
             if (repeated && !pageFault) return
             lastUnavailable = reason
             factLocked(
@@ -779,9 +787,11 @@ class PublicRuntimeImpl(
             // User business code never runs under the authority lock.
             val evaluated = try {
                 candidates.map { it to it.admissionRejection(currentPage) }
-            } catch (
-                _: Exception
-            ) {
+            } catch (_: Exception) {
+                synchronized(lock) {
+                    factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                        "ADMISSION_CALLBACK_FAILED", evidence = currentPage, owner = null, taskId = null)
+                }
                 return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
             }
             val matching = evaluated.filter { it.second == null }.map { it.first }
@@ -805,7 +815,7 @@ class PublicRuntimeImpl(
                         val (business, reason) = rejected.first()
                         factLocked(RuntimeFactKind.ADMISSION, RuntimeFactOutcome.UNKNOWN,
                             "${business.id}:${requireNotNull(reason)}".take(96), evidence = currentPage,
-                            owner = null, taskId = null, missing = true)
+                            owner = null, taskId = null)
                     }
                     return Admission.Rejected(Admission.Reason.BUSINESS_REJECTED)
                 }

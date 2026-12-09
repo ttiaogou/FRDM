@@ -84,9 +84,10 @@ class RuntimeAuthorizationTest {
         }
     }
 
-    @Test fun persistentAutomaticRejectionCapturesReadOnlySceneBeforeAnyLease() {
+    @Test fun automaticAdmissionWaitingIsNotAFaultAndAuthorizedFaultStillCaptures() {
         val source = RuntimePageObservationTest.Source()
         val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val grants = CopyOnWriteArrayList<OperationLease>()
         val ready = java.util.concurrent.atomic.AtomicBoolean(false)
         PublicRuntimeImpl(source).use { runtime ->
             runtime.installObservationSink { facts += it }
@@ -94,50 +95,80 @@ class RuntimeAuthorizationTest {
                 override val automatic = true
                 override fun admissionRejection(page: PageSnapshot): String? =
                     if (ready.get()) null else "INBOX_SEARCH_STRUCTURE"
-                override fun execute(lease: OperationLease): Long? = null
+                override fun execute(lease: OperationLease): Long? {
+                    grants += lease
+                    return null
+                }
             }
             runtime.register(business)
             runtime.start()
-            await { facts.any { it.kind == RuntimeFactKind.ADMISSION && it.faultContext != null } }
-            val fault = facts.first { it.kind == RuntimeFactKind.ADMISSION && it.faultContext != null }
-            assertEquals("automatic:INBOX_SEARCH_STRUCTURE", fault.reason)
-            assertNull(fault.taskId)
-            assertNull(fault.transactionId)
-            assertTrue(facts.none { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS })
-            assertEquals(source.window, source.readFaultScene(requireNotNull(fault.faultContext), java.util.concurrent.Executor { it.run() }).window)
-            // The runtime reports actual rejections; representative capture is the observer's decision.
-            await { facts.count { it.kind == RuntimeFactKind.ADMISSION && it.faultContext != null } >= 2 }
+            await { facts.any { it.kind == RuntimeFactKind.ADMISSION && it.reason == "automatic:INBOX_SEARCH_STRUCTURE" } }
+            source.event()
+            await { facts.count { it.kind == RuntimeFactKind.ADMISSION && it.reason == "automatic:INBOX_SEARCH_STRUCTURE" } >= 2 }
+            val waiting = facts.filter { it.kind == RuntimeFactKind.ADMISSION }
+            assertTrue(waiting.all { it.outcome == RuntimeFactOutcome.UNKNOWN && it.faultContext == null &&
+                it.taskId == null && it.transactionId == null })
+            assertTrue(grants.isEmpty())
+            assertTrue(runtime.requestAdmission(business.id) is Admission.Rejected)
+            assertTrue(facts.filter { it.kind == RuntimeFactKind.ADMISSION }.all {
+                it.outcome == RuntimeFactOutcome.UNKNOWN && it.faultContext == null
+            })
+            ready.set(true)
+            source.event()
+            await { grants.isNotEmpty() }
+            val lease = grants.first()
+            assertTrue(runtime.isCurrent(lease))
+            assertTrue(facts.any { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS &&
+                it.taskId == lease.rootTaskId })
+            runtime.reportPageFault(lease, "TEST_FAULT")
+            val fault = facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }
+            assertEquals(RuntimeFactOutcome.FAILURE, fault.outcome)
+            assertEquals(lease.rootTaskId, fault.taskId)
+            assertNotNull(fault.transactionId)
+            assertEquals(source.window, source.readFaultScene(requireNotNull(fault.faultContext),
+                java.util.concurrent.Executor { it.run() }).window)
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             val later = source.readFaultScene(requireNotNull(fault.faultContext), java.util.concurrent.Executor { it.run() })
             assertTrue(later.nodes is AccessibilityReadResult.Success)
             assertNull(later.pageVersion)
-            ready.set(true)
-            source.event()
-            await { facts.any { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS } }
         }
     }
 
-    @Test fun newBudgetRejectionsRequestFaultEvidenceBeforeAdmission() {
+    @Test fun budgetWaitingBeforeAdmissionAndActualFaultEvidenceAfterAdmission() {
         val source = RuntimePageObservationTest.Source()
         val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val budgetReasons = listOf(ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
+            ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD)
         PublicRuntimeImpl(source).use { runtime ->
             runtime.installObservationSink { facts += it }
-            runtime.register(object : Transaction("automatic"), RuntimeBusiness {
-                override val automatic = true
-                override fun admissionRejection(page: PageSnapshot) = "BUSINESS_REJECTED"
-                override fun execute(lease: OperationLease): Long? = null
-            })
+            val business = Business("root")
+            runtime.register(business)
             source.failure = ReadRejection.BUDGET_TIME
             runtime.start()
-            for (reason in listOf(ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
-                ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD)) {
+            for (reason in budgetReasons) {
                 source.failure = reason
                 await { source.subscriptions.isNotEmpty() }
                 source.event()
                 await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
-                    it.reason == reason.name && it.faultContext != null } }
+                    it.reason == reason.name && it.outcome == RuntimeFactOutcome.UNKNOWN && it.faultContext == null } }
             }
             assertTrue(facts.none { it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.SUCCESS })
+            source.failure = ReadRejection.PLATFORM_ERROR
+            source.event()
+            await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
+                it.reason == "PLATFORM_ERROR" && it.outcome == RuntimeFactOutcome.FAILURE && it.faultContext != null } }
+            source.failure = null
+            source.event()
+            await { business.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            for (reason in budgetReasons) {
+                source.failure = reason
+                source.event()
+                await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
+                    it.reason == reason.name && it.outcome == RuntimeFactOutcome.FAILURE &&
+                    it.taskId == lease.rootTaskId && it.faultContext != null } }
+            }
+            assertTrue(runtime.isCurrent(lease))
         }
     }
 
@@ -488,7 +519,7 @@ class RuntimeAuthorizationTest {
         }
     }
 
-    @Test fun continuousDispatchKeepsOriginalReservationAcrossContentRefresh() {
+    @Test fun continuousDispatchDefersPageReadsUntilResult() {
         val source = RuntimePageObservationTest.Source()
         var listener: GestureListener? = null
         PublicRuntimeImpl(source).use { runtime ->
@@ -515,16 +546,22 @@ class RuntimeAuthorizationTest {
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
             assertFalse(guard.dispatchIfAllowed(request, trajectory, 1) { error("unstarted continuation") })
             assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { true })
+            val reads = source.reads.get()
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             source.event()
-            await { business.version() > originalVersion }
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY), runtime.refreshPage())
+            repeat(3) { source.event() }
+            Thread.sleep(250)
+            assertEquals(reads, source.reads.get())
+            assertEquals(originalVersion, business.version())
             assertTrue(runtime.isCurrent(root))
             assertFalse(guard.dispatchIfAllowed(request, trajectory, 0) { error("stale first dispatch") })
             assertFalse(guard.dispatchIfAllowed(request.copy(), trajectory, 1) { error("copied reservation") })
             assertTrue(guard.dispatchIfAllowed(request, trajectory, 1) { true })
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
             listener!!.onDrained(request.id)
-            await { business.receipts.size == 1 }
+            await { business.receipts.size == 1 && business.version() > originalVersion }
+            assertTrue(source.reads.get() > reads)
             assertEquals(GestureStatus.COMPLETED, business.receipts.single().result.status)
             assertEquals(originalVersion, business.receipts.single().pageVersion)
             assertSame(root, business.receipts.single().authorization)
@@ -580,20 +617,33 @@ class RuntimeAuthorizationTest {
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
             assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { true })
 
-            // Same-window content revisions may retire evidence but not the established leaf.
+            // Same-window content invalidates the evidence without starting a competing read.
+            val reads = source.reads.get()
             source.rootId = "child-page-updated"
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             source.event(revision = source.state.windowRevision)
-            await { child.version() > original && child.pages.last().nodes.viewId == "child-page-updated" }
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY), runtime.refreshPage())
+            assertEquals(reads, source.reads.get())
+            assertEquals(original, child.version())
             assertTrue(runtime.isCurrent(auth))
             assertFalse(runtime.isCurrent(root))
             assertTrue(guard.dispatchIfAllowed(request, trajectory, 1) { true })
             assertFalse(runtime.completeChild(auth, child.version(), ChildResult(ChildResult.Status.COMPLETED, true)))
 
-            // Real positive other-main-page evidence revokes the old leaf even in the same window.
+            // Real topology changes still stop subsequent physical movement immediately.
             source.rootId = "second-page"
-            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1,
+                windowTopologyRevision = source.state.windowTopologyRevision + 1)
             source.event(revision = source.state.windowRevision)
+            assertFalse(guard.dispatchIfAllowed(request, trajectory, 2) { error("changed topology moved") })
+            assertTrue(facts.any {
+                it.kind == RuntimeFactKind.ACTION_GUARD_DENIED &&
+                    it.reason == "CONTINUATION_2_WINDOW_TOPOLOGY_CHANGED"
+            })
+            assertEquals(reads, source.reads.get())
+            // The result stops further dispatch. Positive other-main evidence can
+            // now revoke the old leaf, while UNKNOWN still holds the physical slot.
+            listener!!.onResult(GestureResult(request.id, GestureStatus.UNKNOWN))
             await { second.pages.lastOrNull()?.nodes?.viewId == "second-page" && cancelled.contains(request.id) }
             assertFalse(runtime.isCurrent(auth))
             assertFalse(runtime.isCurrent(root))
@@ -603,15 +653,14 @@ class RuntimeAuthorizationTest {
                     it.reason == "CONTINUATION_2_STALE_AUTHORIZATION"
             })
             assertTrue(runtime.requestAdmission(second.id) is Admission.Rejected)
-            listener!!.onResult(GestureResult(request.id, GestureStatus.UNKNOWN))
-            assertTrue(runtime.requestAdmission(second.id) is Admission.Rejected)
             listener!!.onDrained(request.id)
             val next = (runtime.requestAdmission(second.id) as Admission.Granted).lease
             assertTrue(runtime.isCurrent(next))
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
             listener!!.onDrained(request.id)
             assertTrue(runtime.isCurrent(next))
-            assertTrue(child.receipts.isEmpty())
+            assertTrue(child.receipts.size <= 1)
+            assertTrue(child.receipts.all { it.result.status == GestureStatus.UNKNOWN && it.authorization === auth })
             assertTrue(child.drained.isEmpty())
             assertTrue(second.receipts.isEmpty())
         }
