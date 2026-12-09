@@ -143,16 +143,15 @@ class MessageTransactionTest {
         val old = row("old", "未知", 0, Direction.INCOMING, Quality.PARTIAL)
         val media = row("media", "图片", 1, Direction.INCOMING, Quality.NOT_TEXT, Kind.IMAGE)
         val latest = partial("latest", "你好", 2)
-        assertSame(latest, unreadTrigger(listOf(old, media, latest), 3))
+        assertSame(latest, unreadTrigger(listOf(old, media, latest)))
         assertNull(unreadTrigger(listOf(old, media, latest, row("new", "未知", 3,
-            Direction.INCOMING, Quality.PARTIAL)), 4))
-        assertNull(unreadTrigger(listOf(old, media, partial("latest", "你好", 2, direction = Direction.UNKNOWN)), 3))
-        assertNull(unreadTrigger(listOf(old, media, latest), 4))
+            Direction.INCOMING, Quality.PARTIAL))))
+        assertNull(unreadTrigger(listOf(old, media, partial("latest", "你好", 2, direction = Direction.UNKNOWN))))
         val visual = row("visual", "图片", 3, Direction.INCOMING, Quality.NOT_TEXT, Kind.IMAGE)
-        assertSame(latest, unreadTrigger(listOf(old, media, latest, visual), 4))
-        assertNull(unreadTrigger(listOf(old, media, latest, visual), 1))
+        assertSame(latest, unreadTrigger(listOf(old, media, latest, visual)))
+        assertNull(unreadTrigger(listOf(visual)))
         val outgoing = row("other", "你好", 3, Direction.OUTGOING)
-        assertNull(unreadTrigger(listOf(old, media, latest, outgoing), 4))
+        assertNull(unreadTrigger(listOf(old, media, latest, outgoing)))
     }
 
     @Test fun numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview() {
@@ -184,7 +183,7 @@ class MessageTransactionTest {
     }
 
 
-    @Test fun knownUnreadRangeCannotBeShortenedAfterDirectionUncertainty() {
+    @Test fun directionUncertaintyCutsOffOnlyUnprovenPrefix() {
         fun message(y: Int, label: String, knownDirection: Boolean): NodeSnapshot {
             val box = ScreenBounds(0, y, 1000, y + 80)
             val body = node("message_tv_layouttextview", ScreenBounds(110, y + 10, 280, y + 60),
@@ -197,25 +196,26 @@ class MessageTransactionTest {
             return node("message_root", box, "android.widget.RelativeLayout",
                 if (knownDirection) listOf(content, avatar) else listOf(content))
         }
-        fun observe(knownDirection: Boolean) = MessageParser.parse(page(listOf(
+        fun observe(knownDirection: Boolean, latestKnown: Boolean = true) = MessageParser.parse(page(listOf(
             node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView"),
             node("message_chat_recycler_view", ScreenBounds(0, 100, 1000, 900),
                 "androidx.recyclerview.widget.RecyclerView", listOf(
                     message(120, "旧消息", true), message(220, "方向未知", knownDirection),
-                    message(320, "新消息一", true), message(420, "新消息二", true)
+                    node("message_tv_noticemessage", ScreenBounds(300, 300, 700, 315),
+                        "android.widget.TextView", label = "撤回了一条消息"),
+                    message(320, "新消息一", true), message(420, "新消息二", latestKnown)
                 ))
         )))
         val scope = ConversationScope("momo", "account", "contact", "chat")
         val proof = ConversationProof(scope, true, true)
         val uncertain = observe(false)
         assertEquals(com.freedom.message.api.MessageDirection.UNKNOWN, uncertain.rows[1].direction)
-        assertNull(bindObservation(uncertain, proof, scope, "batch", 1000L, 4))
-        assertNull(bindObservation(uncertain, proof, scope, "batch", 1000L, 3))
         assertEquals(listOf("新消息一", "新消息二"),
-            bindObservation(uncertain, proof, scope, "batch", 1000L, 2)!!.map { it.rawText })
+            bindObservation(uncertain, proof, scope, "batch", 1000L)!!.map { it.rawText })
         val complete = observe(true)
-        assertEquals(4, bindObservation(complete, proof, scope, "batch", 1000L, 4)!!.size)
-        assertNull(bindObservation(complete, proof, scope, "batch", 1000L, 5))
+        assertTrue(complete.rows.any { it.kind == com.freedom.message.api.MessageKind.SYSTEM })
+        assertEquals(4, bindObservation(complete, proof, scope, "batch", 1000L)!!.size)
+        assertNull(bindObservation(observe(true, false), proof, scope, "batch", 1000L))
     }
 
     @Test fun actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText() {
@@ -247,7 +247,7 @@ class MessageTransactionTest {
         assertEquals(ProjectionCoverage.PARTIAL, bound.projectionCoverage)
         assertNull(bound.projectionConfidence)
         assertEquals("A你好", bound.qualifiedText())
-        assertNull(unreadTrigger(listOf(bound), 1)) // local identity must be assigned by the data owner
+        assertNull(unreadTrigger(listOf(bound))) // local identity must be assigned by the data owner
         assertNull(bindObservation(observed, ConversationProof(scope, false, true), scope, "batch", 1000L))
         assertNull(bindObservation(observed, ConversationProof(scope, true, false), scope, "batch", 1000L))
         assertNull(bindObservation(observed, ConversationProof(

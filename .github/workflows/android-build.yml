@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, work/mt-01-unread-identity-20261209]
   workflow_dispatch:
 
 permissions:

@@ -473,6 +473,8 @@
       "cases": [
         "scopesAreIsolatedAndUnprovenRowsAreNotPermanentAnchors",
         "latestLocalIdentityUsesOrderedOverlapAndRejectsAmbiguousRepeatedContent",
+        "firstContactCountSelectsIncomingAcrossOutgoingAndShortVisibleRange",
+        "alignedHistoryDeterminesNewOccurrencesDespiteBadgeAndPreviewMismatch",
         "repeatedObservationAndOcrRevisionAreNotNewMessagesButSameTextCanBeDistinct",
         "currentRowsWinAndHistoryRequiresChronologicalEvidence",
         "contextKeepsThirtyQualifiedTextsAndNeverPromotesPartialOrSystemRows",
@@ -525,7 +527,7 @@
         "actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText",
         "modelRequestRebindsFreshSameConversationButRejectsChangedTargetOrRevocation",
         "numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview",
-        "knownUnreadRangeCannotBeShortenedAfterDirectionUncertainty"
+        "directionUncertaintyCutsOffOnlyUnprovenPrefix"
       ]
     },
     {
