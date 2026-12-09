@@ -580,6 +580,7 @@ internal class WindowQuery(
         depth: Int,
         budget: ReadBudget
     ): NodeSnapshot {
+        val issuesBefore = budget.issueCount
         val rect = Rect().also { node.getBoundsInScreen(it) }
         // Never read password or editable input text; the restriction also flows to descendants.
         val textAllowed = nodeTextAllowed(includeText, node.isPassword, node.isEditable)
@@ -591,7 +592,11 @@ internal class WindowQuery(
         val clickable = node.isClickable
         val children = ArrayList<NodeSnapshot>()
         for (index in 0 until node.childCount) {
-            if (!isCurrent() || !budget.visit(depth + 1)) break
+            if (!isCurrent()) {
+                budget.mark(ReadRejection.STALE)
+                break
+            }
+            if (!budget.visit(depth + 1)) break
             val child = node.getChild(index)
             if (child == null) {
                 budget.mark(ReadRejection.NODE_UNAVAILABLE)
@@ -603,6 +608,8 @@ internal class WindowQuery(
                     budget.mark(ReadRejection.NOT_TARGET)
                 } else if (isCurrent()) {
                     children += copyNode(child, windowId, textAllowed, depth + 1, budget)
+                } else {
+                    budget.mark(ReadRejection.STALE)
                 }
             } finally {
                 child.recycle()
@@ -611,7 +618,7 @@ internal class WindowQuery(
         budget.timeAvailable()
         return NodeSnapshot(
             name, viewId, text, description, bounds(rect), visible, clickable,
-            children, budget.reason != null, node.isEditable, node.isEnabled, node.isPassword,
+            children, budget.issueCount != issuesBefore, node.isEditable, node.isEnabled, node.isPassword,
             node.isLongClickable, node.isScrollable, node.isSelected,
             node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id },
             node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id },

@@ -34,8 +34,13 @@ internal class ReadBudget(
     private var attempts = 0
     var reason: ReadRejection? = null
         private set
+    // Every loss is counted, including repeated reasons, so a subtree can detect
+    // its own incompleteness without inheriting an unrelated sibling's failure.
+    var issueCount: Int = 0
+        private set
 
     fun mark(reason: ReadRejection) {
+        issueCount++
         if (this.reason == null || reason == ReadRejection.BUDGET_EXCEEDED) this.reason = reason
     }
 

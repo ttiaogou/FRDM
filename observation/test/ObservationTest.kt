@@ -92,18 +92,21 @@ class ObservationTest {
                 val root = node.copy(children = listOf(node.copy(editable = true, text = "draft"),
                     node.copy(password = true, text = "secret123"),
                     node.copy(text = "password: abc123"),
-                    node.copy(text = "下一页", truncated = true)))
+                    node.copy(text = "下一页", truncated = true),
+                    node.copy(text = "正常兄弟节点")))
                 val bytes = observation.sceneNodes(root)
                 val json = com.google.gson.JsonParser.parseString(bytes.toString(Charsets.UTF_8)).asJsonObject
                 assertEquals("消息", json.get("text").asString)
                 assertEquals("打开会话", json.get("contentDescription").asString)
                 val children = json.getAsJsonArray("children")
-                assertEquals(4, children.size())
+                assertEquals(5, children.size())
                 assertTrue(children[0].asJsonObject.get("text").isJsonNull)
                 assertTrue(children[1].asJsonObject.get("text").isJsonNull)
                 assertEquals("[REDACTED]", children[2].asJsonObject.get("text").asString)
                 assertEquals("下一页", children[3].asJsonObject.get("text").asString)
                 assertTrue(children[3].asJsonObject.get("truncated").asBoolean)
+                assertEquals("正常兄弟节点", children[4].asJsonObject.get("text").asString)
+                assertFalse(children[4].asJsonObject.get("truncated").asBoolean)
                 assertFalse(bytes.toString(Charsets.UTF_8).contains("secret123"))
             }
         } finally {

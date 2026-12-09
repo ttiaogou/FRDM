@@ -73,7 +73,18 @@ class AccessibilityQueryTest {
     @Test fun missingNodeAndNormalEmptyValueRemainDistinct() {
         val budget = ReadBudget(clock = { 0L })
         assertEquals(AccessibilityReadResult.Success(emptyList<Int>()), budget.result(emptyList<Int>()))
+        val rootStart = budget.issueCount
+        val firstBranchStart = budget.issueCount
         budget.mark(ReadRejection.NODE_UNAVAILABLE)
+        assertNotEquals(firstBranchStart, budget.issueCount)
+        val intactSiblingStart = budget.issueCount
+        assertTrue(budget.visit(1))
+        assertEquals("intact sibling", budget.field("intact sibling"))
+        assertEquals(intactSiblingStart, budget.issueCount)
+        val laterMissingBranchStart = budget.issueCount
+        budget.mark(ReadRejection.NODE_UNAVAILABLE)
+        assertNotEquals(laterMissingBranchStart, budget.issueCount)
+        assertNotEquals(rootStart, budget.issueCount)
         assertEquals(AccessibilityReadResult.Partial(emptyList<Int>(), ReadRejection.NODE_UNAVAILABLE),
             budget.result(emptyList<Int>()))
     }
