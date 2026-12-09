@@ -15,8 +15,6 @@ import android.widget.ScrollView
 import android.widget.Space
 import android.widget.Toast
 import com.freedom.FreedomApplication
-import com.freedom.business.receivedgreetings.GreetingConfiguration
-import com.freedom.business.receivedgreetings.GreetingSetting
 import com.freedom.R
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityTarget
@@ -41,25 +39,13 @@ class HomePage(
     private enum class Field(
         val title: String,
         val helper: String,
-        val age: Boolean = false,
-        val greeting: GreetingSetting? = null
+        val age: Boolean = false
     ) {
         MESSAGE("消息拦截", "回复消息满足后执行 / 0 不开启；留空按 0 保存"),
         IMAGE("图片预回复", "回复消息满足后发送图片 / 0 不开启；留空按 0 保存"),
-        ACTIVE("活跃时间", "输入分钟；输入 0 表示不限；留空按 0 保存", greeting = GreetingSetting.ACTIVE),
-        DISTANCE("最大距离", "输入km；输入 0 表示不限；留空按 0 保存", greeting = GreetingSetting.DISTANCE),
-        MIN_AGE("最低年龄", "输入岁；输入 0 表示不限；留空按 0 保存", true, GreetingSetting.MIN_AGE),
-        MAX_AGE("最高年龄", "输入岁；输入 0 表示不限；留空按 0 保存", true, GreetingSetting.MAX_AGE),
-        ROUND_LIMIT("单轮招呼回复人数", "输入人数；0 表示处理全部符合条件的未读；留空按 0 保存", greeting = GreetingSetting.ROUND_LIMIT)
     }
 
-    private val values = Field.entries.filter { it.greeting == null }.associateWith { 0 }.toMutableMap()
-    private val greetingConfiguration = GreetingConfiguration(context)
-    private var greetingSettings = greetingConfiguration.read()
-    private var roundCard = false
-
-    private fun valueText(field: Field): String = field.greeting?.let { greetingSettings?.get(it)?.toString() ?: "—" }
-        ?: values.getValue(field).toString()
+    private val values = Field.entries.associateWith { 0 }.toMutableMap()
     private val accessibility = AccessibilityAccess.controls(context)
     private val defaultTarget = "com.immomo.momo"
     private val selectedPackage get() = accessibility.status().target?.packageName ?: defaultTarget
@@ -133,7 +119,6 @@ class HomePage(
         body.addView(numericRow(Field.IMAGE))
         body.addView(line(context), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(1)))
         body.addView(Space(context), LayoutParams(1, 0, 1f))
-        body.addView(filterCard(), marginParams(0, context.dp(12), 0, 0))
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(footer(), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(88)))
     }
@@ -206,135 +191,13 @@ class HomePage(
                 label(context, field.title, 14f, UiColors.forest, true),
                 LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
             )
-            val value = label(context, valueText(field), 20f, UiColors.forest, true, Gravity.CENTER)
-            value.contentDescription = "${field.title} ${valueText(field)}"
+            val value = label(context, values.getValue(field).toString(), 20f, UiColors.forest, true, Gravity.CENTER)
+            value.contentDescription = "${field.title} ${values.getValue(field)}"
             value.background = context.roundedBackground(context.color(UiColors.surface), 9f)
             addView(value, LayoutParams(context.dp(64), context.dp(40)))
             setOnClickListener { editValue(field) }
             isClickable = true
         }
-
-    private fun filterCard(): View =
-        object : LinearLayout(context) {
-            private var downX = 0f
-            private var downY = 0f
-            private var horizontalDrag = false
-            override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; horizontalDrag = false }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = event.x - downX
-                        val dy = event.y - downY
-                        if (kotlin.math.abs(dx) > context.dp(18) && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
-                            horizontalDrag = true
-                            parent.requestDisallowInterceptTouchEvent(true)
-                            return true
-                        }
-                    }
-                }
-                return super.onInterceptTouchEvent(event)
-            }
-            override fun onTouchEvent(event: MotionEvent): Boolean {
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    downX = event.x
-                    downY = event.y
-                    horizontalDrag = false
-                    return true
-                }
-                if (event.actionMasked == MotionEvent.ACTION_MOVE && !horizontalDrag) {
-                    val dx = event.x - downX
-                    val dy = event.y - downY
-                    if (kotlin.math.abs(dx) > context.dp(18) && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
-                        horizontalDrag = true
-                        parent.requestDisallowInterceptTouchEvent(true)
-                    }
-                    return true
-                }
-                if (!horizontalDrag) return super.onTouchEvent(event)
-                if (event.actionMasked == MotionEvent.ACTION_UP) {
-                    val next = greetingCardPage(roundCard, event.x - downX, event.y - downY, context.dp(48).toFloat())
-                    horizontalDrag = false
-                    parent.requestDisallowInterceptTouchEvent(false)
-                    if (next != roundCard) { roundCard = next; build() }
-                } else if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                    horizontalDrag = false
-                    parent.requestDisallowInterceptTouchEvent(false)
-                }
-                return true
-            }
-        }.apply {
-            orientation = VERTICAL
-            isClickable = true
-            setPadding(context.dp(18), context.dp(17), context.dp(18), context.dp(16))
-            background = context.roundedBackground(context.color(UiColors.darkPanel), 14f)
-            addView(
-                View(context).apply { setBackgroundColor(context.color(UiColors.lime)) },
-                LayoutParams(context.dp(66), context.dp(3))
-            )
-            addView(
-                label(context, if (roundCard) "招呼设置" else "筛选条件", 15f, android.R.color.white, true),
-                marginParams(0, context.dp(12), 0, context.dp(4))
-            )
-            if (roundCard) {
-                addMetric(Field.ROUND_LIMIT, "人（0为全部合格未读）")
-                minimumHeight = context.dp(275)
-            } else {
-                addMetric(Field.ACTIVE, "分钟（0为不限）")
-                addMetric(Field.DISTANCE, "km（0为不限）")
-                addAgeRange()
-            }
-
-        }
-
-    private fun LinearLayout.addMetric(
-        field: Field,
-        note: String
-    ) {
-        val row = horizontal(context).apply {
-            setPadding(context.dp(6), context.dp(7), context.dp(6), context.dp(2))
-            addView(label(context, field.title, 13f, UiColors.panelMuted), LayoutParams(0, context.dp(40), 1f))
-            val number = label(context, valueText(field), 34f, UiColors.lime, false, Gravity.END)
-            number.contentDescription = "${field.title} ${valueText(field)}"
-            addView(number, LayoutParams(context.dp(54), context.dp(40)))
-            setOnClickListener { editValue(field) }
-            isClickable = true
-        }
-        addView(row, LayoutParams(-1, context.dp(44)))
-        addView(
-            label(context, note, 10f, UiColors.panelMuted, gravity = Gravity.END),
-            marginParams(0, 0, context.dp(5), context.dp(7))
-        )
-        addView(line(context, UiColors.panelDivider), LayoutParams(-1, context.dp(1)))
-    }
-
-    private fun LinearLayout.addAgeRange() {
-        addView(
-            horizontal(context).apply {
-                setPadding(context.dp(6), context.dp(12), context.dp(6), context.dp(2))
-                addView(label(context, "年龄限制", 13f, UiColors.panelMuted), LayoutParams(0, context.dp(34), 1f))
-                addAgeValue(Field.MIN_AGE)
-                addView(
-                    label(context, "—", 15f, UiColors.panelMuted, gravity = Gravity.CENTER),
-                    LayoutParams(context.dp(30), context.dp(34))
-                )
-                addAgeValue(Field.MAX_AGE)
-                addView(label(context, "岁", 13f, UiColors.panelMuted), marginParams(context.dp(8), 0, 0, 0))
-            },
-            LayoutParams(-1, context.dp(48))
-        )
-        addView(
-            label(context, "0为不限 · 点击数值编辑", 10f, UiColors.panelMuted),
-            marginParams(context.dp(6), context.dp(5), 0, 0)
-        )
-    }
-
-    private fun LinearLayout.addAgeValue(field: Field) {
-        val value = label(context, valueText(field), 15f, android.R.color.white, true, Gravity.CENTER)
-        value.background = context.roundedBackground(context.color(UiColors.ageInput), 8f, context.color(UiColors.ageStroke))
-        value.contentDescription = "${field.title} ${valueText(field)} 岁"
-        addView(value, LayoutParams(context.dp(52), context.dp(34)))
-        value.setOnClickListener { editValue(field) }
-    }
 
     private fun footer(): View =
         horizontal(context).apply {
@@ -458,7 +321,7 @@ class HomePage(
         content.addView(label(context, field.title, 19f, UiColors.forest, true), LayoutParams(-1, context.dp(44)))
         val hint = if (field.age) "0–120" else field.title
         val input = editField(hint, 18f, true).apply {
-            setText(valueText(field))
+            setText(values.getValue(field).toString())
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
             imeOptions = EditorInfo.IME_ACTION_DONE
         }
@@ -491,19 +354,10 @@ class HomePage(
                 if (message != null) {
                     error.text = message
                 } else {
-                    val setting = field.greeting
-                    if (setting != null) {
-                        if (!greetingConfiguration.save(setting, number ?: 0)) {
-                            error.text = "配置不可读取或保存失败"
-                            return@actionRow
-                        }
-                        greetingSettings = greetingConfiguration.read()
-                    } else {
-                        values[field] = number ?: 0
-                    }
+                    values[field] = number ?: 0
                     windowDialog?.dismiss()
                     build()
-                    Toast.makeText(context, if (setting != null) "配置已更新" else "仅更新本页预览，没有保存配置", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "仅更新本页预览，没有保存配置", Toast.LENGTH_SHORT).show()
                 }
             }),
             LayoutParams(-1, context.dp(48))
@@ -573,9 +427,4 @@ class HomePage(
         marginEnd = end
         bottomMargin = bottom
     }
-}
-
-internal fun greetingCardPage(current: Boolean, dx: Float, dy: Float, threshold: Float): Boolean {
-    if (kotlin.math.abs(dx) < threshold || kotlin.math.abs(dx) <= kotlin.math.abs(dy)) return current
-    return dx < 0
 }
