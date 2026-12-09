@@ -44,8 +44,16 @@ internal object ObservationCodec {
         if (record.eventType == "UNKNOWN_EVENT" && (record.faultClass != null ||
             record.result != ObservationResult.UNKNOWN || record.attributes["event_origin"] != "UNKNOWN"))
             return ObservationRejectReason.INVALID_INPUT
+        val rejectedTrigger = record.attributes["trigger_rejection"]
+        if (submitting && rejectedTrigger != null &&
+            (!authorizedFaultEvidence || record.correlation.parentEventId != null ||
+                record.faultClass != null || record.attributes["scene_incident_id"] != null ||
+                ObservationRejectReason.entries.none { it.name == rejectedTrigger } ||
+                record.attributes["trigger_type"]?.let(::isCode) != true))
+            return ObservationRejectReason.INVALID_INPUT
         if (submitting && record.eventType == "PAGE_PREPRESERVED_SCENE" &&
-            (!authorizedFaultEvidence || record.faultClass != null || record.correlation.parentEventId == null))
+            (!authorizedFaultEvidence || record.faultClass != null ||
+                (record.correlation.parentEventId == null && rejectedTrigger == null)))
             return ObservationRejectReason.INVALID_INPUT
         if (submitting &&
             (

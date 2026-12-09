@@ -251,6 +251,102 @@ class ObservationTest {
         }
     }
 
+    @Test fun explicitAndUnknownCaptureAttemptsSurviveFullLogQueue() {
+        for (unknown in listOf(false, true)) {
+            val root = Files.createTempDirectory("obs-capture-full").toFile()
+            try {
+                Observation(root, FakeClock(), queueCapacity = 1, reservedCapacity = 1, startWorker = false).use { observation ->
+                    repeat(2) { assertTrue(observation.submit(record("queue $it", ObservationLevel.ERROR)) is ObservationSubmission.Accepted) }
+                    val called = CountDownLatch(1)
+                    val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "task-1", transactionId = "leaf-1")
+                    val trigger = ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                        if (unknown) "UNKNOWN_EVENT" else "PAGE_FAULT", ObservationResult.UNKNOWN,
+                        correlation = scope,
+                        attributes = if (unknown) mapOf("event_origin" to "UNKNOWN") else emptyMap(),
+                        nonSensitiveContentConfirmed = true,
+                        faultClass = if (unknown) null else ObservationFailureClass.UNKNOWN)
+                    val rejected = observation.submit(trigger, ObservationFaultRequest(System.nanoTime()) {
+                        called.countDown()
+                        ObservationFaultScene(nodeReason = "NO_EXACT_PRIOR_NODE", screenshotReason = "BUSY")
+                    }) as ObservationSubmission.Rejected
+                    assertEquals(ObservationRejectReason.QUEUE_FULL, rejected.reason)
+                    assertTrue(called.await(2, TimeUnit.SECONDS))
+                }
+            } finally { root.deleteRecursively() }
+        }
+    }
+
+    @Test fun rejectedTriggerPreservesIndependentSceneWithoutInventingIncident() {
+        val root = Files.createTempDirectory("obs-capture-unlinked").toFile()
+        try {
+            Observation(root, FakeClock(), startWorker = false).use { observation ->
+                val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "task-1",
+                    transactionId = "leaf-1", actionId = "action-1")
+                val existing = observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                    "PAGE_FAULT", ObservationResult.UNKNOWN, correlation = scope,
+                    faultClass = ObservationFailureClass.UNKNOWN)) as ObservationSubmission.Accepted
+                assertNotNull(existing.incidentId)
+                val calls = AtomicLong(0)
+                val request = ObservationFaultRequest(System.nanoTime()) {
+                    calls.incrementAndGet()
+                    ObservationFaultScene(nodeReason = "NO_EXACT_PRIOR_NODE", screenshotReason = "PLATFORM_ERROR")
+                }
+                val trigger = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "UNKNOWN_EVENT",
+                    ObservationResult.UNKNOWN, message = "token=private", correlation = scope,
+                    attributes = mapOf("event_origin" to "UNKNOWN"), nonSensitiveContentConfirmed = true)
+                assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                    (observation.submit(trigger, request) as ObservationSubmission.Rejected).reason)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+                while (observation.recent().none { it.eventType == "PAGE_PREPRESERVED_SCENE" } &&
+                    System.nanoTime() < deadline) Thread.sleep(5)
+                val scene = observation.recent().single { it.eventType == "PAGE_PREPRESERVED_SCENE" }
+                assertEquals("SENSITIVE_INPUT", scene.attributes["trigger_rejection"])
+                assertEquals("UNKNOWN_EVENT", scene.attributes["trigger_type"])
+                assertEquals("PLATFORM_ERROR", scene.attachments.single { it.attachmentId == "screenshot" }.missingReason)
+                assertNull(scene.correlation.parentEventId)
+                assertNull(scene.incident)
+                assertTrue(observation.recent().none { it.eventType == "UNKNOWN_EVENT" })
+                assertEquals(1L, calls.get())
+                val invalid = trigger.copy(message = "", attributes = mapOf("event_origin" to "OTHER"))
+                assertEquals(ObservationRejectReason.INVALID_INPUT,
+                    (observation.submit(invalid, request) as ObservationSubmission.Rejected).reason)
+                assertEquals(1L, calls.get())
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun thresholdDispatchIsIndependentOfRejectedLogAdmission() {
+        val root = Files.createTempDirectory("obs-threshold-full").toFile()
+        val elapsed = AtomicLong(0)
+        val clock = object : ObservationPipeline.Clock {
+            override fun wallTimeMillis() = 1_700_000_000_000L
+            override fun elapsedTimeNanos() = elapsed.get()
+        }
+        val triggered = ArrayList<ObservationRecord>()
+        try {
+            lateinit var pipeline: ObservationPipeline
+            pipeline = ObservationPipeline(root, clock, 1, 1, false) { fact, _ ->
+                triggered += fact
+                assertEquals(ObservationRejectReason.QUEUE_FULL,
+                    (pipeline.submit(fact) as ObservationSubmission.Rejected).reason)
+            }
+            pipeline.use {
+                val leaf = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "task-1", transactionId = "leaf-1")
+                assertTrue(pipeline.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                    "ADMISSION", ObservationResult.SUCCESS, correlation = leaf)) is ObservationSubmission.Accepted)
+                assertTrue(pipeline.submit(record("fill reserved", ObservationLevel.ERROR)) is ObservationSubmission.Accepted)
+                elapsed.set(TimeUnit.SECONDS.toNanos(10))
+                pipeline.observeElapsedWaits()
+                assertEquals("WAIT_OBSERVATION_THRESHOLD", triggered.single().eventType)
+                assertEquals(leaf, triggered.single().correlation)
+                assertNull(triggered.single().faultClass)
+                assertTrue(pipeline.recent(0, 256).none { it.eventType == "WAIT_OBSERVATION_THRESHOLD" })
+                pipeline.observeElapsedWaits()
+                assertEquals(1, triggered.size)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun faultNodeTreePreservesLabelsHierarchyAndSensitiveFieldBoundary() {
         val dir = Files.createTempDirectory("obs-node-evidence").toFile()
         try {

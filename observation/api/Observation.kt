@@ -21,6 +21,7 @@ import java.io.OutputStreamWriter
 import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executor
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -160,12 +161,12 @@ class Observation internal constructor(
     private constructor(rootDirectory: File) : this(rootDirectory, ObservationPipeline.SystemClock, 512, 128, true)
 
     @Volatile private var sceneSource: ((com.freedom.observation.event.ObservationCorrelation, Long, Executor) -> ObservationFaultScene)? = null
-    private val pipeline = ObservationPipeline(rootDirectory, clock, queueCapacity, reservedCapacity, startWorker) { record, accepted, at ->
+    private val pipeline = ObservationPipeline(rootDirectory, clock, queueCapacity, reservedCapacity, startWorker) { record, at ->
         val request = ObservationFaultRequest(at) { executor ->
             sceneSource?.invoke(record.correlation, at, executor)
                 ?: ObservationFaultScene(nodeReason = "SOURCE_UNAVAILABLE", screenshotReason = "SOURCE_UNAVAILABLE")
         }
-        captureScene(record, request, accepted, prePreserved = true)
+        observeScene(record, request, prePreserved = true)
     }
 
     /** Process composition only: supplies scoped pixels and already observed nodes, not a query or business authority. */
@@ -196,41 +197,62 @@ class Observation internal constructor(
         }
         // A fault declaration and optional scene request are separate.
         // Neither a result, level, exception nor a scene request declares a fault.
-        if (record.eventType == "UNKNOWN_EVENT" && record.faultClass == null && fault != null) {
-            val result = pipeline.submit(record)
-            if (result is ObservationSubmission.Accepted) captureScene(record, fault, result, prePreserved = true)
-            return result
-        }
+        if (record.eventType == "UNKNOWN_EVENT" && record.faultClass == null && fault != null)
+            return observeScene(record, fault, prePreserved = true)
         if (fault == null || record.faultClass == null)
             return pipeline.submit(record)
-        return observePageFault(record, fault)
+        return observeScene(record, fault, prePreserved = false)
     }
 
-    private fun observePageFault(original: ObservationRecord, request: ObservationFaultRequest): ObservationSubmission {
-        // A capture is identified by its parent event and incident, not by
-        // overwriting the producer's request identity with a scene hash.
-        val correlation = original.correlation
-        val fault = original.copy(
-            correlation = correlation,
-            attributes = original.attributes + ("scene_state" to "REQUESTED")
-        )
-        val result = pipeline.submit(fault)
-        val accepted = result as? ObservationSubmission.Accepted ?: return result
-        if (accepted.captureScene) captureScene(original, request, accepted, prePreserved = false)
-        return result
+    private fun observeScene(original: ObservationRecord, request: ObservationFaultRequest,
+                             prePreserved: Boolean): ObservationSubmission {
+        // Validate the trigger's own identity and explicit declaration, not its
+        // unrelated log text, attachments, cycle metadata or archive admission.
+        val trigger = ObservationRecord(original.level, original.component, original.eventType,
+            original.result, correlation = original.correlation, faultClass = original.faultClass,
+            attributes = if (original.eventType == "UNKNOWN_EVENT")
+                mapOf("event_origin" to original.attributes["event_origin"].orEmpty()) else emptyMap(),
+            nonSensitiveContentConfirmed = true)
+        if (original.incident != null || original.incidentEndId != null ||
+            ObservationCodec.validate(trigger, submitting = true) != null || sceneWorker.isShutdown)
+            return pipeline.submit(original)
+
+        val parent = CompletableFuture<ObservationSubmission>()
+        // Start the existing bounded capture path before touching the event queue.
+        // The actual parent/incident is used only after the scene read completes.
+        captureScene(original, request, parent, prePreserved)
+        var result: ObservationSubmission = ObservationSubmission.Rejected(ObservationRejectReason.INTERNAL_FAILURE)
+        try {
+            val record = if (prePreserved) original else
+                original.copy(attributes = original.attributes + ("scene_state" to "REQUESTED"))
+            result = pipeline.submit(record, captureRequested = true)
+            return result
+        } finally {
+            parent.complete(result)
+        }
     }
 
     private fun captureScene(original: ObservationRecord, request: ObservationFaultRequest,
-                             accepted: ObservationSubmission.Accepted, prePreserved: Boolean) {
+                             parent: CompletableFuture<ObservationSubmission>, prePreserved: Boolean) {
         val correlation = original.correlation
-        fun finish(scene: ObservationFaultScene?, missing: String, startedAt: Long? = null) {
+        fun finish(scene: ObservationFaultScene?, missing: String, submission: ObservationSubmission,
+                   startedAt: Long? = null) {
+            val accepted = submission as? ObservationSubmission.Accepted
+            val retain = prePreserved || accepted == null || accepted.captureScene
             val contents = linkedMapOf<String, ByteArray>()
             val attachments = ArrayList<ObservationAttachment>()
             val attributes = mutableMapOf(
                 "scene_state" to "FINISHED",
-                (if (prePreserved) "trigger_seq" else "fault_seq") to "seq${accepted.sequence}",
                 (if (prePreserved) "trigger_elapsed_ms" else "fault_elapsed_ms") to "ms${request.occurredAtNanos / 1_000_000L}"
             )
+            if (accepted != null) {
+                attributes[if (prePreserved) "trigger_seq" else "fault_seq"] = "seq${accepted.sequence}"
+            } else {
+                // A rejected event has no valid parent or incident ID. The scene
+                // remains independent rolling evidence with the true rejection.
+                attributes["trigger_rejection"] = (submission as ObservationSubmission.Rejected).reason.name
+                attributes["trigger_type"] = original.eventType
+            }
             val unknownEvent = original.eventType == "UNKNOWN_EVENT"
             if (unknownEvent) attributes["capture_trigger"] = "UNKNOWN_EVENT"
             scene?.nodeCapturedElapsedMillis?.let {
@@ -238,7 +260,7 @@ class Observation internal constructor(
                 attributes["node_origin"] = "PRIOR_SNAPSHOT"
             }
             scene?.screenshotUptimeMillis?.let { attributes["screenshot_uptime_ms"] = "ms$it" }
-            accepted.incidentId?.let { attributes["scene_incident_id"] = it }
+            accepted?.incidentId?.let { attributes["scene_incident_id"] = it }
             fun add(id: String, name: String, media: String, bytes: ByteArray?, reason: String) {
                 if (bytes != null && bytes.isNotEmpty() &&
                     contents.values.sumOf { it.size.toLong() } + bytes.size <= MAX_ATTACHMENT_BYTES
@@ -254,9 +276,11 @@ class Observation internal constructor(
             if (scene?.nodePartial == true) scene.nodeReason?.let { attributes["node_read"] = it }
             val image = scene?.image
             try {
-                val nodeBytes = nodes?.let { runCatching { sceneNodes(it) }.getOrNull() }
+                val nodeBytes = nodes?.takeIf { retain }?.let { runCatching { sceneNodes(it) }.getOrNull() }
                 add("node-tree", "node-tree.json", "application/json", nodeBytes,
-                    if (nodes != null) "NODE_ENCODING_FAILED" else scene?.nodeReason ?: missing)
+                    if (nodes != null) {
+                        if (retain) "NODE_ENCODING_FAILED" else "REPRESENTATIVE_RETENTION"
+                    } else scene?.nodeReason ?: missing)
                 if (unknownEvent && (scene?.priorNodes != null || nodes == null)) {
                     val prior = scene?.priorNodes
                     val priorBytes = prior?.let { runCatching { sceneNodes(it) }.getOrNull() }
@@ -267,12 +291,14 @@ class Observation internal constructor(
                     image != null && scene?.windowBounds == image.bounds &&
                         scene.capturedRevision != null && scene.capturedRevision == scene.finishedRevision
                 }
-                val screenshot = image?.let { captured ->
+                val screenshot = image?.takeIf { retain }?.let { captured ->
                     runCatching { sceneScreenshot(captured, maskNodes) }.getOrNull()
                 }
                 add("screenshot", "screenshot.jpg", "image/jpeg", screenshot,
                     if (scene?.screenshotStage == "PLATFORM_UNSUPPORTED") "SCREENSHOT_UNSUPPORTED_API"
-                    else scene?.screenshotReason ?: if (image != null) "PRIVACY_OR_ENCODING_UNAVAILABLE" else missing)
+                    else scene?.screenshotReason ?: if (image != null) {
+                        if (retain) "PRIVACY_OR_ENCODING_UNAVAILABLE" else "REPRESENTATIVE_RETENTION"
+                    } else missing)
                 scene?.screenshotStage?.let { attributes["screenshot_stage"] = it }
                 scene?.screenshotErrorCode?.let { attributes["screenshot_error_code"] = it.toString() }
                 if (screenshot != null) {
@@ -287,7 +313,7 @@ class Observation internal constructor(
                     }
                     attributes["screenshot_stage"] = if (attachments.last().availability == AttachmentAvailability.AVAILABLE)
                         "ENCODED" else "ATTACHMENT_BUDGET"
-                } else if (image != null) attributes["screenshot_stage"] = "PRIVACY_ENCODING"
+                } else if (image != null && retain) attributes["screenshot_stage"] = "PRIVACY_ENCODING"
             } finally {
                 image?.close()
             }
@@ -310,13 +336,13 @@ class Observation internal constructor(
                 if (complete) ObservationLevel.INFO else ObservationLevel.WARN,
                 original.component, if (prePreserved) "PAGE_PREPRESERVED_SCENE" else "PAGE_FAULT_SCENE",
                 if (complete) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
-                correlation = correlation.copy(parentEventId = accepted.eventId,
+                correlation = correlation.copy(parentEventId = accepted?.eventId,
                     pageIdentity = scene?.pageVersion?.let { "page-$it" },
                     windowIdentity = scene?.windowId?.let { "window-$it" }),
                 attributes = attributes, attachments = attachments, attachmentContents = contents,
                 // Ordinary evidence has its own rolling part. It is promoted only
                 // by a later, explicitly confirmed and attributable incident.
-                cycle = if (prePreserved) null else original.cycle?.copy(phase = ObservationCyclePhase.STEP)
+                cycle = if (prePreserved || accepted == null) null else original.cycle?.copy(phase = ObservationCyclePhase.STEP)
             ), authorizedFaultEvidence = true)
         }
 
@@ -325,16 +351,20 @@ class Observation internal constructor(
                 val startedAt = System.nanoTime()
                 try {
                     // One read at the actual capture time; no retry or stale-scene replacement.
-                    finish(request.read(screenshotWorker), "CAPTURE_FAILED", startedAt)
+                    val scene = request.read(screenshotWorker)
+                    // Only evidence association waits for the synchronous submission
+                    // result; no platform read depends on it.
+                    finish(scene, "CAPTURE_FAILED", parent.join(), startedAt)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    runCatching { finish(null, "CAPTURE_CANCELLED", startedAt) }
+                    runCatching { finish(null, "CAPTURE_CANCELLED", parent.join(), startedAt) }
                 } catch (_: Exception) {
-                    runCatching { finish(null, "CAPTURE_FAILED", startedAt) }
+                    runCatching { finish(null, "CAPTURE_FAILED", parent.join(), startedAt) }
                 }
             }
         } catch (_: RejectedExecutionException) {
-            finish(null, "CAPTURE_BUSY")
+            // No blocking wait on the submitting/runtime thread when capture is busy.
+            parent.thenAccept { finish(null, "CAPTURE_BUSY", it) }
         }
     }
 

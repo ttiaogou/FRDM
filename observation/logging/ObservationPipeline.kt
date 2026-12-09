@@ -41,7 +41,7 @@ internal class ObservationPipeline(
     normalCapacity: Int,
     reservedCapacity: Int,
     startWorker: Boolean,
-    private val onWaitThreshold: (ObservationRecord, ObservationSubmission.Accepted, Long) -> Unit = { _, _, _ -> }
+    private val onWaitThreshold: ((ObservationRecord, Long) -> Unit)? = null
 ) : Closeable {
     internal interface Clock {
         fun wallTimeMillis(): Long
@@ -129,7 +129,8 @@ internal class ObservationPipeline(
     fun submit(
         record: ObservationRecord,
         authorizedFaultEvidence: Boolean = false,
-        nodeEvidence: (() -> ByteArray)? = null
+        nodeEvidence: (() -> ByteArray)? = null,
+        captureRequested: Boolean = false
     ): ObservationSubmission {
         return try {
             val invalid = ObservationCodec.validate(record, submitting = true,
@@ -159,7 +160,7 @@ internal class ObservationPipeline(
                     record.eventType == "PAGE_FAULT_SCENE"
                 val correlation = record.correlation
                 val repeatRecord = record.takeIf {
-                    it.attachments.isEmpty() && it.attachmentContents.isEmpty() && it.incidentEndId == null &&
+                    !captureRequested && it.attachments.isEmpty() && it.attachmentContents.isEmpty() && it.incidentEndId == null &&
                         correlation.parentEventId == null && record.attributes["fault_boundary"] == null &&
                         it.eventType !in setOf("PAGE_FAULT_SCENE", "PAGE_SNAPSHOT", "UNKNOWN_EVENT", "PAGE_PREPRESERVED_SCENE") &&
                         (it.cycle == null || it.cycle.phase == ObservationCyclePhase.STEP) &&
@@ -212,7 +213,7 @@ internal class ObservationPipeline(
                     record.eventType, record.result, record.reason, record.message,
                     record.correlation, record.stage,
                     (
-                        (if (record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY") &&
+                        (if (!captureRequested && record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY") &&
                             !preparedIncident.captureScene) record.attributes + ("scene_state" to "NOT_REQUESTED")
                         else record.attributes) + (
                             record.cycle?.let {
@@ -415,7 +416,7 @@ internal class ObservationPipeline(
         val triggers = synchronized(lock) {
             if (!accepting) return
             val now = clock.elapsedTimeNanos()
-            val acceptedTriggers = ArrayList<Triple<ObservationRecord, ObservationSubmission.Accepted, Long>>()
+            val pendingTriggers = ArrayList<Pair<ObservationRecord, Long>>()
             fun emit(watch: WaitWatch) {
                 val threshold = TimeUnit.NANOSECONDS.toMillis(watch.dueAt - watch.startedAt)
                 val elapsed = TimeUnit.NANOSECONDS.toMillis((now - watch.startedAt).coerceAtLeast(0L))
@@ -430,8 +431,7 @@ internal class ObservationPipeline(
                         watch.limitMs?.let { put("declared_limit_ms", it.toString()) }
                     }, cycle = leafCycle
                 )
-                val accepted = submit(record) as? ObservationSubmission.Accepted
-                if (accepted != null) acceptedTriggers += Triple(record, accepted, now)
+                pendingTriggers += record to now
             }
             for (group in waits.values) {
                 val watch = group.members.values.minByOrNull { it.dueAt } ?: continue
@@ -447,12 +447,14 @@ internal class ObservationPipeline(
                 }
             }
             armWaitLocked()
-            acceptedTriggers
+            pendingTriggers
         }
-        // Platform evidence may acquire the runtime lock. Never call it under
-        // the observation lock (the runtime also submits facts in the reverse direction).
-        for ((record, accepted, at) in triggers) {
-            runCatching { onWaitThreshold(record, accepted, at) }
+        // Emit the actual threshold outside the observation lock, before event
+        // admission. The installed source owns the same capture-first path as other triggers.
+        for ((record, at) in triggers) {
+            runCatching {
+                if (onWaitThreshold != null) onWaitThreshold.invoke(record, at) else submit(record)
+            }
                 .onFailure { synchronized(lock) { internalFailures++ } }
         }
     }
