@@ -155,6 +155,21 @@ class MessageTransactionTest {
         assertNull(unreadTrigger(listOf(old, media, latest, outgoing), 4))
     }
 
+    @Test fun numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview() {
+        val old = row("old", "旧消息", 0, Direction.INCOMING)
+        val reply = row("reply", "旧回复", 1)
+        val latest = row("latest", "你好", 2, Direction.INCOMING)
+        assertSame(latest, previewIncoming(listOf(old, reply, latest), "你好"))
+        assertNull(previewIncoming(listOf(old, reply, latest), "旧消息"))
+        assertNull(previewIncoming(listOf(old, reply, latest), null))
+        assertNull(previewIncoming(listOf(old, reply, latest), "你好…"))
+        assertNull(previewIncoming(listOf(old, reply, latest, row("out", "你好", 3)), "你好"))
+        assertNull(previewIncoming(listOf(old, partial("latest", "你好", 2)), "你好"))
+        assertNull(previewIncoming(listOf(row("other", "你好", 0, Direction.UNKNOWN)), "你好"))
+        assertNull(MessageMode.Generated(null, false, "你好").unreadCount)
+        assertEquals(49, MessageMode.Generated(49, true).unreadCount)
+    }
+
     @Test fun changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend() {
         val first = partial("m1", "你好", 0)
         assertTrue(sameVisibleProjection(listOf(first), listOf(partial("m1", "你好", 0))))

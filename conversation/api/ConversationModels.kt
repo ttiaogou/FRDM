@@ -49,6 +49,22 @@ internal fun requireHash(value: String) {
 
 internal fun <T> immutable(items: List<T>): List<T> = Collections.unmodifiableList(ArrayList(items))
 
+/** A visible unread marker is independent of its optional exact message count. */
+enum class Unread { READ, UNREAD, UNKNOWN }
+
+data class Badge(
+    val status: Unread,
+    val count: Int? = null
+) {
+    init {
+        require(count == null || when (status) {
+            Unread.READ -> count == 0
+            Unread.UNREAD -> count > 0
+            Unread.UNKNOWN -> false
+        })
+    }
+}
+
 /** A caller-owned visit intent, stored in the same encrypted snapshot as its message task.
  * The row/name keys are transient lookup hints, never a verified platform identity. */
 data class VisitCheckpoint(
@@ -57,7 +73,7 @@ data class VisitCheckpoint(
     val taskId: String,
     val nameKey: String,
     val rowKey: String,
-    val unreadCount: Int,
+    val unreadCount: Int?,
     val contactId: String? = null,
     val replyTaskId: String? = null
 ) {
@@ -65,7 +81,7 @@ data class VisitCheckpoint(
         listOf(owner, platform, taskId).forEach(::requireId)
         requireHash(nameKey);
         requireHash(rowKey)
-        require(unreadCount in 1..48)
+        require(unreadCount == null || unreadCount > 0)
         contactId?.let(::requireId)
         replyTaskId?.let(::requireId)
         require(replyTaskId == null || contactId != null)

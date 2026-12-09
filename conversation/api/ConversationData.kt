@@ -26,7 +26,8 @@ interface ConversationReplies {
     fun reconcileLatest(
         scope: ConversationScope,
         evidence: List<MessageEvidence>,
-        unreadCount: Int? = null
+        unreadCount: Int? = null,
+        latestIncomingRowIndex: Int? = null
     ): LatestObservation?
 
     fun enqueue(request: ReplyRequest): ReplyTask
@@ -257,7 +258,8 @@ class ConversationData internal constructor(
     override fun reconcileLatest(
         scope: ConversationScope,
         evidence: List<MessageEvidence>,
-        unreadCount: Int?
+        unreadCount: Int?,
+        latestIncomingRowIndex: Int?
     ): LatestObservation? =
         synchronized(lock) {
             val at = now();
@@ -271,6 +273,14 @@ class ConversationData internal constructor(
                 unreadCount !in 1..evidence.size
             ) return@synchronized null
             val current = evidence.sortedBy { it.rowIndex }
+            // A caller may identify the latest incoming row by independently verified preview evidence.
+            // This is a row boundary, not a guessed unread quantity.
+            if (latestIncomingRowIndex != null && (unreadCount != null ||
+                    current.lastOrNull()?.rowIndex != latestIncomingRowIndex ||
+                    current.last().direction != Direction.INCOMING ||
+                    current.last().qualifiedText() == null)
+            ) return@synchronized null
+            val provenUnread = unreadCount != null || latestIncomingRowIndex != null
             val saved = s.histories.singleOrNull { it.scope == scope }
             val history = saved?.rows.orEmpty()
             if (current.isEmpty()) return@synchronized if (history.isEmpty())
@@ -314,8 +324,12 @@ class ConversationData internal constructor(
                         a.qualifiedText()?.let { it == b.qualifiedText() } == true
                 )
 
-            val unreadStart = current.size - (unreadCount ?: 0)
-            if (unreadCount != null && current.drop(unreadStart).any { it.direction != Direction.INCOMING })
+            val unreadStart = when {
+                unreadCount != null -> current.size - unreadCount
+                latestIncomingRowIndex != null -> current.indexOfFirst { it.rowIndex == latestIncomingRowIndex }
+                else -> current.size
+            }
+            if (provenUnread && current.drop(unreadStart).any { it.direction != Direction.INCOMING })
                 return@synchronized null
             // Each offset represents one alignment, not a separate match per pair of rows.
             // The previous latest tail must be present in the fresh latest view.
@@ -354,7 +368,7 @@ class ConversationData internal constructor(
                     }
                 }
                 history.isEmpty() -> current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
-                unreadCount != null && matches.all { (_, fresh, count) -> fresh + count <= unreadStart } -> {
+                provenUnread && matches.all { (_, fresh, count) -> fresh + count <= unreadStart } -> {
                     // Competing older alignments need not block an independently proven new suffix.
                     // Never allocate a new ID if any saved row could already be that message.
                     val unread = current.drop(unreadStart)
