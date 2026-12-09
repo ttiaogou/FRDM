@@ -121,14 +121,31 @@ internal object MomoMessages {
             bottomEditor
     }
 
-    fun isChatPage(page: PageSnapshot): Boolean {
+    fun chatPageStructure(page: PageSnapshot): ChatPageStructure? {
         if (page.window.packageName != "com.immomo.momo" || !page.window.isActive ||
             !good(page.window.bounds) || page.partialReason != null
-        ) return false
+        ) return null
         val all = scan(page.nodes)
-        if (!all.complete) return false
+        if (!all.complete) return null
         val seen = all.entries.filter { it.node.visibleToUser && contains(page.window.bounds, it.node.bounds) }
-        return chatCandidate(seen, all.entries.any { it.id == LIST && it.node.visibleToUser })
+        if (!chatCandidate(seen, all.entries.any { it.id == LIST && it.node.visibleToUser })) return null
+        val eligible = all.entries.filter(::visible)
+        val title = eligible.singleOrNull {
+            it.node.viewId == "${PREFIX}chat_user_name" &&
+                it.node.className?.substringAfterLast('.') == "TextView" &&
+                contains(page.window.bounds, it.node.bounds)
+        }?.node
+        val list = eligible.singleOrNull { it.node.viewId == PREFIX + LIST }?.node?.takeIf {
+            it.className == "androidx.recyclerview.widget.RecyclerView" &&
+                contains(page.window.bounds, it.bounds)
+        }
+        val atLatest = list?.let {
+            it.canScrollForward == false && (it.canScrollBackward == true || !it.scrollable)
+        } == true
+        val label = title?.let {
+            it.text?.trim()?.takeIf { text -> text.isNotBlank() } ?: it.contentDescription?.trim().orEmpty()
+        }
+        return ChatPageStructure(label, atLatest)
     }
 
     fun parse(page: PageSnapshot): MessageObservation {

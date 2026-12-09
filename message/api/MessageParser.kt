@@ -155,13 +155,19 @@ class MessageObservation internal constructor(
         rows.all { it.structureConfirmed }
 }
 
+/** Structural facts from one detached chat-page scan; not contact identity or write permission. */
+class ChatPageStructure internal constructor(
+    val title: String?,
+    val atLatest: Boolean
+)
+
 /** Read-only shared entry for the current Momo implementation.
  * Caller supplies the actual authorized runtime observation, with page text opted in when needed.
  * Does not acquire fresh platform nodes, control a transaction, identify a permanent contact,
  * decide a reply, or invoke a send. */
 object MessageParser {
-    /** Page identity only: no message-row parsing, OCR or input readiness. */
-    fun isChatPage(page: PageSnapshot): Boolean = MomoMessages.isChatPage(page)
+    /** Page structure only: no message-row parsing, OCR or input readiness. */
+    fun chatPageStructure(page: PageSnapshot): ChatPageStructure? = MomoMessages.chatPageStructure(page)
 
     fun parse(page: PageSnapshot): MessageObservation = MomoMessages.parse(page)
 

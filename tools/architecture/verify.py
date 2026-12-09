@@ -203,7 +203,7 @@ def execution_public_symbols(path, source):
                                         "ContentQuality", "TokenKind", "TokenSource", "ProjectionStatus", "OcrBatchStatus",
                                         "OcrFailure", "RowStatus", "ObservationStatus", "MessageObservationId",
                                         "MessageToken", "OcrRegionRead", "OcrLineEvidence", "MessageOcrEvidence",
-                                        "MessageRow", "MessageObservation"},
+                                        "MessageRow", "MessageObservation", "ChatPageStructure"},
     }.get(path, set())
     exported = set(re.findall(
         r"^(?:(?:public|open|abstract|sealed|data|enum|annotation|value|final|suspend|inline|tailrec|operator|infix|lateinit|const|expect|actual)\s+)*"

@@ -266,11 +266,20 @@ class PublicTransactionTest {
     }
 
     @Test fun chatIdentityIsIndependentOfComposerAndActualLatestEvidence() {
-        fun chat(forward: Boolean?, title: String = "目标") : PageSnapshot {
+        fun chat(forward: Boolean?, title: String = "目标", text: String = "原消息") : PageSnapshot {
             val header = node("appbar_id", "FrameLayout", children = listOf(node("toolbar_id", "ViewGroup",
                 children = listOf(node("chat_user_name", "TextView", ScreenBounds(60, 10, 280, 60), title)))))
+            val body = node("message_tv_layouttextview", "TextView", ScreenBounds(100, 120, 300, 160), text)
+            val payload = node("message_layout_messagecontainer", "RelativeLayout", ScreenBounds(90, 110, 310, 170),
+                children = listOf(body))
+            val content = node("message_content_layout", "RelativeLayout", ScreenBounds(0, 100, 400, 180),
+                children = listOf(payload))
+            val incoming = node("message_iv_avatar_container", "RelativeLayout", ScreenBounds(10, 110, 70, 170))
+            val message = node("message_root", "RelativeLayout", ScreenBounds(0, 100, 400, 180),
+                children = listOf(content, incoming))
             val list = node("message_chat_recycler_view", "RecyclerView", ScreenBounds(0, 80, 400, 680),
-                scroll = true, forward = forward, backward = true, className = "androidx.recyclerview.widget.RecyclerView")
+                scroll = true, forward = forward, backward = true, className = "androidx.recyclerview.widget.RecyclerView",
+                children = listOf(message))
             val editor = node("editor_layout", "LinearLayout", children = listOf(
                 node("message_ed_msgeditor", "EditText", ScreenBounds(20, 700, 330, 760), editable = true),
                 node("message_btn_openemotes", "ImageView", ScreenBounds(340, 700, 380, 760))))
@@ -296,12 +305,24 @@ class PublicTransactionTest {
         assertFalse(surface.matchesOrigin("另一个人", 1, setOf("old-message")))
         assertFalse(surface.matchesOrigin("目标", 2, setOf("old-message")))
         assertTrue(surface.matchesOrigin("目标", null, emptySet()))
-        // The page can be returned to without old text; known target evidence may still
-        // restrict input/send. Neither a changed title nor a different window proves a write.
-        assertFalse(surface.matchesMessageTarget("目标", 1, setOf("old-message")))
-        assertTrue(surface.matchesMessageTarget("目标", 1, emptySet()))
-        assertFalse(surface.matchesMessageTarget("目标", 2, emptySet()))
-        assertFalse(surface.matchesMessageTarget("另一个人", 1, emptySet()))
+        // Ordinary message changes do not revoke an established same-window target.
+        // Neither a different title nor a different window proves a write.
+        assertTrue(surface.matchesMessageTarget("目标", 1))
+        val original = checkNotNull(chatSurface(chat(false)))
+        val changed = checkNotNull(chatSurface(chat(false, text = "新消息")))
+        assertTrue(original.anchors.isNotEmpty())
+        assertTrue(changed.anchors.isNotEmpty())
+        assertTrue(original.anchors.intersect(changed.anchors).isEmpty())
+        assertTrue(changed.matchesMessageTarget("目标", original.windowId))
+        assertFalse(changed.matchesOrigin("目标", 2, original.anchors))
+        assertFalse(surface.matchesMessageTarget("目标", 2))
+        assertFalse(surface.matchesMessageTarget("另一个人", 1))
+        assertFalse(checkNotNull(chatSurface(chat(false, "另一个人"))).matchesMessageTarget("目标", 1))
+        val duplicateTitle = page(node("", "FrameLayout", children = listOf(title, title, editor)))
+        assertNull(checkNotNull(chatSurface(duplicateTitle)).title)
+        val duplicateList = page(node("", "FrameLayout", children = listOf(title, avatar, list, list)))
+        assertFalse(checkNotNull(chatSurface(duplicateList)).atLatest)
+        assertNull(chatSurface(noComposer.copy(partialReason = ReadRejection.BUDGET_NODES)))
         assertNull(chatSurface(page(node("", "FrameLayout", children = listOf(title)))))
         assertNull(chatSurface(profile()))
     }

@@ -53,14 +53,12 @@ class ConversationEntry(
 internal fun normalizedName(text: String) = Normalizer.normalize(text.trim(), Normalizer.Form.NFC).replace(Regex("\\s+"), " ")
 
 internal class ChatSurface(
-    val tree: PageTree,
+    private val page: PageSnapshot,
     val title: String?,
-    private val list: Entry?
+    val atLatest: Boolean
 ) {
-    private val messages by lazy { MessageParser.parse(tree.page) }
-    val atLatest get() = list?.node?.let {
-        it.canScrollForward == false && (it.canScrollBackward == true || !it.scrollable)
-    } == true
+    val windowId get() = page.window.windowId
+    private val messages by lazy { MessageParser.parse(page) }
 
     fun peerAvatar(): ScreenBounds? {
         // Use the parser's exact same-root incoming ownership. Never choose the other side
@@ -70,6 +68,7 @@ internal class ChatSurface(
                 it.directionEvidence == DirectionEvidence.SAME_ROOT_AVATAR &&
                 it.avatarBounds != null
         } ?: return null
+        val tree = PageTree.read(page) ?: return null
         return tree.visible
             .singleOrNull { e ->
                 e.id == "message_iv_userphoto" &&
@@ -98,29 +97,20 @@ internal class ChatSurface(
  * A changed window needs positive overlap in addition to the same title. */
 internal fun ChatSurface.matchesOrigin(name: String, window: Int?, anchors: Set<String>): Boolean =
     title == normalizedName(name) &&
-        (window == null || tree.page.window.windowId == window ||
+        (window == null || windowId == window ||
             (anchors.isNotEmpty() && this.anchors.any { it in anchors }))
 
-/** Known contradictory message evidence must not be treated as a verified send target.
- * Unlike navigation, writes require the verified detail window and any available positive anchors. */
-internal fun ChatSurface.matchesMessageTarget(name: String, window: Int, anchors: Set<String>): Boolean =
-    title == normalizedName(name) && tree.page.window.windowId == window &&
-        (anchors.isEmpty() || this.anchors.any { it in anchors })
+/** Writes stay bound to the verified chat window and title; content freshness belongs
+ * to the message transaction's existing pre-input, pre-send and receipt checks. */
+internal fun ChatSurface.matchesMessageTarget(name: String, window: Int): Boolean =
+    title == normalizedName(name) && windowId == window
 
 internal fun chatSurface(page: PageSnapshot): ChatSurface? {
-    if (!MessageParser.isChatPage(page)) return null
-    val tree = PageTree.read(page) ?: return null
-    val v = tree.visible
-    val title = v.singleOrNull {
-        it.id == "chat_user_name" && it.kind == "TextView" && tree.window.contains(it.node.bounds)
-    }
-    val name = title?.label()?.let(::normalizedName)?.let {
+    val structure = MessageParser.chatPageStructure(page) ?: return null
+    val name = structure.title?.let(::normalizedName)?.let {
         if (it.startsWith("与") && it.endsWith("对话")) it.removePrefix("与").removeSuffix("对话").trim() else it
     }?.takeIf { it.isNotBlank() }
-    val list = v.singleOrNull { it.id == "message_chat_recycler_view" }?.takeIf {
-        it.node.className == "androidx.recyclerview.widget.RecyclerView" && tree.window.contains(it.node.bounds)
-    }
-    return ChatSurface(tree, name, list)
+    return ChatSurface(page, name, structure.atLatest)
 }
 
 enum class ConversationOutcome { SENT, ALREADY_COMPLETED, RETRYABLE, IDENTITY_UNAVAILABLE, SEND_UNKNOWN, FAILED, CANCELLED }
@@ -282,14 +272,13 @@ internal class ConversationTransactionImpl(
                         final = retry("LATEST_POSITION_UNCONFIRMED")
                     } else {
                         val window = page.window.windowId
-                        val anchors = originalAnchors.orEmpty().ifEmpty { checkNotNull(sameChat(page)).anchors }
                         val contact = checkNotNull(contactId)
                         val conversationScope = ConversationScope(MOMO, contact)
                         val target = object : MessageTarget {
                             override val scope = conversationScope
 
                             private fun current(page: PageSnapshot) = chatSurface(page)?.takeIf {
-                                it.matchesMessageTarget(selected.peerName, window, anchors)
+                                it.matchesMessageTarget(selected.peerName, window)
                             }
 
                             override fun parentMatches(page: PageSnapshot) = sameChat(page) != null
