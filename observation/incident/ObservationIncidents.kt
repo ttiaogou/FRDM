@@ -55,6 +55,8 @@ internal class ObservationIncidents {
         wallTimeMillis: Long,
         prior: List<ObservationEvent>
     ): Prepared {
+        // A normal page snapshot is rolling evidence, not a new incident or a scene retry.
+        if (record.eventType == "PAGE_SNAPSHOT" && record.faultClass == null) return Prepared(null) {}
         if (record.faultClass == null && record.cycle?.phase in setOf(
                 ObservationCyclePhase.COMPLETE, ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT
             )

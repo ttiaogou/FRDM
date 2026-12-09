@@ -164,7 +164,17 @@ class Observation internal constructor(
     // a node read or creates another screenshot worker.
     private val screenshotWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
         SynchronousQueue(), { task -> Thread(task, "Freedom-Fault-Screenshot").apply { isDaemon = true } })
-    fun submit(record: ObservationRecord, fault: ObservationFaultRequest? = null): ObservationSubmission {
+    fun submit(
+        record: ObservationRecord,
+        fault: ObservationFaultRequest? = null,
+        nodes: (() -> ObservationFaultNode)? = null
+    ): ObservationSubmission {
+        if (nodes != null) {
+            if (record.eventType != "PAGE_SNAPSHOT" || record.faultClass != null || fault != null ||
+                record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty())
+                return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
+            return pipeline.submit(record, nodeEvidence = { sceneNodes(nodes()) })
+        }
         // A fault declaration and optional scene request are separate.
         // Neither a result, level, exception nor a scene request declares a fault.
         if (fault == null || record.faultClass == null)

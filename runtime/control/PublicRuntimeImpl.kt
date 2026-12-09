@@ -165,7 +165,8 @@ class PublicRuntimeImpl(
                     (owner as? ChildAuthorization)?.parentToken?.takeIf {
                         kind in setOf(RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.CHILD_RESULT_CONSUMED,
                             RuntimeFactKind.CHILD_RESULT_REJECTED)
-                    }?.let(::diagnosticId), childResultStatus, faultConfirmed
+                    }?.let(::diagnosticId), childResultStatus, faultConfirmed,
+                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT }
                 )
             )
         }
@@ -662,6 +663,11 @@ class PublicRuntimeImpl(
                     ++version, expected, before.connectionGeneration, before.configurationGeneration,
                     window, System.nanoTime() / 1_000_000L, nodes, before.windowRevision, partial
                 ).also {
+                    // Every accepted normal read, including a partial tree, is observed once.
+                    // This uses the same immutable evidence returned to the caller.
+                    factLocked(RuntimeFactKind.PAGE_SNAPSHOT,
+                        if (partial == null) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.UNKNOWN,
+                        reason = partial?.name, evidence = it)
                     if (partial == null) {
                         page = it
                         val recovered = lastUnavailable != null

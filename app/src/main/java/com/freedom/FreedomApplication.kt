@@ -202,7 +202,11 @@ class FreedomApplication : Application() {
                 attributes["blocked_visualization"] =
                     "title=${blocked.visualizationTitle};marker=${blocked.visualizationMarker};verified=${blocked.verifiedVisualization}"
             }
-            val cycle = if (fact.businessId != null && fact.taskId != null) {
+            fact.pageSnapshot?.let { snapshot ->
+                // Prefix distinguishes monotonic time from unstructured sensitive numeric text.
+                attributes["captured_elapsed_ms"] = "ms-${snapshot.capturedAtMillis}"
+            }
+            val cycle = if (fact.kind != RuntimeFactKind.PAGE_SNAPSHOT && fact.businessId != null && fact.taskId != null) {
                 val phase = when (fact.kind) {
                     RuntimeFactKind.ADMISSION -> if (fact.outcome == RuntimeFactOutcome.SUCCESS) ObservationCyclePhase.START else ObservationCyclePhase.STEP
                     RuntimeFactKind.OWNERSHIP_RELEASED -> when (fact.roundOutcome) {
@@ -244,6 +248,10 @@ class FreedomApplication : Application() {
                 ObservationFaultRequest(context.occurredAtNanos) { screenshotExecutor ->
                     platform.readFaultScene(context, screenshotExecutor).toObservationScene()
                 }
+            }, nodes = fact.pageSnapshot?.let { snapshot ->
+                // The snapshot is immutable. Conversion and privacy encoding run on the
+                // existing observation writer, not under the runtime authority lock.
+                { snapshot.nodes.toObservationNode() }
             })
         }
         AccessibilityAccess.installDiagnosticSink { fact ->

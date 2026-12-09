@@ -164,6 +164,7 @@ enum class RuntimeFactKind {
     STOPPED,
     PLATFORM_CHANGED,
     PAGE_AVAILABLE,
+    PAGE_SNAPSHOT,
     PAGE_UNAVAILABLE,
     ADMISSION,
     OWNERSHIP_RELEASED,
@@ -209,7 +210,9 @@ data class RuntimeFact(
     val parentTransactionId: String? = null,
     val childResultStatus: ChildResult.Status? = null,
     /** A responsibility owner explicitly confirmed a fault, independent of the outcome. */
-    val faultConfirmed: Boolean = false
+    val faultConfirmed: Boolean = false,
+    /** The detached result of a completed normal read; never a new query capability. */
+    val pageSnapshot: PageSnapshot? = null
 )
 
 /** User-facing run intent only. No business registration or action authority. */

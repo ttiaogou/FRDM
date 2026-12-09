@@ -9,6 +9,7 @@ import com.freedom.observation.api.ObservationExportStatus
 import com.freedom.observation.api.ObservationExportHandle
 import com.freedom.observation.api.ObservationExportResult
 import com.freedom.observation.event.AttachmentAvailability
+import com.freedom.observation.event.ObservationAttachment
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationLevel
@@ -25,6 +26,7 @@ import java.io.Closeable
 import java.io.File
 import java.util.ArrayDeque
 import java.util.UUID
+import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Semaphore
 
@@ -52,7 +54,8 @@ internal class ObservationPipeline(
         val normal: Boolean,
         val contents: Map<String, ByteArray>,
         val encoded: ByteArray,
-        val repeatRecord: ObservationRecord? = null
+        val repeatRecord: ObservationRecord? = null,
+        val nodeEvidence: (() -> ByteArray)? = null
     )
 
     private var payloadBytes = 0L
@@ -93,7 +96,11 @@ internal class ObservationPipeline(
         worker?.start()
     }
 
-    fun submit(record: ObservationRecord, authorizedFaultEvidence: Boolean = false): ObservationSubmission {
+    fun submit(
+        record: ObservationRecord,
+        authorizedFaultEvidence: Boolean = false,
+        nodeEvidence: (() -> ByteArray)? = null
+    ): ObservationSubmission {
         return try {
             val invalid = ObservationCodec.validate(record, submitting = true,
                 authorizedFaultEvidence = authorizedFaultEvidence)
@@ -104,6 +111,10 @@ internal class ObservationPipeline(
             synchronized(lock) {
                 if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
                 val contentSize = record.attachmentContents.values.sumOf { it.size.toLong() }
+                // Detached snapshots are already bounded by the platform read budget.
+                // Keep at most four pending conversions including the in-flight one.
+                val keepNodes = nodeEvidence != null &&
+                    queue.count { it.nodeEvidence != null } + (if (inFlight?.nodeEvidence != null) 1 else 0) < 4
                 val highPriority = record.level.ordinal >= ObservationLevel.ERROR.ordinal ||
                     record.result == com.freedom.observation.event.ObservationResult.FAILURE ||
                     record.exception != null ||
@@ -116,7 +127,7 @@ internal class ObservationPipeline(
                 val repeatRecord = record.takeIf {
                     it.attachments.isEmpty() && it.attachmentContents.isEmpty() && it.incidentEndId == null &&
                         correlation.parentEventId == null &&
-                        it.eventType != "PAGE_FAULT_SCENE" &&
+                        it.eventType != "PAGE_FAULT_SCENE" && it.eventType != "PAGE_SNAPSHOT" &&
                         (it.cycle == null || it.cycle.phase == ObservationCyclePhase.STEP) &&
                         (correlation.transactionId != null || correlation.actionId != null ||
                             correlation.requestId != null || correlation.traceId != null || correlation.generation != null)
@@ -173,7 +184,11 @@ internal class ObservationPipeline(
                             record.attachmentContents
                         ) a
                             .copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "PENDING_PERSISTENCE") else a
-                    },
+                    } + if (nodeEvidence != null) listOf(ObservationAttachment(
+                        "node-tree", "node-tree.json", "application/json", 0,
+                        availability = AttachmentAvailability.NOT_AVAILABLE,
+                        missingReason = if (keepNodes) "PENDING_NODE_ENCODING" else "NODE_QUEUE_LIMIT"
+                    )) else emptyList(),
                     previous?.event?.let { last ->
                         val repeat = last.repeat
                         ObservationRepeat((repeat?.count ?: 1) + 1, repeat?.firstSequence ?: last.sequence,
@@ -192,7 +207,8 @@ internal class ObservationPipeline(
                     repeatRecord = repeatRecord?.takeIf { !preparedIncident.captureScene &&
                         (event.incident == null || event.incident.occurrenceCount > 1) }
                         ?.copy(attributes = record.attributes.toMap(),
-                            exception = record.exception?.copy(frames = record.exception.frames.toList()))
+                            exception = record.exception?.copy(frames = record.exception.frames.toList())),
+                    nodeEvidence = nodeEvidence.takeIf { keepNodes }
                 )
                 if (previous != null) check(queue.remove(previous))
                 if (!queue.offer(pending)) {
@@ -311,7 +327,21 @@ internal class ObservationPipeline(
                     drainedNormally = true
                     break
                 }
-                persistEvent(pending.event, pending.normal, pending.contents, pending.encoded)
+                val node = pending.nodeEvidence
+                if (node == null) persistEvent(pending.event, pending.normal, pending.contents, pending.encoded)
+                else {
+                    val bytes = runCatching { node() }.getOrNull()
+                    val attachment = if (bytes != null && bytes.isNotEmpty() && bytes.size <= 4 * 1024 * 1024) {
+                        val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
+                            .joinToString("") { "%02x".format(it) }
+                        ObservationAttachment("node-tree", "node-tree.json", "application/json", bytes.size.toLong(),
+                            hash, AttachmentAvailability.NOT_AVAILABLE, "PENDING_PERSISTENCE")
+                    } else ObservationAttachment("node-tree", "node-tree.json", "application/json", 0,
+                        availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "NODE_ENCODING_FAILED")
+                    val event = pending.event.copy(attachments = listOf(attachment))
+                    persistEvent(event, pending.normal,
+                        if (attachment.sha256 != null && bytes != null) mapOf("node-tree" to bytes) else emptyMap())
+                }
                 synchronized(lock) {
                     payloadBytes -= pending.contents.values.sumOf { it.size.toLong() };
                     inFlight = null

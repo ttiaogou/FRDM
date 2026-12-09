@@ -167,9 +167,14 @@ class RuntimePageObservationTest {
             await { consumer.pages.isNotEmpty() }
             val first = consumer.pages.last()
             assertEquals(1, facts.count { it.kind == RuntimeFactKind.PAGE_AVAILABLE })
+            assertSame(first, facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageSnapshot)
+            assertEquals(1, source.reads.get())
             source.event()
             await { consumer.pages.last().version > first.version }
             assertEquals(1, facts.count { it.kind == RuntimeFactKind.PAGE_AVAILABLE })
+            assertEquals(2, facts.count { it.kind == RuntimeFactKind.PAGE_SNAPSHOT })
+            assertSame(consumer.pages.last(), facts.last { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageSnapshot)
+            assertEquals(2, source.reads.get())
             val beforeFailure = consumer.pages.last().version
             source.failure = ReadRejection.NO_WINDOW
             source.state = source.state.copy(windowRevision = 2)
@@ -182,6 +187,8 @@ class RuntimePageObservationTest {
             await { consumer.pages.last().version > beforeFailure }
             assertEquals(3L, consumer.pages.last().windowRevision)
             assertEquals(2, facts.count { it.kind == RuntimeFactKind.PAGE_AVAILABLE })
+            assertSame(consumer.pages.last(), facts.last { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.pageSnapshot)
+            assertTrue(facts.filter { it.kind == RuntimeFactKind.PAGE_SNAPSHOT }.all { !it.faultConfirmed && it.faultContext == null })
             assertTrue(facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE && it.reason == ReadRejection.NO_WINDOW.name })
         }
     }
