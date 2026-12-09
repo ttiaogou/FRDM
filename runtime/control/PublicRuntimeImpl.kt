@@ -166,7 +166,19 @@ class PublicRuntimeImpl(
                         kind in setOf(RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.CHILD_RESULT_CONSUMED,
                             RuntimeFactKind.CHILD_RESULT_REJECTED)
                     }?.let(::diagnosticId), childResultStatus, faultConfirmed,
-                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || (context != null && exactPage == it?.version) }
+                    evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || (context != null && exactPage == it?.version) },
+                    faultSeries = "PAGE_SUPPLY".takeIf {
+                        kind == RuntimeFactKind.PAGE_AVAILABLE ||
+                            (kind == RuntimeFactKind.PAGE_UNAVAILABLE && faultConfirmed)
+                    },
+                    // These are actual owner facts, not new deadlines or inferred business recovery.
+                    faultBoundary = when (kind) {
+                        RuntimeFactKind.PAGE_AVAILABLE -> "SERIES_RECOVERED"
+                        RuntimeFactKind.CHILD_RESULT_CONSUMED -> "TRANSACTION_ENDED"
+                        RuntimeFactKind.ACTION_CHANNEL_RELEASED -> "ACTION_ENDED"
+                        RuntimeFactKind.STOPPED -> "RUN_ENDED"
+                        else -> null
+                    }
                 )
             )
         }

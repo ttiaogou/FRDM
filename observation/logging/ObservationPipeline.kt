@@ -120,13 +120,13 @@ internal class ObservationPipeline(
                     record.exception != null ||
                     record.faultClass != null ||
                     record.attributes["scene_state"] == "REQUESTED" ||
-                    record.incidentEndId != null ||
+                    record.incidentEndId != null || record.attributes["fault_boundary"] != null ||
                     record.attachments.any { it.requiresEvidenceRetention() } ||
                     record.eventType == "PAGE_FAULT_SCENE"
                 val correlation = record.correlation
                 val repeatRecord = record.takeIf {
                     it.attachments.isEmpty() && it.attachmentContents.isEmpty() && it.incidentEndId == null &&
-                        correlation.parentEventId == null &&
+                        correlation.parentEventId == null && record.attributes["fault_boundary"] == null &&
                         it.eventType != "PAGE_FAULT_SCENE" && it.eventType != "PAGE_SNAPSHOT" &&
                         (it.cycle == null || it.cycle.phase == ObservationCyclePhase.STEP) &&
                         (correlation.transactionId != null || correlation.actionId != null ||
@@ -220,7 +220,7 @@ internal class ObservationPipeline(
                 sequence = nextSequence
                 preparedIncident.commit()
                 // The authority boundary is already accepted. Generated evidence uses the same bounded queue.
-                for (terminal in incidents.finishRound(event)) {
+                for (terminal in incidents.finishBoundary(event)) {
                     sequence = terminal.sequence
                     val bytes = ObservationCodec.encodeLine(terminal)
                     if (queue.offer(Pending(terminal, false, emptyMap(), bytes))) {

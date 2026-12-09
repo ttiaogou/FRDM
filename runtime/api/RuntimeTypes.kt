@@ -212,7 +212,10 @@ data class RuntimeFact(
     /** A responsibility owner explicitly confirmed a fault, independent of the outcome. */
     val faultConfirmed: Boolean = false,
     /** The detached result of a completed normal read; never a new query capability. */
-    val pageSnapshot: PageSnapshot? = null
+    val pageSnapshot: PageSnapshot? = null,
+    /** Source-declared continuity and collection boundary; never a recovery instruction. */
+    val faultSeries: String? = null,
+    val faultBoundary: String? = null
 )
 
 /** User-facing run intent only. No business registration or action authority. */

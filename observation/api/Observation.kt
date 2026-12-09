@@ -187,12 +187,9 @@ class Observation internal constructor(
     }
 
     private fun observePageFault(original: ObservationRecord, request: ObservationFaultRequest): ObservationSubmission {
-        val key = sceneDigest(listOf(original.correlation.generation, original.correlation.taskId,
-            original.correlation.transactionId, original.eventType, original.reason,
-            original.correlation.windowIdentity, original.attributes["connection_generation"],
-            original.attributes["configuration_generation"], original.attributes["window_revision"]
-        ).joinToString("|").toByteArray(Charsets.UTF_8))
-        val correlation = original.correlation.copy(requestId = key)
+        // A capture is identified by its parent event and incident, not by
+        // overwriting the producer's request identity with a scene hash.
+        val correlation = original.correlation
         val fault = original.copy(
             correlation = correlation,
             attributes = original.attributes + ("scene_state" to "REQUESTED")

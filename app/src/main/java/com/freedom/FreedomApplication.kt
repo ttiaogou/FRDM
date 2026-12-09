@@ -193,6 +193,8 @@ class FreedomApplication : Application() {
             fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
             fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
             fact.childResultStatus?.let { attributes["child_result_status"] = it.name }
+            fact.faultSeries?.let { attributes["fault_series"] = it }
+            fact.faultBoundary?.let { attributes["fault_boundary"] = it }
             fact.obstruction?.let { blocked ->
                 attributes["blocked_window_id"] = blocked.windowId.toString()
                 attributes["blocked_window_type"] = blocked.windowType.toString()
