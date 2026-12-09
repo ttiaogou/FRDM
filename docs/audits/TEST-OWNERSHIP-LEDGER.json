@@ -504,10 +504,10 @@
       "cases": [
         "admissionUsesIndependentWorkspaceFingerprintsNotRowCompleteness",
         "unreadCountUsesOwnedBadgeAndFireCannotCreateUnread",
-        "boundaryNeedsTwoIndependentStableReadObservations",
-        "unknownBadgeAndClippedRowsCannotProveReadBoundary",
+        "readBoundaryImmediatelyReversesEvenAtStartup",
+        "unreadDirectionDoesNotDependOnRowIdentityOrActionability",
         "upperClippedRowDoesNotBlockBoundaryAndIsProcessedWhenExposed",
-        "lowerClippedRowRequiresPositiveReadEvidenceBeforeReversing",
+        "lowerClippedRowUsesOnlyVisibleUnreadEvidenceForDirection",
         "directionEvidenceNeverProvesHistoricalCoverage",
         "physicalBottomFallsBackAndSelectsBottommostUnreadBeforeTop",
         "sameNicknameDifferentRowsAreNotCollapsedAndAmbiguityIsNotCompletion",
