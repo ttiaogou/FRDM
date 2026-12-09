@@ -580,7 +580,7 @@
         "admissionDoesNotRequireTextCardsOrScrollability",
         "homeIdentityDoesNotDependOnNavigationOrListUsability",
         "positiveRegionsExcludeIndependentControlsAndScaleWithEvidence",
-        "cursorAdvancesOnlyAfterReturnAndDoesNotDeduplicateNewViewport",
+        "scheduledClicksRequireReturnAndMayRevisitSameVisibleCard",
         "endRequiresFreshStableForwardEvidenceAndNonemptyList",
         "authorizedScrollWaitsForReceiptAndFreshViewport",
         "completedVisitDoesNotImmediatelyReadmit",

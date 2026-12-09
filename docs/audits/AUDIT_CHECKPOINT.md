@@ -1,6 +1,11 @@
 # Main 检查点
 
-## READ-R2 个人动态接入验证（候选 CI_PENDING）
+## READ-R3 动态首页公共算法接入及旧游标退役（候选 CI_PENDING）
+- 施工基线 `bc28bca686c2982b35590647377f1964c6e69d9b`，R2 CI 48409745122 success；并行 Main `67b3b501b0f2ea4ceeccc072ff97bde32fbdacdd`，不覆盖。
+- 首页一次抽取120000–300000ms，使用单调总时钟（含详情），消费 reading.listPlan；移除 FeedCursor、顺序卡片选择及视口变化后重置。只保留真实底部两次新鲜证据用于禁止已确认不可行的滑动；底部不提前结束轮次。安全区域、选定行实时复核、手势回执/排空、未派发及父子授权保护不变；实际返回失败仅消费时间槽，不宣称成功、不重启轮次。由既有 runtime 唤醒，无独立调度器；到期无新阅读动作，等待实际详情返回与未决动作排空后按原 COMPLETE 释放。R4 才做附近入口导航。
+- 新增唯一直接依赖 :reading，同步现有 A01 精确依赖及公开符号门禁和夹具，不放宽其他依赖或测试；旧游标顺序断言按授权替换为计划时序、允许重访、实际返回及时间到期，保留所有正向识别/遮挡/选定行复核/回执与完成不立即重准入断言。CI_PENDING、真机 NOT_RUN；R4、R5 待执行，Main 不写入。
+
+## READ-R2 个人动态接入验证（CI_PASS）
 - R1 固定提交 `71d86794fcde312f6530e86b93ec51da2c6d0ca9` CI 48408850884 success；Gradle reading/transactions 等全部登记回归已重新执行，Required Gradle test evidence passed；架构、主程序/OCR APK、发布检查成功，CodeQL 按原配置跳过。
 - 复核 PersonalDynamicTransaction 实际消费 listPlan、原业务数量公式、列表时钟、未派发动作保留及新鲜页面授权；原 ProfileTransaction 直接父权及公共详情返回不变。只补强现有 personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot 断言：长时间详情不消耗列表预算、返回后剩余列表时间独立耗尽、返回原资料页并反馈完成；不改生产代码、不增加用例名、不修改门禁。
 - 新增断言 CI_PENDING，真实设备 NOT_RUN；READ-R3 首页接入及旧游标退役待施工，R4 导航及 R5 整合待执行。Main 不写入。
