@@ -114,8 +114,9 @@ internal class DynamicReadingTransaction(
                         result = ChildResult.Status.FAILED
                         returnRequested = true
                     } else {
-                        if (!owns(observed)) return fault(auth, "DYNAMIC_READING_PHASE_CHANGED", page)
-                        if (observed?.kind != phase || (p.kind == Kind.HORIZONTAL && observed.position == null)) {
+                        val surface = observed?.takeIf(::owns)
+                            ?: return fault(auth, "DYNAMIC_READING_PHASE_CHANGED", page)
+                        if (surface.kind != phase || (p.kind == Kind.HORIZONTAL && surface.position == null)) {
                             // Missing local progress evidence is not a failed page identity.
                             if (clock() < deadline) return 250L
                             pending = null
@@ -123,12 +124,12 @@ internal class DynamicReadingTransaction(
                             return finish(auth)
                         }
                         val progressed = if (p.kind == Kind.HORIZONTAL)
-                            observed?.position?.current == p.expectedImage && observed?.position?.total == p.before?.position?.total
-                        else observed?.progress != p.before?.progress
+                            surface.position?.current == p.expectedImage && surface.position?.total == p.before?.position?.total
+                        else surface.progress != p.before?.progress
                         if (status != GestureStatus.NOT_DISPATCHED && progressed) index++
                         else {
                             if (status != GestureStatus.NOT_DISPATCHED && clock() < deadline &&
-                                observed?.bottom != true && !stable(p, page)) return 250L
+                                !surface.bottom && !stable(p, page)) return 250L
                             index++
                         }
                         pending = null

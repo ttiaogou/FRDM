@@ -51,7 +51,6 @@ internal object DynamicReadingPage {
             page.window.packageName != "com.immomo.momo") return null
         val all = page.nodes.walk().toList()
         if (all.any { it.truncated }) return null
-        val visible = all.filter { it.visible() }
         val w = page.window.bounds
         // A selected feed is not a detail. The remaining recognizers use detached
         // structural evidence, without visibility, enabled or geometric predicates.
