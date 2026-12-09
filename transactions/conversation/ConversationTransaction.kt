@@ -182,7 +182,7 @@ internal class ConversationTransactionImpl(
                         it.node === target && tree.usable(it) && it.node.clickable
                     }
                     if (exact == null) {
-                        runtime.reportPageFault(auth, "SELECTED_ROW_NOT_ACTIONABLE")
+                        runtime.reportPageFact(auth, "SELECTED_ROW_NOT_ACTIONABLE", faultConfirmed = false)
                         final = retry("SELECTED_ROW_NOT_ACTIONABLE")
                     } else if (nav.tap(auth, page, exact.node.bounds, entry) == GestureStatus.NOT_DISPATCHED) {
                         final = retry("ENTRY_NOT_DISPATCHED")
@@ -194,6 +194,8 @@ internal class ConversationTransactionImpl(
                     val page = nav.settledTransition(auth, selected.sourceMatches) { sameChat(it) != null }
                         ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
                     if (selected.sourceMatches(page)) {
+                        runtime.reportPageFact(auth, "ENTRY_NO_PROGRESS",
+                            faultConfirmed = entry.status == GestureStatus.COMPLETED)
                         final = retry("ENTRY_NO_PROGRESS")
                     } else {
                         val surface = checkNotNull(sameChat(page))
@@ -310,6 +312,7 @@ internal class ConversationTransactionImpl(
             Thread.currentThread().interrupt()
             return ConversationResult(ConversationOutcome.CANCELLED, "INTERRUPTED")
         } catch (_: RuntimeException) {
+            runCatching { runtime.reportPageFact(auth, "TRANSACTION_EXECUTION_UNCONFIRMED", faultConfirmed = true) }
             return retry("TRANSACTION_EXECUTION_UNCONFIRMED")
         } finally {
             busy.set(false)

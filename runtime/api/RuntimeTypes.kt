@@ -178,6 +178,7 @@ enum class RuntimeFactKind {
     ACTION_CHANNEL_RELEASED,
     ACTION_CANCEL_REQUESTED,
     CALLBACK_FAILED,
+    PAGE_ISSUE,
     PAGE_FAULT
 }
 
@@ -272,9 +273,11 @@ interface PublicRuntime : PageAccess {
         request: GestureIntentRequest
     ): ActionResult
 
-    fun reportPageFault(
+    /** The calling transaction owns the reported fact; a missing page condition is not itself a fault. */
+    fun reportPageFact(
         authorization: OperationAuthorization,
-        reason: String
+        reason: String,
+        faultConfirmed: Boolean
     )
 
     fun gestureCoordinates(

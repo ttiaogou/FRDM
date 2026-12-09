@@ -99,11 +99,13 @@ internal class DynamicReadingTransaction(
                     }
                     feed != null -> {
                         if (!stable(p, page)) return 500L
+                        runtime.reportPageFact(auth, "DYNAMIC_ENTRY_NO_PROGRESS",
+                            faultConfirmed = status == GestureStatus.COMPLETED)
                         pending = null
                         result = ChildResult.Status.FAILED
                         returnRequested = true
                     }
-                    else -> return fault(auth, "DYNAMIC_ENTRY_UNCONFIRMED")
+                    else -> return pageUnconfirmed(auth, "DYNAMIC_ENTRY_UNCONFIRMED")
                 }
                 Kind.VERTICAL, Kind.HORIZONTAL -> {
                     if (feed != null) {
@@ -111,7 +113,7 @@ internal class DynamicReadingTransaction(
                         result = ChildResult.Status.FAILED
                         returnRequested = true
                     } else {
-                        if (!owns(observed) || observed?.kind != phase) return fault(auth, "DYNAMIC_READING_PHASE_CHANGED")
+                        if (!owns(observed) || observed?.kind != phase) return pageUnconfirmed(auth, "DYNAMIC_READING_PHASE_CHANGED")
                         val progressed = if (p.kind == Kind.HORIZONTAL)
                             observed?.position?.current == p.expectedImage && observed?.position?.total == p.before?.position?.total
                         else observed?.progress != p.before?.progress
@@ -140,7 +142,7 @@ internal class DynamicReadingTransaction(
                         result = ChildResult.Status.FAILED
                         returnRequested = true
                     }
-                    else -> return fault(auth, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED")
+                    else -> return pageUnconfirmed(auth, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED")
                 }
             }
         }
@@ -161,13 +163,13 @@ internal class DynamicReadingTransaction(
             returnRequested = true
             return finish(auth)
         }
-        val surface = observed?.takeIf(::owns) ?: return fault(auth, "DYNAMIC_DETAIL_UNCONFIRMED")
+        val surface = observed?.takeIf(::owns) ?: return pageUnconfirmed(auth, "DYNAMIC_DETAIL_UNCONFIRMED")
         if (surface.kind == ReadingKind.VIDEO) {
             returnRequested = true
             return finish(auth)
         }
         if (phase == null && !plan(auth, page, surface)) return null
-        if (phase != surface.kind) return fault(auth, "DYNAMIC_READING_PHASE_CHANGED")
+        if (phase != surface.kind) return pageUnconfirmed(auth, "DYNAMIC_READING_PHASE_CHANGED")
         if (surface.bottom) index = actions.size
         val now = clock()
         if (now >= deadline) {
@@ -273,8 +275,8 @@ internal class DynamicReadingTransaction(
         return if (runtime.completeChild(auth, page.version, ChildResult(result, true))) 500L else null
     }
 
-    private fun fault(auth: ChildAuthorization, code: String): Long? {
-        runtime.reportPageFault(auth, code)
+    private fun pageUnconfirmed(auth: ChildAuthorization, code: String): Long? {
+        runtime.reportPageFact(auth, code, faultConfirmed = false)
         return null
     }
 

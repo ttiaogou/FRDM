@@ -441,7 +441,7 @@ class DynamicFeedTest {
                     active = false
                     true
                 }
-                "reportPageFault" -> Unit
+                "reportPageFact" -> Unit
                 else -> error("Unexpected detail runtime call")
             }
         } as PublicRuntime

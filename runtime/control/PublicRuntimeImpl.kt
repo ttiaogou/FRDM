@@ -171,9 +171,10 @@ class PublicRuntimeImpl(
         }
     }
 
-    override fun reportPageFault(
+    override fun reportPageFact(
         authorization: OperationAuthorization,
-        reason: String
+        reason: String,
+        faultConfirmed: Boolean
     ) {
         if (!reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
         synchronized(lock) {
@@ -185,8 +186,12 @@ class PublicRuntimeImpl(
             // Source provenance is not write permission. A late report cannot claim
             // another transaction's current page.
             val evidence = page?.takeIf { currentAuthorizationLocked() === authorization }
-            factLocked(RuntimeFactKind.PAGE_FAULT, RuntimeFactOutcome.FAILURE, reason,
-                evidence = evidence, owner = authorization, missing = true, faultConfirmed = true)
+            factLocked(
+                if (faultConfirmed) RuntimeFactKind.PAGE_FAULT else RuntimeFactKind.PAGE_ISSUE,
+                if (faultConfirmed) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN,
+                reason, evidence = evidence, owner = authorization,
+                missing = faultConfirmed, faultConfirmed = faultConfirmed
+            )
         }
     }
 

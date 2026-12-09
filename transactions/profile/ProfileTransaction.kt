@@ -189,7 +189,7 @@ internal class ProfileTransaction(
                     val source = nav.read(auth, origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     val target = avatar(source)
                     if (target == null) {
-                        runtime.reportPageFault(auth, "PROFILE_AVATAR_UNAVAILABLE")
+                        runtime.reportPageFact(auth, "PROFILE_AVATAR_UNAVAILABLE", faultConfirmed = false)
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else if (nav.tap(auth, source, target, entry) == GestureStatus.NOT_DISPATCHED) {
                         readout = ProfileResult(ProfileOutcome.MISSING)
@@ -210,7 +210,7 @@ internal class ProfileTransaction(
                         if (found.value == null && !found.conflict && !scroll.submitted) {
                             val viewport = profileViewport(surface)
                             if (viewport == null) {
-                                runtime.reportPageFault(auth, "PROFILE_VIEWPORT_UNAVAILABLE")
+                                runtime.reportPageFact(auth, "PROFILE_VIEWPORT_UNAVAILABLE", faultConfirmed = false)
                             } else {
                                 if (nav.swipeUp(auth, current, viewport, scroll) == GestureStatus.NOT_DISPATCHED)
                                     return ProfileResult(ProfileOutcome.RETRYABLE)
@@ -234,7 +234,7 @@ internal class ProfileTransaction(
             }
             val result = checkNotNull(readout)
             if (result.outcome in setOf(ProfileOutcome.CONFLICT, ProfileOutcome.MISSING))
-                runCatching { runtime.reportPageFault(auth, "PROFILE_ID_" + result.outcome.name) }
+                runCatching { runtime.reportPageFact(auth, "PROFILE_ID_" + result.outcome.name, faultConfirmed = false) }
             val returned = nav.returnTo(
                 auth, ReturnSource.PROFILE, back,
                 { it.window.windowId == profileWindow && profileSurface(it) != null }, origin
@@ -252,6 +252,7 @@ internal class ProfileTransaction(
             Thread.currentThread().interrupt()
             return ProfileResult(ProfileOutcome.CANCELLED)
         } catch (_: RuntimeException) {
+            runCatching { runtime.reportPageFact(auth, "PROFILE_EXECUTION_EXCEPTION", faultConfirmed = true) }
             return ProfileResult(ProfileOutcome.RETRYABLE)
         } finally {
             busy.set(false)

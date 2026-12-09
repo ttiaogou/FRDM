@@ -128,7 +128,7 @@ class RuntimePageObservationTest {
                 nodeEntered.countDown()
                 assertTrue(screenshotEntered.await(2, TimeUnit.SECONDS))
             }
-            runtime.reportPageFault(lease, "TEST_FAULT")
+            runtime.reportPageFact(lease, "TEST_FAULT", faultConfirmed = true)
             val worker = Executors.newSingleThreadExecutor()
             val scene = try {
                 source.readFaultScene(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext), worker)
