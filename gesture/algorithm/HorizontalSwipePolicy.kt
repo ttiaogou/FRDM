@@ -21,12 +21,13 @@ internal object HorizontalSwipePolicy {
 
         fun safeY(y: Float) = y.coerceIn(config.minY, config.maxY)
 
-        val startY = safeY(
-            config.baseY + random.range(-config.verticalJitterRange, config.verticalJitterRange)
+        val startY = random.range(
+            maxOf(config.minY, config.baseY - config.verticalJitterRange),
+            minOf(config.maxY, config.baseY + config.verticalJitterRange)
         )
-        val endY = safeY(
-            startY + random.range(-config.verticalJitterRange * 0.5f, config.verticalJitterRange * 0.5f)
-        )
+        val endJitter = minOf(24f, config.verticalJitterRange * 0.5f)
+        val endY = random.range(maxOf(config.minY, startY - endJitter),
+            minOf(config.maxY, startY + endJitter))
         val (rawStartX, rawEndX) = when (config.direction) {
             HorizontalDirection.LEFT_TO_RIGHT -> {
                 val sx = random.range(config.minX, config.maxX - config.minSwipeDistance)

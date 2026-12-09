@@ -594,7 +594,8 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { true })
             listener!!.onReceiptWaitStarted("unrelated-action", 9999L)
             listener!!.onReceiptWaitStarted(request.id, 3100L)
-            listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
+            listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED,
+                generatedStart = 17.5f to 18f, generatedEnd = 19f to 18.25f))
             listener!!.onReceiptWaitStarted(request.id, 9999L)
             listener!!.onDrained(request.id)
             await { child.version() > before && child.receipts.size == 1 }
@@ -634,7 +635,11 @@ class RuntimeAuthorizationTest {
                 assertEquals(100L, fact.gestureDurationMs)
             }
             assertNull(submitted.gestureStatus)
+            assertNull(submitted.generatedGestureStart)
+            assertNull(dispatched.generatedGestureEnd)
             assertEquals(GestureStatus.COMPLETED, receipt.gestureStatus)
+            assertEquals(17.5f to 18f, receipt.generatedGestureStart)
+            assertEquals(19f to 18.25f, receipt.generatedGestureEnd)
             val unknownReceipt = facts.last { it.kind == RuntimeFactKind.ACTION_RESULT }
             assertEquals(GestureStatus.UNKNOWN, unknownReceipt.gestureStatus)
             assertEquals("platform_callback_timeout", unknownReceipt.gestureReason)

@@ -60,7 +60,18 @@ class GestureStandaloneTest {
         try {
             assertTrue(engine.submit(request()) { result[0] = it; done.countDown() })
             assertTrue("terminal receipt missing", done.await(5, TimeUnit.SECONDS))
-            return result[0]!! to calls.get()
+            val receipt = requireNotNull(result[0])
+            val spec = visual.shown?.gesture
+            if (spec != null) {
+                val start = (spec.commands.first() as GesturePathCommand.MoveTo).point
+                val end = (spec.commands.last() as GesturePathCommand.LineTo).point
+                assertEquals(start.x to start.y, receipt.generatedStart)
+                assertEquals(end.x to end.y, receipt.generatedEnd)
+            } else {
+                assertNull(receipt.generatedStart)
+                assertNull(receipt.generatedEnd)
+            }
+            return receipt to calls.get()
         } finally { engine.close() }
     }
 
@@ -120,6 +131,42 @@ class GestureStandaloneTest {
                     p.x in 50f..1000f && p.y in 100f..1700f }
             }
         })
+    }
+
+    @Test fun horizontalPagingCompilerReservesEdgesAndSamplesMiddleBand() {
+        val viewport = ScreenRect(0, 100, 1080, 1700)
+        val coordinates = GestureExecutionContext(metrics.toGestureCoordinateContext())
+        val validator = GesturePolicyValidator { metrics }
+        fun compile(bounds: ScreenRect, direction: HorizontalPagingDirection, seed: Int): GestureCommandCompilationResult {
+            val request = GestureIntentRequest("paging", GestureIntent.HorizontalPagingSwipe(bounds, direction), coordinates)
+            val validated = validator.validateRequest(request) as GestureRequestValidationResult.Accepted
+            val decision = requireNotNull(GesturePolicyManager(DefaultGesturePolicySettingsProvider, Random(seed)).select(request))
+            return GestureCommandCompiler({ metrics }, Random(seed)).compile(validated.request, decision)
+        }
+        for (direction in HorizontalPagingDirection.entries) {
+            val starts = mutableListOf<Float>()
+            repeat(96) { seed ->
+                val command = (compile(viewport, direction, seed) as GestureCommandCompilationResult.Compiled).command
+                val region = command.validationRegion
+                assertEquals(96f, region.left, 0f)
+                assertEquals(983f, region.right, 0f)
+                val start = (command.gesture.commands.first() as GesturePathCommand.MoveTo).point
+                val end = (command.gesture.additionalStrokes.last().commands.last() as GesturePathCommand.CubicTo).end
+                assertTrue(start.x in region.left..region.right && end.x in region.left..region.right)
+                val startMinY = maxOf(region.top + (region.bottom - region.top) * .35f, 1920f * .35f)
+                val startMaxY = minOf(region.top + (region.bottom - region.top) * .65f, 1920f * .65f)
+                assertTrue(start.y in startMinY..startMaxY)
+                assertTrue(kotlin.math.abs(end.y - start.y) <= 24.001f)
+                val dx = if (direction == HorizontalPagingDirection.LEFT) start.x - end.x else end.x - start.x
+                assertTrue(dx >= maxOf(260f, (region.right - region.left) * .80f))
+                starts += start.y
+            }
+            assertTrue(starts.max() - starts.min() > 300f)
+        }
+        assertTrue(compile(ScreenRect(0, 100, 1080, 300), HorizontalPagingDirection.LEFT, 3)
+            is GestureCommandCompilationResult.Rejected)
+        assertTrue(compile(ScreenRect(100, 500, 300, 1300), HorizontalPagingDirection.RIGHT, 3)
+            is GestureCommandCompilationResult.Rejected)
     }
 
     @Test fun deviceCalibrationProducesBoundedNumericResult() {
@@ -197,8 +244,9 @@ class GestureStandaloneTest {
                 return GestureSubmission.ACCEPTED
             }
         }
+        val visual = Visual(true)
         val engine = GestureEngine(
-            { metrics }, port, Visual(true), GestureRequestGuard { _, _, index, action ->
+            { metrics }, port, visual, GestureRequestGuard { _, _, index, action ->
                 stages += index
                 action()
             }, DefaultGesturePolicySettingsProvider, Random(7)
@@ -209,7 +257,13 @@ class GestureStandaloneTest {
             ))
             assertTrue(engine.submit(swipe) { results.add(it); done.countDown() })
             assertTrue(done.await(8, TimeUnit.SECONDS))
-            assertEquals(GestureStatus.COMPLETED, results.single().status)
+            val receipt = results.single()
+            assertEquals(GestureStatus.COMPLETED, receipt.status)
+            val spec = requireNotNull(visual.shown).gesture
+            val start = (spec.commands.first() as GesturePathCommand.MoveTo).point
+            val end = (spec.additionalStrokes.last().commands.last() as GesturePathCommand.CubicTo).end
+            assertEquals(start.x to start.y, receipt.generatedStart)
+            assertEquals(end.x to end.y, receipt.generatedEnd)
             assertTrue(stages.size > 1)
             assertEquals(stages.indices.toList(), stages.toList())
         } finally { engine.close() }

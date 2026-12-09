@@ -56,14 +56,25 @@ class ReadingPolicyTest {
                         check(turn.expectedIndex in 1..total)
                         check(turn.expectedIndex == previous + if (turn.direction == ImageDirection.LEFT) 1 else -1)
                         previous = turn.expectedIndex
-                        visited += previous
+                        check(visited.add(previous))
                     }
+                    check(plan.turns.map { it.direction }.distinct().size <= 1)
+                    if (total - current > current - 1) check(plan.turns.all { it.direction == ImageDirection.LEFT })
+                    if (total - current < current - 1) check(plan.turns.all { it.direction == ImageDirection.RIGHT })
                     check(visited.size == plan.targetImages)
+                    check(plan.targetImages <= 1 + maxOf(total - current, current - 1))
                     checkSchedule(plan.totalMs, plan.turns.map { it.timing })
                     if (total == 1) check(plan.turns.isEmpty() && plan.totalMs in 2_000..4_000)
                 }
             }
         }
+        val left = ReadingPolicy.imagePlan(ImagePosition(2, 7), 300, Random(4))
+        check(left.turns.isNotEmpty() && left.turns.all { it.direction == ImageDirection.LEFT })
+        val last = ReadingPolicy.imagePlan(ImagePosition(9, 9), 300, Random(4))
+        check(last.turns.isNotEmpty() && last.turns.all { it.direction == ImageDirection.RIGHT })
+        val middle = (0..99).map { ReadingPolicy.imagePlan(ImagePosition(4, 7), 300, Random(it)) }
+        check(middle.mapNotNull { it.turns.firstOrNull()?.direction }.toSet() == ImageDirection.entries.toSet())
+        check(middle.all { it.targetImages <= 4 })
         val limited = ReadingPolicy.imagePlan(ImagePosition(2, 9), Long.MAX_VALUE, Random(4))
         check(limited.targetImages == 1 && limited.turns.isEmpty())
         check(runCatching { ImagePosition(0, 1) }.isFailure)

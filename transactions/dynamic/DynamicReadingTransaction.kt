@@ -157,9 +157,15 @@ internal class DynamicReadingTransaction(
                                     "DYNAMIC_${p.kind.name}_NO_PROGRESS", faultConfirmed = true)
                             }
                         }
-                        // A dispatched or unresolved action occupies its time slot, not a
-                        // successful page turn. Never replay it to make up missing progress.
-                        index++
+                        // A changed image outside the intended adjacent turn is not a
+                        // confirmed reading progression. Do not risk revisiting images.
+                        if (p.kind == Kind.HORIZONTAL && !progressed && surface.position != p.before?.position) {
+                            index = actions.size
+                        } else {
+                            // A dispatched or unresolved action occupies its time slot, not
+                            // a successful page turn. Never replay it to make up missing progress.
+                            index++
+                        }
                         pending = null
                     }
                 }
@@ -247,12 +253,12 @@ internal class DynamicReadingTransaction(
         if (next.direction != null) {
             val pos = surface.position ?: return minOf(250L, deadline - now)
             if (pos.total == 1) return (deadline - now).coerceAtLeast(1L)
-            // A scheduled direction is a preference, not evidence of a previously
-            // reached image. Bind the next adjacent target to the actual current page.
-            val left = when (pos.current) {
-                1 -> true
-                pos.total -> false
-                else -> next.direction == ImageDirection.LEFT
+            // Keep the planned direction, but bind the adjacent target to the live
+            // image index. Crossing the terminal image can open another page.
+            val left = next.direction == ImageDirection.LEFT
+            if ((left && pos.current == pos.total) || (!left && pos.current == 1)) {
+                index = actions.size
+                return (deadline - now).coerceAtLeast(1L)
             }
             val expected = pos.current + if (left) 1 else -1
             val direction = if (left) HorizontalPagingDirection.LEFT else HorizontalPagingDirection.RIGHT

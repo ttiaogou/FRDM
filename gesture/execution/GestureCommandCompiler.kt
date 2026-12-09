@@ -215,7 +215,11 @@ internal class GestureCommandCompiler(
                 )
             }
             is GestureIntent.HorizontalPagingSwipe -> {
-                val viewport = intersect(intent.viewport, systemGestureSafeBounds, systemGestureSafeBounds) ?: return null
+                // Reserve extra lateral clearance for image paging, without changing other gestures.
+                val edge = ceil(48f * metrics.density).toInt()
+                val pagingBounds = ScreenRect(edge, systemGestureSafeBounds.top,
+                    metrics.widthPixels - edge, systemGestureSafeBounds.bottom)
+                val viewport = intersect(intent.viewport, systemGestureSafeBounds, pagingBounds) ?: return null
                 compileHorizontalPagingSwipe(
                     request.id, request.description, viewport, intent.direction,
                     policyDecision, request.executionContext
@@ -249,12 +253,18 @@ internal class GestureCommandCompiler(
         executionContext: com.freedom.core.accessibility.gesture.GestureExecutionContext
     ): GestureCommand? {
         val region = GestureGeometryPolicy.validationRegion(viewport) ?: return null
+        val height = region.bottom - region.top
+        val screenHeight = executionContext.coordinateContext.heightPixels
+        val startMinY = maxOf(region.top + height * .35f, screenHeight * .35f)
+        val startMaxY = minOf(region.top + height * .65f, screenHeight * .65f)
+        if (startMaxY <= startMinY) return null
         val config = HorizontalSwipeConfig(
             direction = if (direction == HorizontalPagingDirection.RIGHT)
                 HorizontalDirection.LEFT_TO_RIGHT else HorizontalDirection.RIGHT_TO_LEFT,
             minX = region.left, maxX = region.right,
             minY = region.top, maxY = region.bottom,
-            baseY = region.top + (region.bottom - region.top) / 2f
+            baseY = (startMinY + startMaxY) / 2f,
+            verticalJitterRange = (startMaxY - startMinY) / 2f
         )
         // Image paging needs a substantial displacement across the safe viewport.
         // Preserve the independent policy's absolute minimum for narrow regions.

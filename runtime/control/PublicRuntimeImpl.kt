@@ -272,7 +272,9 @@ class PublicRuntimeImpl(
                         else -> null
                     },
                     gestureStatus = gestureResult?.status,
-                    gestureReason = gestureResult?.reason?.takeIf { it.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,95}")) }
+                    gestureReason = gestureResult?.reason?.takeIf { it.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,95}")) },
+                    generatedGestureStart = gestureResult?.generatedStart,
+                    generatedGestureEnd = gestureResult?.generatedEnd
                 )
             )
         }

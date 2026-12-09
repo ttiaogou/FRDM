@@ -105,28 +105,20 @@ object ReadingPolicy {
             else random.nextDouble(minimumFraction, maximumFraction)
         val desired = ceil(count * fraction).toInt().coerceIn(1, minOf(count, 8))
         val total = (1..desired).sumOf { random.nextLong(minimumMs, maximumMs + 1) }
-        // Choose a direction with sufficient remaining pages when possible. If neither
-        // side suffices, cross already viewed indices without counting them again.
+        // Choose the side with more unread images. Stop at that boundary, never
+        // reverse across already viewed pages to fill the planned count.
         val left = count - position.current
         val right = position.current - 1
-        val need = desired - 1
-        val first = when {
-            left >= need && right >= need -> if (random.nextBoolean()) ImageDirection.LEFT else ImageDirection.RIGHT
-            left >= need -> ImageDirection.LEFT
-            right >= need -> ImageDirection.RIGHT
-            left <= right -> ImageDirection.LEFT
+        val direction = when {
+            left > right -> ImageDirection.LEFT
+            right > left -> ImageDirection.RIGHT
+            random.nextBoolean() -> ImageDirection.LEFT
             else -> ImageDirection.RIGHT
         }
-        var index = position.current
-        var direction = first
-        val seen = mutableSetOf(index)
-        val steps = mutableListOf<Pair<ImageDirection, Int>>()
-        while (seen.size < desired) {
-            if (direction == ImageDirection.LEFT && index == count) direction = ImageDirection.RIGHT
-            else if (direction == ImageDirection.RIGHT && index == 1) direction = ImageDirection.LEFT
-            index += if (direction == ImageDirection.LEFT) 1 else -1
-            steps += direction to index
-            seen += index
+        val available = if (direction == ImageDirection.LEFT) left else right
+        val step = if (direction == ImageDirection.LEFT) 1 else -1
+        val steps = List(minOf(desired - 1, available)) { i ->
+            direction to position.current + (i + 1) * step
         }
         val timings = schedule(total, steps.size, swipeDurationMs, random)
         val turns = timings.zip(steps) { timing, (dir, destination) -> ImageTurn(dir, destination, timing) }

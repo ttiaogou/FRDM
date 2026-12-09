@@ -8,6 +8,7 @@ import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.HorizontalPagingDirection
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureResult
 import com.freedom.gesture.api.GestureStatus
@@ -372,6 +373,31 @@ class DynamicReadingTest {
         h.now += 60_000L
         h.advance()
         check(h.swipes().size == 2)
+    }
+
+    @Test fun imageReadingKeepsEntryDirectionAndStopsAtLiveBoundary() {
+        for ((entry, terminal, direction) in listOf(
+            Triple(2, 9, HorizontalPagingDirection.LEFT),
+            Triple(9, 1, HorizontalPagingDirection.RIGHT)
+        )) {
+            val h = DetailHarness("image-rich")
+            var current = entry
+            h.modifyDetail = { root -> root.transform { node ->
+                if (node.viewId?.endsWith("/include_feed_tv_index") == true) node.copyNode(text = "$current/9")
+                else if (node.viewId?.endsWith("/include_feed_tv_comment") == true) node.copyNode(text = "评论")
+                else node
+            } }
+            h.advance()
+            h.advanceUntilSwipes(1)
+            check((h.swipes().single().intent as GestureIntent.HorizontalPagingSwipe).direction == direction)
+            // The live index unexpectedly reaches the end; never reverse or cross it.
+            current = terminal
+            repeat(100) {
+                if (h.outcome == null) h.now += h.advance() ?: 500L
+            }
+            check(h.swipes().size == 1)
+            check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        }
     }
 
     @Test fun changedTargetReportsFailureWithoutDispatchAndTemporaryAbsenceDoesNotFail() {

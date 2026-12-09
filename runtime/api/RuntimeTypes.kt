@@ -241,7 +241,9 @@ data class RuntimeFact(
     val gestureBounds: ScreenBounds? = null,
     val gestureDurationMs: Long? = null,
     val gestureStatus: com.freedom.gesture.api.GestureStatus? = null,
-    val gestureReason: String? = null
+    val gestureReason: String? = null,
+    val generatedGestureStart: Pair<Float, Float>? = null,
+    val generatedGestureEnd: Pair<Float, Float>? = null
 )
 
 /** User-facing run intent only. No business registration or action authority. */

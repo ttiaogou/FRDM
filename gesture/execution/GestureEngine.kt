@@ -238,7 +238,20 @@ internal class GestureEngine(
         reason: String,
         faultConfirmed: Boolean = false
     ) {
-        runCatching { entry.listener.onResult(GestureResult(entry.request.id, status, reason, faultConfirmed)) }
+        val spec = entry.command?.gesture
+        val start = (spec?.commands?.firstOrNull() as? GesturePathCommand.MoveTo)?.point
+        val last = (spec?.additionalStrokes?.lastOrNull()?.commands ?: spec?.commands)?.lastOrNull()
+        val end = when (last) {
+            is GesturePathCommand.MoveTo -> last.point
+            is GesturePathCommand.LineTo -> last.point
+            is GesturePathCommand.CubicTo -> last.end
+            null -> null
+        }
+        runCatching {
+            entry.listener.onResult(GestureResult(entry.request.id, status, reason, faultConfirmed,
+                generatedStart = start?.let { it.x to it.y },
+                generatedEnd = end?.let { it.x to it.y }))
+        }
     }
 
     override fun cancel(id: String): Boolean =
