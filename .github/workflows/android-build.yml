@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main, 'work/runtime-observation-p1-integration-20261210']
+    branches: [main]
   workflow_dispatch:
 
 permissions:
