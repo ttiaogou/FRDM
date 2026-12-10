@@ -34,8 +34,12 @@ internal object MessageVisualOcr {
         authorization: OperationAuthorization,
         ocr: OcrRecognition,
         previous: MessageObservation?,
-        callerCurrent: () -> Boolean
+        callerCurrent: () -> Boolean,
+        onRecognition: (Int, String) -> Unit
     ): MessageObservation {
+        fun fact(row: Int, reason: String) {
+            runCatching { onRecognition(row, reason) }
+        }
         val candidates = native.rows.filter { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null }
         val deadline = SystemClock.elapsedRealtime() + BATCH_MS
 
@@ -103,6 +107,7 @@ internal object MessageVisualOcr {
                             Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
                         try {
                             val correlation = listOf("message", native.id.generation, native.id.version, row.rowIndex).joinToString("-")
+                            fact(row.rowIndex, if (rect == full) "OCR_REQUEST_FULL" else "OCR_REQUEST_REGION")
                             return ocr.recognize(
                                 image, correlationId = correlation,
                                 requestDeadlineElapsedMs = deadline, diagnosticScope = authorization.diagnosticWaitScope
@@ -116,8 +121,13 @@ internal object MessageVisualOcr {
                     val pixels = ContentSeparation.Pixels(crop.width, crop.height, values)
                     val digest = cropDigest(pixels, frame.windowIsolated)
                     fingerprint = digest
-                    reusableProjection(native, row, previous, digest)
-                        ?: ContentSeparation.project(pixels, recognize(full), ::recognize)
+                    val reused = reusableProjection(native, row, previous, digest) { reason ->
+                        fact(row.rowIndex, reason)
+                    }
+                    if (reused != null) {
+                        fact(row.rowIndex, "OCR_REUSED")
+                        reused
+                    } else ContentSeparation.project(pixels, recognize(full), ::recognize)
                 } catch (
                     _: Exception
                 ) {
@@ -197,27 +207,43 @@ internal object MessageVisualOcr {
         native: MessageObservation,
         row: MessageRow,
         previous: MessageObservation?,
-        digest: String
+        digest: String,
+        onRejection: (String) -> Unit = {}
     ): Projection? {
-        if (previous == null || previous.ocrStatus == OcrBatchStatus.STALE ||
-            previous.id.generation != native.id.generation ||
+        fun rejected(reason: String): Projection? {
+            onRejection(reason)
+            return null
+        }
+        if (previous == null) return rejected("OCR_REUSE_NO_PREVIOUS")
+        if (previous.ocrStatus == OcrBatchStatus.STALE) return rejected("OCR_REUSE_PREVIOUS_STALE")
+        if (previous.id.generation != native.id.generation ||
             previous.id.connection != native.id.connection ||
             previous.id.configuration != native.id.configuration ||
-            previous.id.windowId != native.id.windowId ||
-            previous.id.version >= native.id.version
-        ) return null
+            previous.id.windowId != native.id.windowId
+        ) return rejected("OCR_REUSE_SCOPE_CHANGED")
+        if (previous.id.version >= native.id.version) return rejected("OCR_REUSE_NOT_NEWER")
+        var reason = "OCR_REUSE_ROW_MISSING"
+        var matches = 0
         val prior = previous.rows.singleOrNull {
-            it.rowIndex == row.rowIndex &&
-                it.visualIdentity == row.visualIdentity &&
-                it.direction == row.direction &&
-                it.directionEvidence == row.directionEvidence &&
-                it.ocrRegion == row.ocrRegion &&
-                it.cropDigest == digest &&
-                it.structureConfirmed && row.structureConfirmed &&
-                it.quality == ContentQuality.VERIFIED &&
-                it.projectionStatus == ProjectionStatus.COMPLETE
-        } ?: return null
-        val evidence = prior.ocrEvidence?.takeIf { it.failure == null && it.executionFailure == null } ?: return null
+            if (it.rowIndex != row.rowIndex) false
+            else {
+                val rejection = when {
+                    it.visualIdentity != row.visualIdentity -> "OCR_REUSE_VISUAL_ID_CHANGED"
+                    it.direction != row.direction || it.directionEvidence != row.directionEvidence -> "OCR_REUSE_DIRECTION_CHANGED"
+                    it.ocrRegion != row.ocrRegion -> "OCR_REUSE_REGION_CHANGED"
+                    it.cropDigest == null -> "OCR_REUSE_PREVIOUS_PIXELS_UNAVAILABLE"
+                    it.cropDigest != digest -> "OCR_REUSE_PIXELS_CHANGED"
+                    !it.structureConfirmed || !row.structureConfirmed -> "OCR_REUSE_STRUCTURE_UNPROVEN"
+                    it.quality != ContentQuality.VERIFIED || it.projectionStatus != ProjectionStatus.COMPLETE ->
+                        "OCR_REUSE_PROJECTION_INCOMPLETE"
+                    else -> null
+                }
+                if (rejection == null) matches++ else reason = rejection
+                rejection == null
+            }
+        } ?: return rejected(if (matches > 1) "OCR_REUSE_AMBIGUOUS_ROW" else reason)
+        val evidence = prior.ocrEvidence?.takeIf { it.failure == null && it.executionFailure == null }
+            ?: return rejected("OCR_REUSE_EVIDENCE_UNAVAILABLE")
         return Projection(prior.rawText, prior.tokens, prior.textProjection, prior.projectionStatus,
             prior.quality, prior.kind, evidence)
     }

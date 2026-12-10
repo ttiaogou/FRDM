@@ -286,7 +286,7 @@ internal class ConversationTransactionImpl(
                             override fun matches(page: PageSnapshot) = current(page) != null
 
                             override fun prove(page: PageSnapshot) =
-                                ConversationProof(scope, true, true).takeIf { current(page)?.atLatest == true }
+                                current(page)?.let { ConversationProof(scope, true, it.atLatest) }
                         }
                         val child = createMessage(target)
                         val granted = runtime.authorizeChild(auth, page.version, child) { owner, _ ->
