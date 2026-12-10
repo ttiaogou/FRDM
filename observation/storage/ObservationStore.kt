@@ -394,7 +394,11 @@ internal class ObservationStore(
             val rollingNodes = if (incident.firstSequence == event.sequence) retainedNodes
                 .filter { (record, _) -> priorNodeBelongsToFault(record, event) }.map { it.second }
             else emptyList()
-            val segments = (refSegments + listOfNotNull(round?.segment) + rollingNodes).distinct()
+            // Freeze the round prefix once at the actual first fault. Later
+            // evidence follows explicit references, never the round's former archive.
+            if (round != null) round.valid = false
+            val roundPrefix = round?.segment?.takeIf { incident.firstSequence == event.sequence }
+            val segments = (refSegments + listOfNotNull(roundPrefix) + rollingNodes).distinct()
             val protected = segments.map { it.file }.toSet() + File(destination, "incident.id")
             for (segment in segments) {
                 if (!freezeSegment(segment, destination, protected)) unavailable = true
@@ -476,11 +480,12 @@ internal class ObservationStore(
     fun append(
         event: ObservationEvent,
         normal: Boolean,
-        bytes: ByteArray = ObservationCodec.encodeLine(event)
+        bytes: ByteArray = ObservationCodec.encodeLine(event),
+        incidentBoundary: Boolean = false
     ): AppendResult = if (isOrdinaryNode(event)) synchronized(nodeLock) {
         appendNode(event, bytes)
     } else synchronized(this) {
-        appendLog(event, normal, bytes)
+        appendLog(event, normal, bytes, incidentBoundary)
     }
 
     private fun isOrdinaryNode(event: ObservationEvent) =
@@ -508,7 +513,8 @@ internal class ObservationStore(
         }
     }
 
-    private fun appendLog(event: ObservationEvent, normal: Boolean, bytes: ByteArray): AppendResult {
+    private fun appendLog(event: ObservationEvent, normal: Boolean, bytes: ByteArray,
+                          incidentBoundary: Boolean): AppendResult {
         val directory = current ?: return AppendResult.Failed
         if (!writable || bytes.size - 1 > ObservationCodec.MAX_EVENT_BYTES) return AppendResult.Failed
         var dropped = 0L
@@ -518,8 +524,7 @@ internal class ObservationStore(
             val key = cycleKey(event)
             val phase = event.attributes["obs_cycle_phase"]
             val tracked = key?.let(activeCycles::get)
-            val frozenRound = tracked?.segment?.file?.let { partName(it).startsWith("frozen-") } == true
-            val ordinaryEvent = isNormal(event) && !frozenRound
+            val ordinaryEvent = isNormal(event)
             val normalPayload = ordinaryEvent && event.attachments.any { it.availability == AttachmentAvailability.AVAILABLE }
             val cycle = if (ordinaryEvent && !normalPayload) tracked?.takeIf {
                 it.valid &&
@@ -534,6 +539,9 @@ internal class ObservationStore(
                         importantBytes + attachmentBytes + bytes.size <= IMPORTANT_BUDGET
                 } ?: Segment(partFile(destination, directory.name, "important-${number(event.sequence)}.jsonl"))
                 normalPayload -> Segment(partFile(normalRoot, directory.name, "evidence-${number(event.sequence)}.jsonl"))
+                // The actual boundary may be referenced by several incidents.
+                // Isolate it before promotion, not the unrelated normal tail.
+                incidentBoundary -> Segment(partFile(normalRoot, directory.name, "normal-${number(event.sequence)}.jsonl"))
                 cycle != null -> cycle.segment
                 start -> Segment(partFile(normalRoot, directory.name, "cycle-${kindHash(key!!.first)}-${number(event.sequence)}.jsonl"))
                 else -> ordinary.lastOrNull {
@@ -554,7 +562,8 @@ internal class ObservationStore(
                     recentFiles.entries.removeAll { it.value === victim }
                     pruneEmptySessions()
                 }
-            } else if (!makeImportantRoom(bytes.size.toLong(), newPart, protected = incidentFiles(event) + listOfNotNull(tracked?.segment?.file) + segment.file)) return rejected()
+            } else if (!makeImportantRoom(bytes.size.toLong(), newPart,
+                    protected = incidentFiles(event) + segment.file)) return rejected()
             if (!makeRoom(bytes.size.toLong(), newPart = newPart)) return rejected()
             if (newPart && partCount >= MAX_PARTS) return rejected()
             FileOutputStream(segment.file, true).use { output ->
@@ -570,7 +579,7 @@ internal class ObservationStore(
             if (ordinaryEvent) {
                 normalBytes += bytes.size
                 if (start) activeCycles[key!!] = ActiveCycle(event.attributes["obs_cycle_loss"].orEmpty(), segment)
-                else if (cycle == null && segment !in ordinary) ordinary.addLast(segment)
+                else if ((cycle == null || incidentBoundary) && segment !in ordinary) ordinary.addLast(segment)
             } else {
                 importantBytes += bytes.size
                 importantTail = if (event.attachments.isEmpty()) segment else null
@@ -732,8 +741,7 @@ internal class ObservationStore(
 
     /** Independent incident directories are evicted as units, never by process count. */
     private fun makeImportantRoom(incoming: Long, newPart: Boolean = false, protected: Set<File> = emptySet()): Boolean {
-        val protectedDirectories = protected.mapNotNull { it.parentFile }.toSet() +
-            activeCycles.values.mapNotNull { it.segment.file.parentFile }.filter { it != normalRoot }
+        val protectedDirectories = protected.mapNotNull { it.parentFile }.toSet()
         fun fits() = importantBytes + attachmentBytes + incoming <= IMPORTANT_BUDGET &&
             faultFiles().size + (if (newPart) 1 else 0) <= MAX_FAULT_PARTS
         while (!fits()) {
@@ -825,9 +833,7 @@ internal class ObservationStore(
     ): ObservationEvent {
         if (contents.isEmpty()) return event
         val directory = current?.let {
-            if (normalNode) normalRoot
-            else if (isNormal(event) && cycleKey(event)?.let(activeCycles::get)?.segment?.file?.parentFile
-                    .let { it == null || it == normalRoot }) normalRoot else incidentDirectory(event)
+            if (normalNode || isNormal(event)) normalRoot else incidentDirectory(event)
         }
         val normalPayload = directory == normalRoot
         var nodeReference: String? = null
@@ -1328,16 +1334,9 @@ internal class ObservationStore(
     }.getOrNull()
 
     private fun incidentDirectory(event: ObservationEvent): File {
-        event.incident?.let {
-            return incidentDirectoryFor(event.processSessionId, it.incidentId,
-                it.firstWallTimeMillis ?: event.wallTimeMillis, knownTime = it.firstWallTimeMillis != null)
-        }
-        // A round already frozen by a real incident may retain its subsequent
-        // contextual records in that existing archive, but cannot create one.
-        val existing = cycleKey(event)?.let(activeCycles::get)?.segment?.file?.parentFile
-        require(existing != null && existing != normalRoot && existing.isDirectory &&
-            readIncidentOwner(existing) != null) { "NO_INCIDENT_OWNER" }
-        return existing
+        val incident = requireNotNull(event.incident) { "NO_INCIDENT_OWNER" }
+        return incidentDirectoryFor(event.processSessionId, incident.incidentId,
+            incident.firstWallTimeMillis ?: event.wallTimeMillis, knownTime = incident.firstWallTimeMillis != null)
     }
 
     private fun scenePayloadFile(directory: File, event: ObservationEvent, item: ObservationAttachment): File? {

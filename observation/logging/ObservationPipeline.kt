@@ -637,7 +637,8 @@ internal class ObservationPipeline(
                     drainedNormally = true
                     break
                 }
-                persistEvent(pending.event, pending.normal, pending.contents, pending.encoded)
+                persistEvent(pending.event, pending.normal, pending.contents, pending.encoded,
+                    incidentBoundary = pending.terminalEvents.isNotEmpty())
                 pending.terminalEvents.forEach { persistEvent(it, normal = false) }
                 synchronized(lock) {
                     payloadBytes -= pending.contents.values.sumOf { it.size.toLong() };
@@ -725,7 +726,8 @@ internal class ObservationPipeline(
         pendingEvent: ObservationEvent,
         normal: Boolean,
         contents: Map<String, ByteArray> = emptyMap(),
-        initialBytes: ByteArray = ObservationCodec.encodeLine(pendingEvent)
+        initialBytes: ByteArray = ObservationCodec.encodeLine(pendingEvent),
+        incidentBoundary: Boolean = false
     ): Unit = synchronized(store) {
         var event = pendingEvent
         var encodedEvent = pendingEvent
@@ -748,7 +750,7 @@ internal class ObservationPipeline(
                 encoded = ObservationCodec.encodeLine(event)
                 encodedEvent = event
             }
-            val result = store.append(event, normal, encoded)
+            val result = store.append(event, normal, encoded, incidentBoundary)
             val written = result is ObservationStore.AppendResult.Written || result is ObservationStore.AppendResult.Rolled
             if (!written) {
                 event = notPersisted(event, contents.isNotEmpty())

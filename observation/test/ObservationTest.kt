@@ -2654,13 +2654,48 @@ class ObservationTest {
         val observation = Observation(root, FakeClock())
         fun fact(component: String, phase: ObservationCyclePhase, result: ObservationResult) =
             record().copy(component = component, result = result,
-                correlation = ObservationCorrelation(runId = "run-1", taskId = "root", generation = 1),
+                correlation = ObservationCorrelation(runId = "run-1", taskId = "root", generation = 1,
+                    transactionId = "child"),
                 cycle = ObservationCycle("private-messages", "root", phase))
         assertTrue(observation.submit(fact("runtime.foundation", ObservationCyclePhase.START, ObservationResult.SUCCESS)).isAccepted())
-        assertTrue(observation.submit(fact("ai.generation", ObservationCyclePhase.STEP, ObservationResult.FAILURE)
-            .copy(faultClass = ObservationFailureClass.UNKNOWN)).isAccepted())
-        assertTrue(observation.submit(fact("conversation.storage", ObservationCyclePhase.STEP, ObservationResult.SUCCESS)).isAccepted())
-        assertTrue(observation.submit(fact("runtime.foundation", ObservationCyclePhase.COMPLETE, ObservationResult.SUCCESS)).isAccepted())
+        val fault = observation.submit(fact("ai.generation", ObservationCyclePhase.STEP, ObservationResult.FAILURE)
+            .copy(faultClass = ObservationFailureClass.UNKNOWN)) as ObservationSubmission.Accepted
+        assertNotNull(fault.incidentId)
+        val recovery = observation.submit(fact("conversation.storage", ObservationCyclePhase.STEP,
+            ObservationResult.SUCCESS)) as ObservationSubmission.Accepted
+        assertEquals(fault.incidentId, recovery.incidentId)
+        // An unrelated operation may produce normal facts before the explicit
+        // closing boundary. The boundary must not move the whole normal tail.
+        val unrelated = observation.submit(fact("ocr.host", ObservationCyclePhase.STEP, ObservationResult.SUCCESS)
+            .copy(correlation = ObservationCorrelation(runId = "run-1", taskId = "root",
+                generation = 1, transactionId = "other-child"))) as ObservationSubmission.Accepted
+        assertNull(unrelated.incidentId)
+        val boundary = observation.submit(fact("runtime.foundation", ObservationCyclePhase.STEP,
+            ObservationResult.SUCCESS).copy(eventType = "CHILD_RESULT_CONSUMED",
+            correlation = ObservationCorrelation(runId = "run-1", taskId = "root", generation = 1,
+                transactionId = "child"), attributes = mapOf("fault_boundary" to "TRANSACTION_ENDED",
+                "child_result_status" to "COMPLETED"))) as ObservationSubmission.Accepted
+        assertNull(boundary.incidentId)
+        val ordinary = (1..20).map { index ->
+            observation.submit(fact("ocr.host", ObservationCyclePhase.STEP, ObservationResult.SUCCESS)
+                .copy(message = "normal after fault $index")) as ObservationSubmission.Accepted
+        }
+        val bytes = "post fault attachment".toByteArray()
+        val attachment = ObservationAttachment("sample", "sample.bin", "application/octet-stream", bytes.size.toLong(),
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) },
+            AttachmentAvailability.AVAILABLE)
+        val payload = observation.submit(fact("ocr.host", ObservationCyclePhase.STEP, ObservationResult.SUCCESS)
+            .copy(attachments = listOf(attachment), attachmentContents = mapOf("sample" to bytes))) as ObservationSubmission.Accepted
+        val late = observation.submit(fact("ai.generation", ObservationCyclePhase.STEP, ObservationResult.UNKNOWN)
+            .copy(eventType = "PAGE_FAULT_SCENE",
+                correlation = ObservationCorrelation(runId = "run-1", taskId = "root", generation = 1,
+                    transactionId = "child", parentEventId = fault.eventId),
+                attachments = listOf(ObservationAttachment("screenshot", "screenshot.jpg", "image/jpeg", 0,
+                    availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "PLATFORM_ERROR")))) as ObservationSubmission.Accepted
+        assertNull(late.incidentId)
+        val complete = observation.submit(fact("runtime.foundation", ObservationCyclePhase.COMPLETE,
+            ObservationResult.SUCCESS)) as ObservationSubmission.Accepted
+        assertTrue((ordinary + payload + complete).all { it.incidentId == null })
         observation.close()
         assertTrue(observation.awaitTermination())
         val session = File(root, "sessions").listFiles()!!.single()
@@ -2669,8 +2704,25 @@ class ObservationTest {
         assertFalse(files.any { it.name.substringAfter("--").startsWith("done-") })
         val important = files.filter { it.name.substringAfter("--").startsWith("important-") }
             .flatMap { it.readLines().map(ObservationCodec::decode) }
-        assertTrue(important.any { it.component == "conversation.storage" })
-        assertEquals("INCOMPLETE", important.last { it.attributes["obs_cycle_phase"] == "COMPLETE" }.attributes["obs_cycle_commit"])
+        assertTrue(important.any { it.eventId == recovery.eventId })
+        val ended = important.single { it.eventType == "incident.scope_ended" }
+        assertEquals("TRANSACTION_COMPLETED", ended.incident?.finishReason)
+        assertEquals(boundary.eventId, ended.correlation.parentEventId)
+        val archiveEvents = files.filter { it.parentFile.parentFile.name == "incidents" }
+            .flatMap { it.readLines().map(ObservationCodec::decode) }
+        assertTrue(archiveEvents.any { it.eventId == boundary.eventId })
+        val lateEvent = archiveEvents.single { it.eventId == late.eventId }
+        assertEquals(fault.incidentId, lateEvent.incident?.incidentId)
+        assertEquals(ObservationIncidentState.ENDED, lateEvent.incident?.state)
+        assertEquals("TRANSACTION_COMPLETED", lateEvent.incident?.finishReason)
+        val normalEvents = files.filter { it.parentFile.name == "normal" }
+            .flatMap { it.readLines().map(ObservationCodec::decode) }
+        val normalIds = (ordinary + unrelated + payload + complete).map { it.eventId }.toSet()
+        assertTrue(normalEvents.map { it.eventId }.containsAll(normalIds))
+        assertTrue(archiveEvents.none { it.eventId in normalIds })
+        val storedPayload = normalEvents.single { it.eventId == payload.eventId }
+        assertArrayEquals(bytes, ObservationStore(root).readAttachment(storedPayload, "sample"))
+        assertEquals("INCOMPLETE", normalEvents.single { it.eventId == complete.eventId }.attributes["obs_cycle_commit"])
         root.deleteRecursively()
     }
 

@@ -135,7 +135,10 @@ internal class ObservationIncidents {
                 // OPEN snapshot on the original trigger.
                 val previous = prior.asSequence().mapNotNull { it.incident }
                     .filter { it.incidentId == cause && it.state != ObservationIncidentState.OPEN }
-                    .lastOrNull() ?: requireNotNull(causeEvent?.incident)
+                    .lastOrNull() ?: causeEvent?.incident?.takeIf { it.state != ObservationIncidentState.OPEN }
+                    // If the terminal fact has left the bounded timeline, do not
+                    // resurrect its earlier OPEN snapshot as a live incident.
+                    ?: return Prepared(null) {}
                 val evidence = ArrayDeque(previous.evidenceEventIds)
                 appendEvidence(evidence, eventId, causeEvent?.eventId)
                 return Prepared(previous.copy(
