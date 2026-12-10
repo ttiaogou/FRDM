@@ -242,7 +242,7 @@ class MessageTransactionTest {
         }
         val dataFacts = mutableListOf<DataFact>()
         val constructor = ConversationData::class.java.declaredConstructors.single {
-            it.parameterTypes.firstOrNull() == storageType
+            it.parameterCount == 3 && it.parameterTypes.firstOrNull() == storageType
         }.apply { isAccessible = true }
         fun restart(): ConversationData {
             val clock: () -> Long = System::currentTimeMillis
@@ -318,7 +318,7 @@ class MessageTransactionTest {
             runtime.start()
             val deadline = System.nanoTime() + 5_000_000_000L
             while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
-            val parent = checkNotNull(lease.get())
+            var parent = checkNotNull(lease.get())
             val facts = mutableListOf<MessageFact>()
             val consumed = mutableListOf<Pair<ChildResult, MessageResult>>()
             val writes = mutableListOf<String>()
@@ -356,7 +356,7 @@ class MessageTransactionTest {
                 }
             }
             val target = object : MessageTarget {
-                override val scope = scope
+                override val scope = proof.scope
                 override fun matches(page: PageSnapshot) = page.window.windowId == initial.window.windowId
                 override fun prove(page: PageSnapshot) = proof.takeIf { matches(page) }
             }
@@ -394,10 +394,17 @@ class MessageTransactionTest {
 
             // Another legitimate authorization, with current composer evidence.
             // Use the original durable association after a simulated restart.
+            runtime.stop()
+            lease.set(null)
             source.display(chat(true))
             val restored = restart()
+            runtime.start()
+            val restartDeadline = System.nanoTime() + 5_000_000_000L
+            while (lease.get() == null && System.nanoTime() < restartDeadline) Thread.sleep(10)
+            parent = checkNotNull(lease.get())
             val (newAuth, completed) = invoke(restored, checkNotNull(pending.replyTaskId), true)
             assertNotEquals(oldAuth.token, newAuth.token)
+            assertNotEquals(oldAuth.generation, newAuth.generation)
             assertEquals(MessageOutcome.SENT, completed.outcome)
             assertTrue(completed.returnedToParent)
             assertEquals(ChildResult.Status.COMPLETED, consumed.last().first.status)
@@ -410,6 +417,12 @@ class MessageTransactionTest {
             assertEquals(1, dataFacts.count { it.kind == DataFactKind.SEND_CONFIRMED })
             assertTrue(restored.clearVisit(pending))
             assertTrue(restored.pendingVisits("parent", scope.platform).isEmpty())
+            val (_, already) = invoke(restored, "original", true)
+            assertEquals(MessageOutcome.ALREADY_COMPLETED, already.outcome)
+            assertTrue(already.returnedToParent)
+            assertEquals(1, sends)
+            assertEquals(0, modelCalls)
+            assertEquals(ChildResult.Status.COMPLETED, consumed.last().first.status)
             assertTrue(facts.any { it.framePhase == "DRAFT_RECOVERY" && it.reason == "FRAME_READY" })
             assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
         }
