@@ -62,17 +62,6 @@
       "reason": "Existing UI preview contract; fixed B/A categories do not explicitly cover standalone UI behavior. Preserve execution; ownership requires decision."
     },
     {
-      "path": "app/src/test/java/com/freedom/ui/inspector/InspectorUiContractTest.kt",
-      "owner": "PENDING",
-      "report": "app/build/test-results/testDebugUnitTest",
-      "suite": "com.freedom.ui.inspector.InspectorUiContractTest",
-      "cases": [
-        "inspectorRetainsTheSpecifiedEighteenFiltersInOrder",
-        "nodeMenuRetainsOnlyTheSevenSpecifiedItemsInOrder"
-      ],
-      "reason": "Existing UI preview contract; fixed B/A categories do not explicitly cover standalone UI behavior. Preserve execution; ownership requires decision."
-    },
-    {
       "path": "app/src/test/java/com/freedom/ui/personalization/PersonalizationCatalogTest.kt",
       "owner": "PENDING",
       "report": "app/build/test-results/testDebugUnitTest",

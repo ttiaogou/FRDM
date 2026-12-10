@@ -10,7 +10,6 @@ import com.freedom.ui.home.HomePage
 import com.freedom.ui.ocr.OcrPreviewScreens
 import com.freedom.ui.export.ExportPreview
 import com.freedom.ui.floating.FloatingWindowService
-import com.freedom.ui.inspector.InspectorPreview
 import com.freedom.ui.settings.MenuDestination
 import com.freedom.ui.settings.SettingsMenu
 
@@ -24,7 +23,6 @@ class UiHost(
     private val onOcrImagePicker: () -> Boolean,
 ) : FrameLayout(context) {
     private lateinit var homePage: HomePage
-    private var currentPage: android.view.View? = null
     private var ocrScreens: OcrPreviewScreens? = null
     private var settingsMenu: SettingsMenu? = null
 
@@ -41,28 +39,13 @@ class UiHost(
 
     private fun display(view: android.view.View) {
         removeAllViews()
-        currentPage = view
         addView(view, LayoutParams(-1, -1))
     }
 
-    private fun openInspector() {
-        if (currentPage is InspectorPreview) return
-        val previous = currentPage ?: homePage
-        lateinit var inspector: InspectorPreview
-        inspector = InspectorPreview(context) {
-            removeView(inspector)
-            currentPage = previous
-        }
-        currentPage = inspector
-        addView(inspector, LayoutParams(-1, -1))
-    }
-
     fun openFloatingAction(action: String) {
+        if (action != FloatingWindowService.ACTION_EXPORT) return
         discardSettings()
-        when (action) {
-            FloatingWindowService.ACTION_EXPORT -> showExport()
-            FloatingWindowService.ACTION_INSPECT -> openInspector()
-        }
+        showExport()
     }
 
     fun refreshFloatingState() {

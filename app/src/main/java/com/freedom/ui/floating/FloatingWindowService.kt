@@ -43,7 +43,7 @@ class FloatingWindowService : Service() {
     private var launcher: FrameLayout? = null
     private var image: ImageView? = null
     private var params: WindowManager.LayoutParams? = null
-    private val actions = mutableListOf<View>()
+    private var exportAction: View? = null
     private var animation: ValueAnimator? = null
     private var screen = Point()
     private var right = true
@@ -60,7 +60,7 @@ class FloatingWindowService : Service() {
     private val radius by lazy { dp(92) }
     private val touchSlop by lazy { ViewConfiguration.get(this).scaledTouchSlop }
     private val idle = Runnable {
-        if (!pressed && actions.isEmpty() && launcher != null) dock(true)
+        if (!pressed && exportAction == null && launcher != null) dock(true)
     }
     private val permissionChanged = AppOpsManager.OnOpChangedListener { op, pkg ->
         if (op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW && pkg == packageName) {
@@ -192,7 +192,7 @@ class FloatingWindowService : Service() {
             } else if (wasTucked) {
                 wasTucked = false
                 scheduleIdle()
-            } else if (actions.isNotEmpty()) closeMenu()
+            } else if (exportAction != null) closeMenu()
             else openMenu()
         }
         holder.setOnTouchListener { view, event -> handleTouch(view, event) }
@@ -252,7 +252,7 @@ class FloatingWindowService : Service() {
                     view.performClick()
                 }
                 dragged = false
-                image?.alpha = if (actions.isEmpty()) RESTING_ALPHA else 1f
+                image?.alpha = if (exportAction == null) RESTING_ALPHA else 1f
                 scheduleIdle()
                 return true
             }
@@ -303,7 +303,7 @@ class FloatingWindowService : Service() {
 
     private fun scheduleIdle() {
         main.removeCallbacks(idle)
-        if (!pressed && !tucked && actions.isEmpty() && launcher != null) main.postDelayed(idle, IDLE_MS)
+        if (!pressed && !tucked && exportAction == null && launcher != null) main.postDelayed(idle, IDLE_MS)
     }
 
     private fun openMenu() {
@@ -314,14 +314,7 @@ class FloatingWindowService : Service() {
         right = p.x + size / 2 >= screen.x / 2
         applyPosition(floatingEdgeX(screen.x, size, 0, right), p.y, size)
         try {
-            addAction(
-                R.drawable.ic_floating_visualizer, "节点检查预览", UiColors.floatingGreenStart,
-                UiColors.floatingGreenEnd, -1, ACTION_INSPECT
-            )
-            addAction(
-                R.drawable.ic_floating_export, "采集与导出", UiColors.floatingExportStart,
-                UiColors.floatingExportEnd, 1, ACTION_EXPORT
-            )
+            addExportAction()
             image?.alpha = 1f
         } catch (e: RuntimeException) {
             closeMenu()
@@ -329,25 +322,21 @@ class FloatingWindowService : Service() {
         }
     }
 
-    private fun addAction(
-        icon: Int,
-        title: String,
-        start: Int,
-        end: Int,
-        direction: Int,
-        action: String
-    ) {
+    private fun addExportAction() {
         val p = requireNotNull(params)
         val offset = (radius * 0.7071068f).roundToInt()
         val x = (p.x + size / 2 + if (right) -offset else offset) - actionSize / 2
-        val y = p.y + size / 2 + direction * offset - actionSize / 2
-        val item = circle(icon, title, start, end, actionSize, dp(16))
+        val y = p.y + size / 2 + offset - actionSize / 2
+        val item = circle(
+            R.drawable.ic_floating_export, "采集与导出",
+            UiColors.floatingExportStart, UiColors.floatingExportEnd, actionSize, dp(16)
+        )
         item.setOnClickListener {
             closeMenu()
             try {
                 startActivity(
                     Intent(this, MainActivity::class.java)
-                        .setAction(action)
+                        .setAction(ACTION_EXPORT)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 )
             } catch (e: RuntimeException) {
@@ -363,12 +352,12 @@ class FloatingWindowService : Service() {
                 floatingClampY(y, screen.y, actionSize, dp(28), dp(36))
             )
         )
-        actions.add(item)
+        exportAction = item
     }
 
     private fun closeMenu(restartIdle: Boolean = true) {
-        actions.forEach(::removeWindow)
-        actions.clear()
+        exportAction?.let(::removeWindow)
+        exportAction = null
         image?.alpha = RESTING_ALPHA
         if (restartIdle) scheduleIdle()
     }
@@ -419,7 +408,6 @@ class FloatingWindowService : Service() {
 
     companion object {
         const val ACTION_EXPORT = "com.freedom.floating.EXPORT"
-        const val ACTION_INSPECT = "com.freedom.floating.INSPECT"
         private const val ACTION_STOP = "com.freedom.floating.STOP"
         private const val CHANNEL = "freedom-floating"
         private const val NOTIFICATION_ID = 7401

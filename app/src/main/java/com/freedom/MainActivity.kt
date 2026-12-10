@@ -119,7 +119,7 @@ class MainActivity : Activity() {
 
     private fun acceptOverlayAction(intent: Intent?) {
         val action = intent?.action
-        if (action == FloatingWindowService.ACTION_EXPORT || action == FloatingWindowService.ACTION_INSPECT) {
+        if (action == FloatingWindowService.ACTION_EXPORT) {
             overlayAction = action
             intent?.action = null
         }
