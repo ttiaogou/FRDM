@@ -289,7 +289,9 @@ class FreedomAccessibilityService : AccessibilityService() {
         ): AccessibilityReadResult<T> {
             val scope = connection.snapshot()
             val result = readCurrent(scope, topologyOnly, purpose, screenshotRequest, queryOperation, block)
-            if (screenshotRequest) return result // Report the final screenshot outcome at captureWindow.
+            // Fault tree failures are reported with the actual scene part; avoid
+            // submitting a duplicate ordinary query diagnostic before evidence handoff.
+            if (screenshotRequest || purpose == CapturePurpose.FAULT_EVIDENCE) return result
             when (result) {
                 is AccessibilityReadResult.Rejected -> diagnostics.emit(
                     AccessibilityDiagnostic(
@@ -365,10 +367,14 @@ class FreedomAccessibilityService : AccessibilityService() {
         ): AccessibilityReadResult<Unit> = read(topologyOnly = true, queryOperation = QueryOperation.ACTION_WINDOW) { it.validateActionWindow(expected, area) }
 
         override fun nodeSnapshot(
-            windowId: Int,
-            includeText: Boolean
+            windowId: Int?,
+            includeText: Boolean,
+            purpose: CapturePurpose,
+            onWindowSelected: ((WindowSnapshot) -> Unit)?
         ): AccessibilityReadResult<NodeSnapshot> =
-            read(queryOperation = QueryOperation.NODE_SNAPSHOT) { it.nodeSnapshot(windowId, includeText) }
+            read(purpose = purpose, queryOperation = QueryOperation.NODE_SNAPSHOT) {
+                it.nodeSnapshot(windowId, includeText, purpose, onWindowSelected)
+            }
 
         override fun captureWindow(
             expected: WindowSnapshot?,

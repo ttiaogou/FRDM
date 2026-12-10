@@ -564,6 +564,12 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.assertIn("validateBefore = !faultEvidence", capture)
         budget = (root / "accessibility/query/ReadBudget.kt").read_text(encoding="utf-8")
         self.assertIn("purpose == CapturePurpose.FAULT_EVIDENCE -> faultScreenshot", budget)
+        self.assertIn("!screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes", budget)
+        nodes = api.split("fun AccessibilityClient.readFaultNodes(", 1)[1].split("fun AccessibilityClient.readFaultScreenshot(", 1)[0]
+        self.assertEqual(1, nodes.count("nodeSnapshot(null, includeText = true, purpose = CapturePurpose.FAULT_EVIDENCE"))
+        self.assertNotIn("activeWindow(", nodes)
+        self.assertNotIn("captureWindow(", nodes)
+        self.assertEqual(1, query.count("captureNodeTree("))
         self.assertIn("context.priorWindow == window", fault)
         self.assertIn("context.pageVersion?.takeIf", fault)
         host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")

@@ -712,7 +712,10 @@ internal class ObservationPipeline(
         var encoded = initialBytes
         try {
             if (contents.isNotEmpty()) event = store.persistAttachments(event, contents)
-            if (incidents.completeScene(event) && event.incident?.missingReason == "SCENE_EVIDENCE_PENDING_OR_MISSING") {
+            val sceneComplete = event.eventType == "PAGE_FAULT_SCENE" && synchronized(lock) {
+                incidents.completeScene(event, recent.map { it.first })
+            }
+            if (sceneComplete && event.incident?.missingReason == "SCENE_EVIDENCE_PENDING_OR_MISSING") {
                 event = event.copy(incident = event.incident!!.copy(
                     captureState = com.freedom.observation.event.ObservationCaptureState.COMPLETE, missingReason = null))
             }
@@ -727,7 +730,7 @@ internal class ObservationPipeline(
                 event = notPersisted(event, contents.isNotEmpty())
             }
             store.noteCycle(event, written)
-            if (written) synchronized(lock) { incidents.scenePersisted(event) }
+            if (written) synchronized(lock) { incidents.scenePersisted(event, sceneComplete) }
             accountAppend(result, event)
         } catch (_: Exception) {
             synchronized(lock) { persistenceFailures += event.repeat?.count?.toLong() ?: 1L }

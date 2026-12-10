@@ -303,13 +303,18 @@ internal class WindowQuery(
     }
 
     fun nodeSnapshot(
-        windowId: Int,
-        includeText: Boolean
+        windowId: Int?,
+        includeText: Boolean,
+        purpose: CapturePurpose,
+        onWindowSelected: ((WindowSnapshot) -> Unit)?
     ): AccessibilityReadResult<NodeSnapshot> {
+        val faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE
+        if (faultEvidence != (windowId == null))
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.ADMISSION.name)
         val budget = ReadBudget.fullTree()
         return withWindows { list ->
             val prefix = list.take(MAX_WINDOWS)
-            val window = prefix.firstOrNull { it.id == windowId }
+            val window = prefix.firstOrNull { if (faultEvidence) it.isActive else it.id == windowId }
                 ?: return@withWindows AccessibilityReadResult.Rejected(
                     if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW,
                     queryStage = QueryStage.WINDOW_SELECTION.name
@@ -322,15 +327,21 @@ internal class WindowQuery(
                 val pkg = root.packageName?.toString()
                 if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN, queryStage = QueryStage.ROOT_IDENTITY.name)
                 if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET, queryStage = QueryStage.ROOT_IDENTITY.name)
-                if (!matchesTargetNode(pkg, root.windowId, targetPackage, windowId))
+                if (!matchesTargetNode(pkg, root.windowId, targetPackage, expected.windowId))
                     return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.ROOT_IDENTITY.name)
+                onWindowSelected?.invoke(expected)
                 if (!budget.visit(0)) return@withWindows AccessibilityReadResult.Rejected(checkNotNull(budget.reason), queryStage = QueryStage.TREE_TRAVERSAL.name)
-                captureNodeTree(root, targetPackage, windowId, includeText, budget, isCurrent)
+                captureNodeTree(root, targetPackage, expected.windowId, includeText, budget, isCurrent)
             } finally {
                 root.recycle()
             }
-            if (!verifyReadWindow(expected))
+            if (!verifyReadWindow(expected)) {
+                // Do not turn a safely read subset into a complete current tree.
+                // The service still rejects loss of the actual authorized scope.
+                if (faultEvidence && isCurrent())
+                    return@withWindows AccessibilityReadResult.Partial(value, ReadRejection.STALE)
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.WINDOW_RECHECK.name)
+            }
             budget.result(value)
         }
     }

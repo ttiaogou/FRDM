@@ -68,9 +68,16 @@ class RuntimePageObservationTest {
         override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
             if (actionWindowAllowed && expected == window && actionAreaAllowed(area)) AccessibilityReadResult.Success(Unit)
             else AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
-        override fun nodeSnapshot(windowId: Int, includeText: Boolean): AccessibilityReadResult<NodeSnapshot> {
+        override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                  onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> {
             reads.incrementAndGet()
-            assertEquals(window.windowId, windowId)
+            if (purpose == CapturePurpose.FAULT_EVIDENCE) {
+                assertNull(windowId)
+                if (state.authorization != AccessibilityAuthorization.GRANTED)
+                    return AccessibilityReadResult.Rejected(ReadRejection.NOT_AUTHORIZED)
+                failure?.let { return AccessibilityReadResult.Rejected(it) }
+                onWindowSelected?.invoke(window)
+            } else assertEquals(window.windowId, windowId)
             val node = NodeSnapshot("root", rootId, if (includeText) "label" else null,
                 null, window.bounds, true, false, listOfNotNull(editorNode), false)
             normalPartial?.let { return AccessibilityReadResult.Partial(node, it) }
@@ -241,6 +248,25 @@ class RuntimePageObservationTest {
             captureStage = CaptureStage.FAULT_SCOPE), source.readFaultScreenshot(context).screenshot)
         assertEquals(2, source.captureTargets.size)
         assertEquals(4, source.faultWindowSelections.get())
+        assertEquals(0, source.activeWindowQueries.get())
+    }
+
+    @Test fun activeFaultTreeUsesLiveTargetWithoutBusinessWindowOrNodeCache() {
+        val source = Source()
+        val actual = source.readFaultNodes()
+        assertEquals(source.window, actual.window)
+        assertTrue(actual.nodes is AccessibilityReadResult.Success)
+        assertEquals("label", (actual.nodes as AccessibilityReadResult.Success).value.text)
+        assertEquals(1, source.reads.get())
+        assertEquals(0, source.activeWindowQueries.get())
+        source.normalPartial = ReadRejection.BUDGET_NODES
+        val partial = source.readFaultNodes()
+        assertEquals(ReadRejection.BUDGET_NODES, (partial.nodes as AccessibilityReadResult.Partial).reason)
+        source.failure = ReadRejection.NOT_TARGET
+        assertEquals(ReadRejection.NOT_TARGET, (source.readFaultNodes().nodes as AccessibilityReadResult.Rejected).reason)
+        source.state = source.state.copy(authorization = AccessibilityAuthorization.NOT_GRANTED)
+        assertEquals(ReadRejection.NOT_AUTHORIZED, (source.readFaultNodes().nodes as AccessibilityReadResult.Rejected).reason)
+        assertEquals(4, source.reads.get())
         assertEquals(0, source.activeWindowQueries.get())
     }
 

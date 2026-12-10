@@ -97,6 +97,8 @@
         "faultFreezesRetainedPriorNodesAndReusesExactPayloadWithoutAbsorbingLaterPages",
         "explicitFaultEvidencePreservesOutcomeAndReadsOnce",
         "declaredPageFaultUsesInstalledSceneSourceWithoutSecondCallerReader",
+        "liveFaultNodesAndScreenshotAreDispatchedAndSavedIndependently",
+        "independentScenePartsRequireSamePersistedTriggerAndCompleteNodeTree",
         "explicitAndUnknownCaptureAttemptsSurviveFullLogQueue",
         "rejectedTriggerPreservesIndependentSceneWithoutInventingIncident",
         "captureStartsWhileTriggerLogAdmissionIsStillRunning",
@@ -225,6 +227,7 @@
         "reconnectionReplacesSubscriptionAndRejectsOldLease",
         "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage",
         "faultScreenshotUsesCurrentAuthorizedWindowWithoutBusinessPageOrRetry",
+        "activeFaultTreeUsesLiveTargetWithoutBusinessWindowOrNodeCache",
         "faultCaptureReusesBoundaryStatusWithoutRepeatingPlatformGuard",
         "unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery",
         "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes"

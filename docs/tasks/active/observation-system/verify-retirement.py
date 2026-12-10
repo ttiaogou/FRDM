@@ -100,6 +100,8 @@ def retire(root):
                 line.startswith(("import java.io.File", "import com.freedom.accessibility.api.AccessibilityFaultScreenshot",
                                  "import com.freedom.accessibility.api.AccessibilityFaultContext",
                                  "import com.freedom.accessibility.api.readFaultScreenshot",
+                                 "import com.freedom.accessibility.api.AccessibilityFaultNodes",
+                                 "import com.freedom.accessibility.api.readFaultNodes",
                                  "import com.freedom.accessibility.api.AccessibilityDiagnosticKind")))
 
     floating = "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt"
@@ -176,7 +178,7 @@ def retire(root):
     strip_lines(root, "docs/audits/AUDIT_REGISTER.md", lambda line: line.startswith("| MAIN-OBS-001 |"))
     run(root, "git", "add", "-A")
     residual = re.compile(r"com\.freedom\.observation\b|Observation\.forProcess\s*\(|ObservationRecord\s*\(|"
-                          r"\b(?:installObservationSink|installDiagnosticSink|readFaultScreenshot|reportFloating)\s*\(")
+                          r"\b(?:installObservationSink|installDiagnosticSink|readFaultScreenshot|readFaultNodes|reportFloating)\s*\(")
     for name in verify.tracked_paths(root):
         if name.startswith(("docs/", "tools/architecture/")) or verify.test_source(name):
             continue

@@ -249,16 +249,31 @@ internal class ObservationIncidents {
         }
     }
 
-    fun scenePersisted(event: ObservationEvent) {
-        if (!completeScene(event)) return
+    fun scenePersisted(event: ObservationEvent, complete: Boolean) {
+        if (!complete) return
         active.values.singleOrNull { it.incidentId == event.incident?.incidentId }?.sceneCaptured = true
     }
 
-    fun completeScene(event: ObservationEvent): Boolean = event.eventType == "PAGE_FAULT_SCENE" &&
-        event.attributes["node_read"] == null &&
-        setOf("node-tree", "screenshot").all { id ->
-            event.attachments.any { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE }
+    /** Both parts must be from the same accepted trigger and actually persisted.
+     * The bounded existing timeline supplies the earlier part; no second index. */
+    fun completeScene(event: ObservationEvent, persisted: List<ObservationEvent>): Boolean {
+        if (event.eventType != "PAGE_FAULT_SCENE") return false
+        fun available(scene: ObservationEvent, id: String) =
+            (id != "node-tree" || scene.attributes["node_read"] == null) &&
+                scene.attachments.any { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE }
+        if (available(event, "node-tree") && available(event, "screenshot")) return true
+        val part = event.attributes["scene_part"] ?: return false
+        val parent = event.correlation.parentEventId ?: return false
+        val incident = event.incident?.incidentId ?: return false
+        val own = if (part == "NODES") "node-tree" else if (part == "SCREENSHOT") "screenshot" else return false
+        val other = if (part == "NODES") "screenshot" else "node-tree"
+        val otherPart = if (part == "NODES") "SCREENSHOT" else "NODES"
+        return available(event, own) && persisted.any {
+            it.eventType == event.eventType && it.processSessionId == event.processSessionId &&
+                it.correlation.parentEventId == parent && it.incident?.incidentId == incident &&
+                it.attributes["scene_part"] == otherPart && available(it, other)
         }
+    }
 
     /** Close only the collection scope the owner actually ended. Only a
      * SERIES_RECOVERED fact says that the specific capability recovered. */

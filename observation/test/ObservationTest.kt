@@ -712,6 +712,97 @@ class ObservationTest {
         }
     }
 
+    @Test fun liveFaultNodesAndScreenshotAreDispatchedAndSavedIndependently() {
+        for (blockNodes in listOf(false, true)) {
+            val root = Files.createTempDirectory("obs-independent-fault-parts").toFile()
+            val observation = Observation(root, ObservationPipeline.SystemClock)
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10)
+            val node = com.freedom.observation.api.ObservationFaultNode("android.view.View", null, bounds,
+                true, false, emptyList(), false, false, true, false, false, false, false,
+                null, null, null, null, text = "live target")
+            fun blocked() {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+            try {
+                observation.installSceneSource(nodeReader = { _, _ ->
+                    if (blockNodes) blocked()
+                    ObservationFaultScene(windowId = 3, windowBounds = bounds, nodes = { node },
+                        nodeCapturedLive = true, nodeCapturedElapsedMillis = 20,
+                        capturedRevision = 4, finishedRevision = 4)
+                }) { _, _ ->
+                    if (!blockNodes) blocked()
+                    ObservationFaultScene(windowId = 3, screenshotReason = "PLATFORM_ERROR")
+                }
+                val trigger = ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                    "PAGE_FAULT", ObservationResult.FAILURE, reason = "TEST_FAULT",
+                    correlation = ObservationCorrelation(runId = "run-1", generation = 1,
+                        taskId = "task-1", transactionId = "leaf-1"),
+                    faultClass = ObservationFailureClass.UNKNOWN)
+                val parent = observation.submit(trigger, ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
+                assertTrue(entered.await(2, TimeUnit.SECONDS))
+                val firstPart = if (blockNodes) "SCREENSHOT" else "NODES"
+                fun part(name: String) = observation.recent().firstOrNull {
+                    it.correlation.parentEventId == parent.eventId && it.attributes["scene_part"] == name &&
+                        it.attachments.none { a -> a.missingReason == "PENDING_PERSISTENCE" }
+                }
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                while (part(firstPart) == null && System.nanoTime() < deadline) Thread.sleep(5)
+                val first = requireNotNull(part(firstPart))
+                assertEquals(parent.incidentId, first.incident?.incidentId)
+                if (blockNodes) {
+                    assertEquals("PLATFORM_ERROR", first.attachments.single().missingReason)
+                } else {
+                    assertEquals("ACTIVE_CAPTURE", first.attributes["node_origin"])
+                    assertEquals(AttachmentAvailability.AVAILABLE, first.attachments.single().availability)
+                }
+                assertNull(part(if (blockNodes) "NODES" else "SCREENSHOT"))
+                release.countDown()
+                val otherPart = if (blockNodes) "NODES" else "SCREENSHOT"
+                val otherDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                while (part(otherPart) == null && System.nanoTime() < otherDeadline) Thread.sleep(5)
+                assertNotNull(part(otherPart))
+            } finally {
+                release.countDown()
+                observation.close()
+                observation.awaitTermination()
+                root.deleteRecursively()
+            }
+        }
+    }
+
+    @Test fun independentScenePartsRequireSamePersistedTriggerAndCompleteNodeTree() {
+        val incidents = com.freedom.observation.incident.ObservationIncidents()
+        val owner = ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64),
+            ObservationFailureClass.UNKNOWN, "PAGE_FAULT")
+        val parent = UUID.randomUUID().toString()
+        val session = UUID.randomUUID().toString()
+        val node = ObservationAttachment("node-tree", "node-tree.json", "application/json", 1,
+            "a".repeat(64), AttachmentAvailability.AVAILABLE)
+        val screenshot = ObservationAttachment("screenshot", "screenshot.jpg", "image/jpeg", 1,
+            "b".repeat(64), AttachmentAvailability.AVAILABLE)
+        fun part(name: String, attachment: ObservationAttachment, sequence: Long) = ObservationEvent(
+            1, UUID.randomUUID().toString(), session, sequence, 1_700_000_000_000L, sequence,
+            ObservationLevel.INFO, "runtime.foundation", "PAGE_FAULT_SCENE", ObservationResult.SUCCESS,
+            null, "", ObservationCorrelation(parentEventId = parent), null, mapOf("scene_part" to name),
+            null, owner, null, listOf(attachment))
+        val n = part("NODES", node, 2)
+        val s = part("SCREENSHOT", screenshot, 3)
+        assertTrue(incidents.completeScene(s, listOf(n)))
+        assertTrue(incidents.completeScene(n, listOf(s)))
+        assertFalse(incidents.completeScene(s, emptyList()))
+        assertFalse(incidents.completeScene(s, listOf(n.copy(
+            correlation = n.correlation.copy(parentEventId = UUID.randomUUID().toString())))))
+        assertFalse(incidents.completeScene(s, listOf(n.copy(
+            incident = owner.copy(incidentId = UUID.randomUUID().toString())))))
+        assertFalse(incidents.completeScene(s, listOf(n.copy(
+            attributes = n.attributes + ("node_read" to "BUDGET_NODES")))))
+        assertFalse(incidents.completeScene(s, listOf(n.copy(attachments = listOf(
+            node.copy(availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "PENDING_PERSISTENCE"))))))
+    }
+
     @Test fun explicitAndUnknownCaptureAttemptsSurviveFullLogQueue() {
         for (unknown in listOf(false, true)) {
             val root = Files.createTempDirectory("obs-capture-full").toFile()

@@ -254,9 +254,13 @@ interface AccessibilityClient {
      * the shared platform screenshot channel have separate bounded slots. */
     fun activeWindow(): AccessibilityReadResult<WindowSnapshot>
 
+    /** Business reads specify a window. Fault reads select the live authorized target
+     * inside the same bounded traversal, without a preceding business query. */
     fun nodeSnapshot(
-        windowId: Int,
-        includeText: Boolean = false
+        windowId: Int?,
+        includeText: Boolean = false,
+        purpose: CapturePurpose = CapturePurpose.BUSINESS,
+        onWindowSelected: ((WindowSnapshot) -> Unit)? = null
     ): AccessibilityReadResult<NodeSnapshot>
 
     /** Bounded off-main check of current action-window topology. */
@@ -343,6 +347,38 @@ internal fun AccessibilityStatus.sameCaptureScope(expected: AccessibilityStatus,
     if (purpose == CapturePurpose.BUSINESS) this == expected
     else copy(interruptCount = expected.interruptCount, windowRevision = expected.windowRevision,
         windowTopologyRevision = expected.windowTopologyRevision) == expected
+
+/** Independent current tree evidence. A partial result contains only nodes already
+ * proven to belong to the selected target; it never substitutes a historical tree. */
+data class AccessibilityFaultNodes(
+    val window: WindowSnapshot?,
+    val nodes: AccessibilityReadResult<NodeSnapshot>,
+    val capturedAtMillis: Long,
+    val capturedRevision: Long,
+    val finishedRevision: Long
+)
+
+fun AccessibilityClient.readFaultNodes(): AccessibilityFaultNodes {
+    val started = status()
+    var window: WindowSnapshot? = null
+    val read = try {
+        nodeSnapshot(null, includeText = true, purpose = CapturePurpose.FAULT_EVIDENCE,
+            onWindowSelected = { window = it })
+    } catch (_: RuntimeException) {
+        AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR, queryStage = QueryStage.PLATFORM_CALL.name)
+    }
+    val finished = status()
+    val result = when {
+        read is AccessibilityReadResult.Rejected -> read
+        !finished.sameCaptureScope(started, CapturePurpose.FAULT_EVIDENCE) ->
+            AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.POST_READ_SCOPE.name)
+        read is AccessibilityReadResult.Success && started.windowRevision != finished.windowRevision ->
+            AccessibilityReadResult.Partial(read.value, ReadRejection.STALE)
+        else -> read
+    }
+    return AccessibilityFaultNodes(window, result, System.nanoTime() / 1_000_000L,
+        started.windowRevision, finished.windowRevision)
+}
 
 /** Capture the actual current configured target through the existing platform reader.
  * Historical evidence is optional and only establishes a proven revision for masking.

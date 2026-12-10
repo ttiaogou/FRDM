@@ -6,12 +6,13 @@ import com.freedom.accessibility.api.CapturePurpose
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Process-wide bounded admission, including reconnects. One business read,
- * one business screenshot and one fault screenshot may be in flight independently.
+ * one business screenshot, one fault screenshot and one fault tree read may be in flight independently.
  * The same platform capture implementation serves both; no queue or retry. */
 internal class QueryAdmission {
     private val business = AtomicBoolean(false)
     private val screenshot = AtomicBoolean(false)
     private val faultScreenshot = AtomicBoolean(false)
+    private val faultNodes = AtomicBoolean(false)
 
     fun <T> run(
         screenshotRequest: Boolean = false,
@@ -19,6 +20,7 @@ internal class QueryAdmission {
         block: () -> AccessibilityReadResult<T>
     ): AccessibilityReadResult<T> {
         val busy = when {
+            !screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes
             !screenshotRequest -> business
             purpose == CapturePurpose.FAULT_EVIDENCE -> faultScreenshot
             else -> screenshot

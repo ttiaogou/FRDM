@@ -6,6 +6,8 @@ import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.AccessibilityFaultScreenshot
 import com.freedom.accessibility.api.AccessibilityFaultContext
 import com.freedom.accessibility.api.readFaultScreenshot
+import com.freedom.accessibility.api.AccessibilityFaultNodes
+import com.freedom.accessibility.api.readFaultNodes
 import com.freedom.observation.api.ObservationFaultBounds
 import com.freedom.observation.api.ObservationFaultNode
 import com.freedom.observation.api.ObservationFaultImage
@@ -231,7 +233,9 @@ class FreedomApplication : Application() {
             null
         }
         // Only the process host knows observation. The runtime remains removable/portable.
-        observation?.installSceneSource { _, at ->
+        observation?.installSceneSource(nodeReader = { _, _ ->
+            platform.readFaultNodes().toObservationScene()
+        }) { _, at ->
             platform.readFaultScreenshot(AccessibilityFaultContext(occurredAtNanos = at))
                 .toObservationScene(null)
         }
@@ -448,6 +452,28 @@ private fun NodeSnapshot.toObservationNode(): ObservationFaultNode = Observation
     columnSpan = columnSpan,
     actionIds = actionIds
 )
+
+private fun AccessibilityFaultNodes.toObservationScene(): ObservationFaultScene {
+    val root = when (val result = nodes) {
+        is AccessibilityReadResult.Success -> result.value
+        is AccessibilityReadResult.Partial -> result.value
+        is AccessibilityReadResult.Rejected -> null
+    }
+    val reason = when (val result = nodes) {
+        is AccessibilityReadResult.Success -> null
+        is AccessibilityReadResult.Partial -> result.reason.name
+        is AccessibilityReadResult.Rejected -> result.reason.name
+    }
+    return ObservationFaultScene(
+        windowId = window?.windowId, windowBounds = window?.bounds?.toObservationBounds(),
+        nodes = root?.let { { it.toObservationNode() } },
+        nodeReason = reason, nodePartial = nodes is AccessibilityReadResult.Partial,
+        capturedRevision = capturedRevision, finishedRevision = finishedRevision,
+        nodeCapturedElapsedMillis = capturedAtMillis.takeIf { root != null },
+        nodeCapturedLive = true,
+        nodeStage = (nodes as? AccessibilityReadResult.Rejected)?.queryStage
+    )
+}
 
 private fun AccessibilityFaultScreenshot.toObservationScene(
     prior: PageSnapshot?, retainPrior: Boolean = false

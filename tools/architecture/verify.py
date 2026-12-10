@@ -130,7 +130,7 @@ def execution_public_symbols(path, source):
             "AccessibilityReadResult", "CapturePurpose", "CaptureStage", "WindowObstruction", "ReadRejection",
             "AccessibilityObserver", "EditorTarget", "EditorOperation", "EditorOutcome", "EditorDispatchGuard",
             "WindowImage", "AccessibilityControl", "AccessibilityClient", "AccessibilityDiagnosticKind",
-            "AccessibilityDiagnostic", "AccessibilityAccess", "AccessibilityFaultContext", "AccessibilityFaultScreenshot"},
+            "AccessibilityDiagnostic", "AccessibilityAccess", "AccessibilityFaultContext", "AccessibilityFaultScreenshot", "AccessibilityFaultNodes"},
         "accessibility/service/FreedomAccessibilityService.kt": {"FreedomAccessibilityService"},
         "runtime/api/RuntimeTypes.kt": {"RuntimeGeneration", "PageSnapshot", "RuntimeTransaction", "RuntimeBusiness",
             "Admission", "OperationAuthorization", "OperationLease", "ChildAuthorization", "ChildResult",
@@ -524,7 +524,7 @@ def accessibility_entrypoints(root, paths):
         if path not in {ACC_QUERY, ACC_SERVICE, ACC_API, RUNTIME_IMPL}:
             assert not re.search(r"\b(?:accessEditor|EditorDispatchGuard|captureWindow)\b", source), f"Editor/capture platform authority bypass: {path}"
         if path not in {ACC_API, RUNTIME_HOST}:
-            assert not re.search(r"\breadFaultScreenshot\b", source), f"Fault read capability bypass: {path}"
+            assert not re.search(r"\b(?:readFaultScreenshot|readFaultNodes)\b", source), f"Fault read capability bypass: {path}"
         if path != ACC_SCREENSHOT:
             assert not re.search(r"\b(?:takeScreenshot|takeScreenshotOfWindow|TakeScreenshotCallback)\b", source), f"Screenshot platform bypass: {path}"
         if path not in {ACC_QUERY, ACC_SCREENSHOT}:
@@ -609,7 +609,12 @@ def accessibility(root):
         assert match is not None, f"Missing isolated accessibility capability: {name}"
         assert set(re.findall(r"\bfun\s+(\w+)\s*\(", match.group(1))) == allowed, f"Accessibility capability expansion: {name}"
     node_signature = re.search(r"\bfun\s+nodeSnapshot\s*\(([^)]*)\)", api, re.S)
-    assert node_signature and "CapturePurpose" not in node_signature.group(1), "Fault node query capability must stay retired"
+    assert node_signature and "CapturePurpose" in node_signature.group(1), "Missing purpose-specific bounded node admission"
+    node_reader = api.split("fun AccessibilityClient.readFaultNodes(", 1)
+    assert len(node_reader) == 2, "Missing unique fault node entry"
+    node_reader = node_reader[1].split("fun AccessibilityClient.readFaultScreenshot(", 1)[0]
+    assert node_reader.count("nodeSnapshot(null, includeText = true, purpose = CapturePurpose.FAULT_EVIDENCE") == 1, "Fault node read must use the shared traversal without a business window"
+    assert not re.search(r"\b(?:activeWindow|targetWindows|captureWindow)\s*\(", node_reader), "Fault node read must not wait on a separate window lookup or screenshot"
     screenshot_entry = api.split("fun AccessibilityClient.readFaultScreenshot(", 1)
     assert len(screenshot_entry) == 2, "Missing unique fault screenshot entry"
     fault_reader = screenshot_entry[1].split("object AccessibilityAccess", 1)[0]
@@ -619,13 +624,18 @@ def accessibility(root):
     capture = query.split("fun captureWindow(", 1)[1].split("fun nodeSnapshot(", 1)[0]
     assert capture.count("activeWindow(recheck = false)") == 1 and capture.count("captureScreenshot(") == 1, "Fault target selection and shared platform capture must be a single operation"
     assert "validateBefore = !faultEvidence" in capture and "checkObstructions = false" in capture, "Fresh target proof replaces redundant pre-check; action obstruction guard is not a screenshot gate"
+    assert query.count("captureNodeTree(") == 1, "Duplicate node traversal entry"
+    budget = code_without_comments((root / "accessibility/query/ReadBudget.kt").read_text(encoding="utf-8"))
+    assert "!screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes" in budget, "Fault node read must not compete with business or screenshot admission"
     assert "context.priorWindow == window" in fault_reader and "context.pageVersion?.takeIf" in fault_reader, "Historical page identity must be proven separately"
     runtime = code_without_comments((root / RUNTIME_IMPL).read_text(encoding="utf-8"))
     assert "observationSceneContext" not in runtime, "Retired business approval for observation capture"
     assert not re.search(r"\bfun\s+targetWindows\s*\(", api), "Retired window enumeration capability"
     assert re.search(r"\bfun\s+activeWindow\s*\(\s*\)", api), "Missing shared current-window lookup"
     host = code_without_comments((root / RUNTIME_HOST).read_text(encoding="utf-8"))
-    assert not re.search(r"\bnodeSnapshot\s*\(", host), "Observer host must not query node trees"
+    assert not re.search(r"\bnodeSnapshot\s*\(", host), "Observer host must not directly query node trees"
+    if (root / "observation").is_dir():
+        assert "platform.readFaultNodes()" in host, "Missing independent active fault node source"
     assert not re.search(r"\b(?:observationSceneContext|originCurrent|ORIGIN_ENDED)\b", host), "Observation capture must not require business lifecycle approval"
     owners = []
     for path in paths:

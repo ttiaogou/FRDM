@@ -135,6 +135,12 @@ class AccessibilityQueryTest {
                                 admission.run(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE) {
                                     AccessibilityReadResult.Success(0)
                                 })
+                            assertEquals(AccessibilityReadResult.Success(12),
+                                admission.run(purpose = CapturePurpose.FAULT_EVIDENCE) {
+                                    assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+                                        admission.run(purpose = CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(0) })
+                                    AccessibilityReadResult.Success(12)
+                                })
                             AccessibilityReadResult.Success(4)
                         })
                     AccessibilityReadResult.Success(5)
@@ -163,6 +169,11 @@ class AccessibilityQueryTest {
                 error("fault screenshot failure")
             }
         }.isFailure)
+        assertTrue(runCatching {
+            admission.run<Int>(purpose = CapturePurpose.FAULT_EVIDENCE) { error("fault tree failure") }
+        }.isFailure)
+        assertEquals(AccessibilityReadResult.Success(13),
+            admission.run(purpose = CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(13) })
         assertEquals(AccessibilityReadResult.Success(10),
             admission.run(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE) {
                 assertEquals(AccessibilityReadResult.Success(11),
