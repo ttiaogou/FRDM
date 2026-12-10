@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main, 'work/runtime-interrupt-boundary-20261210']
+    branches: [main]
   workflow_dispatch:
 
 permissions:

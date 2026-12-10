@@ -1,9 +1,9 @@
 # Main 检查点
 
-## RUN-INTERRUPT-01 公共业务执行边界线程中断隔离（候选 CI_PENDING）
+## RUN-INTERRUPT-01 公共业务执行边界线程中断隔离（候选 CI_PASS / Main CI_PENDING）
 - Main 基线 `4c35d88d51f3dd1c8a693068a0b006956074c445` / CI 48437094632 success。真机导出 freedom-动态1(1).zip：原会话 seq1657 请求导航到附近，1659 派发、1661 导航回执完成，1674 MAIN_PAGE_CHANGED 释放旧权，1675 DRIVER_INVOCATION_ABORTED，1676 附近准入、1677 新调用开始，1678 FATAL UNCAUGHT_EXCEPTION / java.lang.InterruptedException（08:17:10.529 北京时间）；原崩溃栈 Thread.sleep → Navigation.read/confirmed/returnToComponent → DynamicBrowsingBusiness.finish/execute → PublicRuntimeImpl.driveAutomatic → ThreadPoolExecutor。仅登记脱敏事件锚点，不入库原始日志或节点。
 - 原责任位置 PublicRuntimeImpl.driveAutomatic：单独捕获 InterruptedException，在原锁内依据原运行代次/根租约判别已撤权取消与仍有效租约异常；前者仅原 EXECUTION_ENDED/CANCELLED/DRIVER_INVOCATION_CANCELLED，后者原 CALLBACK_FAILED/BUSINESS_STEP_INTERRUPTED 明确故障且原执行结束标为 FAILURE。保持 RuntimeException 原处理、finally 原执行槽释放/唤醒/退避、原始关联及中断语义（清理后恢复线程中断标志，由现有 executor 隔离）。不吞掉真正异常，不将中断算成功或业务闭环，不改撤权/动作排空/授权/页面准入/调度、任何业务与公共导航。所有四主业务共用此入口，原子事务局部取消清理保持。
-- A03 原 RuntimeAuthorizationTest 新增跨主页面撤权及停止后重启两场景实际线程阻塞中断、同一工作线程续接且无旧中断标志、关联闭合及无伪故障/伪完成；有效租约下意外中断仍报告故障并原租约重检。测试登记同步，CI_PENDING、真机 NOT_RUN；未修改规范、未写 Main；临时 CI 触发须在正式交付时恢复。既有观测 ACTION_RESULT 缺失与崩溃证据留存问题未在本次修复范围内，不核销。
+- A03 原 RuntimeAuthorizationTest 新增跨主页面撤权及停止后重启两场景实际线程阻塞中断、同一工作线程续接且无旧中断标志、关联闭合及无伪故障/伪完成；有效租约下意外中断仍报告故障并原租约重检。测试登记同步，候选 d1d5ad55b50c1c924455c7b2228dc8d5d82bef8d CI 48440567861 success（架构、全仓登记回归、双APK构建及发布；CodeQL按原配置跳过）。合入前 Main HEAD 仍为原基线，无分叉；正式交付保持全部生产和测试 blob，恢复原 Main workflow，仅补记验证事实。Main CI_PENDING、真机 NOT_RUN；未修改规范。既有观测 ACTION_RESULT 缺失与崩溃证据留存问题未在本次修复范围内，不核销。
 
 ## MT-06 公共消息完整闭环整合（联合 CI_PASS / Main CI_PENDING）
 - Main 基线 e1ca6f9203854f00d7aa08fdb4b6db0c01d60645 / CI 48431348052 success；共同祖先 538bb1fc9001171aeeacc4e063b0c1d2f9938cb4，候选 b55156d6fb2034c75e0528ffa0f213a9506e9c05。MT-01 4e1cbec7 / CI 48430459073 success；MT-02 b1466277 / CI 48431618699 success；MT-03 5192ac55 / CI 48432815953 success；MT-04 957e2b62 / CI 48433837549 success；MT-05 b55156d6fb2034c75e0528ffa0f213a9506e9c05 / CI 48435193751 success。规范及治理政策blob相同；保留最新Main图片翻页、实际生成坐标、附近业务及原正式工作流。两侧生产与测试路径无冲突；四份治理/测试登记按职责及用例归属合并，Main未写入。
