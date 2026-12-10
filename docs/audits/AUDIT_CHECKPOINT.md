@@ -1,5 +1,12 @@
 # Main 检查点
 
+## 动态页面驱动 P2（历史局部条件退役，候选 CI_PENDING / 设备 NOT_RUN）
+- P1补充验证提交 69671b650e9512a753c53e72e897baecc1e45f0b，CI 48569254413 success；P2基线 f67170e47daf25d97e2829f132fe2702caa66812，Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc 未变化。AGENTS/00及已读相关规范经差异核验未变，治理及保护契约不改。
+- 复核 DynamicBrowsingBusiness 的 pending/selection/flight/ending、DynamicReadingTransaction 的 pending/entered/phase/deadline/returnRequested、PersonalDynamicTransaction 的 entry/scroll/child/ending、runtime.completeChild 和原 ComponentReturn。精确回执、排空、当前证据、逐级父权及实际返回、图片实时边界/原方向等有独立保护职责，保留；P0已退役旧首页视口稳定门禁，P1已解除局部几何对计时、动作偏好的反向控制。
+- 两个独立的详情局部活性缺陷：入口已结算、确认仍在原页面时，旧目标局部几何空集合使原稳定确认永不开始，导致子事务不交还父权；删除该局部门禁，保留原稳定来源确认及真实结果，空集合报告 DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION，只有正向旧目标证据存在才按原条件确认入口无进展故障。图片评论面板已识别而历史图序不符/未派发时原落入 DYNAMIC_COMMENT_ENTRY_UNCONFIRMED 无限重检；现停止该局部阅读，以原导航确认返回并交付FAILED，不读不确定目标。正常评论计划、未知图序原合同、图序安全及真实归属不变；未知/错误页面仍只读，物理未决仍由原 runtime 阻断写入。
+- 已核对详情原局部无进展故障可消费时隙且到期分支有效，不机械删除局部诊断/安全确认。预派发目标临时不可用的原受控重检契约保留（无独立入口期限，持续缺失的调度边界仍为风险，不擅自引入期限）；附近、私聊、招呼的独立实际结果及授权保护不改。本次两处源码缺陷未证明在《动态(4)》末次停滞实际触发。
+- 新增既有B03 settledEntryReturnsLocalFailureWhenOldTargetGeometryDisappears 和 commentImageMismatchReturnsWithoutReadingOrWaitingForOldIndex，旧测试原样、归属同步。候选待CI，P3真实节点回放未开始；无新增生产状态、恢复、目录或门禁修改，真机NOT_RUN。
+ 
 ## 动态页面驱动 P1 补充（用户批准可执行动作选择；候选 CI_PENDING / 设备 NOT_RUN）
 - P1 首批验证提交 9215bd1ebca8c0318578669a1351aefa0bf19e43，CI 48567495808 success；候选基线 55b257d0b90602c7ee7242999e38f774ea67d5ce，Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc。复核 AGENTS/00及前阶段相关规则、05/06安全约束；不改规范和正式workflow。用户明确批准两种作业都可用时维持70/30偏好，只有一种可用则执行该种，两种均不可用则等待页面变化/时间到达；举例广告及直播间无合法动态点击目标。
 - DynamicBrowsingBusiness.advance 保留原有限阅读计划、时隙、120–300秒含详情预算、原动作时长及回执/排空；以现有 DynamicFeed 的正向 cards 和当前列表安全滚动区域为动作候选。两种均满足原动作耗时预算时消费原计划偏好，仅一种可执行时消费该作业；不会因不具备计划动作条件而压制另一合法动作。不使用广告/直播关键字、无新识别器/补偿状态/调度器/附加手势；不因授权或派发失败直接换动作；页面归属、加载重检、选中目标重验、真实返回及操作权不变。仅在首页实施；个人动态列表的不同业务契约不顺手变更。原计划已无时隙时按原规则等待到期。

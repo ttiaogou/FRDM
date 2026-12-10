@@ -661,6 +661,7 @@
         "imageCommentAndVideoContainersUseTheirOwnControls",
         "videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe",
         "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay",
+        "commentImageMismatchReturnsWithoutReadingOrWaitingForOldIndex",
         "ocrPreparationDoesNotConsumeApprovedReadingInterval",
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",
         "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
@@ -675,6 +676,7 @@
         "imageReadingKeepsEntryDirectionAndStopsAtLiveBoundary",
         "changedTargetReportsFailureWithoutDispatchAndTemporaryAbsenceDoesNotFail",
         "completedEntryWithoutArrivalPreservesActualFailureReason",
+        "settledEntryReturnsLocalFailureWhenOldTargetGeometryDisappears",
         "personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity",
         "personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot"
       ]

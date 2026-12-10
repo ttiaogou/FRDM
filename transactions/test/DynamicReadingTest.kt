@@ -302,6 +302,23 @@ class DynamicReadingTest {
         check(noComments.requests.size == 2)
     }
 
+    @Test fun commentImageMismatchReturnsWithoutReadingOrWaitingForOldIndex() {
+        val h = DetailHarness("image-rich")
+        h.advance()
+        h.advance()
+        h.now += 60_000L
+        h.advance()
+        check(h.requests.size == 2 && h.outcome == null)
+        // The comment surface is confirmed, but its index differs from the entry image.
+        h.modifyDetail = { root -> root.transform { node ->
+            if (node.viewId?.endsWith("/include_feed_tv_index") == true) node.copyNode(text = "1/9") else node
+        } }
+        h.advance()
+        check(h.requests.size == 3 && h.requests.all { it.intent is GestureIntent.Tap })
+        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED"))
+        check(h.confirmedFaults.isEmpty())
+    }
+
     @Test fun imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable() {
         val h = DetailHarness("image-rich")
         h.advance()
@@ -422,6 +439,20 @@ class DynamicReadingTest {
         check(h.requests.size == 1)
         check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_COMPLETED_NO_PROGRESS"))
         check("DYNAMIC_ENTRY_NO_PROGRESS" in h.faults)
+    }
+
+    @Test fun settledEntryReturnsLocalFailureWhenOldTargetGeometryDisappears() {
+        val h = DetailHarness("video")
+        h.entryArrives = false
+        h.advance()
+        h.targetRegions = emptyList()
+        h.advance()
+        check(h.requests.size == 1 && h.outcome == null)
+        h.now += 600L
+        h.advance()
+        check(h.requests.size == 1)
+        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"))
+        check(h.confirmedFaults.isEmpty())
     }
 
     @Test fun ocrPreparationDoesNotConsumeApprovedReadingInterval() {
