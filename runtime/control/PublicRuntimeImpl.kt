@@ -7,7 +7,10 @@ import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.runtime.api.*
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -31,7 +34,10 @@ class PublicRuntimeImpl(
     private val execution = Executors.newSingleThreadExecutor()
     private var executing: OperationLease? = null
     private var executionThread: Thread? = null
-    private val capturing = AtomicBoolean()
+    private class PageCapture(val generation: RuntimeGeneration, val thread: Thread) {
+        val result = CompletableFuture<AccessibilityReadResult<PageSnapshot>>()
+    }
+    private var capturing: PageCapture? = null
     private var generation = 0L
     private var running = false
     private var closed = false
@@ -78,6 +84,9 @@ class PublicRuntimeImpl(
     }
 
     private var pendingAction: PendingAction? = null
+    // A final editor dispatch already admitted by the same operation channel.
+    // Revocation does not claim a synchronous platform call has physically returned.
+    private var editorInFlight = false
 
     /** A bounded two-action closing route belongs to the existing root operation slot. */
     private class ClosingNavigation(
@@ -567,13 +576,9 @@ class PublicRuntimeImpl(
                 reportUnavailable(expected, unavailable)
                 unavailable
             } else if (synchronized(lock) {
-                currentRun(expected) &&
-                    pendingAction?.reported != false &&
-                    ((page == null && (executing == null || businesses.size > 1)) ||
-                        (executing == null && lease == null && businesses.values.any { it.automatic } &&
-                            page != null && System.nanoTime() / 1_000_000L - checkNotNull(page).capturedAtMillis >= retryDelays.last()))
+                needsScheduledCaptureLocked(expected)
             }) {
-                when (val result = refreshPage(expected)) {
+                when (val result = refreshPage(expected, scheduled = true)) {
                     is AccessibilityReadResult.Success -> null
                     is AccessibilityReadResult.Partial -> result.reason
                     is AccessibilityReadResult.Rejected -> result.reason
@@ -618,7 +623,7 @@ class PublicRuntimeImpl(
                 scheduleLocked(1000)
                 return true
             }
-            if (businesses.values.none { it.automatic } || pendingAction?.reported == false) return null
+            if (businesses.values.none { it.automatic } || editorInFlight || pendingAction?.reported == false) return null
             if (page == null) return false
             lease
         }
@@ -804,6 +809,12 @@ class PublicRuntimeImpl(
         }
     }
 
+    private fun needsScheduledCaptureLocked(expected: RuntimeGeneration): Boolean =
+        currentRun(expected) && !editorInFlight && pendingAction?.reported != false &&
+            ((page == null && (executing == null || businesses.size > 1)) ||
+                (executing == null && lease == null && businesses.values.any { it.automatic } &&
+                    page != null && System.nanoTime() / 1_000_000L - checkNotNull(page).capturedAtMillis >= retryDelays.last()))
+
     override fun refreshPage(): AccessibilityReadResult<PageSnapshot> {
         val expected = synchronized(lock) {
             if (!running) return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
@@ -812,8 +823,65 @@ class PublicRuntimeImpl(
         return refreshPage(expected)
     }
 
-    private fun refreshPage(expected: RuntimeGeneration): AccessibilityReadResult<PageSnapshot> {
-        if (!capturing.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+    private fun refreshPage(
+        expected: RuntimeGeneration,
+        scheduled: Boolean = false
+    ): AccessibilityReadResult<PageSnapshot> {
+        val (capture, owner) = synchronized(lock) {
+            if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            if (editorInFlight || pendingAction?.reported == false)
+                return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+            val existing = capturing
+            if (existing != null) {
+                // The scheduler must not wait for a business capture, or reenter its own
+                // callbacks. Other callers consume the same completed observation.
+                if (scheduled || existing.thread === Thread.currentThread() || existing.generation != expected)
+                    return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                existing to false
+            } else {
+                // A tick can have become redundant since it first checked the page.
+                if (scheduled && !needsScheduledCaptureLocked(expected))
+                    return page?.let { AccessibilityReadResult.Success(it) }
+                        ?: AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                PageCapture(expected, Thread.currentThread()).also { capturing = it } to true
+            }
+        }
+        if (!owner) {
+            val result = try {
+                // At most the three existing platform read deadlines. No retry or second capture.
+                capture.result.get(4500L, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                return AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            } catch (_: ExecutionException) {
+                return AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+            }
+            return synchronized(lock) {
+                if (!currentRun(expected)) return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                if (result is AccessibilityReadResult.Success) {
+                    val now = accessibility.status()
+                    reconcileLocked(now)
+                    if (!freshEvidenceLocked(result.value, now))
+                        return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                }
+                result
+            }
+        }
+        var result: AccessibilityReadResult<PageSnapshot> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+        try {
+            result = capturePageOnce(expected)
+            return result
+        } finally {
+            synchronized(lock) {
+                capturing = null
+                capture.result.complete(result)
+            }
+        }
+    }
+
+    private fun capturePageOnce(expected: RuntimeGeneration): AccessibilityReadResult<PageSnapshot> {
         var captureEpoch: Long? = null
         try {
             val (before, capture) = synchronized(lock) {
@@ -824,7 +892,7 @@ class PublicRuntimeImpl(
                 // A reserved gesture owns the action interval until its result. Keep
                 // status/event reconciliation live, but do not compete for platform reads.
                 // UNKNOWN results still hold the write slot until physical drain.
-                if (pendingAction?.reported == false) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                if (editorInFlight || pendingAction?.reported == false) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                 // Status reconciliation may already have invalidated the old evidence.
                 if (page != null) invalidateLocked()
                 captureEpoch = evidenceEpoch
@@ -889,8 +957,6 @@ class PublicRuntimeImpl(
             // Only this capture owns the read slot. Never clear a replacement run's evidence.
             captureEpoch?.let { reportUnavailable(expected, ReadRejection.PLATFORM_ERROR, it) }
             return AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
-        } finally {
-            capturing.set(false)
         }
     }
 
@@ -902,7 +968,7 @@ class PublicRuntimeImpl(
             val current = lease ?: return
             if (page !== evidence || businesses.size < 2) return
             Triple(current, businesses.values.filter { it.id != current.businessId },
-                businesses[current.businessId]?.takeIf { children.isEmpty() && pendingAction == null && returning == null && closingNavigation == null })
+                businesses[current.businessId]?.takeIf { children.isEmpty() && (pendingAction == null && !editorInFlight) && returning == null && closingNavigation == null })
         }
         val matched = alternatives.filter { business ->
             runCatching { business.admissionRejection(evidence) }.let {
@@ -921,7 +987,7 @@ class PublicRuntimeImpl(
             if (closing != null && closing.owner === owner && !closing.expired() &&
                 closing.firstCompleted && closing.sameWindow(evidence) &&
                 matched.singleOrNull()?.id == closing.destination &&
-                ownsLocked(owner) && pendingAction == null && freshEvidenceLocked(evidence, status)
+                ownsLocked(owner) && (pendingAction == null && !editorInFlight) && freshEvidenceLocked(evidence, status)
             ) {
                 if (!closing.secondCompleted) {
                     // Only the next exact declared control can consume this version.
@@ -936,7 +1002,7 @@ class PublicRuntimeImpl(
             }
             val outcome = reported.takeIf {
                 reporter != null && businesses[owner.businessId] === reporter &&
-                    ownsLocked(owner) && pendingAction == null && freshEvidenceLocked(evidence, status)
+                    ownsLocked(owner) && (pendingAction == null && !editorInFlight) && freshEvidenceLocked(evidence, status)
             }
             clearOwnershipLocked("MAIN_PAGE_CHANGED", outcome)
             lastUnavailable = null
@@ -1018,7 +1084,7 @@ class PublicRuntimeImpl(
                     scheduleLocked(0);
                     return rejectAdmission(Admission.Reason.NO_PAGE)
                 }
-                if (lease != null || pendingAction != null) return rejectAdmission(Admission.Reason.CONFLICT)
+                if (lease != null || (pendingAction != null || editorInFlight)) return rejectAdmission(Admission.Reason.CONFLICT)
                 if (id != null && businesses[id] == null) return rejectAdmission(Admission.Reason.BUSINESS_REJECTED)
                 currentPage to businesses.values.toList()
             }
@@ -1045,7 +1111,7 @@ class PublicRuntimeImpl(
                     scheduleLocked(0)
                     return rejectAdmission(Admission.Reason.STALE, currentPage)
                 }
-                if (lease != null || pendingAction != null || matchingPages > 1)
+                if (lease != null || (pendingAction != null || editorInFlight) || matchingPages > 1)
                     return rejectAdmission(Admission.Reason.CONFLICT, currentPage)
                 val selected = matching.singleOrNull()
                 if (id == null && selected?.automatic != true) {
@@ -1093,7 +1159,7 @@ class PublicRuntimeImpl(
             reconcileLocked(now)
             if (!ownsLocked(parent) ||
                 closingNavigation != null ||
-                pendingAction != null ||
+                (pendingAction != null || editorInFlight) ||
                 page?.version != pageVersion ||
                 child is RuntimeBusiness ||
                 child.id.isBlank() ||
@@ -1125,7 +1191,7 @@ class PublicRuntimeImpl(
             if (!running) return false
             reconcileLocked(now)
             if (!ownsLocked(child) ||
-                pendingAction != null ||
+                (pendingAction != null || editorInFlight) ||
                 (result.returnedToParent && page?.version != pageVersion)
             ) return false
             children.last().also { returning = it }
@@ -1163,7 +1229,7 @@ class PublicRuntimeImpl(
             val now = accessibility.status()
             if (!running) return false
             reconcileLocked(now)
-            if (!ownsLocked(lease) || pendingAction != null) return false
+            if (!ownsLocked(lease) || (pendingAction != null || editorInFlight)) return false
             clearOwnershipLocked("BUSINESS_RELEASED", roundOutcome)
             invalidateLocked()
             lastUnavailable = null
@@ -1311,7 +1377,7 @@ class PublicRuntimeImpl(
                 return reject(EditorOutcome.Reason.CANCELLED)
             reconcileLocked(now)
             if (!validLocked(now)) return reject(EditorOutcome.Reason.TARGET_LOST)
-            if (pendingAction != null) return reject(EditorOutcome.Reason.BUSY)
+            if ((pendingAction != null || editorInFlight)) return reject(EditorOutcome.Reason.BUSY)
         }
 
         // Only traverse an authentic complete page, never a caller-created tree.
@@ -1341,36 +1407,50 @@ class PublicRuntimeImpl(
                 synchronized(lock) {
                     val now = accessibility.status()
                     reconcileLocked(now)
-                    if (!validLocked(now)) return@synchronized reject(EditorOutcome.Reason.TARGET_LOST)
-                    if (pendingAction != null) return@synchronized reject(EditorOutcome.Reason.BUSY)
+                    if (!validLocked(now)) return@EditorDispatchGuard reject(EditorOutcome.Reason.TARGET_LOST)
+                    if (pendingAction != null || editorInFlight)
+                        return@EditorDispatchGuard reject(EditorOutcome.Reason.BUSY)
+                    editorInFlight = true
+                }
+                try {
+                    // Admission is the linearization point. Stop/revocation can proceed;
+                    // no other physical action may enter until this actual call returns.
                     val result = dispatch()
-                    if (operation is EditorOperation.Replace) {
-                        val outcome = when (result) {
-                            EditorOutcome.Accepted -> RuntimeFactOutcome.SUCCESS
-                            EditorOutcome.Unknown -> RuntimeFactOutcome.UNKNOWN
-                            else -> RuntimeFactOutcome.FAILURE
-                        }
-                        factLocked(
-                            RuntimeFactKind.ACTION_SUBMISSION, outcome,
-                            reason = when (result) {
-                                EditorOutcome.Accepted -> "EDITOR_WRITE_ACCEPTED"
-                                EditorOutcome.Unknown -> "EDITOR_WRITE_UNKNOWN"
-                                is EditorOutcome.Rejected -> result.reason.name
-                                is EditorOutcome.Text -> "EDITOR_UNEXPECTED_RESULT"
-                            },
-                            evidence = evidence, owner = authorization,
-                            missing =
-                                result == EditorOutcome.Unknown ||
-                                    result is EditorOutcome.Rejected &&
-                                    result.reason in
-                                    setOf(EditorOutcome.Reason.TARGET_LOST, EditorOutcome.Reason.CONTENT_CONFLICT, EditorOutcome.Reason.NOT_WRITTEN)
-                        )
-                        if (result == EditorOutcome.Accepted || result == EditorOutcome.Unknown) {
-                            invalidateLocked()
-                            scheduleLocked(0)
+                    synchronized(lock) {
+                        if (operation is EditorOperation.Replace) {
+                            val outcome = when (result) {
+                                EditorOutcome.Accepted -> RuntimeFactOutcome.SUCCESS
+                                EditorOutcome.Unknown -> RuntimeFactOutcome.UNKNOWN
+                                else -> RuntimeFactOutcome.FAILURE
+                            }
+                            factLocked(
+                                RuntimeFactKind.ACTION_SUBMISSION, outcome,
+                                reason = when (result) {
+                                    EditorOutcome.Accepted -> "EDITOR_WRITE_ACCEPTED"
+                                    EditorOutcome.Unknown -> "EDITOR_WRITE_UNKNOWN"
+                                    is EditorOutcome.Rejected -> result.reason.name
+                                    is EditorOutcome.Text -> "EDITOR_UNEXPECTED_RESULT"
+                                },
+                                evidence = evidence, owner = authorization,
+                                missing =
+                                    result == EditorOutcome.Unknown ||
+                                        result is EditorOutcome.Rejected &&
+                                        result.reason in
+                                        setOf(EditorOutcome.Reason.TARGET_LOST, EditorOutcome.Reason.CONTENT_CONFLICT, EditorOutcome.Reason.NOT_WRITTEN)
+                            )
+                            if ((result == EditorOutcome.Accepted || result == EditorOutcome.Unknown) &&
+                                currentRun(authorization.generation)
+                            ) {
+                                invalidateLocked()
+                            }
                         }
                     }
                     result
+                } finally {
+                    synchronized(lock) {
+                        editorInFlight = false
+                        if (running && page == null) scheduleLocked(0)
+                    }
                 }
             }
         )
@@ -1382,7 +1462,7 @@ class PublicRuntimeImpl(
     ): AccessibilityStatus? = synchronized(lock) {
         val now = accessibility.status()
         reconcileLocked(now)
-        now.takeIf { ownsLocked(authorization) && pendingAction == null && freshEvidenceLocked(evidence, now) }
+        now.takeIf { ownsLocked(authorization) && (pendingAction == null && !editorInFlight) && freshEvidenceLocked(evidence, now) }
     }
 
     override fun isPageCurrent(
@@ -1512,7 +1592,7 @@ class PublicRuntimeImpl(
                 return rejectAction(ActionResult.Reason.INVALID_LEASE, authorization, request, pageVersion)
             if (!ownsLocked(authorization))
                 return rejectAction(ActionResult.Reason.NOT_CURRENT_OWNER, authorization, request, pageVersion)
-            if (pendingAction != null) return rejectAction(ActionResult.Reason.ACTION_PENDING, authorization, request, pageVersion)
+            if ((pendingAction != null || editorInFlight)) return rejectAction(ActionResult.Reason.ACTION_PENDING, authorization, request, pageVersion)
             val evidence = page?.takeIf { it.version == pageVersion && freshEvidenceLocked(it, now) } ?: run {
                 scheduleLocked(0)
                 return rejectAction(ActionResult.Reason.STALE_PAGE, authorization, request, pageVersion)

@@ -363,4 +363,200 @@ class RuntimePageObservationTest {
             assertTrue(runtime.requestAdmission("reader") is Admission.Rejected)
         }
     }
+
+    @Test fun automaticInputReadbackSharesScheduledCaptureAfterEditorResize() {
+        val source = Source()
+        val editor = EditorTarget("com.example.target:id/editor", "android.widget.EditText",
+            ScreenBounds(10, 10, 40, 30))
+        val resized = editor.copy(bounds = ScreenBounds(10, 5, 40, 30))
+        fun node(target: EditorTarget) = NodeSnapshot(target.className, target.viewId, null, null,
+            target.bounds, true, false, emptyList(), false, editable = true, enabled = true)
+        source.editorNode = node(editor)
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val started = java.util.concurrent.atomic.AtomicBoolean(false)
+        val inputThread = java.util.concurrent.atomic.AtomicReference<Thread>()
+        val scheduledRead = CountDownLatch(1)
+        val joining = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val done = CountDownLatch(1)
+        val written = java.util.concurrent.atomic.AtomicReference<EditorOutcome>()
+        val refreshed = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+        val readback = java.util.concurrent.atomic.AtomicReference<EditorOutcome>()
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                if (Thread.currentThread() !== inputThread.get() && armed.compareAndSet(true, false)) {
+                    scheduledRead.countDown()
+                    check(drain.await(5, TimeUnit.SECONDS))
+                }
+                return source.activeWindow()
+            }
+        }
+        source.editorCall = { operation, guard ->
+            guard.execute {
+                when (operation) {
+                    is EditorOperation.Replace -> {
+                        source.editorNode = node(resized)
+                        source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                        armed.set(true)
+                        EditorOutcome.Accepted
+                    }
+                    EditorOperation.Read -> EditorOutcome.Text("A")
+                }
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val pages = CopyOnWriteArrayList<PageSnapshot>()
+            val business = object : RuntimeBusiness {
+                override val id = "automatic-input"
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
+                override fun execute(lease: OperationLease): Long? {
+                    if (!started.compareAndSet(false, true)) return 1000L
+                    inputThread.set(Thread.currentThread())
+                    try {
+                        written.set(runtime.operateEditor(lease, pages.last(), editor,
+                            EditorOperation.Replace("", "A")))
+                        if (written.get() == EditorOutcome.Accepted) {
+                            check(scheduledRead.await(3, TimeUnit.SECONDS))
+                            joining.countDown()
+                            val fresh = runtime.refreshPage()
+                            refreshed.set(fresh)
+                            if (fresh is AccessibilityReadResult.Success) {
+                                readback.set(runtime.operateEditor(lease, fresh.value, resized, EditorOperation.Read))
+                            }
+                        }
+                    } finally {
+                        armed.set(false)
+                        done.countDown()
+                    }
+                    return 1000L
+                }
+            }
+            runtime.register(business)
+            runtime.register(Consumer("other", eligible = false))
+            runtime.start()
+            try {
+                assertTrue(joining.await(5, TimeUnit.SECONDS))
+                await { inputThread.get().state == Thread.State.TIMED_WAITING || done.count == 0L }
+                assertEquals("Input must join rather than reject the in-flight observation", 1L, done.count)
+                assertEquals(1, source.reads.get())
+                drain.countDown()
+                assertTrue(done.await(5, TimeUnit.SECONDS))
+                assertEquals(EditorOutcome.Accepted, written.get())
+                val fresh = refreshed.get()
+                assertTrue("Post-write refresh was " + fresh, fresh is AccessibilityReadResult.Success)
+                assertSame(pages.last(), (fresh as AccessibilityReadResult.Success).value)
+                assertEquals(2, source.reads.get())
+                val actual = readback.get()
+                assertTrue("Expected editor text, got " + actual, actual is EditorOutcome.Text)
+                assertEquals("A", (actual as EditorOutcome.Text).value)
+            } finally {
+                armed.set(false)
+                drain.countDown()
+            }
+        }
+    }
+
+    @Test fun activeBusinessMustStillObserveOtherMainPageBeforeBlockedStepReturns() {
+        val source = Source()
+        val entered = CountDownLatch(1)
+        val revoked = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val originalLease = java.util.concurrent.atomic.AtomicReference<OperationLease>()
+        val destinationPages = CopyOnWriteArrayList<PageSnapshot>()
+        PublicRuntimeImpl(source).use { runtime ->
+            val business = object : RuntimeBusiness {
+                override val id = "first"
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.nodes.viewId == "root-id") null else "BUSINESS_REJECTED"
+                override fun execute(lease: OperationLease): Long? {
+                    originalLease.set(lease)
+                    entered.countDown()
+                    try {
+                        drain.await()
+                    } catch (_: InterruptedException) {
+                        revoked.countDown()
+                        drain.await()
+                    }
+                    return null
+                }
+            }
+            val other = object : RuntimeBusiness {
+                override val id = "second"
+                override val automatic = false
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.nodes.viewId == "second-page") null else "BUSINESS_REJECTED"
+                override fun onPage(snapshot: PageSnapshot) { destinationPages += snapshot }
+                override fun execute(lease: OperationLease): Long? = null
+            }
+            runtime.register(business)
+            runtime.register(other)
+            runtime.start()
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                val root = requireNotNull(originalLease.get())
+                assertTrue(runtime.isCurrent(root))
+                source.rootId = "second-page"
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                source.event(revision = source.state.windowRevision)
+                assertTrue("Other main page must revoke the old step before it returns",
+                    revoked.await(5, TimeUnit.SECONDS))
+                assertFalse(runtime.isCurrent(root))
+                await { destinationPages.lastOrNull()?.nodes?.viewId == "second-page" }
+            } finally {
+                drain.countDown()
+            }
+        }
+    }
+
+    @Test fun joinedRefreshRejectsCaptureInvalidatedByNewRevision() {
+        val source = Source()
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val entered = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val first = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+        val second = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                if (armed.compareAndSet(true, false)) {
+                    entered.countDown()
+                    check(drain.await(5, TimeUnit.SECONDS))
+                }
+                return source.activeWindow()
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val previous = consumer.pages.last()
+            armed.set(true)
+            val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+            var joiner: Thread? = null
+            try {
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                joiner = joining
+                await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
+                assertTrue("Second caller must join the in-flight observation", joining.isAlive)
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                source.event(revision = source.state.windowRevision)
+                drain.countDown()
+                owner.join(3000)
+                joining.join(3000)
+                assertFalse(owner.isAlive)
+                assertFalse(joining.isAlive)
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), first.get())
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), second.get())
+                assertFalse(runtime.isPageCurrent(lease, previous))
+            } finally {
+                drain.countDown()
+                owner.join(5000)
+                joiner?.join(5000)
+            }
+        }
+    }
+
 }

@@ -189,6 +189,8 @@
         "missingNodeAndNormalEmptyValueRemainDistinct",
         "snapshotChildrenAreDetachedAndCannotBeMutated",
         "concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure",
+        "deadlineReturnsBeforePhysicalDrainAndDiscardsLateResult",
+        "interruptedWaitRevokesLateWorkWithoutReleasingPhysicalSlot",
         "foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot",
         "nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs",
         "editorHintIsNotDraftAndUnavailableTextIsNotInvented",
@@ -223,7 +225,10 @@
         "faultScreenshotUsesOnlySuppliedWindowAndNeverSearchesOrRetries",
         "faultCaptureReusesBoundaryStatusWithoutRepeatingPlatformGuard",
         "unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery",
-        "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes"
+        "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes",
+        "automaticInputReadbackSharesScheduledCaptureAfterEditorResize",
+        "activeBusinessMustStillObserveOtherMainPageBeforeBlockedStepReturns",
+        "joinedRefreshRejectsCaptureInvalidatedByNewRevision"
       ]
     },
     {
@@ -239,6 +244,7 @@
         "finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt",
         "stoppedOrRevokedChildrenCannotReturnOrReacquire",
         "editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch",
+        "blockedEditorDispatchDoesNotHoldRuntimeLockOrAdmitNewAction",
         "screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture",
         "explicitFaultSceneCapturesChangedRevisionWithoutClaimingOriginalPage",
         "coordinatesComeFromCurrentBoundHostAndRejectStaleOrCopiedEvidence",
@@ -276,7 +282,9 @@
         "stopsOnRevocationBeforeOrAfterWrite",
         "targetLossAndUnknownWriteNeverTriggerAnotherWrite",
         "distinguishesKnownPartialAndSupportsExactExplicitResume",
-        "invalidDwellDoesNotWriteAndConcurrentEntryIsRejected"
+        "invalidDwellDoesNotWriteAndConcurrentEntryIsRejected",
+        "nextWriteStillRejectsUserEditAfterPreviousReadback",
+        "postWriteBusyStopsInputWithoutAnotherWrite"
       ]
     },
     {

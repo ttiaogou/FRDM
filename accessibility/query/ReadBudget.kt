@@ -2,25 +2,79 @@ package com.freedom.accessibility.query
 
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.ReadRejection
+import com.freedom.accessibility.api.QueryStage
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Process-wide bounded admission, including reconnects. Business reads/editor queries
  * and the shared screenshot channel are independent single-in-flight slots.
- * No waiting queue or automatic retry. */
-internal class QueryAdmission {
+ * A caller deadline never releases an unfinished physical query or permits a retry queue. */
+internal class QueryAdmission(private val waitMillis: Long = 1500L) {
     private val business = AtomicBoolean(false)
     private val screenshot = AtomicBoolean(false)
+    // Process lifetime, at most one admitted invocation. One queue cell only permits
+    // handoff after the previous physical call has already completed.
+    private val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue<Runnable>(1)) { task ->
+        Thread(task, "accessibility-query").apply { isDaemon = true }
+    }
+
+    init {
+        require(waitMillis > 0)
+    }
 
     fun <T> run(
         screenshotRequest: Boolean = false,
-        block: () -> AccessibilityReadResult<T>
+        block: (() -> Boolean) -> AccessibilityReadResult<T>
     ): AccessibilityReadResult<T> {
-        val busy = if (screenshotRequest) screenshot else business
-        if (!busy.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+        if (screenshotRequest) {
+            if (!screenshot.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+            return try {
+                block { true }
+            } finally {
+                screenshot.set(false)
+            }
+        }
+        if (!business.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+        val start = System.nanoTime()
+        val limit = TimeUnit.MILLISECONDS.toNanos(waitMillis)
+        val abandoned = AtomicBoolean(false)
+        fun remaining() = limit - (System.nanoTime() - start)
+        fun current() = !abandoned.get() && remaining() > 0L
+        fun expired() = AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME,
+            queryStage = QueryStage.WAIT_DEADLINE.name)
+        val task = FutureTask<AccessibilityReadResult<T>> {
+            try {
+                if (current()) block(::current) else expired()
+            } finally {
+                // Only this physical invocation can release the process-wide slot.
+                business.set(false)
+            }
+        }
+        try {
+            worker.execute(task)
+        } catch (failure: RuntimeException) {
+            business.set(false)
+            throw failure
+        }
         return try {
-            block()
+            val result = task.get(remaining().coerceAtLeast(0L), TimeUnit.NANOSECONDS)
+            if (current()) result else expired()
+        } catch (_: TimeoutException) {
+            expired()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.WAIT_INTERRUPTED.name)
+        } catch (failure: ExecutionException) {
+            throw (failure.cause ?: failure)
         } finally {
-            busy.set(false)
+            // Do not cancel the FutureTask: its actual platform cleanup owns the slot.
+            abandoned.set(true)
         }
     }
 }

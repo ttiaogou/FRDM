@@ -66,7 +66,7 @@ class TextInputTest {
         assertEquals(parts.runningFold("") { prefix, part -> prefix + part }.drop(1), e.writes)
         assertEquals(List(parts.size) { 500L }, waits)
         assertEquals(e.content.length, r.confirmedUtf16Length)
-        assertFalse(r.lastWriteUnverified); assertEquals(parts.size * 2, e.reads)
+        assertFalse(r.lastWriteUnverified); assertEquals(parts.size + 1, e.reads)
     }
     @Test fun oneGraphemeStillWaitsAndReads() {
         val e = Editor(); var waits = 0
@@ -136,4 +136,43 @@ class TextInputTest {
         status(InputStatus.COMPLETE, i.enter("editor", "", "你好"))
         assertEquals(listOf("你", "你好"), e.writes)
     }
+
+    @Test fun nextWriteStillRejectsUserEditAfterPreviousReadback() {
+        val editor = Editor()
+        var attempts = 0
+        editor.beforeWrite = {
+            if (++attempts == 2) editor.content = "用户编辑"
+        }
+        val result = input(editor).enter("editor", "", "你好朋友")
+        status(InputStatus.CONTENT_CONFLICT, result)
+        assertEquals(2, attempts)
+        assertEquals(1, editor.writes.size)
+        assertEquals(editor.writes.single().length, result.confirmedUtf16Length)
+        assertEquals("用户编辑", editor.content)
+        assertFalse(result.lastWriteUnverified)
+    }
+
+    @Test fun postWriteBusyStopsInputWithoutAnotherWrite() {
+        var writes = 0
+        var draft = ""
+        val execution = InputExecution<String>({ _, operation ->
+            when (operation) {
+                is EditorOperation.Replace -> {
+                    assertEquals(draft, operation.expected)
+                    draft = operation.replacement
+                    writes++
+                    EditorOutcome.Accepted
+                }
+                EditorOperation.Read -> if (writes == 0) EditorOutcome.Text(draft)
+                    else EditorOutcome.Rejected(Reason.BUSY)
+            }
+        }, { 700L }, {}, { it.first() })
+        val result = execution.enter("editor", "", "ABCD")
+        status(InputStatus.UNKNOWN, result)
+        assertEquals(1, writes)
+        assertEquals(1, result.attemptedSegments)
+        assertEquals(0, result.confirmedUtf16Length)
+        assertTrue(result.lastWriteUnverified)
+    }
+
 }
