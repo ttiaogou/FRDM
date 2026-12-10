@@ -609,6 +609,63 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun localRefreshBudgetDoesNotWithdrawCurrentEvidence() {
+        val source = Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val original = consumer.pages.last()
+            val reads = source.reads.get()
+            assertSame(original, runtime.currentPage(lease))
+            assertEquals(reads, source.reads.get())
+            source.normalPartial = ReadRejection.BUDGET_NODES
+            val partial = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            assertEquals(ReadRejection.BUDGET_NODES, partial.reason)
+            assertFalse(runtime.isPageCurrent(lease, partial.value))
+            assertSame(original, runtime.currentPage(lease))
+            source.normalPartial = null
+            source.failure = ReadRejection.NO_WINDOW
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.NO_WINDOW), runtime.refreshPage())
+            assertNull(runtime.currentPage(lease))
+            assertFalse(runtime.isPageCurrent(lease, original))
+            assertTrue(runtime.isCurrent(lease))
+        }
+    }
+
+    @Test fun contentChangeDuringNodeReadReturnsReadOnlyPartialEvidence() {
+        val source = Source()
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val gateway = object : AccessibilityClient by source {
+            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> {
+                val result = source.nodeSnapshot(windowId, includeText, purpose, onWindowSelected)
+                if (!armed.compareAndSet(true, false)) return result
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                source.event(revision = source.state.windowRevision)
+                return AccessibilityReadResult.Partial((result as AccessibilityReadResult.Success).value, ReadRejection.STALE)
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val original = consumer.pages.last()
+            armed.set(true)
+            val result = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            assertEquals(ReadRejection.STALE, result.reason)
+            assertEquals("root-id", result.value.nodes.viewId)
+            assertEquals(ReadRejection.STALE, result.value.partialReason)
+            assertFalse(runtime.isPageCurrent(lease, result.value))
+            assertFalse(runtime.isPageCurrent(lease, original))
+            assertTrue(runtime.isCurrent(lease))
+        }
+    }
+
     @Test fun refreshKeepsCurrentEvidenceUntilSuccessfulReplacement() {
         val source = Source()
         val armed = java.util.concurrent.atomic.AtomicBoolean(false)

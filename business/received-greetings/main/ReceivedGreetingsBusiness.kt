@@ -327,7 +327,8 @@ internal class ReceivedGreetingsBusiness(
 
     override fun execute(lease: OperationLease): Long? {
         if (lease.businessId != id || Thread.currentThread().isInterrupted) return null
-        if (root !== lease && !begin(lease)) return null
+        val newlyAdmitted = root !== lease
+        if (newlyAdmitted && !begin(lease)) return null
         val work = checkNotNull(round)
         val active = flight
         if (active != null) {
@@ -379,7 +380,7 @@ internal class ReceivedGreetingsBusiness(
 
         if (!runtime.isCurrent(lease)) return null
         if (ending?.root === lease || work.closing != null || work.reachedLimit) return finish(lease, work)
-        val page = fresh() ?: return null
+        val page = (if (newlyAdmitted) runtime.currentPage(lease) else null) ?: fresh() ?: return null
         val list = GreetingList.read(page) ?: return null
         if (!runtime.isPageCurrent(lease, page) || !settleScroll(list, page) || list.loading) return null
         if (work.capacityReached) {

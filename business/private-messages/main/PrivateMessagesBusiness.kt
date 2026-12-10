@@ -439,7 +439,8 @@ internal class PrivateMessagesBusiness(
     private fun drive(auth: OperationLease): Boolean {
         if (Looper.myLooper() == Looper.getMainLooper() || auth.businessId != id) return false
         try {
-            if (lease !== auth) {
+            val newlyAdmitted = lease !== auth
+            if (newlyAdmitted) {
                 if (!runtime.isCurrent(auth)) return false
                 reset(auth)
             }
@@ -468,7 +469,7 @@ internal class PrivateMessagesBusiness(
             }
 
             if (!runtime.isCurrent(auth)) return false
-            val page = fresh() ?: return false
+            val page = (if (newlyAdmitted) runtime.currentPage(auth) else null) ?: fresh() ?: return false
             val inbox = list(page) ?: return false
             if (!runtime.isPageCurrent(auth, page)) return false
             when (val settled = settleScroll(inbox)) {

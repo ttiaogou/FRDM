@@ -287,6 +287,10 @@ interface CaptureRuntime : PageEvidence {
 /** The admitted business and its children use the same single operation authority.
  * No caller can start/stop the run, register a business or access a platform editor or camera. */
 interface PublicRuntime : PageAccess {
+    /** Existing current evidence for an authorized consumer, without another platform read.
+     * Independent observations and action-result confirmation still use refreshPage(). */
+    fun currentPage(authorization: OperationAuthorization): PageSnapshot?
+
     fun authorizeChild(
         parent: OperationAuthorization,
         pageVersion: Long,

@@ -246,7 +246,9 @@
         "automaticInputReadbackSharesScheduledCaptureAfterEditorResize",
         "activeBusinessMustStillObserveOtherMainPageBeforeBlockedStepReturns",
         "joinedRefreshRejectsCaptureInvalidatedByNewRevision",
-        "refreshKeepsCurrentEvidenceUntilSuccessfulReplacement"
+        "refreshKeepsCurrentEvidenceUntilSuccessfulReplacement",
+        "localRefreshBudgetDoesNotWithdrawCurrentEvidence",
+        "contentChangeDuringNodeReadReturnsReadOnlyPartialEvidence"
       ]
     },
     {

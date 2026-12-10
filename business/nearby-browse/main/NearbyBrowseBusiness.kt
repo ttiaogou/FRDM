@@ -72,7 +72,8 @@ internal class NearbyBrowseBusiness(
 
     override fun execute(lease: OperationLease): Long? {
         if (lease.businessId != id || Thread.currentThread().isInterrupted) return null
-        if (owner !== lease) {
+        val newlyAdmitted = owner !== lease
+        if (newlyAdmitted) {
             if (!runtime.isCurrent(lease)) return null
             owner = lease
             deadline = clock() + random.nextLong(600L, 801L) * 1_000L
@@ -100,7 +101,7 @@ internal class NearbyBrowseBusiness(
         }
 
         if (endingStep != 0 || endingAction != null) return finish(lease)
-        val page = currentList(lease) ?: return null
+        val page = currentList(lease, reuseCurrent = newlyAdmitted) ?: return null
         swipe?.let { action ->
             if (action.status == null || !action.drained || page.version <= action.version) return null
             swipe = null
@@ -231,9 +232,10 @@ internal class NearbyBrowseBusiness(
         }
     }
 
-    private fun currentList(lease: OperationLease): PageSnapshot? {
+    private fun currentList(lease: OperationLease, reuseCurrent: Boolean = false): PageSnapshot? {
         if (!runtime.isCurrent(lease)) return null
-        return (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
-            ?.takeIf { runtime.isPageCurrent(lease, it) && NearbyPage.matches(it) }
+        val page = (if (reuseCurrent) runtime.currentPage(lease) else null)
+            ?: (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
+        return page?.takeIf { runtime.isPageCurrent(lease, it) && NearbyPage.matches(it) }
     }
 }

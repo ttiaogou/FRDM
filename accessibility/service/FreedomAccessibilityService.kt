@@ -337,6 +337,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 // The actual WindowQuery still checks topology, package and obstruction.
                 val revisionSource = if (topologyOnly) service.windowTopologyRevision else service.windowRevision
                 val revision = revisionSource.get()
+                val contentRevision = service.windowRevision.get()
                 val current = {
                     withinDeadline() && connection.isCurrent(scope, AccessibilityAuthorization.GRANTED) &&
                         (purpose == CapturePurpose.FAULT_EVIDENCE ||
@@ -350,8 +351,15 @@ class FreedomAccessibilityService : AccessibilityService() {
                 } catch (_: RuntimeException) {
                     reject(ReadRejection.PLATFORM_ERROR, QueryStage.PLATFORM_CALL)
                 }
-                if (current() && authorization(context) == AccessibilityAuthorization.GRANTED && current()) result
-                else if (screenshotRequest && result is AccessibilityReadResult.Rejected) result
+                if (current() && authorization(context) == AccessibilityAuthorization.GRANTED && current()) {
+                    if (topologyOnly && queryOperation == QueryOperation.NODE_SNAPSHOT &&
+                        purpose == CapturePurpose.BUSINESS && service.windowRevision.get() != contentRevision
+                    ) when (result) {
+                        is AccessibilityReadResult.Success -> AccessibilityReadResult.Partial(result.value, ReadRejection.STALE)
+                        is AccessibilityReadResult.Partial -> result
+                        is AccessibilityReadResult.Rejected -> result
+                    } else result
+                } else if (screenshotRequest && result is AccessibilityReadResult.Rejected) result
                 else AccessibilityReadResult.Rejected(ReadRejection.STALE,
                     captureStage = CaptureStage.POST_CAPTURE.takeIf { screenshotRequest },
                     queryStage = QueryStage.POST_READ_SCOPE.name.takeIf { queryOperation != null })
@@ -359,7 +367,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         }
 
         override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
-            read(queryOperation = QueryOperation.ACTIVE_WINDOW) { it.activeWindow() }
+            read(topologyOnly = true, queryOperation = QueryOperation.ACTIVE_WINDOW) { it.activeWindow() }
 
         override fun validateActionWindow(
             expected: WindowSnapshot,
@@ -372,7 +380,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             purpose: CapturePurpose,
             onWindowSelected: ((WindowSnapshot) -> Unit)?
         ): AccessibilityReadResult<NodeSnapshot> =
-            read(purpose = purpose, queryOperation = QueryOperation.NODE_SNAPSHOT) {
+            read(topologyOnly = true, purpose = purpose, queryOperation = QueryOperation.NODE_SNAPSHOT) {
                 it.nodeSnapshot(windowId, includeText, purpose, onWindowSelected)
             }
 

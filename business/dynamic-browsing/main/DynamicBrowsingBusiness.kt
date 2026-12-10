@@ -100,7 +100,8 @@ internal class DynamicBrowsingBusiness(
     /** Runs only under an issued root authorization; the selected card is not clicked here. */
     internal fun advance(lease: OperationLease): ListStep {
         if (lease.businessId != id || !runtime.isCurrent(lease)) return ListStep.Waiting
-        val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return ListStep.Waiting
+        val page = (if (owner !== lease) runtime.currentPage(lease) else null)
+            ?: (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return ListStep.Waiting
         return advance(lease, page)
     }
 

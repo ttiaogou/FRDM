@@ -517,8 +517,12 @@ class PublicRuntimeImpl(
                 clearOwnershipLocked()
                 unsubscribeLocked()
             }
-        } else if (previous.windowRevision != now.windowRevision) {
+        } else if (previous.windowTopologyRevision != now.windowTopologyRevision) {
             invalidateLocked()
+        } else if (previous.windowRevision != now.windowRevision) {
+            // Content notification withdraws current write evidence, not the in-flight
+            // read's scope. Its actual result may still be returned as read-only evidence.
+            page = null
         }
         platform = now
         if (closingNavigation?.expired() == true) {
@@ -815,6 +819,10 @@ class PublicRuntimeImpl(
                 (executing == null && lease == null && businesses.values.any { it.automatic } &&
                     page != null && System.nanoTime() / 1_000_000L - checkNotNull(page).capturedAtMillis >= retryDelays.last()))
 
+    override fun currentPage(authorization: OperationAuthorization): PageSnapshot? = synchronized(lock) {
+        page?.takeIf { currentPageStatus(authorization, it) != null }
+    }
+
     override fun refreshPage(): AccessibilityReadResult<PageSnapshot> {
         val expected = synchronized(lock) {
             if (!running) return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
@@ -912,6 +920,13 @@ class PublicRuntimeImpl(
             }
             if (window.packageName != before.target?.packageName || !window.isActive)
                 return reject(ReadRejection.NOT_TARGET)
+            // An actual different window is positive invalidation evidence, even if its
+            // notification has not arrived. A local read failure must not preserve that old page.
+            synchronized(lock) {
+                if (!currentRun(expected) || evidenceEpoch != capture.first)
+                    return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                if (page?.let { it.window != window } == true) page = null
+            }
             val nodeRead = accessibility.nodeSnapshot(window.windowId, capture.second)
             val nodes = when (nodeRead) {
                 is AccessibilityReadResult.Success -> nodeRead.value
@@ -925,8 +940,11 @@ class PublicRuntimeImpl(
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 val after = accessibility.status()
                 reconcileLocked(after)
-                if (after != before || afterWindow !is AccessibilityReadResult.Success ||
-                    afterWindow.value != window || evidenceEpoch != capture.first || platform != before
+                val contentChanged = after.windowRevision != before.windowRevision
+                if (after.copy(windowRevision = before.windowRevision) != before ||
+                    afterWindow !is AccessibilityReadResult.Success || afterWindow.value != window ||
+                    evidenceEpoch != capture.first || platform != after ||
+                    (contentChanged && partial == null)
                 ) return@synchronized null
                 // An operation may have acquired the existing evidence while this read was in flight.
                 // Do not publish a page sampled across an unresolved physical write interval.
@@ -1044,12 +1062,21 @@ class PublicRuntimeImpl(
     ) {
         val recipients = synchronized(lock) {
             if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
-            if (page != null) invalidateLocked()
             val repeated = lastUnavailable == reason
             val budgetFault = reason in setOf(
                 ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
                 ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD
             )
+            // A local read limit is not evidence that an existing current page changed.
+            // Return the failed/partial fresh read to its caller, never substitute old data.
+            if (page != null) {
+                if (budgetFault || reason == ReadRejection.BUSY) {
+                    val now = accessibility.status()
+                    reconcileLocked(now)
+                    if (page?.let { freshEvidenceLocked(it, now) } == true) return
+                    if (page != null) invalidateLocked()
+                } else invalidateLocked()
+            }
             // Budget exhaustion and unavailable nodes are bounded query results, not
             // proof of a failed runtime capability, even with a valid lease.
             val platformFault = reason == ReadRejection.PLATFORM_ERROR

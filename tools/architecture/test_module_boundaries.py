@@ -744,13 +744,16 @@ class ModuleBoundariesTest(unittest.TestCase):
             "interface PageAccess : PageEvidence { fun refreshPage(); fun isCurrent() }\n"
             "interface EditorRuntime : PageAccess { fun operateEditor() }\n"
             "interface CaptureRuntime : PageEvidence { fun capturePage() }\n"
-            "interface PublicRuntime : PageAccess { fun authorizeChild(); fun completeChild(); "
+            "interface PublicRuntime : PageAccess { fun currentPage(); fun authorizeChild(); fun completeChild(); "
             "fun release(); fun submitAction(); fun submitClosingNavigation(); fun reportPageFact(); fun reportWaitFact(); fun gestureCoordinates() }",
             encoding="utf-8",
         )
         verify.runtime_capability_boundary(self.root, [])
         original = api.read_text(encoding="utf-8")
         api.write_text(original.replace("fun operateEditor()", "fun operateEditor(); fun stop()"), encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "Runtime capability expansion"):
+            verify.runtime_capability_boundary(self.root, [])
+        api.write_text(original.replace("fun operateEditor()", "fun operateEditor(); fun currentPage()"), encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Runtime capability expansion"):
             verify.runtime_capability_boundary(self.root, [])
         api.write_text(original, encoding="utf-8")
