@@ -51,6 +51,8 @@ data class ImageReadingPlan(val totalMs: Long, val targetImages: Int, val turns:
  * Durations must be supplied from the actual gesture execution budget, including any
  * required serial channel allowance. No plan authorizes a gesture or adds time at runtime. */
 object ReadingPolicy {
+    private const val MAX_LIST_WAIT_MS = 15_000L
+
     private fun contribution(value: Int?, saturation: Int, weight: Double): Double =
         if (value == null) 0.0 else weight * ln1p(value.coerceAtMost(saturation).toDouble()) / ln1p(saturation.toDouble())
 
@@ -143,7 +145,12 @@ object ReadingPolicy {
         if (eligible.isEmpty()) return ListReadingPlan(total, emptyList())
         val minimum = eligible.minOf { it.second }
         val capacity = ((total - 1) / (minimum + 1)).toInt()
-        val requested = random.nextInt(1, capacity + 1)
+        // Even if every action uses the shortest duration, the remaining
+        // reading time must fit into at most requested + 1 bounded gaps.
+        val minimumCount = if (total <= MAX_LIST_WAIT_MS) 1 else
+            (1 + (total - MAX_LIST_WAIT_MS - 1) /
+                (minimum + minOf(MAX_LIST_WAIT_MS, total - minimum))).toInt()
+        val requested = random.nextInt(minimumCount.coerceAtMost(capacity), capacity + 1)
         val actions = mutableListOf<Pair<ListReadingAction, Long>>()
         var remaining = total - 1
         repeat(requested) {
@@ -156,8 +163,25 @@ object ReadingPolicy {
             actions += next
             remaining -= next.second + 1
         }
-        val timings = scheduleDurations(total, actions.map { it.second }, random)
-        return ListReadingPlan(total, timings.zip(actions) { timing, action -> TimedListAction(action.first, timing) })
+        // Allocate only feasible gaps, leaving enough time for all remaining
+        // gaps (including the final reading interval). No rejection sampling,
+        // retries, runtime timer, or adjustment of an already generated plan.
+        var idle = total - actions.sumOf { it.second }
+        require(idle <= MAX_LIST_WAIT_MS * (actions.size.toLong() + 1)) {
+            "List budget cannot be covered by the available action durations"
+        }
+        var end = 0L
+        val timings = actions.mapIndexed { index, (action, duration) ->
+            val remainingGaps = (actions.size - index).toLong()
+            val lower = maxOf(1L, idle - MAX_LIST_WAIT_MS * remainingGaps)
+            val upper = minOf(MAX_LIST_WAIT_MS, idle - remainingGaps)
+            val wait = random.nextLong(lower, upper + 1)
+            idle -= wait
+            val start = end + wait
+            end = start + duration
+            TimedListAction(action, TimedSwipe(start, duration))
+        }
+        return ListReadingPlan(total, timings)
     }
 
     private data class ImageRange(

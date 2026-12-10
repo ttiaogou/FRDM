@@ -111,6 +111,32 @@ class ReadingPolicyTest {
         check(ReadingPolicy.listPlan(1001L, 1800L, 1000L, Random(1)).actions.isEmpty())
     }
 
+    @Test fun listPlanBoundsEveryReadingGapAtFifteenSeconds() {
+        // Include exact threshold edges, personal-list budgets, and the full
+        // dynamic-home budget range. The first and trailing gaps also count.
+        val budgets = listOf(1002L, 10762L, 15000L, 15001L, 15545L, 22876L,
+            28421L, 31000L, 31001L, 41296L, 46841L, 120000L, 200000L, 300000L)
+        for (budget in budgets) {
+            val samples = (0..499).map { ReadingPolicy.listPlan(budget, 1800L, 1000L, Random(it)) }
+            for (plan in samples) {
+                check(plan.totalMs == budget)
+                check(plan.actions.isNotEmpty())
+                checkSchedule(budget, plan.actions.map { it.timing })
+                var end = 0L
+                for (action in plan.actions) {
+                    check(action.timing.startOffsetMs - end in 1L..15000L)
+                    check(action.timing.durationMs == if (action.action == ListReadingAction.SWIPE) 1800L else 1000L)
+                    end = action.timing.startOffsetMs + action.timing.durationMs
+                }
+                check(budget - end in 1L..15000L)
+            }
+            if (budget > 1002L) check(samples.map { it.actions.first().timing.startOffsetMs }.distinct().size > 1)
+        }
+        // A short budget that cannot fit a legal action remains empty, not
+        // an instruction to force a gesture or extend the caller's time.
+        check(ReadingPolicy.listPlan(1001L, 1800L, 1000L, Random(1)).actions.isEmpty())
+    }
+
     private fun checkSchedule(total: Long, swipes: List<TimedSwipe>) {
         var previousEnd = 0L
         for (swipe in swipes) {
