@@ -932,10 +932,17 @@ class PublicRuntimeImpl(
                 return reject(ReadRejection.NOT_TARGET)
             // An actual different window is positive invalidation evidence, even if its
             // notification has not arrived. A local read failure must not preserve that old page.
-            synchronized(lock) {
-                if (!currentRun(expected) || evidenceEpoch != capture.first)
+            val nodeScope = synchronized(lock) {
+                if (!currentRun(expected))
+                    return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                val status = accessibility.status()
+                reconcileLocked(status)
+                if (evidenceEpoch != capture.first ||
+                    status.copy(windowRevision = before.windowRevision) != before)
                     return AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 if (page?.let { it.window != window } == true) page = null
+                // Content changes before the node query do not invalidate nodes not yet read.
+                status
             }
             val nodeRead = accessibility.nodeSnapshot(window.windowId, capture.second)
             val nodes = when (nodeRead) {
@@ -943,26 +950,30 @@ class PublicRuntimeImpl(
                 is AccessibilityReadResult.Partial -> nodeRead.value
                 is AccessibilityReadResult.Rejected -> return reject(nodeRead.reason)
             }
-            val partial = (nodeRead as? AccessibilityReadResult.Partial)?.reason
+            val nodePartial = (nodeRead as? AccessibilityReadResult.Partial)?.reason
                 ?: ReadRejection.BUDGET_EXCEEDED.takeIf { nodes.truncated }
             val afterWindow = accessibility.activeWindow()
             val next = synchronized(lock) {
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 val after = accessibility.status()
                 reconcileLocked(after)
-                val contentChanged = after.windowRevision != before.windowRevision
-                if (after.copy(windowRevision = before.windowRevision) != before ||
+                if (after.copy(windowRevision = nodeScope.windowRevision) != nodeScope ||
                     afterWindow !is AccessibilityReadResult.Success || afterWindow.value != window ||
-                    evidenceEpoch != capture.first || platform != after ||
-                    (contentChanged && partial == null)
+                    evidenceEpoch != capture.first || platform != after
                 ) return@synchronized null
+                // A content signal during or after node sampling changes the current-use
+                // proof, not the existence of the detached read. Preserve its original
+                // partial reason, or report the completed but no longer current tree.
+                val partial = nodePartial ?: ReadRejection.STALE.takeIf {
+                    after.windowRevision != nodeScope.windowRevision
+                }
                 // An operation may have acquired the existing evidence while this read was in flight.
                 // Do not publish a page sampled across an unresolved physical write interval.
                 if (editorInFlight || pendingAction?.reported == false)
                     return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                 PageSnapshot(
                     ++version, expected, before.connectionGeneration, before.configurationGeneration,
-                    window, System.nanoTime() / 1_000_000L, nodes, before.windowRevision, partial
+                    window, System.nanoTime() / 1_000_000L, nodes, nodeScope.windowRevision, partial
                 ).also {
                     // Every accepted normal read, including a partial tree, is observed once.
                     // This uses the same immutable evidence returned to the caller.
@@ -978,7 +989,7 @@ class PublicRuntimeImpl(
                     }
                 }
             } ?: return reject(ReadRejection.STALE)
-            if (partial != null) {
+            next.partialReason?.let { partial ->
                 reportUnavailable(expected, partial, capture.first)
                 return AccessibilityReadResult.Partial(next, partial)
             }

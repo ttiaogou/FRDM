@@ -678,6 +678,69 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun contentChangeBeforeNodeReadDoesNotInvalidateNewlySampledEvidence() {
+        val source = Source()
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                val result = source.activeWindow()
+                if (armed.compareAndSet(true, false)) {
+                    source.rootId = "new-content"
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                }
+                return result
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val original = consumer.pages.last()
+            armed.set(true)
+            val next = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            assertEquals("new-content", next.nodes.viewId)
+            assertEquals(source.state.windowRevision, next.windowRevision)
+            assertEquals(original.window, next.window)
+            assertFalse(runtime.isPageCurrent(lease, original))
+            assertTrue(runtime.isPageCurrent(lease, next))
+            assertSame(next, runtime.currentPage(lease))
+        }
+    }
+
+    @Test fun contentChangeAfterNodeReadPreservesDetachedEvidenceWithoutWriteAuthority() {
+        val source = Source()
+        val countdown = AtomicInteger(0)
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                val result = source.activeWindow()
+                if (countdown.decrementAndGet() == 0)
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                return result
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val original = consumer.pages.last()
+            countdown.set(2)
+            val read = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            assertEquals(ReadRejection.STALE, read.reason)
+            assertEquals(original.nodes, read.value.nodes)
+            assertEquals(original.windowRevision, read.value.windowRevision)
+            assertFalse(runtime.isPageCurrent(lease, original))
+            assertFalse(runtime.isPageCurrent(lease, read.value))
+            assertNull(runtime.authorizeChild(lease, read.value.version, object : RuntimeTransaction {
+                override val id = "unconfirmed"
+            }) { _, _ -> })
+            assertTrue(runtime.isCurrent(lease))
+        }
+    }
+
     @Test fun contentChangeDuringNodeReadReturnsReadOnlyPartialEvidence() {
         val source = Source()
         val armed = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -784,7 +847,8 @@ class RuntimePageObservationTest {
                 joiner = joining
                 await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
                 assertTrue("Second caller must join the in-flight observation", joining.isAlive)
-                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1,
+                    windowTopologyRevision = source.state.windowTopologyRevision + 1)
                 source.event(revision = source.state.windowRevision)
                 drain.countDown()
                 owner.join(3000)

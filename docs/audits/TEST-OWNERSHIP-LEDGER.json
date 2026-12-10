@@ -249,7 +249,9 @@
         "refreshKeepsCurrentEvidenceUntilSuccessfulReplacement",
         "localRefreshBudgetDoesNotWithdrawCurrentEvidence",
         "admittedDriverCanConsumeLocalWorkWithoutFreshPageButCannotAuthorizeFromOldEvidence",
-        "contentChangeDuringNodeReadReturnsReadOnlyPartialEvidence"
+        "contentChangeDuringNodeReadReturnsReadOnlyPartialEvidence",
+        "contentChangeBeforeNodeReadDoesNotInvalidateNewlySampledEvidence",
+        "contentChangeAfterNodeReadPreservesDetachedEvidenceWithoutWriteAuthority"
       ]
     },
     {
