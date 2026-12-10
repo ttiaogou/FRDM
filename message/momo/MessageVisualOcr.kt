@@ -42,8 +42,6 @@ internal object MessageVisualOcr {
             runCatching { onRecognition(row, reason) }
         }
         val candidates = native.rows.filter { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null }
-        val deadline = SystemClock.elapsedRealtime() + BATCH_MS
-
         fun current() =
             try {
                 callerCurrent() && runtime.isPageCurrent(authorization, page)
@@ -53,6 +51,7 @@ internal object MessageVisualOcr {
 
         if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
         if (candidates.isEmpty()) return native
+        val deadline = SystemClock.elapsedRealtime() + BATCH_MS
         val list = native.listBounds ?: return failedBatch(native, candidates, OcrFailure.CAPTURE_UNAVAILABLE, OcrBatchStatus.FAILED)
         val frame = when (val captured = runtime.capturePage(authorization, page, list)) {
             is AccessibilityReadResult.Success -> captured.value

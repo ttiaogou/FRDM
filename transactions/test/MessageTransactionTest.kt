@@ -226,6 +226,195 @@ class MessageTransactionTest {
         }
     }
 
+    @Test fun originalDraftResumesThroughActualWorkerAndParentReceiptAfterRestart() {
+        // JVM-only storage substitute for the real data owner. The owner's
+        // persistence/codec failure contract remains in ConversationDataTest.
+        val storageType = Class.forName("com.freedom.conversation.storage.ConversationStorage")
+        val stateType = Class.forName("com.freedom.conversation.storage.State")
+        var disk = stateType.getDeclaredConstructor().newInstance()
+        val storage = java.lang.reflect.Proxy.newProxyInstance(storageType.classLoader, arrayOf(storageType)) {
+            _, method, args ->
+            when (method.name) {
+                "load" -> disk
+                "save" -> { disk = checkNotNull(args[0]); null }
+                else -> error("Unexpected storage access: " + method.name)
+            }
+        }
+        val dataFacts = mutableListOf<DataFact>()
+        val constructor = ConversationData::class.java.declaredConstructors.single {
+            it.parameterTypes.firstOrNull() == storageType
+        }.apply { isAccessible = true }
+        fun restart(): ConversationData {
+            val clock: () -> Long = System::currentTimeMillis
+            val observe: (DataFact) -> Unit = { dataFacts += it }
+            return constructor.newInstance(storage, clock, observe) as ConversationData
+        }
+        val scope = ConversationScope("momo", "peer")
+        fun message(y: Int, text: String, incoming: Boolean): NodeSnapshot {
+            val box = ScreenBounds(0, y, 1000, y + 80)
+            val body = node("message_tv_layouttextview", ScreenBounds(110, y + 10, 280, y + 60),
+                "android.widget.TextView", label = text)
+            val payload = node("message_layout_messagecontainer", ScreenBounds(100, y + 5, 290, y + 70),
+                "android.widget.RelativeLayout", listOf(body))
+            val content = node("message_content_layout", box, "android.widget.RelativeLayout", listOf(payload))
+            val avatar = node(if (incoming) "message_iv_avatar_container" else "message_layout_avatarcontainer",
+                ScreenBounds(10, y + 5, 70, y + 65), "android.widget.RelativeLayout")
+            return node("message_root", box, "android.widget.RelativeLayout", listOf(content, avatar))
+        }
+        fun chat(hasEditor: Boolean, sent: Boolean = false): PageSnapshot {
+            val rows = listOf(message(120, "来信", true)) +
+                if (sent) listOf(message(220, "回", false)) else emptyList()
+            val list = node("message_chat_recycler_view", ScreenBounds(0, 100, 1000, 900),
+                "androidx.recyclerview.widget.RecyclerView", rows)
+            val toolbar = node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView")
+            return page(listOf(toolbar, list) + if (hasEditor) listOf(composer(listOf(input(), send()))) else emptyList())
+        }
+        val proof = ConversationProof(scope, true, true)
+        val raw = checkNotNull(bindObservation(MessageParser.parse(chat(true)), proof, scope,
+            "original", System.currentTimeMillis()))
+        val first = restart()
+        val admitted = checkNotNull(first.reconcileLatest(scope, raw, 1))
+        val incoming = admitted.rows.single()
+        first.enqueue(ReplyRequest(scope, "original", incoming.stableMessageId, incoming.contentRevision))
+        val claimed = first.claim(scope, "original").task
+        first.prepare(scope, "original", checkNotNull(claimed.claimId), listOf("回"),
+            baseline(incoming), continuationProjection(admitted.rows))
+        first.failBeforeDispatch(scope, "original", checkNotNull(claimed.claimId))
+        val visit = first.bindVisit(first.rememberVisit(VisitCheckpoint("parent", scope.platform, "visit",
+            messageHash("peer"), messageHash("row"), 1)), scope.contactId)
+
+        val initial = chat(false)
+        val source = object : AccessibilityClient {
+            @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+                AccessibilityTarget(initial.window.packageName), 1, 1, true, 1)
+            @Volatile var shown = initial.nodes
+            override fun status() = state
+            override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
+                AccessibilityReadResult.Success(AutoCloseable {})
+            override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
+                AccessibilityReadResult.Success(initial.window)
+            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
+                AccessibilityReadResult.Success(shown)
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
+                error("physical dispatch is not used in JVM test")
+            fun display(snapshot: PageSnapshot) {
+                shown = snapshot.nodes
+                state = state.copy(windowRevision = state.windowRevision + 1)
+            }
+        }
+        PublicRuntimeImpl(source).use { runtime ->
+            val lease = AtomicReference<OperationLease?>()
+            val root = object : RuntimeBusiness {
+                override val id = "recovery-root"
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(auth: OperationLease): Long? {
+                    lease.compareAndSet(null, auth)
+                    return null
+                }
+            }
+            assertTrue(runtime.register(root))
+            runtime.start()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
+            val parent = checkNotNull(lease.get())
+            val facts = mutableListOf<MessageFact>()
+            val consumed = mutableListOf<Pair<ChildResult, MessageResult>>()
+            val writes = mutableListOf<String>()
+            var typed = ""
+            var sends = 0
+            var modelCalls = 0
+            lateinit var transaction: MessageTransactionImpl
+            val actions = object : PublicRuntime by runtime {
+                override fun gestureCoordinates(authorization: OperationAuthorization, evidence: PageSnapshot) =
+                    com.freedom.core.accessibility.gesture.GestureCoordinateContext(0, 1000, 1000, 1f, 0)
+                override fun submitAction(authorization: OperationAuthorization, pageVersion: Long,
+                                          request: com.freedom.core.accessibility.gesture.GestureIntentRequest): ActionResult {
+                    check(runtime.isCurrent(authorization) && typed == "回")
+                    sends++
+                    typed = ""
+                    source.display(chat(true, sent = true))
+                    transaction.onActionResult(RuntimeActionReceipt(authorization, pageVersion,
+                        com.freedom.gesture.api.GestureResult(request.id, com.freedom.gesture.api.GestureStatus.COMPLETED)))
+                    return ActionResult.Submitted(request.id)
+                }
+            }
+            val editorRuntime = object : EditorRuntime by runtime {
+                override fun operateEditor(authorization: OperationAuthorization, evidence: PageSnapshot,
+                                           target: EditorTarget, operation: EditorOperation): EditorOutcome {
+                    check(runtime.isPageCurrent(authorization, evidence))
+                    return when (operation) {
+                        EditorOperation.Read -> EditorOutcome.Text(typed)
+                        is EditorOperation.Replace -> {
+                            check(typed == operation.expected)
+                            typed = operation.replacement
+                            writes += typed
+                            EditorOutcome.Accepted
+                        }
+                    }
+                }
+            }
+            val target = object : MessageTarget {
+                override val scope = scope
+                override fun matches(page: PageSnapshot) = page.window.windowId == initial.window.windowId
+                override fun prove(page: PageSnapshot) = proof.takeIf { matches(page) }
+            }
+            val ocr = java.lang.reflect.Proxy.newProxyInstance(OcrRecognition::class.java.classLoader,
+                arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("native rows must not invoke OCR") } as OcrRecognition
+            val worker = MessageTransactionImpl::class.java.declaredMethods.single {
+                it.name == "executeWorker" && it.parameterCount == 2
+            }.apply { isAccessible = true }
+            fun invoke(data: ConversationData, taskId: String, resumeOnly: Boolean): Pair<ChildAuthorization, MessageResult> {
+                transaction = MessageTransactionImpl(actions, runtime, TextInput(editorRuntime),
+                    AiReplyGenerator { modelCalls++; error("saved draft must not regenerate") }, data, ocr, target) { facts += it }
+                val current = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+                val auth = checkNotNull(runtime.authorizeChild(parent, current.version, transaction) { owner, result ->
+                    consumed += result to checkNotNull(transaction.resultFor(owner))
+                })
+                return auth to (worker.invoke(transaction, auth,
+                    MessageRequest(taskId, MessageMode.Generated(1, true), resumeOnly)) as MessageResult)
+            }
+
+            // A new visit resolves to the old failed task. The unavailable local
+            // editor may defer that operation, but must keep the canonical draft.
+            val data = restart()
+            val (oldAuth, deferred) = invoke(data, visit.taskId, false)
+            assertEquals("COMPOSER_UNAVAILABLE", deferred.reason)
+            assertTrue(deferred.returnedToParent)
+            assertEquals(ChildResult.Status.FAILED, consumed.single().first.status)
+            assertEquals(deferred.reason, consumed.single().second.reason)
+            val pending = data.pendingVisits("parent", scope.platform).single()
+            assertEquals("original", pending.replyTaskId)
+            assertEquals(TaskState.FAILED, data.task(scope, "original")!!.state)
+            assertNull(data.task(scope, visit.taskId))
+            assertTrue(writes.isEmpty())
+            assertEquals(0, sends)
+            assertFalse(runtime.isCurrent(oldAuth))
+
+            // Another legitimate authorization, with current composer evidence.
+            // Use the original durable association after a simulated restart.
+            source.display(chat(true))
+            val restored = restart()
+            val (newAuth, completed) = invoke(restored, checkNotNull(pending.replyTaskId), true)
+            assertNotEquals(oldAuth.token, newAuth.token)
+            assertEquals(MessageOutcome.SENT, completed.outcome)
+            assertTrue(completed.returnedToParent)
+            assertEquals(ChildResult.Status.COMPLETED, consumed.last().first.status)
+            assertEquals(MessageOutcome.SENT, consumed.last().second.outcome)
+            assertEquals(listOf("回"), writes)
+            assertEquals(1, sends)
+            assertEquals(0, modelCalls)
+            assertEquals(TaskState.COMPLETED, restored.task(scope, "original")!!.state)
+            assertEquals(1, dataFacts.count { it.kind == DataFactKind.DRAFT_PREPARED })
+            assertEquals(1, dataFacts.count { it.kind == DataFactKind.SEND_CONFIRMED })
+            assertTrue(restored.clearVisit(pending))
+            assertTrue(restored.pendingVisits("parent", scope.platform).isEmpty())
+            assertTrue(facts.any { it.framePhase == "DRAFT_RECOVERY" && it.reason == "FRAME_READY" })
+            assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
+        }
+    }
+
     @Test fun actualComposerRequiresUniqueSiblingButtonWithCorrectTypeAndBounds() {
         val ready = page(listOf(composer(listOf(input(), send()))))
         val control = MomoComposer.resolve(ready)!!

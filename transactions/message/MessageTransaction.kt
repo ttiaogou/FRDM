@@ -458,6 +458,10 @@ internal class MessageTransactionImpl(
     ): MessageResult {
         if (Looper.myLooper() == Looper.getMainLooper())
             return MessageResult(MessageOutcome.FAILED, "WORKER_REQUIRED")
+        return executeWorker(auth, request)
+    }
+
+    private fun executeWorker(auth: ChildAuthorization, request: MessageRequest): MessageResult {
         if (!active(auth)) return MessageResult(MessageOutcome.CANCELLED, "NOT_CURRENT_CHILD")
         handoff?.let { return retryHandoff(auth) }
         if (!running.compareAndSet(false, true)) return MessageResult(MessageOutcome.IN_PROGRESS, "INVOCATION_BUSY")
@@ -504,6 +508,11 @@ internal class MessageTransactionImpl(
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "RECOVERY_REQUIRES_ORIGINAL_TASK")
                 if (existing != null && existing.state !in setOf(TaskState.PENDING, TaskState.FAILED))
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "EXISTING_TASK_NOT_REPLAYED")
+                // A failed model or draft write with no saved remainder cannot be
+                // recovered by reading the chat again or issuing another model request.
+                if (existing?.state == TaskState.FAILED && existing.segments.none { it.state == SegmentState.PREPARED })
+                    return@execution MessageResult(MessageOutcome.RETRYABLE, "REMAINDER_CHECKPOINT_NOT_PROVEN",
+                        existing.segments.count { it.state == SegmentState.CONFIRMED })
                 val generated = (request.mode as? MessageMode.Generated)
                     ?.takeIf { existing == null || existing?.state == TaskState.PENDING }
                 val unread = generated?.unreadCount
@@ -520,35 +529,16 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED")
                     return@execution MessageResult(MessageOutcome.NO_REPLY, "UNREAD_NON_TEXT_ONLY")
                 }
-                // Generating a new draft needs admitted message evidence, not a writable editor.
-                // Fixed replies and existing prepared tasks retain their initial composer check.
-                if (generated == null && MomoComposer.resolve(initial.page) == null)
-                    return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE")
                 val mode = request.mode
-                val owner: String
-                val segments: List<ReplySegment>
-                if (existing?.state == TaskState.FAILED) {
-                    val saved = checkNotNull(existing)
-                    confirmedCount = saved.segments.count { it.state == SegmentState.CONFIRMED }
-                    val remaining = saved.segments.filter { it.state == SegmentState.PREPARED }
-                    if (remaining.isEmpty() ||
-                        remaining.any { it.originalText == null } ||
-                        saved.continuationBaseline?.rows != initial.baseline.rows ||
-                        saved.continuationProjection != initial.projection
-                    )
-                        return@execution MessageResult(MessageOutcome.RETRYABLE, "REMAINDER_CHECKPOINT_NOT_PROVEN", confirmedCount)
-                    if (!active(auth)) return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED", confirmedCount)
-                    val resumed = data.resumeKnownFailure(scope, taskId, checkNotNull(saved.claimId))
-                    if (!resumed.acquired) return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED", confirmedCount)
-                    owner = checkNotNull(resumed.task.claimId);
-                    claim = owner
-                    segments = resumed.task.segments.filter { it.state == SegmentState.PREPARED }
-                } else {
-                    val context: List<ContextMessage>
+                // A new fixed reply retains its original composer gate. Saved
+                // drafts are checked at the actual continuation boundary below.
+                if (generated == null && existing?.state != TaskState.FAILED && MomoComposer.resolve(initial.page) == null)
+                    return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE")
+                var context: List<ContextMessage> = emptyList()
+                if (existing?.state != TaskState.FAILED) {
                     val trigger: MessageEvidence?
                     when (mode) {
                         is MessageMode.Fixed -> {
-                            context = emptyList();
                             trigger = null
                         }
                         is MessageMode.Generated -> {
@@ -564,15 +554,41 @@ internal class MessageTransactionImpl(
                                 return@execution MessageResult(MessageOutcome.RETRYABLE, "CONTEXT_NOT_CURRENT")
                         }
                     }
-                    val task = data.enqueue(ReplyRequest(scope, taskId, trigger?.stableMessageId, trigger?.contentRevision))
-                    taskId = task.request.taskId
-                    if (task.state == TaskState.SEND_UNKNOWN) return@execution recover(auth, taskId)
-                    if (task.state == TaskState.COMPLETED)
-                        return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
+
+                    existing = data.enqueue(ReplyRequest(scope, taskId, trigger?.stableMessageId, trigger?.contentRevision))
+                    taskId = checkNotNull(existing).request.taskId
+                }
+                // enqueue may bind this visit to an earlier canonical FAILED task.
+                // Both direct historical entry and that alias use the SAME saved
+                // checkpoint and resume path, never a second model request.
+                val task = checkNotNull(existing)
+                if (task.state == TaskState.SEND_UNKNOWN) return@execution recover(auth, taskId)
+                if (task.state == TaskState.COMPLETED)
+                    return@execution MessageResult(MessageOutcome.ALREADY_COMPLETED, "DURABLE_COMPLETION", task.segments.size)
+                val owner: String
+                val segments: List<ReplySegment>
+                if (task.state == TaskState.FAILED) {
+                    confirmedCount = task.segments.count { it.state == SegmentState.CONFIRMED }
+                    val remaining = task.segments.filter { it.state == SegmentState.PREPARED }
+                    if (remaining.isEmpty() ||
+                        remaining.any { it.originalText == null } ||
+                        task.continuationBaseline?.rows != initial.baseline.rows ||
+                        task.continuationProjection != initial.projection
+                    )
+                        return@execution MessageResult(MessageOutcome.RETRYABLE, "REMAINDER_CHECKPOINT_NOT_PROVEN", confirmedCount)
+                    if (!active(auth)) return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED", confirmedCount)
+                    if (MomoComposer.resolve(initial.page) == null)
+                        return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE", confirmedCount)
+                    val resumed = data.resumeKnownFailure(scope, taskId, checkNotNull(task.claimId))
+                    if (!resumed.acquired) return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED", confirmedCount)
+                    owner = checkNotNull(resumed.task.claimId)
+                    claim = owner
+                    segments = resumed.task.segments.filter { it.state == SegmentState.PREPARED }
+                } else {
                     if (!active(auth)) return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED")
                     val acquired = data.claim(scope, taskId)
                     if (!acquired.acquired) return@execution MessageResult(MessageOutcome.IN_PROGRESS, "TASK_NOT_CLAIMED")
-                    owner = checkNotNull(acquired.task.claimId);
+                    owner = checkNotNull(acquired.task.claimId)
                     claim = owner
                     val draft = when (mode) {
                         is MessageMode.Fixed -> listOf(mode.text)
