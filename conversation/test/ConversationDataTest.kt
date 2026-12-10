@@ -352,12 +352,16 @@ class ConversationDataTest {
         assertFalse(first.existingContact)
         assertEquals(3, first.rows.map { it.stableMessageId }.distinct().size)
         f.time++
-        val repeated = f.restart().reconcileLatest(f.scope, rows("second", "甲", "一样", "一样"))!!
+        val repeated = f.restart().reconcileLatest(f.scope, rows("second", "甲", "一样", "一样"),
+            admitted = first)!!
+        assertFalse(repeated.reused) // repeated last content must use the original alignment rule
         assertEquals(first.rows.map { it.stableMessageId }, repeated.rows.map { it.stableMessageId })
-        val appended = f.restart().reconcileLatest(f.scope, rows("third", "甲", "一样", "一样", "新消息"))!!
+        val appended = f.restart().reconcileLatest(f.scope, rows("third", "甲", "一样", "一样", "新消息"),
+            admitted = repeated)!!
+        assertFalse(appended.reused)
         assertEquals(first.rows.map { it.stableMessageId }, appended.rows.dropLast(1).map { it.stableMessageId })
         assertFalse(first.rows.any { it.stableMessageId == appended.rows.last().stableMessageId })
-        val ambiguous = f.restart().reconcileLatest(f.scope, rows("ambiguous", "一样", "一样"))
+        val ambiguous = f.restart().reconcileLatest(f.scope, rows("ambiguous", "一样", "一样"), admitted = appended)
         assertNull(ambiguous)
         f.time++
         val shifted = f.restart().reconcileLatest(f.scope, rows("shifted", "一样", "新消息", "后一条"))!!
@@ -374,6 +378,16 @@ class ConversationDataTest {
         val isolated = f.restart().reconcileLatest(other, rows("isolated", "甲"), 1)!!
         assertFalse(isolated.existingContact)
         assertNotEquals(first.rows.first().stableMessageId, isolated.rows.first().stableMessageId)
+        f.time++
+        // Use the reloaded owner, never the old pre-restart in-memory snapshot.
+        // Same text and row count in another scope still cannot transfer identity.
+        val reloaded = f.restart()
+        val third = ConversationScope("momo", "third", "contact", "conversation")
+        val separate = reloaded.reconcileLatest(third, rows("separate", "甲"), 1)!!
+        assertNotEquals(isolated.rows.single().stableMessageId, separate.rows.single().stableMessageId)
+        val wrongScope = reloaded.reconcileLatest(other, rows("wrong-scope", "甲"), admitted = separate)!!
+        assertFalse(wrongScope.reused)
+        assertEquals(isolated.rows.single().stableMessageId, wrongScope.rows.single().stableMessageId)
         val repeatedOnly = Fixture()
         fun repeatedRows(batch: String, vararg texts: String) =
             texts.mapIndexed { i, text -> repeatedOnly.row(null, text, i, batch) }
@@ -677,7 +691,8 @@ class ConversationDataTest {
 
     @Test fun preparedDraftSurvivesKnownPageFailureAndRestartWithoutAnotherGeneration() {
         val f = Fixture()
-        val incoming = f.observe(f.row(null, "来信"), unreadCount = 1).rows.single()
+        val admitted = f.observe(f.row(null, "来信"), unreadCount = 1)
+        val incoming = admitted.rows.single()
         val claimed = f.claim(trigger = incoming)
         val claim = checkNotNull(claimed.claimId)
         val baseline = SendBaseline(listOf(BaselineRow(checkNotNull(incoming.stableMessageId), incoming.contentRevision)))
@@ -688,6 +703,32 @@ class ConversationDataTest {
         assertEquals(draft, prepared.segments.map { it.originalText })
         assertEquals(hashText("task"), f.facts.single { it.kind == DataFactKind.DRAFT_PREPARED }.taskDigest)
         assertEquals(draft, f.data.prepare(f.scope, "task", claim, draft, baseline, projection).segments.map { it.originalText })
+        assertEquals(1, f.facts.count { it.kind == DataFactKind.DRAFT_PREPARED })
+
+        // A fresh, independently matching observation after the draft does not
+        // manufacture a new message ID or store another history batch.
+        f.time++
+        val same = checkNotNull(f.data.reconcileLatest(f.scope,
+            listOf(f.row(null, "来信", batch = "same-after-page-change")), admitted = admitted))
+        assertTrue(same.reused)
+        assertSame(incoming, same.rows.single())
+        assertTrue(same.replyRows.isEmpty())
+        assertEquals(incoming.stableMessageId, same.rows.single().stableMessageId)
+        assertEquals(1, f.facts.count { it.kind == DataFactKind.OBSERVATION_SAVED })
+        // The same admitted result is not authority for a new unread intake.
+        val intake = checkNotNull(f.data.reconcileLatest(f.scope,
+            listOf(f.row(null, "来信", batch = "new-intake")), unreadCount = 1, admitted = same))
+        assertFalse(intake.reused)
+        assertEquals(listOf(incoming.stableMessageId), intake.replyRows.map { it.stableMessageId })
+        val savedBeforeRejection = checkNotNull(f.disk.encoded).copyOf()
+        // Without a usable historical anchor the actual data owner rejects the
+        // new projection. This is not a device reproduction or proof of new content.
+        f.time++
+        assertNull(f.data.reconcileLatest(f.scope,
+            listOf(f.row(null, "无法对齐", batch = "unproven-after-page-change")), admitted = same))
+        assertArrayEquals(savedBeforeRejection, checkNotNull(f.disk.encoded))
+        assertEquals(TaskState.EXECUTING, f.data.task(f.scope, "task")!!.state)
+        assertEquals(draft, f.data.task(f.scope, "task")!!.segments.map { it.originalText })
         assertEquals(1, f.facts.count { it.kind == DataFactKind.DRAFT_PREPARED })
 
         f.data.failBeforeDispatch(f.scope, "task", claim)
@@ -848,8 +889,8 @@ class ConversationDataTest {
         val evidence = MessageEvidence("batch-1", 0, "visual", hashText(raw), null, Direction.INCOMING,
             "verified-direction", Kind.TEXT, Quality.PARTIAL, raw, "你好", f.time, 100L,
             ProjectionCoverage.PARTIAL, 0.85f)
-        val context = f.observe(evidence).context
-        assertEquals(listOf("你好"), context.map { it.text })
+        val admitted = f.observe(evidence)
+        assertEquals(listOf("你好"), admitted.context.map { it.text })
         val restored = f.restart()
         val saved = f.saved().single()
         assertEquals(raw, saved.rawText)
@@ -861,8 +902,15 @@ class ConversationDataTest {
         val repeated = MessageEvidence("batch-2", 0, "visual", hashText(raw), null, Direction.INCOMING,
             "verified-direction", Kind.TEXT, Quality.PARTIAL, raw, "你好", f.time, 100L,
             ProjectionCoverage.PARTIAL, 0.85f)
+        val same = restored.reconcileLatest(f.scope, listOf(repeated), admitted = admitted)!!
+        assertTrue(same.reused)
+        assertSame(admitted.rows.single(), same.rows.single())
+        assertEquals(ProjectionCoverage.PARTIAL, same.rows.single().projectionCoverage)
+        assertEquals(Quality.PARTIAL, same.rows.single().quality)
+        assertEquals(1, f.facts.count { it.kind == DataFactKind.OBSERVATION_SAVED })
         val current = f.row(null, "新的", 1, "batch-2", timestamp = 200L)
-        val combined = restored.reconcileLatest(f.scope, listOf(repeated, current))!!
+        val combined = restored.reconcileLatest(f.scope, listOf(repeated, current), admitted = same)!!
+        assertFalse(combined.reused)
         assertEquals(listOf("你好", "新的"), combined.context.map { it.text })
         assertEquals(saved.stableMessageId, combined.rows.first().stableMessageId)
         restored.enqueue(ReplyRequest(f.scope, "task", saved.stableMessageId, saved.contentRevision))
