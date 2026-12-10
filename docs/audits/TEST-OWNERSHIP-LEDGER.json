@@ -245,6 +245,8 @@
         "automaticDriverAdmitsOnlyOnMatchingPageResumesChildAndStopsWithRoot",
         "automaticAdmissionEvaluatesEachBusinessOnlyOnce",
         "blockedBusinessDoesNotDelayPlatformRevocationOrPermitOverlappingSteps",
+        "interruptedDriverCancelsOnRevocationAndNextBusinessUsesSameWorker",
+        "unexpectedDriverInterruptionIsReportedAndCurrentLeaseCanRetry",
         "automaticAdmissionWaitingIsNotAFaultAndAuthorizedFaultStillCaptures",
         "budgetWaitingBeforeAdmissionAndActualFaultEvidenceAfterAdmission",
         "differentMainPageRevokesRootAndChildButUnknownPageDoesNot",

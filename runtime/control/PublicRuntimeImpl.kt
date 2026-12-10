@@ -636,6 +636,7 @@ class PublicRuntimeImpl(
                 var invocationOwner: OperationAuthorization? = null
                 var invocationId: String? = null
                 var invocationReturned = false
+                var interruptionOutcome: RuntimeFactOutcome? = null
                 try {
                     val active = synchronized(lock) {
                         executionThread = Thread.currentThread()
@@ -655,6 +656,21 @@ class PublicRuntimeImpl(
                         nextDelay = business.execute(issued)
                         invocationReturned = true
                     }
+                } catch (_: InterruptedException) {
+                    synchronized(lock) {
+                        // Revocation deliberately interrupts the old driver. Consume that
+                        // cancellation here, not as an uncaught process-level exception.
+                        interruptionOutcome = if (!currentRun(expected) || lease !== issued) {
+                            RuntimeFactOutcome.CANCELLED
+                        } else {
+                            factLocked(
+                                RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                                "BUSINESS_STEP_INTERRUPTED", owner = invocationOwner ?: issued,
+                                missing = true, faultConfirmed = true
+                            )
+                            RuntimeFactOutcome.FAILURE
+                        }
+                    }
                 } catch (_: RuntimeException) {
                     synchronized(lock) {
                         if (currentRun(expected) && lease === issued) {
@@ -668,8 +684,13 @@ class PublicRuntimeImpl(
                     synchronized(lock) {
                         invocationOwner?.let { owner ->
                             factLocked(RuntimeFactKind.EXECUTION_ENDED,
-                                if (invocationReturned) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.UNKNOWN,
-                                if (invocationReturned) "DRIVER_INVOCATION_RETURNED" else "DRIVER_INVOCATION_ABORTED",
+                                interruptionOutcome ?: if (invocationReturned) RuntimeFactOutcome.SUCCESS
+                                else RuntimeFactOutcome.UNKNOWN,
+                                when (interruptionOutcome) {
+                                    RuntimeFactOutcome.CANCELLED -> "DRIVER_INVOCATION_CANCELLED"
+                                    RuntimeFactOutcome.FAILURE -> "DRIVER_INVOCATION_INTERRUPTED"
+                                    else -> if (invocationReturned) "DRIVER_INVOCATION_RETURNED" else "DRIVER_INVOCATION_ABORTED"
+                                },
                                 owner = owner, evidence = page?.takeIf { currentAuthorizationLocked() === owner },
                                 waitRequestId = invocationId)
                         }
@@ -705,6 +726,9 @@ class PublicRuntimeImpl(
                             scheduleLocked(0)
                         }
                     }
+                    // Restore interruption after the existing cleanup and diagnostic closure.
+                    // The executor isolates the flag before running its next invocation.
+                    if (interruptionOutcome != null) Thread.currentThread().interrupt()
                 }
             }
         }

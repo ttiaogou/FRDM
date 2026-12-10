@@ -281,6 +281,130 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun interruptedDriverCancelsOnRevocationAndNextBusinessUsesSameWorker() {
+        for (stop in listOf(false, true)) {
+            val source = RuntimePageObservationTest.Source()
+            source.rootId = "first-page"
+            val entered = java.util.concurrent.CountDownLatch(1)
+            val oldThreads = CopyOnWriteArrayList<Thread>()
+            val oldLeases = CopyOnWriteArrayList<OperationLease>()
+            val newThreads = CopyOnWriteArrayList<Thread>()
+            val newLeases = CopyOnWriteArrayList<OperationLease>()
+            val newInterrupted = CopyOnWriteArrayList<Boolean>()
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            PublicRuntimeImpl(source).use { runtime ->
+                runtime.installObservationSink { facts += it }
+                val first = object : Transaction("first"), RuntimeBusiness {
+                    override val automatic = true
+                    override fun admissionRejection(page: PageSnapshot): String? =
+                        if (page.nodes.viewId == "first-page") null else "BUSINESS_REJECTED"
+                    override fun execute(lease: OperationLease): Long? {
+                        oldThreads += Thread.currentThread()
+                        oldLeases += lease
+                        entered.countDown()
+                        // Exactly the blocking primitive in the real navigation crash.
+                        // Do not catch the interruption in the business.
+                        Thread.sleep(30_000)
+                        error("Old driver must be interrupted")
+                    }
+                }
+                val second = object : Transaction("second"), RuntimeBusiness {
+                    override val automatic = true
+                    override fun admissionRejection(page: PageSnapshot): String? =
+                        if (page.nodes.viewId == "second-page") null else "BUSINESS_REJECTED"
+                    override fun execute(lease: OperationLease): Long? {
+                        newThreads += Thread.currentThread()
+                        newInterrupted += Thread.currentThread().isInterrupted
+                        newLeases += lease
+                        return 30_000L
+                    }
+                }
+                assertTrue(runtime.register(first))
+                assertTrue(runtime.register(second))
+                runtime.start()
+                assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                val old = oldLeases.single()
+                val started = facts.single { it.kind == RuntimeFactKind.EXECUTION_STARTED }
+                if (stop) {
+                    runtime.stop()
+                    source.rootId = "second-page"
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    runtime.start()
+                } else {
+                    source.rootId = "second-page"
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    source.event()
+                }
+                await { newLeases.isNotEmpty() }
+                val ended = facts.single {
+                    it.kind == RuntimeFactKind.EXECUTION_ENDED && it.waitRequestId == started.waitRequestId
+                }
+                assertEquals(RuntimeFactOutcome.CANCELLED, ended.outcome)
+                assertEquals("DRIVER_INVOCATION_CANCELLED", ended.reason)
+                assertEquals(started.taskId, ended.taskId)
+                assertEquals(started.transactionId, ended.transactionId)
+                assertEquals(started.generation, ended.generation)
+                assertFalse(ended.faultConfirmed)
+                assertNull(ended.pageVersion)
+                assertNull(ended.roundOutcome)
+                assertTrue(facts.none { it.kind == RuntimeFactKind.CALLBACK_FAILED })
+                assertSame(oldThreads.single(), newThreads.first())
+                assertFalse(newInterrupted.first())
+                assertFalse(runtime.isCurrent(old))
+                assertTrue(runtime.isCurrent(newLeases.first()))
+                val next = facts.first {
+                    it.kind == RuntimeFactKind.EXECUTION_STARTED && it.taskId != started.taskId
+                }
+                assertTrue(facts.indexOf(ended) < facts.indexOf(next))
+            }
+        }
+    }
+
+    @Test fun unexpectedDriverInterruptionIsReportedAndCurrentLeaseCanRetry() {
+        val source = RuntimePageObservationTest.Source()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val threads = CopyOnWriteArrayList<Thread>()
+        val leases = CopyOnWriteArrayList<OperationLease>()
+        val flags = CopyOnWriteArrayList<Boolean>()
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            val business = object : Transaction("automatic"), RuntimeBusiness {
+                override val automatic = true
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? {
+                    threads += Thread.currentThread()
+                    flags += Thread.currentThread().isInterrupted
+                    leases += lease
+                    if (leases.size == 1) {
+                        Thread.currentThread().interrupt()
+                        Thread.sleep(1)
+                    }
+                    return 30_000L
+                }
+            }
+            assertTrue(runtime.register(business))
+            runtime.start()
+            await { leases.size >= 2 }
+            val started = facts.first { it.kind == RuntimeFactKind.EXECUTION_STARTED }
+            val ended = facts.single {
+                it.kind == RuntimeFactKind.EXECUTION_ENDED && it.waitRequestId == started.waitRequestId
+            }
+            val failure = facts.single {
+                it.kind == RuntimeFactKind.CALLBACK_FAILED && it.reason == "BUSINESS_STEP_INTERRUPTED"
+            }
+            assertEquals(RuntimeFactOutcome.FAILURE, ended.outcome)
+            assertEquals("DRIVER_INVOCATION_INTERRUPTED", ended.reason)
+            assertEquals(started.taskId, failure.taskId)
+            assertEquals(started.taskId, ended.taskId)
+            assertTrue(failure.faultConfirmed)
+            assertNull(ended.roundOutcome)
+            assertSame(threads[0], threads[1])
+            assertFalse(flags[1])
+            assertSame(leases[0], leases[1])
+            assertTrue(runtime.isCurrent(leases[1]))
+        }
+    }
+
     @Test fun conflictingAdmissionsAndChangedEvidenceNeverGrantOwnership() {
         val source = RuntimePageObservationTest.Source()
         PublicRuntimeImpl(source).use { runtime ->
