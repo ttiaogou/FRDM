@@ -481,6 +481,8 @@
       "suite": "com.freedom.ai.AiModelSystemTest",
       "cases": [
         "modelFactsRetainTheExplicitOriginWithoutChangingGeneration",
+        "transportFactsAndResponseMetadataSurviveCallerCancellation",
+        "httpTransportReportsOnlyReachedStages",
         "catalogAndPromptPreserveAllSixDimensions",
         "strictAndSimpleFormatsHaveExactContracts",
         "invalidOutputCodesAreSpecificAndContainNoModelText",
