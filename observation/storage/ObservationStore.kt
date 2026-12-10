@@ -19,7 +19,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Unified archive owner with separate normal-log and rolling-node write lanes. */
 internal class ObservationStore(
-    private val rootPath: File
+    private val rootPath: File,
+    private val protectPendingNode: (ObservationEvent) -> Boolean = { false }
 ) {
     data class Line(
         val event: ObservationEvent,
@@ -414,13 +415,13 @@ internal class ObservationStore(
             var unavailable = refSegments.size != refs.size
             // The in-memory timeline is intentionally smaller than the rolling disk pool.
             // On the first fault, also freeze attributable node parts still on disk.
-            val rollingNodes = if (incident.firstSequence == event.sequence) retainedNodes
+            val rollingNodes = if (incident.firstSequence == (event.repeat?.firstSequence ?: event.sequence)) retainedNodes
                 .filter { (record, _) -> priorNodeBelongsToFault(record, event) }.map { it.second }
             else emptyList()
             // Freeze the round prefix once at the actual first fault. Later
             // evidence follows explicit references, never the round's former archive.
             if (round != null) round.valid = false
-            val roundPrefix = round?.segment?.takeIf { incident.firstSequence == event.sequence }
+            val roundPrefix = round?.segment?.takeIf { incident.firstSequence == (event.repeat?.firstSequence ?: event.sequence) }
             val segments = (refSegments + listOfNotNull(roundPrefix) + rollingNodes).distinct()
             val protected = segments.map { it.file }.toSet() + File(destination, "incident.id")
             for (segment in segments) {
@@ -492,7 +493,7 @@ internal class ObservationStore(
      * the original identity. No substitute incident is created. */
     @Synchronized fun freezeLateNode(node: ObservationEvent, fault: ObservationEvent) {
         val incident = fault.incident ?: return
-        if (incident.firstSequence != fault.sequence || !priorNodeBelongsToFault(node, fault)) return
+        if (incident.firstSequence != (fault.repeat?.firstSequence ?: fault.sequence) || !priorNodeBelongsToFault(node, fault)) return
         val destination = recentFiles[fault.eventId]?.file?.takeIf { it.isFile }?.parentFile ?: return
         if (destination == normalRoot || readIncidentOwner(destination) !=
             "${fault.processSessionId}\n${incident.incidentId}\n") return
@@ -948,8 +949,11 @@ internal class ObservationStore(
         fun fits() = nodeBytes + incoming <= NODE_BUDGET &&
             nodeParts.size + (if (newPart) 1 else 0) <= MAX_NODE_PARTS
         while (!fits()) {
-            val victim = nodeParts.minWithOrNull(
-                compareBy<Segment> { it.file.lastModified() }.thenBy { it.lastSequence }) ?: return false
+            val victim = nodeParts.sortedWith(
+                compareBy<Segment> { it.file.lastModified() }.thenBy { it.lastSequence }
+            ).firstOrNull { segment ->
+                nodePartEvent(segment.file)?.let { !protectPendingNode(it) } ?: true
+            } ?: return false
             if (!deletePart(victim.file, pendingPayload)) return false
             nodeParts.remove(victim)
             nodeBytes -= victim.bytes
@@ -1359,7 +1363,8 @@ internal class ObservationStore(
                     while (true) {
                         val line = part.next(directory.name, false, {}, { corrupt = true }) ?: break
                         val event = line.event
-                        if (cutoff.includes(event, part.archiveGroup) && !pendingArchiveEvidence(event)) {
+                        if (cutoff.includes(event, part.archiveGroup) && !pendingArchiveEvidence(event) &&
+                            (event.eventType != "PAGE_SNAPSHOT" || !protectPendingNode(event))) {
                             removed += event.eventId
                             event.attachments.filter { it.availability == AttachmentAvailability.AVAILABLE }.forEach {
                                 findAttachmentFile(event, it)?.let(payloads::add)
@@ -1606,14 +1611,18 @@ internal class ObservationStore(
         }
     }.getOrNull()
 
-    internal fun priorNodeBelongsToFault(prior: ObservationEvent, fault: ObservationEvent): Boolean {
+    internal fun priorNodeBelongsToFault(
+        prior: ObservationEvent,
+        fault: ObservationEvent,
+        crash: Boolean = fault.incident?.failureClass == ObservationFailureClass.CRASH
+    ): Boolean {
         val source = prior.correlation
         val target = fault.correlation
         if (prior.processSessionId != fault.processSessionId || prior.sequence >= fault.sequence) return false
         // Confirmed process crashes retain historical nodes from that process,
         // regardless of business identity. Original timestamps and owners stay intact.
         if (fault.component == "app.uncaught" && fault.eventType == "thread.uncaught" &&
-            fault.incident?.failureClass == ObservationFailureClass.CRASH) return true
+            crash) return true
         if (source.runId == null || source.runId != target.runId ||
             source.generation == null || source.generation != target.generation) return false
         if (target.taskId != null && source.taskId == target.taskId) return true

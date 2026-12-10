@@ -73,13 +73,63 @@ internal class ObservationIncidents {
             else -> false
         }
 
+    /** Source-only fault identity. No active Incident state is read or changed. */
+    data class FaultIdentity(
+        val failure: ObservationException,
+        val signature: String,
+        val series: String?,
+        val scope: String?,
+        val evidenceKey: String
+    )
+
+    /** Prepare the expensive, source-only signature before taking the event monitor. */
+    fun prepare(record: ObservationRecord): FaultIdentity? {
+        // This descriptor is used only for the signature, not as a fictitious exception.
+        val failure = record.faultClass?.let { classification ->
+            record.exception?.copy(failureClass = classification)
+                ?: ObservationException(record.component, record.reason ?: record.eventType,
+                    classification, record.stage ?: record.eventType)
+        } ?: return null
+        val correlation = correlationKey(record.correlation)
+        val signature = ObservationException.stableSignature(failure)
+        // Continuity is declared by the source. Without it, use the exact
+        // operation identity and conservative evidence equality. A scene is
+        // evidence only, never proof that two distinct operations share a fault.
+        val c = record.correlation
+        val series = record.attributes["fault_series"]?.takeIf {
+            c.runId != null && c.generation != null
+        }
+        val scope = if (series != null) com.freedom.observation.event.ObservationCodec.encodeJson(listOf(
+            c.runId, c.generation, c.taskId, c.transactionId, series,
+            record.attributes["connection_generation"], record.attributes["configuration_generation"]
+        )) else correlation?.let { com.freedom.observation.event.ObservationCodec.encodeJson(
+            listOf(it, c.windowIdentity, c.pageIdentity)) }
+        val sceneFields = setOf("scene_state", "window_revision", "captured_elapsed_ms")
+        val evidenceKey = java.security.MessageDigest.getInstance("SHA-256").digest(
+            com.freedom.observation.event.ObservationCodec.encodeJson(listOf(
+                record.result.name, record.level.name, record.reason, record.message, record.stage, record.exception,
+                record.attributes.filterKeys { if (series != null) it !in sceneFields else it != "scene_state" }.toSortedMap(),
+                record.metric, record.attachments
+            )).toByteArray(Charsets.UTF_8)
+        ).joinToString("") { "%02x".format(it) }
+        return FaultIdentity(failure, signature, series, scope, evidenceKey)
+    }
+
     fun prepare(
         record: ObservationRecord,
         eventId: String,
         sequence: Long,
         wallTimeMillis: Long,
-        prior: List<ObservationEvent>
+        prior: List<ObservationEvent>,
+        identity: FaultIdentity?,
+        occurrences: Int = 1,
+        firstSequence: Long = sequence,
+        firstWallTimeMillis: Long = wallTimeMillis
     ): Prepared {
+        // Without a source fault, a parent link or an active incident there is
+        // no incident identity to resolve.
+        if (record.faultClass == null && record.correlation.parentEventId == null && active.isEmpty())
+            return Prepared(null) {}
         // A rejected trigger never supplies an accepted parent or incident identity.
         if (record.eventType in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") &&
             record.attributes["trigger_rejection"] != null) return Prepared(null) {}
@@ -91,12 +141,7 @@ internal class ObservationIncidents {
                 ObservationCyclePhase.COMPLETE, ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT
             )
         ) return Prepared(null) {}
-        // This descriptor is used only for the signature, not as a fictitious exception.
-        val failure = record.faultClass?.let { classification ->
-            record.exception?.copy(failureClass = classification)
-                ?: ObservationException(record.component, record.reason ?: record.eventType,
-                    classification, record.stage ?: record.eventType)
-        }
+        val failure = identity?.failure
         val correlation = correlationKey(record.correlation)
         // Explicit provenance only. Shared scope is context, not proven causality.
         val prePreserved = record.eventType == "PAGE_PREPRESERVED_SCENE"
@@ -110,7 +155,8 @@ internal class ObservationIncidents {
                     sameWaitOperation(event.correlation, record.correlation)
             }
             val matches = if (trigger == null) emptyList() else prior.filter { event ->
-                event.sequence > trigger.sequence && event.incident?.firstSequence == event.sequence &&
+                event.sequence > trigger.sequence && event.incident?.firstSequence ==
+                        (event.repeat?.firstSequence ?: event.sequence) &&
                     sameWaitOperation(event.correlation, record.correlation)
             }.distinctBy { it.incident?.incidentId }
             matches.singleOrNull() ?: return Prepared(null) {}
@@ -174,27 +220,11 @@ internal class ObservationIncidents {
                 if (ending) active.remove(item.key)
             }
         }
-        val signature = ObservationException.stableSignature(failure)
-        // Continuity is declared by the source. Without it, use the exact
-        // operation identity and conservative evidence equality. A scene is
-        // evidence only, never proof that two distinct operations share a fault.
-        val c = record.correlation
-        val series = record.attributes["fault_series"]?.takeIf {
-            c.runId != null && c.generation != null
-        }
-        val scope = if (series != null) com.freedom.observation.event.ObservationCodec.encodeJson(listOf(
-            c.runId, c.generation, c.taskId, c.transactionId, series,
-            record.attributes["connection_generation"], record.attributes["configuration_generation"]
-        )) else correlation?.let { com.freedom.observation.event.ObservationCodec.encodeJson(
-            listOf(it, c.windowIdentity, c.pageIdentity)) }
-        val sceneFields = setOf("scene_state", "window_revision", "captured_elapsed_ms")
-        val evidenceKey = java.security.MessageDigest.getInstance("SHA-256").digest(
-            com.freedom.observation.event.ObservationCodec.encodeJson(listOf(
-                record.result.name, record.level.name, record.reason, record.message, record.stage, record.exception,
-                record.attributes.filterKeys { if (series != null) it !in sceneFields else it != "scene_state" }.toSortedMap(),
-                record.metric, record.attachments
-            )).toByteArray(Charsets.UTF_8)
-        ).joinToString("") { "%02x".format(it) }
+        val fault = requireNotNull(identity)
+        val signature = fault.signature
+        val series = fault.series
+        val scope = fault.scope
+        val evidenceKey = fault.evidenceKey
         val key = scope?.let { "$it|${record.component}|${record.eventType}|$signature|$evidenceKey" }
             ?: "unique:$eventId"
         val existing = active[key]
@@ -237,11 +267,11 @@ internal class ObservationIncidents {
             key, UUID.randomUUID().toString(), signature, failure.failureClass,
             failure.stage, record.component, record.eventType, series,
             record.attributes["connection_generation"], record.attributes["configuration_generation"],
-            record.correlation, sequence, wallTimeMillis, eventId, hasPrior,
+            record.correlation, firstSequence, firstWallTimeMillis, eventId, hasPrior,
             record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY",
                 "CAPTURE_BUSY_SCREENSHOT", "CAPTURE_BUSY_NODES", "CAPTURE_BUSY_BOTH"), false, 0, false, sequence, 0, ArrayDeque()
         )
-        val count = (item.count + 1).coerceAtMost(1_000_000)
+        val count = (item.count + occurrences).coerceAtMost(1_000_000)
         val result = when {
             existing == null && active.size >= MAX_ACTIVE ->
                 snapshot(item, evidence, count, sequence, ObservationIncidentState.INTERRUPTED, "INCIDENT_CAPACITY_LIMIT")
@@ -301,6 +331,7 @@ internal class ObservationIncidents {
     fun finishBoundary(boundary: ObservationEvent): List<ObservationEvent> {
         val phase = boundary.attributes["obs_cycle_phase"]
         val kind = boundary.attributes["fault_boundary"]
+        if (!isBoundary(boundary)) return emptyList()
         val c = boundary.correlation
         val run = c.runId ?: return emptyList()
         val generation = c.generation ?: return emptyList()
@@ -433,6 +464,10 @@ internal class ObservationIncidents {
 
     companion object {
         private const val MAX_EVIDENCE = 32
-        private const val MAX_ACTIVE = 64
+        internal const val MAX_ACTIVE = 64
+
+        internal fun isBoundary(event: ObservationEvent): Boolean =
+            event.attributes["fault_boundary"] in setOf("SERIES_RECOVERED", "TRANSACTION_ENDED", "ACTION_ENDED", "RUN_ENDED") ||
+                event.attributes["obs_cycle_phase"] in setOf("COMPLETE", "DEFERRED", "ABORT")
     }
 }

@@ -251,8 +251,7 @@ internal object ObservationCodec {
 
     internal fun encodeJson(value: Any?): String = json.toJson(value)
 
-    fun encode(event: ObservationEvent): String =
-        encodeJson(
+    private fun eventFields(event: ObservationEvent): Map<String, Any?> =
             linkedMapOf(
                 "schemaVersion" to event.schemaVersion, "eventId" to event.eventId,
                 "processSessionId" to event.processSessionId, "sequence" to event.sequence,
@@ -273,7 +272,24 @@ internal object ObservationCodec {
                 event.repeat?.let { put("repeat", mapOf("count" to it.count, "firstSequence" to it.firstSequence,
                     "firstWallTimeMillis" to it.firstWallTimeMillis, "firstElapsedNanos" to it.firstElapsedNanos)) }
             }
-        )
+
+    fun encode(event: ObservationEvent): String = encodeJson(eventFields(event))
+
+    // JSON can escape each UTF-16 code unit as six ASCII bytes. This upper
+    // bound uses the same fields as the encoder, so an ordinary accepted event
+    // can defer serialization without weakening the exact 16 KiB admission limit.
+    internal fun encodedSizeBound(event: ObservationEvent): Long = jsonSizeBound(eventFields(event))
+
+    private fun jsonSizeBound(value: Any?): Long = when (value) {
+        null -> 4L
+        is String -> 2L + 6L * value.length
+        is Number, is Boolean -> value.toString().length.toLong()
+        is Map<*, *> -> 2L + value.entries.sumOf { (key, item) ->
+            jsonSizeBound(key) + jsonSizeBound(item) + 2L
+        }
+        is List<*> -> 2L + value.sumOf { jsonSizeBound(it) + 1L }
+        else -> error("Unsupported observation JSON field")
+    }
 
     fun encodeLine(event: ObservationEvent): ByteArray = (encode(event) + "\n").toByteArray(StandardCharsets.UTF_8)
 

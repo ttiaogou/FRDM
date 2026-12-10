@@ -172,7 +172,12 @@
         "cycleAdmissionLossIsScopedAndRejectedEndRetiresOnlyItsOwnPrefix",
         "queuePressureMarksOnlyExplicitlyRejectedRootAndCannotCertifyMissingStart",
         "persistedCycleLossCannotReplacePriorSampleEvenWithCleanAdmission",
-        "bothBusyCaptureLanesReportOnOriginalTriggerWithoutSecondAdmission"
+        "bothBusyCaptureLanesReportOnOriginalTriggerWithoutSecondAdmission",
+        "sourceSubmissionDoesNotWaitForOccupiedEventAdmission",
+        "sourceStopDoesNotWaitForUnrelatedIncidentPreparation",
+        "deferredEncodingPreservesExactEventSizeAdmission",
+        "terminalReservationKeepsFollowingSourceIdentityAndCount",
+        "queuedMissingSceneIsNotPublishedBeforeItsAssociation"
       ]
     },
     {
@@ -743,6 +748,15 @@
         "popupCloseFailureAllowsSafeVisitAfterPhysicalDrain",
         "popupCloseDoesNotOwnTheRoundDeadline",
         "popupDisappearanceOrUnavailableCloseAllowsScroll"
+      ]
+    },
+    {
+      "path": "app/src/test/java/com/freedom/RuntimeObservationContractTest.kt",
+      "owner": "B05",
+      "report": "app/build/test-results/testDebugUnitTest",
+      "suite": "com.freedom.RuntimeObservationContractTest",
+      "cases": [
+        "runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation"
       ]
     }
   ],

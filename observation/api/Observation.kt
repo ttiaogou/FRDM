@@ -39,12 +39,19 @@ enum class ObservationRejectReason {
 }
 
 sealed class ObservationSubmission {
-    data class Accepted(
+    /** Receipt for the source fact only. Incident resolution is observer-owned. */
+    class Accepted internal constructor(
         val eventId: String,
         val sequence: Long,
-        val incidentId: String? = null,
-        val captureScene: Boolean = false
+        internal val association: CompletableFuture<Association>
     ) : ObservationSubmission()
+
+    /** Separate internal completion; never a result required by a business producer. */
+    internal data class Association(
+        val incidentId: String? = null,
+        val captureScene: Boolean = false,
+        val rejection: ObservationRejectReason? = null
+    )
 
     data class Rejected(
         val reason: ObservationRejectReason
@@ -260,9 +267,8 @@ class Observation internal constructor(
     private fun captureScene(original: ObservationRecord, request: ObservationFaultRequest,
                              parent: CompletableFuture<ObservationSubmission>, prePreserved: Boolean): String? {
         val correlation = original.correlation
-        fun finish(scene: ObservationFaultScene?, missing: String, submission: ObservationSubmission,
+        fun finish(scene: ObservationFaultScene?, missing: String,
                    startedAt: Long, readMillis: Long, part: String) {
-            val accepted = submission as? ObservationSubmission.Accepted
             // The actual captured content, not an occurrence counter, determines
             // evidence value. The existing bounded store owns retention and deduplication.
             val contents = linkedMapOf<String, ByteArray>()
@@ -272,14 +278,6 @@ class Observation internal constructor(
                 (if (prePreserved) "trigger_elapsed_ms" else "fault_elapsed_ms") to "ms${request.occurredAtNanos / 1_000_000L}"
             )
             attributes["scene_part"] = part
-            if (accepted != null) {
-                attributes[if (prePreserved) "trigger_seq" else "fault_seq"] = "seq${accepted.sequence}"
-            } else {
-                // A rejected event has no valid parent or incident ID. The scene
-                // remains independent rolling evidence with the true rejection.
-                attributes["trigger_rejection"] = (submission as ObservationSubmission.Rejected).reason.name
-                attributes["trigger_type"] = original.eventType
-            }
             val unknownEvent = original.eventType == "UNKNOWN_EVENT"
             if (prePreserved) {
                 attributes["capture_trigger"] = original.eventType
@@ -293,7 +291,6 @@ class Observation internal constructor(
                 scene?.nodeStage?.let { attributes["node_stage"] = it }
             }
             scene?.screenshotUptimeMillis?.let { attributes["screenshot_uptime_ms"] = "ms$it" }
-            accepted?.incidentId?.let { attributes["scene_incident_id"] = it }
             fun add(id: String, name: String, media: String, bytes: ByteArray?, reason: String) {
                 if (bytes != null && bytes.isNotEmpty() &&
                     contents.values.sumOf { it.size.toLong() } + bytes.size <= MAX_ATTACHMENT_BYTES
@@ -375,6 +372,23 @@ class Observation internal constructor(
             }
             val complete = (part == "SCREENSHOT" || scene?.nodePartial != true) &&
                 attachments.all { it.availability == AttachmentAvailability.AVAILABLE }
+            // Encoding and releasing the captured resources do not need the
+            // incident result. Await the actual parent only at evidence admission.
+            // A rejected parent remains independent evidence; never invent a link.
+            val submission = parent.join()
+            val receipt = submission as? ObservationSubmission.Accepted
+            val association = receipt?.association?.join()
+            val accepted = receipt?.takeIf { association?.rejection == null }
+            if (accepted != null) {
+                attributes[if (prePreserved) "trigger_seq" else "fault_seq"] = "seq${accepted.sequence}"
+            } else {
+                // A rejected event has no valid parent or incident ID. The scene
+                // remains independent rolling evidence with the true rejection.
+                attributes["trigger_rejection"] = ((submission as? ObservationSubmission.Rejected)?.reason
+                    ?: requireNotNull(association?.rejection)).name
+                attributes["trigger_type"] = original.eventType
+            }
+            if (accepted != null) association?.incidentId?.let { attributes["scene_incident_id"] = it }
             val saved = pipeline.submit(ObservationRecord(
                 if (complete) ObservationLevel.INFO else ObservationLevel.WARN,
                 original.component, if (prePreserved) "PAGE_PREPRESERVED_SCENE" else "PAGE_FAULT_SCENE",
@@ -415,7 +429,7 @@ class Observation internal constructor(
                     if (scene?.image == null && (if (part == "NODES") scene?.nodes == null
                             else original.eventType != "UNKNOWN_EVENT" || scene?.priorNodes == null)) {
                         try {
-                            finish(scene, missing, parent.join(), startedAt, readMillis, part)
+                            finish(scene, missing, startedAt, readMillis, part)
                         } catch (_: Exception) {
                             pipeline.recordSceneProcessingDrop()
                         }
@@ -428,9 +442,9 @@ class Observation internal constructor(
                             if (prePreserved && evidenceWorker.queue.isNotEmpty())
                                 throw RejectedExecutionException("pre-capture allowance")
                             evidenceWorker.execute {
-                                // Only the original event association, not the other reader, is awaited.
+                                // Encode the detached evidence before resolving its original parent.
                                 try {
-                                    finish(scene, missing, parent.join(), startedAt, readMillis, part)
+                                    finish(scene, missing, startedAt, readMillis, part)
                                 } catch (_: Exception) {
                                     pipeline.recordSceneProcessingDrop()
                                 }
@@ -453,9 +467,9 @@ class Observation internal constructor(
                             screenshotReason = if (scene.image != null) reason else scene.screenshotReason,
                             screenshotStage = if (scene.image != null) "EVIDENCE_PROCESSING" else scene.screenshotStage
                         )
-                        // Only this capture worker waits for the actual parent.
-                        // A producer must not perform the missing-scene submission.
-                        finish(unavailable, reason, parent.join(), startedAt, readMillis, part)
+                        // Only this capture worker resolves the actual parent for
+                        // missing-scene admission; never the event producer.
+                        finish(unavailable, reason, startedAt, readMillis, part)
                     }
                 }
                 return true
