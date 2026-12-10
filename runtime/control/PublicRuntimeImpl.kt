@@ -584,7 +584,7 @@ class PublicRuntimeImpl(
             reportUnavailable(expected, ReadRejection.PLATFORM_ERROR)
             ReadRejection.PLATFORM_ERROR
         }
-        val automatic = if (reason == null) driveAutomatic(expected) else false
+        val automatic = driveAutomatic(expected, reason)
         synchronized(lock) {
             if (!currentRun(expected) || automatic == true) return
             if (automatic == null) {
@@ -605,15 +605,25 @@ class PublicRuntimeImpl(
     }
 
     /** One common wakeup resource and one in-flight invocation; the business chooses its normal cadence. */
-    private fun driveAutomatic(expected: RuntimeGeneration): Boolean? {
+    private fun driveAutomatic(expected: RuntimeGeneration, readFailure: ReadRejection?): Boolean? {
         val root = synchronized(lock) {
             if (!currentRun(expected)) return null
+            if (readFailure != null) {
+                // Local observation uncertainty is not a new root admission or lease revocation.
+                // The admitted owner decides whether it needs another page for its own next step.
+                if (lease == null || !(readFailure.isReadBudgetLimit() || readFailure in setOf(
+                        ReadRejection.BUSY, ReadRejection.STALE, ReadRejection.NODE_UNAVAILABLE))) return false
+                reconcileLocked(accessibility.status())
+                if (lease == null || subscription == null) return false
+            }
             if (executing != null) {
                 scheduleLocked(1000)
                 return true
             }
             if (businesses.values.none { it.automatic } || editorInFlight || pendingAction?.reported == false) return null
-            if (page == null) return false
+            // Only admission requires a positive current page here. Every actual UI write
+            // still requires current leaf authority, fresh target evidence and the physical guard.
+            if (lease == null && (page == null || readFailure != null)) return false
             lease
         }
         val issued = root ?: (admit(null) as? Admission.Granted)?.lease ?: return false
@@ -1055,6 +1065,11 @@ class PublicRuntimeImpl(
         }
     }
 
+    private fun ReadRejection.isReadBudgetLimit() = this in setOf(
+        ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
+        ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD
+    )
+
     private fun reportUnavailable(
         expected: RuntimeGeneration,
         reason: ReadRejection,
@@ -1063,10 +1078,7 @@ class PublicRuntimeImpl(
         val recipients = synchronized(lock) {
             if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
             val repeated = lastUnavailable == reason
-            val budgetFault = reason in setOf(
-                ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_TIME, ReadRejection.BUDGET_NODES,
-                ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD
-            )
+            val budgetFault = reason.isReadBudgetLimit()
             // A local read limit is not evidence that an existing current page changed.
             // Return the failed/partial fresh read to its caller, never substitute old data.
             if (page != null) {

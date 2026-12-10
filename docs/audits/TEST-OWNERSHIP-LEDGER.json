@@ -248,6 +248,7 @@
         "joinedRefreshRejectsCaptureInvalidatedByNewRevision",
         "refreshKeepsCurrentEvidenceUntilSuccessfulReplacement",
         "localRefreshBudgetDoesNotWithdrawCurrentEvidence",
+        "admittedDriverCanConsumeLocalWorkWithoutFreshPageButCannotAuthorizeFromOldEvidence",
         "contentChangeDuringNodeReadReturnsReadOnlyPartialEvidence"
       ]
     },

@@ -1,5 +1,12 @@
 # Main 检查点
 
+## P1-04｜已授权事务驱动与局部页面读取分离（候选 / CI_PENDING / 未闭合）
+
+- Main 5e50058895187de3402cc553ba4262ae266146c0 未移动；前候选 edb2ade3a568b8d9fccf3c5486a59137cf3efa97 CI48671585518 success。第02分片要求只读观察、任务准备、最终写入许可分离，主业务合法授权连续性不因局部条件不足撤销。源码 tick 原对任意读取失败不调用 driver，driveAutomatic 原对 page==null 一律拒绝，已准入根租约和未准入等同限制。
+- 五问：Q1 原授权有效但无法驱动自身非页面工作，候选补该路径及负向旧证据/新准入回归，完整动作消费尚未闭合；Q2 原局部失败扩大至全部已有业务驱动，现仅限制依赖证据的真实操作；Q3 退役已有授权必须有完整页的调度前置，保留真正平台范围、订阅、单在途执行、未回执物理互斥和新业务正向准入；Q4 公共层协调授权及执行，业务自行判定下一步条件；Q5 原位调整两处，复用原预算分类及调度，未加线程、缓存、状态或重试机制。失败范围仅预算/忙/STALE/节点不可用，真实平台不可用及撤权不放行。未放宽任何 UI 写入、子授权或完成结果门禁。
+- A04 新增 admittedDriverCanConsumeLocalWorkWithoutFreshPageButCannotAuthorizeFromOldEvidence：实际公共运行层自动 worker、局部预算失败、旧页失效、有效租约、旧证据子授权拒绝、业务主动延期及无完整页不再准入。只测试 JVM 平台替身，真机 NOT_RUN。原调度及动作安全回归保留；P1-04 剩余部分证据消费、动作目标新鲜性及 P1-05 全量反查未完成，不核销，不合入 Main。
+
+
 ## P1-01～03 候选 CI 修复（待复验 / 未闭合）
 
 - 候选 8e5a2bc60883e2876142646370bd2011fa226a0b CI48670449437 failure：架构及双 APK 构建通过；行为组 DynamicFeedTest 12、NearbyPageTest 9、GreetingListTest 6 失败，日志均为 IllegalStateException，源码定位三个测试模块的旧 PublicRuntime 动态代理缺 currentPage 分支（分别2/6/1处）。发布检查因行为组失败未运行。

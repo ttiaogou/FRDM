@@ -609,6 +609,49 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun admittedDriverCanConsumeLocalWorkWithoutFreshPageButCannotAuthorizeFromOldEvidence() {
+        val source = Source()
+        val first = java.util.concurrent.atomic.AtomicReference<PageSnapshot>()
+        val seen = CountDownLatch(1)
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            runtime.register(object : RuntimeBusiness {
+                override val id = "local-work"
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? {
+                    val original = first.get()
+                    if (original == null) {
+                        first.set(checkNotNull(runtime.currentPage(lease)))
+                        source.normalPartial = ReadRejection.BUDGET_NODES
+                        source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                        source.event(revision = source.state.windowRevision)
+                        return null
+                    }
+                    assertTrue(runtime.isCurrent(lease))
+                    assertNull(runtime.currentPage(lease))
+                    assertFalse(runtime.isPageCurrent(lease, original))
+                    assertNull(runtime.authorizeChild(lease, original.version, object : RuntimeTransaction {
+                        override val id = "stale-child"
+                    }) { _, _ -> })
+                    // Non-page work can defer its own round without inventing a new page or action.
+                    assertTrue(runtime.release(lease, RuntimeRoundOutcome.DEFERRED))
+                    seen.countDown()
+                    return null
+                }
+            })
+            runtime.start()
+            assertTrue("An admitted owner must not wait for a complete page to process local work",
+                seen.await(5, TimeUnit.SECONDS))
+            val reads = source.reads.get()
+            await { source.reads.get() > reads }
+            assertEquals(1, facts.count { it.kind == RuntimeFactKind.ADMISSION &&
+                it.outcome == RuntimeFactOutcome.SUCCESS })
+            assertTrue(facts.any { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED &&
+                it.roundOutcome == RuntimeRoundOutcome.DEFERRED })
+        }
+    }
+
     @Test fun localRefreshBudgetDoesNotWithdrawCurrentEvidence() {
         val source = Source()
         PublicRuntimeImpl(source).use { runtime ->
