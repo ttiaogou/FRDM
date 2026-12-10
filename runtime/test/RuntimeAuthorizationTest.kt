@@ -1379,4 +1379,71 @@ class RuntimeAuthorizationTest {
         }
     }
 
+
+    @Test fun blockedEditorDispatchDoesNotHoldRuntimeLockOrAdmitNewAction() {
+        val source = RuntimePageObservationTest.Source()
+        val target = EditorTarget("com.example.target:id/editor", "android.widget.EditText", ScreenBounds(10, 10, 40, 30))
+        source.editorNode = NodeSnapshot(target.className, target.viewId, null, null, target.bounds,
+            true, false, emptyList(), false, editable = true, enabled = true)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val drain = java.util.concurrent.CountDownLatch(1)
+        val stopped = java.util.concurrent.CountDownLatch(1)
+        val finished = java.util.concurrent.CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicReference<EditorOutcome>()
+        val writes = java.util.concurrent.atomic.AtomicInteger()
+        source.editorCall = { _, guard ->
+            guard.execute {
+                writes.incrementAndGet()
+                entered.countDown()
+                check(drain.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                EditorOutcome.Accepted
+            }
+        }
+        PublicRuntimeImpl(source).use { runtime ->
+            val business = Business("editor-business")
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val page = business.pages.last()
+            val op = EditorOperation.Replace("", "A")
+            val writing = Thread {
+                try {
+                    result.set(runtime.operateEditor(lease, page, target, op))
+                } finally {
+                    finished.countDown()
+                }
+            }.apply { isDaemon = true; start() }
+            try {
+                assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.BUSY),
+                    runtime.operateEditor(lease, page, target, op))
+                assertFalse(runtime.release(lease))
+                assertNull(runtime.authorizeChild(lease, page.version, Transaction("child")) { _, _ -> })
+                Thread {
+                    runtime.stop()
+                    stopped.countDown()
+                }.apply { isDaemon = true; start() }
+                assertTrue("Stop must not wait for the platform receipt", stopped.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                assertFalse(runtime.isRunning())
+                assertFalse(runtime.isCurrent(lease))
+                val next = runtime.start()
+                assertNotEquals(lease.generation, next)
+                assertTrue(runtime.requestAdmission(business.id) is Admission.Rejected)
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY), runtime.refreshPage())
+                assertEquals(1, writes.get())
+            } finally {
+                drain.countDown()
+                writing.join(6000)
+            }
+            assertTrue(finished.await(1, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(EditorOutcome.Accepted, result.get())
+            await { business.pages.last().generation != lease.generation }
+            val nextLease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            assertTrue(runtime.isCurrent(nextLease))
+            assertFalse(runtime.isCurrent(lease))
+            assertEquals(1, writes.get())
+        }
+    }
+
 }

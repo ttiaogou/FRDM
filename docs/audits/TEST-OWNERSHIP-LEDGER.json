@@ -239,6 +239,7 @@
         "finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt",
         "stoppedOrRevokedChildrenCannotReturnOrReacquire",
         "editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch",
+        "blockedEditorDispatchDoesNotHoldRuntimeLockOrAdmitNewAction",
         "screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture",
         "explicitFaultSceneCapturesChangedRevisionWithoutClaimingOriginalPage",
         "coordinatesComeFromCurrentBoundHostAndRejectStaleOrCopiedEvidence",

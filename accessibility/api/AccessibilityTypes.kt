@@ -207,8 +207,8 @@ sealed interface EditorOutcome {
     enum class Reason { TARGET_LOST, CONTENT_CONFLICT, NOT_WRITTEN, CANCELLED, BUSY, UNAVAILABLE }
 }
 
-/** Only the runtime may supply the final authority guard. It executes the operation
- * synchronously while holding the existing current-operation lock. */
+/** Only the runtime supplies final admission to its existing operation channel.
+ * The admitted platform call runs outside the state lock; the slot is held until it returns. */
 fun interface EditorDispatchGuard {
     fun execute(operation: () -> EditorOutcome): EditorOutcome
 }
