@@ -1954,6 +1954,14 @@ class ObservationTest {
             assertTrue(retained.any { it.correlation.parentEventId == a.eventId && it.attributes["scene_part"] == "SCREENSHOT" })
             assertTrue(retained.any { it.correlation.parentEventId == c.eventId && it.attributes["scene_part"] == "NODES" })
             assertEquals(2, retained.mapNotNull { it.archiveSummary?.groupId }.distinct().size)
+            val e = trigger()
+            scene(e, "NODES", "{\"latest\":true}")
+            scene(e, "SCREENSHOT", "latest image")
+            awaitWritten(14)
+            assertEquals(5L, latest().occurrenceCount)
+            assertEquals(3L, latest().captureFailureCount)
+            assertTrue(records().none { it.eventId == a.eventId || it.eventId == b.eventId ||
+                it.eventId == c.eventId || it.correlation.parentEventId in setOf(a.eventId, b.eventId, c.eventId) })
             pipeline.close()
             assertTrue(pipeline.awaitTermination(5000))
 
@@ -1962,7 +1970,7 @@ class ObservationTest {
             awaitWritten(1)
             pipeline.close()
             assertTrue(pipeline.awaitTermination(5000))
-            assertEquals(5L, latest().occurrenceCount)
+            assertEquals(6L, latest().occurrenceCount)
             assertEquals(4L, latest().captureFailureCount)
             assertEquals(initial.firstWallTimeMillis, latest().firstWallTimeMillis)
         } finally {

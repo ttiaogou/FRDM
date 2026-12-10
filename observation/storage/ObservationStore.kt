@@ -179,7 +179,9 @@ internal class ObservationStore(
         var file: File,
         var count: Long = 0,
         var bytes: Long = 0,
-        var lastSequence: Long = 0
+        var lastSequence: Long = 0,
+        // Only the still-outstanding reads of a current-process trigger; not persisted.
+        var pendingSceneParts: Set<String> = emptySet()
     )
 
     private data class ActiveCycle(
@@ -600,7 +602,8 @@ internal class ObservationStore(
             FileOutputStream(segment.file, true).use { output ->
                 output.write(bytes)
                 // Per-record sync for important/cycle completion, otherwise each segment every 32 records.
-                if (!ordinaryEvent || !normal || phase == "COMPLETE" || event.repeat != null || (segment.count + 1) % 32 == 0L) output.fd.sync()
+                if (!ordinaryEvent || !normal || archiveKey != null || phase == "COMPLETE" ||
+                    event.repeat != null || (segment.count + 1) % 32 == 0L) output.fd.sync()
             }
             if (newPart) partCount++
             segment.count += event.repeat?.count?.toLong() ?: 1L
@@ -617,8 +620,22 @@ internal class ObservationStore(
             }
             recentFiles[event.eventId] = segment
             while (recentFiles.size > 4096) recentFiles.remove(recentFiles.keys.first())
-            if (archiveKey != null) runCatching { retireSupersededArchive(event, segment.file) }
-                .onFailure { attachmentFailures.incrementAndGet() }
+            if (archiveKey != null) {
+                if (event.eventType == "PAGE_PREPRESERVED_SCENE") {
+                    val parent = event.correlation.parentEventId?.let(recentFiles::get)
+                    val part = event.attributes["scene_part"]
+                    if (parent != null && part != null) parent.pendingSceneParts -= part
+                } else {
+                    segment.pendingSceneParts = when (event.attributes["scene_state"]) {
+                        "REQUESTED" -> setOf("NODES", "SCREENSHOT")
+                        "CAPTURE_BUSY_SCREENSHOT" -> setOf("NODES")
+                        "CAPTURE_BUSY_NODES" -> setOf("SCREENSHOT")
+                        else -> emptySet()
+                    }
+                }
+                runCatching { retireSupersededArchive(event, segment.file) }
+                    .onFailure { attachmentFailures.incrementAndGet() }
+            }
             if (dropped > 0L) AppendResult.Rolled(dropped) else AppendResult.Written
         } catch (_: Exception) {
             writable = false
@@ -1191,7 +1208,7 @@ internal class ObservationStore(
 
     private fun captureFailed(event: ObservationEvent): Boolean =
         when (event.attributes["scene_part"]) {
-            "NODES" -> event.attributes["node_read"] != null || event.attachments.none {
+            "NODES" -> event.result != ObservationResult.SUCCESS || event.attachments.none {
                 it.attachmentId == "node-tree" && it.availability == AttachmentAvailability.AVAILABLE
             }
             "SCREENSHOT" -> event.attachments.none {
@@ -1254,21 +1271,14 @@ internal class ObservationStore(
             if (id == "node-tree") usable.lastOrNull { it.second.attributes["node_read"] == null }
                 ?.let { keep += it.first }
         }
-        // A known missing half must not be lost while the other independent
-        // capture can still finish. Old sessions have no in-flight readers.
-        for ((file, trigger) in triggers) {
-            if (trigger.processSessionId != current?.name) continue
-            val expected = when (trigger.attributes["scene_state"]) {
-                "REQUESTED" -> 2
-                "CAPTURE_BUSY_SCREENSHOT", "CAPTURE_BUSY_NODES" -> 1
-                else -> 0
-            }
-            val parts = all.filter { it.second.eventType == "PAGE_PREPRESERVED_SCENE" &&
-                it.second.correlation.parentEventId == trigger.eventId }
-            if (parts.mapNotNull { it.second.attributes["scene_part"] }.distinct().size < expected) {
-                keep += file
-                parts.forEach { keep += it.first }
-            }
+        // Outstanding reads are tracked by the existing current-process part.
+        // A completed read whose old evidence rolled out must never become pending again.
+        for ((file, trigger) in all) {
+            if (trigger.eventType == "PAGE_PREPRESERVED_SCENE" ||
+                recentFiles[trigger.eventId]?.pendingSceneParts?.isNotEmpty() != true) continue
+            keep += file
+            all.filter { it.second.eventType == "PAGE_PREPRESERVED_SCENE" &&
+                it.second.correlation.parentEventId == trigger.eventId }.forEach { keep += it.first }
         }
         val parents = records.filter { it.first in keep }.mapNotNull { it.second.correlation.parentEventId }.toSet()
         triggers.filter { it.second.eventId in parents }.forEach { keep += it.first }
