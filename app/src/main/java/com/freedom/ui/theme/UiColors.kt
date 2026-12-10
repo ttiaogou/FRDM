@@ -24,22 +24,10 @@ object UiColors {
     val panelDivider = R.color.freedom_panel_divider
     val ageInput = R.color.freedom_age_input
     val ageStroke = R.color.freedom_age_stroke
-    val floatingGreenStart = R.color.freedom_floating_green_start
-    val floatingGreenEnd = R.color.freedom_floating_green_end
     val floatingExportStart = R.color.freedom_floating_export_start
     val floatingExportEnd = R.color.freedom_floating_export_end
     val floatingSurfaceEnd = R.color.freedom_floating_surface_end
     val floatingOutline = R.color.freedom_floating_outline
-    val inspectorMenu = R.color.freedom_inspector_menu
-    val inspectorBorder = R.color.freedom_inspector_border
-    val inspectorNode = R.color.freedom_inspector_node
-    val inspectorParent = R.color.freedom_inspector_parent
-    val inspectorSelected = R.color.freedom_inspector_selected
-    val inspectorSelectedFill = R.color.freedom_inspector_selected_fill
-    val inspectorMatch = R.color.freedom_inspector_match
-    val inspectorRegion = R.color.freedom_inspector_region
-    val inspectorPanel = R.color.freedom_inspector_panel
-    val inspectorInfo = R.color.freedom_inspector_info
 }
 
 fun Context.color(resource: Int): Int = getColor(resource)

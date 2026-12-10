@@ -42,7 +42,7 @@ internal fun decodeStoredSettings(j: JSONObject): StoredSettings {
     }
     return StoredSettings(
         model, key,
-        Personalization(List(ids.length()) { ids.getString(it) }, j.getString("custom")),
+        Personalization(List(ids.length()) { ids.getString(it) }),
         j.getLong("revision")
     )
 }
@@ -118,7 +118,6 @@ internal class AiSettingsStore(
             .put("timeout", m.timeoutMillis)
             .put("key", value.key)
             .put("styles", JSONArray(value.personalization.ids))
-            .put("custom", value.personalization.custom)
             .put("revision", value.revision)
             .toString()
             .toByteArray(Charsets.UTF_8)
@@ -149,8 +148,7 @@ internal class AiSettingsStore(
             actual.revision == value.revision &&
                 actual.model.same(value.model) &&
                 actual.key == value.key &&
-                actual.personalization.ids == value.personalization.ids &&
-                actual.personalization.custom == value.personalization.custom
+                actual.personalization.ids == value.personalization.ids
         ) { "CONFIG_VERIFY_FAILED" }
         return actual
     }

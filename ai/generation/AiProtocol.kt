@@ -74,8 +74,6 @@ internal object AiProtocol {
         return if (redacted == normalized) text else redacted
     }
 
-    fun blockedIncoming(text: String) = blockedContextRow(text, null)
-
     fun blockedContextRow(
         text: String,
         previous: String?

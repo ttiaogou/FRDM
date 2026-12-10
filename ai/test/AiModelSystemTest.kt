@@ -56,8 +56,7 @@ class AiModelSystemTest {
         assertEquals(6, AiCatalog.dimensions.size)
         assertEquals(29, AiCatalog.dimensions.sumOf { it.styles.size })
         assertEquals(listOf("FLIRTATIOUS_PROBING","CASUAL","MINIMAL","NATURAL_MODERATE","OCCASIONAL","MODERATE"), Personalization().ids)
-        val styles = Personalization(custom = "  自然\u0000聊天  ")
-        assertEquals("自然聊天", styles.custom)
+        val styles = Personalization()
         // Protect persisted option identity and order, not editable labels or prompt copy.
         val dimensions = AiCatalog.dimensions
         assertEquals(listOf(
@@ -74,7 +73,6 @@ class AiModelSystemTest {
                 assertTrue("Selected instruction missing: group $index / ${selected.id}",
                     rendered.contains(AiProtocol.redact(selected.instruction)))
             }
-            assertTrue(rendered.contains(config.custom))
         }
         assertSelectedInstructions(styles, AiProtocol.redact(styles.instructions()))
         val context = listOf(AiMessage(AiRole.USER, "今天开心吗"))
@@ -82,7 +80,7 @@ class AiModelSystemTest {
         dimensions.forEachIndexed { index, group ->
             group.styles.forEach { selected ->
                 val ids = styles.ids.toMutableList().apply { this[index] = selected.id }
-                val config = Personalization(ids, styles.custom)
+                val config = Personalization(ids)
                 for (provider in AiProvider.entries) {
                     val payloadFor = AiProtocol.preparePayloads(ModelSettings(provider), config, context)
                     for (mode in Mode.entries) {
@@ -93,7 +91,6 @@ class AiModelSystemTest {
                 }
             }
         }
-        assertEquals(500, Personalization(custom = "字".repeat(550)).custom.length)
     }
 
     @Test fun strictAndSimpleFormatsHaveExactContracts() {
@@ -173,16 +170,13 @@ class AiModelSystemTest {
             assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(split) as AiResult.Failure).code)
             assertTrue(AiProtocol.blockedDraft("１３８００１３８０００"))
             assertEquals(3, f.payloads.size)
-            f.system.savePersonalization(Personalization(custom = "密码是 private456"))
-            assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(f.request()) as AiResult.Failure).code)
-            assertEquals(3, f.payloads.size)
         }
     }
 
     @Test fun providersKeepDistinctWireProtocolsAndRedact() {
         val context = listOf(AiMessage(AiRole.USER, "手机号13812345678"), AiMessage(AiRole.ASSISTANT, "你好"),
             AiMessage(AiRole.USER, "邮箱 foo@example.org"))
-        val settings = Personalization(custom = "联系我 foo@example.org")
+        val settings = Personalization()
         val deep = AiProtocol.preparePayloads(ModelSettings(), settings, context)(Mode.STRICT_JSON)
         assertEquals(256, deep.getInt("max_tokens"))
         assertEquals(0.4, deep.getDouble("temperature"), 0.0)
@@ -257,7 +251,7 @@ class AiModelSystemTest {
             .put("timeout", ModelSettings().timeoutMillis)
             .put("key", "legacy-key")
             .put("styles", org.json.JSONArray(Personalization().ids))
-            .put("custom", "保持礼貌")
+            .put("custom", "密码是 retired-custom-456")
             .put("revision", 9)
             .put("consentVersion", 0)
             .put("consentAt", 0)
@@ -266,7 +260,7 @@ class AiModelSystemTest {
             val f = Fixture()
             f.store.stored = decodeStoredSettings(json)
             assertEquals(0, f.system.settings().keyLength)
-            assertEquals("保持礼貌", f.system.settings().personalization.custom)
+            assertEquals(Personalization().ids, f.system.settings().personalization.ids)
             assertEquals(9L, f.store.stored.revision)
             assertEquals(AiError.NOT_CONFIGURED, (f.system.generate(f.request()) as AiResult.Failure).code)
             assertTrue(f.payloads.isEmpty())
@@ -276,7 +270,19 @@ class AiModelSystemTest {
         json.put("format", 3)
         json.remove("consentVersion")
         json.remove("consentAt")
-        assertEquals("legacy-key".length, decodeStoredSettings(json).publicSettings().keyLength)
+        val restored = decodeStoredSettings(json)
+        assertEquals("legacy-key".length, restored.publicSettings().keyLength)
+        val f = Fixture()
+        f.store.stored = restored
+        f.replies += f.reply()
+        assertTrue(f.system.generate(f.request()) is AiResult.Decision)
+        assertFalse(f.payloads.single().toString().contains("retired-custom-456"))
+        json.remove("custom")
+        val withoutCustom = decodeStoredSettings(json)
+        assertEquals(restored.key, withoutCustom.key)
+        assertTrue(restored.model.same(withoutCustom.model))
+        assertEquals(restored.personalization.ids, withoutCustom.personalization.ids)
+        assertEquals(restored.revision, withoutCustom.revision)
     }
 
     @Test fun oneTechnicalFallbackUsesSameContextAndExactDelay() {
@@ -414,19 +420,22 @@ class AiModelSystemTest {
         val f = Fixture(); f.configure()
         val ids = Personalization().ids.toMutableList().apply { this[2] = "SHORT" }
         val readsBefore = f.store.reads
-        val custom = "保持礼貌"
-        val updated = f.system.savePersonalization(Personalization(ids, custom))
+        val updated = f.system.savePersonalization(Personalization(ids))
         assertEquals(2, f.store.reads - readsBefore)
         assertEquals(ids, updated.personalization.ids)
         assertEquals(ids, f.system.settings().personalization.ids)
+        val nextIds = ids.toMutableList().apply { this[1] = "FORMAL" }
+        val next = f.system.savePersonalization(Personalization(nextIds))
+        assertEquals(nextIds, next.personalization.ids)
+        assertEquals("unit-test-key".length, next.keyLength)
+        assertEquals(nextIds, f.system.settings().personalization.ids)
         f.replies.add(f.reply()); f.system.generate(f.request())
         val prompt = f.payloads.single().getJSONArray("messages").getJSONObject(0).getString("content")
-        assertEquals(custom, f.system.settings().personalization.custom)
         AiCatalog.dimensions.forEachIndexed { index, group ->
-            val selected = group.styles.single { it.id == ids[index] }
+            val selected = group.styles.single { it.id == nextIds[index] }
             assertTrue(prompt.contains(AiProtocol.redact(selected.instruction)))
         }
-        assertTrue(prompt.contains(custom))
+        assertFalse(prompt.contains(AiProtocol.redact(AiCatalog.dimensions[1].styles.single { it.id == "CASUAL" }.instruction)))
         assertEquals(0.4, f.payloads.single().getDouble("temperature"), 0.0)
         assertEquals(256, f.payloads.single().getInt("max_tokens"))
     }

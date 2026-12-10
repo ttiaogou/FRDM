@@ -132,7 +132,6 @@ class ConversationData internal constructor(
         this(EncryptedConversationStorage(context.applicationContext), System::currentTimeMillis, observation)
 
     companion object {
-        const val HISTORY_RETENTION_DAYS = RETENTION_DAYS
         private var processOwner: ConversationData? = null
 
         @Synchronized
