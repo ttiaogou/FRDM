@@ -160,6 +160,6 @@ internal object NearbyPage {
             body.bounds
         }
         return ListContent(viewport, people, ad,
-            viewport.takeIf { ad == null && list.usable() && list.scrollable })
+            viewport.takeIf { ad == null && list.usable() && list.scrollable && list.canScrollForward != false })
     }
 }

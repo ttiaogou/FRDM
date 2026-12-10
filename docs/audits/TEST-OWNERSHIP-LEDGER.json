@@ -727,7 +727,11 @@
         "advertisementRequiresIndependentCloseAndActualDisappearance",
         "oneSwipeOneChildAndRealReturnBeforeNextSwipe",
         "totalStayExpiresInsideChildWithoutAbortingIt",
-        "expiryWhileSwipePendingPreventsNewProfileAuthorization"
+        "expiryWhileSwipePendingPreventsNewProfileAuthorization",
+        "settledFailedSwipeDoesNotVetoCurrentProfile",
+        "unavailableForwardSwipeAllowsCurrentProfile",
+        "currentOuterListControlsForwardScrollWithoutChangingAdmission",
+        "noProfileTargetUsesCurrentScrollOrWaitsUntilDeadline"
       ]
     }
   ],

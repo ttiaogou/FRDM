@@ -27,7 +27,7 @@ fun createNearbyBrowseBusiness(
     createProfile: ((PageSnapshot) -> Boolean, (PageSnapshot) -> ScreenBounds?) -> ProfileVisitTransaction
 ): RuntimeBusiness = NearbyBrowseBusiness(runtime, createProfile)
 
-/** Each round is one swipe, one fresh target, one authorized profile visit and verified return. */
+/** Prefer one swipe, then one authorized profile visit and verified return, using current available actions. */
 internal class NearbyBrowseBusiness(
     private val runtime: PublicRuntime,
     private val createProfile: ((PageSnapshot) -> Boolean, (PageSnapshot) -> ScreenBounds?) -> ProfileVisitTransaction,
@@ -52,7 +52,7 @@ internal class NearbyBrowseBusiness(
     @Volatile private var endingAction: Swipe? = null
     @Volatile private var closing: ComponentReturn? = null
     @Volatile private var swipe: Swipe? = null
-    private var readyToSelect = false
+    private var preferProfile = false
     private var visit: Visit? = null
 
     override fun admissionRejection(page: PageSnapshot): String? =
@@ -83,7 +83,7 @@ internal class NearbyBrowseBusiness(
             closing = null
             swipe = null
             visit = null
-            readyToSelect = false
+            preferProfile = false
         }
         val active = visit
         if (active != null) {
@@ -96,24 +96,24 @@ internal class NearbyBrowseBusiness(
             if (active.result?.returnedToParent != true || !NearbyPage.matches(page)) return null
             // A failed but actually returned child ends this visit, not the main business.
             visit = null
-            readyToSelect = false
+            preferProfile = false
             return random.nextLong(500, 701)
         }
 
         if (endingStep != 0 || endingAction != null) return finish(lease)
         val page = currentList(lease) ?: return null
         swipe?.let { action ->
-            val status = action.status ?: return null
-            if (!action.drained || page.version <= action.version) return null
+            if (action.status == null || !action.drained || page.version <= action.version) return null
             swipe = null
-            if (status != GestureStatus.COMPLETED) return null
-            readyToSelect = true
+            // The attempt is settled, not necessarily dispatched or successful.
+            // Re-evaluate current targets; no historical swipe result grants or denies a visit.
+            preferProfile = true
         }
 
         // The active profile and reserved physical action above must settle first.
         // A closure already in flight may also finish; no new visit starts after expiry.
         if (closing == null && clock() >= deadline) {
-            readyToSelect = false
+            preferProfile = false
             return finish(lease)
         }
 
@@ -130,12 +130,11 @@ internal class NearbyBrowseBusiness(
         }
 
         val content = NearbyPage.read(page) ?: return null
-        if (readyToSelect) {
-            val target = content.people.mapNotNull { NearbyPage.target(page, it) }.randomOrNull(random)
-            if (target == null) {
-                readyToSelect = false
-                return random.nextLong(500, 701)
-            }
+        val region = content.scrollRegion
+        val target = if (preferProfile || region == null)
+            content.people.mapNotNull { NearbyPage.target(page, it) }.randomOrNull(random)
+        else null
+        if (target != null) {
             val child = createProfile(NearbyPage::matches) { fresh ->
                 target.bounds.takeIf { NearbyPage.target(fresh, it) == target }
             }
@@ -150,7 +149,7 @@ internal class NearbyBrowseBusiness(
             return 500L
         }
 
-        val region = content.scrollRegion ?: return null
+        if (region == null) return null
         val coordinates = runtime.gestureCoordinates(lease, page) ?: return null
         val id = UUID.randomUUID().toString()
         swipe = Swipe(lease, page.version, id)
@@ -162,7 +161,11 @@ internal class NearbyBrowseBusiness(
         return when (val submitted = runtime.submitAction(lease, page.version, request)) {
             is ActionResult.Submitted -> random.nextLong(500, 701)
             is ActionResult.Rejected -> {
-                if (submitted.reason != ActionResult.Reason.ACTION_PENDING) swipe = null
+                if (submitted.reason != ActionResult.Reason.ACTION_PENDING) {
+                    swipe = null
+                    // No action was reserved; choose again on the next fresh page.
+                    preferProfile = true
+                }
                 null
             }
         }

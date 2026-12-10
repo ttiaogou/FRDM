@@ -41,9 +41,11 @@ class NearbyPageTest {
         clickable: Boolean = false,
         enabled: Boolean = true,
         scrollable: Boolean = false,
-        children: List<NodeSnapshot> = emptyList()
+        children: List<NodeSnapshot> = emptyList(),
+        forward: Boolean? = null
     ) = NodeSnapshot(kind, id?.let { "com.immomo.momo:id/$it" }, text, null, bounds,
-        visible, clickable, children, truncated, enabled = enabled, selected = selected, scrollable = scrollable)
+        visible, clickable, children, truncated, enabled = enabled, selected = selected,
+        scrollable = scrollable, canScrollForward = forward)
 
     private fun tab(label: String, active: Boolean) = node("ActionBar\$Tab", selected = active, clickable = true,
         bounds = when (label) {
@@ -64,7 +66,11 @@ class NearbyPageTest {
         mainSelected: Boolean = true,
         rows: List<NodeSnapshot> = emptyList(),
         listPresent: Boolean = true,
-        popup: Boolean = false
+        popup: Boolean = false,
+        forward: Boolean? = null,
+        scrollable: Boolean = true,
+        listVisible: Boolean = true,
+        listBounds: ScreenBounds = viewport
     ): NodeSnapshot {
         val tabs = node("HorizontalScrollView", "tablayout_id", children = listOf(
             node("ViewGroup", children = listOf("动态", "附近", "AI小陌").map { tab(it, it == active) })
@@ -72,7 +78,8 @@ class NearbyPageTest {
         val appBar = node("LinearLayout", "appbar_id", children = listOf(
             node("RelativeLayout", children = listOf(tabs))
         ))
-        val list = node("RecyclerView", bounds = viewport, scrollable = true, children = rows)
+        val list = node("RecyclerView", bounds = listBounds, scrollable = scrollable,
+            visible = listVisible, children = rows, forward = forward)
         val listRoot = node("FrameLayout", "view_root", children = listOf(
             node("FrameLayout", children = listOf(node("ViewGroup",
                 children = if (listPresent) listOf(list) else emptyList())) +
@@ -169,8 +176,20 @@ class NearbyPageTest {
 
     @Test fun totalStayExpiresInsideChildWithoutAbortingIt() = verifyVisit(true)
 
-    private fun verifyVisit(expireDuringChild: Boolean) {
-        val root = nearby(rows = listOf(person(347,523)))
+    @Test fun settledFailedSwipeDoesNotVetoCurrentProfile() {
+        for (status in listOf(GestureStatus.CANCELLED, GestureStatus.UNKNOWN, GestureStatus.NOT_DISPATCHED)) {
+            verifyVisit(false, status)
+        }
+    }
+
+    @Test fun unavailableForwardSwipeAllowsCurrentProfile() = verifyVisit(false, forward = false)
+
+    private fun verifyVisit(
+        expireDuringChild: Boolean,
+        status: GestureStatus = GestureStatus.COMPLETED,
+        forward: Boolean? = null
+    ) {
+        val root = nearby(rows = listOf(person(347,523)), forward = forward)
         val initial = page(root)
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
             RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", initial.generation, "root-test")
@@ -226,39 +245,114 @@ class NearbyPageTest {
             }
         }, Random(1), { now })
         business.execute(lease)
-        check(requests.size == 1 && requests[0].intent is GestureIntent.VerticalSwipe)
-        business.execute(lease)
-        check(grants == 0)
-        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version, GestureResult("wrong", GestureStatus.COMPLETED)))
-        business.execute(lease)
-        check(grants == 0)
-        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version, GestureResult(requests[0].id, GestureStatus.COMPLETED)))
-        business.execute(lease)
-        check(grants == 0)
-        snapshot = initial.copy(version = ++sequence, capturedAtMillis = sequence * 600)
-        business.execute(lease)
-        check(grants == 1 && advances == 1 && requests.size == 1)
+        val beforeVisitRequests = if (forward == false) 0 else 1
+        if (forward != false) {
+            check(requests.size == 1 && requests[0].intent is GestureIntent.VerticalSwipe)
+            business.execute(lease)
+            check(grants == 0)
+            business.onActionResult(RuntimeActionReceipt(lease, snapshot.version, GestureResult("wrong", GestureStatus.COMPLETED)))
+            business.execute(lease)
+            check(grants == 0)
+            business.onActionResult(RuntimeActionReceipt(lease, snapshot.version, GestureResult(requests[0].id, status)))
+            business.execute(lease)
+            check(grants == 0)
+            snapshot = initial.copy(version = ++sequence, capturedAtMillis = sequence * 600)
+            if (status == GestureStatus.UNKNOWN) {
+                business.execute(lease)
+                check(grants == 0 && requests.size == 1)
+                business.onActionChannelReleased("wrong")
+                business.execute(lease)
+                check(grants == 0 && requests.size == 1)
+                business.onActionChannelReleased(requests.single().id)
+            }
+            business.execute(lease)
+        }
+        check(grants == 1 && advances == 1 && requests.size == beforeVisitRequests)
         check(target?.invoke(snapshot) == ScreenBounds(30,347,690,523))
         check(target?.invoke(page(nearby(rows = listOf(person(523,699))))) == null)
         if (expireDuringChild) now = 800_000L
         business.execute(lease)
-        check(advances == 2 && requests.size == 1 && endingFacts == 0)
+        check(advances == 2 && requests.size == beforeVisitRequests && endingFacts == 0)
         val child = checkNotNull(auth)
         auth = null
         checkNotNull(callback)(child, ChildResult(ChildResult.Status.COMPLETED, true))
         snapshot = page(personal(false)).copy(version = ++sequence)
         business.execute(lease)
-        check(requests.size == 1)
-        snapshot = initial.copy(version = ++sequence)
+        check(requests.size == beforeVisitRequests)
+        snapshot = page(nearby(rows = listOf(person(347,523)))).copy(version = ++sequence)
         business.execute(lease)
         business.execute(lease)
         if (expireDuringChild) {
             business.execute(lease)
-            check(requests.size == 2 && grants == 1 && endingFacts == 0)
+            check(requests.size == beforeVisitRequests + 1 && grants == 1 && endingFacts == 0)
             check(requests.last().intent is GestureIntent.Tap)
         } else {
-            check(requests.size == 2 && endingFacts == 0)
+            check(requests.size == beforeVisitRequests + 1 && endingFacts == 0)
+            check(requests.last().intent is GestureIntent.VerticalSwipe)
         }
+    }
+
+    @Test fun currentOuterListControlsForwardScrollWithoutChangingAdmission() {
+        for (forward in listOf(true, false, null)) {
+            val snapshot = page(nearby(rows = listOf(person(347,523)), forward = forward))
+            val content = checkNotNull(NearbyPage.read(snapshot))
+            check(NearbyPage.matches(snapshot) && content.people.isNotEmpty())
+            check(content.scrollRegion == if (forward == false) null else viewport)
+        }
+        val disabled = page(nearby(scrollable = false, forward = true))
+        check(NearbyPage.matches(disabled) && NearbyPage.read(disabled)?.scrollRegion == null)
+        val hidden = page(nearby(listVisible = false, forward = true))
+        check(NearbyPage.read(hidden) == null)
+        val invalid = page(nearby(listBounds = ScreenBounds(0, 156, 0, 1486), forward = true))
+        check(NearbyPage.read(invalid) == null)
+        val nested = node("RecyclerView", bounds = ScreenBounds(30, 350, 690, 520),
+            scrollable = true, forward = true)
+        val blocked = page(nearby(rows = listOf(nested), forward = false))
+        check(NearbyPage.read(blocked)?.scrollRegion == null)
+    }
+
+    @Test fun noProfileTargetUsesCurrentScrollOrWaitsUntilDeadline() {
+        var snapshot = page(nearby(forward = true))
+        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "no-target-test")
+        var now = 0L
+        val requests = mutableListOf<GestureIntentRequest>()
+        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "isCurrent" -> args[0] === lease
+                "isPageCurrent" -> args[0] === lease && args[1] === snapshot
+                "refreshPage" -> AccessibilityReadResult.Success(snapshot)
+                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                "submitAction", "submitClosingNavigation" -> {
+                    val request = args[2] as GestureIntentRequest
+                    requests += request
+                    ActionResult.Submitted(request.id)
+                }
+                else -> error("Unexpected runtime call: ${method.name}")
+            }
+        } as PublicRuntime
+        val seed = 42
+        val budget = Random(seed).nextLong(600L, 801L) * 1_000L
+        val business = NearbyBrowseBusiness(runtime, { _, _ -> error("No valid profile target") },
+            Random(seed), { now })
+        business.execute(lease)
+        check(requests.size == 1 && requests.last().intent is GestureIntent.VerticalSwipe)
+        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
+            GestureResult(requests.last().id, GestureStatus.CANCELLED)))
+        snapshot = snapshot.copy(version = 2L)
+        business.execute(lease)
+        check(requests.size == 2 && requests.last().intent is GestureIntent.VerticalSwipe)
+        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
+            GestureResult(requests.last().id, GestureStatus.COMPLETED)))
+        snapshot = page(nearby(forward = false)).copy(version = 3L)
+        business.execute(lease)
+        now = budget - 1L
+        business.execute(lease)
+        check(requests.size == 2)
+        now = budget
+        business.execute(lease)
+        check(requests.size == 3 && requests.last().intent is GestureIntent.Tap)
     }
 
     @Test fun expiryWhileSwipePendingPreventsNewProfileAuthorization() {
