@@ -1388,6 +1388,7 @@ class ObservationTest {
                 assertEquals("INPUT_PROGRESS", first.attributes["observed_object"])
                 assertEquals("10250", first.attributes["observed_elapsed_ms"])
                 assertEquals("250", first.attributes["trigger_delay_ms"])
+                assertEquals(ObservationMetric("wait_threshold_delay", 250.0, "ms"), first.metric)
                 assertNull(first.incident)
                 tick(3000)
                 assertEquals(1, thresholds().size)
@@ -1395,6 +1396,11 @@ class ObservationTest {
                 tick(10000)
                 assertEquals(2, thresholds().size)
                 submit("INPUT_RESULT", input, mapOf("wait_phase" to "ENDED", "wait_end_reason" to "COMPLETE"))
+                val result = pipeline.recent(0, 256).single { it.eventType == "INPUT_RESULT" }
+                assertEquals(ObservationMetric("observed_operation_duration", 35250.0, "ms"), result.metric)
+                submit("INPUT_RESULT", input.copy(requestId = "other-input"),
+                    mapOf("wait_phase" to "ENDED", "wait_end_reason" to "COMPLETE"))
+                assertNull(pipeline.recent(0, 256).last().metric)
                 tick(9999)
                 assertEquals(2, thresholds().size)
             }
@@ -1744,6 +1750,7 @@ class ObservationTest {
                 assertEquals(action, receipt.correlation)
                 assertEquals(actual, receipt.attributes.filterKeys { it in actual })
                 assertEquals("ENDED", receipt.attributes["wait_phase"])
+                assertEquals(ObservationMetric("observed_operation_duration", 1000.0, "ms"), receipt.metric)
                 assertEquals(receipt, ObservationCodec.decode(ObservationCodec.encode(receipt)))
                 val obstruction = mapOf("blocked_window_id" to "8", "blocked_window_type" to "2",
                     "blocked_window_layer" to "4", "blocked_window_bounds" to "0,0,20,20",
@@ -2351,6 +2358,15 @@ class ObservationTest {
             val json = com.google.gson.JsonParser.parseString(manifest).asJsonObject
             assertEquals("CURRENT_PROCESS_AT_EXPORT_REQUEST", json["lostScope"].asString)
             assertEquals(reader.stats().processSessionId, json["lostProcessSessionId"].asString)
+            assertEquals("CURRENT_PROCESS_AT_EXPORT_REQUEST", json["performanceScope"].asString)
+            assertEquals(reader.stats().processSessionId, json["performanceProcessSessionId"].asString)
+            val performance = json["performance"].asJsonObject
+            assertEquals(0, performance["eventQueueDepth"].asInt)
+            assertTrue(performance["eventQueueCapacity"].asInt > 0)
+            assertEquals(0L, performance["queuedAndInFlightAttachmentBytes"].asLong)
+            assertTrue(performance["managedHeapUsedBytes"].asLong >= 0L)
+            assertTrue(performance["managedHeapCommittedBytes"].asLong > 0L)
+            assertTrue(performance["managedHeapMaxBytes"].asLong > 0L)
             assertEquals(0L, json["lost"].asJsonObject["invalidInputs"].asLong)
             val history = json["sessions"].asJsonArray.map { it.asJsonObject }
                 .single { it["sessionId"].asString == priorSession }

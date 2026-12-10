@@ -422,6 +422,17 @@ internal class ObservationExporter(
                     "normalCycleRetired" to stats.normalCycleRetired, "normalNodeSuperseded" to stats.normalNodeSuperseded,
                     "incidentSceneRetired" to stats.incidentSceneRetired
                 ),
+                "performanceScope" to "CURRENT_PROCESS_AT_EXPORT_REQUEST",
+                "performanceProcessSessionId" to stats.processSessionId,
+                "performance" to mapOf(
+                    "eventQueueDepth" to stats.queueDepth, "eventQueueHighWater" to stats.queueHighWater,
+                    "eventQueueCapacity" to stats.eventQueueCapacity,
+                    "queuedAndInFlightAttachmentBytes" to stats.queuedAttachmentBytes,
+                    "recentEventBytes" to stats.recentBytes,
+                    "managedHeapUsedBytes" to stats.managedHeapUsedBytes,
+                    "managedHeapCommittedBytes" to stats.managedHeapCommittedBytes,
+                    "managedHeapMaxBytes" to stats.managedHeapMaxBytes
+                ),
                 "unavailableAttachments" to attachmentsMissing,
                 "lossCheckpointColumns" to listOf(
                     "queueDrops", "invalidInputs", "internalFailures", "persistenceFailures",

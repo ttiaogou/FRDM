@@ -48,6 +48,7 @@ import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationFailureClass
 import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.event.ObservationMetric
 import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrManagement
@@ -126,6 +127,8 @@ class FreedomApplication : Application() {
                         put("attempt", fact.attempt.toString())
                     },
                     faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
+                    metric = fact.attributes["elapsedMs"]?.toLongOrNull()?.takeIf { it >= 0L }
+                        ?.let { ObservationMetric("ai_attempt_duration", it.toDouble(), "ms") },
                     nonSensitiveContentConfirmed = true
                 ).inRound(fact.diagnosticScope)
             if (observation != null) groupedObservationFields(record, fact.attributes.entries.map { diagnosticKey(it.key) to it.value })
@@ -594,7 +597,8 @@ private fun groupedObservationFields(record: ObservationRecord, fields: List<Pai
     val remaining = (record.attributes - base.keys).toList() + fields
     return remaining.chunked(minOf(8, limit - base.size - 1)).mapIndexed { index, group ->
         record.copy(attributes = base + ("metric_group" to (index + 1).toString()) + group.toMap(),
-            faultClass = record.faultClass.takeIf { index == 0 })
+            faultClass = record.faultClass.takeIf { index == 0 },
+            metric = record.metric.takeIf { index == 0 })
     }
 }
 
@@ -646,6 +650,8 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
         ),
         stage = event.phase,
         faultClass = ObservationFailureClass.UNKNOWN.takeIf { event.faultConfirmed },
+        metric = event.elapsedMs?.takeIf { it >= 0L }
+            ?.let { ObservationMetric("ocr_reported_duration", it.toDouble(), "ms") },
         attributes = attributes,
         nonSensitiveContentConfirmed = true,
     ).inRound(event.diagnosticScope)

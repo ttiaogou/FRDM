@@ -7,6 +7,7 @@ import com.freedom.observation.event.ObservationFailureClass
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationResult
 import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.event.ObservationMetric
 import com.freedom.observation.logging.ObservationPipeline
 import java.io.Closeable
 import com.freedom.observation.event.ObservationCyclePhase
@@ -70,7 +71,12 @@ internal data class ObservationStats(
     val normalHistoryRetired: Long = 0,
     val normalNodeSuperseded: Long = 0,
     val incidentSceneRetired: Long = 0,
-    val processSessionId: String? = null
+    val processSessionId: String? = null,
+    val queuedAttachmentBytes: Long = 0,
+    val eventQueueCapacity: Int = 0,
+    val managedHeapUsedBytes: Long? = null,
+    val managedHeapCommittedBytes: Long? = null,
+    val managedHeapMaxBytes: Long? = null
 )
 
 internal enum class ObservationExitState { NORMAL, CRASH, UNKNOWN_EXIT, CORRUPT_TAIL, EMPTY, EVENT_FILE_MISSING, UNREADABLE }
@@ -377,6 +383,7 @@ class Observation internal constructor(
                     pageIdentity = scene?.pageVersion?.let { "page-$it" },
                     windowIdentity = scene?.windowId?.let { "window-$it" }),
                 attributes = attributes, attachments = attachments, attachmentContents = contents,
+                metric = readMillis?.let { ObservationMetric("capture_read_duration", it.toDouble(), "ms") },
                 // Ordinary evidence has its own rolling part. It is promoted only
                 // by a later, explicitly confirmed and attributable incident.
                 cycle = if (prePreserved || accepted == null) null else original.cycle?.copy(phase = ObservationCyclePhase.STEP)
