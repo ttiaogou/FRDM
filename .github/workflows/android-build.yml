@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'verify/ai-generation-p1-p4-20261210']
   workflow_dispatch:
 
 permissions:
