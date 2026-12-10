@@ -82,10 +82,13 @@ internal class WindowQuery(
     private fun snapshot(stamp: WindowStamp) =
         WindowSnapshot(stamp.id, targetPackage, stamp.type, stamp.bounds, stamp.active, stamp.focused)
 
-    private fun packageOf(window: AccessibilityWindowInfo): String? {
+    private fun packageOf(window: AccessibilityWindowInfo, requireWindowIdentity: Boolean = false): String? {
         val root = window.root ?: return null
         return try {
-            root.packageName?.toString()
+            // The fault path replaces its redundant second lookup with proof of
+            // root identity in the first lookup. Do not accept a mismatched root.
+            if (requireWindowIdentity && root.windowId != window.id) null
+            else root.packageName?.toString()
         } finally {
             root.recycle()
         }
@@ -140,8 +143,9 @@ internal class WindowQuery(
         }
     }
 
-    fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
-        val budget = ReadBudget()
+    fun activeWindow(recheck: Boolean = true): AccessibilityReadResult<WindowSnapshot> {
+        val budget = if (recheck) ReadBudget()
+            else ReadBudget(maxNanos = 1_500_000_000L, detailed = true)
         return withWindows { list ->
             val prefix = list.take(MAX_WINDOWS)
             val window = prefix.firstOrNull { it.isActive }
@@ -151,11 +155,13 @@ internal class WindowQuery(
                 )
             if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE,
                 queryStage = QueryStage.PRE_READ_SCOPE.name)
-            val pkg = packageOf(window)
+            val pkg = packageOf(window, requireWindowIdentity = !recheck)
             if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN, queryStage = QueryStage.ROOT_IDENTITY.name)
             if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET, queryStage = QueryStage.ROOT_IDENTITY.name)
             val value = snapshot(stamp(window))
-            if (!verifyReadWindow(value))
+            // A standalone business read must verify its detached snapshot. For a
+            // current fault screenshot, selection is already the pre-capture proof.
+            if (recheck && !verifyReadWindow(value))
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.WINDOW_RECHECK.name)
             budget.result(value)
         }
@@ -206,7 +212,7 @@ internal class WindowQuery(
                 value.id == expected.windowId && value.type == expected.type && value.bounds == expected.bounds
             else snapshot(value) == expected
             if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)
-            val actualPackage = packageOf(target)
+            val actualPackage = packageOf(target, requireWindowIdentity = faultEvidence)
             if (actualPackage != targetPackage || expected.packageName != targetPackage)
                 return@withWindows AccessibilityReadResult.Rejected(
                     if (!faultEvidence) ReadRejection.STALE
@@ -264,26 +270,51 @@ internal class WindowQuery(
         }
     }
 
-    /** The window owner supplies actual target and scope facts to the sole screenshot reader. */
+    /** Select the current fault target within the existing screenshot operation.
+     * Business capture retains its original detached-window and region contract. */
     fun captureWindow(
-        expected: WindowSnapshot,
-        region: ScreenBounds,
+        expected: WindowSnapshot?,
+        region: ScreenBounds?,
         purpose: CapturePurpose,
+        onWindowSelected: (WindowSnapshot) -> Unit,
         stillOwned: () -> Boolean
-    ): AccessibilityReadResult<WindowImage> =
-        captureScreenshot(service, expected, region, { isCurrent() && stillOwned() }) {
-            validateWindow(expected, region, checkObstructions = false,
-                allowVisualization = false, faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE)
+    ): AccessibilityReadResult<WindowImage> {
+        val faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE
+        val selected = if (faultEvidence && expected == null && region == null) {
+            when (val current = activeWindow(recheck = false)) {
+                is AccessibilityReadResult.Success -> current.value
+                is AccessibilityReadResult.Partial -> return AccessibilityReadResult.Rejected(
+                    current.reason, captureStage = CaptureStage.TARGET_WINDOW)
+                is AccessibilityReadResult.Rejected -> return current.copy(captureStage = CaptureStage.TARGET_WINDOW)
+            }
+        } else if (!faultEvidence && expected != null && region != null) expected
+        else return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)
+        val area = region ?: selected.bounds
+        if (faultEvidence && (area.left >= area.right || area.top >= area.bottom))
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.TARGET_WINDOW)
+        onWindowSelected(selected)
+        // The fresh selection proves the actual target once. Business snapshots
+        // still need their original pre-check; both retain the actual post-check.
+        return captureScreenshot(service, selected, area, { isCurrent() && stillOwned() },
+            validateBefore = !faultEvidence) {
+            validateWindow(selected, area, checkObstructions = false,
+                allowVisualization = false, faultEvidence = faultEvidence)
         }
+    }
 
     fun nodeSnapshot(
-        windowId: Int,
-        includeText: Boolean
+        windowId: Int?,
+        includeText: Boolean,
+        purpose: CapturePurpose,
+        onWindowSelected: ((WindowSnapshot) -> Unit)?
     ): AccessibilityReadResult<NodeSnapshot> {
+        val faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE
+        if (faultEvidence != (windowId == null))
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.ADMISSION.name)
         val budget = ReadBudget.fullTree()
         return withWindows { list ->
             val prefix = list.take(MAX_WINDOWS)
-            val window = prefix.firstOrNull { it.id == windowId }
+            val window = prefix.firstOrNull { if (faultEvidence) it.isActive else it.id == windowId }
                 ?: return@withWindows AccessibilityReadResult.Rejected(
                     if (list.size > MAX_WINDOWS) ReadRejection.BUDGET_EXCEEDED else ReadRejection.NO_WINDOW,
                     queryStage = QueryStage.WINDOW_SELECTION.name
@@ -296,15 +327,21 @@ internal class WindowQuery(
                 val pkg = root.packageName?.toString()
                 if (pkg == null) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.WINDOW_PACKAGE_UNKNOWN, queryStage = QueryStage.ROOT_IDENTITY.name)
                 if (pkg != targetPackage) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET, queryStage = QueryStage.ROOT_IDENTITY.name)
-                if (!matchesTargetNode(pkg, root.windowId, targetPackage, windowId))
+                if (!matchesTargetNode(pkg, root.windowId, targetPackage, expected.windowId))
                     return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.ROOT_IDENTITY.name)
+                onWindowSelected?.invoke(expected)
                 if (!budget.visit(0)) return@withWindows AccessibilityReadResult.Rejected(checkNotNull(budget.reason), queryStage = QueryStage.TREE_TRAVERSAL.name)
-                captureNodeTree(root, targetPackage, windowId, includeText, budget, isCurrent)
+                captureNodeTree(root, targetPackage, expected.windowId, includeText, budget, isCurrent)
             } finally {
                 root.recycle()
             }
-            if (!verifyReadWindow(expected))
+            if (!verifyReadWindow(expected)) {
+                // Do not turn a safely read subset into a complete current tree.
+                // The service still rejects loss of the actual authorized scope.
+                if (faultEvidence && isCurrent())
+                    return@withWindows AccessibilityReadResult.Partial(value, ReadRejection.STALE)
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.WINDOW_RECHECK.name)
+            }
             budget.result(value)
         }
     }

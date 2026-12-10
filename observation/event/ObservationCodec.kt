@@ -41,6 +41,12 @@ internal object ObservationCodec {
                             record.attributes["capture_trigger"] == "UNKNOWN_EVENT" &&
                             it.attachmentId == "prior-node-tree" && it.mediaType == "application/json")
                 })) return ObservationRejectReason.INVALID_INPUT
+        record.attributes["scene_part"]?.let { part ->
+            if (submitting && (!authorizedFaultEvidence || part !in setOf("NODES", "SCREENSHOT") ||
+                (part == "NODES" && record.attachments.any { it.attachmentId != "node-tree" }) ||
+                (part == "SCREENSHOT" && record.attachments.any { it.attachmentId == "node-tree" })))
+                return ObservationRejectReason.INVALID_INPUT
+        }
         if (record.eventType == "UNKNOWN_EVENT" && (record.faultClass != null ||
             record.result != ObservationResult.UNKNOWN || record.attributes["event_origin"] != "UNKNOWN"))
             return ObservationRejectReason.INVALID_INPUT
@@ -131,6 +137,8 @@ internal object ObservationCodec {
                     fields["wait_reason"]?.let(::isCode) == true && record.faultClass == null
                 "CHANGED" -> (fields["wait_stage"]?.let(::isCode) == true || limit != null) &&
                     record.faultClass == null
+                "PROGRESSED" -> fields["wait_stage"]?.let(::isCode) == true &&
+                    limit == null && record.faultClass == null
                 "ENDED" -> fields["wait_end_reason"]?.let(::isCode) == true
                 else -> false
             }

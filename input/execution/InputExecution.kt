@@ -24,6 +24,8 @@ internal class InputExecution<T>(
         expectedPrefix: String,
         text: String,
         seed: Long? = null,
+        onStarted: () -> Unit = {},
+        onSegmentConfirmed: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false }
     ): InputResult {
         if (!busy.compareAndSet(false, true)) return InputResult(InputStatus.BUSY)
@@ -38,7 +40,10 @@ internal class InputExecution<T>(
             var unverified = false
             var expected = expectedPrefix
 
-            fun result(status: InputStatus) = InputResult(status, confirmed, attempted, unverified)
+            fun result(
+                status: InputStatus,
+                faultConfirmed: Boolean = status == InputStatus.UNKNOWN && unverified
+            ) = InputResult(status, confirmed, attempted, unverified, faultConfirmed)
 
             fun cancelled() =
                 Thread.currentThread().isInterrupted ||
@@ -79,6 +84,7 @@ internal class InputExecution<T>(
                     else -> InputStatus.UNKNOWN
                 }
             }
+            runCatching { onStarted() }
             verify(expected)?.let { return result(it) }
             for (segment in segments) {
                 if (cancelled()) return result(InputStatus.CANCELLED)
@@ -86,10 +92,12 @@ internal class InputExecution<T>(
                 val delay = try {
                     dwellMillis()
                 } catch (_: RuntimeException) {
-                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
+                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN,
+                        faultConfirmed = true)
                 }
                 if (delay !in 500L..900L)
-                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
+                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN,
+                        faultConfirmed = true)
                 if (cancelled()) return result(InputStatus.CANCELLED)
                 attempted++
                 unverified = true
@@ -119,6 +127,8 @@ internal class InputExecution<T>(
                 }
                 verify(next)?.let { return result(it) }
                 expected = next
+                // Publish the result of the existing readback, never perform an extra read.
+                runCatching { onSegmentConfirmed(confirmed, attempted) }
             }
             return result(if (cancelled()) InputStatus.CANCELLED else InputStatus.COMPLETE)
         } finally {

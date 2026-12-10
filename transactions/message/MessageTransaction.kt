@@ -624,7 +624,14 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(MessageOutcome.RETRYABLE, reason, confirmedCount)
                     }
                     val verified = verifySend(auth, ticket)
-                        ?: return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_NOT_CONFIRMED", confirmedCount)
+                    if (verified == null) {
+                        // The actual receipt-verification boundary owns the failure fact.
+                        // Preserve cancellation as an unknown outcome rather than declaring a new fault.
+                        runCatching {
+                            runtime.reportPageFact(auth, "SEND_NOT_CONFIRMED", faultConfirmed = active(auth))
+                        }
+                        return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_NOT_CONFIRMED", confirmedCount)
+                    }
                     val row = verified.second
                     data.confirm(
                         ticket,
@@ -652,6 +659,13 @@ internal class MessageTransactionImpl(
                 MessageResult(MessageOutcome.RETRYABLE, "STORAGE_UNCONFIRMED")
             }
         } catch (e: Exception) {
+            // Storage owns its own failure declaration. Unexpected transaction execution
+            // exceptions are reported here, before task cleanup or handoff.
+            if (e !is ConversationDataException) {
+                runCatching {
+                    runtime.reportPageFact(auth, "MESSAGE_EXECUTION_EXCEPTION", faultConfirmed = true)
+                }
+            }
             result = if (dispatched) MessageResult(MessageOutcome.SEND_UNKNOWN, "RESERVATION_OR_SEND_UNCERTAIN", confirmedCount)
             else try {
                 failKnown(if (e is ConversationDataException) "DATA_" + e.code.name else "EXECUTION_FAILED", MessageOutcome.FAILED)
@@ -662,23 +676,18 @@ internal class MessageTransactionImpl(
             }
         }
         try {
-            // Page-related results remain facts. Only the active send verification
-            // contract below can declare a fault; local safety checks and recovery waits cannot.
+            // Local safety refusals and recovery waits are not new faults. Input execution
+            // owns its result and fault declaration; send verification reports at its boundary.
             if (result.reason in setOf(
                     "LATEST_IDENTITY_NOT_PROVEN", "COMPOSER_UNAVAILABLE", "REMAINDER_CHECKPOINT_NOT_PROVEN",
                     "LATEST_UNREAD_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT",
                     "BEFORE_INPUT_UNAVAILABLE", "CONVERSATION_CHANGED", "INPUT_CONTENT_CONFLICT",
                     "BEFORE_SEND_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE", "COORDINATES_UNAVAILABLE",
-                    "FINAL_INPUT_NOT_VERIFIED", "FINAL_EVIDENCE_STALE", "SEND_NOT_CONFIRMED",
+                    "FINAL_INPUT_NOT_VERIFIED", "FINAL_EVIDENCE_STALE",
                     "READ_ONLY_RECOVERY_UNCONFIRMED"
-                ) ||
-                result.reason.startsWith("INPUT_") &&
-                result.reason !in setOf("INPUT_CANCELLED", "INPUT_BUSY")
+                )
             ) {
-                runCatching {
-                    runtime.reportPageFact(auth, result.reason,
-                        faultConfirmed = result.reason == "SEND_NOT_CONFIRMED" && active(auth))
-                }
+                runCatching { runtime.reportPageFact(auth, result.reason, faultConfirmed = false) }
             }
             // Report the actual result before the parent consumes it; handoff is a separate fact.
             runCatching { observe(MessageFact(result.outcome, result.reason, messageHash(taskId), auth.generation.value, messageHash(auth.token), auth.diagnosticScope)) }

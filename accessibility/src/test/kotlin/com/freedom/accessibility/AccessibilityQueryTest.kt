@@ -123,11 +123,26 @@ class AccessibilityQueryTest {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
                 admission.run { AccessibilityReadResult.Success(2) })
-            // A business read cannot block screenshot admission; screenshots share one slot.
+            // Business reads and business screenshots cannot block fault screenshots.
+            // Each purpose remains bounded; no second platform implementation.
             assertEquals(AccessibilityReadResult.Success(5),
                 admission.run(screenshotRequest = true) {
                     assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
                         admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(0) })
+                    assertEquals(AccessibilityReadResult.Success(4),
+                        admission.run(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE) {
+                            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+                                admission.run(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE) {
+                                    AccessibilityReadResult.Success(0)
+                                })
+                            assertEquals(AccessibilityReadResult.Success(12),
+                                admission.run(purpose = CapturePurpose.FAULT_EVIDENCE) {
+                                    assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+                                        admission.run(purpose = CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(0) })
+                                    AccessibilityReadResult.Success(12)
+                                })
+                            AccessibilityReadResult.Success(4)
+                        })
                     AccessibilityReadResult.Success(5)
                 })
         } finally { release.countDown(); worker.join(3000) }
@@ -149,6 +164,22 @@ class AccessibilityQueryTest {
             admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(8) })
         assertEquals(AccessibilityReadResult.Success(9),
             admission.run { AccessibilityReadResult.Success(9) })
+        assertTrue(runCatching {
+            admission.run<Int>(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE) {
+                error("fault screenshot failure")
+            }
+        }.isFailure)
+        assertTrue(runCatching {
+            admission.run<Int>(purpose = CapturePurpose.FAULT_EVIDENCE) { error("fault tree failure") }
+        }.isFailure)
+        assertEquals(AccessibilityReadResult.Success(13),
+            admission.run(purpose = CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(13) })
+        assertEquals(AccessibilityReadResult.Success(10),
+            admission.run(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE) {
+                assertEquals(AccessibilityReadResult.Success(11),
+                    admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(11) })
+                AccessibilityReadResult.Success(10)
+            })
     }
 
     @Test fun foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot() {

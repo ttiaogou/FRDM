@@ -3,6 +3,7 @@ package com.freedom.accessibility.query
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.QueryStage
+import com.freedom.accessibility.api.CapturePurpose
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
@@ -11,12 +12,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Process-wide bounded admission, including reconnects. Business reads/editor queries
- * and the shared screenshot channel are independent single-in-flight slots.
+/** Process-wide bounded admission, including reconnects. Business reads/editor queries,
+ * business screenshots, fault screenshots and fault trees have independent single-in-flight slots.
  * A caller deadline never releases an unfinished physical query or permits a retry queue. */
 internal class QueryAdmission(private val waitMillis: Long = 1500L) {
     private val business = AtomicBoolean(false)
     private val screenshot = AtomicBoolean(false)
+    private val faultScreenshot = AtomicBoolean(false)
+    private val faultNodes = AtomicBoolean(false)
     // Process lifetime, at most one admitted invocation. One queue cell only permits
     // handoff after the previous physical call has already completed.
     private val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
@@ -30,17 +33,25 @@ internal class QueryAdmission(private val waitMillis: Long = 1500L) {
 
     fun <T> run(
         screenshotRequest: Boolean = false,
+        purpose: CapturePurpose = CapturePurpose.BUSINESS,
         block: (() -> Boolean) -> AccessibilityReadResult<T>
     ): AccessibilityReadResult<T> {
-        if (screenshotRequest) {
-            if (!screenshot.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+        // Fault reads already run on the independent bounded evidence workers.
+        // Never send them through the business deadline worker.
+        val slot = when {
+            !screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes
+            !screenshotRequest -> business
+            purpose == CapturePurpose.FAULT_EVIDENCE -> faultScreenshot
+            else -> screenshot
+        }
+        if (!slot.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+        if (slot !== business) {
             return try {
                 block { true }
             } finally {
-                screenshot.set(false)
+                slot.set(false)
             }
         }
-        if (!business.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
         val start = System.nanoTime()
         val limit = TimeUnit.MILLISECONDS.toNanos(waitMillis)
         val abandoned = AtomicBoolean(false)

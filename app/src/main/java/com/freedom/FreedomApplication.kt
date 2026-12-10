@@ -4,7 +4,10 @@ import android.app.Activity
 import android.app.Application
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.AccessibilityFaultScreenshot
+import com.freedom.accessibility.api.AccessibilityFaultContext
 import com.freedom.accessibility.api.readFaultScreenshot
+import com.freedom.accessibility.api.AccessibilityFaultNodes
+import com.freedom.accessibility.api.readFaultNodes
 import com.freedom.observation.api.ObservationFaultBounds
 import com.freedom.observation.api.ObservationFaultNode
 import com.freedom.observation.api.ObservationFaultImage
@@ -17,6 +20,7 @@ import com.freedom.ai.api.AiConfiguration
 import com.freedom.conversation.api.ConversationData
 import com.freedom.conversation.api.DataFactKind
 import com.freedom.input.api.TextInput
+import com.freedom.input.api.InputStatus
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
 import com.freedom.transactions.message.createMessageTransaction
@@ -44,6 +48,7 @@ import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationFailureClass
 import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.event.ObservationMetric
 import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrManagement
@@ -84,7 +89,16 @@ class FreedomApplication : Application() {
         val observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
         OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong(), observation?.let { source ->
             { event: OcrDiagnosticEvent ->
-                runCatching { ocrObservationRecords(event).forEach { source.submit(it) } }
+                runCatching {
+                    val occurredAt = System.nanoTime()
+                    ocrObservationRecords(event).forEach { record ->
+                        // A page-scoped recognition fault is already declared by the OCR owner.
+                        // Management diagnostics remain ordinary non-page facts.
+                        val fault = if (record.faultClass != null && record.correlation.transactionId != null)
+                            ObservationFaultRequest(occurredAt) else null
+                        source.submit(record, fault)
+                    }
+                }
                 Unit
             }
         })
@@ -113,6 +127,8 @@ class FreedomApplication : Application() {
                         put("attempt", fact.attempt.toString())
                     },
                     faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
+                    metric = fact.attributes["elapsedMs"]?.toLongOrNull()?.takeIf { it >= 0L }
+                        ?.let { ObservationMetric("ai_attempt_duration", it.toDouble(), "ms") },
                     nonSensitiveContentConfirmed = true
                 ).inRound(fact.diagnosticScope)
             if (observation != null) groupedObservationFields(record, fact.attributes.entries.map { diagnosticKey(it.key) to it.value })
@@ -140,7 +156,27 @@ class FreedomApplication : Application() {
         }
     }
 
-    private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TextInput(runtimeImpl) }
+    private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        TextInput(runtimeImpl,
+            onStarted = { scope, requestId, expectedLength ->
+                Observation.forProcess(File(filesDir, "observation"))?.submit(
+                    inputObservationRecord(scope, requestId, expectedLength, 0, 0, false, started = true)
+                )
+            },
+            onSegmentConfirmed = { scope, requestId, expectedLength, confirmedLength, attempted ->
+                Observation.forProcess(File(filesDir, "observation"))?.submit(
+                    inputObservationRecord(scope, requestId, expectedLength, confirmedLength, attempted, false)
+                )
+            },
+            onResult = { scope, requestId, expectedLength, result ->
+                val occurredAt = System.nanoTime()
+                Observation.forProcess(File(filesDir, "observation"))?.submit(
+                    inputObservationRecord(scope, requestId, expectedLength, result.confirmedUtf16Length,
+                        result.attemptedSegments, result.lastWriteUnverified, result.status, result.faultConfirmed),
+                    fault = if (result.faultConfirmed) ObservationFaultRequest(occurredAt) else null
+                )
+            })
+    }
 
     /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
     private fun messageTransaction(target: MessageTarget): MessageTransaction =
@@ -200,23 +236,11 @@ class FreedomApplication : Application() {
             null
         }
         // Only the process host knows observation. The runtime remains removable/portable.
-        observation?.installSceneSource { origin, at ->
-            val run = origin.generation
-            val task = origin.taskId
-            val transaction = origin.transactionId
-            val context = if (run != null && task != null && transaction != null)
-                runtimeImpl.observationSceneContext(run, task, transaction, at) else null
-            if (context == null) {
-                ObservationFaultScene(nodeReason = "ORIGIN_ENDED", screenshotReason = "ORIGIN_ENDED")
-            } else {
-                val scene = platform.readFaultScreenshot(context.first).toObservationScene(context.second)
-                // A different task may have acquired the target during the asynchronous capture.
-                if (runtimeImpl.observationSceneContext(requireNotNull(run), requireNotNull(task),
-                        requireNotNull(transaction), at) == null) {
-                    scene.image?.close()
-                    ObservationFaultScene(nodeReason = "ORIGIN_ENDED", screenshotReason = "ORIGIN_ENDED")
-                } else scene
-            }
+        observation?.installSceneSource(nodeReader = { _, _ ->
+            platform.readFaultNodes().toObservationScene()
+        }) { _, at ->
+            platform.readFaultScreenshot(AccessibilityFaultContext(occurredAtNanos = at))
+                .toObservationScene(null)
         }
         runtimeImpl.installObservationSink { fact ->
             val source = observation ?: return@installObservationSink
@@ -225,10 +249,16 @@ class FreedomApplication : Application() {
             fact.configurationGeneration?.let { attributes["configuration_generation"] = it.toString() }
             fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
             fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
-            fact.gestureKind?.let { attributes["gesture_kind"] = it }
-            fact.gestureDirection?.let { attributes["gesture_direction"] = it }
-            fact.gestureBounds?.let { attributes["requested_gesture_bounds"] = with(it) { "$left,$top,$right,$bottom" } }
-            fact.gestureDurationMs?.let { attributes["requested_gesture_duration_ms"] = it.toString() }
+            // Intent belongs to the request (or a submission rejected before reservation).
+            // Later facts share the original action ID; do not repeat intent at the expense of
+            // the actual result, wait lifecycle, or obstruction evidence.
+            if (fact.kind == RuntimeFactKind.ACTION_REQUESTED ||
+                fact.kind == RuntimeFactKind.ACTION_SUBMISSION) {
+                fact.gestureKind?.let { attributes["gesture_kind"] = it }
+                fact.gestureDirection?.let { attributes["gesture_direction"] = it }
+                fact.gestureBounds?.let { attributes["requested_gesture_bounds"] = with(it) { "$left,$top,$right,$bottom" } }
+                fact.gestureDurationMs?.let { attributes["requested_gesture_duration_ms"] = it.toString() }
+            }
             fact.gestureStatus?.let { attributes["gesture_status"] = it.name }
             fact.gestureReason?.let { attributes["gesture_reason"] = it }
             fact.generatedGestureStart?.let { attributes["generated_gesture_start_px"] = "${it.first},${it.second}" }
@@ -343,23 +373,9 @@ class FreedomApplication : Application() {
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) {
-                    val unknown = fact.kind == RuntimeFactKind.UNKNOWN_EVENT
-                    // The existing origin check applies to both unknown events and
-                    // confirmed faults with an original transaction. No later task's pixels.
-                    val hasOrigin = unknown || fact.taskId != null || fact.transactionId != null
-                    fun originCurrent() = !hasOrigin || runtimeImpl.observationSceneContext(
-                        fact.generation, fact.taskId, fact.transactionId, context.occurredAtNanos) != null
-                    fun ended() = ObservationFaultScene(nodeReason = "ORIGIN_ENDED",
-                        screenshotReason = "ORIGIN_ENDED",
-                        priorNodes = fact.pageSnapshot?.takeIf { unknown }?.let { prior -> { prior.nodes.toObservationNode() } })
-                    if (!originCurrent()) ended() else {
-                        val scene = platform.readFaultScreenshot(context)
-                            .toObservationScene(fact.pageSnapshot, retainPrior = unknown)
-                        if (!originCurrent()) {
-                            scene.image?.close()
-                            ended()
-                        } else scene
-                    }
+                    platform.readFaultScreenshot(context)
+                        .toObservationScene(fact.pageSnapshot,
+                            retainPrior = fact.kind == RuntimeFactKind.UNKNOWN_EVENT)
                 }
             }, nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
                 // The snapshot is immutable. Conversion and privacy encoding run on the
@@ -440,6 +456,28 @@ private fun NodeSnapshot.toObservationNode(): ObservationFaultNode = Observation
     actionIds = actionIds
 )
 
+private fun AccessibilityFaultNodes.toObservationScene(): ObservationFaultScene {
+    val root = when (val result = nodes) {
+        is AccessibilityReadResult.Success -> result.value
+        is AccessibilityReadResult.Partial -> result.value
+        is AccessibilityReadResult.Rejected -> null
+    }
+    val reason = when (val result = nodes) {
+        is AccessibilityReadResult.Success -> null
+        is AccessibilityReadResult.Partial -> result.reason.name
+        is AccessibilityReadResult.Rejected -> result.reason.name
+    }
+    return ObservationFaultScene(
+        windowId = window?.windowId, windowBounds = window?.bounds?.toObservationBounds(),
+        nodes = root?.let { { it.toObservationNode() } },
+        nodeReason = reason, nodePartial = nodes is AccessibilityReadResult.Partial,
+        capturedRevision = capturedRevision, finishedRevision = finishedRevision,
+        nodeCapturedElapsedMillis = capturedAtMillis.takeIf { root != null },
+        nodeCapturedLive = true,
+        nodeStage = (nodes as? AccessibilityReadResult.Rejected)?.queryStage
+    )
+}
+
 private fun AccessibilityFaultScreenshot.toObservationScene(
     prior: PageSnapshot?, retainPrior: Boolean = false
 ): ObservationFaultScene {
@@ -498,6 +536,54 @@ internal fun ObservationRecord.inRound(scope: String?): ObservationRecord {
     )
 }
 
+/** The input owner reports only counts and its real verification result, never editor text. */
+private fun inputObservationRecord(
+    scope: String,
+    requestId: String,
+    expectedLength: Int,
+    confirmedLength: Int,
+    attempted: Int,
+    unverified: Boolean,
+    status: InputStatus? = null,
+    faultConfirmed: Boolean = false,
+    started: Boolean = false
+): ObservationRecord {
+    val result = when (status) {
+        null -> if (started) ObservationResult.UNKNOWN else ObservationResult.SUCCESS
+        InputStatus.COMPLETE -> ObservationResult.SUCCESS
+        InputStatus.CANCELLED -> ObservationResult.CANCELLED
+        InputStatus.UNKNOWN, InputStatus.READ_UNAVAILABLE, InputStatus.TARGET_LOST, InputStatus.BUSY ->
+            ObservationResult.UNKNOWN
+        else -> ObservationResult.FAILURE
+    }
+    return ObservationRecord(
+        if (result == ObservationResult.SUCCESS || result == ObservationResult.CANCELLED)
+            ObservationLevel.INFO else ObservationLevel.WARN,
+        "input.execution",
+        when {
+            started -> "INPUT_STARTED"
+            status == null -> "INPUT_SEGMENT_CONFIRMED"
+            else -> "INPUT_RESULT"
+        },
+        result,
+        reason = status?.name,
+        correlation = ObservationCorrelation(requestId = requestId),
+        attributes = mapOf(
+            "expected_utf16_length" to expectedLength.toString(),
+            "confirmed_utf16_length" to confirmedLength.toString(),
+            "attempted_segments" to attempted.toString(),
+            "last_write_unverified" to unverified.toString()
+        ) + when {
+            started -> mapOf("wait_phase" to "STARTED", "wait_object" to "INPUT_PROGRESS",
+                "wait_reason" to "INPUT_STARTED")
+            status == null -> mapOf("wait_phase" to "PROGRESSED", "wait_stage" to "SEGMENT_CONFIRMED")
+            else -> mapOf("wait_phase" to "ENDED", "wait_end_reason" to status.name)
+        },
+        nonSensitiveContentConfirmed = true,
+        faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed }
+    ).inRound(scope)
+}
+
 private fun diagnosticKey(label: String) =
     label.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase(java.util.Locale.ROOT)
 
@@ -511,7 +597,8 @@ private fun groupedObservationFields(record: ObservationRecord, fields: List<Pai
     val remaining = (record.attributes - base.keys).toList() + fields
     return remaining.chunked(minOf(8, limit - base.size - 1)).mapIndexed { index, group ->
         record.copy(attributes = base + ("metric_group" to (index + 1).toString()) + group.toMap(),
-            faultClass = record.faultClass.takeIf { index == 0 })
+            faultClass = record.faultClass.takeIf { index == 0 },
+            metric = record.metric.takeIf { index == 0 })
     }
 }
 
@@ -563,6 +650,8 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
         ),
         stage = event.phase,
         faultClass = ObservationFailureClass.UNKNOWN.takeIf { event.faultConfirmed },
+        metric = event.elapsedMs?.takeIf { it >= 0L }
+            ?.let { ObservationMetric("ocr_reported_duration", it.toDouble(), "ms") },
         attributes = attributes,
         nonSensitiveContentConfirmed = true,
     ).inRound(event.diagnosticScope)

@@ -389,30 +389,67 @@ internal class ObservationExporter(
                         "sessionId" to snapshot.sessionId, "sealed" to snapshot.sealed, "snapshotBytes" to snapshot.byteLimit,
                         "firstSequence" to range.first, "lastSequence" to range.last, "firstWallTimeMillis" to range.firstWall,
                         "lastWallTimeMillis" to range.lastWall, "eventCount" to range.count,
-                        "occurrenceCount" to range.occurrenceCount, "lossCheckpoint" to snapshot.losses
+                        "occurrenceCount" to range.occurrenceCount, "lossCheckpoint" to snapshot.losses,
+                        "lossCheckpointScope" to "SESSION_CUMULATIVE_AT_LAST_CHECKPOINT",
+                        "lossCheckpointVersion" to snapshot.losses?.let { if (it.size == 14) 2 else 1 }
                     )
                 },
                 "startupRecovery" to recovery.map { report ->
                     mapOf("sessionId" to report.sessionId, "state" to report.state.name,
                         "recoveredEvents" to report.recoveredEvents, "corruptLines" to report.corruptLines,
-                        "missingReason" to report.missingReason)
+                        "missingReason" to report.missingReason,
+                        "interruptedIncidentIds" to report.interruptedIncidentIds,
+                        "incidentIndexLimited" to report.incidentIndexLimited)
                 },
                 "corruptLines" to corrupt, "missingEvidenceReferences" to missingEvidenceReferences,
                 "referenceIndexLimitedIncidents" to referenceIndexLimited,
                 // One event remains authoritative in exactly one group; consumers
                 // follow evidenceEventIds across the declared groups of this ZIP.
                 "crossArchiveEvidenceGroups" to crossArchiveReferences.mapValues { it.value.sorted() },
+                // The live counters describe only the process which requested
+                // this export, not a sum over historical sessions in the ZIP.
+                "lostScope" to "CURRENT_PROCESS_AT_EXPORT_REQUEST",
+                "lostProcessSessionId" to stats.processSessionId,
                 "lost" to mapOf(
                     "queueDrops" to stats.queueDrops, "storageDrops" to stats.storageDrops,
                     "persistenceFailures" to stats.persistenceFailures, "internalFailures" to stats.internalFailures,
                     "invalidInputs" to stats.invalidInputs, "historyEvictions" to stats.historyEvictions,
-                    "normalCycleRetired" to stats.normalCycleRetired, "attachmentFailures" to stats.attachmentFailures,
+                    "attachmentFailures" to stats.attachmentFailures,
                     "sceneProcessingDrops" to stats.sceneProcessingDrops, "nodeProcessingDrops" to stats.nodeProcessingDrops
                 ),
+                "retired" to mapOf(
+                    "normalLogRetired" to stats.normalLogRetired, "normalHistoryRetired" to stats.normalHistoryRetired,
+                    "normalCycleRetired" to stats.normalCycleRetired, "normalNodeSuperseded" to stats.normalNodeSuperseded,
+                    "incidentSceneRetired" to stats.incidentSceneRetired
+                ),
+                "performanceScope" to "CURRENT_PROCESS_AT_EXPORT_REQUEST",
+                "performanceProcessSessionId" to stats.processSessionId,
+                "performance" to mapOf(
+                    "eventQueueDepth" to stats.queueDepth, "eventQueueHighWater" to stats.queueHighWater,
+                    "eventQueueCapacity" to stats.eventQueueCapacity,
+                    "queuedAndInFlightAttachmentBytes" to stats.queuedAttachmentBytes,
+                    "recentEventBytes" to stats.recentBytes,
+                    "managedHeapUsedBytes" to stats.managedHeapUsedBytes,
+                    "managedHeapCommittedBytes" to stats.managedHeapCommittedBytes,
+                    "managedHeapMaxBytes" to stats.managedHeapMaxBytes
+                ),
+                "storageUsageScope" to "ARCHIVE_CAPACITY_ACCOUNTING_AT_MANIFEST_CREATION",
+                "storageUsage" to store.storageUsage(),
                 "unavailableAttachments" to attachmentsMissing,
                 "lossCheckpointColumns" to listOf(
                     "queueDrops", "invalidInputs", "internalFailures", "persistenceFailures",
-                    "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures", "sceneProcessingDrops", "nodeProcessingDrops"
+                    "storageDrops", "historyEvictions", "normalCycleRetired", "attachmentFailures", "sceneProcessingDrops", "nodeProcessingDrops",
+                    "normalLogRetired", "normalHistoryRetired", "normalNodeSuperseded", "incidentSceneRetired"
+                ),
+                "lossCheckpointSemantics" to mapOf(
+                    "1" to "LEGACY_MIXED_RETENTION_AND_LOSS",
+                    "2" to "LOSS_AND_RETENTION_SEPARATED",
+                    "historyEvictions" to "FAULT_ARCHIVES_EVICTED",
+                    "normalLogRetired" to "NORMAL_LOG_OCCURRENCES",
+                    "normalHistoryRetired" to "NORMAL_PHYSICAL_PARTS",
+                    "normalCycleRetired" to "NORMAL_SAMPLE_OCCURRENCES",
+                    "normalNodeSuperseded" to "NORMAL_PENDING_SNAPSHOTS",
+                    "incidentSceneRetired" to "INTERMEDIATE_FAULT_SCENE_RECORDS"
                 ),
                 "missing" to if (attachmentsMissing > 0) listOf("unavailable_attachment_references") else emptyList<String>()
             )
