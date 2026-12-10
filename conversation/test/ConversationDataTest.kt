@@ -675,6 +675,57 @@ class ConversationDataTest {
         assertNull(done.continuationBaseline)
     }
 
+    @Test fun preparedDraftSurvivesKnownPageFailureAndRestartWithoutAnotherGeneration() {
+        val f = Fixture()
+        val incoming = f.observe(f.row(null, "来信"), unreadCount = 1).rows.single()
+        val claimed = f.claim(trigger = incoming)
+        val claim = checkNotNull(claimed.claimId)
+        val baseline = SendBaseline(listOf(BaselineRow(checkNotNull(incoming.stableMessageId), incoming.contentRevision)))
+        val projection = hashText("verified projection")
+        val draft = listOf("第一", "第二")
+        val prepared = f.data.prepare(f.scope, "task", claim, draft, baseline, projection)
+        assertEquals(TaskState.EXECUTING, prepared.state)
+        assertEquals(draft, prepared.segments.map { it.originalText })
+        assertEquals(hashText("task"), f.facts.single { it.kind == DataFactKind.DRAFT_PREPARED }.taskDigest)
+        assertEquals(draft, f.data.prepare(f.scope, "task", claim, draft, baseline, projection).segments.map { it.originalText })
+        assertEquals(1, f.facts.count { it.kind == DataFactKind.DRAFT_PREPARED })
+
+        f.data.failBeforeDispatch(f.scope, "task", claim)
+        val restored = f.restart()
+        val failed = checkNotNull(restored.task(f.scope, "task"))
+        assertEquals(TaskState.FAILED, failed.state)
+        assertEquals(draft, failed.segments.map { it.originalText })
+        assertEquals(baseline.rows, failed.continuationBaseline?.rows)
+        assertEquals(projection, failed.continuationProjection)
+        assertEquals(prepared.segments.map { it.inputSeed }, failed.segments.map { it.inputSeed })
+        assertNull(restored.unresolvedDispatch(f.scope, "task"))
+        assertFalse(restored.claim(f.scope, "task").acquired)
+
+        val resumed = restored.resumeKnownFailure(f.scope, "task", claim)
+        assertTrue(resumed.acquired)
+        assertNotEquals(claim, resumed.task.claimId)
+        assertEquals(draft, resumed.task.segments.map { it.originalText })
+        assertEquals(1, f.facts.count { it.kind == DataFactKind.DRAFT_PREPARED })
+        assertEquals(0, f.facts.count { it.kind == DataFactKind.SEND_CONFIRMED || it.kind == DataFactKind.TASK_COMPLETED })
+    }
+
+    @Test fun failedDraftWriteDoesNotReportPreparedOrPermitUnstoredDispatch() {
+        val f = Fixture()
+        val claimed = f.claim()
+        val claim = checkNotNull(claimed.claimId)
+        f.disk.failSave = true
+        fails(DataError.STORAGE_FAILED) { f.data.prepare(f.scope, "task", claim, listOf("回复")) }
+        assertEquals(0, f.facts.count { it.kind == DataFactKind.DRAFT_PREPARED })
+        assertTrue(f.facts.last().faultConfirmed)
+        f.disk.failSave = false
+        val restored = f.restart()
+        val failed = checkNotNull(restored.task(f.scope, "task"))
+        assertEquals(TaskState.FAILED, failed.state)
+        assertTrue(failed.segments.isEmpty())
+        assertFalse(restored.resumeKnownFailure(f.scope, "task", claim).acquired)
+        fails(DataError.INVALID_STATE) { restored.reserveDispatch(f.scope, "task", claim, 0, "回复", "d1") }
+    }
+
     @Test fun preDispatchFailureDoesNotRestartModelOrCompleteWithoutReceipt() {
         val f = Fixture()
         val t = f.claim()

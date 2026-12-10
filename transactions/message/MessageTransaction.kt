@@ -456,7 +456,9 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED")
                     return@execution MessageResult(MessageOutcome.NO_REPLY, "UNREAD_NON_TEXT_ONLY")
                 }
-                if (MomoComposer.resolve(initial.page) == null)
+                // Generating a new draft needs admitted message evidence, not a writable editor.
+                // Fixed replies and existing prepared tasks retain their initial composer check.
+                if (generated == null && MomoComposer.resolve(initial.page) == null)
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE")
                 val mode = request.mode
                 val owner: String
@@ -567,10 +569,10 @@ internal class MessageTransactionImpl(
                     val before = frame(auth, previous = expected) ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
                     if (!before.matches(expected, generatedReply))
                         return@execution failKnown("CONVERSATION_CHANGED")
+                    val editor = MomoComposer.resolve(before.page)?.editor
+                        ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
                     val prefix = text.take(segment.verifiedInputPrefix)
                     val verifiedPrefix = if (prefix.isEmpty()) "" else {
-                        val editor = MomoComposer.resolve(before.page)?.editor
-                            ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
                         when {
                             input.matches(auth, before.page, editor, prefix) -> prefix
                             input.matches(auth, before.page, editor, "") -> ""

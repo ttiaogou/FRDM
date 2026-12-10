@@ -509,6 +509,8 @@
         "receiptIsExactIdempotentAndCannotConfirmAnotherTaskOrChangedRevision",
         "orderedSegmentsDoNotAdvanceUntilConfirmedAndKnownFailureResumesOnlyRemainder",
         "encryptedCodecRetainsOnlyUnconfirmedOriginalsAndContinuationAcrossRestart",
+        "preparedDraftSurvivesKnownPageFailureAndRestartWithoutAnotherGeneration",
+        "failedDraftWriteDoesNotReportPreparedOrPermitUnstoredDispatch",
         "preDispatchFailureDoesNotRestartModelOrCompleteWithoutReceipt",
         "writeFailureDoesNotPublishAndCorruptionDoesNotBecomeEmptyHistory",
         "historyExpiresFromFirstRecordButUnknownSendIsNeverEvicted",

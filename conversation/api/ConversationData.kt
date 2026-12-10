@@ -668,7 +668,8 @@ class ConversationData internal constructor(
                 },
                 baseline = baseline, projection = projection
             )
-            replace(s, t, next);
+            replace(s, t, next)
+            fact(DataFactKind.DRAFT_PREPARED, next.request.taskId)
             next
         }
 
