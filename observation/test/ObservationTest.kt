@@ -3864,6 +3864,111 @@ class ObservationTest {
         root.deleteRecursively()
     }
 
+    @Test fun unknownSceneNodeRolesShareBytesWithoutSharingArchiveOwnership() {
+        val root = Files.createTempDirectory("obs-unknown-shared-nodes").toFile()
+        val session = UUID.randomUUID().toString()
+        var store = ObservationStore(root)
+        val bytes = """{"text":"same tree"}""".toByteArray()
+        val image = byteArrayOf(4, 5, 6)
+        val scope = ObservationCorrelation(runId = "run-1", generation = 1,
+            taskId = "task-1", transactionId = "leaf-1", actionId = "action-1")
+        fun attachment(id: String, content: ByteArray): ObservationAttachment {
+            val screenshot = id == "screenshot"
+            val hash = MessageDigest.getInstance("SHA-256").digest(content)
+                .joinToString("") { "%02x".format(it) }
+            return ObservationAttachment(id, if (screenshot) "screenshot.jpg" else "$id.json",
+                if (screenshot) "image/jpeg" else "application/json",
+                content.size.toLong(), hash, AttachmentAvailability.AVAILABLE)
+        }
+        fun fact(sequence: Long, type: String, nature: ObservationNature, correlation: ObservationCorrelation,
+                 attributes: Map<String, String> = emptyMap(), items: List<ObservationAttachment> = emptyList()) =
+            ObservationEvent(ObservationCodec.SCHEMA_VERSION, UUID.randomUUID().toString(), session, sequence,
+                1_700_000_000_000L + sequence, sequence, ObservationLevel.WARN,
+                "runtime.foundation", type, ObservationResult.UNKNOWN, null, "", correlation, null,
+                attributes, null, null, null, items, nature = nature)
+        fun publish(event: ObservationEvent, contents: Map<String, ByteArray> = emptyMap()): ObservationEvent {
+            val saved = store.persistAttachments(event, contents)
+            val (prepared, prior) = store.prepareArchive(saved)
+            assertTrue(store.append(prepared, normal = true, archivePrior = prior) is ObservationStore.AppendResult.Written)
+            return prepared
+        }
+        fun sharedFiles() = root.walkTopDown().filter { it.isFile && it.name.startsWith("attachment-node-") }.toList()
+        try {
+            store.openSession(session)
+            val trigger = publish(fact(1, "UNKNOWN_EVENT", ObservationNature.UNKNOWN, scope,
+                mapOf("event_origin" to "UNKNOWN", "scene_state" to "REQUESTED")))
+            val parent = scope.copy(parentEventId = trigger.eventId)
+            val fields = mapOf("scene_state" to "FINISHED", "capture_trigger" to "UNKNOWN_EVENT",
+                "capture_nature" to "UNKNOWN", "trigger_seq" to "seq1")
+            val screen = publish(fact(2, "PAGE_PREPRESERVED_SCENE", ObservationNature.NORMAL, parent,
+                fields + ("scene_part" to "SCREENSHOT"), listOf(attachment("prior-node-tree", bytes),
+                    attachment("screenshot", image))), mapOf("prior-node-tree" to bytes, "screenshot" to image))
+            val nodes = publish(fact(3, "PAGE_PREPRESERVED_SCENE", ObservationNature.NORMAL, parent,
+                fields + ("scene_part" to "NODES"), listOf(attachment("node-tree", bytes))),
+                mapOf("node-tree" to bytes))
+            assertEquals(1, sharedFiles().size)
+            assertEquals("unknown", sharedFiles().single().parentFile.name)
+            assertArrayEquals(bytes, store.readAttachment(screen, "prior-node-tree"))
+            assertArrayEquals(bytes, store.readAttachment(nodes, "node-tree"))
+            assertArrayEquals(image, store.readAttachment(screen, "screenshot"))
+
+            val exporter = com.freedom.observation.export.ObservationExporter(root, store)
+            val exported = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            val done = CountDownLatch(1)
+            exporter.start(com.freedom.observation.api.ObservationStats(3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                emptyList(), store::purgeExported) { result ->
+                exported.set(result)
+                done.countDown()
+            }
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            assertEquals(ObservationExportStatus.SUCCESS, exported.get().status)
+            ZipFile(checkNotNull(exported.get().file)).use { zip ->
+                val scenes = archiveLines(zip).map(ObservationCodec::decode)
+                val prior = scenes.single { it.eventId == screen.eventId }
+                val current = scenes.single { it.eventId == nodes.eventId }
+                assertEquals(parent, prior.correlation)
+                assertEquals(parent, current.correlation)
+                assertNotEquals(prior.sequence, current.sequence)
+                val path = checkNotNull(prior.attachments.single { it.attachmentId == "prior-node-tree" }.path)
+                assertEquals(path, current.attachments.single().path)
+                assertTrue(path.startsWith("unknown/attachments/node-tree-"))
+                assertArrayEquals(bytes, zip.getInputStream(zip.getEntry(path)).use { it.readBytes() })
+                assertEquals(2, zip.entries().toList().count { it.name.contains("/attachments/") })
+            }
+            assertTrue(checkNotNull(exported.get().file).delete())
+
+            // A later confirmed fault may freeze one part, not its unrelated
+            // sibling. The original rolling owner must retain its bytes.
+            val incident = ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64),
+                ObservationFailureClass.UNKNOWN, "PAGE_FAULT", firstSequence = 4,
+                firstWallTimeMillis = 1_700_000_000_004L, evidenceEventIds = listOf(screen.eventId))
+            val fault = store.prepareCycle(fact(4, "PAGE_FAULT", ObservationNature.FAULT, scope)
+                .copy(incident = incident, result = ObservationResult.FAILURE))
+            assertTrue(store.append(fault, normal = false) is ObservationStore.AppendResult.Written)
+            assertEquals(2, sharedFiles().size)
+            assertArrayEquals(bytes, store.readAttachment(screen, "prior-node-tree"))
+            assertArrayEquals(bytes, store.readAttachment(nodes, "node-tree"))
+            assertArrayEquals(image, store.readAttachment(screen, "screenshot"))
+
+            store.sealSession()
+            store = ObservationStore(root)
+            store.openSession(UUID.randomUUID().toString())
+            assertEquals(2, sharedFiles().size)
+            assertArrayEquals(bytes, store.readAttachment(screen, "prior-node-tree"))
+            assertArrayEquals(bytes, store.readAttachment(nodes, "node-tree"))
+            assertTrue(store.purgeExported(mapOf(session to ObservationStore.ExportCutoff(logSequence = 2))))
+            assertEquals(1, sharedFiles().size)
+            assertEquals("unknown", sharedFiles().single().parentFile.name)
+            assertNull(store.readAttachment(screen, "prior-node-tree"))
+            assertArrayEquals(bytes, store.readAttachment(nodes, "node-tree"))
+            assertTrue(store.purgeExported(mapOf(session to ObservationStore.ExportCutoff(logSequence = 4))))
+            assertTrue(sharedFiles().isEmpty())
+        } finally {
+            store.sealSession()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences() {
         val root = Files.createTempDirectory("obs-shared-scene").toFile()
         val store = ObservationStore(root)
