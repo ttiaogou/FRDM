@@ -506,7 +506,9 @@ class RuntimePageObservationTest {
                 assertEquals(EditorOutcome.Accepted, written.get())
                 assertTrue("Post-write refresh was " + refreshed.get(),
                     refreshed.get() is AccessibilityReadResult.Success)
-                assertEquals(EditorOutcome.Text("A"), readback.get())
+                val actual = readback.get()
+                assertTrue("Expected editor text, got " + actual, actual is EditorOutcome.Text)
+                assertEquals("A", (actual as EditorOutcome.Text).value)
             } finally {
                 armed.set(false)
                 drain.countDown()
