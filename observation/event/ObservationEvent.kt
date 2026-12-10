@@ -162,7 +162,11 @@ internal data class ObservationArchiveSummary(
     val captureFailureCount: Long,
     val firstWallTimeMillis: Long,
     val lastWallTimeMillis: Long
-)
+) {
+    companion object {
+        val checkpointOrder = compareBy<ObservationArchiveSummary> { it.occurrenceCount }.thenBy { it.captureFailureCount }
+    }
+}
 
 internal data class ObservationEvent(
     val schemaVersion: Int,

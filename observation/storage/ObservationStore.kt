@@ -1163,7 +1163,8 @@ internal class ObservationStore(
     // existing explicit owner and can be promoted without changing event nature.
     private fun rollingRoot(event: ObservationEvent): File = when {
         event.eventType == "PAGE_PREPRESERVED_SCENE" ->
-            if (event.attributes["capture_nature"] == "UNKNOWN" || event.attributes["capture_trigger"] == "UNKNOWN_EVENT")
+            if ((event.attributes["capture_nature"] ?: if (event.attributes["capture_trigger"] == "UNKNOWN_EVENT")
+                    "UNKNOWN" else "ANOMALY") == "UNKNOWN")
                 unknownRoot else anomalyRoot
         event.nature == ObservationNature.UNKNOWN -> unknownRoot
         event.nature == ObservationNature.ANOMALY -> anomalyRoot
@@ -1177,7 +1178,7 @@ internal class ObservationStore(
     private fun archiveKey(event: ObservationEvent): String? {
         if (event.eventType == "PAGE_PREPRESERVED_SCENE") {
             val parent = event.correlation.parentEventId?.let(recentFiles::get)?.file ?: return null
-            return readArchivePart(parent)?.archiveSummary?.groupId
+            return parent.takeIf { it.isFile }?.let(::archiveGroupKey)
         }
         if (event.nature !in setOf(ObservationNature.UNKNOWN, ObservationNature.ANOMALY)) return null
         val fields = event.attributes
@@ -1185,6 +1186,10 @@ internal class ObservationStore(
             fields["obs_cycle_kind"], fields["event_type"], fields["gesture_status"], fields["failure_kind"],
             fields["provider"], fields["observed_object"].takeIf { event.eventType == "WAIT_OBSERVATION_THRESHOLD" })
         return sha256(ObservationCodec.encodeJson(identity).toByteArray(Charsets.UTF_8))
+    }
+
+    private fun archiveGroupKey(file: File): String? = partName(file).split('-').let { parts ->
+        parts.getOrNull(1)?.takeIf { parts.size == 3 && parts[0] in setOf("sample", "evidence") && it.length == 64 }
     }
 
     private fun belongsToArchive(file: File, key: String): Boolean =
@@ -1221,15 +1226,14 @@ internal class ObservationStore(
     @Synchronized fun prepareArchive(event: ObservationEvent): ObservationEvent {
         val key = archiveKey(event) ?: return event
         val prior = archiveParts(key).map { it.second }
-        val latest = prior.mapNotNull { it.archiveSummary }.maxWithOrNull(
-            compareBy<ObservationArchiveSummary> { it.occurrenceCount }.thenBy { it.captureFailureCount })
+        val latest = prior.mapNotNull { it.archiveSummary }.maxWithOrNull(ObservationArchiveSummary.checkpointOrder)
         val scene = event.eventType == "PAGE_PREPRESERVED_SCENE"
         val count = if (scene) 0L else event.repeat?.count?.toLong() ?: 1L
         val failed = if (!scene) {
             if (captureBusy(event)) count else 0L
         } else {
-            val parent = prior.singleOrNull { it.eventId == event.correlation.parentEventId }
-            if (parent != null && captureFailed(event) && !captureBusy(parent) && prior.none {
+            val parent = prior.singleOrNull { it.eventId == event.correlation.parentEventId } ?: return event
+            if (captureFailed(event) && !captureBusy(parent) && prior.none {
                     it.eventType == "PAGE_PREPRESERVED_SCENE" && it.correlation.parentEventId == parent.eventId &&
                         captureFailed(it)
                 }) 1L else 0L
@@ -1268,13 +1272,7 @@ internal class ObservationStore(
         }
         // Outstanding reads are tracked by the existing current-process part.
         // A completed read whose old evidence rolled out must never become pending again.
-        for ((file, trigger) in all) {
-            if (trigger.eventType == "PAGE_PREPRESERVED_SCENE" ||
-                recentFiles[trigger.eventId]?.pendingSceneParts?.isNotEmpty() != true) continue
-            keep += file
-            all.filter { it.second.eventType == "PAGE_PREPRESERVED_SCENE" &&
-                it.second.correlation.parentEventId == trigger.eventId }.forEach { keep += it.first }
-        }
+        records.filter { pendingArchiveEvidence(it.second) }.forEach { keep += it.first }
         val parents = records.filter { it.first in keep }.mapNotNull { it.second.correlation.parentEventId }.toSet()
         triggers.filter { it.second.eventId in parents }.forEach { keep += it.first }
         for ((file, _) in records) {
@@ -1552,12 +1550,9 @@ internal class ObservationStore(
             (protectedArchive == null || !belongsToArchive(segment.file, protectedArchive))
         val candidates = ordinary.filter { eligible(it) && (!payloadOnly || isPayloadPart(it.file)) }
             .sortedBy { it.file.lastModified() }
-        fun group(segment: Segment): String? = partName(segment.file).split('-').let { parts ->
-            parts.getOrNull(1)?.takeIf { parts.size == 3 && parts[0] in setOf("sample", "evidence") && it.length == 64 }
-        }
-        candidates.firstOrNull { group(it) == null }?.let { return listOf(it) }
+        candidates.firstOrNull { archiveGroupKey(it.file) == null }?.let { return listOf(it) }
         for (candidate in candidates) {
-            val key = group(candidate) ?: continue
+            val key = archiveGroupKey(candidate.file) ?: continue
             val members = ordinary.filter { belongsToArchive(it.file, key) }
             if (members.all(::eligible)) return members.sortedBy { it.file.lastModified() }
         }

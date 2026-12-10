@@ -205,8 +205,7 @@ internal class ObservationExporter(
                             }
                             decoded.archiveSummary?.let { summary ->
                                 val old = archiveSummaries[summary.groupId]
-                                if (old == null || summary.occurrenceCount > old.occurrenceCount ||
-                                    summary.occurrenceCount == old.occurrenceCount && summary.captureFailureCount > old.captureFailureCount)
+                                if (old == null || ObservationArchiveSummary.checkpointOrder.compare(summary, old) > 0)
                                     archiveSummaries[summary.groupId] = summary
                             }
                             val incident = decoded.incident?.let { item ->

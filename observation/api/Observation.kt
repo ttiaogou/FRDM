@@ -228,11 +228,10 @@ class Observation internal constructor(
         val nature = record.nature
         if (fault == null || nature == ObservationNature.NORMAL)
             return pipeline.submit(record)
-        return observeScene(record, fault, prePreserved = nature != ObservationNature.FAULT)
+        return observeScene(record, fault)
     }
 
-    private fun observeScene(original: ObservationRecord, request: ObservationFaultRequest,
-                             prePreserved: Boolean): ObservationSubmission {
+    private fun observeScene(original: ObservationRecord, request: ObservationFaultRequest): ObservationSubmission {
         // Validate the trigger's own identity and explicit declaration, not its
         // unrelated log text, attachments, cycle metadata or archive admission.
         val trigger = ObservationRecord(original.level, original.component, original.eventType,
@@ -248,7 +247,7 @@ class Observation internal constructor(
         val parent = CompletableFuture<ObservationSubmission>()
         // Start the existing bounded capture path before touching the event queue.
         // The actual parent/incident is used only after the scene read completes.
-        val busy = captureScene(original, request, parent, prePreserved)
+        val busy = captureScene(original, request, parent, prePreserved = original.nature != ObservationNature.FAULT)
         var result: ObservationSubmission = ObservationSubmission.Rejected(ObservationRejectReason.INTERNAL_FAILURE)
         try {
             val state = busy ?: "REQUESTED"
