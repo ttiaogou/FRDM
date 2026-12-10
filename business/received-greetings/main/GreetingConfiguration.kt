@@ -41,7 +41,6 @@ class GreetingConfiguration internal constructor(private val preferences: Shared
         fun number(field: GreetingSetting): Int {
             if (!data.containsKey(field.key)) return 0
             val value = data[field.key] as? Int ?: error("INVALID_GREETING_CONFIGURATION")
-            check(field.valid(value))
             return value
         }
         GreetingSettings(number(GreetingSetting.ACTIVE), number(GreetingSetting.DISTANCE),

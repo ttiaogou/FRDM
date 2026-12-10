@@ -599,7 +599,6 @@ class OcrPreviewScreens(
         operationBusy = false
         selectedBitmap?.recycle()
         selectedBitmap = null
-        testDialog?.dismiss()
         dialog.dismiss()
         if (openManager && !disposed) refreshManager(loadCatalog = true)
     }
@@ -790,7 +789,6 @@ class OcrPreviewScreens(
         when {
             pluginActionsDialog?.isShowing == true -> {
                 val previous = pluginActionsDialog
-                val packageName = selectedPackage
                 worker.submit {
                     val report = runCatching { manager.discoverInstalledPluginsWithDiagnostics(correlationId = newOcrUiCorrelation()) }
                         .getOrNull() ?: return@submit

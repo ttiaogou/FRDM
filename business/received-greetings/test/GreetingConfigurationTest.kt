@@ -39,6 +39,12 @@ class GreetingConfigurationTest {
         check(GreetingConfiguration(open()).read() == GreetingSettings(30, 10, 18, 35, 5))
         check(config.save(GreetingSetting.ROUND_LIMIT, 0))
         check(GreetingConfiguration(open()).read()?.roundLimit == 0)
+        disk[GreetingSetting.MAX_AGE.key] = 121
+        check(config.read() == null)
+        check(!config.save(GreetingSetting.ROUND_LIMIT, 1))
+        disk[GreetingSetting.MAX_AGE.key] = 35
+        disk[GreetingSetting.ACTIVE.key] = -1
+        check(config.read() == null)
         disk[GreetingSetting.ACTIVE.key] = "invalid"
         check(config.read() == null)
         check(!config.save(GreetingSetting.ROUND_LIMIT, 1))
