@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'verify/obs-ci-idle-fix-20261210']
   workflow_dispatch:
 
 permissions:
@@ -59,6 +59,12 @@ jobs:
           key: ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-${{ hashFiles('ocr-plugin/build.gradle.kts', 'ocr-plugin/src/main/assets/ocr-model-catalog.json') }}
           restore-keys: |
             ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
+      - name: Repeat both capture idle regression tests five times
+        run: |
+          for attempt in 1 2 3 4 5; do
+            echo "OBS_IDLE_REGRESSION_ATTEMPT=$attempt"
+            gradle --no-daemon --build-cache :observation:testDebugUnitTest --rerun --tests '*ObservationTest.blockedEvidenceProcessingDoesNotDelayCaptureAndPressureIsReported' --tests '*ObservationTest.representativeRetentionDoesNotSuppressExplicitCaptureAttempt' || exit 1
+          done
       - name: Run all current module tests
         # Re-execute each test task, while allowing compilation and resource cache hits.
         run: gradle --no-daemon --build-cache --continue -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" :accessibility:testDebugUnitTest --rerun :gesture:testDebugUnitTest --rerun :observation:testDebugUnitTest --rerun :runtime:testDebugUnitTest --rerun :input:testDebugUnitTest --rerun :message:testDebugUnitTest --rerun :ocr:testDebugUnitTest --rerun :ocr-plugin:testDebugUnitTest --rerun :ai:testDebugUnitTest --rerun :conversation:testDebugUnitTest --rerun :transactions:testDebugUnitTest --rerun :private-messages:testDebugUnitTest --rerun :reading:test --rerun :dynamic-browsing:testDebugUnitTest --rerun :received-greetings:testDebugUnitTest --rerun :nearby-browse:testDebugUnitTest --rerun :app:testDebugUnitTest --rerun
@@ -66,6 +72,8 @@ jobs:
         run: python3 tools/architecture/verify.py --gradle-results
       - name: Verify real compiler rejects forbidden cross-module access
         run: python3 tools/architecture/verify.py --compile-boundary-probe
+      - name: OBS T14 detached-worktree retirement simulation
+        run: python3 docs/tasks/active/observation-system/verify-retirement.py
       - name: Upload Gradle test reports
         if: always()
         uses: actions/upload-artifact@v4
