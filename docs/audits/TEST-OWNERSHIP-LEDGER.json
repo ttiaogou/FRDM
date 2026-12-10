@@ -293,11 +293,14 @@
         "nativeTextAndEmojiPreserveOriginalAndUnknownGraphicsNeverBecomeText",
         "classifiesScopedMediaWithoutReadingItsDecorationAsMessageText",
         "missingTextCreatesBoundedScreenCropAndDoesNotFakeOcrResult",
+        "unverifiedBodyAliasesCannotAdmitNativeText",
         "identityDoesNotDependOnTextRevisionOrFollowingRow",
         "nestedFormalBodyUsesOnlyUnambiguousStructuralEvidence",
         "clippingAndRowBudgetCannotProduceAConfirmedBody",
         "screenshotCoordinatesScaleAndClampWithoutGuessingForeignBounds",
         "colorRegionsUseMeasuredBackgroundAndEightConnectedMerge",
+        "ordinaryInkUsesSingleReadAndLateGraphicStillRequiresEvidence",
+        "completeOcrReuseRequiresExactFreshPixelsAndScope",
         "ocrLineGeometryAndTokenReconstructionAreRequired",
         "unknownGraphicCannotBecomeTextAndOtherLinesRemainPartial",
         "edgeIsolationIsBoundedDisjointExactAndNeverUpgradesOriginalQuality",
@@ -474,6 +477,8 @@
       "cases": [
         "scopesAreIsolatedAndUnprovenRowsAreNotPermanentAnchors",
         "latestLocalIdentityUsesOrderedOverlapAndRejectsAmbiguousRepeatedContent",
+        "firstContactCountSelectsIncomingAcrossOutgoingAndShortVisibleRange",
+        "alignedHistoryDeterminesNewOccurrencesDespiteBadgeAndPreviewMismatch",
         "repeatedObservationAndOcrRevisionAreNotNewMessagesButSameTextCanBeDistinct",
         "currentRowsWinAndHistoryRequiresChronologicalEvidence",
         "contextKeepsThirtyQualifiedTextsAndNeverPromotesPartialOrSystemRows",
@@ -526,7 +531,7 @@
         "actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText",
         "modelRequestRebindsFreshSameConversationButRejectsChangedTargetOrRevocation",
         "numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview",
-        "knownUnreadRangeCannotBeShortenedAfterDirectionUncertainty"
+        "directionUncertaintyCutsOffOnlyUnprovenPrefix"
       ]
     },
     {
@@ -536,6 +541,7 @@
       "suite": "com.freedom.transactions.navigation.PublicTransactionTest",
       "cases": [
         "profileIdRequiresRealLabelOrObservedNameIconHierarchy",
+        "capturedProfileIdentityAndDynamicCompletionRemainIndependent",
         "profileFingerprintDoesNotDependOnIdAndScrollExcludesFixedActions",
         "returnControlsRequirePageContextAndUniqueClickableTarget",
         "onlyExplicitNotDispatchedReopensAnActionStep",
@@ -555,6 +561,7 @@
       "cases": [
         "admissionUsesIndependentWorkspaceFingerprintsNotRowCompleteness",
         "unreadCountUsesOwnedBadgeAndFireCannotCreateUnread",
+        "unknownResourceNamesNeitherCreateNorVetoOwnedUnreadEvidence",
         "readBoundaryImmediatelyReversesEvenAtStartup",
         "unreadDirectionDoesNotDependOnRowIdentityOrActionability",
         "upperClippedRowDoesNotBlockBoundaryAndIsProcessedWhenExposed",

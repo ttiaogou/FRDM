@@ -202,6 +202,21 @@ class MessageParserTest {
         assertEquals(21, many.rows.count { it.status == RowStatus.OCR_REQUIRED })
     }
 
+    @Test fun unverifiedBodyAliasesCannotAdmitNativeText() {
+        for (id in listOf("message_text", "msg_text", "chat_content", "bubble_text")) {
+            val ordinary = MessageParser.parse(page(listOf(row(text = "未经证明", id = id))))
+            assertNull(ordinary.rows.single().textProjection)
+            val structured = MessageParser.parse(page(listOf(row(text = "未经证明",
+                hint = "message_layout_rightcontainer", id = id))))
+            val candidate = structured.rows.single()
+            assertEquals(RowStatus.OCR_REQUIRED, candidate.status)
+            assertNull(candidate.rawText)
+            assertNull(candidate.textProjection)
+            assertNotNull(candidate.ocrRegion)
+        }
+        assertEquals("你好", MessageParser.parse(page(listOf(row()))).rows.single().textProjection)
+    }
+
     @Test fun identityDoesNotDependOnTextRevisionOrFollowingRow() {
         val first = MessageParser.parse(page(listOf(row(text = "甲")))).rows.single()
         val second = MessageParser.parse(page(listOf(row(text = "乙"), row(220, "甲")), version = 2))
@@ -262,6 +277,77 @@ class MessageParserTest {
         assertTrue(ContentSeparation.detect(background).regions.isEmpty())
         val spots = listOf(ScreenBounds(8, 8, 16, 16), ScreenBounds(18, 9, 26, 17))
         assertEquals(listOf(ScreenBounds(8, 8, 26, 17)), ContentSeparation.detect(pixels(spots = spots)).regions)
+    }
+
+    @Test fun ordinaryInkUsesSingleReadAndLateGraphicStillRequiresEvidence() {
+        val w = 80
+        val h = 40
+        val gray = IntArray(w * h) { i ->
+            val x = i % w
+            val y = i / w
+            if (x in 6..25 && y in 8..25) 0xff333333.toInt() else 0xffeeeeee.toInt()
+        }
+        val lineBox = ScreenBounds(4, 4, 74, 35)
+        var calls = 0
+        val plain = ContentSeparation.project(ContentSeparation.Pixels(w, h, gray),
+            listOf(line("你好", lineBox))) { calls++; null }
+        assertEquals(0, calls)
+        assertEquals("你好", plain.text)
+        assertEquals(ContentQuality.VERIFIED, plain.quality)
+        assertEquals(ProjectionStatus.COMPLETE, plain.status)
+        assertTrue(plain.evidence.visualRegions.isEmpty())
+        assertEquals(plain.raw, plain.tokens.joinToString("") { it.value })
+        // A later pixel component must not be missed just because the prefix is clean.
+        val mixed = gray.copyOf()
+        for (y in 15..29) for (x in 58..71) mixed[y * w + x] = 0xffff9900.toInt()
+        val image = ContentSeparation.Pixels(w, h, mixed)
+        assertEquals(listOf(ScreenBounds(58, 15, 72, 30)), ContentSeparation.detect(image).regions)
+        val unresolved = ContentSeparation.project(image, listOf(line("你好", lineBox)))
+        assertNull(unresolved.text)
+        assertNotEquals(ContentQuality.VERIFIED, unresolved.quality)
+    }
+
+    @Test fun completeOcrReuseRequiresExactFreshPixelsAndScope() {
+        val first = MessageParser.parse(page(listOf(row(text = null))))
+        val fresh = MessageParser.parse(page(listOf(row(text = null)), version = 2))
+        val image = pixels()
+        val fingerprint = MessageVisualOcr.cropDigest(image, true)
+        val result = ContentSeparation.project(image, listOf(line("你好", ScreenBounds(4, 4, 70, 20))))
+        val recognized = MessageVisualOcr.update(first.rows.single(), result, fingerprint)
+        fun previous(candidate: MessageRow = recognized, id: MessageObservationId = first.id) =
+            MessageObservation(id, true, ObservationStatus.COMPLETE, first.listBounds,
+                listOf(candidate), OcrBatchStatus.COMPLETE)
+        fun reuse(old: MessageObservation? = previous(), hash: String = fingerprint,
+                  current: MessageObservation = fresh) =
+            MessageVisualOcr.reusableProjection(current, current.rows.single(), old, hash)
+
+        val reused = checkNotNull(reuse())
+        assertEquals("你好", reused.text)
+        assertSame(result.evidence, reused.evidence)
+        assertEquals(ProjectionStatus.COMPLETE, reused.status)
+        assertNull(reuse(null))
+        assertNull(reuse(current = first))
+        val changed = ContentSeparation.Pixels(image.width, image.height, image.values.copyOf().also {
+            it[it.lastIndex] = 0xff000000.toInt()
+        })
+        assertNull(reuse(hash = MessageVisualOcr.cropDigest(changed, true)))
+        assertNull(reuse(hash = MessageVisualOcr.cropDigest(image, false)))
+        assertNull(reuse(hash = MessageVisualOcr.cropDigest(pixels(w = 40, h = 80), true)))
+        for (id in listOf(first.id.copy(generation = 9), first.id.copy(connection = 9),
+            first.id.copy(configuration = 9), first.id.copy(windowId = 9))) {
+            assertNull(reuse(previous(id = id)))
+        }
+        val moved = MessageParser.parse(page(listOf(row(y = 220, text = null)), version = 2))
+        assertNull(reuse(current = moved))
+        val outgoing = MessageParser.parse(page(listOf(row(text = null,
+            marks = listOf("message_layout_avatarcontainer"))), version = 2))
+        assertNull(reuse(current = outgoing))
+        val unresolved = MessageVisualOcr.update(first.rows.single(),
+            ContentSeparation.failed(OcrFailure.RECOGNITION_FAILED), fingerprint)
+        assertNull(reuse(previous(unresolved)))
+        val partial = MessageVisualOcr.update(first.rows.single(),
+            ContentSeparation.project(image, listOf(line("😊你好", ScreenBounds(4, 4, 70, 20)))), fingerprint)
+        assertNull(reuse(previous(partial)))
     }
 
     @Test fun ocrLineGeometryAndTokenReconstructionAreRequired() {

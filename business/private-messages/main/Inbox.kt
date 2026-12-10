@@ -208,18 +208,8 @@ internal class Inbox(
                     preview.visibleIn(item.bounds) &&
                     (timeOk || fireOk)
                 if (!full) rowFailures += "ROW_CLIPPED"
-                val otherMarker = inside.any {
-                    val id = it.viewId
-                        .orEmpty()
-                        .substringAfterLast('/')
-                        .lowercase(java.util.Locale.ROOT)
-                    !it.id("chatlist_item_tv_status_new") &&
-                        !it.id("chatlist_item_iv_status_point") &&
-                        !it.id("session_fire") &&
-                        listOf("unread", "msg_count", "message_count", "msg_badge", "message_badge", "new_msg", "new_message").any(id::contains)
-                }
                 val state = when {
-                    otherMarker || badges.size > 1 -> unknown
+                    badges.size > 1 -> unknown
                     badges.isEmpty() -> if (full) read else unknown
                     !markerKind(badges[0].first) || !badges[0].first.visibleIn(item.bounds) ||
                         !badges[0].first.visibleIn(list.bounds) -> unknown
