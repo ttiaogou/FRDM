@@ -1,5 +1,6 @@
 # Main 检查点
 
+- P3首次候选8913807b在远端差异复核发现注释特殊字符触发替换语义，导致测试文件重复插入旧后缀；该次验证48574084025不作为验收依据。此次基于P2原测试文件重新构造，仅空class解析与两项新测试，原测试逐字保留；生产代码和两份真实投影夹具不变。
 ## 动态页面驱动 P3（真实故障结构回归 / 候选 CI_PENDING / 设备 NOT_RUN）
 - P2验证提交9fa18345c992fc6336f90b4cfe3d3fce7fbcd288，CI48571557722 success；候选基线 7b0d70d15f10a9489492d6005d648022f45f836f，Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc。复核AGENTS/00，前阶段相关规范未变化；仅新增测试、既有夹具目录样本及登记，不修改生产代码、正式workflow或门禁。
 - 原《动态(4).zip》事件2076子结果消费成功；2085纵向请求，2089 COMPLETED，2093获取新页，2144观测阈值，2162用户停止。使用normal/attachments/node-tree-0b460b78ce3414751b6e33566af67880f192aaa412b5eda486c77ca2840b88df.json（原文件字节SHA256 329fefd6ceb455df5a8506f8094887d0b4eca79b2531cf6ae81afef4e4fd3077；386节点）和node-tree-75bad39c20bd3e2dba41aad2a939fde5d0ab5065142df9ff199900a21f2debd1.json（原文件字节SHA256 0d40c9e0066e69a69349c90663f0f80b11e1cc509423778df67407292aae8356；390节点）。全部子节点数一致、无truncated；保留树顺序、类/资源ID、屏幕几何、既有夹具所用布尔属性，非标签文本等值代号脱敏，仅保留动态/附近/AI小陌标签；不入库原始日志、截图、私有文字或原始contentDescription。夹具incident-feed-before.tsv SHA256 31a8167bb2291301d6c5e38bc54077c2907a4a8e69af853c077db2bf07fef290、incident-feed-after.tsv SHA256 de8d7251e24dfb4a6ae6ff2ac2774f2e963275e1bc4cbc54f6d4430f5283eed9；传输校验节点数、字符数及FNV一致，远端回读另核。
