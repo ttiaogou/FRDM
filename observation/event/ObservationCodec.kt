@@ -47,7 +47,8 @@ internal object ObservationCodec {
                 (part == "SCREENSHOT" && record.attachments.any { it.attachmentId == "node-tree" })))
                 return ObservationRejectReason.INVALID_INPUT
         }
-        if (record.eventType == "UNKNOWN_EVENT" && (record.faultClass != null ||
+        if (record.nonFaultNature == ObservationNature.FAULT) return ObservationRejectReason.INVALID_INPUT
+        if (record.eventType == "UNKNOWN_EVENT" && (record.nature != ObservationNature.UNKNOWN ||
             record.result != ObservationResult.UNKNOWN || record.attributes["event_origin"] != "UNKNOWN"))
             return ObservationRejectReason.INVALID_INPUT
         val rejectedTrigger = record.attributes["trigger_rejection"]

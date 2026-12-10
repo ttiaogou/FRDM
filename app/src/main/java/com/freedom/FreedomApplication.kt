@@ -46,6 +46,7 @@ import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeFactKind
 import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.observation.event.ObservationLevel
+import com.freedom.observation.event.ObservationNature
 import com.freedom.observation.event.ObservationFailureClass
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationMetric
@@ -127,6 +128,12 @@ class FreedomApplication : Application() {
                         put("attempt", fact.attempt.toString())
                     },
                     faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
+                    // The producer has actually reported a transport or response problem, not a normal AI decision.
+                    nonFaultNature = when (fact.code) {
+                        "HTTP_408", "HTTP_429", "HTTP_5XX", "TIMEOUT", "TRANSPORT",
+                        "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL" -> ObservationNature.ANOMALY
+                        else -> null
+                    },
                     metric = fact.attributes["elapsedMs"]?.toLongOrNull()?.takeIf { it >= 0L }
                         ?.let { ObservationMetric("ai_attempt_duration", it.toDouble(), "ms") },
                     nonSensitiveContentConfirmed = true
@@ -369,7 +376,15 @@ class FreedomApplication : Application() {
                 attributes = attributes,
                 nonSensitiveContentConfirmed = true,
                 cycle = cycle,
-                faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed }
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
+                nonFaultNature = when {
+                    fact.kind == RuntimeFactKind.PAGE_ISSUE && fact.reason in setOf(
+                        "GREETINGS_ROUND_CAPACITY", "PROFILE_ID_MISSING", "PROFILE_AVATAR_UNAVAILABLE"
+                    ) -> ObservationNature.NORMAL // explicit capacity deferral or missing profile data
+                    fact.kind == RuntimeFactKind.ACTION_RESULT &&
+                        fact.gestureStatus == com.freedom.gesture.api.GestureStatus.FAILED -> ObservationNature.ANOMALY
+                    else -> null
+                }
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) {
@@ -418,6 +433,11 @@ class FreedomApplication : Application() {
                     reason = fact.reason?.name,
                     correlation = ObservationCorrelation(generation = fact.connectionGeneration),
                     faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
+                    nonFaultNature = when {
+                        fact.kind == AccessibilityDiagnosticKind.EVENT_OVERFLOW ||
+                            fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED -> ObservationNature.ANOMALY
+                        else -> null
+                    },
                     attributes = attributes,
                     nonSensitiveContentConfirmed = true // only fixed diagnostic codes and numeric counters
                 )
@@ -580,7 +600,11 @@ private fun inputObservationRecord(
             else -> mapOf("wait_phase" to "ENDED", "wait_end_reason" to status.name)
         },
         nonSensitiveContentConfirmed = true,
-        faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed }
+        faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
+        nonFaultNature = when (status) {
+            InputStatus.PARTIAL, InputStatus.CONTENT_CONFLICT -> ObservationNature.ANOMALY
+            else -> null
+        }
     ).inRound(scope)
 }
 
@@ -598,6 +622,7 @@ private fun groupedObservationFields(record: ObservationRecord, fields: List<Pai
     return remaining.chunked(minOf(8, limit - base.size - 1)).mapIndexed { index, group ->
         record.copy(attributes = base + ("metric_group" to (index + 1).toString()) + group.toMap(),
             faultClass = record.faultClass.takeIf { index == 0 },
+            nonFaultNature = if (index == 0) record.nonFaultNature else ObservationNature.NORMAL,
             metric = record.metric.takeIf { index == 0 })
     }
 }
@@ -650,6 +675,16 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
         ),
         stage = event.phase,
         faultClass = ObservationFailureClass.UNKNOWN.takeIf { event.faultConfirmed },
+        nonFaultNature = when {
+            event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
+                event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && (event.droppedRecords ?: 0) > 0 -> ObservationNature.ANOMALY
+            event.code == "OCR_CLIENT_REQUEST_FINISHED" && event.failureKind in setOf(
+                com.freedom.ocr.OcrPluginFailureKind.BIND_REJECTED,
+                com.freedom.ocr.OcrPluginFailureKind.OCR_CLEANUP_FAILED,
+                com.freedom.ocr.OcrPluginFailureKind.OCR_WATCHDOG_FAILED
+            ) -> ObservationNature.ANOMALY
+            else -> null
+        },
         metric = event.elapsedMs?.takeIf { it >= 0L }
             ?.let { ObservationMetric("ocr_reported_duration", it.toDouble(), "ms") },
         attributes = attributes,

@@ -2,6 +2,7 @@ package com.freedom.ui.ocr
 
 import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationExportStatus
+import com.freedom.observation.event.ObservationNature
 import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.ocr.OcrPluginFailureKind
@@ -29,6 +30,16 @@ class OcrPreviewScreensContractTest {
         val end = event("PLUGIN_END", "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END")
         assertEquals(ObservationResult.UNKNOWN, ocrObservationRecord(end.copy(droppedRecords = 1)).result)
         assertEquals(ObservationResult.SUCCESS, ocrObservationRecord(end.copy(droppedRecords = 0)).result)
+        assertEquals(ObservationNature.NORMAL, ocrObservationRecord(event("INVALIDATED", "OCR_CLIENT_REQUEST_FINISHED")).nature)
+        assertEquals(ObservationNature.NORMAL, ocrObservationRecord(event("INFO", "OCR_CLIENT_REQUEST_STARTED")).nature)
+        assertEquals(ObservationNature.ANOMALY, ocrObservationRecord(end.copy(droppedRecords = 1)).nature)
+        assertEquals(ObservationNature.NORMAL, ocrObservationRecord(end.copy(droppedRecords = 0)).nature)
+        val failed = event("FAILED", "OCR_CLIENT_REQUEST_FINISHED").copy(failureKind = OcrPluginFailureKind.BIND_REJECTED)
+        assertEquals(ObservationNature.ANOMALY, ocrObservationRecord(failed).nature)
+        assertEquals(ObservationNature.FAULT, ocrObservationRecord(failed.copy(faultConfirmed = true)).nature)
+        val groups = ocrObservationRecords(failed.copy(performanceFields = (1..24).associate { "metric_$it" to "1" }))
+        assertTrue(groups.size > 1)
+        assertEquals(1, groups.count { it.nature == ObservationNature.ANOMALY })
     }
 
     @Test

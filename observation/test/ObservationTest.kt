@@ -1903,9 +1903,15 @@ class ObservationTest {
                     attributes = mapOf("event_origin" to "UNKNOWN")) to ObservationNature.UNKNOWN,
                 record().copy(eventType = "PAGE_ISSUE", result = ObservationResult.UNKNOWN) to ObservationNature.ANOMALY,
                 record().copy(eventType = "WAIT_OBSERVATION_THRESHOLD", result = ObservationResult.UNKNOWN) to ObservationNature.ANOMALY,
+                record().copy(eventType = "PAGE_ISSUE", reason = "GREETINGS_ROUND_CAPACITY",
+                    result = ObservationResult.UNKNOWN, nonFaultNature = ObservationNature.NORMAL) to ObservationNature.NORMAL,
+                record().copy(eventType = "source.problem", result = ObservationResult.FAILURE,
+                    nonFaultNature = ObservationNature.ANOMALY) to ObservationNature.ANOMALY,
                 record().copy(eventType = "PAGE_FAULT", result = ObservationResult.FAILURE,
                     faultClass = ObservationFailureClass.UNKNOWN) to ObservationNature.FAULT
             )
+            assertEquals(ObservationRejectReason.INVALID_INPUT,
+                ObservationCodec.validate(record().copy(nonFaultNature = ObservationNature.FAULT), submitting = true))
             cases.forEach { (fact, expected) ->
                 assertTrue(observation.submit(fact).isAccepted())
                 val stored = observation.recent().last()

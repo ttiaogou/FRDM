@@ -150,7 +150,7 @@ def execution_public_symbols(path, source):
         "observation/api/Observation.kt": {"ObservationRejectReason", "ObservationSubmission", "ObservationExportStatus",
             "ObservationExportResult", "ObservationExportHandle", "Observation", "ObservationFaultBounds",
             "ObservationFaultNode", "ObservationFaultImage", "ObservationFaultScene", "ObservationFaultRequest"},
-        "observation/event/ObservationEvent.kt": {"ObservationLevel", "ObservationResult", "ObservationFailureClass",
+        "observation/event/ObservationEvent.kt": {"ObservationLevel", "ObservationResult", "ObservationFailureClass", "ObservationNature",
             "AttachmentAvailability", "ObservationCorrelation", "ObservationException", "ObservationIncidentState",
             "ObservationCaptureState", "ObservationIncident", "ObservationMetric", "ObservationAttachment",
             "ObservationCyclePhase", "ObservationCycle", "ObservationRecord"},

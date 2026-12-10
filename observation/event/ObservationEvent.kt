@@ -7,7 +7,7 @@ enum class ObservationLevel { DEBUG, INFO, WARN, ERROR, FATAL }
 enum class ObservationResult { SUCCESS, FAILURE, CANCELLED, UNKNOWN }
 
 /** Event nature is distinct from severity, operation outcome and failure detail. */
-internal enum class ObservationNature { NORMAL, UNKNOWN, ANOMALY, FAULT }
+enum class ObservationNature { NORMAL, UNKNOWN, ANOMALY, FAULT }
 
 enum class ObservationFailureClass { NONE, CANCELLED, TRANSIENT, PERMANENT, UNKNOWN, SEVERE, CRASH }
 
@@ -136,13 +136,16 @@ data class ObservationRecord(
     val attachmentContents: Map<String, ByteArray> = emptyMap(),
     val cycle: ObservationCycle? = null,
     /** Non-null is a source-owned fault declaration; UNKNOWN is a reported fault with unknown classification. */
-    val faultClass: ObservationFailureClass? = null
+    val faultClass: ObservationFailureClass? = null,
+    /** Source classification for a non-fault fact; never declares a fault. */
+    val nonFaultNature: ObservationNature? = null
 ) {
     // The explicit source fault declaration is the only authority for FAULT.
     // Existing source-owned problem and unknown facts supply the initial non-fault mapping.
-    internal val nature: ObservationNature
+    val nature: ObservationNature
         get() = when {
             faultClass != null -> ObservationNature.FAULT
+            nonFaultNature != null -> nonFaultNature
             eventType == "UNKNOWN_EVENT" -> ObservationNature.UNKNOWN
             eventType == "PAGE_ISSUE" || eventType == "WAIT_OBSERVATION_THRESHOLD" -> ObservationNature.ANOMALY
             else -> ObservationNature.NORMAL
