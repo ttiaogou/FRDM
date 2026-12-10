@@ -956,6 +956,7 @@ class ObservationTest {
         val logEntered = CountDownLatch(1)
         val releaseLog = CountDownLatch(1)
         val captureEntered = CountDownLatch(1)
+        val nodeEncodingEntered = CountDownLatch(1)
         val submitted = AtomicReference<ObservationSubmission>()
         val clock = object : ObservationPipeline.Clock {
             override fun wallTimeMillis(): Long {
@@ -966,6 +967,18 @@ class ObservationTest {
             override fun elapsedTimeNanos() = System.nanoTime()
         }
         val observation = Observation(root, clock, startWorker = false)
+        val node = com.freedom.observation.api.ObservationFaultNode(
+            "android.view.View", null, com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10),
+            true, false, emptyList(), false, false, true, false, false, false, false,
+            null, null, null, null, text = "safe node")
+        observation.installSceneSource(nodeReader = { _, _ ->
+            ObservationFaultScene(nodes = {
+                nodeEncodingEntered.countDown()
+                node
+            }, nodeCapturedLive = true)
+        }) { _, _ ->
+            ObservationFaultScene(screenshotReason = "BUSY")
+        }
         val trigger = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "PAGE_FAULT",
             ObservationResult.UNKNOWN, faultClass = ObservationFailureClass.UNKNOWN,
             nonSensitiveContentConfirmed = true)
@@ -979,14 +992,33 @@ class ObservationTest {
             producer.start()
             assertTrue(logEntered.await(2, TimeUnit.SECONDS))
             assertTrue(captureEntered.await(2, TimeUnit.SECONDS))
+            assertTrue("Detached node encoding must not await the trigger's incident result",
+                nodeEncodingEntered.await(2, TimeUnit.SECONDS))
             assertNull(submitted.get())
+            releaseLog.countDown()
+            producer.join(5000)
+            assertFalse(producer.isAlive)
+            assertTrue(submitted.get() is ObservationSubmission.Accepted)
+            val parent = submitted.get() as ObservationSubmission.Accepted
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (observation.recent().count { it.correlation.parentEventId == parent.eventId } < 2 &&
+                System.nanoTime() < deadline) Thread.sleep(5)
+            val parts = observation.recent().filter { it.correlation.parentEventId == parent.eventId }
+            assertEquals(setOf("NODES", "SCREENSHOT"), parts.map { it.attributes["scene_part"] }.toSet())
+            assertTrue(parts.all {
+                it.incident?.incidentId == parent.incidentId &&
+                    it.attributes["fault_seq"] == "seq${parent.sequence}"
+            })
+            val nodes = parts.single { it.attributes["scene_part"] == "NODES" }
+            assertNotNull(nodes.attachments.single().sha256)
+            assertTrue(nodes.attachments.single().sizeBytes > 0)
         } finally {
             releaseLog.countDown()
             producer.join(5000)
             observation.close()
+            observation.awaitTermination()
             root.deleteRecursively()
         }
-        assertTrue(submitted.get() is ObservationSubmission.Accepted)
     }
 
     // WAITING alone can mean a capture is still awaiting its parent event.
