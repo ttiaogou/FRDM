@@ -237,9 +237,15 @@ class MessageTransactionTest {
     @Test fun generatedDraftSurvivesDecorationChangesWithoutRepeatedModelClaimOrAlignment() {
         verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true)
         verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true)
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, deferGenerated = true)
+        verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true, deferGenerated = true)
     }
 
-    private fun verifyOriginalDraftRecovery(includeHistory: Boolean, generateFirst: Boolean = false) {
+    private fun verifyOriginalDraftRecovery(
+        includeHistory: Boolean,
+        generateFirst: Boolean = false,
+        deferGenerated: Boolean = false
+    ) {
         // JVM-only storage substitute for the real data owner. The owner's
         // persistence/codec failure contract remains in ConversationDataTest.
         val storageType = Class.forName("com.freedom.conversation.storage.ConversationStorage")
@@ -407,7 +413,7 @@ class MessageTransactionTest {
                     if (generateFirst && !revisionDuringReuse && fact.framePhase == "BEFORE_INPUT" &&
                         fact.reason == "FRAME_MESSAGES_REUSED") {
                         revisionDuringReuse = true
-                        source.display(chat(true, decorated = true))
+                        source.display(chat(!deferGenerated, decorated = true))
                     }
                 }
                 val current = (runtime.refreshPage() as AccessibilityReadResult.Success).value
@@ -420,8 +426,11 @@ class MessageTransactionTest {
 
             if (generateFirst) {
                 // The actual persistence callback occurs after DRAFT_PREPARED.
-                // Remove only the unrelated decoration; no incoming message changed.
-                afterDraft = { source.display(chat(true)) }
+                // Remove the unrelated decoration; in the recovery case the
+                // local editor also becomes unavailable, not a different chat.
+                afterDraft = { source.display(chat(!deferGenerated)) }
+            }
+            if (generateFirst && !deferGenerated) {
                 val data = restart()
                 val (_, completed) = invoke(data, visit.taskId, false)
                 assertEquals(MessageOutcome.SENT, completed.outcome)
@@ -455,9 +464,18 @@ class MessageTransactionTest {
             assertEquals(ChildResult.Status.FAILED, consumed.single().first.status)
             assertEquals(deferred.reason, consumed.single().second.reason)
             val pending = data.pendingVisits("parent", scope.platform).single()
-            assertEquals("original", pending.replyTaskId)
+            assertEquals("original", pending.replyTaskId ?: pending.taskId)
             assertEquals(TaskState.FAILED, data.task(scope, "original")!!.state)
-            assertNull(data.task(scope, visit.taskId))
+            if (!generateFirst) {
+                assertEquals("original", pending.replyTaskId)
+                assertNull(data.task(scope, visit.taskId))
+            } else {
+                assertEquals(1, modelCalls)
+                assertEquals(1, dataFacts.count { it.kind == DataFactKind.TASK_CLAIMED })
+                assertEquals(1, dataFacts.count { it.kind == DataFactKind.DRAFT_PREPARED })
+                assertTrue(facts.any { it.framePhase == "BEFORE_INPUT" && it.reason == "FRAME_STALE_AFTER_ALIGN" })
+                assertEquals(0, facts.count { it.framePhase == "BEFORE_INPUT" && it.reason == "FRAME_MESSAGES_ALIGNED" })
+            }
             assertTrue(writes.isEmpty())
             assertEquals(0, sends)
             assertFalse(runtime.isCurrent(oldAuth))
@@ -472,7 +490,7 @@ class MessageTransactionTest {
             val restartDeadline = System.nanoTime() + 5_000_000_000L
             while (lease.get() == null && System.nanoTime() < restartDeadline) Thread.sleep(10)
             parent = checkNotNull(lease.get())
-            val (newAuth, completed) = invoke(restored, checkNotNull(pending.replyTaskId), true)
+            val (newAuth, completed) = invoke(restored, pending.replyTaskId ?: pending.taskId, true)
             assertNotEquals(oldAuth.token, newAuth.token)
             assertNotEquals(oldAuth.generation, newAuth.generation)
             assertEquals(MessageOutcome.SENT, completed.outcome)
@@ -481,7 +499,7 @@ class MessageTransactionTest {
             assertEquals(MessageOutcome.SENT, consumed.last().second.outcome)
             assertEquals(listOf("回"), writes)
             assertEquals(1, sends)
-            assertEquals(0, modelCalls)
+            assertEquals(if (generateFirst) 1 else 0, modelCalls)
             assertEquals(TaskState.COMPLETED, restored.task(scope, "original")!!.state)
             assertEquals(1, dataFacts.count { it.kind == DataFactKind.DRAFT_PREPARED })
             assertEquals(1, dataFacts.count { it.kind == DataFactKind.SEND_CONFIRMED })
@@ -491,7 +509,7 @@ class MessageTransactionTest {
             assertEquals(MessageOutcome.ALREADY_COMPLETED, already.outcome)
             assertTrue(already.returnedToParent)
             assertEquals(1, sends)
-            assertEquals(0, modelCalls)
+            assertEquals(if (generateFirst) 1 else 0, modelCalls)
             assertEquals(ChildResult.Status.COMPLETED, consumed.last().first.status)
             assertTrue(facts.any { it.framePhase == "DRAFT_RECOVERY" && it.reason == "FRAME_READY" })
             assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
