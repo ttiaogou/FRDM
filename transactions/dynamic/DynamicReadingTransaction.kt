@@ -154,7 +154,7 @@ internal class DynamicReadingTransaction(
                                     surface.position == p.before?.position
                                 else surface.progress == p.before?.progress
                                 if (unchanged) runtime.reportPageFact(auth,
-                                    "DYNAMIC_${p.kind.name}_NO_PROGRESS", faultConfirmed = true)
+                                    "DYNAMIC_${p.kind.name}_NO_PROGRESS", faultConfirmed = true, actionId = p.id)
                             }
                         }
                         // A changed image outside the intended adjacent turn is not a

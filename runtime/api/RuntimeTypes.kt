@@ -183,6 +183,8 @@ enum class RuntimeFactKind {
     ACTION_REQUESTED,
     ACTION_SUBMISSION,
     ACTION_DISPATCHED,
+    ACTION_SEGMENT_DISPATCHED,
+    ACTION_SEGMENT_RESULT,
     ACTION_RECEIPT_WAIT_STARTED,
     WAIT_STARTED,
     WAIT_ENDED,
@@ -243,7 +245,8 @@ data class RuntimeFact(
     val gestureStatus: com.freedom.gesture.api.GestureStatus? = null,
     val gestureReason: String? = null,
     val generatedGestureStart: Pair<Float, Float>? = null,
-    val generatedGestureEnd: Pair<Float, Float>? = null
+    val generatedGestureEnd: Pair<Float, Float>? = null,
+    val gestureSegment: com.freedom.gesture.api.GestureSegmentFact? = null
 )
 
 /** User-facing run intent only. No business registration or action authority. */
@@ -322,7 +325,8 @@ interface PublicRuntime : PageAccess {
     fun reportPageFact(
         authorization: OperationAuthorization,
         reason: String,
-        faultConfirmed: Boolean
+        faultConfirmed: Boolean,
+        actionId: String? = null
     )
 
     /** Source-owned waiting facts only; never grants or changes operation authority. */

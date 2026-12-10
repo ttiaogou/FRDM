@@ -594,6 +594,11 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { true })
             listener!!.onReceiptWaitStarted("unrelated-action", 9999L)
             listener!!.onReceiptWaitStarted(request.id, 3100L)
+            listener!!.onSegmentFact("unrelated-action", com.freedom.gesture.api.GestureSegmentFact(0, 10L, 100L, 100L, null))
+            listener!!.onSegmentFact(request.id, com.freedom.gesture.api.GestureSegmentFact(
+                0, 10L, 100L, 100L, null, 17.5f to 18f, 19f to 18.25f))
+            listener!!.onSegmentFact(request.id, com.freedom.gesture.api.GestureSegmentFact(
+                0, 110L, 100L, 100L, GestureStatus.COMPLETED))
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED,
                 generatedStart = 17.5f to 18f, generatedEnd = 19f to 18.25f))
             listener!!.onReceiptWaitStarted(request.id, 9999L)
@@ -602,6 +607,7 @@ class RuntimeAuthorizationTest {
             assertEquals(GestureStatus.COMPLETED, child.receipts.single().result.status)
             assertSame(authorization, child.receipts.single().authorization)
             assertTrue(business.receipts.isEmpty())
+            runtime.reportPageFact(authorization, "TEST_ACTION_NO_PROGRESS", faultConfirmed = true, actionId = request.id)
             val rootVersion = business.version()
             assertTrue(runtime.completeChild(authorization, child.version(), success))
             assertTrue(runtime.isCurrent(root))
@@ -629,6 +635,17 @@ class RuntimeAuthorizationTest {
             val receipt = facts.first { it.kind == RuntimeFactKind.ACTION_RESULT }
             assertEquals(submitted.actionId, dispatched.actionId)
             assertEquals(submitted.transactionId, dispatched.transactionId)
+            val segmentDispatch = facts.single { it.kind == RuntimeFactKind.ACTION_SEGMENT_DISPATCHED }
+            val segmentResult = facts.single { it.kind == RuntimeFactKind.ACTION_SEGMENT_RESULT }
+            assertEquals(submitted.actionId, segmentDispatch.actionId)
+            assertEquals(submitted.actionId, segmentResult.actionId)
+            assertEquals(10L, segmentDispatch.gestureSegment?.elapsedMs)
+            assertEquals(110L, segmentResult.gestureSegment?.elapsedMs)
+            assertEquals(17.5f to 18f, segmentDispatch.gestureSegment?.generatedStart)
+            assertEquals(GestureStatus.COMPLETED, segmentResult.gestureSegment?.status)
+            val pageFault = facts.single { it.reason == "TEST_ACTION_NO_PROGRESS" }
+            assertEquals(submitted.actionId, pageFault.actionId)
+            assertEquals(submitted.transactionId, pageFault.transactionId)
             for (fact in listOf(submitted, dispatched, receipt)) {
                 assertEquals("TAP", fact.gestureKind)
                 assertEquals(ScreenBounds(10, 10, 30, 30), fact.gestureBounds)

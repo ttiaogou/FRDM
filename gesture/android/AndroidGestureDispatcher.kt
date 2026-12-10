@@ -69,6 +69,10 @@ internal class AndroidGestureDispatcher(
             )
         ) return GestureSubmission.DEFERRED_NOT_READY
 
+        fun segmentFact(index: Int, elapsedMs: Long, completion: GestureCompletion? = null) {
+            runCatching { listener.onSegment(index, elapsedMs, completion) }
+        }
+
         var terminalDelivered = false
 
         fun finish(completed: Boolean) {
@@ -100,15 +104,22 @@ internal class AndroidGestureDispatcher(
             val accepted = runCatching {
                 guard.dispatchIfAllowed(0) {
                     reportPlatformDispatch()
+                    val dispatchedAt = System.nanoTime() / 1_000_000L
                     service.dispatchGesture(
                         description,
                         object : AccessibilityService.GestureResultCallback() {
-                            override fun onCompleted(gestureDescription: GestureDescription?) = finish(true)
+                            override fun onCompleted(gestureDescription: GestureDescription?) {
+                                segmentFact(0, System.nanoTime() / 1_000_000L, GestureCompletion.COMPLETED)
+                                finish(true)
+                            }
 
-                            override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
+                            override fun onCancelled(gestureDescription: GestureDescription?) {
+                                segmentFact(0, System.nanoTime() / 1_000_000L, GestureCompletion.CANCELLED)
+                                finish(false)
+                            }
                         },
                         callbackHandler
-                    )
+                    ).also { if (it) segmentFact(0, dispatchedAt) }
                 }
             }.getOrDefault(false)
             return if (accepted) GestureSubmission.ACCEPTED else if (dispatchTimestampReported)
@@ -195,12 +206,14 @@ internal class AndroidGestureDispatcher(
             val accepted = runCatching {
                 guard.dispatchIfAllowed(index) {
                     if (index == 0) reportPlatformDispatch()
+                    val dispatchedAt = System.nanoTime() / 1_000_000L
                     service.dispatchGesture(
                         description,
                         object : AccessibilityService.GestureResultCallback() {
                             override fun onCompleted(gestureDescription: GestureDescription?) {
                                 if (terminalDelivered || receiptDelivered) return
                                 receiptDelivered = true
+                                segmentFact(index, System.nanoTime() / 1_000_000L, GestureCompletion.COMPLETED)
                                 if (index == strokes.lastIndex) {
                                     finish(true)
                                 } else {
@@ -211,11 +224,12 @@ internal class AndroidGestureDispatcher(
                             override fun onCancelled(gestureDescription: GestureDescription?) {
                                 if (terminalDelivered || receiptDelivered) return
                                 receiptDelivered = true
+                                segmentFact(index, System.nanoTime() / 1_000_000L, GestureCompletion.CANCELLED)
                                 finish(false)
                             }
                         },
                         callbackHandler
-                    )
+                    ).also { if (it) segmentFact(index, dispatchedAt) }
                 }
             }.getOrDefault(false)
             if (!accepted && previousStroke != null) {

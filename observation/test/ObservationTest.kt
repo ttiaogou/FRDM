@@ -38,6 +38,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ObservationTest {
+    @Test fun completeActionEvidenceFitsCycleBudgetWithoutRelaxingOtherRecords() {
+        val attributes = mapOf(
+            "connection_generation" to "1", "configuration_generation" to "1",
+            "window_revision" to "1", "gesture_kind" to "HORIZONTAL_PAGING",
+            "gesture_direction" to "RIGHT", "requested_gesture_bounds" to "0,144,720,1130",
+            "gesture_status" to "COMPLETED", "gesture_reason" to "COMPLETED",
+            "generated_gesture_start_px" to "48.5,600.0",
+            "generated_gesture_end_px" to "660.5,610.0",
+            "generated_gesture_dx_px" to "612.0",
+            "wait_phase" to "ENDED", "wait_end_reason" to "COMPLETED"
+        )
+        val receipt = ObservationRecord(ObservationLevel.INFO, "runtime.foundation", "ACTION_RESULT",
+            ObservationResult.SUCCESS, correlation = ObservationCorrelation(
+                runId = "run-1", taskId = "task-1", transactionId = "txn-1", actionId = "action-1"),
+            attributes = attributes, nonSensitiveContentConfirmed = true,
+            cycle = ObservationCycle("dynamic-browsing", "task-1", ObservationCyclePhase.STEP))
+        assertNull(ObservationCodec.validate(receipt, submitting = true))
+        assertEquals(ObservationRejectReason.INVALID_INPUT,
+            ObservationCodec.validate(receipt.copy(eventType = "OTHER"), submitting = true))
+        assertEquals(ObservationRejectReason.INVALID_INPUT,
+            ObservationCodec.validate(receipt.copy(attributes = attributes + (1..7).associate { "extra_$it" to "v" }), submitting = true))
+        assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+            ObservationCodec.validate(receipt.copy(attributes = attributes + ("password" to "not-allowed")), submitting = true))
+        val segment = receipt.copy(eventType = "ACTION_SEGMENT_DISPATCHED", attributes =
+            attributes - setOf("gesture_status", "gesture_reason", "wait_phase", "wait_end_reason") +
+                mapOf("gesture_segment_index" to "0", "gesture_segment_elapsed_ms" to "ms123456789",
+                    "gesture_segment_duration_ms" to "200", "gesture_plan_duration_ms" to "600"))
+        assertNull(ObservationCodec.validate(segment, submitting = true))
+    }
+
     private class FakeClock : ObservationPipeline.Clock {
         private val elapsed = AtomicLong(10)
         override fun wallTimeMillis() = 1_700_000_000_000L + elapsed.get()

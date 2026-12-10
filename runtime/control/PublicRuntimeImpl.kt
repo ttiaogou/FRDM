@@ -173,7 +173,8 @@ class PublicRuntimeImpl(
         waitLimitMs: Long? = null,
         unknownEvent: NormalizedAccessibilityEvent? = null,
         gestureRequest: GestureIntentRequest? = null,
-        gestureResult: GestureResult? = null
+        gestureResult: GestureResult? = null,
+        gestureSegment: com.freedom.gesture.api.GestureSegmentFact? = null
     ) {
         val sink = observationSink ?: return
         runCatching {
@@ -274,7 +275,8 @@ class PublicRuntimeImpl(
                     gestureStatus = gestureResult?.status,
                     gestureReason = gestureResult?.reason?.takeIf { it.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,95}")) },
                     generatedGestureStart = gestureResult?.generatedStart,
-                    generatedGestureEnd = gestureResult?.generatedEnd
+                    generatedGestureEnd = gestureResult?.generatedEnd,
+                    gestureSegment = gestureSegment
                 )
             )
         }
@@ -283,7 +285,8 @@ class PublicRuntimeImpl(
     override fun reportPageFact(
         authorization: OperationAuthorization,
         reason: String,
-        faultConfirmed: Boolean
+        faultConfirmed: Boolean,
+        actionId: String?
     ) {
         if (!reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
         synchronized(lock) {
@@ -298,7 +301,7 @@ class PublicRuntimeImpl(
             factLocked(
                 if (faultConfirmed) RuntimeFactKind.PAGE_FAULT else RuntimeFactKind.PAGE_ISSUE,
                 if (faultConfirmed) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN,
-                reason, evidence = evidence, owner = authorization,
+                reason, evidence = evidence, owner = authorization, actionId = actionId,
                 missing = faultConfirmed, faultConfirmed = faultConfirmed
             )
         }
@@ -339,12 +342,13 @@ class PublicRuntimeImpl(
         obstruction: WindowObstruction? = null,
         faultConfirmed: Boolean = false,
         waitLimitMs: Long? = null,
-        gestureResult: GestureResult? = null
+        gestureResult: GestureResult? = null,
+        gestureSegment: com.freedom.gesture.api.GestureSegmentFact? = null
     ) = factLocked(
         kind, outcome, reason, action.page, action.authorization, action.taskId,
         action.request.id, action.authorization.generation.value, missing,
         obstruction = obstruction, faultConfirmed = faultConfirmed, waitLimitMs = waitLimitMs,
-        gestureRequest = action.request, gestureResult = gestureResult
+        gestureRequest = action.request, gestureResult = gestureResult, gestureSegment = gestureSegment
     )
 
     private fun rejectAdmission(
@@ -1551,6 +1555,20 @@ class PublicRuntimeImpl(
                                 !reservation.reported && limitMs > 0L
                             ) actionFactLocked(reservation, RuntimeFactKind.ACTION_RECEIPT_WAIT_STARTED,
                                 RuntimeFactOutcome.UNKNOWN, waitLimitMs = limitMs)
+                        }
+                    }
+
+                    override fun onSegmentFact(id: String, fact: com.freedom.gesture.api.GestureSegmentFact) {
+                        if (id != reservation.request.id) return
+                        synchronized(lock) {
+                            actionFactLocked(
+                                reservation,
+                                if (fact.status == null) RuntimeFactKind.ACTION_SEGMENT_DISPATCHED
+                                else RuntimeFactKind.ACTION_SEGMENT_RESULT,
+                                if (fact.status == GestureStatus.CANCELLED) RuntimeFactOutcome.CANCELLED
+                                else RuntimeFactOutcome.SUCCESS,
+                                gestureSegment = fact
+                            )
                         }
                     }
 

@@ -233,8 +233,17 @@ class FreedomApplication : Application() {
             fact.gestureReason?.let { attributes["gesture_reason"] = it }
             fact.generatedGestureStart?.let { attributes["generated_gesture_start_px"] = "${it.first},${it.second}" }
             fact.generatedGestureEnd?.let { attributes["generated_gesture_end_px"] = "${it.first},${it.second}" }
-            val generatedStart = fact.generatedGestureStart
-            val generatedEnd = fact.generatedGestureEnd
+            val generatedStart = fact.generatedGestureStart ?: fact.gestureSegment?.generatedStart
+            val generatedEnd = fact.generatedGestureEnd ?: fact.gestureSegment?.generatedEnd
+            fact.gestureSegment?.let { segment ->
+                attributes["gesture_segment_index"] = segment.index.toString()
+                attributes["gesture_segment_elapsed_ms"] = "ms${segment.elapsedMs}"
+                attributes["gesture_segment_duration_ms"] = segment.segmentDurationMs.toString()
+                attributes["gesture_plan_duration_ms"] = segment.plannedDurationMs.toString()
+                segment.status?.let { attributes["gesture_segment_status"] = it.name }
+                segment.generatedStart?.let { attributes["generated_gesture_start_px"] = "${it.first},${it.second}" }
+                segment.generatedEnd?.let { attributes["generated_gesture_end_px"] = "${it.first},${it.second}" }
+            }
             if (generatedStart != null && generatedEnd != null) {
                 attributes["generated_gesture_dx_px"] = (generatedEnd.first - generatedStart.first).toString()
             }

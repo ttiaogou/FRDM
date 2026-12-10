@@ -76,6 +76,8 @@ internal enum class GestureCompletion { COMPLETED, CANCELLED }
 
 internal fun interface GestureResultListener {
     fun onResult(result: GestureCompletion)
+
+    fun onSegment(index: Int, elapsedMs: Long, completion: GestureCompletion?) = Unit
 }
 
 internal enum class GestureSubmission { ACCEPTED, DEFERRED_NOT_READY, REJECTED }

@@ -68,8 +68,15 @@ internal object ObservationCodec {
         )
             return ObservationRejectReason.SENSITIVE_INPUT
         if (submitting && record.attributes.keys.any { it.startsWith("obs_cycle_") || it in setOf("node_ref_seq", "node_payload", "node_ref_payload") }) return ObservationRejectReason.INVALID_INPUT
-        val attributeLimit = if (record.eventType in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") &&
-            (!submitting || authorizedFaultEvidence)) 24 else MAX_ATTRIBUTES
+        // The existing runtime receipt carries structured coordinates, timing and wait
+        // closure in addition to its cycle fields. Keep the larger bound scoped to
+        // these facts; unrelated records retain their existing limits and privacy checks.
+        val actionEvidence = record.component == "runtime.foundation" &&
+            record.eventType in setOf("ACTION_RESULT", "ACTION_SEGMENT_DISPATCHED", "ACTION_SEGMENT_RESULT") &&
+            record.correlation.actionId != null && record.correlation.transactionId != null
+        val attributeLimit = if (actionEvidence ||
+            (record.eventType in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") &&
+                (!submitting || authorizedFaultEvidence))) 24 else MAX_ATTRIBUTES
         if (submitting &&
             record.attributes.keys.any { key -> key in forbiddenFieldParts || key.split('_').any { it in forbiddenFieldParts } }
         )
