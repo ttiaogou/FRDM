@@ -162,7 +162,8 @@ class MessageEvidence(
 
     /** Consume the parser's explicit projection, including punctuation-only text.
      * Keep the stored-data validity/legacy admission checks; do not infer whether
-     * ordinary words are meaningful from their character categories. */
+     * ordinary words are meaningful from their character categories. Reserved marker
+     * strings protect the existing historical format, not a second OCR classifier. */
     fun qualifiedText(): String? =
         textProjection
             ?.takeIf {

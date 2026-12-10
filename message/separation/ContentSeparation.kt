@@ -17,8 +17,10 @@ internal object ContentSeparation {
     private const val MAX_LINES = 64
     private const val ISOLATION_GAP = 2
 
-    // Existing thresholds are limited to overlapping graphic-region separation.
-    // Ordinary OCR text is not subjected to a second confidence gate.
+    // TODO(real OCR evidence): mixed image/text region behavior has only
+    // synthetic coverage. Preserve existing spatial separation and correction
+    // protection; revisit using collected real outputs, not guessed image classes.
+    // Ordinary isolated text is not subjected to a second confidence gate.
     private const val TEXT_CONFIDENCE = 0.80f
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
 
@@ -66,7 +68,7 @@ internal object ContentSeparation {
 
     internal fun textOf(tokens: List<MessageToken>): String =
         tokens.asSequence().filter { it.kind == TokenKind.TEXT }
-            .joinToString("") { ContentSemantics.textLabel(it.value) ?: it.value }
+            .joinToString("") { ContentSemantics.textLabel(it.value) ?: it.value.replace("\uFE0E", "") }
 
     // Regional reads distinguish overlapping graphic and text areas, not the
     // correctness of ordinary OCR words. Keep the existing spatial evidence rules.
@@ -387,6 +389,8 @@ internal object ContentSeparation {
     ): Projection {
         val observed = lines(recognized, pixels.width, pixels.height) ?: return failed(OcrFailure.INVALID_RESULT)
         val detected = detect(pixels)
+        // A successful empty result means no returned text, not a recognized
+        // sticker/image class. TODO(real OCR evidence): compare actual outputs.
         if (observed.isEmpty()) return Projection(
             "",
             if (detected.regions.isEmpty()) emptyList() else
@@ -409,8 +413,13 @@ internal object ContentSeparation {
             val original = tokenize(line.text)
             val emojiOnly = original.any { it.kind == TokenKind.EMOJI } &&
                 original.filter { it.value.isNotBlank() }.all { it.kind == TokenKind.EMOJI }
+            // Explicit returned emoji/text tokens are already classified by the
+            // shared result semantics; do not second-guess them from pixel color.
+            val explicitMixed = original.any { it.kind == TokenKind.EMOJI } &&
+                original.any { it.kind == TokenKind.TEXT && it.value.isNotBlank() } &&
+                original.none { it.kind == TokenKind.PLACEHOLDER }
             val clean = original.isNotEmpty() &&
-                ((!detected.ambiguous && regions.isEmpty()) || emojiOnly)
+                ((!detected.ambiguous && regions.isEmpty()) || emojiOnly || explicitMixed)
             // In a text-only region the engine's returned text is the source.
             // Scores remain available as evidence; they do not gate the text.
             val cleanText = if (clean) textOf(original).takeIf { it.isNotBlank() } else null

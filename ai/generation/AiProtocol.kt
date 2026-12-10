@@ -59,6 +59,7 @@ internal object AiProtocol {
     private val incomingRisk = Regex("银行卡|转账|借贷|借钱|自残|自杀|伤害自己|威胁|勒索")
     private val draftRisk = Regex("卡号|转账给我|邮箱|手机号")
     private val credentialValue = Regex("""(?i)(?:[a-z0-9][a-z0-9_\-+/=]{3,127}|[0-9][0-9 -]{3,24})""")
+    // Legacy reserved input-format markers, not OCR result categories.
     private val markers = listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]")
 
     private fun detectionText(text: String) = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
@@ -118,7 +119,19 @@ internal object AiProtocol {
             .replace(Regex("[\\t ]+"), " ")
             .replace(Regex(" *\\n *"), "\n")
             .trim()
-        return safe.takeIf { it.codePoints().anyMatch { cp -> Character.isLetterOrDigit(cp) } }
+        // Keep the provider input contract against nontext-only payloads,
+        // but ordinary punctuation is valid conversational text, not a missing body.
+        return safe.takeIf { value ->
+            value.codePoints().anyMatch { cp ->
+                Character.isLetterOrDigit(cp) || Character.getType(cp) in setOf(
+                    Character.CONNECTOR_PUNCTUATION.toInt(), Character.DASH_PUNCTUATION.toInt(),
+                    Character.START_PUNCTUATION.toInt(), Character.END_PUNCTUATION.toInt(),
+                    Character.INITIAL_QUOTE_PUNCTUATION.toInt(), Character.FINAL_QUOTE_PUNCTUATION.toInt(),
+                    Character.OTHER_PUNCTUATION.toInt(), Character.MATH_SYMBOL.toInt(),
+                    Character.CURRENCY_SYMBOL.toInt()
+                )
+            }
+        }
     }
 
     fun schema(mode: Mode): JSONObject {

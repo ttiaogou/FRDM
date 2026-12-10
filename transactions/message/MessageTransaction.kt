@@ -246,9 +246,7 @@ internal fun previewIncoming(
     return rows.lastOrNull()?.takeIf {
         it.direction == Direction.INCOMING &&
             it.rawText == preview &&
-            ((it.quality == Quality.VERIFIED &&
-                it.projectionCoverage == ProjectionCoverage.COMPLETE &&
-                it.qualifiedText() == preview) ||
+            (it.qualifiedText() != null ||
                 (it.kind == Kind.EMOJI && it.quality in setOf(Quality.NOT_TEXT, Quality.VERIFIED)))
     }
 }

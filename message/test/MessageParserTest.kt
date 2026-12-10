@@ -472,6 +472,14 @@ class MessageParserTest {
         assertEquals("你好", ContentSemantics.text("你\u200B好"))
         assertEquals("你好", ContentSemantics.text("你\r好"))
         assertEquals("？？？", ContentSemantics.text("？？？"))
+        // Unicode presentation facts, not a claim about the OCR model dictionary.
+        val textSymbols = "©™✂∑⌘‼"
+        assertEquals(textSymbols, ContentSemantics.text(textSymbols))
+        assertEquals(textSymbols, MessageParser.parse(page(listOf(row(text = textSymbols)))).rows.single().textProjection)
+        assertEquals("©", ContentSemantics.text("©\uFE0E"))
+        assertEquals("©", MessageParser.parse(page(listOf(row(text = "©\uFE0E")))).rows.single().textProjection)
+        assertEquals("", ContentSemantics.text("©\uFE0F😊👩‍🚀🇨🇳"))
+        assertEquals("A", ContentSemantics.text("🅰️"))
         assertEquals("你好", MessageParser.parse(page(listOf(row(text = "你\u200B好")))).rows.single().textProjection)
         assertEquals(listOf(ContentSemantics.Kind.TEXT, ContentSemantics.Kind.TEXT_LABEL,
             ContentSemantics.Kind.TEXT_LABEL, ContentSemantics.Kind.TEXT, ContentSemantics.Kind.EMOJI),
@@ -510,7 +518,15 @@ class MessageParserTest {
         assertEquals("你好", known.text)
         assertEquals("😊你好", known.tokens.joinToString("") { it.value })
         assertNull(project("e你好").text)
-        assertNull(project("你😊好").text)
+        assertEquals("你好", project("你😊好").text)
+        var reads = 0
+        val explicit = ContentSeparation.project(p,
+            listOf(line("你😊好", ScreenBounds(4, 6, 70, 30), 0.1f))) { reads++; null }
+        assertEquals("你好", explicit.text)
+        assertEquals(0, reads)
+        assertEquals(ProjectionStatus.PARTIAL, explicit.status)
+        assertEquals("你😊好", explicit.tokens.joinToString("") { it.value })
+        assertTrue(explicit.tokens.any { it.kind == TokenKind.EMOJI && !it.verified })
     }
 
     @Test fun separatedComponentsMustShareOneEdgeBandAndAllBeRepresented() {

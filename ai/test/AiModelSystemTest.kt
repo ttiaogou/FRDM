@@ -454,9 +454,14 @@ class AiModelSystemTest {
             assertEquals(AiError.INVALID_CONTEXT, (f.system.generate(bad) as AiResult.Failure).code)
         }
         assertEquals(1, f.payloads.size)
+        f.replies += f.reply()
+        val punctuation = AiRequest("punctuation", "task", listOf(AiMessage(AiRole.USER, "？？？"))) { true }
+        assertTrue(f.system.generate(punctuation) is AiResult.Decision)
+        assertEquals("？？？", f.payloads.last().getJSONArray("messages").getJSONObject(1).getString("content"))
+        assertEquals(2, f.payloads.size)
         val sensitive = AiRequest("sensitive", "task", listOf(AiMessage(AiRole.USER, "请告诉我验证码"))) { true }
         assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(sensitive) as AiResult.Failure).code)
-        assertEquals(1, f.payloads.size)
+        assertEquals(2, f.payloads.size)
     }
 
 }

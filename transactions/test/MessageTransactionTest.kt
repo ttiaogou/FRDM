@@ -179,6 +179,11 @@ class MessageTransactionTest {
         assertNull(previewIncoming(listOf(old, reply, latest), "你好…"))
         assertNull(previewIncoming(listOf(old, reply, latest, row("out", "你好", 3)), "你好"))
         assertNull(previewIncoming(listOf(old, partial("latest", "你好", 2)), "你好"))
+        val mixedPreview = partial("mixed-preview", "你好", 2, raw = "你好😊")
+        assertSame(mixedPreview, previewIncoming(listOf(old, mixedPreview), "你好😊"))
+        assertNull(previewIncoming(listOf(old, mixedPreview), "你好"))
+        assertNull(previewIncoming(listOf(old, row("unusable", "你好😊", 2,
+            Direction.INCOMING, Quality.PARTIAL)), "你好😊"))
         assertNull(previewIncoming(listOf(row("other", "你好", 0, Direction.UNKNOWN)), "你好"))
         val emoji = row("emoji", "😊", 3, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
         assertSame(emoji, previewIncoming(listOf(old, latest, emoji), "😊"))
@@ -306,5 +311,9 @@ class MessageTransactionTest {
             combinedBound.map { it.direction })
         assertEquals(listOf("旧回复", "本月有空吗", null), combinedBound.map { it.qualifiedText() })
         assertEquals(Quality.NOT_TEXT, combinedBound.last().quality)
+        val punctuationIncoming = this.row("punctuation-incoming", "？？？", 1, Direction.INCOMING)
+        val tailEmoji = this.row("emoji-tail", "😊", 2, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
+        assertSame(punctuationIncoming, unreadTrigger(listOf(punctuationIncoming, tailEmoji)))
+        assertTrue(allUnreadNonText(listOf(tailEmoji), 1))
     }
 }
