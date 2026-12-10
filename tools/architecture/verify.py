@@ -1052,11 +1052,7 @@ def independent_capability_boundary(root, paths):
             assert not re.search(r"com\.freedom\.ai\.(?:config|generation)\.", source), f"AI internal implementation bypass: {path}"
         if not path.startswith("conversation/"):
             if path != RUNTIME_HOST:
-                # The existing UI retention label consumes a constant, not the owner instance.
-                owner_refs = re.sub(r"\bConversationData\.HISTORY_RETENTION_DAYS\b", "", source)
-                if path in ai_ui:
-                    owner_refs = re.sub(r"^\s*import com\.freedom\.conversation\.api\.ConversationData\s*$", "", owner_refs, flags=re.M)
-                assert not re.search(r"\bConversationData\b", owner_refs), f"Conversation owner bypass: {path}"
+                assert not re.search(r"\bConversationData\b", source), f"Conversation owner bypass: {path}"
             if path not in {message_child, RUNTIME_HOST}:
                 assert not re.search(r"\bConversationReplies\b", source), f"Reply data capability bypass: {path}"
             if path != RUNTIME_HOST and not path.startswith("business/"):

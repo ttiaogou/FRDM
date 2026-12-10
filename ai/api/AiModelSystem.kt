@@ -125,8 +125,6 @@ class AiModelSystem internal constructor(
             return AiResult.Failure(AiError.CONFIG_STORAGE_FAILED)
         }
         if (!ready(snapshot)) return AiResult.Failure(AiError.NOT_CONFIGURED)
-        if (AiProtocol.blockedIncoming(snapshot.personalization.custom))
-            return AiResult.Failure(AiError.SAFETY_BLOCKED)
 
         fun validity(): AiError? {
             if (!active()) return AiError.CANCELLED

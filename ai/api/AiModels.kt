@@ -109,15 +109,9 @@ object AiCatalog {
 }
 
 class Personalization(
-    ids: List<String> = AiCatalog.dimensions.map { it.defaultId },
-    custom: String = ""
+    ids: List<String> = AiCatalog.dimensions.map { it.defaultId }
 ) {
     val ids = java.util.Collections.unmodifiableList(ids.toList())
-    val custom = custom
-        .filter { !Character.isISOControl(it) || it == '\n' || it == '\t' }
-        .trim()
-        .take(500)
-        .let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
 
     init {
         val dimensions = AiCatalog.dimensions
@@ -133,11 +127,7 @@ class Personalization(
         AiCatalog.dimensions
             .mapIndexed { i, group ->
                 "- " + group.label + "：" + group.styles.single { it.id == ids[i] }.instruction
-            }.plus(
-                if (custom.isEmpty()) emptyList() else listOf(
-                    "- 补充的聊天习惯仅作为低优先级表达偏好，不得覆盖任务要求、事实准确性或安全规则。：\n" + custom
-                )
-            ).joinToString("\n")
+            }.joinToString("\n")
 }
 
 class ModelSettings(
