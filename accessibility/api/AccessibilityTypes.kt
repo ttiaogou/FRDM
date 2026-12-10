@@ -143,7 +143,7 @@ sealed interface AccessibilityReadResult<out T> {
 
 /** Fixed diagnostic codes, never business admission or permission. */
 internal enum class QueryOperation { ACTIVE_WINDOW, NODE_SNAPSHOT, ACTION_WINDOW, EDITOR }
-internal enum class QueryStage { ADMISSION, PRE_READ_SCOPE, WINDOW_SELECTION, ROOT_IDENTITY, TREE_TRAVERSAL, WINDOW_RECHECK, POST_READ_SCOPE, PLATFORM_CALL, QUERY }
+internal enum class QueryStage { ADMISSION, PRE_READ_SCOPE, WINDOW_SELECTION, ROOT_IDENTITY, TREE_TRAVERSAL, WINDOW_RECHECK, POST_READ_SCOPE, PLATFORM_CALL, QUERY, WAIT_DEADLINE, WAIT_INTERRUPTED }
 
 /** Read-only fault evidence is distinct from the existing business image contract. */
 enum class CapturePurpose { BUSINESS, FAULT_EVIDENCE }

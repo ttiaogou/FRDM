@@ -189,6 +189,8 @@
         "missingNodeAndNormalEmptyValueRemainDistinct",
         "snapshotChildrenAreDetachedAndCannotBeMutated",
         "concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure",
+        "deadlineReturnsBeforePhysicalDrainAndDiscardsLateResult",
+        "interruptedWaitRevokesLateWorkWithoutReleasingPhysicalSlot",
         "foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot",
         "nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs",
         "editorHintIsNotDraftAndUnavailableTextIsNotInvented",

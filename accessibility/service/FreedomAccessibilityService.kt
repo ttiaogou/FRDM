@@ -326,17 +326,17 @@ class FreedomAccessibilityService : AccessibilityService() {
         ): AccessibilityReadResult<T> {
             fun reject(reason: ReadRejection, stage: QueryStage) =
                 AccessibilityReadResult.Rejected(reason, queryStage = stage.name.takeIf { queryOperation != null })
-            scope.rejection(authorization(context))?.let { return reject(it, QueryStage.ADMISSION) }
             if (Looper.myLooper() == Looper.getMainLooper())
                 return reject(ReadRejection.CALLER_THREAD, QueryStage.ADMISSION)
             val service = scope.owner ?: return reject(ReadRejection.DISCONNECTED, QueryStage.ADMISSION)
             val target = scope.target ?: return reject(ReadRejection.NOT_CONFIGURED, QueryStage.ADMISSION)
-            return queryAdmission.run(screenshotRequest) {
+            return queryAdmission.run(screenshotRequest) { withinDeadline ->
+                scope.rejection(authorization(context))?.let { return@run reject(it, QueryStage.ADMISSION) }
                 // The actual WindowQuery still checks topology, package and obstruction.
                 val revisionSource = if (topologyOnly) service.windowTopologyRevision else service.windowRevision
                 val revision = revisionSource.get()
                 val current = {
-                    connection.isCurrent(scope, AccessibilityAuthorization.GRANTED) &&
+                    withinDeadline() && connection.isCurrent(scope, AccessibilityAuthorization.GRANTED) &&
                         (purpose == CapturePurpose.FAULT_EVIDENCE ||
                             connection.snapshot().interruptCount == scope.interruptCount &&
                                 revisionSource.get() == revision)
@@ -432,7 +432,14 @@ class FreedomAccessibilityService : AccessibilityService() {
                 )
                 AccessibilityReadResult.Success(value)
             }
-            // Our own write can invalidate the revision. Preserve its receipt, never confirm text.
+            // A timed-out or interrupted caller must not consume a late receipt. A write
+            // may already have been admitted; conservatively retain its unknown outcome.
+            if (result is AccessibilityReadResult.Rejected &&
+                result.queryStage in setOf(QueryStage.WAIT_DEADLINE.name, QueryStage.WAIT_INTERRUPTED.name)
+            ) return if (operation is EditorOperation.Replace) EditorOutcome.Unknown
+                else EditorOutcome.Rejected(if (result.reason == ReadRejection.STALE)
+                    EditorOutcome.Reason.CANCELLED else EditorOutcome.Reason.UNAVAILABLE)
+            // A completed own write can invalidate the revision. Preserve its receipt, never confirm text.
             dispatched?.let { return it }
             return when (result) {
                 is AccessibilityReadResult.Success -> result.value

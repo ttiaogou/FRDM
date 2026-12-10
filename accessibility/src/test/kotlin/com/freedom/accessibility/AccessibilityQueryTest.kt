@@ -241,4 +241,90 @@ class AccessibilityQueryTest {
         assertEquals(null, editorActualText(false, null))
         assertEquals(null, editorActualText(false, "字".repeat(2001)))
     }
+
+    @Test fun deadlineReturnsBeforePhysicalDrainAndDiscardsLateResult() {
+        val admission = QueryAdmission(waitMillis = 150)
+        val entered = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val physicalEnded = CountDownLatch(1)
+        val lateAllowed = AtomicReference<Boolean>()
+        val result = AtomicReference<AccessibilityReadResult<Int>>()
+        val caller = Thread {
+            result.set(admission.run { current ->
+                entered.countDown()
+                try {
+                    check(drain.await(5, TimeUnit.SECONDS))
+                    lateAllowed.set(current())
+                    AccessibilityReadResult.Success(1)
+                } finally {
+                    physicalEnded.countDown()
+                }
+            })
+        }.apply { isDaemon = true; start() }
+        try {
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            caller.join(2000)
+            assertFalse("Caller must return while the platform call is still blocked", caller.isAlive)
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
+                result.get())
+            assertEquals(1L, physicalEnded.count)
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+                admission.run { error("No second physical query") })
+            assertEquals(AccessibilityReadResult.Success(2),
+                admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(2) })
+        } finally {
+            drain.countDown()
+            caller.join(3000)
+        }
+        assertTrue(physicalEnded.await(3, TimeUnit.SECONDS))
+        assertEquals(false, lateAllowed.get())
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        var fresh: AccessibilityReadResult<Int>
+        do {
+            fresh = admission.run { AccessibilityReadResult.Success(3) }
+            if (fresh is AccessibilityReadResult.Rejected) Thread.sleep(10)
+        } while (fresh is AccessibilityReadResult.Rejected && fresh.reason == ReadRejection.BUSY && System.nanoTime() < end)
+        assertEquals(AccessibilityReadResult.Success(3), fresh)
+    }
+
+    @Test fun interruptedWaitRevokesLateWorkWithoutReleasingPhysicalSlot() {
+        val admission = QueryAdmission(waitMillis = 5000)
+        val entered = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val ended = CountDownLatch(1)
+        val lateAllowed = AtomicReference<Boolean>()
+        val interrupted = AtomicReference<Boolean>()
+        val result = AtomicReference<AccessibilityReadResult<Int>>()
+        val caller = Thread {
+            result.set(admission.run { current ->
+                entered.countDown()
+                try {
+                    check(drain.await(5, TimeUnit.SECONDS))
+                    lateAllowed.set(current())
+                    AccessibilityReadResult.Success(1)
+                } finally {
+                    ended.countDown()
+                }
+            })
+            interrupted.set(Thread.currentThread().isInterrupted)
+        }.apply { isDaemon = true; start() }
+        try {
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            caller.interrupt()
+            caller.join(2000)
+            assertFalse(caller.isAlive)
+            assertEquals(true, interrupted.get())
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = "WAIT_INTERRUPTED"),
+                result.get())
+            assertEquals(1L, ended.count)
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+                admission.run { error("No second physical query") })
+        } finally {
+            drain.countDown()
+            caller.join(3000)
+        }
+        assertTrue(ended.await(3, TimeUnit.SECONDS))
+        assertEquals(false, lateAllowed.get())
+    }
+
 }

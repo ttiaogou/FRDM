@@ -1,8 +1,8 @@
 # Main 检查点
 
-## INPUT-01 分段输入链路专项（C CI_PASS / B候选 CI_PENDING）
+## INPUT-01 分段输入链路专项（C/B CI_PASS / A候选 CI_PENDING）
 - 正式候选 fix/input-01-convergence-20261209，Main 基线 `d9787769793c896f60e48848c4eaaad6a917ccfc` / CI 48451967945 success。实验分支不合并；D两组有效反证 CI 48453272054、48453288869：全删执行期间调度刷新破坏跨主业务及时撤权，否决。未证明原真机唯一根因。
-- C 原责任位置 InputExecution.enter 删除后续段写前重复独立 verify；底层 WindowQuery.accessEditor 保留实际文本精确比较、原首次及每段写后实际回读、分段与停留及取消语义不变。A03 原计数更新至 N+1，并增加下一段写前用户编辑拒绝及已写未核验 BUSY 安全停止断言，登记同步；C CI 48454800038 success。B 候选：原节点最后刷新和祖先查询移至最终授权之前；原 runtime 最终准入锁只保护状态，已准入编辑器调用占用原物理操作互斥槽直到实际返回；停止、撤权不等待，禁止新旧操作重叠，原回执关联原授权。A03 新增阻塞派发、停止/重启及迟到回执回归，CI_PENDING。A整体查询阻塞及D尚未完成，不合入Main，不交付APK。临时工作流只扩展候选分支触发；正式交付前恢复原工作流。真机 NOT_RUN。
+- C 原责任位置 InputExecution.enter 删除后续段写前重复独立 verify；底层 WindowQuery.accessEditor 保留实际文本精确比较、原首次及每段写后实际回读、分段与停留及取消语义不变。A03 原计数更新至 N+1，并增加下一段写前用户编辑拒绝及已写未核验 BUSY 安全停止断言，登记同步；C CI 48454800038 success。B 候选：原节点最后刷新和祖先查询移至最终授权之前；原 runtime 最终准入锁只保护状态，已准入编辑器调用占用原物理操作互斥槽直到实际返回；停止、撤权不等待，禁止新旧操作重叠，原回执关联原授权。A03 新增阻塞派发、停止/重启及迟到回执回归，CI_PENDING。B CI 48455886262 success。A候选：原 QueryAdmission 业务查询槽由进程单工作线程承载，外层1500ms等待期限沿用现有整页上限，原轻量50ms和整页遍历限制不变；实际调用及资源回收返回后才释放槽，等待超时/中断使原平台作用域失效，迟到结果不消费，写入结果保守UNKNOWN，不盲重试；真实已派发调用不能强行取消，截图通道保持。A04新增阻塞期限/中断/槽排空与迟到作用域回归，CI_PENDING。状态权限同步读取未纳入本次窗口/节点查询期限；D尚未完成，不合入Main，不交付APK。临时工作流只扩展候选分支触发；正式交付前恢复原工作流。真机 NOT_RUN。
 
 ## RUN-INTERRUPT-01 公共业务执行边界线程中断隔离（候选 CI_PASS / Main CI_PENDING）
 - Main 基线 `4c35d88d51f3dd1c8a693068a0b006956074c445` / CI 48437094632 success。真机导出 freedom-动态1(1).zip：原会话 seq1657 请求导航到附近，1659 派发、1661 导航回执完成，1674 MAIN_PAGE_CHANGED 释放旧权，1675 DRIVER_INVOCATION_ABORTED，1676 附近准入、1677 新调用开始，1678 FATAL UNCAUGHT_EXCEPTION / java.lang.InterruptedException（08:17:10.529 北京时间）；原崩溃栈 Thread.sleep → Navigation.read/confirmed/returnToComponent → DynamicBrowsingBusiness.finish/execute → PublicRuntimeImpl.driveAutomatic → ThreadPoolExecutor。仅登记脱敏事件锚点，不入库原始日志或节点。
