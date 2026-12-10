@@ -558,6 +558,7 @@
         "changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend",
         "actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText",
         "generationUsesCurrentAuthorizationNotCurrentConversationPage",
+        "originalDraftResumesThroughActualWorkerAndParentReceiptAfterRestart",
         "numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview",
         "directionUncertaintyCutsOffOnlyUnprovenPrefix"
       ]

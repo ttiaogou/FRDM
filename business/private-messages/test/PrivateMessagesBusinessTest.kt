@@ -344,12 +344,14 @@ class PrivateMessagesBusinessTest {
         val r = row(200, "历史", count = null)
         val hint = inbox(r).rows.single().hint
         val visit = VisitCheckpoint("private-messages", "com.immomo.momo", "history",
-            hint.nameKey, hint.rowKey, 2, "12345678")
+            hint.nameKey, hint.rowKey, 2, "12345678", replyTaskId = "original-reply")
         val records = listOf(visit)
         assertTrue(t.next(inbox(r, forward = false, backward = false), records) is Decision.Wait)
         val selected = t.next(inbox(r, forward = false, backward = false, version = 2, time = 1600), records) as Decision.Select
         assertTrue(selected.historical)
         assertEquals(visit, selected.visit)
+        assertEquals("original-reply", selected.visit?.replyTaskId)
+        assertEquals(2, selected.unreadCount)
         assertEquals(Unread.READ, selected.row.badge.status)
         assertTrue(t.returned(hint))
         assertEquals(Decision.Done, t.next(inbox(r, version = 4, time = 2800), records))
