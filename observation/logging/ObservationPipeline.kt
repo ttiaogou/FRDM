@@ -107,6 +107,8 @@ internal class ObservationPipeline(
     private var nodePending: PendingNode? = null
     private var nodeInFlight: PendingNode? = null
     private var nodeProcessingDrops = 0L
+    private var normalNodeSuperseded = 0L
+    private var normalLogRetired = 0L
     private var lossCheckpointRequested = false
     private val recent = ArrayDeque<Pair<ObservationEvent, Int>>()
     private val incidents = ObservationIncidents()
@@ -256,7 +258,7 @@ internal class ObservationPipeline(
                             record.cycle?.let {
                                 mapOf(
                                     "obs_cycle_kind" to it.kind, "obs_cycle_id" to it.id, "obs_cycle_phase" to it.phase.name,
-                                    "obs_cycle_loss" to (queueDrops + invalidInputs + internalFailures.get() + persistenceFailures + nodeProcessingDrops).toString()
+                                    "obs_cycle_loss" to (queueDrops + invalidInputs + internalFailures.get() + persistenceFailures + storageDrops + nodeProcessingDrops).toString()
                                 )
                             } ?: emptyMap()
                         ) + unknownContext
@@ -292,7 +294,7 @@ internal class ObservationPipeline(
                         nodeProcessingDrops++
                         return ObservationSubmission.Rejected(ObservationRejectReason.QUEUE_FULL)
                     }
-                    if (nodePending != null) nodeProcessingDrops++ else nodeAvailable.release()
+                    if (nodePending != null) normalNodeSuperseded++ else nodeAvailable.release()
                     nodePending = PendingNode(event, nodeEvidence)
                     sequence = nextSequence
                     accepted++
@@ -556,10 +558,12 @@ internal class ObservationPipeline(
     fun stats() =
         synchronized(lock) {
             val (evictions, retired, attachmentFailures) = store.retentionLosses()
+            val (normalHistoryRetired, incidentSceneRetired) = store.additionalRetentionCounts()
             ObservationStats(
                 accepted, processed, queue.size, queueHighWater, queueDrops, invalidInputs, internalFailures.get(),
                 persistenceFailures, storageDrops, recent.size, recentBytes, evictions, retired, attachmentFailures,
-                sceneProcessingDrops.get(), nodeProcessingDrops
+                sceneProcessingDrops.get(), nodeProcessingDrops, normalLogRetired,
+                normalHistoryRetired, normalNodeSuperseded, incidentSceneRetired, sessionId
             )
         }
 
@@ -826,9 +830,9 @@ internal class ObservationPipeline(
             ObservationStore.AppendResult.Written -> Unit
             ObservationStore.AppendResult.BudgetReached -> storageDrops += event.repeat?.count?.toLong() ?: 1L
             ObservationStore.AppendResult.Failed -> persistenceFailures += event.repeat?.count?.toLong() ?: 1L
-            is ObservationStore.AppendResult.Rolled -> storageDrops += result.droppedNormalEvents
+            is ObservationStore.AppendResult.Rolled -> normalLogRetired += result.droppedNormalEvents
             is ObservationStore.AppendResult.FailedAfterRoll -> {
-                storageDrops += result.droppedNormalEvents
+                normalLogRetired += result.droppedNormalEvents
                 persistenceFailures += event.repeat?.count?.toLong() ?: 1L
             }
         }

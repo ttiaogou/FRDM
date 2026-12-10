@@ -65,7 +65,12 @@ internal data class ObservationStats(
     val normalCycleRetired: Long = 0,
     val attachmentFailures: Long = 0,
     val sceneProcessingDrops: Long = 0,
-    val nodeProcessingDrops: Long = 0
+    val nodeProcessingDrops: Long = 0,
+    val normalLogRetired: Long = 0,
+    val normalHistoryRetired: Long = 0,
+    val normalNodeSuperseded: Long = 0,
+    val incidentSceneRetired: Long = 0,
+    val processSessionId: String? = null
 )
 
 internal enum class ObservationExitState { NORMAL, CRASH, UNKNOWN_EXIT, CORRUPT_TAIL, EMPTY, EVENT_FILE_MISSING, UNREADABLE }

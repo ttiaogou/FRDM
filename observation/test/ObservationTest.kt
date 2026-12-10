@@ -443,11 +443,16 @@ class ObservationTest {
         try {
             val first = page(1)
             assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1")
+            val start = observation.submit(record("round start").copy(correlation = scope,
+                cycle = ObservationCycle("private-messages", "root-1", ObservationCyclePhase.START))) as ObservationSubmission.Accepted
             val second = page(2)
             val latest = page(3)
-            val log = observation.submit(record("log after nodes")) as ObservationSubmission.Accepted
-            awaitProcessed(1)
-            assertEquals(1L, observation.stats().nodeProcessingDrops)
+            val log = observation.submit(record("log after nodes").copy(correlation = scope,
+                cycle = ObservationCycle("private-messages", "root-1", ObservationCyclePhase.COMPLETE))) as ObservationSubmission.Accepted
+            awaitProcessed(2)
+            assertEquals(0L, observation.stats().nodeProcessingDrops)
+            assertEquals(1L, observation.stats().normalNodeSuperseded)
             assertEquals(1L, calls.get())
             val done = CountDownLatch(1)
             val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
@@ -456,10 +461,12 @@ class ObservationTest {
             val archive = result.get()
             assertEquals(ObservationExportStatus.SUCCESS, archive.status)
             ZipFile(checkNotNull(archive.file)).use { zip ->
-                assertEquals(listOf(log.eventId), archiveLines(zip).map(ObservationCodec::decode).map { it.eventId })
+                val events = archiveLines(zip).map(ObservationCodec::decode)
+                assertEquals(listOf(start.eventId, log.eventId), events.map { it.eventId })
+                assertEquals("VALID", events.last().attributes["obs_cycle_commit"])
             }
             release.countDown()
-            awaitProcessed(3)
+            awaitProcessed(4)
             assertTrue(archive.confirmSaved())
             val retained = ObservationStore(root).snapshotSessions().flatMap { snap ->
                 snap.use { it.records().map { line -> line.event }.toList() }
@@ -2311,6 +2318,9 @@ class ObservationTest {
         producer.submit(record().copy(metric = ObservationMetric("duration", 500_000.0, "ns")))
         producer.close()
         assertTrue("producer writer did not terminate", producer.awaitTermination())
+        val priorSession = requireNotNull(producer.stats().processSessionId)
+        // A pre-G09 checkpoint retains its exact historical mixed semantics.
+        File(root, "sessions/$priorSession/losses.csv").writeText("0,54,0,0,0,98,0,0,0,29\n")
 
         val reader = Observation(root, FakeClock())
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
@@ -2338,6 +2348,18 @@ class ObservationTest {
             assertTrue(manifest.contains("sessionId"))
             assertTrue(manifest.contains("\"startupRecovery\""))
             assertTrue(manifest.contains("\"state\":\"NORMAL\""))
+            val json = com.google.gson.JsonParser.parseString(manifest).asJsonObject
+            assertEquals("CURRENT_PROCESS_AT_EXPORT_REQUEST", json["lostScope"].asString)
+            assertEquals(reader.stats().processSessionId, json["lostProcessSessionId"].asString)
+            assertEquals(0L, json["lost"].asJsonObject["invalidInputs"].asLong)
+            val history = json["sessions"].asJsonArray.map { it.asJsonObject }
+                .single { it["sessionId"].asString == priorSession }
+            assertEquals(1, history["lossCheckpointVersion"].asInt)
+            assertEquals("SESSION_CUMULATIVE_AT_LAST_CHECKPOINT", history["lossCheckpointScope"].asString)
+            assertEquals(listOf(0L,54L,0L,0L,0L,98L,0L,0L,0L,29L),
+                history["lossCheckpoint"].asJsonArray.map { it.asLong })
+            assertEquals(0L, json["retired"].asJsonObject["normalNodeSuperseded"].asLong)
+            assertFalse(json["lost"].asJsonObject.has("normalCycleRetired"))
         }
         assertTrue(archive.delete())
         reader.close()
@@ -2610,6 +2632,8 @@ class ObservationTest {
         assertEquals("1", lossColumns[7]) // attachmentFailures retains its existing column.
         assertEquals("0", lossColumns[8]) // sceneProcessingDrops
         assertEquals("0", lossColumns[9]) // nodeProcessingDrops
+        assertEquals(14, lossColumns.size)
+        assertEquals(listOf("0", "0", "0", "0"), lossColumns.drop(10))
         root.deleteRecursively()
     }
 
@@ -2777,6 +2801,88 @@ class ObservationTest {
         assertTrue(directory.walkTopDown().filter { it.isFile }.sumOf { it.length() } <= 16L * 1024 * 1024 + 4096)
         store.sealSession()
         root.deleteRecursively()
+    }
+
+    @Test fun faultCapacityPreservesFirstAndLatestSceneWithExplicitIntermediateRetirement() {
+        val root = Files.createTempDirectory("obs-same-incident-capacity").toFile()
+        try {
+            val store = ObservationStore(root)
+            val session = UUID.randomUUID().toString()
+            store.openSession(session)
+            val owner = ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64),
+                ObservationFailureClass.UNKNOWN, "PAGE_FAULT", firstSequence = 1,
+                firstWallTimeMillis = 1_700_000_000_000L)
+            val saved = (1L..5L).map { sequence ->
+                val bytes = ByteArray(4 * 1024 * 1024) { sequence.toByte() }
+                val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it) }
+                val item = ObservationAttachment("screenshot", "screenshot.jpg", "image/jpeg",
+                    bytes.size.toLong(), hash, AttachmentAvailability.AVAILABLE)
+                val event = ObservationEvent(1, UUID.randomUUID().toString(), session, sequence,
+                    1_700_000_000_000L + sequence, sequence, ObservationLevel.INFO, "runtime.foundation",
+                    "PAGE_FAULT_SCENE", ObservationResult.SUCCESS, null, "", ObservationCorrelation(),
+                    null, mapOf("scene_part" to "SCREENSHOT"), null,
+                    owner.copy(lastSequence = sequence), null, listOf(item))
+                val persisted = store.persistAttachments(event, mapOf("screenshot" to bytes))
+                assertEquals(AttachmentAvailability.AVAILABLE, persisted.attachments.single().availability)
+                assertTrue(store.append(persisted, false) is ObservationStore.AppendResult.Written)
+                persisted
+            }
+            val retained = retainedEvents(File(root, "sessions/$session"))
+            assertEquals(saved.map { it.eventId }, retained.map { it.eventId })
+            assertNotNull(store.readAttachment(saved.first(), "screenshot"))
+            assertNotNull(store.readAttachment(saved.last(), "screenshot"))
+            assertEquals(2L, store.additionalRetentionCounts().second)
+            assertEquals(0L, store.retentionLosses().first)
+            val retired = retained.filter { it.attachments.single().missingReason == "SCENE_RETENTION_LIMIT" }
+            assertEquals(2, retired.size)
+            for (event in retired) {
+                assertEquals(ObservationCaptureState.PARTIAL, event.incident?.captureState)
+                assertEquals(ObservationResult.SUCCESS, event.result)
+                assertEquals(saved.single { it.eventId == event.eventId }.attachments.single().sha256,
+                    event.attachments.single().sha256)
+                assertNull(store.readAttachment(event, "screenshot"))
+            }
+            assertTrue(File(root, "incidents").walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                <= 16L * 1024 * 1024 + 4096)
+            store.sealSession()
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun faultCapacityPrefersClosedArchivesBeforeOlderOpenArchive() {
+        val root = Files.createTempDirectory("obs-active-incident-capacity").toFile()
+        try {
+            val store = ObservationStore(root)
+            val session = UUID.randomUUID().toString()
+            store.openSession(session)
+            val saved = (1L..4L).map { sequence ->
+                val bytes = ByteArray(4 * 1024 * 1024) { sequence.toByte() }
+                val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it) }
+                val owner = ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64),
+                    ObservationFailureClass.UNKNOWN, "PAGE_FAULT",
+                    state = if (sequence == 2L) ObservationIncidentState.ENDED else ObservationIncidentState.OPEN,
+                    firstSequence = sequence, lastSequence = sequence,
+                    finishReason = if (sequence == 2L) "SOURCE_RECOVERED" else null,
+                    firstWallTimeMillis = 1_700_000_000_000L + sequence)
+                val item = ObservationAttachment("sample", "sample.bin", "application/octet-stream",
+                    bytes.size.toLong(), hash, AttachmentAvailability.AVAILABLE)
+                val event = ObservationEvent(1, UUID.randomUUID().toString(), session, sequence,
+                    1_700_000_000_000L + sequence, sequence, ObservationLevel.WARN, "runtime.foundation",
+                    "fault", ObservationResult.FAILURE, null, "", ObservationCorrelation(), null,
+                    emptyMap(), null, owner, null, listOf(item))
+                val persisted = store.persistAttachments(event, mapOf("sample" to bytes))
+                assertEquals(AttachmentAvailability.AVAILABLE, persisted.attachments.single().availability)
+                assertTrue(store.append(persisted, false) is ObservationStore.AppendResult.Written)
+                persisted
+            }
+            assertNotNull(store.readAttachment(saved[0], "sample"))
+            assertNull(store.readAttachment(saved[1], "sample"))
+            assertNotNull(store.readAttachment(saved[2], "sample"))
+            assertNotNull(store.readAttachment(saved[3], "sample"))
+            assertEquals(1L, store.retentionLosses().first)
+            store.sealSession()
+        } finally { root.deleteRecursively() }
     }
 
     @Test fun exportIncludesVerifiedAttachmentPayloadAndMarksDamagedReference() {

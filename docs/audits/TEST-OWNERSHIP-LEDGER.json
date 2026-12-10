@@ -154,6 +154,8 @@
         "failedRoundFreezesItsPriorAndSubsequentRecoveryFacts",
         "scopedProducerFactsShareOneCompletedRoundWithoutAbsorbingUnscopedOrLateEvents",
         "importantEvidenceRollsAndRetainsNewestAttachments",
+        "faultCapacityPreservesFirstAndLatestSceneWithExplicitIntermediateRetirement",
+        "faultCapacityPrefersClosedArchivesBeforeOlderOpenArchive",
         "exportIncludesVerifiedAttachmentPayloadAndMarksDamagedReference",
         "snapshotLengthAndAttachmentRetentionSurviveConcurrentAppendsAndHistoryPressure",
         "independentFaultArchivesUseFirstOccurrenceTimeAndSurviveProcessRestart",

@@ -210,7 +210,11 @@ internal class ObservationStore(
     private val snapshotPins = ConcurrentHashMap<String, Int>()
     private val retired = LinkedHashSet<File>()
 
+    // History eviction counts fault archives only. Normal rotation has a
+    // separate physical-part counter; current writes rejected remain losses.
     private val historyEvictions = AtomicLong()
+    private val normalHistoryRetired = AtomicLong()
+    private val incidentSceneRetired = AtomicLong()
 
     @Volatile private var cycleDrops = 0L
 
@@ -218,6 +222,8 @@ internal class ObservationStore(
     private var lastLossCheckpoint: String? = null
 
     fun retentionLosses(): Triple<Long, Long, Long> = Triple(historyEvictions.get(), cycleDrops, attachmentFailures.get())
+
+    fun additionalRetentionCounts(): Pair<Long, Long> = normalHistoryRetired.get() to incidentSceneRetired.get()
 
     /** Node persistence never acquires the log/archive monitor. Shared operations acquire
      * that monitor first and the node lock second. The callback must not enter log storage. */
@@ -356,12 +362,12 @@ internal class ObservationStore(
                 if (!deletePart(victim.file)) break
                 ordinary.remove(victim)
                 normalBytes -= victim.bytes
+                normalHistoryRetired.incrementAndGet()
             } else {
                 val sample = completedCycles.values.flatten().minByOrNull { it.lastModified() } ?: break
                 if (!retireCycle(sample)) break
                 completedCycles.values.forEach { it.remove(sample) }
             }
-            historyEvictions.incrementAndGet()
         }
         check(normalBytes <= NORMAL_BUDGET && normalLogPartCount() <= MAX_NORMAL_PARTS)
         pruneEmptyIncidents()
@@ -739,17 +745,118 @@ internal class ObservationStore(
     private fun incidentFiles(event: ObservationEvent): Set<File> =
         event.incident?.evidenceEventIds.orEmpty().mapNotNull(recentFiles::get).map { it.file }.toSet()
 
-    /** Independent incident directories are evicted as units, never by process count. */
-    private fun makeImportantRoom(incoming: Long, newPart: Boolean = false, protected: Set<File> = emptySet()): Boolean {
+    /** Prefer completed or interrupted historical archives. No separate live
+     * incident index: the latest persisted owner fact is authoritative here. */
+    private fun isOpenCurrentIncident(directory: File): Boolean {
+        val owner = readIncidentOwner(directory)?.trimEnd()?.split('\n') ?: return true
+        if (owner.size != 2) return true
+        if (owner[0] != current?.name) return false
+        var latest: ObservationEvent? = null
+        var corrupt = false
+        for (file in directory.listFiles().orEmpty().filter(::isPart)) {
+            Part(checkedFile(directory, file), file.length()).use { part ->
+                while (true) {
+                    val event = part.next(partSession(file), false, {}, { corrupt = true })?.event ?: break
+                    if (event.incident?.incidentId == owner[1] && event.sequence > (latest?.sequence ?: 0L))
+                        latest = event
+                }
+            }
+        }
+        return corrupt || latest?.incident?.state.let { it == null || it == ObservationIncidentState.OPEN }
+    }
+
+    /** Only under byte pressure, release an intermediate, exclusively owned
+     * scene payload. Preserve the event, its hash, first/latest scene per
+     * evidence kind, and all shared or pinned evidence. */
+    private fun retireIntermediateScene(directory: File): Boolean {
+        if (directory.listFiles().orEmpty().filter(::isPart).any(::pinnedPart)) return false
+        val scenes = ArrayList<Pair<File, ObservationEvent>>()
+        val references = HashMap<File, Int>()
+        // Resolve only this archive's own payloads, not every archive for each
+        // reference. Shared prior-node payloads must also count as owners.
+        fun ownedPayload(event: ObservationEvent, item: ObservationAttachment): File? {
+            if (event.eventType == "PAGE_SNAPSHOT" && item.attachmentId == "node-tree")
+                return snapshotPayload(directory, event, item).takeIf { it.isFile }
+            return sequenceOf(referencedNodeFile(directory, event, item),
+                attachmentFile(directory, event.eventId, item.attachmentId),
+                scenePayloadFile(directory, event, item)).filterNotNull().firstOrNull { it.isFile }
+        }
+        var corrupt = false
+        for (file in directory.listFiles().orEmpty().filter(::isPart)) {
+            var only: ObservationEvent? = null
+            var count = 0
+            Part(checkedFile(directory, file), file.length()).use { part ->
+                while (true) {
+                    val event = part.next(partSession(file), false, {}, { corrupt = true })?.event ?: break
+                    count++
+                    only = event
+                    event.attachments.filter { it.availability == AttachmentAvailability.AVAILABLE }.forEach { item ->
+                        val payload = ownedPayload(event, item)
+                        if (payload != null) references[payload] = (references[payload] ?: 0) + 1
+                    }
+                }
+            }
+            val event = only
+            if (count == 1 && event?.eventType == "PAGE_FAULT_SCENE" &&
+                event.attachments.any { it.availability == AttachmentAvailability.AVAILABLE })
+                scenes += file to event
+        }
+        if (corrupt) return false
+        val intermediate = scenes.groupBy { (_, event) -> event.attributes["scene_part"] ?: "COMBINED" }
+            .values.flatMap { group -> group.sortedBy { it.second.sequence }.drop(1).dropLast(1) }
+            .sortedBy { it.second.sequence }
+        for ((file, event) in intermediate) {
+            val released = event.attachments.mapNotNull { item ->
+                if (item.availability != AttachmentAvailability.AVAILABLE) null
+                else ownedPayload(event, item)?.takeIf { references[it] == 1 }
+                    ?.let { item.attachmentId to it }
+            }.toMap()
+            if (released.isEmpty()) continue
+            // Retention changes availability, not the original acquisition
+            // result or occurrence time. Keep that historical fact intact.
+            val updated = event.copy(
+                incident = event.incident?.copy(captureState = ObservationCaptureState.PARTIAL,
+                    missingReason = "SCENE_RETENTION_LIMIT"),
+                attachments = event.attachments.map { item ->
+                    if (item.attachmentId in released) item.copy(
+                        availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "SCENE_RETENTION_LIMIT")
+                    else item
+                })
+            val encoded = ObservationCodec.encodeLine(updated)
+            if (encoded.size - 1 > ObservationCodec.MAX_EVENT_BYTES) continue
+            writeMarker(file, String(encoded, Charsets.UTF_8))
+            recentFiles[event.eventId]?.bytes = file.length()
+            incidentSceneRetired.incrementAndGet()
+            val before = importantBytes + attachmentBytes
+            released.values.toSet().forEach { payload ->
+                if (!deleteUnreferencedPayload(payload)) attachmentFailures.incrementAndGet()
+            }
+            refreshUsage()
+            if (importantBytes + attachmentBytes < before) return true
+        }
+        return false
+    }
+
+    /** Independent incident directories are evicted as units, never by process count.
+     * Under pressure prefer closed archives, then intermediate payloads of the
+     * receiving archive, and only then other open archives. */
+    private fun makeImportantRoom(incoming: Long, newPart: Boolean = false,
+                                  protected: Set<File> = emptySet(), sceneOwner: File? = null): Boolean {
+        if (incoming > IMPORTANT_BUDGET) return false
         val protectedDirectories = protected.mapNotNull { it.parentFile }.toSet()
         fun fits() = importantBytes + attachmentBytes + incoming <= IMPORTANT_BUDGET &&
             faultFiles().size + (if (newPart) 1 else 0) <= MAX_FAULT_PARTS
         while (!fits()) {
-            val victim = incidentDirectories().filter { directory ->
+            val candidates = incidentDirectories().filter { directory ->
                 directory !in protectedDirectories &&
                     directory.listFiles().orEmpty().filter(::isPart).none(::pinnedPart) &&
                     directory.listFiles().orEmpty().any { isPart(it) || ATTACHMENT_FILE.matches(it.name) }
-            }.minByOrNull { it.name } ?: return false
+            }.sortedBy { it.name }
+            val closed = candidates.firstOrNull { !isOpenCurrentIncident(it) }
+            if (closed == null && sceneOwner != null &&
+                importantBytes + attachmentBytes + incoming > IMPORTANT_BUDGET &&
+                retireIntermediateScene(sceneOwner)) continue
+            val victim = closed ?: candidates.firstOrNull() ?: return false
             val children = victim.listFiles() ?: return false
             if (children.any { !it.isFile ||
                     (it.name != "incident.id" && !isPart(it) && !ATTACHMENT_FILE.matches(it.name)) ||
@@ -776,7 +883,7 @@ internal class ObservationStore(
             if (!deletePart(victim.file, pendingPayload)) return false
             nodeParts.remove(victim)
             nodeBytes -= victim.bytes
-            historyEvictions.incrementAndGet()
+            normalHistoryRetired.incrementAndGet()
         }
         return true
     }
@@ -793,7 +900,8 @@ internal class ObservationStore(
         val payload = listOf(
             stats.queueDrops, stats.invalidInputs, stats.internalFailures, stats.persistenceFailures,
             stats.storageDrops, stats.historyEvictions, stats.normalCycleRetired, stats.attachmentFailures,
-            stats.sceneProcessingDrops, stats.nodeProcessingDrops
+            stats.sceneProcessingDrops, stats.nodeProcessingDrops, stats.normalLogRetired,
+            stats.normalHistoryRetired, stats.normalNodeSuperseded, stats.incidentSceneRetired
         ).joinToString(",") + "\n"
         if (lastLossCheckpoint == payload) return
         val file = checkedFile(directory, File(directory, "losses.csv"))
@@ -910,7 +1018,8 @@ internal class ObservationStore(
                     if (!makeNodeRoom(incoming)) return@map missing("NODE_ROLLING_BUDGET")
                 } else if (normalPayload) {
                     if (!makeNormalEvidenceRoom(incoming)) return@map missing("ATTACHMENT_BUDGET")
-                } else if (!makeImportantRoom(incoming, protected = incidentFiles(event) + File(directory, "incident.id")) ||
+                } else if (!makeImportantRoom(incoming, protected = incidentFiles(event) + File(directory, "incident.id"),
+                        sceneOwner = directory.takeIf { event.eventType == "PAGE_FAULT_SCENE" }) ||
                     !makeRoom(incoming)) return@map missing("ATTACHMENT_BUDGET")
                 temporary = checkedFile(directory, File(directory, target.name + ".tmp"))
                 FileOutputStream(temporary).use { output ->
@@ -1156,7 +1265,7 @@ internal class ObservationStore(
                     .trim()
                     .split(',')
                     .map { it.toLong() }
-                    .takeIf { it.size in 8..10 && it.all { n -> n >= 0 } }
+                    .takeIf { (it.size in 8..10 || it.size == 14) && it.all { n -> n >= 0 } }
             }.getOrNull() else null
             snapshotPins[id] = (snapshotPins[id] ?: 0) + 1
             return SnapshotFile(id, parts, nodePayloads, File(directory, SEALED).isFile, losses) {
@@ -1250,7 +1359,7 @@ internal class ObservationStore(
             ordinary.remove(victim)
             normalBytes -= victim.bytes
             recentFiles.entries.removeAll { it.value === victim }
-            historyEvictions.incrementAndGet()
+            normalHistoryRetired.incrementAndGet()
             pruneEmptySessions()
         }
         return makeRoom(incoming, newPart = true)
