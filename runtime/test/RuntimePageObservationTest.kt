@@ -28,10 +28,23 @@ class RuntimePageObservationTest {
         val capturePurposes = CopyOnWriteArrayList<CapturePurpose>()
         val captureTargets = CopyOnWriteArrayList<WindowSnapshot>()
         val activeWindowQueries = AtomicInteger()
-        override fun captureWindow(expected: WindowSnapshot, expectedStatus: AccessibilityStatus, region: ScreenBounds,
-                                   purpose: CapturePurpose, isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> {
+        val faultWindowSelections = AtomicInteger()
+        override fun captureWindow(expected: WindowSnapshot?, expectedStatus: AccessibilityStatus, region: ScreenBounds?,
+                                   purpose: CapturePurpose, onWindowSelected: ((WindowSnapshot) -> Unit)?,
+                                   isCurrent: () -> Boolean): AccessibilityReadResult<WindowImage> {
+            val selected = if (purpose == CapturePurpose.FAULT_EVIDENCE) {
+                assertNull(expected)
+                assertNull(region)
+                faultWindowSelections.incrementAndGet()
+                failure?.let { return AccessibilityReadResult.Rejected(it, captureStage = CaptureStage.TARGET_WINDOW) }
+                window
+            } else {
+                assertNotNull(region)
+                requireNotNull(expected)
+            }
+            onWindowSelected?.invoke(selected)
             capturePurposes += purpose
-            captureTargets += expected
+            captureTargets += selected
             return captureCall?.invoke(isCurrent) ?: AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
         }
         val reads = AtomicInteger()
@@ -176,7 +189,8 @@ class RuntimePageObservationTest {
         assertNull(current.pageVersion)
         assertEquals(failure, current.screenshot)
         assertEquals(3, source.captureTargets.size)
-        assertEquals(3, source.activeWindowQueries.get())
+        assertEquals(3, source.faultWindowSelections.get())
+        assertEquals(0, source.activeWindowQueries.get())
         assertEquals(0, source.reads.get())
     }
 
@@ -218,14 +232,16 @@ class RuntimePageObservationTest {
         assertEquals(AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET,
             captureStage = CaptureStage.TARGET_WINDOW), foreign.screenshot)
         assertEquals(2, source.captureTargets.size)
-        assertEquals(4, source.activeWindowQueries.get())
+        assertEquals(4, source.faultWindowSelections.get())
+        assertEquals(0, source.activeWindowQueries.get())
         assertEquals(0, source.reads.get())
 
         source.state = source.state.copy(authorization = AccessibilityAuthorization.NOT_GRANTED)
         assertEquals(AccessibilityReadResult.Rejected(ReadRejection.NOT_AUTHORIZED,
             captureStage = CaptureStage.FAULT_SCOPE), source.readFaultScreenshot(context).screenshot)
         assertEquals(2, source.captureTargets.size)
-        assertEquals(4, source.activeWindowQueries.get())
+        assertEquals(4, source.faultWindowSelections.get())
+        assertEquals(0, source.activeWindowQueries.get())
     }
 
     @Test fun failedReadInvalidatesOldPageAndRecoversFromEvent() {

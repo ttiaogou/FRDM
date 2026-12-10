@@ -273,12 +273,15 @@ interface AccessibilityClient {
         guard: EditorDispatchGuard
     ): EditorOutcome = EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
 
-    /** Only the current runtime may request a bounded target-window image. */
+    /** One bounded platform image request. A business request supplies its exact
+     * window and region. Fault evidence selects the current configured target inside
+     * the same capture operation; the optional callback reports the selected window. */
     fun captureWindow(
-        expected: WindowSnapshot,
+        expected: WindowSnapshot?,
         expectedStatus: AccessibilityStatus,
-        region: ScreenBounds,
+        region: ScreenBounds?,
         purpose: CapturePurpose = CapturePurpose.BUSINESS,
+        onWindowSelected: ((WindowSnapshot) -> Unit)? = null,
         isCurrent: () -> Boolean
     ): AccessibilityReadResult<WindowImage> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
 
@@ -361,20 +364,15 @@ fun AccessibilityClient.readFaultScreenshot(
     }
     if (rejection != null) return missing(rejection)
     val purpose = CapturePurpose.FAULT_EVIDENCE
-    // Obtain the actual target once at capture time. A missing business page is
-    // not NO_WINDOW, and an unproven/foreign platform window is never captured.
-    val window = when (val current = activeWindow()) {
-        is AccessibilityReadResult.Success -> current.value
-        is AccessibilityReadResult.Partial -> return missing(current.reason, CaptureStage.TARGET_WINDOW)
-        is AccessibilityReadResult.Rejected -> return missing(current.reason, CaptureStage.TARGET_WINDOW)
-    }
-    if (window.packageName != started.target?.packageName)
-        return missing(ReadRejection.NOT_TARGET, CaptureStage.TARGET_WINDOW)
-    val delay = ((System.nanoTime() - context.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
+    // Target selection is part of the single capture operation, not a business
+    // query or a second pre-capture request. The callback carries facts only.
+    var window: WindowSnapshot? = null
+    var delay = ((System.nanoTime() - context.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
     val captured = try {
-        // The platform owner checks actual permission, connection and target at
-        // the capture boundary; no historical business write guard is supplied.
-        captureWindow(window, started, window.bounds, purpose) { true }
+        captureWindow(null, started, null, purpose, onWindowSelected = {
+            window = it
+            delay = ((System.nanoTime() - context.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
+        }) { true }
     } catch (_: RuntimeException) {
         AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
             captureStage = CaptureStage.PLATFORM_REQUEST)
@@ -391,7 +389,7 @@ fun AccessibilityClient.readFaultScreenshot(
         AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.POST_CAPTURE)
     }
     val exactPage = context.pageVersion?.takeIf {
-        scopeRetained && context.priorWindow == window &&
+        scopeRetained && window != null && context.priorWindow == window &&
             context.status?.sameCaptureScope(started, purpose) == true &&
             context.status?.windowRevision == started.windowRevision &&
             started.windowRevision == finished.windowRevision

@@ -331,7 +331,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 return reject(ReadRejection.CALLER_THREAD, QueryStage.ADMISSION)
             val service = scope.owner ?: return reject(ReadRejection.DISCONNECTED, QueryStage.ADMISSION)
             val target = scope.target ?: return reject(ReadRejection.NOT_CONFIGURED, QueryStage.ADMISSION)
-            return queryAdmission.run(screenshotRequest) {
+            return queryAdmission.run(screenshotRequest, purpose) {
                 // The actual WindowQuery still checks topology, package and obstruction.
                 val revisionSource = if (topologyOnly) service.windowTopologyRevision else service.windowRevision
                 val revision = revisionSource.get()
@@ -371,15 +371,17 @@ class FreedomAccessibilityService : AccessibilityService() {
             read(queryOperation = QueryOperation.NODE_SNAPSHOT) { it.nodeSnapshot(windowId, includeText) }
 
         override fun captureWindow(
-            expected: WindowSnapshot,
+            expected: WindowSnapshot?,
             expectedStatus: AccessibilityStatus,
-            region: ScreenBounds,
+            region: ScreenBounds?,
             purpose: CapturePurpose,
+            onWindowSelected: ((WindowSnapshot) -> Unit)?,
             isCurrent: () -> Boolean
         ): AccessibilityReadResult<WindowImage> {
             val start = status()
+            var selectedWindowId = expected?.windowId
             fun rejected(result: AccessibilityReadResult.Rejected) =
-                diagnostics.captureRejected(start, purpose, expected.windowId, result)
+                diagnostics.captureRejected(start, purpose, selectedWindowId, result)
             if (!start.sameCaptureScope(expectedStatus, purpose) || !isCurrent())
                 return rejected(AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION))
             // A topology notification alone does not establish loss of fault target scope.
@@ -388,7 +390,10 @@ class FreedomAccessibilityService : AccessibilityService() {
                 status().sameCaptureScope(expectedStatus, purpose) && isCurrent()
             var image: WindowImage? = null
             val result = read(purpose = purpose, screenshotRequest = true) { query ->
-                val value = query.captureWindow(expected, region, purpose, ::currentCaptureScope)
+                val value = query.captureWindow(expected, region, purpose, { window ->
+                    selectedWindowId = window.windowId
+                    onWindowSelected?.invoke(window)
+                }, ::currentCaptureScope)
                 if (value is AccessibilityReadResult.Success) image = value.value
                 value
             }

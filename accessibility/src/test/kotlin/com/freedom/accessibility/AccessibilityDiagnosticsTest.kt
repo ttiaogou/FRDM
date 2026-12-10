@@ -40,6 +40,10 @@ class AccessibilityDiagnosticsTest {
         assertEquals(2L, actual.connectionGeneration)
         assertEquals(3L, actual.configurationGeneration)
         assertFalse(actual.faultConfirmed)
+        val noTarget = AccessibilityReadResult.Rejected(ReadRejection.NO_WINDOW, captureStage = CaptureStage.TARGET_WINDOW)
+        assertSame(noTarget, diagnostics.captureRejected(scope, CapturePurpose.FAULT_EVIDENCE, null, noTarget))
+        assertNull(recorded.last().requestedWindowId)
+        assertEquals(CaptureStage.TARGET_WINDOW, recorded.last().captureStage)
         diagnostics.install { error("observer unavailable") }
         assertSame(rejection, diagnostics.captureRejected(scope, CapturePurpose.FAULT_EVIDENCE, 9, rejection))
     }

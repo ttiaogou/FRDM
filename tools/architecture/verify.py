@@ -613,8 +613,12 @@ def accessibility(root):
     screenshot_entry = api.split("fun AccessibilityClient.readFaultScreenshot(", 1)
     assert len(screenshot_entry) == 2, "Missing unique fault screenshot entry"
     fault_reader = screenshot_entry[1].split("object AccessibilityAccess", 1)[0]
-    assert len(re.findall(r"\bactiveWindow\s*\(", fault_reader)) == 1, "Fault screenshot must obtain the actual current target once"
-    assert not re.search(r"\b(?:nodeSnapshot|targetWindows)\s*\(", fault_reader), "Fault screenshot must not enumerate alternate windows or traverse a tree"
+    assert not re.search(r"\b(?:activeWindow|nodeSnapshot|targetWindows)\s*\(", fault_reader), "Fault screenshot must not acquire a separate business query or enumerate windows"
+    assert len(re.findall(r"\bcaptureWindow\s*\(", fault_reader)) == 1 and "captureWindow(null, started, null, purpose" in fault_reader, "Fault screenshot must select the current target inside the single capture request"
+    query = code_without_comments((root / ACC_QUERY).read_text(encoding="utf-8"))
+    capture = query.split("fun captureWindow(", 1)[1].split("fun nodeSnapshot(", 1)[0]
+    assert capture.count("activeWindow(recheck = false)") == 1 and capture.count("captureScreenshot(") == 1, "Fault target selection and shared platform capture must be a single operation"
+    assert "validateBefore = !faultEvidence" in capture and "checkObstructions = false" in capture, "Fresh target proof replaces redundant pre-check; action obstruction guard is not a screenshot gate"
     assert "context.priorWindow == window" in fault_reader and "context.pageVersion?.takeIf" in fault_reader, "Historical page identity must be proven separately"
     runtime = code_without_comments((root / RUNTIME_IMPL).read_text(encoding="utf-8"))
     assert "observationSceneContext" not in runtime, "Retired business approval for observation capture"
