@@ -1,5 +1,72 @@
 # Main 检查点
 
+## P4-08 整合候选 CI 通过后续接 Main 新成果（再次联合验证待执行）
+- 前次整合候选 67bd676aecba7689cab489583ca971cb5f345f8d，验证提交 4f8a9be7a2f42261b7277e4eeb6c156bea7ceadd，CI48610236130 success；架构、全量业务回归、双APK构建与发布检查通过，CodeQL 按原条件跳过；15处整合文件已回读核实，V01–V20证据界限与设备NOT_RUN不变。前次验证不代替新整合树CI。
+- 验证期间Main推进至 301a93aac1614656129452d179b82e9df0657dfb，CI48610748378 success；新增UI及其测试5文件，与P4变更无交集，原blob完整继承。双亲再整合，不修改其他生产代码或测试，不带入临时workflow，完整联合CI待验，Main尚未合入。
+
+## P4-08 全浏览专项三方整合及回归矩阵（候选 CI_PENDING / 设备 NOT_RUN）
+- 当前Main 35dd6c6f11808d58f299fc4275069465f4a7b898，CI48604872502 重跑 success（此前ObservationTest.kt:1140断言失败，未修改观测或降低保护）；P4正式候选 5dab724951a33717b96872a3aecfa0224f862223，P4-06 CI48604151046 success，P4-07仅审计登记；共同基线 d7f94b6b446755b4ae79c3a28ea0c7f0b5513ebd。Main独有18提交、P4独有7提交；双亲整合，11处P4非重叠blob原样继承、4处共享文件语义整合（ScreenBounds公共几何+Main repeatedObservation、检查点双方新记录、台账独立编号、登记双方测试增删）。规范、正式workflow及Main其他成果不变。
+- V01–V20逐项核对现有登记测试；以下为受控测试映射及证据边界，不代表本整合树CI或真机已经通过。复用原测试，不机械增加新文件。
+| 验收 | 原测试映射 | 证据边界 |
+|---|---|---|
+| V01 | DynamicFeedTest.nonDynamicRowsUseSwipeAtClickSlot；DynamicReadingTest.personalListUsesOnlyAvailableActionWithoutAddingSlots；NearbyPageTest.noProfileTargetUsesCurrentScrollOrWaitsUntilDeadline | 当前合法滑动 |
+| V02 | DynamicFeedTest.unscrollableFeedSelectsLegalCardAtSwipeSlot；DynamicReadingTest.personalListUsesOnlyAvailableActionWithoutAddingSlots；NearbyPageTest.unavailableForwardSwipeAllowsCurrentProfile | 当前合法点击 |
+| V03 | DynamicFeedTest.temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit；DynamicReadingTest.personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot；NearbyPageTest.noProfileTargetUsesCurrentScrollOrWaitsUntilDeadline | 等待/期限 |
+| V04 | NearbyPageTest.settledFailedSwipeDoesNotVetoCurrentProfile；DynamicFeedTest.settledScrollUsesCurrentUnchangedViewportForNextSlot | 历史结果非当前权限 |
+| V05 | NearbyPageTest.popupGeometryRestrictsOnlyVerifiedLocalRegions | 全遮挡及部分遮挡原目标不放行；部分余域触摸语义NOT_RUN |
+| V06 | NearbyPageTest.popupGeometryRestrictsOnlyVerifiedLocalRegions | 连续无遮挡滑动矩形 |
+| V07 | NearbyPageTest.popupCloseFailureAllowsSafeVisitAfterPhysicalDrain；popupDisappearanceOrUnavailableCloseAllowsScroll | 关闭失败及排空 |
+| V08 | NearbyPageTest.popupGeometryRestrictsOnlyVerifiedLocalRegions；GestureStandaloneTest.compiledTapAndSwipeStayInsideCallerSafeRectangles | 当前安全矩形及受控随机落点；真机NOT_RUN |
+| V09 | GestureStandaloneTest.compiledTapAndSwipeStayInsideCallerSafeRectangles；trajectoryBoundsIncludeControlPointsAndEveryStroke | 全轨迹约束 |
+| V10 | NearbyPageTest.popupGeometryRestrictsOnlyVerifiedLocalRegions（移动后旧目标失效）；RuntimeAuthorizationTest.finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt；RuntimePageObservationTest.coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes | 分层受控验证；真实浮窗选择至派发全链及无事件竞态NOT_RUN |
+| V11 | NearbyPageTest.popupCloseDoesNotOwnTheRoundDeadline；popupGeometryRestrictsOnlyVerifiedLocalRegions | 到期、遮挡及未排空保护 |
+| V12 | DynamicReadingTest.persistentDetailEntryAbsenceReturnsOnlyConfirmedParent；personalEntryMissingControlRechecksAndReturnsLocalFailure | 暂缺及持续缺失 |
+| V13 | DynamicReadingTest.commentImageMismatchReturnsWithoutReadingOrWaitingForOldIndex；personalUnexpectedParentReturnsFailureOnlyAfterPhysicalDrain；personalUnknownOrTransientParentDoesNotEndVisit；RuntimeAuthorizationTest.differentMainPageRevokesRootAndChildButUnknownPageDoesNot | 已知局部错误页与异主；实际误入未知/未证实目标页面及异常整链释放合同未闭合 |
+| V14 | DynamicReadingTest.personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot；persistentDetailEntryAbsenceReturnsOnlyConfirmedParent；PublicTransactionTest.unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl | 实际归还与未归还 |
+| V15 | NearbyPageTest.totalStayExpiresInsideChildWithoutAbortingIt；DynamicReadingTest.personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot | 父子独立期限 |
+| V16 | DynamicFeedTest.incidentViewportReplayUsesAvailableCardAfterSettledSwipe；incidentViewportWithNoHistoryUsesSameCurrentCardAndExpires；原P0–P3测试及两份原始结构投影 | 受控回放非设备复现 |
+| V17 | NearbyPageTest.oneSwipeOneChildAndRealReturnBeforeNextSwipe；RuntimeAuthorizationTest.closingNavigationRetainsOnlyDeclaredContinuationAndCompletesOnFreshDestination | 原交替及两段收尾 |
+| V18 | DynamicReadingTest.personalTabCountAndTerminalMarkersAreScopedToTheActualList；personalListBudgetIsLogarithmic；personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime；confirmedPersonalListExpiresWithoutLocalListGeometry | 真实标记及独立时钟 |
+| V19 | PublicTransactionTest.profileEntryUsesOwnedListAvatarWithoutConversationMessages；capturedProfileIdentityAndDynamicCompletionRemainIndependent；原私聊/招呼全量模块测试 | 共享调用、身份及发送保护；设备NOT_RUN |
+| V20 | RuntimeAuthorizationTest.stoppedOrRevokedChildrenCannotReturnOrReacquire；onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff；establishedChildGestureSurvivesContentButHandoffWaitsForPhysicalDrain；原架构硬门禁 | 撤权及物理互斥 |
+- 保留P4-04部分触摸与不可观测竞态、P4-06未知/错误页面异常整链退出合同、P3观测类名美元符号等独立缺口；所有设备行为NOT_RUN，不核销、不冒充正式APK设备验收。整合候选以现有完整CI验证，正式Main只采用无临时触发配置的提交。
+
+## P4-07 全浏览链路交叉核实与退役（静态复核 / P4-08整合待验 / 设备 NOT_RUN）
+- 基线 P4-06 57287ce17d150177db529015c688c9b1f5e569ea，验证提交 d3ca9769b352b434a00febcaef2c9d777d365bdc，CI48604151046 success（架构、全量业务回归、双APK构建、发布检查；CodeQL按配置跳过）。最新Main 35dd6c6f11808d58f299fc4275069465f4a7b898，双方共同基线 d7f94b6b，Main独有18提交、P4独有6提交。最终整合重新获取实际HEAD；共同修改的 AccessibilityTypes.kt 与3份治理登记逐项语义合并，Main 独立观测、运行层、UI、AI及其他成果不得覆盖。
+- 动态首页 DynamicBrowsingBusiness.advance/execute 仅持120–300秒总预算、时隙、当前卡片及直接子授权；DynamicFeed.regionsFor 的 shape 是选中行的新鲜目标证据，不再作为滚动进展或到期门禁，保留。P0–P3真实结构回归与原父页归还条件仍在；动态首页、个人动态的正向内容区域共享 DynamicContent，未发现需再复制识别或退役的旧滚动全局门禁。
+- 个人动态 PersonalDynamicTransaction.execute/finish 持自身活跃列表时钟及子访问结果，双动作择合法方、当前列表几何缺失不暂停已确认页面时间、真实详情独立计时；原动态数量门槛、终止标记、局部失败真实归还及P4-06意外父页失败出口保留。未知页面仍只读重检。
+- 附近 NearbyBrowseBusiness.execute/finish 持600–800秒总预算、preferProfile偏好、精确动作/排空及两段收尾；NearbyPage.read/target 保留人物原身份、安全几何与外层列表真实forward；已退役旧readyToSelect成功门禁、广告独占ComponentReturn、遮挡之外的全局阻塞。ScreenBounds.intersect/subtract 已收敛至现有公共坐标值类型，DynamicContent无旧扩展，其他业务复用；本轮不新增工具或通用状态。未证实部分遮挡剩余人行点击语义、真实触摸拦截及不可观测竞态仍NOT_RUN。
+- ProfileTransaction.execute/resultFor 持资料访问、ID及直接动态子授权；动态结果失败不伪造整体访问成功，独立已采集ID保留。ConversationTransaction.captureIdentity 仍以原source/目标、真实returnedToParent及当前授权接收资料结果；私聊列表头像入口不浏览个人动态，招呼按现行browsePersonalDynamics规则访问，二者主闭环及发送契约未改。FreedomApplication唯一注册和公共详情工厂在最新Main仍保持，相关三处业务/会话源码与候选blob一致。
+- DynamicReadingPage区分普通详情、图片、图片评论、视频的正向结构与安全控件；DynamicReadingTransaction持入口/已进入类型/阅读时钟/图片相邻序号/动作结果，视频直接进入原finish，不新增内容分类。P2评论图序不符只走原合法关闭，不能把同类结构本身当成准确内容ID；误入无法证明目标归属的页面没有新增写权限。DynamicText仍只读调用CaptureRuntime/OCR，不接管生命周期。
+- Navigation.read/confirmed/settledTransition/returnToComponent 使用当前叶授权、新鲜源/目的互斥、实际控件、真实回执及返回；运行层 reconcileLocked/currentPageStatus/completeChild/handoffOnPage/actionArea 持唯一授权、新鲜性、排空与异主交接，最新Main对应边界未变化。未知同应用页、非预期已知子页、非目标包不得猜测父页或盲目BACK；缺安全异常整链释放/延期合同及真实证据，P4-06剩余事项不核销，不新增超时。观测 reportPageFact 只发事实，最新Main Observation.kt classCode (L496,502)仍排除美元符号，P3类名缺失独立登记，不改观测。
+- 现有B03 DynamicFeedTest/DynamicReadingTest/NearbyPageTest/PublicTransactionTest，A03 RuntimeAuthorizationTest及B04 GestureStandaloneTest保留：P0–P3真实结构、双向合法作业、独立期限、局部遮挡及实际安全矩形、父子真实归还、异主/撤权/未排空、全轨迹安全、私聊/招呼共享调用契约；P4-08在最终整合树上复核全部适用门禁与V01–V20，设备证据缺口单列。P4-07未发现可安全独立追加退役的生产实现，本轮仅登记审计证据，不改生产、测试、规范或正式workflow，不重复施工。
+
+## P4-06 错误页面与异常事务退出（局部候选 CI_PASS / 设备 NOT_RUN）
+- 基线 P4-05 638f51cc059d124982b4c9e785ebb921c82e0725 CI48595202455 success；Main 14f5d40cef5fc809b8e5c41c91add591406ee7ee，后续统一整合。AGENTS、00及02/03/04/05/06/07/11/13/14/15、业务回归与持续治理规则已完整读取。
+- 已确认 PersonalDynamicTransaction.execute 已建立 plan 后遇原父资料页，旧分支仅暂停活跃时钟；复用 Navigation.confirmed 的新鲜同窗独占父页证据及 runtime.isPageCurrent/completeChild 的当前授权和物理排空保护，真实父页确认后 FAILED/returnedToParent=true，不提交返回手势，不计成功、不新增超时、状态或恢复机制。未知/暂态父页继续原重检。
+- DynamicReadingTransaction 已有真实源页异常失败收尾；ProfileTransaction 已有明确身份冲突与当前合法资料页返回；Nearby/Dynamic 根事务只使用已确认列表，runtime.handoffOnPage 对真实其他主业务入口撤销旧链，reconcileLocked 对服务/配置撤权，pendingAction 未排空限制动作及归还；非目标包返回 NOT_TARGET，保留受控等待。未知同应用页面与非预期已知但无法证明本次事务归属的子页没有安全自动返回合同；现有 completeChild(false) 不等于父权已真实归还，Nearby/Dynamic 回调要求 true。未知页面禁止写入及盲目 BACK；是否允许经过明确证据确认的异常整链延期/释放、何种页面可安全返回仍需用户决策及实际页面证据，不以任意时限或假成功解除占权。P4-06 尚未整体核销。
+- 现有 B03 DynamicReadingTest 新增 personalUnexpectedParentReturnsFailureOnlyAfterPhysicalDrain、personalUnknownOrTransientParentDoesNotEndVisit；受控当前页/授权模型，非真实设备。原测试不删减。实际未知错误页、物理排空和返回设备行为 NOT_RUN；候选 CI_PENDING。
+
+## P4-05 公共子事务入口与生命周期（候选 CI_PENDING / 设备 NOT_RUN）
+- P4-04候选5591ee203b7db3e150950e4cb9adf0b542c12995 CI48593245055 success；Main 14f5d40cef5fc809b8e5c41c91add591406ee7ee（并行观测成果保留，最终整合另验）。原已读规范保持不变；仅施工已授权子事务入口及归还。
+- PersonalDynamicTransaction入口tab或安全bounds暂缺、DynamicReadingTransaction入口regions为空时复用Navigation.confirmed已有确认；确认新鲜同窗口源页后再次取当前目标，恢复继续，仍不可用则本次局部FAILED并走原真实父页归还，目标变化null的原失败语义保留；未知页、查询失败、未排空动作不能据此核销。详情内部直接持有原Navigation及ActionStep代替仅转发的ComponentReturn；不改公共接口。
+- 个人动态消费详情返回前核实当前真实列表，资料事务消费动态返回前核实原sameProfile；原独立ID、MISSING、已授权子事务自身执行及父任务独立期限保留。附近及动态首页父调用方既有真实归还/失败消费条件已核对，不重复施工。重复未派发但几何有效的重检合同不改；未确认页面持续等待及实际错误归属走P4-06，不新增业务期限或补偿。
+- B03新增 persistentDetailEntryAbsenceReturnsOnlyConfirmedParent、personalEntryMissingControlRechecksAndReturnsLocalFailure；原目标改变及暂缺恢复用例使用首次与第二次观测不同的受控样本，原父权归还用例增加未知页不消费；设备NOT_RUN，候选CI_PENDING。
+
+## P4-04 附近悬浮弹窗局部安全与关闭自治（候选 CI_PASS / 设备 NOT_RUN）
+- P4-02/03候选ade98a1b39cd92f112313e930438e5fd60808e58 CI48590128447 success；Main d7f94b6b未变，规范与P4-01已读基线一致。重新取得原始“帮我找”弹窗(1).json，394节点，2026-12-05 14:24:48 +0800，SHA256 b025d9e19ff010ee392667f7e27a5dcae59ed40e11c2d4574925917cbb5ff71c；浮层[30,1310,690,1456]覆盖列表[0,156,720,1486]约10.1%，关闭[620,1353,680,1413]；真实列表含ACTION_SCROLL_FORWARD/BACKWARD，三条原正向人物候选不重叠。原始私人节点、坐标以外文本不入库。
+- 原两项纯矩形运算由动态扩展移至已有ScreenBounds公共坐标值类型、原实现删除及原动态调用迁移；不复制工具、不加模块依赖、不改架构检测。NearbyPage保持只读，已知当前浮层仅排除相交的人物原目标（部分重叠剩余语义无证据，整条局部不可用）、滑动取实际连续安全矩形；完全/未知遮挡不放行。顶部动态及底部首页控制按当前识别及实际遮挡判断。
+- 退役广告关闭独占ComponentReturn及关闭成功全局门禁；复用原物理PendingAction和精确ID、回执、实际排空及新页，连续观察同一浮层一次关闭尝试，未派发、仍存在、证据不全分别如实记录；无结构/文本匹配只记录当前未观察到组件，不推断回执证明关闭。保留原运行层授权、新鲜性、首段窗口修订及后续拓扑守卫、两段收尾及原期限。原手势编译器/校验器校验控制点与全部轨迹，不改算法。
+- 既有B03附近测试中新增四项、B04既有手势测试新增一项，台账同步；原弹窗全局禁止断言按用户批准语义迁移，保留未知遮挡及关闭定位、回执、真实子返回/收尾保护。缺真实截图、触摸拦截行为、部分重叠目标剩余点击语义、派发后不可观测无事件变化的实测，NOT_RUN；不伪造真机，后续独立事项继续。候选CI_PENDING。
+
+## P4-02/03 附近首页当前作业能力（候选 CI_PASS / 设备 NOT_RUN）
+- P4-01候选37927f1dc95787b5bec672fd9e28f093b9e9a53b CI48588886588 success；Main d7f94b6b未变，规范与P4-01已读版本无差异。原位置收敛 NearbyBrowseBusiness 和 NearbyPage，无新状态、算法、分类器、补偿或目录。历史已结算动作只影响偏好，不是点击许可；未排空、旧页、错误回执、真实子事务尚未归还继续原保护。单动作可用使用该方，无可用动作等待期限，不提前结束或延时。真实外层当前列表明确 forward=false 不提供向上滚动区域，null保留原scrollable判断，不改入场识别、弹窗门禁及两段收尾。新增B03四项并登记；原正常交替、期限内子事务自治、未决回执、两段导航断言保留。待CI，设备NOT_RUN；P4-04未开始。
+
+## P4-01 个人动态合法作业选择（候选 CI_PASS / 设备 NOT_RUN）
+- 基线 Main d7f94b6b446755b4ae79c3a28ea0c7f0b5513ebd，整合 CI48585755768 success，Main CI48587193206 success；AGENTS/00及02/03/04/05/06/07/11/13/14/15和业务回归、持续治理规范已完整读取。独立候选 fix/dynamic-page-progress-p4-20261210，不操作 PP-DEV，不修改规范、正式workflow或门禁。
+- PersonalDynamicTransaction.execute 在原时隙内以 PersonalFeed 当前正向安全区域及实际动作预算选择；双方可用保留原70/30计划偏好，单方可用执行该方，均不可用等待；无新算法、补偿状态、内容分类器、次数或时间。currentPageStatus/authorizeChild 已排除未决物理动作，继续复用原导航回执、子授权和真实归还。数量对数预算、独立活跃时钟、真实选中页、加载等待、两种真实结束标记不变。
+- 现有 B03 两个等待用例的夹具改为两种动作均不可用，保留原未派发、暂缺恢复、回执、子授权及归还断言；新增两项覆盖双向替代、局部失败真实返回、一次时隙及临近到期实际预算，归属同步。候选待 CI；设备 NOT_RUN。P4-02至08不在本批施工。
+
 ## RB-01–03 三批整合验证（整合 CI_PASS；Main 交付验证待核）
 
 - 整合候选 `39f060c631ed2d200bd58e6863b59503741e2428`，独立验证提交 `08409421de25e5705f3b8d2a6b600b315d306150`，CI [48604030981](https://github.com/ttiaogou/FRDM/actions/runs/48604030981) success：架构检测、全仓登记回归、真实编译边界、主程序及 OCR APK 构建/签名/证据及上传均通过；CodeQL 按原配置跳过。验证提交与整合候选仅工作流触发分支不同；正式交付沿用原 Main 工作流，生产/测试/资源与通过验证的候选一致。用户已授权合入，Main 自身 CI 待核，真机 NOT_RUN，不核销。
