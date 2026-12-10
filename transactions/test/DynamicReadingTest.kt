@@ -932,6 +932,8 @@ class DynamicReadingTest {
         h.parentSamples = 1
         h.advance()
         check(h.outcome == null && h.requests.size == submitted && h.selected)
+        // Re-establish the active-list clock before advancing to the original due slot.
+        h.advance()
         h.firstDue()
         h.advance()
         check(h.swipes() == 1 && h.outcome == null)
