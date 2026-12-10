@@ -369,8 +369,8 @@ class Observation internal constructor(
             attributes["capture_read_ms"] = readMillis.toString()
             attributes["scene_relation"] = when {
                 scene?.windowId == null -> "NOT_CAPTURED"
-                scene.pageVersion != null -> "SAME_OBSERVED_REVISION"
-                unknownEvent -> "CURRENT_TARGET_AFTER_UNKNOWN_EVENT"
+                scene.pageVersion != null && "page-${scene.pageVersion}" == correlation.pageIdentity -> "SAME_OBSERVED_REVISION"
+                original.nature == ObservationNature.UNKNOWN -> "CURRENT_TARGET_AFTER_UNKNOWN_EVENT"
                 original.eventType == "WAIT_OBSERVATION_THRESHOLD" -> "CURRENT_TARGET_AFTER_THRESHOLD"
                 prePreserved -> "CURRENT_TARGET_AFTER_ANOMALY"
                 else -> "CURRENT_TARGET_AFTER_FAULT"

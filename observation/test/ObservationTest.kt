@@ -1799,7 +1799,9 @@ class ObservationTest {
             release.countDown()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             fun scenes() = observation.recent().filter { it.eventType == "PAGE_PREPRESERVED_SCENE" }
-            while (scenes().size < 2 && System.nanoTime() < deadline) Thread.sleep(5)
+            while ((scenes().size < 2 || scenes().any { event ->
+                    event.attachments.any { it.missingReason == "PENDING_PERSISTENCE" }
+                }) && System.nanoTime() < deadline) Thread.sleep(5)
             val parts = scenes()
             assertEquals(2, parts.size)
             assertTrue(parts.all { it.correlation.parentEventId == anomaly.eventId &&
@@ -1809,6 +1811,7 @@ class ObservationTest {
             val screen = parts.single { it.attributes["scene_part"] == "SCREENSHOT" }
             assertEquals("window-8", tree.correlation.windowIdentity)
             assertEquals("page-5", tree.correlation.pageIdentity)
+            assertEquals("CURRENT_TARGET_AFTER_ANOMALY", tree.attributes["scene_relation"])
             assertEquals("BUDGET_NODES", tree.attributes["node_read"])
             assertEquals("7", tree.attributes["capture_start_revision"])
             assertEquals("8", tree.attributes["capture_end_revision"])
