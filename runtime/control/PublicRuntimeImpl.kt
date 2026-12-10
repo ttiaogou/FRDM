@@ -569,7 +569,7 @@ class PublicRuntimeImpl(
             } else if (synchronized(lock) {
                 currentRun(expected) &&
                     pendingAction?.reported != false &&
-                    ((page == null && (executing == null || businesses.size > 1)) ||
+                    ((page == null && executing == null) ||
                         (executing == null && lease == null && businesses.values.any { it.automatic } &&
                             page != null && System.nanoTime() / 1_000_000L - checkNotNull(page).capturedAtMillis >= retryDelays.last()))
             }) {
