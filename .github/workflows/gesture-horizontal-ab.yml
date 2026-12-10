@@ -39,12 +39,14 @@ jobs:
             bash -c 'set -uo pipefail;
             mkdir -p gesture-ab-results;
             adb logcat -G 16M;
+            adb shell input keyevent KEYCODE_WAKEUP;
+            adb shell wm dismiss-keyguard;
             adb logcat -c;
             status=0;
             gradle --no-daemon :gesture:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.freedom.application.gesture.HorizontalGestureAndroidTest || status=$?;
             adb logcat -d -v raw -s GestureAB:I > gesture-ab-results/trace.txt;
             sed -n "s/^HEADER,//p; s/^RESULT,//p" gesture-ab-results/trace.txt > gesture-ab-results/trials.csv;
-            if [ "$status" -ne 0 ]; then exit "$status"; fi;
+            if [ "$status" -ne 0 ]; then cat gesture-ab-results/trace.txt; exit "$status"; fi;
             grep -q "^COMPLETE,100$" gesture-ab-results/trace.txt'
       - name: Summarize paired observations
         run: |

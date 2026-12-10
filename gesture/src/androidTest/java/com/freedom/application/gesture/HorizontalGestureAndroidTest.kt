@@ -44,7 +44,13 @@ class PagingProbeService : AccessibilityService() {
     }
 
     override fun onServiceConnected() {
+        // Only observe the test APK's own fixture; no third-party page acquisition.
+        serviceInfo = serviceInfo.apply {
+            packageNames = arrayOf(packageName)
+            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
         connected = this
+        Log.i("GestureAB", "SERVICE,connected,package=$packageName,flags=${serviceInfo.flags}")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -56,11 +62,14 @@ class PagingProbeService : AccessibilityService() {
     }
 
     @Suppress("DEPRECATION")
-    fun fixtureIsForeground(packageName: String): Boolean {
-        val root = rootInActiveWindow ?: return false
-        return try { root.packageName?.toString() == packageName }
+    fun activeWindowPackage(): String? {
+        val root = rootInActiveWindow ?: return null
+        return try { root.packageName?.toString() }
         finally { root.recycle() }
     }
+
+    fun fixtureIsForeground(packageName: String): Boolean =
+        activeWindowPackage() == packageName
 }
 
 data class ProbeTouch(val action: Int, val timeMs: Long, val x: Float, val y: Float)
@@ -80,6 +89,7 @@ class PagingProbeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 27) setTurnScreenOn(true)
         pager = ViewPager(this).apply {
             id = View.generateViewId()
             adapter = object : PagerAdapter() {
@@ -166,6 +176,27 @@ class HorizontalGestureAndroidTest {
         assertTrue(label, predicate())
     }
 
+    private fun awaitFixture(page: PagingProbeActivity, service: PagingProbeService, timeoutMs: Long) {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        var previous: String? = null
+        do {
+            val active = service.activeWindowPackage()
+            val state = "resumed=${page.resumed},focused=${page.focused},active=$active,expected=${page.packageName},scroll=${page.scrollState}"
+            if (state != previous) {
+                Log.i(tag, "FOREGROUND,$state")
+                previous = state
+            }
+            if (page.resumed && page.focused && active == page.packageName &&
+                page.scrollState == ViewPager.SCROLL_STATE_IDLE) return
+            SystemClock.sleep(100)
+        } while (SystemClock.elapsedRealtime() < end)
+        Log.e(tag, "FOREGROUND_BLOCKED,$previous")
+        Log.i(tag, "WINDOW_DIAGNOSTIC," + shell("dumpsys window").lineSequence()
+            .filter { it.contains("mCurrentFocus=") || it.contains("mFocusedApp=") || it.contains("mShowingLockscreen=") }
+            .joinToString(" | "))
+        fail("fixture is not foreground: $previous")
+    }
+
     private fun <T> onMain(block: () -> T): T {
         val value = AtomicReference<T>()
         instrumentation.runOnMainSync { value.set(block()) }
@@ -188,10 +219,15 @@ class HorizontalGestureAndroidTest {
             shell("settings put secure accessibility_enabled 1")
             await("test accessibility service did not connect", 15_000) { PagingProbeService.connected != null }
             val service = requireNotNull(PagingProbeService.connected)
+            // UiAutomation must not suppress the fixture's accessibility service.
+            // Wake and dismiss the disposable emulator's lock screen before launching.
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+            Log.i(tag, "LAUNCH,context=${context.packageName},target=${instrumentation.targetContext.packageName}")
             val page = instrumentation.startActivitySync(Intent(context, PagingProbeActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as PagingProbeActivity
             activity = page
-            await("fixture is not foreground", 10_000) { page.focused && page.resumed && service.fixtureIsForeground(page.packageName) }
+            awaitFixture(page, service, 15_000)
             val (metrics, viewport) = onMain { page.geometry() }
             assertTrue(viewport.width > 600 && viewport.height > 500)
             val validator = GesturePolicyValidator { metrics }
@@ -218,9 +254,7 @@ class HorizontalGestureAndroidTest {
                             else listOf("B" to whole, "A" to split)
                         for ((group, spec) in groups) {
                             onMain { page.beginTrial() }
-                            await("fixture not ready", 3_000) {
-                                page.focused && page.resumed && page.scrollState == ViewPager.SCROLL_STATE_IDLE
-                            }
+                            awaitFixture(page, service, 3_000)
                             val terminal = AtomicReference<GestureCompletion?>()
                             val receiptTime = AtomicReference<Long>()
                             val done = CountDownLatch(1)
@@ -233,7 +267,10 @@ class HorizontalGestureAndroidTest {
                                 // Test-only safety boundary: exact fixture must stay in foreground,
                                 // original viewport/geometry is identical in both groups.
                                 if (!page.focused || !page.resumed || !service.fixtureIsForeground(page.packageName) ||
-                                    index != dispatchTimes.size) false
+                                    index != dispatchTimes.size) {
+                                    Log.w(tag, "GUARD_DENIED,$group,$direction,$seed,$index,resumed=${page.resumed},focused=${page.focused},active=${service.activeWindowPackage()}")
+                                    false
+                                }
                                 else {
                                     val at = SystemClock.uptimeMillis()
                                     action().also { if (it) dispatchTimes.add(at) }
