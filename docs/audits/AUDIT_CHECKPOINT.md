@@ -1,6 +1,7 @@
 # Main 检查点
 
 ## OBS-G01～G10 最终整合（CI_PENDING / T14_PENDING）
+- 首次整合 CI 48470444859 的架构组48项有2项失败：原门禁要求 faultNodes 显式用途分槽，整合时等价嵌套条件失去原锚点。恢复原四类显式单槽选择与共同CAS，业务槽仍由Main的期限线程实际排空释放，故障槽直接执行；未改检测、测试、安全或容量。复验待执行。
 - Main固定基线 `379b02605273befab216a4035fc56ad88ae91fe4`；候选 `ba9cfc8caf0a0d0dae3057d91e2454e1c76c1435`，共同祖先 `4c35d88d51f3dd1c8a693068a0b006956074c445`；G10 CI 48469246134 success。33个变更文件：18个观测独有，15个共同变更，保留Main INPUT-01及RUN-INTERRUPT-01。原规范、正式workflow、非观测业务保持；业务查询截止和故障独立采集并存，编辑器授权及原读写保护保留，测试登记合并。真机NOT_RUN，不核销；整合CI及T14待验。
 
 ## INPUT-01 分段输入链路专项（组合CI_PASS / Main CI_PENDING / 真机NOT_RUN）

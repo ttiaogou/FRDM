@@ -38,20 +38,20 @@ internal class QueryAdmission(private val waitMillis: Long = 1500L) {
     ): AccessibilityReadResult<T> {
         // Fault reads already run on the independent bounded evidence workers.
         // Never send them through the business deadline worker.
-        if (screenshotRequest || purpose == CapturePurpose.FAULT_EVIDENCE) {
-            val slot = when {
-                !screenshotRequest -> faultNodes
-                purpose == CapturePurpose.FAULT_EVIDENCE -> faultScreenshot
-                else -> screenshot
-            }
-            if (!slot.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+        val slot = when {
+            !screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes
+            !screenshotRequest -> business
+            purpose == CapturePurpose.FAULT_EVIDENCE -> faultScreenshot
+            else -> screenshot
+        }
+        if (!slot.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+        if (slot !== business) {
             return try {
                 block { true }
             } finally {
                 slot.set(false)
             }
         }
-        if (!business.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
         val start = System.nanoTime()
         val limit = TimeUnit.MILLISECONDS.toNanos(waitMillis)
         val abandoned = AtomicBoolean(false)
