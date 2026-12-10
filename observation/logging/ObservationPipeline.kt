@@ -159,6 +159,9 @@ internal class ObservationPipeline(
             // Wall time is source evidence, not event-order authority. Sample it before
             // taking the event monitor; a delayed clock read cannot hold other producers.
             val wallTime = clock.wallTimeMillis()
+            // Fault identity hashing and serialization read only the source fact.
+            // Neither the event queue nor the active Incident index is required.
+            val faultIdentity = incidents.prepare(record)
             synchronized(lock) {
                 if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
                 val originalContentSize = record.attachmentContents.values.sumOf { it.size.toLong() }
@@ -175,6 +178,12 @@ internal class ObservationPipeline(
                         }, attachmentContents = emptyMap())
                 } else record
                 val contentSize = record.attachmentContents.values.sumOf { it.size.toLong() }
+                // The ordinary source identity is already prepared. A payload
+                // downgrade can change the source fields; only recompute if
+                // it actually changed a declared fault (scene parts normally
+                // carry no fault declaration).
+                val identity = if (authorizedFaultEvidence && originalContentSize > contentSize)
+                    incidents.prepare(record) else faultIdentity
                 val fatal = record.faultClass == com.freedom.observation.event.ObservationFailureClass.CRASH &&
                     record.component == "app.uncaught" && record.eventType == "thread.uncaught"
                 val nature = record.nature
@@ -210,12 +219,12 @@ internal class ObservationPipeline(
                 var eventId = previous?.event?.eventId ?: UUID.randomUUID().toString()
                 val prior = if (nature == ObservationNature.FAULT || correlation.parentEventId != null)
                     timelineLocked() else emptyList()
-                var preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)
+                var preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior, identity)
                 if (previous != null && (preparedIncident.captureScene ||
                     preparedIncident.snapshot?.incidentId != previous.event.incident?.incidentId)) {
                     previous = null
                     eventId = UUID.randomUUID().toString()
-                    preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)
+                    preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior, identity)
                 }
                 if (nodeEvidence == null && ((previous == null && (queue.size >= eventCapacity + (if (fatal) 1 else 0) ||
                     (!highPriority && normalQueued >= normalCapacity))) ||

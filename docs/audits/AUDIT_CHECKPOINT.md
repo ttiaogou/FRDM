@@ -1,5 +1,11 @@
 # Main 检查点
 
+## P1-03C-1｜真实 Incident 签名计算脱离事件监视器（修复候选 / CI_PENDING）
+
+- 用户批准方案 A（内部序号和回执允许收敛，不增加队列或线程）。RED 788d9197551dfa769967fdd8db504836fffa591d CI 48642894967：job 149496997152 中 97 项观测测试仅 sourceStopDoesNotWaitForUnrelatedIncidentPreparation 失败（ObservationTest.kt:1003）；架构及 app/OCR 构建均通过。保留原失败测试及所有断言，不更改测试夹具。
+- 原 ObservationIncidents.prepare 内纯源端故障描述、稳定签名、范围、证据字段 JSON 与 SHA-256 在事件监视器内计算；本批由同一 Incident 组件原位拆出无状态 prepare(record) 阶段，调用移到原事件监视器外，关联/聚合继续消费该真实身份；没有重复算法。原事件容量、顺序、终止事实同批、节点冻结、接收返回与归档契约不改。仅经授权的场景载荷降级确实改变源事实时重新生成其身份；实际场景结果不声明源故障。
+- 本批针对真实 RED 阻塞点，未把故障计算放到后台，不能证明持运行权威锁的同一业务源已非阻塞。方案 A 完整接收回执及序号迁移仍待施工：必须处理未完成关联时的独立节点冻结和导出截点、合成结束事实排序、队列压力累计及真实拒收；禁止用新队列、线程或静默丢弃替代。候选独立验证分支，Main 不改，CI_PENDING，设备 NOT_RUN，不核销。
+
 ## P1-03C｜Incident 处理与源端接收隔离（反证候选 / CI_PENDING / 生产迁移待设计闭合）
 
 - P1-03B 0b01dff95dc2dd9acfed0b999eafba3f619d9a09 CI 48641445088 success；Main b14627ded6c42059cb5c490286135551d3e27013 未移动。保留已通过的 P1 分支；本独立 RED 分支仅验证真实关联处理阻塞，不改变生产实现或有效保护。原 B05 新增 sourceStopDoesNotWaitForUnrelatedIncidentPreparation，通过测试控制的只读 Map 在真实 ObservationIncidents.prepare 的证据签名计算中暂停，要求空余容量下独立 STOPPED 生产者在解除阻塞前返回且不得丢弃；随后核对两个真实事件及无队列丢弃。此为原实现反证夹具，若迁移改变数据脱离边界，后续必须以等效实际后台处理阻塞夹具保留失败边界。CI_PENDING，预期原实现 RED，不冒充通过。

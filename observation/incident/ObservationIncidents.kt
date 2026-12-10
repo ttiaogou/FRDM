@@ -73,12 +73,55 @@ internal class ObservationIncidents {
             else -> false
         }
 
+    /** Source-only fault identity. No active Incident state is read or changed. */
+    data class FaultIdentity(
+        val failure: ObservationException,
+        val signature: String,
+        val series: String?,
+        val scope: String?,
+        val evidenceKey: String
+    )
+
+    /** Prepare the expensive, source-only signature before taking the event monitor. */
+    fun prepare(record: ObservationRecord): FaultIdentity? {
+        // This descriptor is used only for the signature, not as a fictitious exception.
+        val failure = record.faultClass?.let { classification ->
+            record.exception?.copy(failureClass = classification)
+                ?: ObservationException(record.component, record.reason ?: record.eventType,
+                    classification, record.stage ?: record.eventType)
+        } ?: return null
+        val correlation = correlationKey(record.correlation)
+        val signature = ObservationException.stableSignature(failure)
+        // Continuity is declared by the source. Without it, use the exact
+        // operation identity and conservative evidence equality. A scene is
+        // evidence only, never proof that two distinct operations share a fault.
+        val c = record.correlation
+        val series = record.attributes["fault_series"]?.takeIf {
+            c.runId != null && c.generation != null
+        }
+        val scope = if (series != null) com.freedom.observation.event.ObservationCodec.encodeJson(listOf(
+            c.runId, c.generation, c.taskId, c.transactionId, series,
+            record.attributes["connection_generation"], record.attributes["configuration_generation"]
+        )) else correlation?.let { com.freedom.observation.event.ObservationCodec.encodeJson(
+            listOf(it, c.windowIdentity, c.pageIdentity)) }
+        val sceneFields = setOf("scene_state", "window_revision", "captured_elapsed_ms")
+        val evidenceKey = java.security.MessageDigest.getInstance("SHA-256").digest(
+            com.freedom.observation.event.ObservationCodec.encodeJson(listOf(
+                record.result.name, record.level.name, record.reason, record.message, record.stage, record.exception,
+                record.attributes.filterKeys { if (series != null) it !in sceneFields else it != "scene_state" }.toSortedMap(),
+                record.metric, record.attachments
+            )).toByteArray(Charsets.UTF_8)
+        ).joinToString("") { "%02x".format(it) }
+        return FaultIdentity(failure, signature, series, scope, evidenceKey)
+    }
+
     fun prepare(
         record: ObservationRecord,
         eventId: String,
         sequence: Long,
         wallTimeMillis: Long,
-        prior: List<ObservationEvent>
+        prior: List<ObservationEvent>,
+        identity: FaultIdentity?
     ): Prepared {
         // Without a source fault, a parent link or an active incident there is
         // no incident identity to resolve.
@@ -95,12 +138,7 @@ internal class ObservationIncidents {
                 ObservationCyclePhase.COMPLETE, ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT
             )
         ) return Prepared(null) {}
-        // This descriptor is used only for the signature, not as a fictitious exception.
-        val failure = record.faultClass?.let { classification ->
-            record.exception?.copy(failureClass = classification)
-                ?: ObservationException(record.component, record.reason ?: record.eventType,
-                    classification, record.stage ?: record.eventType)
-        }
+        val failure = identity?.failure
         val correlation = correlationKey(record.correlation)
         // Explicit provenance only. Shared scope is context, not proven causality.
         val prePreserved = record.eventType == "PAGE_PREPRESERVED_SCENE"
@@ -178,27 +216,11 @@ internal class ObservationIncidents {
                 if (ending) active.remove(item.key)
             }
         }
-        val signature = ObservationException.stableSignature(failure)
-        // Continuity is declared by the source. Without it, use the exact
-        // operation identity and conservative evidence equality. A scene is
-        // evidence only, never proof that two distinct operations share a fault.
-        val c = record.correlation
-        val series = record.attributes["fault_series"]?.takeIf {
-            c.runId != null && c.generation != null
-        }
-        val scope = if (series != null) com.freedom.observation.event.ObservationCodec.encodeJson(listOf(
-            c.runId, c.generation, c.taskId, c.transactionId, series,
-            record.attributes["connection_generation"], record.attributes["configuration_generation"]
-        )) else correlation?.let { com.freedom.observation.event.ObservationCodec.encodeJson(
-            listOf(it, c.windowIdentity, c.pageIdentity)) }
-        val sceneFields = setOf("scene_state", "window_revision", "captured_elapsed_ms")
-        val evidenceKey = java.security.MessageDigest.getInstance("SHA-256").digest(
-            com.freedom.observation.event.ObservationCodec.encodeJson(listOf(
-                record.result.name, record.level.name, record.reason, record.message, record.stage, record.exception,
-                record.attributes.filterKeys { if (series != null) it !in sceneFields else it != "scene_state" }.toSortedMap(),
-                record.metric, record.attachments
-            )).toByteArray(Charsets.UTF_8)
-        ).joinToString("") { "%02x".format(it) }
+        val fault = requireNotNull(identity)
+        val signature = fault.signature
+        val series = fault.series
+        val scope = fault.scope
+        val evidenceKey = fault.evidenceKey
         val key = scope?.let { "$it|${record.component}|${record.eventType}|$signature|$evidenceKey" }
             ?: "unique:$eventId"
         val existing = active[key]
