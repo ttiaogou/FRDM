@@ -662,6 +662,7 @@
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",
         "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
         "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime",
+        "confirmedPersonalListExpiresWithoutLocalListGeometry",
         "detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers",
         "imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable",
         "captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops",

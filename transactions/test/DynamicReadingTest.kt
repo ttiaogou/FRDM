@@ -699,6 +699,26 @@ class DynamicReadingTest {
         check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
     }
 
+    @Test fun confirmedPersonalListExpiresWithoutLocalListGeometry() {
+        val h = PersonalHarness(ListReadingAction.SWIPE)
+        h.advance()
+        check(h.selected && h.outcome == null)
+        h.hideList = true
+        val current = h.page()
+        check(PersonalFeed.matches(current) && PersonalFeed.read(current) == null)
+        h.firstDue()
+        h.advance()
+        check(h.selected && h.swipes() == 0 && h.grants == 0 && h.outcome == null)
+        h.now = 1000L + h.plan.totalMs - 1
+        h.advance()
+        check(h.selected && h.outcome == null)
+        h.now++
+        h.advance()
+        check(!h.selected && h.swipes() == 0 && h.grants == 0)
+        check(h.requests.size == 2)
+        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+    }
+
     @Test fun personalListBudgetIsLogarithmic() {
         val counts = listOf(11, 20, 50, 100, 500, 1000)
         val expected = listOf(10762L, 15545L, 22876L, 28421L, 41296L, 46841L)
