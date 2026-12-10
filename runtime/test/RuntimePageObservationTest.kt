@@ -459,7 +459,8 @@ class RuntimePageObservationTest {
             guard.execute {
                 when (operation) {
                     is EditorOperation.Replace -> {
-                        source.editorNode = original.copy(bounds = resized.bounds)
+                        source.editorNode = NodeSnapshot(resized.className, resized.viewId, null, null,
+                            resized.bounds, true, false, emptyList(), false, editable = true, enabled = true)
                         source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
                         armed.set(true)
                         EditorOutcome.Accepted
