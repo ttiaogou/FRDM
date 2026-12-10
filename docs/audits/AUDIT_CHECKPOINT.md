@@ -1,6 +1,16 @@
 # Main 检查点
 
-## P4-06 错误页面与异常事务退出（局部候选 CI_PENDING / 设备 NOT_RUN）
+## P4-07 全浏览链路交叉核实与退役（静态复核 / P4-08整合待验 / 设备 NOT_RUN）
+- 基线 P4-06 57287ce17d150177db529015c688c9b1f5e569ea，验证提交 d3ca9769b352b434a00febcaef2c9d777d365bdc，CI48604151046 success（架构、全量业务回归、双APK构建、发布检查；CodeQL按配置跳过）。最新Main 35dd6c6f11808d58f299fc4275069465f4a7b898，双方共同基线 d7f94b6b，Main独有18提交、P4独有6提交。最终整合重新获取实际HEAD；共同修改的 AccessibilityTypes.kt 与3份治理登记逐项语义合并，Main 独立观测、运行层、UI、AI及其他成果不得覆盖。
+- 动态首页 DynamicBrowsingBusiness.advance/execute 仅持120–300秒总预算、时隙、当前卡片及直接子授权；DynamicFeed.regionsFor 的 shape 是选中行的新鲜目标证据，不再作为滚动进展或到期门禁，保留。P0–P3真实结构回归与原父页归还条件仍在；动态首页、个人动态的正向内容区域共享 DynamicContent，未发现需再复制识别或退役的旧滚动全局门禁。
+- 个人动态 PersonalDynamicTransaction.execute/finish 持自身活跃列表时钟及子访问结果，双动作择合法方、当前列表几何缺失不暂停已确认页面时间、真实详情独立计时；原动态数量门槛、终止标记、局部失败真实归还及P4-06意外父页失败出口保留。未知页面仍只读重检。
+- 附近 NearbyBrowseBusiness.execute/finish 持600–800秒总预算、preferProfile偏好、精确动作/排空及两段收尾；NearbyPage.read/target 保留人物原身份、安全几何与外层列表真实forward；已退役旧readyToSelect成功门禁、广告独占ComponentReturn、遮挡之外的全局阻塞。ScreenBounds.intersect/subtract 已收敛至现有公共坐标值类型，DynamicContent无旧扩展，其他业务复用；本轮不新增工具或通用状态。未证实部分遮挡剩余人行点击语义、真实触摸拦截及不可观测竞态仍NOT_RUN。
+- ProfileTransaction.execute/resultFor 持资料访问、ID及直接动态子授权；动态结果失败不伪造整体访问成功，独立已采集ID保留。ConversationTransaction.captureIdentity 仍以原source/目标、真实returnedToParent及当前授权接收资料结果；私聊列表头像入口不浏览个人动态，招呼按现行browsePersonalDynamics规则访问，二者主闭环及发送契约未改。FreedomApplication唯一注册和公共详情工厂在最新Main仍保持，相关三处业务/会话源码与候选blob一致。
+- DynamicReadingPage区分普通详情、图片、图片评论、视频的正向结构与安全控件；DynamicReadingTransaction持入口/已进入类型/阅读时钟/图片相邻序号/动作结果，视频直接进入原finish，不新增内容分类。P2评论图序不符只走原合法关闭，不能把同类结构本身当成准确内容ID；误入无法证明目标归属的页面没有新增写权限。DynamicText仍只读调用CaptureRuntime/OCR，不接管生命周期。
+- Navigation.read/confirmed/settledTransition/returnToComponent 使用当前叶授权、新鲜源/目的互斥、实际控件、真实回执及返回；运行层 reconcileLocked/currentPageStatus/completeChild/handoffOnPage/actionArea 持唯一授权、新鲜性、排空与异主交接，最新Main对应边界未变化。未知同应用页、非预期已知子页、非目标包不得猜测父页或盲目BACK；缺安全异常整链释放/延期合同及真实证据，P4-06剩余事项不核销，不新增超时。观测 reportPageFact 只发事实，最新Main Observation.kt classCode (L496,502)仍排除美元符号，P3类名缺失独立登记，不改观测。
+- 现有B03 DynamicFeedTest/DynamicReadingTest/NearbyPageTest/PublicTransactionTest，A03 RuntimeAuthorizationTest及B04 GestureStandaloneTest保留：P0–P3真实结构、双向合法作业、独立期限、局部遮挡及实际安全矩形、父子真实归还、异主/撤权/未排空、全轨迹安全、私聊/招呼共享调用契约；P4-08在最终整合树上复核全部适用门禁与V01–V20，设备证据缺口单列。P4-07未发现可安全独立追加退役的生产实现，本轮仅登记审计证据，不改生产、测试、规范或正式workflow，不重复施工。
+
+## P4-06 错误页面与异常事务退出（局部候选 CI_PASS / 设备 NOT_RUN）
 - 基线 P4-05 638f51cc059d124982b4c9e785ebb921c82e0725 CI48595202455 success；Main 14f5d40cef5fc809b8e5c41c91add591406ee7ee，后续统一整合。AGENTS、00及02/03/04/05/06/07/11/13/14/15、业务回归与持续治理规则已完整读取。
 - 已确认 PersonalDynamicTransaction.execute 已建立 plan 后遇原父资料页，旧分支仅暂停活跃时钟；复用 Navigation.confirmed 的新鲜同窗独占父页证据及 runtime.isPageCurrent/completeChild 的当前授权和物理排空保护，真实父页确认后 FAILED/returnedToParent=true，不提交返回手势，不计成功、不新增超时、状态或恢复机制。未知/暂态父页继续原重检。
 - DynamicReadingTransaction 已有真实源页异常失败收尾；ProfileTransaction 已有明确身份冲突与当前合法资料页返回；Nearby/Dynamic 根事务只使用已确认列表，runtime.handoffOnPage 对真实其他主业务入口撤销旧链，reconcileLocked 对服务/配置撤权，pendingAction 未排空限制动作及归还；非目标包返回 NOT_TARGET，保留受控等待。未知同应用页面与非预期已知但无法证明本次事务归属的子页没有安全自动返回合同；现有 completeChild(false) 不等于父权已真实归还，Nearby/Dynamic 回调要求 true。未知页面禁止写入及盲目 BACK；是否允许经过明确证据确认的异常整链延期/释放、何种页面可安全返回仍需用户决策及实际页面证据，不以任意时限或假成功解除占权。P4-06 尚未整体核销。
