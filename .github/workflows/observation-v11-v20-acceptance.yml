@@ -11,8 +11,8 @@ permissions:
 
 jobs:
   android-emulator:
-    name: V11 and V20 on Android API 35 emulator
-    runs-on: ubuntu-latest
+    name: V11 and V20 on Android API 30 emulator
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout isolated test branch
         uses: actions/checkout@v4
@@ -35,9 +35,10 @@ jobs:
         id: instrumented
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 30
           arch: x86_64
           profile: pixel_2
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |
             set +e
@@ -76,7 +77,7 @@ jobs:
               summary.write(f"- Instrumentation step: **{os.environ['INSTRUMENTATION_OUTCOME']}**\n")
               summary.write(f"- Android instrumentation cases: {tests}; failures: {failures}; errors: {errors}; skipped: {skipped}\n")
               summary.write(f"- Candidate commit: `{os.environ['GITHUB_SHA']}`\n")
-              summary.write("- Device environment: GitHub Actions Android API 35 x86_64 emulator\n\n")
+              summary.write("- Device environment: GitHub Actions Ubuntu 22.04 Android API 30 x86_64 emulator\n\n")
               summary.write("### V20 producer timing samples\n\n")
               summary.write("See the uploaded `android-test-logcat.txt` for `V20_TIMING` samples and V11 bitmap hash.\n")
           PY
@@ -85,7 +86,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: observation-v11-v20-android-api35-${{ github.run_id }}-${{ github.run_attempt }}
+          name: observation-v11-v20-android-api30-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           retention-days: 30
           path: |
