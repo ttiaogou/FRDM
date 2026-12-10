@@ -245,7 +245,8 @@
         "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes",
         "automaticInputReadbackSharesScheduledCaptureAfterEditorResize",
         "activeBusinessMustStillObserveOtherMainPageBeforeBlockedStepReturns",
-        "joinedRefreshRejectsCaptureInvalidatedByNewRevision"
+        "joinedRefreshRejectsCaptureInvalidatedByNewRevision",
+        "refreshKeepsCurrentEvidenceUntilSuccessfulReplacement"
       ]
     },
     {

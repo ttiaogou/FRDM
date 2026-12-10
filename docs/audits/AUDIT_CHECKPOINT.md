@@ -1,5 +1,12 @@
 # Main 检查点
 
+## 公共页面证据职责第一批｜RUN-02 刷新起点退役候选（未闭合 / CI_PENDING / 设备 NOT_RUN）
+
+- 施工基线 `5e50058895187de3402cc553ba4262ae266146c0`，Main CI48665437697 success；已确认并行观测、阅读间隔成果均保留。仅临时候选分支施工，未授权正式推送 Main。
+- Q1职责：公共运行层拥有当前证据供应；发起新读取不是实际页面失效事实。Q2目的：原刷新先清空曾间接限制旧证据上的动作与新采样重叠。Q3必要性：保留现有范围、真实失败、修订、授权、写后失效及动作安全门禁；若读取期间实际物理写尚未回执或编辑器在途，不发布该次采样。Q4影响：单纯开始读取不再撤销全部下游的已有当前证据；真实失败仍由原路径处理，局部失败与只读消费边界待统一裁决。Q5简洁：仅原 capturePageOnce 收敛，不增状态、缓存、线程、重试或接口。
+- A04 新增 refreshKeepsCurrentEvidenceUntilSuccessfulReplacement；原 failedReadInvalidatesOldPageAndRecoversFromEvent、joinedRefreshRejectsCaptureInvalidatedByNewRevision 及授权/动作安全回归保持。候选 CI_PENDING；动作/编辑器并发组合、真机及 RUN-01、03、04 未闭合，不核销。候选工作流仅增加独立分支触发，禁止带入 Main。
+
+
 ## P2｜公共列表阅读计划连续主动等待上限15秒（正式合入 / Main CI_PENDING / 设备 NOT_RUN）
 
 - 基线 e4826192104f29f92dd30d3f3c08f3a44805e3c1，Main CI48659108130 success；用户明确授权15秒计划等待上限。实际 ReadingPolicy.listPlan 的动态首页120–300秒与个人动态 10000+8000*ln(count/10) 预算均使用1800/1000ms动作占用；原随机动作数下限1和全局有序随机 slack 允许首段、动作间、末段超长等待。详情 verticalPlan/imagePlan 与附近独立节律不在本次列表计划范围，不改。

@@ -893,8 +893,8 @@ class PublicRuntimeImpl(
                 // status/event reconciliation live, but do not compete for platform reads.
                 // UNKNOWN results still hold the write slot until physical drain.
                 if (editorInFlight || pendingAction?.reported == false) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
-                // Status reconciliation may already have invalidated the old evidence.
-                if (page != null) invalidateLocked()
+                // Starting an observation does not withdraw still-current evidence.
+                // Actual scope changes and failed observations retain their existing invalidation paths.
                 captureEpoch = evidenceEpoch
                 status to Triple(evidenceEpoch, businesses.values.any { it.needsPageText } || recipientsLocked().any { it.needsPageText }, subscription != null)
             }
@@ -928,6 +928,10 @@ class PublicRuntimeImpl(
                 if (after != before || afterWindow !is AccessibilityReadResult.Success ||
                     afterWindow.value != window || evidenceEpoch != capture.first || platform != before
                 ) return@synchronized null
+                // An operation may have acquired the existing evidence while this read was in flight.
+                // Do not publish a page sampled across an unresolved physical write interval.
+                if (editorInFlight || pendingAction?.reported == false)
+                    return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                 PageSnapshot(
                     ++version, expected, before.connectionGeneration, before.configurationGeneration,
                     window, System.nanoTime() / 1_000_000L, nodes, before.windowRevision, partial

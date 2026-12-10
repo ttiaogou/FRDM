@@ -609,6 +609,49 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun refreshKeepsCurrentEvidenceUntilSuccessfulReplacement() {
+        val source = Source()
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val entered = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                if (armed.compareAndSet(true, false)) {
+                    entered.countDown()
+                    check(drain.await(5, TimeUnit.SECONDS))
+                }
+                return source.activeWindow()
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val previous = consumer.pages.last()
+            armed.set(true)
+            val owner = Thread { result.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+            try {
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                assertTrue(runtime.isPageCurrent(lease, previous))
+                assertSame(previous, consumer.pages.last())
+                drain.countDown()
+                owner.join(5000)
+                assertFalse(owner.isAlive)
+                val replacement = (result.get() as AccessibilityReadResult.Success).value
+                assertTrue(replacement.version > previous.version)
+                assertSame(replacement, consumer.pages.last())
+                assertFalse(runtime.isPageCurrent(lease, previous))
+                assertTrue(runtime.isPageCurrent(lease, replacement))
+            } finally {
+                drain.countDown()
+                owner.join(5000)
+            }
+        }
+    }
+
     @Test fun joinedRefreshRejectsCaptureInvalidatedByNewRevision() {
         val source = Source()
         val armed = java.util.concurrent.atomic.AtomicBoolean(false)
