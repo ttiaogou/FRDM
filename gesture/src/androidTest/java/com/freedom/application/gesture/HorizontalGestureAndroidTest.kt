@@ -1,0 +1,286 @@
+package com.freedom.application.gesture
+
+import android.accessibilityservice.AccessibilityService
+import android.app.Activity
+import android.app.Instrumentation
+import android.app.UiAutomation
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.util.Log
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.viewpager.widget.PagerAdapter
+import androidx.viewpager.widget.ViewPager
+import com.freedom.adapters.accessibility.android.AndroidGestureDispatcher
+import com.freedom.core.accessibility.api.*
+import com.freedom.core.accessibility.gesture.*
+import com.freedom.gesture.api.GestureDispatchGuard
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.hypot
+import kotlin.random.Random
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Only installed in the temporary emulator test APK, never the production application. */
+class PagingProbeService : AccessibilityService() {
+    companion object {
+        @Volatile var connected: PagingProbeService? = null
+            private set
+    }
+
+    override fun onServiceConnected() {
+        connected = this
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onInterrupt() = Unit
+
+    override fun onDestroy() {
+        if (connected === this) connected = null
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    fun fixtureIsForeground(packageName: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        return try { root.packageName?.toString() == packageName }
+        finally { root.recycle() }
+    }
+}
+
+data class ProbeTouch(val action: Int, val timeMs: Long, val x: Float, val y: Float)
+
+class PagingProbeActivity : Activity() {
+    lateinit var pager: ViewPager
+        private set
+    @Volatile var focused = false
+        private set
+    @Volatile var resumed = false
+        private set
+    @Volatile var scrollState = ViewPager.SCROLL_STATE_IDLE
+        private set
+    private val touches = mutableListOf<ProbeTouch>()
+    private var recording = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        pager = ViewPager(this).apply {
+            id = View.generateViewId()
+            adapter = object : PagerAdapter() {
+                override fun getCount() = 5
+                override fun isViewFromObject(view: View, item: Any) = view === item
+                override fun instantiateItem(container: ViewGroup, position: Int): Any {
+                    val colors = intArrayOf(Color.RED, Color.GREEN, Color.BLUE, Color.CYAN, Color.MAGENTA)
+                    val page = TextView(container.context).apply {
+                        text = "Probe page ${position + 1}"
+                        gravity = android.view.Gravity.CENTER
+                        textSize = 24f
+                        setBackgroundColor(colors[position])
+                    }
+                    container.addView(page)
+                    return page
+                }
+                override fun destroyItem(container: ViewGroup, position: Int, item: Any) {
+                    container.removeView(item as View)
+                }
+            }
+            addOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
+                override fun onPageScrollStateChanged(state: Int) { scrollState = state }
+            })
+            setCurrentItem(2, false)
+        }
+        setContentView(pager)
+    }
+
+    override fun onResume() { super.onResume(); resumed = true }
+    override fun onPause() { resumed = false; super.onPause() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        focused = hasFocus
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (recording) {
+            for (i in 0 until event.historySize) {
+                touches += ProbeTouch(MotionEvent.ACTION_MOVE, event.getHistoricalEventTime(i),
+                    event.getHistoricalX(i), event.getHistoricalY(i))
+            }
+            touches += ProbeTouch(event.actionMasked, event.eventTime, event.x, event.y)
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    fun beginTrial() {
+        recording = false
+        pager.setCurrentItem(2, false)
+        touches.clear()
+        recording = true
+    }
+
+    fun endTrial(): Pair<Int, List<ProbeTouch>> {
+        recording = false
+        return pager.currentItem to touches.toList()
+    }
+
+    @Suppress("DEPRECATION")
+    internal fun geometry(): Pair<DisplayMetricsSnapshot, ScreenRect> {
+        val real = DisplayMetrics()
+        windowManager.defaultDisplay.getRealMetrics(real)
+        val location = IntArray(2)
+        pager.getLocationOnScreen(location)
+        return DisplayMetricsSnapshot(real.widthPixels, real.heightPixels, real.density,
+            windowManager.defaultDisplay.displayId) to ScreenRect(
+            location[0], location[1], location[0] + pager.width, location[1] + pager.height)
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+class HorizontalGestureAndroidTest {
+    private val tag = "GestureAB"
+    private val instrumentation: Instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    private fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation
+            .getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+            .executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+
+    private fun await(label: String, timeoutMs: Long, predicate: () -> Boolean) {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        while (!predicate() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(30)
+        assertTrue(label, predicate())
+    }
+
+    private fun <T> onMain(block: () -> T): T {
+        val value = AtomicReference<T>()
+        instrumentation.runOnMainSync { value.set(block()) }
+        return value.get()
+    }
+
+    @Test fun pairedHorizontalDispatchOnAndroid() {
+        // This fixture never operates a real third-party application or a real user device.
+        assertTrue("Emulator-only probe", Build.HARDWARE.contains("ranchu") ||
+            Build.HARDWARE.contains("goldfish") || Build.MODEL.contains("sdk_gphone"))
+        val context = instrumentation.context
+        val component = ComponentName(context, PagingProbeService::class.java).flattenToString()
+        val previousServices = shell("settings get secure enabled_accessibility_services")
+        val previousEnabled = shell("settings get secure accessibility_enabled")
+        assertTrue("Fresh emulator must not contain another enabled accessibility service",
+            previousServices == "null" || previousServices.isBlank() || previousServices == component)
+        var activity: PagingProbeActivity? = null
+        try {
+            shell("settings put secure enabled_accessibility_services $component")
+            shell("settings put secure accessibility_enabled 1")
+            await("test accessibility service did not connect", 15_000) { PagingProbeService.connected != null }
+            val service = requireNotNull(PagingProbeService.connected)
+            val page = instrumentation.startActivitySync(Intent(context, PagingProbeActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as PagingProbeActivity
+            activity = page
+            await("fixture is not foreground", 10_000) { page.focused && page.resumed && service.fixtureIsForeground(page.packageName) }
+            val (metrics, viewport) = onMain { page.geometry() }
+            assertTrue(viewport.width > 600 && viewport.height > 500)
+            val validator = GesturePolicyValidator { metrics }
+            Log.i(tag, "HEADER,group,seed,direction,planned_ms,submission,receipt,dispatch_to_receipt_ms,touch_ms,max_sample_gap_ms,max_stationary_gap_ms,down_count,up_count,cancel_count,expected_page,actual_page,flipped,dispatch_times_ms")
+            AndroidGestureDispatcher(service).use { adapter ->
+                for (direction in HorizontalPagingDirection.entries) {
+                    repeat(25) { seed ->
+                        val request = GestureIntentRequest("probe-$direction-$seed",
+                            GestureIntent.HorizontalPagingSwipe(viewport, direction),
+                            GestureExecutionContext(metrics.toGestureCoordinateContext()))
+                        val validated = validator.validateRequest(request) as GestureRequestValidationResult.Accepted
+                        val policy = requireNotNull(GesturePolicyManager(DefaultGesturePolicySettingsProvider, Random(seed)).select(request))
+                        val a = (GestureCommandCompiler({ metrics }, Random(seed))
+                            .compile(validated.request, policy) as GestureCommandCompilationResult.Compiled).command
+                        assertNull("Production A geometry is not approved", validator.validate(a))
+                        val split = a.gesture
+                        assertEquals(2, split.additionalStrokes.size)
+                        // B is strictly an experimental adapter input: its single stroke is
+                        // intentionally NOT a production-approved motion profile.
+                        val duration = split.durationMs + split.additionalStrokes.sumOf { it.durationMs }
+                        val whole = GestureSpec(split.commands + split.additionalStrokes.flatMap { it.commands.drop(1) }, duration)
+                        assertEquals(split.trajectoryBounds(), whole.trajectoryBounds())
+                        val groups = if (seed % 2 == 0) listOf("A" to split, "B" to whole)
+                            else listOf("B" to whole, "A" to split)
+                        for ((group, spec) in groups) {
+                            onMain { page.beginTrial() }
+                            await("fixture not ready", 3_000) {
+                                page.focused && page.resumed && page.scrollState == ViewPager.SCROLL_STATE_IDLE
+                            }
+                            val terminal = AtomicReference<GestureCompletion?>()
+                            val receiptTime = AtomicReference<Long>()
+                            val done = CountDownLatch(1)
+                            val dispatchTimes = java.util.concurrent.CopyOnWriteArrayList<Long>()
+                            val submit = adapter.dispatchGesture(spec, GestureResultListener {
+                                receiptTime.set(SystemClock.uptimeMillis())
+                                terminal.set(it)
+                                done.countDown()
+                            }, "$group-$direction-$seed", GestureDispatchGuard { index, action ->
+                                // Test-only safety boundary: exact fixture must stay in foreground,
+                                // original viewport/geometry is identical in both groups.
+                                if (!page.focused || !page.resumed || !service.fixtureIsForeground(page.packageName) ||
+                                    index != dispatchTimes.size) false
+                                else {
+                                    val at = SystemClock.uptimeMillis()
+                                    action().also { if (it) dispatchTimes.add(at) }
+                                }
+                            }) { }
+                            val received = submit == GestureSubmission.ACCEPTED && done.await(6, TimeUnit.SECONDS)
+                            if (received) {
+                                await("fixture never settled after receipt", 5_000) {
+                                    page.scrollState == ViewPager.SCROLL_STATE_IDLE
+                                }
+                                instrumentation.waitForIdleSync()
+                            }
+                            val (actual, trace) = onMain { page.endTrial() }
+                            val expected = if (direction == HorizontalPagingDirection.LEFT) 3 else 1
+                            val first = trace.firstOrNull { it.action == MotionEvent.ACTION_DOWN }
+                            val last = trace.lastOrNull { it.action == MotionEvent.ACTION_UP || it.action == MotionEvent.ACTION_CANCEL }
+                            val downCount = trace.count { it.action == MotionEvent.ACTION_DOWN }
+                            val upCount = trace.count { it.action == MotionEvent.ACTION_UP }
+                            val cancelCount = trace.count { it.action == MotionEvent.ACTION_CANCEL }
+                            val maxGap = trace.zipWithNext().maxOfOrNull { (x, y) -> y.timeMs - x.timeMs } ?: -1L
+                            val stationaryGap = trace.zipWithNext().filter { (x, y) ->
+                                hypot((y.x - x.x).toDouble(), (y.y - x.y).toDouble()) < 1.0
+                            }.maxOfOrNull { (x, y) -> y.timeMs - x.timeMs } ?: 0L
+                            val actualMs = if (received && dispatchTimes.isNotEmpty()) receiptTime.get() - dispatchTimes.first() else -1L
+                            val touchMs = if (first != null && last != null) last.timeMs - first.timeMs else -1L
+                            Log.i(tag, listOf("RESULT", group, seed, direction, duration, submit,
+                                terminal.get()?.name ?: "UNKNOWN", actualMs, touchMs, maxGap, stationaryGap,
+                                downCount, upCount, cancelCount, expected, actual, actual == expected,
+                                dispatchTimes.joinToString(";")).joinToString(","))
+                            trace.forEach { touch ->
+                                Log.i(tag, "TOUCH,$group,$seed,$direction,${touch.action},${touch.timeMs},${touch.x},${touch.y}")
+                            }
+                            assertTrue("No trustworthy terminal receipt; stop instead of overlapping another gesture", received)
+                            if (terminal.get() == GestureCompletion.COMPLETED) {
+                                assertEquals("accepted dispatch count", if (group == "A") 3 else 1, dispatchTimes.size)
+                            }
+                        }
+                    }
+                }
+            }
+            Log.i(tag, "COMPLETE,100")
+        } finally {
+            activity?.let { page -> onMain { page.finish() } }
+            if (previousServices == "null") shell("settings delete secure enabled_accessibility_services")
+            else shell("settings put secure enabled_accessibility_services '$previousServices'")
+            if (previousEnabled == "null") shell("settings delete secure accessibility_enabled")
+            else shell("settings put secure accessibility_enabled '$previousEnabled'")
+        }
+    }
+}

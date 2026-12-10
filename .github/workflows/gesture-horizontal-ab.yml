@@ -1,0 +1,76 @@
+name: Temporary horizontal gesture Android A-B
+on:
+  push:
+    branches: ['work/gesture-horizontal-ab-emulator-20261210']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run paired Android trials
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            mkdir -p gesture-ab-results
+            adb logcat -G 16M
+            adb logcat -c
+            set +e
+            gradle --no-daemon :gesture:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.freedom.application.gesture.HorizontalGestureAndroidTest
+            status=$?
+            adb logcat -d -v raw -s GestureAB:I > gesture-ab-results/trace.txt
+            sed -n 's/^HEADER,//p; s/^RESULT,//p' gesture-ab-results/trace.txt > gesture-ab-results/trials.csv
+            if [ "$status" -ne 0 ]; then exit "$status"; fi
+            grep -q '^COMPLETE,100$' gesture-ab-results/trace.txt
+      - name: Summarize paired observations
+        run: |
+          python3 - <<'PY'
+          import csv, statistics
+          from pathlib import Path
+          p=Path("gesture-ab-results")
+          rows=list(csv.DictReader((p/"trials.csv").open()))
+          assert len(rows)==100, f"Expected 100 trials, got {len(rows)}"
+          lines=["# Android emulator A/B — experimental fixture only", "", "|Group|Trials|Flips|Completed|Median callback ms|Median touch ms|Max event gap ms|", "|---|---:|---:|---:|---:|---:|---:|"]
+          for group in ("A","B"):
+              subset=[r for r in rows if r["group"]==group]
+              assert len(subset)==50
+              assert len({(r["direction"],r["seed"]) for r in subset})==50
+              callback=[int(r["dispatch_to_receipt_ms"]) for r in subset if int(r["dispatch_to_receipt_ms"])>=0]
+              touch=[int(r["touch_ms"]) for r in subset if int(r["touch_ms"])>=0]
+              lines.append(f'|{group}|{len(subset)}|{sum(r["flipped"]=="true" for r in subset)}|{sum(r["receipt"]=="COMPLETED" for r in subset)}|{statistics.median(callback) if callback else "NA"}|{statistics.median(touch) if touch else "NA"}|{max(int(r["max_sample_gap_ms"]) for r in subset)}|')
+          lines+=["", "A uses the existing compiler's three continued strokes; B is an experimental single stroke with the same geometry and nominal duration.", "This isolates the production Android dispatcher, not the full runtime authorization chain or any third-party app. A sample gap is not necessarily a stationary pause."]
+          (p/"summary.md").write_text("\n".join(lines)+"\n")
+          print("\n".join(lines))
+          PY
+          cat gesture-ab-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload experiment evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizontal-gesture-ab-evidence
+          path: |
+            gesture-ab-results/
+            gesture/build/outputs/androidTest-results/
+            gesture/build/reports/androidTests/
