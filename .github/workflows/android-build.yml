@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, work/ui-card-decoration-retirement-ci-20261210]
   workflow_dispatch:
 
 permissions:
