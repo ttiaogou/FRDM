@@ -35,6 +35,7 @@
         "queuedCancellationAndPlatformReceiptKeepExecutionSerial",
         "unknownReceiptKeepsPhysicalSlotUntilLateTerminalDrain",
         "trajectoryBoundsIncludeControlPointsAndEveryStroke",
+        "compiledTapAndSwipeStayInsideCallerSafeRectangles",
         "continuationGuardRejectsSkippedAndDuplicatePhysicalSegments"
       ]
     },
@@ -731,7 +732,11 @@
         "settledFailedSwipeDoesNotVetoCurrentProfile",
         "unavailableForwardSwipeAllowsCurrentProfile",
         "currentOuterListControlsForwardScrollWithoutChangingAdmission",
-        "noProfileTargetUsesCurrentScrollOrWaitsUntilDeadline"
+        "noProfileTargetUsesCurrentScrollOrWaitsUntilDeadline",
+        "popupGeometryRestrictsOnlyVerifiedLocalRegions",
+        "popupCloseFailureAllowsSafeVisitAfterPhysicalDrain",
+        "popupCloseDoesNotOwnTheRoundDeadline",
+        "popupDisappearanceOrUnavailableCloseAllowsScroll"
       ]
     }
   ],

@@ -5,8 +5,6 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.transactions.dynamic.dynamicContentRegions
 import com.freedom.transactions.dynamic.dynamicObstacles
-import com.freedom.transactions.dynamic.intersect
-import com.freedom.transactions.dynamic.subtract
 import com.freedom.transactions.dynamic.valid
 
 private const val MOMO = "com.immomo.momo"

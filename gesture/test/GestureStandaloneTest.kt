@@ -197,6 +197,34 @@ class GestureStandaloneTest {
         assertNull(GestureGeometryPolicy.sampleTapPoint(preferred, ScreenRect(220, 220, 221, 221), display))
     }
 
+    @Test fun compiledTapAndSwipeStayInsideCallerSafeRectangles() {
+        // An actual nearby popup projection: the caller's selected safe rectangles
+        // end before the obstacle, rather than using the whole list or row.
+        val target = ScreenRect(30, 347, 690, 523)
+        val viewport = ScreenRect(0, 156, 720, 1310)
+        val coordinates = GestureExecutionContext(metrics.toGestureCoordinateContext())
+        val validator = GesturePolicyValidator { metrics }
+        for ((intent, allowed) in listOf(
+            GestureIntent.Tap(target, target, 90L) to target,
+            GestureIntent.VerticalSwipe(viewport, VerticalSwipeDirection.UP, 520L) to viewport
+        )) {
+            var compiled = 0
+            repeat(32) { seed ->
+                val request = GestureIntentRequest("local-region", intent, coordinates)
+                val validated = validator.validateRequest(request) as GestureRequestValidationResult.Accepted
+                val decision = requireNotNull(GesturePolicyManager(DefaultGesturePolicySettingsProvider, Random(seed)).select(request))
+                val result = GestureCommandCompiler({ metrics }, Random(seed)).compile(validated.request, decision)
+                if (result is GestureCommandCompilationResult.Compiled) {
+                    compiled++
+                    val bounds = result.command.gesture.trajectoryBounds()
+                    assertTrue(bounds.left >= allowed.left && bounds.top >= allowed.top &&
+                        bounds.right <= allowed.right && bounds.bottom <= allowed.bottom)
+                }
+            }
+            assertTrue(compiled > 0)
+        }
+    }
+
     @Test fun verticalSwipeKeepsDirectionAndContinuousPointer() {
         val bounds = ScreenRect(100, 100, 980, 1820)
         for (direction in GestureGeometryPolicy.VerticalSwipeDirection.values()) {

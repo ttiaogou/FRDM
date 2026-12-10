@@ -70,7 +70,10 @@ class NearbyPageTest {
         forward: Boolean? = null,
         scrollable: Boolean = true,
         listVisible: Boolean = true,
-        listBounds: ScreenBounds = viewport
+        listBounds: ScreenBounds = viewport,
+        popupCloseEnabled: Boolean = true,
+        popupOffsetY: Int = 0,
+        popupTextAvailable: Boolean = true
     ): NodeSnapshot {
         val tabs = node("HorizontalScrollView", "tablayout_id", children = listOf(
             node("ViewGroup", children = listOf("动态", "附近", "AI小陌").map { tab(it, it == active) })
@@ -83,7 +86,7 @@ class NearbyPageTest {
         val listRoot = node("FrameLayout", "view_root", children = listOf(
             node("FrameLayout", children = listOf(node("ViewGroup",
                 children = if (listPresent) listOf(list) else emptyList())) +
-                if (popup) listOf(advertisement()) else emptyList())
+                if (popup) listOf(advertisement(popupCloseEnabled, popupOffsetY, popupTextAvailable)) else emptyList())
         ))
         val offscreen = node("FrameLayout", bounds = ScreenBounds(0, 0, 0, 1486), visible = false,
             children = listOf(node("RecyclerView", visible = false)))
@@ -100,23 +103,29 @@ class NearbyPageTest {
         return node("FrameLayout", children = listOf(home, bottom))
     }
 
-    private fun advertisement(closeEnabled: Boolean = true): NodeSnapshot {
-        val area = ScreenBounds(30, 1310, 690, 1456)
-        val close = ScreenBounds(620, 1353, 680, 1413)
+    private fun advertisement(
+        closeEnabled: Boolean = true,
+        offsetY: Int = 0,
+        textAvailable: Boolean = true
+    ): NodeSnapshot {
+        fun at(left: Int, top: Int, right: Int, bottom: Int) =
+            ScreenBounds(left, top + offsetY, right, bottom + offsetY)
+        val area = at(30, 1310, 690, 1456)
+        val close = at(620, 1353, 680, 1413)
         return node("FrameLayout", bounds = area, children = listOf(
             node("FrameLayout", bounds = area, clickable = true, children = listOf(
                 node("ImageView", bounds = area),
-                node("ViewGroup", bounds = ScreenBounds(30, 1310, 610, 1456), children = listOf(
-                    node("ImageView", bounds = ScreenBounds(50, 1333, 150, 1433)),
-                    node("ViewGroup", bounds = ScreenBounds(166, 1340, 466, 1425), children = listOf(
-                        node("TextView", text = "还没有找合适的？"),
-                        node("TextView", text = "小陌按你的偏好找人")
+                node("ViewGroup", bounds = at(30, 1310, 610, 1456), children = listOf(
+                    node("ImageView", bounds = at(50, 1333, 150, 1433)),
+                    node("ViewGroup", bounds = at(166, 1340, 466, 1425), children = listOf(
+                        node("TextView", text = "还没有找合适的？".takeIf { textAvailable }),
+                        node("TextView", text = "小陌按你的偏好找人".takeIf { textAvailable })
                     )),
-                    node("TextView", text = "帮我找", clickable = true,
-                        bounds = ScreenBounds(466, 1353, 610, 1413))
+                    node("TextView", text = "帮我找".takeIf { textAvailable }, clickable = true,
+                        bounds = at(466, 1353, 610, 1413))
                 )),
                 node("FrameLayout", bounds = close, clickable = true, enabled = closeEnabled,
-                    children = listOf(node("ImageView", bounds = ScreenBounds(634, 1367, 666, 1399))))
+                    children = listOf(node("ImageView", bounds = at(634, 1367, 666, 1399))))
             ))
         ))
     }
@@ -157,8 +166,11 @@ class NearbyPageTest {
             check(content.people == expected.map { (top, bottom) -> ScreenBounds(30, top, 690, bottom) })
         }
         val popup = checkNotNull(NearbyPage.read(page(nearby(rows = popupRows, popup = true))))
-        check(popup.people.isEmpty())
+        check(popup.people == listOf(ScreenBounds(30, 347, 690, 523), ScreenBounds(30, 523, 690, 699),
+            ScreenBounds(30, 1038, 690, 1214)))
         check(popup.advertisement?.close == ScreenBounds(620, 1353, 680, 1413))
+        check(popup.advertisement?.bounds == ScreenBounds(30, 1310, 690, 1456))
+        check(popup.scrollRegion == ScreenBounds(0, 156, 720, 1310))
     }
 
     @Test fun advertisementRequiresIndependentCloseAndActualDisappearance() {
@@ -170,6 +182,210 @@ class NearbyPageTest {
         val row = person(347,523)
         check(NearbyPage.advertisement(page(nearby(rows = listOf(row, malformed)))) == null)
         check(NearbyPage.advertisement(page(raw, partial = ReadRejection.BUDGET_NODES)) == null)
+    }
+
+    @Test fun popupGeometryRestrictsOnlyVerifiedLocalRegions() {
+        val rows = listOf(person(347,523), person(1200,1400), person(1320,1430))
+        val initial = page(nearby(rows = rows, popup = true, popupCloseEnabled = false))
+        val content = checkNotNull(NearbyPage.read(initial))
+        val bounds = ScreenBounds(30,347,690,523)
+        check(content.people == listOf(bounds))
+        val ad = checkNotNull(content.advertisement)
+        check(ad.close == null && ad.bounds == ScreenBounds(30,1310,690,1456))
+        check(content.scrollRegion == ScreenBounds(0,156,720,1310))
+        check(content.scrollRegion?.intersect(checkNotNull(ad.bounds)) == null)
+        check(NearbyPage.target(initial, bounds) != null)
+        val moved = page(nearby(rows = rows, popup = true, popupOffsetY = -960))
+        check(NearbyPage.target(moved, bounds) == null)
+        val unknown = page(nearby(rows = rows, popup = true, popupTextAvailable = false))
+        val uncertain = checkNotNull(NearbyPage.read(unknown))
+        check(uncertain.advertisement != null && uncertain.advertisement.bounds == null)
+        check(uncertain.people.isEmpty() && uncertain.scrollRegion == null)
+        check(NearbyPage.dynamicControl(unknown) == null)
+        check(NearbyPage.dynamicControl(initial) == ScreenBounds(10,56,126,156))
+        val top = page(nearby(popup = true, popupOffsetY = -1260))
+        check(NearbyPage.dynamicControl(top) == null)
+        val home = page(nearby(active = "动态", popup = true, popupOffsetY = 100))
+        check(NearbyPage.homeControl(home) == null)
+        check(NearbyPage.homeControl(page(nearby(active = "动态", popup = true))) ==
+            ScreenBounds(0,1486,144,1600))
+    }
+
+    @Test fun popupCloseFailureAllowsSafeVisitAfterPhysicalDrain() {
+        val root = nearby(rows = listOf(person(347,523)), popup = true, forward = false)
+        var snapshot = page(root)
+        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "popup-test")
+        var auth: ChildAuthorization? = null
+        var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
+        var target: ((PageSnapshot) -> ScreenBounds?)? = null
+        val requests = mutableListOf<GestureIntentRequest>()
+        val facts = mutableListOf<String>()
+        var grants = 0
+        var now = 0L
+        val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+            arrayOf(PublicRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "isCurrent" -> args[0] === (auth ?: lease)
+                "isPageCurrent" -> args[0] === (auth ?: lease) && args[1] === snapshot
+                "refreshPage" -> AccessibilityReadResult.Success(snapshot)
+                "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                "submitAction", "submitClosingNavigation" -> {
+                    check(args[0] === lease && args[1] == snapshot.version)
+                    val request = args[2] as GestureIntentRequest
+                    requests += request
+                    ActionResult.Submitted(request.id)
+                }
+                "reportPageFact" -> {
+                    check(args[0] === lease && args[2] == false)
+                    facts += args[1] as String
+                    Unit
+                }
+                "authorizeChild" -> {
+                    check(args[0] === lease && args[1] == snapshot.version && auth == null)
+                    val child = args[2] as ProfileVisitTransaction
+                    @Suppress("UNCHECKED_CAST")
+                    val consumer = args[3] as (ChildAuthorization, ChildResult) -> Unit
+                    callback = consumer
+                    grants++
+                    ChildAuthorization::class.java.getDeclaredConstructor(String::class.java, String::class.java,
+                        RuntimeGeneration::class.java, String::class.java, String::class.java, String::class.java)
+                        .newInstance(lease.token, child.id, lease.generation, lease.businessId, "popup-child", lease.rootTaskId)
+                        .also { auth = it }
+                }
+                else -> error("Unexpected runtime call: ${method.name}")
+            }
+        } as PublicRuntime
+        val business = NearbyBrowseBusiness(runtime, { _, locate ->
+            target = locate
+            object : ProfileVisitTransaction {
+                override val id = "test-profile"
+                override fun advance(auth: ChildAuthorization) = Unit
+            }
+        }, Random(1), { now })
+        business.execute(lease)
+        val close = requests.single()
+        check(close.description == "nearby-ad-close" && close.intent is GestureIntent.Tap)
+        val tap = close.intent as GestureIntent.Tap
+        check(tap.targetBounds.left == 620 && tap.targetBounds.top == 1353 &&
+            tap.targetBounds.right == 680 && tap.targetBounds.bottom == 1413)
+        business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
+            GestureResult(close.id, GestureStatus.UNKNOWN)))
+        snapshot = page(root).copy(version = 2L)
+        business.execute(lease)
+        check(grants == 0 && requests.size == 1)
+        business.onActionChannelReleased("wrong")
+        business.execute(lease)
+        check(grants == 0 && requests.size == 1)
+        business.onActionChannelReleased(close.id)
+        business.execute(lease)
+        check(grants == 1 && requests.size == 1)
+        check(facts == listOf("NEARBY_AD_STILL_PRESENT_AFTER_CLOSE"))
+        check(target?.invoke(snapshot) == ScreenBounds(30,347,690,523))
+        check(target?.invoke(page(nearby(rows = listOf(person(347,523)),
+            popup = true, popupOffsetY = -960))) == null)
+        val child = checkNotNull(auth)
+        now = 800_000L
+        business.execute(lease)
+        check(requests.size == 1)
+        auth = null
+        checkNotNull(callback)(child, ChildResult(ChildResult.Status.FAILED, true, "LOCAL_FAILURE"))
+        snapshot = page(root).copy(version = 3L)
+        business.execute(lease)
+        business.execute(lease)
+        check(requests.size == 2 && grants == 1 && requests.last().description == "nearby-close-dynamic")
+    }
+
+    @Test fun popupDisappearanceOrUnavailableCloseAllowsScroll() {
+        for (closeEnabled in listOf(false, true)) {
+            var snapshot = page(nearby(popup = true, popupCloseEnabled = closeEnabled))
+            val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+                RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "popup-scroll")
+            val requests = mutableListOf<GestureIntentRequest>()
+            val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+                arrayOf(PublicRuntime::class.java)) { _, method, args ->
+                when (method.name) {
+                    "isCurrent" -> args[0] === lease
+                    "isPageCurrent" -> args[0] === lease && args[1] === snapshot
+                    "refreshPage" -> AccessibilityReadResult.Success(snapshot)
+                    "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                    "submitAction" -> {
+                        requests += args[2] as GestureIntentRequest
+                        ActionResult.Submitted(requests.last().id)
+                    }
+                    else -> error("Unexpected runtime call: ${method.name}")
+                }
+            } as PublicRuntime
+            val business = NearbyBrowseBusiness(runtime, { _, _ -> error("No profile target") },
+                Random(42), { 0L })
+            business.execute(lease)
+            if (closeEnabled) {
+                val close = requests.single()
+                check(close.description == "nearby-ad-close")
+                business.onActionResult(RuntimeActionReceipt(lease, snapshot.version,
+                    GestureResult(close.id, GestureStatus.COMPLETED)))
+                snapshot = page(nearby()).copy(version = 2L)
+                check(NearbyPage.advertisement(snapshot) == null)
+                business.execute(lease)
+                check(requests.size == 2)
+            } else {
+                check(requests.size == 1)
+            }
+            val swipe = requests.last().intent as GestureIntent.VerticalSwipe
+            check(swipe.viewport.left == 0 && swipe.viewport.top == 156 &&
+                swipe.viewport.right == 720 && swipe.viewport.bottom == if (closeEnabled) 1486 else 1310)
+        }
+    }
+
+    @Test fun popupCloseDoesNotOwnTheRoundDeadline() {
+        for (status in listOf(GestureStatus.COMPLETED, GestureStatus.NOT_DISPATCHED, GestureStatus.UNKNOWN)) {
+            var snapshot = page(nearby(popup = true))
+            val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+                RuntimeGeneration::class.java, String::class.java).newInstance("nearby-browse", snapshot.generation, "popup-deadline")
+            var now = 0L
+            val requests = mutableListOf<GestureIntentRequest>()
+            val facts = mutableListOf<String>()
+            val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader,
+                arrayOf(PublicRuntime::class.java)) { _, method, args ->
+                when (method.name) {
+                    "isCurrent" -> args[0] === lease
+                    "isPageCurrent" -> args[0] === lease && args[1] === snapshot
+                    "refreshPage" -> AccessibilityReadResult.Success(snapshot)
+                    "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
+                    "submitAction", "submitClosingNavigation" -> {
+                        requests += args[2] as GestureIntentRequest
+                        ActionResult.Submitted(requests.last().id)
+                    }
+                    "reportPageFact" -> { facts += args[1] as String; Unit }
+                    else -> error("Unexpected runtime call: ${method.name}")
+                }
+            } as PublicRuntime
+            val business = NearbyBrowseBusiness(runtime, { _, _ -> error("No visit after expiry") },
+                Random(42), { now })
+            business.execute(lease)
+            val close = requests.single()
+            now = 800_000L
+            business.execute(lease)
+            check(requests.size == 1)
+            business.onActionResult(RuntimeActionReceipt(lease, snapshot.version, GestureResult(close.id, status)))
+            snapshot = page(nearby(popup = true, popupTextAvailable = false)).copy(version = 2L)
+            business.execute(lease)
+            check(requests.size == 1)
+            if (status == GestureStatus.UNKNOWN) {
+                check(facts.isEmpty())
+                business.onActionChannelReleased(close.id)
+                business.execute(lease)
+                check(requests.size == 1)
+            }
+            check(facts.single() == if (status == GestureStatus.NOT_DISPATCHED)
+                "NEARBY_AD_CLOSE_NOT_DISPATCHED" else "NEARBY_AD_CLOSE_UNCONFIRMED")
+            snapshot = page(nearby(popup = true, popupOffsetY = -1260)).copy(version = 3L)
+            business.execute(lease)
+            check(requests.size == 1)
+            snapshot = page(nearby(popup = true)).copy(version = 4L)
+            business.execute(lease)
+            check(requests.size == 2 && requests.last().description == "nearby-close-dynamic")
+        }
     }
 
     @Test fun oneSwipeOneChildAndRealReturnBeforeNextSwipe() = verifyVisit(false)
