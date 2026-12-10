@@ -222,13 +222,13 @@ class HomePage(
                 clipChildren = true
             }
             private val filterPage = vertical(context).apply {
-                addView(label(context, "筛选条件", 15f, android.R.color.white, true), marginParams(0, context.dp(12), 0, context.dp(4)))
+                addView(label(context, "筛选条件", 15f, android.R.color.white, true), marginParams(0, context.dp(4), 0, context.dp(4)))
                 addMetric(Field.ACTIVE, "分钟（0为不限）")
                 addMetric(Field.DISTANCE, "km（0为不限）")
                 addAgeRange()
             }
             private val greetingPage = vertical(context).apply {
-                addView(label(context, "招呼设置", 15f, android.R.color.white, true), marginParams(0, context.dp(12), 0, context.dp(4)))
+                addView(label(context, "招呼设置", 15f, android.R.color.white, true), marginParams(0, context.dp(4), 0, context.dp(4)))
                 addMetric(Field.ROUND_LIMIT, "人（0为全部合格未读）")
             }
             private val previous = label(context, "‹", 24f, UiColors.lime, gravity = Gravity.CENTER).apply {
@@ -254,8 +254,6 @@ class HomePage(
                 background = context.roundedBackground(context.color(UiColors.darkPanel), 14f)
                 clipToOutline = true
                 addView(horizontal(context).apply {
-                    addView(View(context).apply { setBackgroundColor(context.color(UiColors.lime)) },
-                        LayoutParams(context.dp(66), context.dp(3)))
                     addView(Space(context), LayoutParams(0, 1, 1f))
                     addView(previous, LayoutParams(context.dp(44), context.dp(44)))
                     addView(firstDot, LayoutParams(context.dp(14), context.dp(44)))

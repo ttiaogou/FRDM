@@ -13,9 +13,17 @@
 ## 本轮 OBS-03 / OBS-04 保留验证（既有组件 CI_PASS / 设备 NOT_RUN）
 - 基线 e3438370a42a8da9c736c42a3acb8d8f66f9df85；沿原 runNodeWriter/persistNodeEvent、store.withNodeStorage/appendNode、makeNodeRoom、retireRollingPart、accountAppend 核实独立节点线程、两锁及容量退役口径。既有 B05 rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes、normalLogAndNodePersistenceDoNotAcquireEachOthersStorageLock、nodeWriterRetainsLatestPendingWhileLogsContinueAndExportKeepsLateNode、ordinaryLogEvidencePressureCannotEvictRollingNodes、nodeCapacityPressureCannotEvictOrdinaryEvidenceAcrossRestart、archiveCapacityEvictsWholeRollingGroupRatherThanOlderCount 等在 CI48627156823 通过。不改生产代码或新增重复测试。16个序列缺口与原留存计数11+2、后续14+2相符，不虚构逐条淘汰身份；实际设备 CPU 影响未证实，保留独立编码。
  
-## 本轮 OBS-05 同一未知事件节点附件物理精简（候选 CI_PENDING / 设备 NOT_RUN）
+## 本轮 OBS-05 同一未知事件节点附件物理精简（独立 CI_PASS / 设备 NOT_RUN）
 - 真机动态归档 seq63 prior-node-tree 与 seq64 node-tree 字节数133794、SHA-256一致；实际旧路径按事件+附件ID保存两份，ZIP同样按附件ID命名。原 Store 复用既有内容哈希载荷：仅同会话、同真实未知父事件、同字节哈希及同物理归档所有者下两种JSON节点角色共享；原事件、附件ID及采集时序不合并，旧文件保持可读，无历史迁移。沿既有冻结、引用保护、容量记账、重启及导出确认清理处理共享载荷；跨归档所有者保留各自必要字节，不新增索引、线程或采集。Exporter 保留原分组，以相同父事件及内容标识统一两个节点角色的ZIP路径，截图和其他附件不变。
-- B05 独立缺口新增 unknownSceneNodeRolesShareBytesWithoutSharingArchiveOwnership，检查物理文件、同ZIP路径、原身份、部分冻结、跨所有者独立、重启及分批清理。既有普通节点和正式故障共享及滚动保护保持。候选全量CI待执行，OBS-06 隐私边界另行核实；Main 未合入。
+- B05 独立缺口新增 unknownSceneNodeRolesShareBytesWithoutSharingArchiveOwnership，检查物理文件、同ZIP路径、原身份、部分冻结、跨所有者独立、重启及分批清理。既有普通节点和正式故障共享及滚动保护保持。候选 `08c96e4ce334a3fefc6bc4c473c9f627d02cbb3f`，CI48633376330 success（架构、全模块测试及登记、双APK构建及发布检查通过，CodeQL按原配置跳过）。验证树 `96b6c16f9d666c7bb79389a2347905b774d06d34` 仅多临时workflow触发分支；Main未合入。
+
+## 本轮 OBS-06 隐私保护边界核实（源码核实 / 既有组件 CI_PASS / 设备 NOT_RUN）
+- `accessibility/capture/NodeCapture.kt:12-43,65-80`：目标包及窗口限定、文本显式授权、密码/可编辑/EditText/SET_TEXT及其子树拒读；`observation/api/Observation.kt:490-579`：原普通/现场/历史节点共用编码，排除已知敏感子树，`ObservationCodec.kt:400-414` 屏蔽已识别凭据、邮箱、电话及非法文本。正常标签与普通自由文本（可能含昵称、聊天内容）仍保留，不等于匿名化。结构化日志准入保留非敏感确认、敏感字段/值拒绝，异常不保存原始Throwable消息。
+- `ScreenshotCapture.kt:19-130` Android 14+指定窗口、11–13显示区域裁剪，实际授权/目标/范围校验；`FreedomApplication.kt:260-264,525-555` 仅确切旧树供遮盖，默认截图源不带旧树；`Observation.kt:329-355,583-624` 遮盖可见editable/password或可识别敏感文本节点，不匹配时仍按真实截图标识 UNREDACTED，部分树 KNOWN_FIELDS_PARTIAL。截图遮盖不等于全部敏感内容消除；仅由 EditText/SET_TEXT 识别但未标 editable/password 的节点，源端文本已排除，截图遮盖条件未直接覆盖此类标志，属于源码边界差异，未证实真机泄露。旧设备显示区域可能含其他窗口像素，来源如实标识但不保证其他账号/应用内容隔离；不扩大遮盖/采集/准入策略，后续需决策及设备验证。
+- `FreedomApplication.kt:255` 应用私有filesDir/observation，Manifest allowBackup=false，原文件并非观测专用加密；`ExportPreview.kt` 提示可能含目标应用内容，`MainActivity.kt:206-230,343-439` 用户选择SAF目的地、哈希回读后才确认消费；ZIP无独立加密，不保证用户所选目的地的后续保密。无自动网络上传路径在本轮核实的统一导出链路中。原保护测试 nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs、foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot、faultNodeTreePreservesLabelsHierarchyAndSensitiveFieldBoundary、unconfirmedPayloadAndSensitiveFieldsAreRejectedBeforeQueueing、exceptionCaptureClassifiesWithoutStoringThrowableMessageOrPath、authorizedAttachmentBytesAreVerifiedStoredAndBadHashIsNotAvailable、confirmedExportRemovesOnlySavedPrefixAndItsPayloads 等随 CI48633376330 通过。仅登记，不改生产代码、测试、规范；不声称全面脱敏或真机验收。OBS-07不纳入。
+
+## OBS-01–06 统一整合候选（CI_PENDING / 设备 NOT_RUN）
+- 最新 Main `a50c8c86386c2fbadbfa2279e8b81bf7337d7dc5`，共同基线 `33a5ae1920aee5bc2964adac76089b8230d5fc20`；Main独有变更仅 HomePage.kt（blob139e240543de8133a77c7841c15b2e57d06c595d），原blob继承，OBS-01–05代码/测试已通过独立CI，OBS-06仅登记边界。正式workflow及规范保持不变，整合CI待执行，Main未合入，不核销。
 
 ## AI-GEN-01 P1–P4 统一整合候选（CI_PENDING / 设备 NOT_RUN）
 - 最新 Main 基线 `f4c1fc7b299941dad21255b67cd4a2c11b37d24a`；P1候选 `d7bb5a5bd135b32ee2adf6cfde6cee4c25285172` CI48603246603、P2 `976678d45d842f06c548cedf277bd0ba1502e665` CI48605685496、P3 `aea5c1a29b4788b98ca74fe3840ab71074c6bf32` CI48606684313、P4 `c009a67e06d7db88efbfe90484d75d7eb28a0bd1` CI48608319367均success；上述独立验证不代替整合树验证。Main未改。最新Main独有15提交相对P1起点、10提交相对P2起点；9个非重叠源码/测试文件原blob继承；AI实现及AI测试逐行三方合并无重叠，测试登记保留Main全部现行用例，仅增加5项、迁移1项旧页面取消契约；治理记录原位更新。正式workflow、规范及其他Main成果不变。
