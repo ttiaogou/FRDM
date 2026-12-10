@@ -147,7 +147,7 @@ data class ObservationRecord(
             faultClass != null -> ObservationNature.FAULT
             nonFaultNature != null -> nonFaultNature
             eventType == "UNKNOWN_EVENT" -> ObservationNature.UNKNOWN
-            eventType == "PAGE_ISSUE" || eventType == "WAIT_OBSERVATION_THRESHOLD" -> ObservationNature.ANOMALY
+            eventType == "PAGE_ISSUE" -> ObservationNature.ANOMALY
             else -> ObservationNature.NORMAL
         }
 }

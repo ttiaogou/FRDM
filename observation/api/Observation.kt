@@ -181,9 +181,7 @@ class Observation internal constructor(
 
     @Volatile private var sceneSource: ((com.freedom.observation.event.ObservationCorrelation, Long) -> ObservationFaultScene)? = null
     @Volatile private var nodeSceneSource: ((com.freedom.observation.event.ObservationCorrelation, Long) -> ObservationFaultScene)? = null
-    private val pipeline = ObservationPipeline(rootDirectory, clock, queueCapacity, reservedCapacity, startWorker) { record, at ->
-        submit(record, ObservationFaultRequest(at))
-    }
+    private val pipeline = ObservationPipeline(rootDirectory, clock, queueCapacity, reservedCapacity, startWorker)
 
     /** Process composition only: independent read-only screenshot and current node sources. */
     @Synchronized fun installSceneSource(
@@ -372,7 +370,6 @@ class Observation internal constructor(
                 scene?.windowId == null -> "NOT_CAPTURED"
                 scene.pageVersion != null && "page-${scene.pageVersion}" == correlation.pageIdentity -> "SAME_OBSERVED_REVISION"
                 original.nature == ObservationNature.UNKNOWN -> "CURRENT_TARGET_AFTER_UNKNOWN_EVENT"
-                original.eventType == "WAIT_OBSERVATION_THRESHOLD" -> "CURRENT_TARGET_AFTER_THRESHOLD"
                 prePreserved -> "CURRENT_TARGET_AFTER_ANOMALY"
                 else -> "CURRENT_TARGET_AFTER_FAULT"
             }

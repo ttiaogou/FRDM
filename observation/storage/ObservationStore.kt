@@ -451,12 +451,16 @@ internal class ObservationStore(
         val nodeEventId = if (nodePart) nodePartEvent(segment.file)?.eventId else null
         val payloads = payloadsForPart(segment.file)
         val payloadBytes = payloads.sumOf { it.length() }
-        val addedPayloadBytes = if (nodePart) payloads.filterNot {
-            checkedFile(destination, File(destination, it.name)).isFile
-        }.sumOf { it.length() } else payloadBytes
+        val shared = payloads.any { SHARED_NODE_FILE.matches(it.name) }
+        val addedPayloadBytes = payloads.filterNot {
+            SHARED_NODE_FILE.matches(it.name) && checkedFile(destination, File(destination, it.name)).isFile
+        }.sumOf { it.length() }
         if (!makeImportantRoom(segment.bytes + addedPayloadBytes + ObservationCodec.MAX_EVENT_BYTES + 1,
                 newPart = true, protected = protected)) return false
         if (nodePart && !makeRoom(segment.bytes + addedPayloadBytes, newPart = true)) return false
+        if (!nodePart && shared && !makeRoom(payloads.filter {
+                SHARED_NODE_FILE.matches(it.name) && !checkedFile(destination, File(destination, it.name)).isFile
+            }.sumOf { it.length() })) return false
         val priorFile = segment.file
         if (!runCatching {
                 rename(segment, if (isPayloadPart(priorFile) || partName(priorFile).startsWith("sample-")) partName(priorFile)
@@ -473,6 +477,8 @@ internal class ObservationStore(
             while (recentFiles.size > 4096) recentFiles.remove(recentFiles.keys.first())
             // A shared node may still have normal owners, or already have a
             // verified copy in this incident. Account actual physical bytes.
+            refreshUsage()
+        } else if (shared) {
             refreshUsage()
         } else {
             normalBytes -= segment.bytes + payloadBytes
@@ -717,53 +723,49 @@ internal class ObservationStore(
         // Sync the complete prefix before publishing a new retention class.
         FileOutputStream(segment.file, true).use { it.fd.sync() }
         val payloads = if (segment.file.parentFile != destination) payloadsForPart(segment.file) else emptyList()
-        // Content-addressed node payloads may have several owners. Publish
-        // the incident's own verified bytes before moving its event, then
-        // release only the normal copy's last reference.
-        if (isNodePart(segment.file) && payloads.any { SHARED_NODE_FILE.matches(it.name) }) {
-            val payload = payloads.single()
-            val next = checkedFile(destination, File(destination, payload.name))
-            var created = false
-            var temporary: File? = null
-            try {
-                if (next.exists()) {
-                    if (!next.isFile || next.length() != payload.length() ||
-                        sha256(next.readBytes()) != sha256(payload.readBytes())) return false
-                } else {
-                    temporary = checkedFile(destination, File(destination, next.name + ".tmp"))
-                    FileOutputStream(temporary).use { output ->
-                        payload.inputStream().use { it.copyTo(output) }
-                        output.fd.sync()
-                    }
-                    if (!temporary.renameTo(next)) return false
-                    created = true
-                }
-                if (!segment.file.renameTo(target)) {
-                    if (created && !next.delete()) attachmentFailures.incrementAndGet()
-                    return false
-                }
-                segment.file = target
-                if (!deleteUnreferencedPayload(payload)) attachmentFailures.incrementAndGet()
-                return true
-            } finally {
-                temporary?.delete()
-            }
-        }
+        // Shared node bytes stay with each retained owner. Ordinary attachments
+        // still move in place; only a shared payload needs a verified copy.
         val moved = ArrayList<Pair<File, File>>()
-        for (payload in payloads) {
-            val next = checkedFile(destination, File(destination, payload.name))
-            if (next.exists() || !payload.renameTo(next)) {
-                moved.asReversed().forEach { (old, new) -> if (!new.renameTo(old)) attachmentFailures.incrementAndGet() }
-                return false
+        val created = ArrayList<File>()
+        var temporary: File? = null
+        var published = false
+        try {
+            for (payload in payloads) {
+                val next = checkedFile(destination, File(destination, payload.name))
+                if (SHARED_NODE_FILE.matches(payload.name)) {
+                    if (next.exists()) {
+                        if (!next.isFile || next.length() != payload.length() ||
+                            sha256(next.readBytes()) != sha256(payload.readBytes())) return false
+                    } else {
+                        val temp = checkedFile(destination, File(destination, next.name + ".tmp"))
+                        temporary = temp
+                        FileOutputStream(temp).use { output ->
+                            payload.inputStream().use { it.copyTo(output) }
+                            output.fd.sync()
+                        }
+                        if (!temp.renameTo(next)) return false
+                        created += next
+                        temporary = null
+                    }
+                } else {
+                    if (next.exists() || !payload.renameTo(next)) return false
+                    moved += payload to next
+                }
             }
-            moved += payload to next
+            if (!segment.file.renameTo(target)) return false
+            segment.file = target
+            published = true
+            for (payload in payloads.filter { SHARED_NODE_FILE.matches(it.name) }) {
+                if (!deleteUnreferencedPayload(payload)) attachmentFailures.incrementAndGet()
+            }
+            return true
+        } finally {
+            temporary?.delete()
+            if (!published) {
+                moved.asReversed().forEach { (old, new) -> if (!new.renameTo(old)) attachmentFailures.incrementAndGet() }
+                created.forEach { if (!it.delete()) attachmentFailures.incrementAndGet() }
+            }
         }
-        if (!segment.file.renameTo(target)) {
-            moved.asReversed().forEach { (old, new) -> if (!new.renameTo(old)) attachmentFailures.incrementAndGet() }
-            return false
-        }
-        segment.file = target
-        return true
     }
 
     private fun retireCycle(file: File): Boolean {
@@ -846,7 +848,8 @@ internal class ObservationStore(
                 return snapshotPayload(directory, event, item).takeIf { it.isFile }
             return sequenceOf(referencedNodeFile(directory, event, item),
                 attachmentFile(directory, event.eventId, item.attachmentId),
-                scenePayloadFile(directory, event, item)).filterNotNull().firstOrNull { it.isFile }
+                scenePayloadFile(directory, event, item),
+                storedPreservedNodePayload(directory, event, item)).filterNotNull().firstOrNull { it.isFile }
         }
         var corrupt = false
         for (file in directory.listFiles().orEmpty().filter(::isPart)) {
@@ -1013,6 +1016,7 @@ internal class ObservationStore(
         val normalPayload = directory in rollingRoots
         var nodeReference: String? = null
         var sharedNodeReference = false
+        var preservedNodeShared = false
         val attachments = event.attachments.map { item ->
             val bytes = contents[item.attachmentId] ?: return@map item
 
@@ -1054,9 +1058,10 @@ internal class ObservationStore(
                         }
                     }
                 }
+                val preserved = preservedNodePayload(directory, event, item)
                 val target = if (normalNode && item.attachmentId == "node-tree")
                     sharedNodePayload(directory, event.processSessionId, checkNotNull(item.sha256))
-                else scenePayloadFile(directory, event, item) ?: attachmentFile(directory, event.eventId, item.attachmentId)
+                else preserved ?: scenePayloadFile(directory, event, item) ?: attachmentFile(directory, event.eventId, item.attachmentId)
                 if (target.isFile) {
                     check(target.length() == bytes.size.toLong() && target.inputStream().buffered().use { input ->
                         val buffer = ByteArray(8192)
@@ -1078,6 +1083,7 @@ internal class ObservationStore(
                         }
                         return@map missing("NODE_ROLLING_BUDGET")
                     }
+                    if (preserved != null) preservedNodeShared = true
                     return@map item.copy(availability = AttachmentAvailability.AVAILABLE, missingReason = null)
                 }
                 val incoming = bytes.size.toLong() + ObservationCodec.MAX_EVENT_BYTES + 1
@@ -1100,6 +1106,7 @@ internal class ObservationStore(
                     else -> attachmentBytes += bytes.size
                 }
                 if (!normalNode) historyBytes += bytes.size
+                if (preserved != null) preservedNodeShared = true
                 item.copy(availability = AttachmentAvailability.AVAILABLE, missingReason = null)
             } catch (_: Exception) {
                 temporary?.delete()
@@ -1110,6 +1117,7 @@ internal class ObservationStore(
         val attributes = when {
             normalNode && attachments.any { it.attachmentId == "node-tree" && it.availability == AttachmentAvailability.AVAILABLE } ->
                 event.attributes + ("node_payload" to "CONTENT_HASH")
+            preservedNodeShared -> event.attributes + ("node_payload" to "CONTENT_HASH")
             nodeReference != null -> event.attributes + ("node_ref_seq" to checkNotNull(nodeReference)) +
                 if (sharedNodeReference) mapOf("node_ref_payload" to "CONTENT_HASH") else emptyMap()
             else -> event.attributes
@@ -1127,7 +1135,11 @@ internal class ObservationStore(
             runCatching {
                 val file = if (event.eventType == "PAGE_SNAPSHOT" && item.attachmentId == "node-tree")
                     snapshotPayload(normalRoot, event, item).takeIf { it.isFile }
-                else findAttachmentFile(event, item)
+                else if (event.attributes["node_payload"] == "CONTENT_HASH" &&
+                    event.eventType == "PAGE_PREPRESERVED_SCENE") {
+                    val owner = if (event.incident == null) rollingRoot(event) else incidentDirectory(event)
+                    storedPreservedNodePayload(owner, event, item)?.takeIf { it.isFile } ?: findAttachmentFile(event, item)
+                } else findAttachmentFile(event, item)
                 if (file == null) return@runCatching
                 val size = file.length()
                 if (deleteUnreferencedPayload(file) && !file.exists()) {
@@ -1191,6 +1203,7 @@ internal class ObservationStore(
         }
         if (event.nature !in setOf(ObservationNature.UNKNOWN, ObservationNature.ANOMALY)) return null
         val fields = event.attributes
+        // Keep the existing group-key shape, including historical threshold grouping, for old archives.
         val identity = listOf(event.nature?.name, event.component, event.eventType, event.reason, event.stage,
             fields["obs_cycle_kind"], fields["event_type"], fields["gesture_status"], fields["failure_kind"],
             fields["provider"], fields["observed_object"].takeIf { event.eventType == "WAIT_OBSERVATION_THRESHOLD" })
@@ -1530,7 +1543,7 @@ internal class ObservationStore(
         event.attachments.filter { it.availability == AttachmentAvailability.AVAILABLE }.map { item ->
             if (event.eventType == "PAGE_SNAPSHOT" && item.attachmentId == "node-tree")
                 snapshotPayload(directory, event, item)
-            else attachmentFile(directory, event.eventId, item.attachmentId)
+            else storedPreservedNodePayload(directory, event, item) ?: attachmentFile(directory, event.eventId, item.attachmentId)
         }
 
     private fun payloadsForPart(file: File): List<File> {
@@ -1619,6 +1632,19 @@ internal class ObservationStore(
         checkedFile(directory, File(directory, "attachment-node-" +
             sha256("$session:${hash.lowercase(java.util.Locale.ROOT)}".toByteArray(Charsets.UTF_8)) + ".bin"))
 
+    // Only the two node roles of one real unknown trigger can share bytes.
+    // Session, parent event and physical archive owner remain independent.
+    private fun preservedNodePayload(directory: File, event: ObservationEvent, item: ObservationAttachment): File? {
+        if (event.eventType != "PAGE_PREPRESERVED_SCENE" || event.attributes["capture_trigger"] != "UNKNOWN_EVENT" ||
+            item.attachmentId !in setOf("node-tree", "prior-node-tree") || item.mediaType != "application/json") return null
+        val parent = event.correlation.parentEventId ?: return null
+        val hash = item.sha256 ?: return null
+        return sharedNodePayload(directory, "${event.processSessionId}:$parent", hash)
+    }
+
+    private fun storedPreservedNodePayload(directory: File, event: ObservationEvent, item: ObservationAttachment): File? =
+        if (event.attributes["node_payload"] == "CONTENT_HASH") preservedNodePayload(directory, event, item) else null
+
     private fun snapshotPayload(directory: File, event: ObservationEvent, item: ObservationAttachment): File =
         if (event.attributes["node_payload"] == "CONTENT_HASH")
             sharedNodePayload(directory, event.processSessionId, checkNotNull(item.sha256))
@@ -1700,6 +1726,17 @@ internal class ObservationStore(
             } ?: return null
             return snapshotPayload(owner, event, item).takeIf { it.isFile }
         }
+        if (event.attributes["node_payload"] == "CONTENT_HASH" &&
+            preservedNodePayload(unknownRoot, event, item) != null) {
+            // A shared name is not ownership. Find this exact persisted part,
+            // including after a move into an incident or a process restart.
+            val suffix = "-${number(event.sequence)}.jsonl"
+            val owner = (rollingFiles() + faultFiles()).firstOrNull {
+                partSession(it) == event.processSessionId && partName(it).endsWith(suffix) &&
+                    readArchivePart(it)?.eventId == event.eventId
+            }?.parentFile ?: return null
+            return storedPreservedNodePayload(owner, event, item)?.takeIf { it.isFile }
+        }
         for (directory in rollingRoots) {
             val payload = attachmentFile(directory, event.eventId, item.attachmentId)
             if (payload.isFile) return payload
@@ -1732,6 +1769,7 @@ internal class ObservationStore(
                             item.availability == AttachmentAvailability.AVAILABLE &&
                                 (attachmentFile(directory, event.eventId, item.attachmentId) == file ||
                                     scenePayloadFile(directory, event, item) == file ||
+                                    storedPreservedNodePayload(directory, event, item) == file ||
                                     referencedNodeFile(directory, event, item) == file ||
                                     (event.eventType == "PAGE_SNAPSHOT" && item.attachmentId == "node-tree" &&
                                         snapshotPayload(directory, event, item) == file))

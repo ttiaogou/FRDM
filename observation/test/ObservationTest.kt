@@ -1216,34 +1216,21 @@ class ObservationTest {
         }
     }
 
-    @Test fun thresholdDispatchIsIndependentOfRejectedLogAdmission() {
-        val root = Files.createTempDirectory("obs-threshold-full").toFile()
-        val elapsed = AtomicLong(0)
-        val clock = object : ObservationPipeline.Clock {
-            override fun wallTimeMillis() = 1_700_000_000_000L
-            override fun elapsedTimeNanos() = elapsed.get()
-        }
-        val triggered = ArrayList<ObservationRecord>()
+    @Test fun retiredThresholdCannotEnterLiveQueue() {
+        val root = Files.createTempDirectory("obs-retired-threshold").toFile()
         try {
-            lateinit var pipeline: ObservationPipeline
-            pipeline = ObservationPipeline(root, clock, 1, 1, false) { fact, _ ->
-                triggered += fact
-                assertEquals(ObservationRejectReason.QUEUE_FULL,
-                    (pipeline.submit(fact) as ObservationSubmission.Rejected).reason)
-            }
-            pipeline.use {
-                val leaf = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "task-1", transactionId = "leaf-1")
+            ObservationPipeline(root, FakeClock(), 1, 1, false).use { pipeline ->
+                val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "task-1", transactionId = "leaf-1")
                 assertTrue(pipeline.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
-                    "ADMISSION", ObservationResult.SUCCESS, correlation = leaf)) is ObservationSubmission.Accepted)
+                    "ADMISSION", ObservationResult.SUCCESS, correlation = scope)) is ObservationSubmission.Accepted)
                 assertTrue(pipeline.submit(record("fill reserved", ObservationLevel.ERROR)) is ObservationSubmission.Accepted)
-                elapsed.set(TimeUnit.SECONDS.toNanos(10))
-                pipeline.observeElapsedWaits()
-                assertEquals("WAIT_OBSERVATION_THRESHOLD", triggered.single().eventType)
-                assertEquals(leaf, triggered.single().correlation)
-                assertNull(triggered.single().faultClass)
-                assertTrue(pipeline.recent(0, 256).none { it.eventType == "WAIT_OBSERVATION_THRESHOLD" })
-                pipeline.observeElapsedWaits()
-                assertEquals(1, triggered.size)
+                val retired = ObservationRecord(ObservationLevel.WARN, "observation.wait",
+                    "WAIT_OBSERVATION_THRESHOLD", ObservationResult.UNKNOWN, correlation = scope,
+                    nonFaultNature = ObservationNature.ANOMALY)
+                assertEquals(ObservationRejectReason.INVALID_INPUT,
+                    (pipeline.submit(retired) as ObservationSubmission.Rejected).reason)
+                assertEquals(2L, pipeline.stats().accepted)
+                assertTrue(pipeline.recent(0, 256).none { it.eventType == retired.eventType || it.incident != null })
             }
         } finally { root.deleteRecursively() }
     }
@@ -1329,7 +1316,7 @@ class ObservationTest {
         }
     }
 
-    @Test fun waitObservationFollowsLeafAndIgnoresRepeatedDriverCalls() {
+    @Test fun waitDurationFollowsLeafAndIgnoresRepeatedDriverCalls() {
         val root = Files.createTempDirectory("obs-leaf-watch").toFile()
         val elapsed = AtomicLong(0)
         val clock = object : ObservationPipeline.Clock {
@@ -1348,49 +1335,55 @@ class ObservationTest {
                 }
                 fun tick(ms: Long) {
                     elapsed.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms))
-                    pipeline.observeElapsedWaits()
                 }
-                fun thresholds() = pipeline.recent(0, 256).filter { it.eventType == "WAIT_OBSERVATION_THRESHOLD" }
+                fun start(owner: ObservationCorrelation) = fact("WAIT_STARTED", owner, mapOf(
+                    "wait_phase" to "STARTED", "wait_object" to "PARENT_RESULT", "wait_reason" to "WAITING"))
+                fun end(owner: ObservationCorrelation) = fact("WAIT_ENDED", owner, mapOf(
+                    "wait_phase" to "ENDED", "wait_end_reason" to "RESULT_RECEIVED"))
+                fun lastMetric() = pipeline.recent(0, 256).last().metric
+                val parentWait = scope.copy(requestId = "parent-wait")
+                val childWait = child.copy(requestId = "child-wait")
                 fact("ADMISSION", scope)
+                start(parentWait)
                 tick(6000)
                 fact("CHILD_AUTHORIZED", child, mapOf("parent_transaction_id" to "parent-1"))
+                start(childWait)
                 tick(5000)
                 fact("EXECUTION_STARTED", child.copy(requestId = "call-1"))
                 fact("EXECUTION_ENDED", child.copy(requestId = "call-1"))
                 fact("PAGE_AVAILABLE", child)
-                fact("WAIT_STARTED", scope.copy(requestId = "parent-wait"), mapOf(
-                    "wait_phase" to "STARTED", "wait_object" to "PARENT_RESULT", "wait_reason" to "WAITING"))
-                tick(4999)
-                assertTrue(thresholds().isEmpty())
-                tick(1)
-                val first = thresholds().single()
-                assertEquals("child-1", first.correlation.transactionId)
-                assertEquals("LEAF_PROGRESS_UNCONFIRMED", first.attributes["observed_object"])
-                assertEquals("10000", first.attributes["observed_elapsed_ms"])
-                assertNull(first.incident)
-                assertEquals(ObservationResult.UNKNOWN, first.result)
-                tick(30000)
-                assertEquals(1, thresholds().size)
+                start(parentWait)
+                end(parentWait)
+                assertNull(lastMetric())
+                tick(35000)
+                end(childWait)
+                assertEquals(ObservationMetric("observed_operation_duration", 40000.0, "ms"), lastMetric())
                 fact("CHILD_RESULT_CONSUMED", child, mapOf("parent_transaction_id" to "parent-1"))
-                fact("EXECUTION_ENDED", child.copy(requestId = "late-call"))
-                tick(10000)
-                assertEquals(listOf("child-1", "parent-1"), thresholds().map { it.correlation.transactionId })
+                end(childWait)
+                assertNull(lastMetric())
+                start(parentWait)
+                tick(1000)
+                end(parentWait)
+                assertEquals(ObservationMetric("observed_operation_duration", 1000.0, "ms"), lastMetric())
                 fact("OWNERSHIP_RELEASED", scope)
-                tick(60000)
-                assertEquals(2, thresholds().size)
                 val next = scope.copy(runId = "run-2", generation = 2, taskId = "root-2", transactionId = "parent-2")
+                val nextWait = next.copy(requestId = "new-wait")
                 fact("ADMISSION", next)
-                fact("STOPPED", scope) // delayed old-generation fact cannot stop the current watch
+                start(nextWait)
+                fact("STOPPED", scope)
                 tick(10000)
-                assertEquals("parent-2", thresholds().last().correlation.transactionId)
+                end(nextWait)
+                assertEquals(ObservationMetric("observed_operation_duration", 10000.0, "ms"), lastMetric())
+                start(nextWait)
                 fact("STOPPED", next)
-                tick(60000)
-                assertEquals(3, thresholds().size)
+                end(nextWait)
+                assertNull(lastMetric())
+                assertTrue(pipeline.recent(0, 256).all { it.nature == ObservationNature.NORMAL && it.incident == null })
             }
         } finally { root.deleteRecursively() }
     }
 
-    @Test fun waitObservationUsesActualLimitAndDeduplicatesPhysicalAction() {
+    @Test fun waitFactsPreserveActualLimitsAndIndependentDurations() {
         val root = Files.createTempDirectory("obs-real-wait").toFile()
         val elapsed = AtomicLong(0)
         val clock = object : ObservationPipeline.Clock {
@@ -1417,9 +1410,9 @@ class ObservationTest {
                     mapOf("wait_phase" to "ENDED", "wait_end_reason" to "RESULT_RECEIVED"))
                 fun tick(ms: Long) {
                     elapsed.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms))
-                    pipeline.observeElapsedWaits()
                 }
-                fun thresholds() = pipeline.recent(0, 256).filter { it.eventType == "WAIT_OBSERVATION_THRESHOLD" }
+                fun checkDuration(ms: Double) = assertEquals(ObservationMetric("observed_operation_duration", ms, "ms"),
+                    pipeline.recent(0, 256).last().metric)
                 fact("ADMISSION", leaf)
                 start(physical, "GESTURE_RESULT")
                 start(caller, "NAVIGATION_RECEIPT", "8000")
@@ -1429,39 +1422,31 @@ class ObservationTest {
                 fact("ACTION_RECEIPT_WAIT_STARTED", physical, budget)
                 tick(1000)
                 fact("ACTION_RECEIPT_WAIT_STARTED", physical, budget)
-                tick(1999)
-                assertTrue(thresholds().isEmpty())
-                tick(1)
-                val first = thresholds().single()
-                assertEquals("action-1", first.correlation.actionId)
-                assertEquals("3000", first.attributes["declared_limit_ms"])
-                assertEquals("4000", first.attributes["observed_elapsed_ms"])
+                tick(2000)
                 end(physical)
+                checkDuration(4000.0)
                 tick(8000)
-                assertEquals(1, thresholds().size)
                 end(caller)
+                checkDuration(12000.0)
                 val ocr = leaf.copy(requestId = "ocr-1")
                 val ai = leaf.copy(requestId = "ai-1")
                 start(ocr, "OCR_RECOGNITION", "60000")
                 start(ai, "AI_GENERATION")
-                tick(9999)
-                assertEquals(1, thresholds().size)
-                tick(1)
-                assertEquals(setOf("ocr-1", "ai-1"), thresholds().drop(1).map { it.correlation.requestId }.toSet())
-                assertEquals("60000", thresholds().single { it.correlation.requestId == "ocr-1" }.attributes["declared_limit_ms"])
-                assertNull(thresholds().single { it.correlation.requestId == "ai-1" }.attributes["declared_limit_ms"])
-                assertTrue(thresholds().all { it.incident == null && it.result == ObservationResult.UNKNOWN })
+                tick(10000)
                 end(ocr)
+                checkDuration(10000.0)
                 end(ai)
-                start(leaf.copy(requestId = "quick"), "OCR_RECOGNITION", "1000")
-                end(leaf.copy(requestId = "quick"))
-                tick(1000)
-                assertEquals(3, thresholds().size)
+                checkDuration(10000.0)
+                val events = pipeline.recent(0, 256)
+                assertEquals("3000", events.last { it.eventType == "ACTION_RECEIPT_WAIT_STARTED" }.attributes["wait_limit_ms"])
+                assertEquals("60000", events.single { it.eventType == "WAIT_STARTED" && it.correlation == ocr }.attributes["wait_limit_ms"])
+                assertNull(events.single { it.eventType == "WAIT_STARTED" && it.correlation == ai }.attributes["wait_limit_ms"])
+                assertTrue(events.all { it.nature == ObservationNature.NORMAL && it.incident == null })
             }
         } finally { root.deleteRecursively() }
     }
 
-    @Test fun inputProgressRenewsOnlyItsOwnNoProgressDeadline() {
+    @Test fun inputProgressPreservesOriginalOperationDuration() {
         val root = Files.createTempDirectory("obs-input-progress").toFile()
         val elapsed = AtomicLong(0L)
         val clock = object : ObservationPipeline.Clock {
@@ -1481,9 +1466,7 @@ class ObservationTest {
                 }
                 fun tick(ms: Long) {
                     elapsed.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms))
-                    pipeline.observeElapsedWaits()
                 }
-                fun thresholds() = pipeline.recent(0, 256).filter { it.eventType == "WAIT_OBSERVATION_THRESHOLD" }
                 val progress = mapOf("wait_phase" to "PROGRESSED", "wait_stage" to "SEGMENT_CONFIRMED")
                 submit("ADMISSION", leaf, emptyMap(), "runtime.foundation")
                 submit("INPUT_STARTED", input, mapOf("wait_phase" to "STARTED",
@@ -1491,23 +1474,13 @@ class ObservationTest {
                 repeat(4) {
                     tick(3000)
                     submit("INPUT_SEGMENT_CONFIRMED", input, progress)
-                    assertTrue(thresholds().isEmpty())
                 }
                 tick(9000)
                 submit("INPUT_SEGMENT_CONFIRMED", input.copy(requestId = "other-input"), progress)
                 tick(1250)
-                val first = thresholds().single()
-                assertEquals("input-1", first.correlation.requestId)
-                assertEquals("INPUT_PROGRESS", first.attributes["observed_object"])
-                assertEquals("10250", first.attributes["observed_elapsed_ms"])
-                assertEquals("250", first.attributes["trigger_delay_ms"])
-                assertEquals(ObservationMetric("wait_threshold_delay", 250.0, "ms"), first.metric)
-                assertNull(first.incident)
                 tick(3000)
-                assertEquals(1, thresholds().size)
                 submit("INPUT_SEGMENT_CONFIRMED", input, progress)
                 tick(10000)
-                assertEquals(2, thresholds().size)
                 submit("INPUT_RESULT", input, mapOf("wait_phase" to "ENDED", "wait_end_reason" to "COMPLETE"))
                 val result = pipeline.recent(0, 256).single { it.eventType == "INPUT_RESULT" }
                 assertEquals(ObservationMetric("observed_operation_duration", 35250.0, "ms"), result.metric)
@@ -1515,53 +1488,37 @@ class ObservationTest {
                     mapOf("wait_phase" to "ENDED", "wait_end_reason" to "COMPLETE"))
                 assertNull(pipeline.recent(0, 256).last().metric)
                 tick(9999)
-                assertEquals(2, thresholds().size)
+                assertTrue(pipeline.recent(0, 256).all { it.nature == ObservationNature.NORMAL && it.incident == null })
             }
         } finally { root.deleteRecursively() }
     }
 
-    @Test fun waitThresholdSeparatesCallbackEntryDelayFromMonitorAcquisitionDelay() {
-        val root = Files.createTempDirectory("obs-wait-delay-evidence").toFile()
-        val elapsed = AtomicLong(0L)
-        val samples = java.util.ArrayDeque<Long>()
-        val clock = object : ObservationPipeline.Clock {
-            override fun wallTimeMillis() = 1_700_000_000_000L
-            override fun elapsedTimeNanos(): Long = if (samples.isEmpty()) elapsed.get() else samples.removeFirst()
-        }
-        val triggers = ArrayList<ObservationRecord>()
+    @Test fun retiredThresholdHistoryRemainsDecodable() {
+        val root = Files.createTempDirectory("obs-retired-history").toFile()
         try {
-            ObservationPipeline(root, clock, 128, 16, false) { fact, _ ->
-                triggers += fact
-            }.use { pipeline ->
-                val leaf = ObservationCorrelation(runId = "run-1", generation = 1,
-                    taskId = "root-1", transactionId = "leaf-1")
-                assertTrue(pipeline.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
-                    "ADMISSION", ObservationResult.SUCCESS, correlation = leaf)) is ObservationSubmission.Accepted)
-                assertTrue(pipeline.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
-                    "WAIT_STARTED", ObservationResult.UNKNOWN, correlation = leaf.copy(requestId = "ai-1"),
-                    attributes = mapOf("wait_phase" to "STARTED", "wait_object" to "AI_GENERATION",
-                        "wait_reason" to "REQUESTED"), nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
-                // Controlled samples represent callback entry and subsequent monitor acquisition.
-                // They test accounting, not the cause of a physical scheduling delay.
-                elapsed.set(TimeUnit.MILLISECONDS.toNanos(10400))
-                samples.add(TimeUnit.MILLISECONDS.toNanos(10100))
-                samples.add(TimeUnit.MILLISECONDS.toNanos(10400))
-                pipeline.observeElapsedWaits()
-                val fact = triggers.single()
-                assertEquals("10000", fact.attributes["observation_threshold_ms"])
-                assertEquals("10400", fact.attributes["observed_elapsed_ms"])
-                assertEquals("400", fact.attributes["trigger_delay_ms"])
-                assertEquals("100", fact.attributes["timer_entry_delay_ms"])
-                assertEquals(ObservationMetric("wait_threshold_delay", 400.0, "ms"), fact.metric)
-                assertEquals("ai-1", fact.correlation.requestId)
-                assertNull(fact.faultClass)
-                pipeline.observeElapsedWaits()
-                assertEquals(1, triggers.size)
+            Observation(root, FakeClock(), startWorker = false).use { observation ->
+                assertTrue(observation.submit(record()).isAccepted())
+                val previous = observation.recent().single().copy(
+                    component = "observation.wait", eventType = "WAIT_OBSERVATION_THRESHOLD",
+                    level = ObservationLevel.WARN, result = ObservationResult.UNKNOWN,
+                    nature = ObservationNature.ANOMALY, reason = "EVIDENCE_PRESERVATION_THRESHOLD",
+                    attributes = mapOf("observed_object" to "AI_GENERATION", "observed_elapsed_ms" to "10400",
+                        "observation_threshold_ms" to "10000", "trigger_delay_ms" to "400", "timer_entry_delay_ms" to "100"),
+                    metric = ObservationMetric("wait_threshold_delay", 400.0, "ms"))
+                assertEquals(previous, ObservationCodec.decode(ObservationCodec.encode(previous)))
+                val legacy = previous.copy(schemaVersion = 1, nature = null)
+                assertEquals(legacy, ObservationCodec.decode(ObservationCodec.encode(legacy)))
+                assertEquals(ObservationRejectReason.INVALID_INPUT, (observation.submit(ObservationRecord(
+                    ObservationLevel.WARN, previous.component, previous.eventType, previous.result,
+                    reason = previous.reason, attributes = previous.attributes, metric = previous.metric,
+                    nonFaultNature = ObservationNature.ANOMALY, nonSensitiveContentConfirmed = true),
+                    ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Rejected).reason)
+                assertEquals(1L, observation.stats().accepted)
             }
         } finally { root.deleteRecursively() }
     }
 
-    @Test fun waitThresholdStartsCaptureWhileOrdinaryEventAdmissionIsBlocked() {
+    @Test fun sourceAnomalyStartsCaptureWhileOrdinaryEventAdmissionIsBlocked() {
         val root = Files.createTempDirectory("obs-wait-lock-isolation").toFile()
         val blockNext = AtomicLong(0L)
         val logEntered = CountDownLatch(1)
@@ -1581,6 +1538,13 @@ class ObservationTest {
         val leaf = ObservationCorrelation(runId = "run-1", generation = 1,
             taskId = "root-1", transactionId = "leaf-1")
         val producer = Thread { observation.submit(record("ordinary blocked log")) }
+        val sourceResult = AtomicReference<ObservationSubmission>()
+        val source = Thread {
+            sourceResult.set(observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_ISSUE", ObservationResult.UNKNOWN, correlation = leaf.copy(requestId = "short"),
+                nonSensitiveContentConfirmed = true),
+                ObservationFaultRequest(System.nanoTime())))
+        }
         try {
             observation.installSceneSource(nodeReader = { _, _ -> ObservationFaultScene(nodeReason = "NO_EXACT_PRIOR_NODE") }) { origin, _ ->
                 if (origin.requestId == "short") captureEntered.countDown()
@@ -1596,41 +1560,65 @@ class ObservationTest {
             blockNext.set(1L)
             producer.start()
             assertTrue(logEntered.await(2, TimeUnit.SECONDS))
-            // The previous shared monitor prevents the timer reaching the reader here.
+            // Passing a source-reported budget does not create a capture.
+            assertFalse(captureEntered.await(750, TimeUnit.MILLISECONDS))
+            // Actual source anomaly still dispatches before ordinary event admission.
+            source.start()
             assertTrue(captureEntered.await(2, TimeUnit.SECONDS))
+            releaseLog.countDown()
+            source.join(5000)
+            assertFalse("Source submission must finish after releasing log admission", source.isAlive)
+            val result = sourceResult.get()
+            assertTrue("Source anomaly must be accepted: $result", result is ObservationSubmission.Accepted)
         } finally {
             releaseLog.countDown()
             producer.join(5000)
+            source.join(5000)
             observation.close()
             observation.awaitTermination()
             root.deleteRecursively()
         }
     }
 
-    @Test fun waitObservationFiresWithoutFurtherSourceFacts() {
-        val root = Files.createTempDirectory("obs-timer-wake").toFile()
+    @Test fun waitWithoutFurtherSourceFactsDoesNotGenerateAnomaly() {
+        val root = Files.createTempDirectory("obs-no-timer-wake").toFile()
+        val capture = CountDownLatch(1)
+        val observation = Observation(root, ObservationPipeline.SystemClock)
         try {
-            Observation(root, ObservationPipeline.SystemClock).use { observation ->
-                val leaf = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1", transactionId = "leaf-1")
-                assertTrue(observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
-                    "ADMISSION", ObservationResult.SUCCESS, correlation = leaf)) is ObservationSubmission.Accepted)
-                assertTrue(observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
-                    "WAIT_STARTED", ObservationResult.UNKNOWN, correlation = leaf.copy(requestId = "short"),
-                    attributes = mapOf("wait_phase" to "STARTED", "wait_object" to "OCR_RECOGNITION",
-                        "wait_reason" to "REQUESTED", "wait_limit_ms" to "20"),
-                    nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                while (observation.recent().none { it.eventType == "WAIT_OBSERVATION_THRESHOLD" } &&
-                    System.nanoTime() < deadline) Thread.sleep(5)
-                val event = observation.recent().single { it.eventType == "WAIT_OBSERVATION_THRESHOLD" }
-                assertEquals("short", event.correlation.requestId)
-                assertNull(event.incident)
-                assertTrue(event.attributes.getValue("observed_elapsed_ms").toLong() >= 20)
+            observation.installSceneSource(nodeReader = { _, _ ->
+                capture.countDown()
+                ObservationFaultScene(nodeReason = "NO_EXACT_PRIOR_NODE")
+            }) { _, _ ->
+                capture.countDown()
+                ObservationFaultScene(screenshotReason = "PLATFORM_ERROR")
             }
-        } finally { root.deleteRecursively() }
+            val leaf = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1", transactionId = "leaf-1")
+            val request = leaf.copy(requestId = "short")
+            assertTrue(observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                "ADMISSION", ObservationResult.SUCCESS, correlation = leaf)) is ObservationSubmission.Accepted)
+            assertTrue(observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                "WAIT_STARTED", ObservationResult.UNKNOWN, correlation = request,
+                attributes = mapOf("wait_phase" to "STARTED", "wait_object" to "OCR_RECOGNITION",
+                    "wait_reason" to "REQUESTED", "wait_limit_ms" to "20"),
+                nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
+            assertFalse(capture.await(250, TimeUnit.MILLISECONDS))
+            assertTrue(observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                "WAIT_ENDED", ObservationResult.SUCCESS, correlation = request,
+                attributes = mapOf("wait_phase" to "ENDED", "wait_end_reason" to "RESULT_RECEIVED"),
+                nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
+            val events = observation.recent()
+            assertTrue(events.all { it.nature == ObservationNature.NORMAL && it.incident == null })
+            val result = events.single { it.eventType == "WAIT_ENDED" }
+            assertEquals("observed_operation_duration", result.metric?.name)
+            assertTrue(requireNotNull(result.metric).value >= 20.0)
+        } finally {
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            root.deleteRecursively()
+        }
     }
 
-    @Test fun waitThresholdPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault() {
+    @Test fun sourceAnomalyPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault() {
         val root = Files.createTempDirectory("obs-prepreserve").toFile()
         val observation = Observation(root, ObservationPipeline.SystemClock)
         val captures = AtomicLong(0)
@@ -1663,14 +1651,16 @@ class ObservationTest {
             }) { _, _ -> ObservationFaultScene(screenshotReason = "PLATFORM_ERROR") }
             observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
                 "ADMISSION", ObservationResult.SUCCESS, correlation = leaf))
-            observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
-                "ACTION_REQUESTED", ObservationResult.UNKNOWN, correlation = operation,
-                attributes = mapOf("wait_phase" to "STARTED", "wait_object" to "GESTURE_RESULT",
-                    "wait_reason" to "ACTION_RESERVED", "wait_limit_ms" to "20"), nonSensitiveContentConfirmed = true))
+            val submission = observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_ISSUE", ObservationResult.UNKNOWN, correlation = operation,
+                nonSensitiveContentConfirmed = true),
+                ObservationFaultRequest(System.nanoTime()))
+            assertTrue("Source anomaly must be accepted: $submission", submission is ObservationSubmission.Accepted)
+            val submitted = submission as ObservationSubmission.Accepted
             val scene = awaitScene()
             awaitWritten(scene.sequence)
             val persisted = observation.recent().single { it.eventId == scene.eventId }
-            val trigger = observation.recent().single { it.eventType == "WAIT_OBSERVATION_THRESHOLD" }
+            val trigger = observation.recent().single { it.eventId == submitted.eventId }
             assertNull(trigger.incident)
             assertNull(persisted.incident)
             assertEquals(trigger.eventId, persisted.correlation.parentEventId)
@@ -1711,14 +1701,14 @@ class ObservationTest {
             ObservationPipeline(root, FakeClock(), 128, 16, false).use { pipeline ->
                 val origin = ObservationCorrelation(runId = "run-1", generation = 1,
                     taskId = "root-1", transactionId = "child-1", requestId = "ocr-1")
-                val trigger = pipeline.submit(ObservationRecord(ObservationLevel.WARN, "observation.wait",
-                    "WAIT_OBSERVATION_THRESHOLD", ObservationResult.UNKNOWN, correlation = origin))
+                val trigger = pipeline.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                    "PAGE_ISSUE", ObservationResult.UNKNOWN, correlation = origin))
                     as ObservationSubmission.Accepted
                 val fault = pipeline.submit(ObservationRecord(ObservationLevel.WARN, "ocr.host",
                     "OCR_CLIENT_REQUEST_FINISHED", ObservationResult.FAILURE, correlation = origin,
                     faultClass = ObservationFailureClass.UNKNOWN)) as ObservationSubmission.Accepted
                 fun scene(scope: ObservationCorrelation) = pipeline.submit(ObservationRecord(
-                    ObservationLevel.WARN, "observation.wait", "PAGE_PREPRESERVED_SCENE",
+                    ObservationLevel.WARN, "runtime.foundation", "PAGE_PREPRESERVED_SCENE",
                     ObservationResult.UNKNOWN, correlation = scope.copy(parentEventId = trigger.eventId),
                     attributes = mapOf("scene_state" to "FINISHED", "trigger_seq" to "seq${trigger.sequence}")),
                     authorizedFaultEvidence = true) as ObservationSubmission.Accepted
@@ -1753,7 +1743,7 @@ class ObservationTest {
                 assertTrue(anomaly.eventId in later.incident!!.evidenceEventIds)
                 assertFalse(unrelatedAnomaly.eventId in later.incident!!.evidenceEventIds)
                 assertEquals(ObservationRejectReason.INVALID_INPUT, (pipeline.submit(ObservationRecord(
-                    ObservationLevel.INFO, "observation.wait", "PAGE_PREPRESERVED_SCENE",
+                    ObservationLevel.INFO, "runtime.foundation", "PAGE_PREPRESERVED_SCENE",
                     ObservationResult.UNKNOWN, correlation = origin.copy(parentEventId = trigger.eventId)))
                     as ObservationSubmission.Rejected).reason)
             }
@@ -2246,7 +2236,6 @@ class ObservationTest {
                 elapsed.set(TimeUnit.MILLISECONDS.toNanos(1000))
                 assertTrue(pipeline.submit(end) is ObservationSubmission.Accepted)
                 elapsed.set(TimeUnit.MILLISECONDS.toNanos(4000))
-                pipeline.observeElapsedWaits()
                 assertTrue(pipeline.recent(0, 256).none { it.eventType == "WAIT_OBSERVATION_THRESHOLD" })
                 val receipt = pipeline.recent(0, 256).single { it.eventType == "ACTION_RESULT" }
                 assertEquals(action, receipt.correlation)
@@ -2291,7 +2280,6 @@ class ObservationTest {
                 record().copy(eventType = "UNKNOWN_EVENT", result = ObservationResult.UNKNOWN,
                     attributes = mapOf("event_origin" to "UNKNOWN")) to ObservationNature.UNKNOWN,
                 record().copy(eventType = "PAGE_ISSUE", result = ObservationResult.UNKNOWN) to ObservationNature.ANOMALY,
-                record().copy(eventType = "WAIT_OBSERVATION_THRESHOLD", result = ObservationResult.UNKNOWN) to ObservationNature.ANOMALY,
                 record().copy(eventType = "PAGE_ISSUE", reason = "GREETINGS_ROUND_CAPACITY",
                     result = ObservationResult.UNKNOWN, nonFaultNature = ObservationNature.NORMAL) to ObservationNature.NORMAL,
                 record().copy(eventType = "source.problem", result = ObservationResult.FAILURE,
@@ -3874,6 +3862,111 @@ class ObservationTest {
             assertEquals(0L, observation.stats().queueDrops)
         }
         root.deleteRecursively()
+    }
+
+    @Test fun unknownSceneNodeRolesShareBytesWithoutSharingArchiveOwnership() {
+        val root = Files.createTempDirectory("obs-unknown-shared-nodes").toFile()
+        val session = UUID.randomUUID().toString()
+        var store = ObservationStore(root)
+        val bytes = """{"text":"same tree"}""".toByteArray()
+        val image = byteArrayOf(4, 5, 6)
+        val scope = ObservationCorrelation(runId = "run-1", generation = 1,
+            taskId = "task-1", transactionId = "leaf-1", actionId = "action-1")
+        fun attachment(id: String, content: ByteArray): ObservationAttachment {
+            val screenshot = id == "screenshot"
+            val hash = MessageDigest.getInstance("SHA-256").digest(content)
+                .joinToString("") { "%02x".format(it) }
+            return ObservationAttachment(id, if (screenshot) "screenshot.jpg" else "$id.json",
+                if (screenshot) "image/jpeg" else "application/json",
+                content.size.toLong(), hash, AttachmentAvailability.AVAILABLE)
+        }
+        fun fact(sequence: Long, type: String, nature: ObservationNature, correlation: ObservationCorrelation,
+                 attributes: Map<String, String> = emptyMap(), items: List<ObservationAttachment> = emptyList()) =
+            ObservationEvent(ObservationCodec.SCHEMA_VERSION, UUID.randomUUID().toString(), session, sequence,
+                1_700_000_000_000L + sequence, sequence, ObservationLevel.WARN,
+                "runtime.foundation", type, ObservationResult.UNKNOWN, null, "", correlation, null,
+                attributes, null, null, null, items, nature = nature)
+        fun publish(event: ObservationEvent, contents: Map<String, ByteArray> = emptyMap()): ObservationEvent {
+            val saved = store.persistAttachments(event, contents)
+            val (prepared, prior) = store.prepareArchive(saved)
+            assertTrue(store.append(prepared, normal = true, archivePrior = prior) is ObservationStore.AppendResult.Written)
+            return prepared
+        }
+        fun sharedFiles() = root.walkTopDown().filter { it.isFile && it.name.startsWith("attachment-node-") }.toList()
+        try {
+            store.openSession(session)
+            val trigger = publish(fact(1, "UNKNOWN_EVENT", ObservationNature.UNKNOWN, scope,
+                mapOf("event_origin" to "UNKNOWN", "scene_state" to "REQUESTED")))
+            val parent = scope.copy(parentEventId = trigger.eventId)
+            val fields = mapOf("scene_state" to "FINISHED", "capture_trigger" to "UNKNOWN_EVENT",
+                "capture_nature" to "UNKNOWN", "trigger_seq" to "seq1")
+            val screen = publish(fact(2, "PAGE_PREPRESERVED_SCENE", ObservationNature.NORMAL, parent,
+                fields + ("scene_part" to "SCREENSHOT"), listOf(attachment("prior-node-tree", bytes),
+                    attachment("screenshot", image))), mapOf("prior-node-tree" to bytes, "screenshot" to image))
+            val nodes = publish(fact(3, "PAGE_PREPRESERVED_SCENE", ObservationNature.NORMAL, parent,
+                fields + ("scene_part" to "NODES"), listOf(attachment("node-tree", bytes))),
+                mapOf("node-tree" to bytes))
+            assertEquals(1, sharedFiles().size)
+            assertEquals("unknown", sharedFiles().single().parentFile.name)
+            assertArrayEquals(bytes, store.readAttachment(screen, "prior-node-tree"))
+            assertArrayEquals(bytes, store.readAttachment(nodes, "node-tree"))
+            assertArrayEquals(image, store.readAttachment(screen, "screenshot"))
+
+            val exporter = com.freedom.observation.export.ObservationExporter(root, store)
+            val exported = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            val done = CountDownLatch(1)
+            exporter.start(com.freedom.observation.api.ObservationStats(3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                emptyList(), store::purgeExported) { result ->
+                exported.set(result)
+                done.countDown()
+            }
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            assertEquals(ObservationExportStatus.SUCCESS, exported.get().status)
+            ZipFile(checkNotNull(exported.get().file)).use { zip ->
+                val scenes = archiveLines(zip).map(ObservationCodec::decode)
+                val prior = scenes.single { it.eventId == screen.eventId }
+                val current = scenes.single { it.eventId == nodes.eventId }
+                assertEquals(parent, prior.correlation)
+                assertEquals(parent, current.correlation)
+                assertNotEquals(prior.sequence, current.sequence)
+                val path = checkNotNull(prior.attachments.single { it.attachmentId == "prior-node-tree" }.path)
+                assertEquals(path, current.attachments.single().path)
+                assertTrue(path.startsWith("unknown/attachments/node-tree-"))
+                assertArrayEquals(bytes, zip.getInputStream(zip.getEntry(path)).use { it.readBytes() })
+                assertEquals(2, zip.entries().toList().count { it.name.contains("/attachments/") })
+            }
+            assertTrue(checkNotNull(exported.get().file).delete())
+
+            // A later confirmed fault may freeze one part, not its unrelated
+            // sibling. The original rolling owner must retain its bytes.
+            val incident = ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64),
+                ObservationFailureClass.UNKNOWN, "PAGE_FAULT", firstSequence = 4,
+                firstWallTimeMillis = 1_700_000_000_004L, evidenceEventIds = listOf(screen.eventId))
+            val fault = store.prepareCycle(fact(4, "PAGE_FAULT", ObservationNature.FAULT, scope)
+                .copy(incident = incident, result = ObservationResult.FAILURE))
+            assertTrue(store.append(fault, normal = false) is ObservationStore.AppendResult.Written)
+            assertEquals(2, sharedFiles().size)
+            assertArrayEquals(bytes, store.readAttachment(screen, "prior-node-tree"))
+            assertArrayEquals(bytes, store.readAttachment(nodes, "node-tree"))
+            assertArrayEquals(image, store.readAttachment(screen, "screenshot"))
+
+            store.sealSession()
+            store = ObservationStore(root)
+            store.openSession(UUID.randomUUID().toString())
+            assertEquals(2, sharedFiles().size)
+            assertArrayEquals(bytes, store.readAttachment(screen, "prior-node-tree"))
+            assertArrayEquals(bytes, store.readAttachment(nodes, "node-tree"))
+            assertTrue(store.purgeExported(mapOf(session to ObservationStore.ExportCutoff(logSequence = 2))))
+            assertEquals(1, sharedFiles().size)
+            assertEquals("unknown", sharedFiles().single().parentFile.name)
+            assertNull(store.readAttachment(screen, "prior-node-tree"))
+            assertArrayEquals(bytes, store.readAttachment(nodes, "node-tree"))
+            assertTrue(store.purgeExported(mapOf(session to ObservationStore.ExportCutoff(logSequence = 4))))
+            assertTrue(sharedFiles().isEmpty())
+        } finally {
+            store.sealSession()
+            root.deleteRecursively()
+        }
     }
 
     @Test fun identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences() {
