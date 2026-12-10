@@ -134,15 +134,29 @@ class MessageTransactionTest {
                 }
                 override fun onPage(snapshot: PageSnapshot) { pageSeen.set(snapshot) }
             }
+            // Script only the transaction's refresh results; real runtime owns authorization.
+            val reads = java.util.ArrayDeque<AccessibilityReadResult<PageSnapshot>>()
+            val facts = mutableListOf<MessageFact>()
+            var frameTesting = false
+            val scriptedRuntime = object : PublicRuntime by runtime {
+                override fun refreshPage(): AccessibilityReadResult<PageSnapshot> = reads.removeFirst()
+            }
             val target = object : MessageTarget {
                 override val scope = ConversationScope("momo", "peer")
                 override fun matches(page: PageSnapshot): Boolean = error("generation must not check a page")
-                override fun prove(page: PageSnapshot): ConversationProof? = error("generation must not read a page")
+                override fun prove(page: PageSnapshot): ConversationProof? {
+                    check(frameTesting) { "generation must not read a page" }
+                    return when (page.version) {
+                        10001L -> null
+                        10002L -> ConversationProof(scope, true, false)
+                        else -> ConversationProof(scope, true, true)
+                    }
+                }
             }
             val transaction = MessageTransactionImpl(
-                runtime, runtime, TextInput(runtime), AiReplyGenerator { error("not used") },
+                scriptedRuntime, runtime, TextInput(runtime), AiReplyGenerator { error("not used") },
                 unused(ConversationReplies::class.java), unused(OcrRecognition::class.java), target
-            )
+            ) { facts += it }
             assertTrue(runtime.register(root))
             runtime.start()
             val deadline = System.nanoTime() + 5_000_000_000L
@@ -170,10 +184,45 @@ class MessageTransactionTest {
             assertTrue(runtime.isCurrent(auth))
             assertTrue(request.isCurrent())
 
-            // Actual stop/revocation invalidates the original authorization.
+            // Exercise the actual private frame loop, without weakening the public
+            // worker entry or inventing Android screenshot/OCR behavior in this JVM test.
+            frameTesting = true
+            val frame = MessageTransactionImpl::class.java.declaredMethods.single {
+                it.name == "frame" && it.parameterCount == 8
+            }.apply { isAccessible = true }
+            fun beforeInput() = frame.invoke(transaction, auth, "task", "BEFORE_INPUT",
+                null, null, false, null, null)
+            reads.add(AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET))
+            reads.add(AccessibilityReadResult.Success(before.copy(version = 10001L)))
+            reads.add(AccessibilityReadResult.Success(before.copy(version = 10002L)))
+            assertNull(beforeInput())
+            assertTrue(reads.isEmpty())
+            assertEquals(listOf("FRAME_READ_NOT_TARGET", "FRAME_TARGET_UNPROVEN", "FRAME_NOT_LATEST"),
+                facts.map { it.reason })
+            assertEquals(listOf(1, 2, 3), facts.map { it.frameAttempt })
+            assertEquals(listOf(null, 10001L, 10002L), facts.map { it.pageVersion })
+            assertTrue(facts.all { it.outcome == null && it.framePhase == "BEFORE_INPUT" &&
+                it.taskDigest == messageHash("task") && it.transactionId == messageHash(auth.token) })
+
+            // The same genuine old page object is now stale; target proof alone cannot
+            // make it current. No parser, data owner or input dependency may be entered.
+            facts.clear()
+            repeat(3) { reads.add(AccessibilityReadResult.Success(before)) }
+            assertNull(beforeInput())
+            assertTrue(reads.isEmpty())
+            assertEquals(List(3) { "FRAME_STALE_BEFORE_PARSE" }, facts.map { it.reason })
+            assertEquals(listOf(1, 2, 3), facts.map { it.frameAttempt })
+
+            // Actual stop/revocation invalidates the original authorization and stops
+            // the real frame loop before it requests another platform read.
             runtime.stop()
             assertFalse(request.isCurrent())
             assertFalse(runtime.isPageCurrent(auth, before))
+            facts.clear()
+            assertNull(beforeInput())
+            assertTrue(reads.isEmpty())
+            assertEquals(listOf("FRAME_AUTH_NOT_CURRENT"), facts.map { it.reason })
+            assertEquals(listOf(1), facts.map { it.frameAttempt })
         }
     }
 

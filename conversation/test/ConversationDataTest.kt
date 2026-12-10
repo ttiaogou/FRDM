@@ -690,6 +690,24 @@ class ConversationDataTest {
         assertEquals(draft, f.data.prepare(f.scope, "task", claim, draft, baseline, projection).segments.map { it.originalText })
         assertEquals(1, f.facts.count { it.kind == DataFactKind.DRAFT_PREPARED })
 
+        // A fresh, independently matching observation after the draft does not
+        // manufacture a new message ID or store another history batch.
+        f.time++
+        val same = checkNotNull(f.data.reconcileLatest(f.scope,
+            listOf(f.row(null, "来信", batch = "same-after-page-change"))))
+        assertEquals(incoming.stableMessageId, same.rows.single().stableMessageId)
+        assertEquals(1, f.facts.count { it.kind == DataFactKind.OBSERVATION_SAVED })
+        val savedBeforeRejection = checkNotNull(f.disk.encoded).copyOf()
+        // Without a usable historical anchor the actual data owner rejects the
+        // new projection. This is not a device reproduction or proof of new content.
+        f.time++
+        assertNull(f.data.reconcileLatest(f.scope,
+            listOf(f.row(null, "无法对齐", batch = "unproven-after-page-change"))))
+        assertArrayEquals(savedBeforeRejection, checkNotNull(f.disk.encoded))
+        assertEquals(TaskState.EXECUTING, f.data.task(f.scope, "task")!!.state)
+        assertEquals(draft, f.data.task(f.scope, "task")!!.segments.map { it.originalText })
+        assertEquals(1, f.facts.count { it.kind == DataFactKind.DRAFT_PREPARED })
+
         f.data.failBeforeDispatch(f.scope, "task", claim)
         val restored = f.restart()
         val failed = checkNotNull(restored.task(f.scope, "task"))

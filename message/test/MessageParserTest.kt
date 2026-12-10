@@ -319,8 +319,16 @@ class MessageParserTest {
     }
 
     @Test fun completeOcrReuseRequiresExactFreshPixelsAndScope() {
-        val first = MessageParser.parse(page(listOf(row(text = null))))
+        // Synthetic non-message decoration removal: the node tree and revision change,
+        // while the message row remains the same. Pixels still require their own proof.
+        val decoration = node("easteregg_view", ScreenBounds(900, 10, 980, 70),
+            "android.widget.ImageView")
+        val first = MessageParser.parse(page(listOf(row(text = null)), extra = listOf(decoration)))
         val fresh = MessageParser.parse(page(listOf(row(text = null)), version = 2))
+        assertNotEquals(first.id.revision, fresh.id.revision)
+        assertEquals(first.id.windowId, fresh.id.windowId)
+        assertEquals(first.rows.single().visualIdentity, fresh.rows.single().visualIdentity)
+        assertEquals(first.rows.single().ocrRegion, fresh.rows.single().ocrRegion)
         val image = pixels()
         val fingerprint = MessageVisualOcr.cropDigest(image, true)
         val result = ContentSeparation.project(image, listOf(line("你好", ScreenBounds(4, 4, 70, 20))))
