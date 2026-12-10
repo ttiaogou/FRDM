@@ -1,5 +1,10 @@
 # Main 检查点
 
+## P1｜运行层观测提交非阻塞边界（RED 回归候选 / CI_PENDING）
+
+- 基线 `a50c8c86386c2fbadbfa2279e8b81bf7337d7dc5`，Main CI 48627004746 success。用户授权 P1；仅在独立分支建立原 B05 可控阻塞回归，不变更生产实现、规范、现有断言、调度或业务。并行 OBS-01～05 候选 08c96e4ce334a3fefc6bc4c473c9f627d02cbb3f 涉及同一观测入口、Pipeline、存储和 B05，须保留其退役成果，不把旧等待实现带回 Main。
+- 源码证据：PublicRuntimeImpl.factLocked 持运行权威锁同步调用宿主 sink；FreedomApplication 调 Observation.submit；Pipeline.submit 在事件监视器内执行时钟采样、编码及关联。新增 sourceSubmissionDoesNotWaitForOccupiedEventAdmission 使用真实 Observation.submit 与受控时钟阻塞原事件接收，独立线程提交 STOPPED；要求队列有空间时立即返回且真实接收，不以静默丢弃或假成功换取非阻塞。原实现预计 RED，实际 CI 尚待核验，禁止据此核销或合入 Main。后续在并行成果安全整合后的唯一原队列边界实施 P1；不新增旁路队列或补偿线程，不改变事实语义、容量与取证关联。
+
 ## AI-GEN-01 P1–P4 统一整合候选（CI_PENDING / 设备 NOT_RUN）
 - 最新 Main 基线 `f4c1fc7b299941dad21255b67cd4a2c11b37d24a`；P1候选 `d7bb5a5bd135b32ee2adf6cfde6cee4c25285172` CI48603246603、P2 `976678d45d842f06c548cedf277bd0ba1502e665` CI48605685496、P3 `aea5c1a29b4788b98ca74fe3840ab71074c6bf32` CI48606684313、P4 `c009a67e06d7db88efbfe90484d75d7eb28a0bd1` CI48608319367均success；上述独立验证不代替整合树验证。Main未改。最新Main独有15提交相对P1起点、10提交相对P2起点；9个非重叠源码/测试文件原blob继承；AI实现及AI测试逐行三方合并无重叠，测试登记保留Main全部现行用例，仅增加5项、迁移1项旧页面取消契约；治理记录原位更新。正式workflow、规范及其他Main成果不变。
 - 证据锚点：真机同请求 seq986/987开始及attempt，988前台变化，990阈值21649ms（阈值10000ms、迟发11649ms），995页面不可用、996取消、997等待结束、1000任务失败、1006用户停止；APK提交身份缺失，未证实网络到达及实际响应，未证实调度迟发根因。P1复用现有AI事实出口记录实际传输阶段、累计耗时、取消时已取得元数据；本地写入不等于远端收件。P2退役生成的页面有效性回调，原停止/撤权/代次/配置检查保留。P3原任务加密保存后发DRAFT_PREPARED，输入前原真实页面、投影、编辑器及发送门禁保留；原失败无草稿不盲目重生，已保存草稿按既有检查点恢复。P4仅补timer_entry_delay_ms，原阈值、计时线程、取证、业务控制不变；差值为超期时间中回调进入后的部分，不证明物理阻塞原因。

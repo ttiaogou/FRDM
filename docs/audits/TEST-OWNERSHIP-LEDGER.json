@@ -102,6 +102,7 @@
         "waitObservationUsesActualLimitAndDeduplicatesPhysicalAction",
         "inputProgressRenewsOnlyItsOwnNoProgressDeadline",
         "waitThresholdSeparatesCallbackEntryDelayFromMonitorAcquisitionDelay",
+        "sourceSubmissionDoesNotWaitForOccupiedEventAdmission",
         "waitThresholdStartsCaptureWhileOrdinaryEventAdmissionIsBlocked",
         "waitObservationFiresWithoutFurtherSourceFacts",
         "waitThresholdPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault",

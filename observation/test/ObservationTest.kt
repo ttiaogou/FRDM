@@ -1561,6 +1561,66 @@ class ObservationTest {
         } finally { root.deleteRecursively() }
     }
 
+    /** Regression target: a source's stop fact must not wait for another event's admission work. */
+    @Test fun sourceSubmissionDoesNotWaitForOccupiedEventAdmission() {
+        val root = Files.createTempDirectory("obs-source-admission-isolation").toFile()
+        val blockNext = AtomicLong(0L)
+        val firstEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val secondEntered = CountDownLatch(1)
+        val secondReturned = CountDownLatch(1)
+        val firstResult = AtomicReference<ObservationSubmission>()
+        val secondResult = AtomicReference<ObservationSubmission>()
+        val clock = object : ObservationPipeline.Clock {
+            override fun wallTimeMillis(): Long {
+                if (blockNext.compareAndSet(1L, 0L)) {
+                    firstEntered.countDown()
+                    check(releaseFirst.await(10, TimeUnit.SECONDS))
+                }
+                return 1_700_000_000_000L
+            }
+            override fun elapsedTimeNanos() = System.nanoTime()
+        }
+        val observation = Observation(root, clock)
+        val first = Thread {
+            firstResult.set(observation.submit(record("ordinary event")))
+        }
+        val second = Thread {
+            secondEntered.countDown()
+            try {
+                secondResult.set(observation.submit(ObservationRecord(
+                    ObservationLevel.INFO, "runtime.foundation", "STOPPED",
+                    ObservationResult.SUCCESS, reason = "USER_STOP",
+                    correlation = ObservationCorrelation(runId = "run-1", generation = 1),
+                    nonSensitiveContentConfirmed = true
+                )))
+            } finally {
+                secondReturned.countDown()
+            }
+        }
+        try {
+            blockNext.set(1L)
+            first.start()
+            assertTrue("Controlled event must enter admission", firstEntered.await(5, TimeUnit.SECONDS))
+            second.start()
+            assertTrue("Stop fact producer must start", secondEntered.await(5, TimeUnit.SECONDS))
+            assertTrue("Stop fact submission must return while unrelated event work is still occupied",
+                secondReturned.await(2, TimeUnit.SECONDS))
+            assertTrue("An available queue must not discard the stop fact",
+                secondResult.get() is ObservationSubmission.Accepted)
+        } finally {
+            releaseFirst.countDown()
+            first.join(5000)
+            second.join(5000)
+            observation.close()
+            observation.awaitTermination()
+            root.deleteRecursively()
+        }
+        assertFalse(first.isAlive)
+        assertFalse(second.isAlive)
+        assertTrue(firstResult.get() is ObservationSubmission.Accepted)
+    }
+
     @Test fun waitThresholdStartsCaptureWhileOrdinaryEventAdmissionIsBlocked() {
         val root = Files.createTempDirectory("obs-wait-lock-isolation").toFile()
         val blockNext = AtomicLong(0L)
