@@ -379,7 +379,13 @@ class ConversationDataTest {
         assertFalse(isolated.existingContact)
         assertNotEquals(first.rows.first().stableMessageId, isolated.rows.first().stableMessageId)
         f.time++
-        val wrongScope = f.data.reconcileLatest(other, rows("wrong-scope", "甲"), admitted = first)!!
+        // Use the reloaded owner, never the old pre-restart in-memory snapshot.
+        // Same text and row count in another scope still cannot transfer identity.
+        val reloaded = f.restart()
+        val third = ConversationScope("momo", "third", "contact", "conversation")
+        val separate = reloaded.reconcileLatest(third, rows("separate", "甲"), 1)!!
+        assertNotEquals(isolated.rows.single().stableMessageId, separate.rows.single().stableMessageId)
+        val wrongScope = reloaded.reconcileLatest(other, rows("wrong-scope", "甲"), admitted = separate)!!
         assertFalse(wrongScope.reused)
         assertEquals(isolated.rows.single().stableMessageId, wrongScope.rows.single().stableMessageId)
         val repeatedOnly = Fixture()
