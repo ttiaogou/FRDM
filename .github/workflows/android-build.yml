@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'verify/p2-ai-page-lifecycle-20261210']
   workflow_dispatch:
 
 permissions:
