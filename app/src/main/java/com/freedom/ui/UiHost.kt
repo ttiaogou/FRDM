@@ -99,7 +99,8 @@ class UiHost(
                 when (destination) {
                     MenuDestination.AI_MODEL -> AiModelPage(
                         context,
-                        (context.applicationContext as com.freedom.FreedomApplication).aiModel
+                        (context.applicationContext as com.freedom.FreedomApplication).aiModel,
+                        onSaveFinished = { settingsMenu?.refreshAiStatus() }
                     )
                     MenuDestination.CALIBRATION -> CalibrationPreview.content(context)
                     MenuDestination.OCR -> {
@@ -116,6 +117,7 @@ class UiHost(
                 }
             },
             onLeaveDestination = ::disposeOcr,
+            readAiKeyLength = { (context.applicationContext as com.freedom.FreedomApplication).aiModel.settings().keyLength },
         )
         settingsMenu = menu
         addView(menu, LayoutParams(-1, -1))

@@ -36,6 +36,7 @@ import com.freedom.ui.theme.roundedBackground
 class AiModelPage(
     context: Context,
     private val ai: AiConfiguration,
+    private val onSaveFinished: () -> Unit,
 ) : LinearLayout(context) {
     private val main = Handler(Looper.getMainLooper())
     private var busy = false
@@ -73,6 +74,7 @@ class AiModelPage(
             val result = runCatching(operation)
             main.post {
                 busy = false
+                if (saved) onSaveFinished()
                 if (isAttachedToWindow) {
                     result
                         .onSuccess { value ->

@@ -30,5 +30,9 @@ class HomeInputValidationTest {
         assertTrue(greetingCardPage(true, -70f, 5f, 48f))
         assertFalse(greetingCardPage(false, -20f, 0f, 48f))
         assertFalse(greetingCardPage(false, -70f, 100f, 48f))
+        assertFalse(greetingCardPage(false, 70f, 0f, 48f))
+        assertTrue(greetingCardPage(true, 20f, 0f, 48f))
+        assertTrue(greetingCardPage(false, -48f, 0f, 48f))
+        assertFalse(greetingCardPage(true, 48f, 0f, 48f))
     }
 }

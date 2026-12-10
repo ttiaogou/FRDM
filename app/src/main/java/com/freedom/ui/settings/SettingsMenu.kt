@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.animation.DecelerateInterpolator
@@ -12,6 +14,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
+import android.widget.TextView
 import android.widget.Toast
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityAuthorization
@@ -38,6 +41,7 @@ class SettingsMenu(
     private val onFloatingChanged: (Boolean) -> Unit,
     private val onDestination: (MenuDestination) -> View,
     private val onLeaveDestination: () -> Unit,
+    private val readAiKeyLength: () -> Int,
 ) : FrameLayout(context) {
     private val root = FrameLayout(context)
     private val primary = vertical(context)
@@ -50,6 +54,10 @@ class SettingsMenu(
         private set
     private val accessibility = AccessibilityAccess.controls(context)
     private val accessibilityToggle = menuSwitch(context, false)
+    private val aiStatus = label(context, "", 11f, UiColors.muted)
+    private val main = Handler(Looper.getMainLooper())
+    private var aiRead: Thread? = null
+    private var aiRefreshPending = false
     private val floatingToggle = menuSwitch(context, floatingEnabled).apply {
         isEnabled = true
         isClickable = true
@@ -85,19 +93,19 @@ class SettingsMenu(
         body.addView(toggleRow, LinearLayout.LayoutParams(-1, context.dp(60)))
         body.addView(line(context))
         body.addView(
-            actionRow(context, "AI 模型配置", "管理模型 API 与密钥", "管理  ›") {
+            actionRow(context, "AI 模型配置", aiStatus, "管理  ›") {
                 openDestination(MenuDestination.AI_MODEL)
             }
         )
         body.addView(line(context))
         body.addView(
-            actionRow(context, "自动采样路径偏移频率", "未采样说明使用保守估算", "采样  ›") {
+            actionRow(context, "自动采样路径偏移频率", label(context, "未采样说明使用保守估算", 11f, UiColors.muted), "采样  ›") {
                 openDestination(MenuDestination.CALIBRATION)
             }
         )
         body.addView(line(context))
         body.addView(
-            actionRow(context, "OCR插件", "管理已安装及可获取的 OCR 插件", "管理  ›") {
+            actionRow(context, "OCR插件", label(context, "管理已安装及可获取的 OCR 插件", 11f, UiColors.muted), "管理  ›") {
                 openDestination(MenuDestination.OCR)
             }
         )
@@ -117,6 +125,7 @@ class SettingsMenu(
 
     fun open(animate: Boolean) {
         refreshAuthorization()
+        refreshAiStatus()
         if (animate) {
             scrim
                 .animate()
@@ -139,7 +148,10 @@ class SettingsMenu(
     }
 
     fun onHostResumed() {
-        if (!isClosing) refreshAuthorization()
+        if (!isClosing) {
+            refreshAuthorization()
+            refreshAiStatus()
+        }
     }
 
     /** Only the content moves; the outer panel, background and scrim stay in place. */
@@ -188,6 +200,7 @@ class SettingsMenu(
                 secondary = null
                 switching = false
                 refreshAuthorization()
+                refreshAiStatus()
             }.start()
     }
 
@@ -218,11 +231,46 @@ class SettingsMenu(
     }
 
     override fun onDetachedFromWindow() {
+        aiRefreshPending = false
+        aiRead?.interrupt()
+        aiRead = null
         primary.animate().cancel()
         secondary?.animate()?.cancel()
         root.animate().cancel()
         scrim.animate().cancel()
         super.onDetachedFromWindow()
+    }
+
+    fun refreshAiStatus() {
+        if (isClosing || !isAttachedToWindow) return
+        aiStatus.text = ""
+        if (aiRead != null) {
+            aiRefreshPending = true
+            return
+        }
+        val worker = Thread {
+            val result = runCatching(readAiKeyLength)
+            val completed = Thread.currentThread()
+            main.post {
+                if (aiRead !== completed) return@post
+                aiRead = null
+                if (isClosing || !isAttachedToWindow) return@post
+                if (aiRefreshPending) {
+                    aiRefreshPending = false
+                    refreshAiStatus()
+                    return@post
+                }
+                result.onSuccess { length ->
+                    aiStatus.text = if (length > 0) "已配置" else "未配置"
+                    aiStatus.setTextColor(context.color(if (length > 0) UiColors.accentDark else UiColors.muted))
+                }.onFailure {
+                    aiStatus.text = "读取失败"
+                    aiStatus.setTextColor(context.color(UiColors.error))
+                }
+            }
+        }
+        aiRead = worker
+        worker.start()
     }
 
     private fun refreshAuthorization() {
@@ -290,7 +338,7 @@ class SettingsMenu(
     private fun actionRow(
         context: Context,
         title: String,
-        subtitle: String,
+        subtitle: TextView,
         trailing: String,
         onClick: () -> Unit
     ) = vertical(context)
@@ -303,7 +351,7 @@ class SettingsMenu(
                 },
                 LinearLayout.LayoutParams(-1, context.dp(30))
             )
-            addView(label(context, subtitle, 11f, UiColors.muted), LinearLayout.LayoutParams(-1, context.dp(24)))
+            addView(subtitle, LinearLayout.LayoutParams(-1, context.dp(24)))
             minimumHeight = context.dp(66)
             isClickable = true
             setOnClickListener { onClick() }

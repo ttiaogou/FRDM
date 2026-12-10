@@ -1,5 +1,6 @@
 package com.freedom.ui.home
 
+import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.res.ColorStateList
 import android.text.InputType
@@ -216,74 +217,146 @@ class HomePage(
 
     private fun filterCard(): View =
         object : LinearLayout(context) {
-            private var downX = 0f
-            private var downY = 0f
-            private var horizontalDrag = false
-            override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; horizontalDrag = false }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = event.x - downX
-                        val dy = event.y - downY
-                        if (kotlin.math.abs(dx) > context.dp(18) && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
-                            horizontalDrag = true
-                            parent.requestDisallowInterceptTouchEvent(true)
-                            return true
-                        }
-                    }
-                }
-                return super.onInterceptTouchEvent(event)
+            private val viewport = FrameLayout(context).apply {
+                setMeasureAllChildren(true)
+                clipChildren = true
             }
-            override fun onTouchEvent(event: MotionEvent): Boolean {
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    downX = event.x
-                    downY = event.y
-                    horizontalDrag = false
-                    return true
-                }
-                if (event.actionMasked == MotionEvent.ACTION_MOVE && !horizontalDrag) {
-                    val dx = event.x - downX
-                    val dy = event.y - downY
-                    if (kotlin.math.abs(dx) > context.dp(18) && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
-                        horizontalDrag = true
-                        parent.requestDisallowInterceptTouchEvent(true)
-                    }
-                    return true
-                }
-                if (!horizontalDrag) return super.onTouchEvent(event)
-                if (event.actionMasked == MotionEvent.ACTION_UP) {
-                    val next = greetingCardPage(roundCard, event.x - downX, event.y - downY, context.dp(48).toFloat())
-                    horizontalDrag = false
-                    parent.requestDisallowInterceptTouchEvent(false)
-                    if (next != roundCard) { roundCard = next; build() }
-                } else if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                    horizontalDrag = false
-                    parent.requestDisallowInterceptTouchEvent(false)
-                }
-                return true
-            }
-        }.apply {
-            orientation = VERTICAL
-            isClickable = true
-            setPadding(context.dp(18), context.dp(17), context.dp(18), context.dp(16))
-            background = context.roundedBackground(context.color(UiColors.darkPanel), 14f)
-            addView(
-                View(context).apply { setBackgroundColor(context.color(UiColors.lime)) },
-                LayoutParams(context.dp(66), context.dp(3))
-            )
-            addView(
-                label(context, if (roundCard) "招呼设置" else "筛选条件", 15f, android.R.color.white, true),
-                marginParams(0, context.dp(12), 0, context.dp(4))
-            )
-            if (roundCard) {
-                addMetric(Field.ROUND_LIMIT, "人（0为全部合格未读）")
-                minimumHeight = context.dp(275)
-            } else {
+            private val filterPage = vertical(context).apply {
+                addView(label(context, "筛选条件", 15f, android.R.color.white, true), marginParams(0, context.dp(12), 0, context.dp(4)))
                 addMetric(Field.ACTIVE, "分钟（0为不限）")
                 addMetric(Field.DISTANCE, "km（0为不限）")
                 addAgeRange()
             }
+            private val greetingPage = vertical(context).apply {
+                addView(label(context, "招呼设置", 15f, android.R.color.white, true), marginParams(0, context.dp(12), 0, context.dp(4)))
+                addMetric(Field.ROUND_LIMIT, "人（0为全部合格未读）")
+            }
+            private val previous = label(context, "‹", 24f, UiColors.lime, gravity = Gravity.CENTER).apply {
+                contentDescription = "筛选条件"
+                setOnClickListener { settle(false) }
+            }
+            private val next = label(context, "›", 24f, UiColors.lime, gravity = Gravity.CENTER).apply {
+                contentDescription = "招呼设置"
+                setOnClickListener { settle(true) }
+            }
+            private val firstDot = label(context, "●", 12f, UiColors.lime, gravity = Gravity.CENTER)
+            private val secondDot = label(context, "●", 12f, UiColors.panelMuted, gravity = Gravity.CENTER)
+            private var offset = if (roundCard) 1f else 0f
+            private var animation: ValueAnimator? = null
+            private var downX = 0f
+            private var downY = 0f
+            private var horizontalDrag = false
 
+            init {
+                orientation = VERTICAL
+                isClickable = true
+                setPadding(context.dp(18), context.dp(10), context.dp(18), context.dp(16))
+                background = context.roundedBackground(context.color(UiColors.darkPanel), 14f)
+                clipToOutline = true
+                addView(horizontal(context).apply {
+                    addView(View(context).apply { setBackgroundColor(context.color(UiColors.lime)) },
+                        LayoutParams(context.dp(66), context.dp(3)))
+                    addView(Space(context), LayoutParams(0, 1, 1f))
+                    addView(previous, LayoutParams(context.dp(44), context.dp(44)))
+                    addView(firstDot, LayoutParams(context.dp(14), context.dp(44)))
+                    addView(secondDot, LayoutParams(context.dp(14), context.dp(44)))
+                    addView(next, LayoutParams(context.dp(44), context.dp(44)))
+                }, LayoutParams(-1, context.dp(44)))
+                viewport.addView(filterPage, FrameLayout.LayoutParams(-1, -2))
+                viewport.addView(greetingPage, FrameLayout.LayoutParams(-1, -2))
+                addView(viewport, LayoutParams(-1, -2))
+                viewport.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> render(offset) }
+                updateIndicator()
+                render(offset)
+            }
+
+            private fun updateIndicator() {
+                previous.visibility = if (roundCard) View.VISIBLE else View.INVISIBLE
+                next.visibility = if (roundCard) View.INVISIBLE else View.VISIBLE
+                firstDot.setTextColor(context.color(if (roundCard) UiColors.panelMuted else UiColors.lime))
+                secondDot.setTextColor(context.color(if (roundCard) UiColors.lime else UiColors.panelMuted))
+            }
+
+            private fun render(position: Float) {
+                offset = position.coerceIn(0f, 1f)
+                val width = viewport.width.toFloat()
+                filterPage.translationX = -offset * width
+                greetingPage.translationX = (1f - offset) * width
+                filterPage.visibility = if (offset == 1f) View.INVISIBLE else View.VISIBLE
+                greetingPage.visibility = if (offset == 0f) View.INVISIBLE else View.VISIBLE
+            }
+
+            private fun settle(page: Boolean) {
+                roundCard = page
+                updateIndicator()
+                animation?.cancel()
+                val target = if (page) 1f else 0f
+                if (offset == target) return
+                animation = ValueAnimator.ofFloat(offset, target).apply {
+                    duration = 220L
+                    interpolator = android.view.animation.DecelerateInterpolator()
+                    addUpdateListener { render(it.animatedValue as Float) }
+                    start()
+                }
+            }
+
+            private fun beginDrag(event: MotionEvent): Boolean {
+                val dx = event.x - downX
+                val dy = event.y - downY
+                if (kotlin.math.abs(dx) <= context.dp(18) || kotlin.math.abs(dx) <= kotlin.math.abs(dy)) return false
+                horizontalDrag = true
+                parent.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+
+            override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.x
+                        downY = event.y
+                        horizontalDrag = false
+                    }
+                    MotionEvent.ACTION_MOVE -> if (beginDrag(event)) return true
+                }
+                return animation?.isRunning == true || super.onInterceptTouchEvent(event)
+            }
+
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.x
+                        downY = event.y
+                        horizontalDrag = false
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (!horizontalDrag && !beginDrag(event)) return true
+                        if (animation?.isRunning == true) return true
+                        val origin = if (roundCard) 1f else 0f
+                        if (viewport.width > 0) render(origin - (event.x - downX) / viewport.width)
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (horizontalDrag) {
+                            val page = if (event.actionMasked == MotionEvent.ACTION_UP)
+                                greetingCardPage(roundCard, event.x - downX, event.y - downY, context.dp(48).toFloat())
+                            else roundCard
+                            horizontalDrag = false
+                            parent.requestDisallowInterceptTouchEvent(false)
+                            settle(page)
+                            return true
+                        }
+                    }
+                }
+                return super.onTouchEvent(event)
+            }
+
+            override fun onDetachedFromWindow() {
+                animation?.cancel()
+                render(if (roundCard) 1f else 0f)
+                horizontalDrag = false
+                super.onDetachedFromWindow()
+            }
         }
 
     private fun LinearLayout.addMetric(
