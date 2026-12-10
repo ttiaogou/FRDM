@@ -136,4 +136,28 @@ class TextInputTest {
         status(InputStatus.COMPLETE, i.enter("editor", "", "你好"))
         assertEquals(listOf("你", "你好"), e.writes)
     }
+
+    @Test fun postWriteBusyStopsInputWithoutAnotherWrite() {
+        var writes = 0
+        var draft = ""
+        val execution = InputExecution<String>({ _, operation ->
+            when (operation) {
+                is EditorOperation.Replace -> {
+                    assertEquals(draft, operation.expected)
+                    draft = operation.replacement
+                    writes++
+                    EditorOutcome.Accepted
+                }
+                EditorOperation.Read -> if (writes == 0) EditorOutcome.Text(draft)
+                    else EditorOutcome.Rejected(Reason.BUSY)
+            }
+        }, { 700L }, {}, { it.first() })
+        val result = execution.enter("editor", "", "ABCD")
+        assertEquals(InputStatus.UNKNOWN, result.status)
+        assertEquals(1, writes)
+        assertEquals(1, result.attemptedSegments)
+        assertEquals(0, result.confirmedUtf16Length)
+        assertTrue(result.lastWriteUnverified)
+    }
+
 }

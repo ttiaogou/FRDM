@@ -223,7 +223,9 @@
         "faultScreenshotUsesOnlySuppliedWindowAndNeverSearchesOrRetries",
         "faultCaptureReusesBoundaryStatusWithoutRepeatingPlatformGuard",
         "unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery",
-        "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes"
+        "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes",
+        "scheduledRefreshCanRejectPostWriteReadWhileQueryIsInFlight",
+        "competingExplicitRefreshReplacesEvidenceEvenAtSameWindowRevision"
       ]
     },
     {
@@ -274,7 +276,8 @@
         "stopsOnRevocationBeforeOrAfterWrite",
         "targetLossAndUnknownWriteNeverTriggerAnotherWrite",
         "distinguishesKnownPartialAndSupportsExactExplicitResume",
-        "invalidDwellDoesNotWriteAndConcurrentEntryIsRejected"
+        "invalidDwellDoesNotWriteAndConcurrentEntryIsRejected",
+        "postWriteBusyStopsInputWithoutAnotherWrite"
       ]
     },
     {

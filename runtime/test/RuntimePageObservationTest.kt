@@ -363,4 +363,69 @@ class RuntimePageObservationTest {
             assertTrue(runtime.requestAdmission("reader") is Admission.Rejected)
         }
     }
+
+    @Test fun scheduledRefreshCanRejectPostWriteReadWhileQueryIsInFlight() {
+        val source = Source()
+        val editor = EditorTarget("com.example.target:id/editor", "android.widget.EditText",
+            ScreenBounds(10, 10, 40, 30))
+        source.editorNode = NodeSnapshot(editor.className, editor.viewId, null, null, editor.bounds,
+            true, false, emptyList(), false, editable = true, enabled = true)
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val entered = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                if (armed.compareAndSet(true, false)) {
+                    entered.countDown()
+                    check(drain.await(5, TimeUnit.SECONDS))
+                }
+                return source.activeWindow()
+            }
+        }
+        source.editorCall = { operation, guard ->
+            guard.execute {
+                check(operation is EditorOperation.Replace)
+                armed.set(true)
+                EditorOutcome.Accepted
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val page = consumer.pages.last()
+            try {
+                assertEquals(EditorOutcome.Accepted,
+                    runtime.operateEditor(lease, page, editor, EditorOperation.Replace("", "A")))
+                assertTrue("Scheduled refresh did not enter the gateway", entered.await(5, TimeUnit.SECONDS))
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY), runtime.refreshPage())
+                assertTrue(runtime.isCurrent(lease))
+            } finally {
+                drain.countDown()
+            }
+            await { consumer.pages.last().version > page.version }
+            assertTrue(runtime.isCurrent(lease))
+        }
+    }
+
+    @Test fun competingExplicitRefreshReplacesEvidenceEvenAtSameWindowRevision() {
+        val source = Source()
+        PublicRuntimeImpl(source).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val first = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            assertTrue(runtime.isPageCurrent(lease, first))
+            val second = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            assertEquals(first.windowRevision, second.windowRevision)
+            assertTrue(second.version > first.version)
+            assertFalse(runtime.isPageCurrent(lease, first))
+            assertTrue(runtime.isPageCurrent(lease, second))
+        }
+    }
+
 }
