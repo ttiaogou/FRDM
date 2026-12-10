@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, verify/dynamic-page-progress-p4-08-20261210-v2]
   workflow_dispatch:
 
 permissions:
