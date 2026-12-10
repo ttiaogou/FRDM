@@ -152,27 +152,30 @@ internal class PersonalDynamicTransaction(
         }
         val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
             ?.takeIf { runtime.isPageCurrent(auth, it) }
-        val list = page?.let(::feed)
-        if (page == null || list == null) {
+        if (page == null || !sourceMatches(page)) {
             time.pause(clock())
             return
         }
+        // The confirmed personal-list page owns this active time, not its local
+        // scroll/card geometry. Temporary absence of that geometry cannot stop
+        // the clock or veto the independently due return.
+        time.resume(clock())
         scroll?.let {
             // A fresh current page is required after the already reserved physical action.
             if (it.status == null && it.submitted) return
             if (it.status != GestureStatus.NOT_DISPATCHED) index++
             scroll = null
         }
-        time.resume(clock())
         val current = checkNotNull(plan)
         val elapsed = time.elapsed(clock())
-        if (list.end || elapsed >= current.totalMs) {
+        val list = feed(page)
+        if (elapsed >= current.totalMs || list?.end == true) {
             time.pause(clock())
             ending = true
             finish(auth)
             return
         }
-        if (list.loading) return
+        if (list == null || list.loading) return
         // Superseded slots expire; never catch up missed actions beyond their time.
         while (index + 1 < current.actions.size &&
             elapsed >= current.actions[index + 1].timing.startOffsetMs) index++

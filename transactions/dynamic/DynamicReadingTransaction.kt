@@ -113,10 +113,15 @@ internal class DynamicReadingTransaction(
                     }
                     atSource -> {
                         val regions = locateRegions(page)
-                        if (regions?.isEmpty() == true || !stable(p, page)) return 500L
-                        failureReason = if (regions == null) "DYNAMIC_ENTRY_TARGET_CHANGED"
-                            else "DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
-                        if (regions != null) runtime.reportPageFact(auth, "DYNAMIC_ENTRY_NO_PROGRESS",
+                        if (!stable(p, page)) return 500L
+                        // The source page is confirmed after the action settled. Missing
+                        // old target geometry cannot prevent returning the local failure.
+                        failureReason = when {
+                            regions == null -> "DYNAMIC_ENTRY_TARGET_CHANGED"
+                            regions.isEmpty() -> "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"
+                            else -> "DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
+                        }
+                        if (regions?.isNotEmpty() == true) runtime.reportPageFact(auth, "DYNAMIC_ENTRY_NO_PROGRESS",
                             faultConfirmed = status == GestureStatus.COMPLETED)
                         pending = null
                         returnRequested = true
@@ -170,11 +175,18 @@ internal class DynamicReadingTransaction(
                     }
                 }
                 Kind.COMMENTS -> when {
-                    observed?.kind == ReadingKind.IMAGE_COMMENTS &&
-                        status != GestureStatus.NOT_DISPATCHED &&
-                        (observed.position == null || p.before?.position == null || observed.position == p.before.position) -> {
+                    observed?.kind == ReadingKind.IMAGE_COMMENTS -> {
                         pending = null
-                        phase = null
+                        if (status != GestureStatus.NOT_DISPATCHED &&
+                            (observed.position == null || p.before?.position == null || observed.position == p.before.position)
+                        ) {
+                            phase = null
+                        } else {
+                            // The owned surface is confirmed, but the requested comment
+                            // entry is not. Do not read it or wait on the old image index.
+                            failureReason = "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED"
+                            returnRequested = true
+                        }
                     }
                     observed?.kind == ReadingKind.IMAGE -> {
                         if (status != GestureStatus.NOT_DISPATCHED && !stable(p, page)) return 500L

@@ -50,7 +50,7 @@ class DynamicFeedTest {
             val flags = fields[4]
             val children = mutableListOf<NodeSnapshot>()
             while (index < rows.size && rows[index].substringBefore('\t').toInt() > depth) children += parse()
-            return NodeSnapshot(fields[1], fields[2].ifBlank { null }, fields[5].ifBlank { null }, null,
+            return NodeSnapshot(fields[1].ifBlank { null }, fields[2].ifBlank { null }, fields[5].ifBlank { null }, null,
                 ScreenBounds(l, t, r, b), 'v' in flags, 'c' in flags, children, false,
                 editable = 'i' in flags, enabled = 'e' in flags, longClickable = 'l' in flags,
                 scrollable = 'r' in flags, selected = 's' in flags, canScrollForward = 'f' in flags,
@@ -280,9 +280,57 @@ class DynamicFeedTest {
         check(h.requests.size == 1)
     }
 
+    @Test fun settledScrollUsesCurrentUnchangedViewportForNextSlot() {
+        val root = fixture("feed")
+        val h = RuntimeHarness(snapshot(root))
+        val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
+        val plan = homePlan(seed)
+        val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.now = 1_000L + plan.actions[0].timing.startOffsetMs
+        check(business.advance(h.lease) == ListStep.Scrolling)
+        val request = h.requests.single()
+        business.onActionResult(RuntimeActionReceipt(h.lease, h.page.version,
+            GestureResult(request.id, GestureStatus.COMPLETED)))
+        h.page = snapshot(root, 2, 2_000)
+        h.now = 1_000L + plan.actions[1].timing.startOffsetMs
+        // No changed geometry or second stable snapshot is needed for a new legal slot.
+        check(business.advance(h.lease) is ListStep.Selected)
+        check(h.requests.size == 1 && h.released == 0)
+    }
+
+    @Test fun expiredRootWaitsForPhysicalDrainButNotFeedProgress() {
+        val root = fixture("feed")
+        val unavailable = root.transform { if (it.isList()) it.copyNode(visible = false) else it }
+        val h = RuntimeHarness(snapshot(root))
+        val seed = seedFor(ListReadingAction.SWIPE)
+        val plan = homePlan(seed)
+        val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.now = 1_000L + plan.actions.first().timing.startOffsetMs
+        check(business.advance(h.lease) == ListStep.Scrolling)
+        val request = h.requests.single()
+        val version = h.page.version
+        h.now = 1_000L + plan.totalMs
+        h.page = snapshot(unavailable, 2, 2_000)
+        check(DynamicFeed.matches(h.page) && DynamicFeed.read(h.page) == null)
+        check(business.advance(h.lease) == ListStep.Waiting)
+        business.onActionResult(RuntimeActionReceipt(h.lease, version,
+            GestureResult(request.id, GestureStatus.UNKNOWN)))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        business.onActionChannelReleased(request.id)
+        // The root page is current and the old physical slot is drained.
+        // Missing list geometry cannot veto the independently due closing navigation.
+        check(business.advance(h.lease) == ListStep.Finishing)
+        check(h.requests.size == 1 && h.released == 0)
+    }
+
     @Test fun temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit() {
         val root = fixture("feed")
-        val unavailable = root.transform { if (it.isList()) it.copyNode(forward = false) else it }
+        // Preserve the original wait/retry protection when neither operation is legal.
+        val unavailable = root.transform {
+            if (it.isList()) it.copyNode(children = emptyList(), forward = false) else it
+        }
         val h = RuntimeHarness(snapshot(unavailable))
         val seed = seedFor(ListReadingAction.SWIPE)
         val plan = homePlan(seed)
@@ -299,6 +347,126 @@ class DynamicFeedTest {
         h.page = snapshot(root, 4, 4_000)
         check(business.advance(h.lease) == ListStep.Scrolling)
         check(h.released == 0 && h.requests.size == 1)
+    }
+
+    @Test fun unscrollableFeedSelectsLegalCardAtSwipeSlot() {
+        val root = fixture("mixed-ad").transform {
+            if (it.isList()) it.copyNode(forward = false) else it
+        }
+        val h = RuntimeHarness(snapshot(root))
+        val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
+        val plan = homePlan(seed)
+        val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.now = 1_000L + plan.actions.first().timing.startOffsetMs
+        val selected = business.advance(h.lease) as ListStep.Selected
+        check(selected.card.slot == 2 && h.requests.isEmpty())
+        check(!business.acceptReturned(h.lease, selected, ChildResult(ChildResult.Status.FAILED, false), h.page))
+        check(business.acceptReturned(h.lease, selected, ChildResult(ChildResult.Status.FAILED, true), h.page))
+        check(business.advance(h.lease) == ListStep.Waiting && h.released == 0)
+        h.now = 1_000L + plan.actions[1].timing.startOffsetMs
+        check((business.advance(h.lease) as ListStep.Selected).card.slot == 2)
+    }
+
+    // Derived from the existing mixed advertising/live-room fixtures by removing
+    // their known legal dynamic row, not by inventing a new content recognizer.
+    private fun nonDynamicRowsOnly(name: String): NodeSnapshot = fixture(name).transform {
+        if (it.isList() && it.bounds == ScreenBounds(0, 156, 720, 1486))
+            it.copyNode(children = it.children.filterIndexed { index, _ -> index != 2 })
+        else it
+    }
+
+    @Test fun nonDynamicRowsUseSwipeAtClickSlot() {
+        for (name in listOf("mixed-ad", "mixed-room")) {
+            val root = nonDynamicRowsOnly(name)
+            val h = RuntimeHarness(snapshot(root))
+            val feed = checkNotNull(DynamicFeed.read(h.page))
+            check(feed.cards.isEmpty() && feed.scrollable && feed.forward == true && feed.scrollRegion != null)
+            val seed = seedFor(ListReadingAction.CLICK, ListReadingAction.CLICK)
+            val plan = homePlan(seed)
+            val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
+            check(business.advance(h.lease) == ListStep.Waiting)
+            h.now = 1_000L + plan.actions.first().timing.startOffsetMs
+            check(business.advance(h.lease) == ListStep.Scrolling)
+            val request = h.requests.single()
+            check((request.intent as GestureIntent.VerticalSwipe).direction == VerticalSwipeDirection.UP)
+            check(business.advance(h.lease) == ListStep.Waiting)
+            business.onActionResult(RuntimeActionReceipt(h.lease, h.page.version,
+                GestureResult(request.id, GestureStatus.COMPLETED)))
+            h.page = snapshot(fixture("mixed-ad"), 2, 2_000)
+            h.now = 1_000L + plan.actions[1].timing.startOffsetMs
+            check((business.advance(h.lease) as ListStep.Selected).card.slot == 2)
+            check(h.requests.size == 1 && h.released == 0)
+        }
+    }
+
+    @Test fun substitutedSwipeDoesNotExceedOriginalRoundBudget() {
+        val h = RuntimeHarness(snapshot(nonDynamicRowsOnly("mixed-room")))
+        val seed = (0..1000).first {
+            val plan = homePlan(it)
+            plan.actions.lastOrNull()?.let { last ->
+                last.action == ListReadingAction.CLICK && last.timing.startOffsetMs <= plan.totalMs - 1500L
+            } == true
+        }
+        val plan = homePlan(seed)
+        val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.now = 1_000L + plan.totalMs - 1500L
+        // The due click is impossible; a swipe needs the original 1800ms allowance.
+        check(business.advance(h.lease) == ListStep.Waiting && h.requests.isEmpty())
+        h.now = 1_000L + plan.totalMs
+        check(business.advance(h.lease) == ListStep.Finishing && h.released == 0)
+    }
+
+    @Test fun incidentViewportReplayUsesAvailableCardAfterSettledSwipe() {
+        val before = fixture("incident-feed-before")
+        val after = fixture("incident-feed-after")
+        val h = RuntimeHarness(snapshot(before))
+        val initial = checkNotNull(DynamicFeed.read(h.page))
+        check(initial.forward == true && initial.scrollRegion != null && initial.cards.isNotEmpty())
+        val final = checkNotNull(DynamicFeed.read(snapshot(after, 2, 2_000)))
+        check(final.forward == false && final.cards.map { it.slot } == listOf(1))
+        check(initial.shape != final.shape && !initial.loading && !final.loading)
+        val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.SWIPE, ListReadingAction.CLICK)
+        val plan = homePlan(seed)
+        val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.now = 1_000L + plan.actions[0].timing.startOffsetMs
+        check(business.advance(h.lease) == ListStep.Scrolling)
+        val swipe = h.requests.single()
+        h.page = snapshot(after, 2, 2_000)
+        h.now = 1_000L + plan.actions[1].timing.startOffsetMs
+        check(business.advance(h.lease) == ListStep.Waiting)
+        business.onActionResult(RuntimeActionReceipt(h.lease, 1, GestureResult(swipe.id, GestureStatus.COMPLETED)))
+        val selected = business.advance(h.lease) as ListStep.Selected
+        check(selected.card.slot == 1 && selected.card.safeRegions == final.cards.single().safeRegions)
+        check(h.requests.size == 1 && h.released == 0)
+        // A returned local failure is consumed, not promoted to success.
+        check(!business.acceptReturned(h.lease, selected, ChildResult(ChildResult.Status.FAILED, false), h.page))
+        check(business.acceptReturned(h.lease, selected, ChildResult(ChildResult.Status.FAILED, true), h.page))
+        h.now = 1_000L + plan.actions[2].timing.startOffsetMs
+        h.page = snapshot(after, 3, 3_000)
+        check((business.advance(h.lease) as ListStep.Selected).card.slot == 1)
+        h.now = 1_000L + plan.totalMs
+        check(business.advance(h.lease) == ListStep.Finishing)
+        check(h.requests.size == 1 && h.released == 0)
+    }
+
+    @Test fun incidentViewportWithNoHistoryUsesSameCurrentCardAndExpires() {
+        val root = fixture("incident-feed-after")
+        val h = RuntimeHarness(snapshot(root))
+        val seed = seedFor(ListReadingAction.SWIPE)
+        val plan = homePlan(seed)
+        val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.now = 1_000L + plan.actions.first().timing.startOffsetMs
+        check((business.advance(h.lease) as ListStep.Selected).card.slot == 1)
+        h.now = 1_000L + plan.totalMs
+        check(business.advance(h.lease) == ListStep.Finishing)
+        // The export omits the tab container's class (the observation class-code
+        // filter excludes the dollar character. Do not fabricate a missing class or receipt.
+        check(DynamicFeed.nearbyControl(h.page) == null)
+        check(h.requests.isEmpty() && h.released == 0)
     }
 
     private fun nearbyPage(root: NodeSnapshot): NodeSnapshot = root.transform {
@@ -324,7 +492,9 @@ class DynamicFeedTest {
     }
 
     @Test fun completedVisitDoesNotImmediatelyReadmit() {
-        val root = fixture("feed").transform { if (it.isList()) it.copyNode(forward = false) else it }
+        val root = fixture("feed").transform {
+            if (it.isList()) it.copyNode(children = emptyList(), forward = false) else it
+        }
         val h = RuntimeHarness(snapshot(root))
         val seed = seedFor(ListReadingAction.SWIPE)
         val plan = homePlan(seed)

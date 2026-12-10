@@ -638,10 +638,17 @@
         "homeIdentityDoesNotDependOnNavigationOrListUsability",
         "positiveRegionsExcludeIndependentControlsAndScaleWithEvidence",
         "authorizedScrollWaitsForReceiptAndFreshViewport",
+        "settledScrollUsesCurrentUnchangedViewportForNextSlot",
+        "expiredRootWaitsForPhysicalDrainButNotFeedProgress",
         "completedVisitDoesNotImmediatelyReadmit",
         "rootAuthorizesVideoChildReturnsAndCompletesRound",
         "scheduledClicksRequireReturnAndMayRevisitSameVisibleCard",
         "temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit",
+        "unscrollableFeedSelectsLegalCardAtSwipeSlot",
+        "nonDynamicRowsUseSwipeAtClickSlot",
+        "substitutedSwipeDoesNotExceedOriginalRoundBudget",
+        "incidentViewportReplayUsesAvailableCardAfterSettledSwipe",
+        "incidentViewportWithNoHistoryUsesSameCurrentCardAndExpires",
         "nearbyNavigationUsesCurrentUnobstructedTab",
         "selectedRowReconfirmationIgnoresOtherRowsButNeverSubstitutesTarget"
       ]
@@ -656,10 +663,12 @@
         "imageCommentAndVideoContainersUseTheirOwnControls",
         "videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe",
         "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay",
+        "commentImageMismatchReturnsWithoutReadingOrWaitingForOldIndex",
         "ocrPreparationDoesNotConsumeApprovedReadingInterval",
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",
         "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
         "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime",
+        "confirmedPersonalListExpiresWithoutLocalListGeometry",
         "detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers",
         "imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable",
         "captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops",
@@ -669,6 +678,7 @@
         "imageReadingKeepsEntryDirectionAndStopsAtLiveBoundary",
         "changedTargetReportsFailureWithoutDispatchAndTemporaryAbsenceDoesNotFail",
         "completedEntryWithoutArrivalPreservesActualFailureReason",
+        "settledEntryReturnsLocalFailureWhenOldTargetGeometryDisappears",
         "personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity",
         "personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot"
       ]
