@@ -958,29 +958,29 @@ class ObservationTest {
         val stopReturned = CountDownLatch(1)
         val faultResult = AtomicReference<ObservationSubmission>()
         val stopResult = AtomicReference<ObservationSubmission>()
-        val attributes = object : Map<String, String> by mapOf("fault_series" to "PAGE_SUPPLY") {
-            override val entries: Set<Map.Entry<String, String>>
-                get() {
-                    // Controlled read at the actual incident signature calculation,
-                    // not source validation or asynchronous disk persistence.
-                    if (Thread.currentThread().stackTrace.any {
-                            it.className == "com.freedom.observation.incident.ObservationIncidents" &&
-                                it.methodName == "prepare"
-                        }) {
-                        entered.countDown()
-                        check(release.await(10, TimeUnit.SECONDS))
-                    }
-                    return mapOf("fault_series" to "PAGE_SUPPLY").entries
-                }
-        }
         val observation = Observation(root, FakeClock())
+        val pipeline = Observation::class.java.getDeclaredField("pipeline").apply { isAccessible = true }.get(observation)
+        val incidents = pipeline.javaClass.getDeclaredField("incidents").apply { isAccessible = true }.get(pipeline)
+        val blockOnce = java.util.concurrent.atomic.AtomicBoolean(true)
+        val active = object : LinkedHashMap<String, Any>() {
+            override fun get(key: String): Any? {
+                // The source Map is now detached at admission. Pause the actual
+                // stateful Incident lookup on its worker, not source validation.
+                if (blockOnce.compareAndSet(true, false)) {
+                    entered.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                }
+                return super.get(key)
+            }
+        }
+        incidents.javaClass.getDeclaredField("active").apply { isAccessible = true }.set(incidents, active)
         val fault = Thread {
             faultResult.set(observation.submit(ObservationRecord(
                 ObservationLevel.WARN, "runtime.foundation", "PAGE_UNAVAILABLE",
                 ObservationResult.FAILURE, reason = "PLATFORM_ERROR",
                 correlation = ObservationCorrelation(runId = "run-1", generation = 1,
                     taskId = "root-1", transactionId = "leaf-1"),
-                attributes = attributes, faultClass = ObservationFailureClass.UNKNOWN,
+                attributes = mapOf("fault_series" to "PAGE_SUPPLY"), faultClass = ObservationFailureClass.UNKNOWN,
                 nonSensitiveContentConfirmed = true
             )))
         }
@@ -1004,6 +1004,10 @@ class ObservationTest {
                 stopReturned.await(2, TimeUnit.SECONDS))
             assertTrue("Free capacity must accept the stop fact",
                 stopResult.get() is ObservationSubmission.Accepted)
+            fault.join(2000)
+            assertFalse("Fault receipt must be returned before association completes", fault.isAlive)
+            val initial = faultResult.get() as ObservationSubmission.Accepted
+            assertFalse(initial.association.isDone)
             release.countDown()
             fault.join(5000)
             stop.join(5000)
@@ -1011,6 +1015,8 @@ class ObservationTest {
             assertFalse(stop.isAlive)
             val acceptedFault = faultResult.get() as ObservationSubmission.Accepted
             val acceptedStop = stopResult.get() as ObservationSubmission.Accepted
+            assertNotNull(acceptedFault.association.get(5, TimeUnit.SECONDS).incidentId)
+            assertNull(acceptedStop.association.get(5, TimeUnit.SECONDS).rejection)
             val facts = observation.recent()
             assertNotNull(facts.single { it.eventId == acceptedFault.eventId }.incident)
             assertEquals("STOPPED", facts.single { it.eventId == acceptedStop.eventId }.eventType)
@@ -2676,6 +2682,28 @@ class ObservationTest {
         root.deleteRecursively()
     }
 
+    @Test fun terminalReservationKeepsFollowingSourceIdentityAndCount() {
+        val root = Files.createTempDirectory("obs-terminal-order").toFile()
+        Observation(root, FakeClock(), startWorker = false).use { observation ->
+            val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1")
+            val first = observation.submit(record("fault", ObservationLevel.WARN).copy(
+                result = ObservationResult.FAILURE, faultClass = ObservationFailureClass.UNKNOWN,
+                correlation = scope.copy(transactionId = "child-1"))) as ObservationSubmission.Accepted
+            val boundary = observation.submit(record("round deferred").copy(
+                correlation = scope, cycle = ObservationCycle("private-messages", "root-1",
+                    ObservationCyclePhase.DEFERRED))) as ObservationSubmission.Accepted
+            val next = observation.submit(record("next source")) as ObservationSubmission.Accepted
+            val timeline = observation.recent()
+            val terminal = timeline.single { it.eventType == "incident.round_ended" }
+            assertEquals(first.association.join().incidentId, terminal.incident!!.incidentId)
+            assertEquals(boundary.eventId, terminal.correlation.parentEventId)
+            assertTrue(boundary.sequence < terminal.sequence && terminal.sequence < next.sequence)
+            assertEquals(timeline.size, timeline.map { it.sequence }.distinct().size)
+            assertEquals(4L, observation.stats().accepted)
+        }
+        root.deleteRecursively()
+    }
+
     @Test fun realtimeSubscriptionIsNotExposed() {
         assertFalse(Observation::class.java.methods.any { it.name == "subscribe" })
     }
@@ -3319,9 +3347,13 @@ class ObservationTest {
             assertEquals(listOf(first.eventId, trigger.eventId, after.eventId), observation.recent().last().incident!!.evidenceEventIds)
             observation.submit(record("unrelated").copy(correlation = correlation.copy(generation = 5)))
             assertNull(observation.recent().last().incident)
-            assertEquals(ObservationRejectReason.INVALID_INPUT, (observation.submit(record("wrong end").copy(
+            val wrongEnd = observation.submit(record("wrong end").copy(
                 correlation = correlation.copy(generation = 5), incidentEndId = incident.incidentId, incidentEndReason = "DONE"))
-                as ObservationSubmission.Rejected).reason)
+                as ObservationSubmission.Accepted
+            assertEquals(ObservationRejectReason.INVALID_INPUT, wrongEnd.association.join().rejection)
+            assertTrue(observation.recent().none { it.eventId == wrongEnd.eventId })
+            assertEquals(ObservationIncidentState.OPEN,
+                observation.recent().last { it.incident?.incidentId == incident.incidentId }.incident!!.state)
             assertTrue(observation.submit(record("end").copy(correlation = correlation,
                 incidentEndId = incident.incidentId, incidentEndReason = "COLLECTION_ENDED")).isAccepted())
             assertEquals(ObservationIncidentState.ENDED, observation.recent().last().incident!!.state)

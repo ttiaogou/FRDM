@@ -49,7 +49,8 @@ sealed class ObservationSubmission {
     /** Separate internal completion; never a result required by a business producer. */
     internal data class Association(
         val incidentId: String? = null,
-        val captureScene: Boolean = false
+        val captureScene: Boolean = false,
+        val rejection: ObservationRejectReason? = null
     )
 
     data class Rejected(
@@ -375,16 +376,19 @@ class Observation internal constructor(
             // incident result. Await the actual parent only at evidence admission.
             // A rejected parent remains independent evidence; never invent a link.
             val submission = parent.join()
-            val accepted = submission as? ObservationSubmission.Accepted
+            val receipt = submission as? ObservationSubmission.Accepted
+            val association = receipt?.association?.join()
+            val accepted = receipt?.takeIf { association?.rejection == null }
             if (accepted != null) {
                 attributes[if (prePreserved) "trigger_seq" else "fault_seq"] = "seq${accepted.sequence}"
             } else {
                 // A rejected event has no valid parent or incident ID. The scene
                 // remains independent rolling evidence with the true rejection.
-                attributes["trigger_rejection"] = (submission as ObservationSubmission.Rejected).reason.name
+                attributes["trigger_rejection"] = ((submission as? ObservationSubmission.Rejected)?.reason
+                    ?: requireNotNull(association?.rejection)).name
                 attributes["trigger_type"] = original.eventType
             }
-            accepted?.association?.join()?.incidentId?.let { attributes["scene_incident_id"] = it }
+            if (accepted != null) association?.incidentId?.let { attributes["scene_incident_id"] = it }
             val saved = pipeline.submit(ObservationRecord(
                 if (complete) ObservationLevel.INFO else ObservationLevel.WARN,
                 original.component, if (prePreserved) "PAGE_PREPRESERVED_SCENE" else "PAGE_FAULT_SCENE",

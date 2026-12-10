@@ -1,5 +1,13 @@
 # Main 检查点
 
+## P1-03C-3｜原队列接收与后台 Incident 处理迁移（CI_PENDING）
+
+- 基线 `903ba7e79a82b972b127ff62105a34811ff1e705`，CI 48650518402：架构与双 APK 构建通过，app 23项测试中仅 runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation 失败于121行真实停止/重启非阻塞断言；保留该测试原样。Main a73dcdaee1c8bdeca7f1b3f9fb6a3fe84ecd0be3 并行消息事务成果未改，正式整合前复验。
+- 原唯一事件队列直接接收已校验、脱离的源事实，原写入线程执行签名、关联、聚合、结束事实与持久化；原独立节点写线程不等关联。Accepted 只表示接收，最终 association 含明确拒收原因，场景线程据实际完成结果关联或独立保留。源端不取 Incident 状态锁；无新增线程、队列或生产文件。既有 no-writer 测试模式调用同一处理器，不改变生产调用路径。
+- 每个实际终止边界预留最多64个合成终止序号，源端编号不重写，未使用位置不是事件损失；真实接受/重复/终止次数独立累计。原 B05 容量、同批结束、独立节点、导出、真实拒收断言继续保护；新增 terminalReservationKeepsFollowingSourceIdentityAndCount 验证后续编号及次数。原 sourceStopDoesNotWaitForUnrelatedIncidentPreparation 改用真实后台 active 查找阻塞夹具（原源 Map 已脱离），增加故障凭据须先于关联完成的断言；显式错误 Incident 结束的原拒收断言迁移为真实最终拒收且不能关闭有效故障。
+- 原节点滚动及导出消费按原队列待关联故障保护相关节点；最终关联拒收不得认证完整轮次。源字段校验、少量无法证明容量的精确大小编码仍在接收侧，未宣称所有源计算后台化；容量压力、证据冻结与并发清理的完整等效性仍待本次 CI 与专项反证。设备 NOT_RUN，禁止提前核销或合入 Main。
+
+
 ## P1-03C-2｜接收凭据与内部关联结果契约、运行组合反证（CI_PENDING / BLOCKED）
 
 - 上一候选 `fe9e647d505d940a8082dc6cd96a458d495160ac` CI 48645882238 success；P1-04 源码反证：运行层 factLocked 持权威锁同步调用宿主 Observation.submit，仍同步计算 Incident 签名、关联和 finishBoundary。此前测试只覆盖两个观测生产者，不覆盖业务权威锁；P1-04 V06/V07 未通过，设备 NOT_RUN，不核销。以最新 Main `ee3e966bb49307957faed92f1215d3ec2957a835` 为整合树，保留 R1–R5 公共消息事务全部变更及原测试登记。

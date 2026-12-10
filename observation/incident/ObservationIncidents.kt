@@ -121,7 +121,10 @@ internal class ObservationIncidents {
         sequence: Long,
         wallTimeMillis: Long,
         prior: List<ObservationEvent>,
-        identity: FaultIdentity?
+        identity: FaultIdentity?,
+        occurrences: Int = 1,
+        firstSequence: Long = sequence,
+        firstWallTimeMillis: Long = wallTimeMillis
     ): Prepared {
         // Without a source fault, a parent link or an active incident there is
         // no incident identity to resolve.
@@ -152,7 +155,8 @@ internal class ObservationIncidents {
                     sameWaitOperation(event.correlation, record.correlation)
             }
             val matches = if (trigger == null) emptyList() else prior.filter { event ->
-                event.sequence > trigger.sequence && event.incident?.firstSequence == event.sequence &&
+                event.sequence > trigger.sequence && event.incident?.firstSequence ==
+                        (event.repeat?.firstSequence ?: event.sequence) &&
                     sameWaitOperation(event.correlation, record.correlation)
             }.distinctBy { it.incident?.incidentId }
             matches.singleOrNull() ?: return Prepared(null) {}
@@ -263,11 +267,11 @@ internal class ObservationIncidents {
             key, UUID.randomUUID().toString(), signature, failure.failureClass,
             failure.stage, record.component, record.eventType, series,
             record.attributes["connection_generation"], record.attributes["configuration_generation"],
-            record.correlation, sequence, wallTimeMillis, eventId, hasPrior,
+            record.correlation, firstSequence, firstWallTimeMillis, eventId, hasPrior,
             record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY",
                 "CAPTURE_BUSY_SCREENSHOT", "CAPTURE_BUSY_NODES", "CAPTURE_BUSY_BOTH"), false, 0, false, sequence, 0, ArrayDeque()
         )
-        val count = (item.count + 1).coerceAtMost(1_000_000)
+        val count = (item.count + occurrences).coerceAtMost(1_000_000)
         val result = when {
             existing == null && active.size >= MAX_ACTIVE ->
                 snapshot(item, evidence, count, sequence, ObservationIncidentState.INTERRUPTED, "INCIDENT_CAPACITY_LIMIT")
@@ -327,8 +331,7 @@ internal class ObservationIncidents {
     fun finishBoundary(boundary: ObservationEvent): List<ObservationEvent> {
         val phase = boundary.attributes["obs_cycle_phase"]
         val kind = boundary.attributes["fault_boundary"]
-        if (kind !in setOf("SERIES_RECOVERED", "TRANSACTION_ENDED", "ACTION_ENDED", "RUN_ENDED") &&
-            phase !in setOf("COMPLETE", "DEFERRED", "ABORT")) return emptyList()
+        if (!isBoundary(boundary)) return emptyList()
         val c = boundary.correlation
         val run = c.runId ?: return emptyList()
         val generation = c.generation ?: return emptyList()
@@ -461,6 +464,10 @@ internal class ObservationIncidents {
 
     companion object {
         private const val MAX_EVIDENCE = 32
-        private const val MAX_ACTIVE = 64
+        internal const val MAX_ACTIVE = 64
+
+        internal fun isBoundary(event: ObservationEvent): Boolean =
+            event.attributes["fault_boundary"] in setOf("SERIES_RECOVERED", "TRANSACTION_ENDED", "ACTION_ENDED", "RUN_ENDED") ||
+                event.attributes["obs_cycle_phase"] in setOf("COMPLETE", "DEFERRED", "ABORT")
     }
 }
