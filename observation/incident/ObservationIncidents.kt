@@ -80,6 +80,10 @@ internal class ObservationIncidents {
         wallTimeMillis: Long,
         prior: List<ObservationEvent>
     ): Prepared {
+        // Without a source fault, a parent link or an active incident there is
+        // no incident identity to resolve.
+        if (record.faultClass == null && record.correlation.parentEventId == null && active.isEmpty())
+            return Prepared(null) {}
         // A rejected trigger never supplies an accepted parent or incident identity.
         if (record.eventType in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") &&
             record.attributes["trigger_rejection"] != null) return Prepared(null) {}
@@ -301,6 +305,8 @@ internal class ObservationIncidents {
     fun finishBoundary(boundary: ObservationEvent): List<ObservationEvent> {
         val phase = boundary.attributes["obs_cycle_phase"]
         val kind = boundary.attributes["fault_boundary"]
+        if (kind !in setOf("SERIES_RECOVERED", "TRANSACTION_ENDED", "ACTION_ENDED", "RUN_ENDED") &&
+            phase !in setOf("COMPLETE", "DEFERRED", "ABORT")) return emptyList()
         val c = boundary.correlation
         val run = c.runId ?: return emptyList()
         val generation = c.generation ?: return emptyList()

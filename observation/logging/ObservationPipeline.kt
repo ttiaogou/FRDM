@@ -33,8 +33,6 @@ import java.util.UUID
 import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Semaphore
-import java.util.concurrent.ScheduledThreadPoolExecutor
-import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
@@ -43,8 +41,7 @@ internal class ObservationPipeline(
     private val clock: Clock,
     normalCapacity: Int,
     reservedCapacity: Int,
-    startWorker: Boolean,
-    private val onWaitThreshold: ((ObservationRecord, Long) -> Unit)? = null
+    startWorker: Boolean
 ) : Closeable {
     internal interface Clock {
         fun wallTimeMillis(): Long
@@ -62,7 +59,7 @@ internal class ObservationPipeline(
         val event: ObservationEvent,
         val normal: Boolean,
         val contents: Map<String, ByteArray>,
-        val encoded: ByteArray,
+        val encoded: ByteArray?,
         val repeatRecord: ObservationRecord? = null,
         val terminalEvents: List<ObservationEvent> = emptyList(),
         val rejectedCycleEnds: List<Pair<String, String>> = emptyList()
@@ -73,32 +70,17 @@ internal class ObservationPipeline(
         var fault: ObservationEvent? = null
     }
 
-    // Observation-only timing of the one authorized leaf. No live authorization,
-    // page object, business state or recovery decision is retained here.
-    private data class WaitWatch(
-        val correlation: ObservationCorrelation,
+    // Source-reported wait timing only: no deadline or autonomous event generation.
+    // Preserve the original operation start and the latest actual progress for unknown-event context.
+    private data class WaitTiming(
         val objectCode: String,
         val startedAt: Long,
-        var limitMs: Long? = null,
-        var dueAt: Long = startedAt + TimeUnit.SECONDS.toNanos(10),
         val operationStartedAt: Long = startedAt
     )
-    private class WaitGroup {
-        val members = linkedMapOf<String, WaitWatch>()
-        var observed = false
-    }
-    // Deadline observation never waits for the event admission/encoding monitor.
     // Never acquire the event lock while holding this monitor.
     private val waitLock = Any()
     private var leaf: ObservationCorrelation? = null
-    private var leafCycle: ObservationCycle? = null
-    private var fallback: WaitWatch? = null
-    private var fallbackObserved = false
-    private val waits = linkedMapOf<String, WaitGroup>()
-    private val waitTimer = if (startWorker) ScheduledThreadPoolExecutor(1) { task ->
-        Thread(task, "Freedom-Observation-Wait").apply { isDaemon = true }
-    }.apply { removeOnCancelPolicy = true } else null
-    private var waitWake: ScheduledFuture<*>? = null
+    private val waits = linkedMapOf<String, MutableMap<String, WaitTiming>>()
 
     private var payloadBytes = 0L
     private val normalCapacity: Int
@@ -169,7 +151,7 @@ internal class ObservationPipeline(
                 return rejectInvalid(record, invalid)
             }
             // Consume valid source lifecycle facts independently of log admission.
-            // Same wait state, same single timer, no disk or business calls under waitLock.
+            // No disk or business calls under waitLock.
             val waitMetric = synchronized(waitLock) {
                 if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
                 observeWaitFactLocked(record)
@@ -201,7 +183,7 @@ internal class ObservationPipeline(
                     record.exception != null ||
                     nature == ObservationNature.FAULT ||
                     record.attributes["scene_state"] == "REQUESTED" ||
-                    record.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT", "PAGE_PREPRESERVED_SCENE") ||
+                    record.eventType in setOf("UNKNOWN_EVENT", "PAGE_PREPRESERVED_SCENE") ||
                     record.incidentEndId != null || record.attributes["fault_boundary"] != null ||
                     record.attachments.any { it.requiresEvidenceRetention() } ||
                     record.eventType == "PAGE_FAULT_SCENE"
@@ -252,8 +234,7 @@ internal class ObservationPipeline(
                         if (correlation.leafIdentity() != leaf) emptyMap()
                         else {
                             val group = correlation.actionId?.let(waits::get) ?: waits.values.singleOrNull()
-                            val watch = group?.members?.values?.minByOrNull { it.startedAt }
-                                ?: fallback?.takeIf { waits.isEmpty() }
+                            val watch = group?.values?.minByOrNull { it.startedAt }
                             if (watch != null) mapOf(
                                 "observed_object" to watch.objectCode,
                                 "observed_elapsed_ms" to TimeUnit.NANOSECONDS.toMillis(
@@ -299,8 +280,12 @@ internal class ObservationPipeline(
                             repeat?.firstElapsedNanos ?: last.elapsedTimeNanos)
                     }, nature = nature
                 )
-                val encoded = ObservationCodec.encodeLine(event)
-                if (encoded.size - 1 > ObservationCodec.MAX_EVENT_BYTES) {
+                // Keep exact admission for large or heavily escaped records.
+                // Ordinary events proven within the limit are encoded only by
+                // their existing writer, not by the source holding runtime authority.
+                val encoded = if (ObservationCodec.encodedSizeBound(event) > ObservationCodec.MAX_EVENT_BYTES)
+                    ObservationCodec.encodeLine(event) else null
+                if (encoded != null && encoded.size - 1 > ObservationCodec.MAX_EVENT_BYTES) {
                     return rejectInvalid(record, ObservationRejectReason.INVALID_INPUT)
                 }
                 if (nodeEvidence != null) {
@@ -418,33 +403,27 @@ internal class ObservationPipeline(
     private fun sameRoot(a: ObservationCorrelation, b: ObservationCorrelation) =
         a.runId == b.runId && a.generation == b.generation && a.taskId == b.taskId
 
-    private fun setLeafLocked(value: ObservationCorrelation?, cycle: ObservationCycle?, now: Long) {
+    private fun setLeafLocked(value: ObservationCorrelation?) {
         leaf = value?.leafIdentity()
-        leafCycle = cycle?.copy(phase = ObservationCyclePhase.STEP)
         waits.clear()
-        fallbackObserved = false
-        fallback = leaf?.let { WaitWatch(it, "LEAF_PROGRESS_UNCONFIRMED", now) }
     }
 
-    /** The only inputs are already reported lifecycle and explicit wait facts.
+    /** Only source-reported lifecycle and wait facts are consumed.
      * A driver return, a page read and a scheduler poll are not semantic progress. */
     private fun observeWaitFactLocked(record: ObservationRecord): ObservationMetric? {
         val c = record.correlation
         val active = leaf
         val runtime = record.component == "runtime.foundation"
-        // Ordinary logging does not even read the timing clock or re-arm a timer.
         if (record.attributes["wait_phase"] == null && (!runtime || record.eventType !in setOf(
                 "STARTED", "STOPPED", "ADMISSION", "OWNERSHIP_RELEASED",
                 "CHILD_AUTHORIZED", "CHILD_RESULT_CONSUMED"))) return null
-        val now = clock.elapsedTimeNanos()
         if (runtime) {
             when (record.eventType) {
                 "STARTED", "STOPPED" -> {
                     if (active != null && c.generation != null &&
                         (c.generation == active.generation ||
                             (record.eventType == "STARTED" && c.generation > (active.generation ?: -1L)))) {
-                        setLeafLocked(null, null, now)
-                        armWaitLocked()
+                        setLeafLocked(null)
                     }
                     return null
                 }
@@ -453,31 +432,25 @@ internal class ObservationPipeline(
                         c.transactionId != null && c.generation != null && c.runId != null &&
                         (active == null || (c.generation >= (active.generation ?: -1L) &&
                             c.leafIdentity() != active))) {
-                        setLeafLocked(c, record.cycle, now)
-                        armWaitLocked()
+                        setLeafLocked(c)
                     }
                     return null
                 }
                 "OWNERSHIP_RELEASED" -> {
-                    if (active != null && sameRoot(active, c)) {
-                        setLeafLocked(null, null, now)
-                        armWaitLocked()
-                    }
+                    if (active != null && sameRoot(active, c)) setLeafLocked(null)
                     return null
                 }
                 "CHILD_AUTHORIZED" -> {
                     if (active != null && sameRoot(active, c) && c.transactionId != null &&
                         record.attributes["parent_transaction_id"] == active.transactionId) {
-                        setLeafLocked(c, record.cycle ?: leafCycle, now)
-                        armWaitLocked()
+                        setLeafLocked(c)
                     }
                     return null
                 }
                 "CHILD_RESULT_CONSUMED" -> {
                     val parent = record.attributes["parent_transaction_id"]
                     if (active != null && c.leafIdentity() == active && parent != null) {
-                        setLeafLocked(c.copy(transactionId = parent), record.cycle ?: leafCycle, now)
-                        armWaitLocked()
+                        setLeafLocked(c.copy(transactionId = parent))
                     }
                     return null
                 }
@@ -486,134 +459,36 @@ internal class ObservationPipeline(
         if (active == null || c.leafIdentity() != active) return null
         val phase = record.attributes["wait_phase"] ?: return null
         val member = c.requestId ?: c.actionId ?: return null
-        // Navigation and the physical receipt refer to one real action; independent
-        // OCR/AI requests retain their own identity. Never arm a timer for a parent.
+        // The physical action and its caller remain associated; independent requests stay separate.
         val groupId = c.actionId ?: member
-        val limit = record.attributes["wait_limit_ms"]?.toLongOrNull()
-        var metric: ObservationMetric? = null
+        val now = clock.elapsedTimeNanos()
         when (phase) {
             "STARTED" -> {
                 val group = waits[groupId] ?: run {
                     if (waits.size >= 8) { internalFailures.incrementAndGet(); return null }
-                    WaitGroup().also { waits[groupId] = it }
+                    linkedMapOf<String, WaitTiming>().also { waits[groupId] = it }
                 }
-                if (group.members.containsKey(member)) return null
-                if (group.members.size >= 2) { internalFailures.incrementAndGet(); return null }
-                val watch = WaitWatch(c.copy(pageIdentity = null, windowIdentity = null,
-                    parentEventId = null), requireNotNull(record.attributes["wait_object"]), now, limit)
-                if (limit != null) watch.dueAt = now + TimeUnit.MILLISECONDS.toNanos(minOf(10_000L, limit))
-                group.members[member] = watch
-                fallback = null
-            }
-            "CHANGED" -> {
-                val watch = waits[groupId]?.members?.get(member) ?: return null
-                if (limit == null || limit == watch.limitMs) return null
-                watch.limitMs = limit
-                // A declared budget starts at its source change, not the earlier
-                // request reservation. It never extends the ten-second observation.
-                watch.dueAt = minOf(watch.startedAt + TimeUnit.SECONDS.toNanos(10),
-                    now + TimeUnit.MILLISECONDS.toNanos(minOf(10_000L, limit)))
+                if (group.containsKey(member)) return null
+                if (group.size >= 2) { internalFailures.incrementAndGet(); return null }
+                group[member] = WaitTiming(requireNotNull(record.attributes["wait_object"]), now)
             }
             "PROGRESSED" -> {
                 val group = waits[groupId] ?: return null
-                val watch = group.members[member] ?: return null
-                // Only an explicit progress fact from the same outstanding operation
-                // starts a new no-progress interval; polls and driver returns do not.
-                group.members[member] = watch.copy(startedAt = now,
-                    dueAt = now + TimeUnit.MILLISECONDS.toNanos(minOf(10_000L, watch.limitMs ?: 10_000L)))
-                if (group.members.size == 1) group.observed = false
+                val timing = group[member] ?: return null
+                group[member] = timing.copy(startedAt = now)
             }
             "ENDED" -> {
                 val group = waits[groupId] ?: return null
-                val completed = group.members.remove(member) ?: return null
-                // Progress renews the stall deadline, not the original request start.
-                metric = ObservationMetric("observed_operation_duration",
+                val completed = group.remove(member) ?: return null
+                if (group.isEmpty()) waits.remove(groupId)
+                return ObservationMetric("observed_operation_duration",
                     (now - completed.operationStartedAt).coerceAtLeast(0L) / 1_000_000.0, "ms")
-                if (group.members.isEmpty()) waits.remove(groupId)
-                if (waits.isEmpty()) {
-                    fallback = WaitWatch(active, "LEAF_PROGRESS_UNCONFIRMED", now)
-                    fallbackObserved = false
-                }
             }
-            else -> return null
         }
-        armWaitLocked()
-        return metric
+        return null
     }
 
-    private fun armWaitLocked() {
-        waitWake?.cancel(false)
-        waitWake = null
-        if (!accepting || waitTimer == null) return
-        val due = waits.values.filterNot { it.observed }
-            .flatMap { it.members.values }.minOfOrNull { it.dueAt }
-            ?: fallback?.takeIf { !fallbackObserved }?.dueAt ?: return
-        waitWake = waitTimer.schedule({ observeElapsedWaits() },
-            (due - clock.elapsedTimeNanos()).coerceAtLeast(0L), TimeUnit.NANOSECONDS)
-    }
-
-    /** Also driven by an injected clock in tests; no periodic polling or business callback. */
-    internal fun observeElapsedWaits() {
-        // Separate delay before the callback entered from delay acquiring the wait monitor.
-        // Neither value establishes why the scheduler or the process was delayed.
-        val enteredAt = clock.elapsedTimeNanos()
-        val triggers = synchronized(waitLock) {
-            if (!accepting) return
-            val now = clock.elapsedTimeNanos()
-            val pendingTriggers = ArrayList<Pair<ObservationRecord, Long>>()
-            fun emit(watch: WaitWatch) {
-                val threshold = TimeUnit.NANOSECONDS.toMillis(watch.dueAt - watch.startedAt)
-                val elapsed = TimeUnit.NANOSECONDS.toMillis((now - watch.startedAt).coerceAtLeast(0L))
-                val record = ObservationRecord(
-                    ObservationLevel.WARN, "observation.wait", "WAIT_OBSERVATION_THRESHOLD",
-                    ObservationResult.UNKNOWN, reason = "EVIDENCE_PRESERVATION_THRESHOLD",
-                    correlation = watch.correlation, nonSensitiveContentConfirmed = true,
-                    attributes = buildMap {
-                        put("observed_object", watch.objectCode)
-                        put("observed_elapsed_ms", elapsed.toString())
-                        put("observation_threshold_ms", threshold.toString())
-                        put("trigger_delay_ms", TimeUnit.NANOSECONDS.toMillis((now - watch.dueAt).coerceAtLeast(0L)).toString())
-                        put("timer_entry_delay_ms", TimeUnit.NANOSECONDS.toMillis(
-                            (enteredAt - watch.dueAt).coerceIn(0L, (now - watch.dueAt).coerceAtLeast(0L))).toString())
-                        watch.limitMs?.let { put("declared_limit_ms", it.toString()) }
-                    }, cycle = leafCycle,
-                    metric = ObservationMetric("wait_threshold_delay",
-                        (now - watch.dueAt).coerceAtLeast(0L) / 1_000_000.0, "ms")
-                )
-                pendingTriggers += record to now
-            }
-            for (group in waits.values) {
-                val watch = group.members.values.minByOrNull { it.dueAt } ?: continue
-                if (!group.observed && now >= watch.dueAt) {
-                    group.observed = true
-                    emit(watch)
-                }
-            }
-            fallback?.let {
-                if (!fallbackObserved && now >= it.dueAt) {
-                    fallbackObserved = true
-                    emit(it)
-                }
-            }
-            armWaitLocked()
-            pendingTriggers
-        }
-        // Emit the actual threshold outside the observation lock, before event
-        // admission. The installed source owns the same capture-first path as other triggers.
-        for ((record, at) in triggers) {
-            runCatching {
-                if (onWaitThreshold != null) onWaitThreshold.invoke(record, at) else submit(record)
-            }
-                .onFailure { synchronized(lock) { internalFailures.incrementAndGet() } }
-        }
-    }
-
-    private fun stopWaitObservationLocked() = synchronized(waitLock) {
-        waitWake?.cancel(false)
-        waitWake = null
-        waitTimer?.shutdownNow()
-        setLeafLocked(null, null, clock.elapsedTimeNanos())
-    }
+    private fun clearWaitTimingLocked() = synchronized(waitLock) { setLeafLocked(null) }
 
     /** Same ordered timeline for internal evidence reads and incident context. Caller holds lock. */
     private fun timelineLocked(): List<ObservationEvent> =
@@ -747,7 +622,8 @@ internal class ObservationPipeline(
                     break
                 }
                 pending.rejectedCycleEnds.forEach(::retireRejectedCycle)
-                persistEvent(pending.event, pending.normal, pending.contents, pending.encoded,
+                persistEvent(pending.event, pending.normal, pending.contents,
+                    pending.encoded ?: ObservationCodec.encodeLine(pending.event),
                     incidentBoundary = pending.terminalEvents.isNotEmpty())
                 pending.terminalEvents.forEach { persistEvent(it, normal = false) }
                 synchronized(lock) {
@@ -777,7 +653,7 @@ internal class ObservationPipeline(
             }
             synchronized(lock) {
                 accepting = false
-                stopWaitObservationLocked()
+                clearWaitTimingLocked()
                 nodeAvailable.release()
                 if (!drainedNormally) storageDrops += queue.sumOf { (it.event.repeat?.count?.toLong() ?: 1L) + it.terminalEvents.size } +
                     (inFlight?.let { (it.event.repeat?.count?.toLong() ?: 1L) + it.terminalEvents.size } ?: 0L)
@@ -981,7 +857,7 @@ internal class ObservationPipeline(
             if (crashed) crashClosing = true
             val wasAccepting = accepting
             accepting = false
-            stopWaitObservationLocked()
+            clearWaitTimingLocked()
             if (worker == null) {
                 queue.clear()
                 payloadBytes = 0

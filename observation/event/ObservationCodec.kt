@@ -33,6 +33,9 @@ internal object ObservationCodec {
         submitting: Boolean = false,
         authorizedFaultEvidence: Boolean = false
     ): ObservationRejectReason? {
+        // Retired autonomous event: historical records remain readable, but new submissions are invalid.
+        if (submitting && record.eventType == "WAIT_OBSERVATION_THRESHOLD")
+            return ObservationRejectReason.INVALID_INPUT
         if (authorizedFaultEvidence && (!submitting || record.eventType !in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") ||
                 record.attachments.any {
                     (it.attachmentId to it.mediaType) !in setOf(
@@ -114,10 +117,16 @@ internal object ObservationCodec {
         // not an increase in the producer's permitted attribute budget.
         val storedNodeFields = if (submitting) 0 else record.attributes.count { (key, value) ->
             value == "CONTENT_HASH" && (
-                key == "node_payload" && record.eventType == "PAGE_SNAPSHOT" ||
+                key == "node_payload" && record.eventType == "PAGE_SNAPSHOT" &&
+                    record.attachments.any { it.attachmentId == "node-tree" && it.sha256 != null } ||
+                key == "node_payload" && record.eventType == "PAGE_PREPRESERVED_SCENE" &&
+                    record.attributes["capture_trigger"] == "UNKNOWN_EVENT" && c.parentEventId != null &&
+                    record.attachments.any { it.attachmentId in setOf("node-tree", "prior-node-tree") &&
+                        it.mediaType == "application/json" && it.sha256 != null } ||
                 key == "node_ref_payload" && record.eventType == "PAGE_FAULT_SCENE" &&
-                    record.attributes["node_ref_seq"] != null
-            ) && record.attachments.any { it.attachmentId == "node-tree" && it.sha256 != null }
+                    record.attributes["node_ref_seq"] != null &&
+                    record.attachments.any { it.attachmentId == "node-tree" && it.sha256 != null }
+            )
         }
         if (record.attributes.size - storedNodeFields > attributeLimit ||
             record.attributes.keys.any { !fieldKey.matches(it) } ||
@@ -242,8 +251,7 @@ internal object ObservationCodec {
 
     internal fun encodeJson(value: Any?): String = json.toJson(value)
 
-    fun encode(event: ObservationEvent): String =
-        encodeJson(
+    private fun eventFields(event: ObservationEvent): Map<String, Any?> =
             linkedMapOf(
                 "schemaVersion" to event.schemaVersion, "eventId" to event.eventId,
                 "processSessionId" to event.processSessionId, "sequence" to event.sequence,
@@ -264,7 +272,24 @@ internal object ObservationCodec {
                 event.repeat?.let { put("repeat", mapOf("count" to it.count, "firstSequence" to it.firstSequence,
                     "firstWallTimeMillis" to it.firstWallTimeMillis, "firstElapsedNanos" to it.firstElapsedNanos)) }
             }
-        )
+
+    fun encode(event: ObservationEvent): String = encodeJson(eventFields(event))
+
+    // JSON can escape each UTF-16 code unit as six ASCII bytes. This upper
+    // bound uses the same fields as the encoder, so an ordinary accepted event
+    // can defer serialization without weakening the exact 16 KiB admission limit.
+    internal fun encodedSizeBound(event: ObservationEvent): Long = jsonSizeBound(eventFields(event))
+
+    private fun jsonSizeBound(value: Any?): Long = when (value) {
+        null -> 4L
+        is String -> 2L + 6L * value.length
+        is Number, is Boolean -> value.toString().length.toLong()
+        is Map<*, *> -> 2L + value.entries.sumOf { (key, item) ->
+            jsonSizeBound(key) + jsonSizeBound(item) + 2L
+        }
+        is List<*> -> 2L + value.sumOf { jsonSizeBound(it) + 1L }
+        else -> error("Unsupported observation JSON field")
+    }
 
     fun encodeLine(event: ObservationEvent): ByteArray = (encode(event) + "\n").toByteArray(StandardCharsets.UTF_8)
 
