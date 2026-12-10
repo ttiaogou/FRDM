@@ -1,5 +1,12 @@
 # Main 检查点
 
+## P1-03C-4｜现场证据关联结果原子发布（CI_PENDING）
+
+- 基线 ba844a7b1bbbb52cf91988202015a5bdc43f4d51，CI 48654117937：架构、主程序及 OCR APK 构建通过，B05 98项中97通过，唯一失败 liveFaultNodesAndScreenshotAreDispatchedAndSavedIndependently（ObservationTest.kt:773，真实 Incident 身份断言）；app 组合测试已执行且未报告失败，整体验证仍失败，发布跳过。
+- 源码反证：迁移后的 timelineLocked 将尚未 resolvePending 的 PAGE_FAULT_SCENE/PAGE_PREPRESERVED_SCENE 直接暴露，缺失附件已具有终态原因的现场可能被读为完整关联记录而实际 Incident 尚为空。本批原 Pending 投影仅在真实关联完成后展示两类现场，最终拒收项不进入时间线；保留其他已接受原始源事实的即时可见性。复用原 resolved 状态区分待处理、成功、最终拒收，原事件锁内原子发布关联后的事件与状态，无等待、补偿、队列、线程或生产文件新增，不改变取证或持久化时序。
+- 原失败测试及 app 组合测试不改；同 B05 新增 queuedMissingSceneIsNotPublishedBeforeItsAssociation，通过原关联锁受控暂停，证明缺失截图可独立接收入队但不会提前作为已关联证据发布，解除后核对原父事件、真实 Incident ID、原缺失原因且不等节点。CI_PENDING，设备 NOT_RUN；Main a73dcdaee1c8bdeca7f1b3f9fb6a3fe84ecd0be3 并行 R6 成果未改，整合时保留。P1-03C 不核销。
+
+
 ## P1-03C-3｜原队列接收与后台 Incident 处理迁移（CI_PENDING）
 
 - 基线 `903ba7e79a82b972b127ff62105a34811ff1e705`，CI 48650518402：架构与双 APK 构建通过，app 23项测试中仅 runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation 失败于121行真实停止/重启非阻塞断言；保留该测试原样。Main a73dcdaee1c8bdeca7f1b3f9fb6a3fe84ecd0be3 并行消息事务成果未改，正式整合前复验。

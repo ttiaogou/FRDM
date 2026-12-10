@@ -176,7 +176,8 @@
         "sourceSubmissionDoesNotWaitForOccupiedEventAdmission",
         "sourceStopDoesNotWaitForUnrelatedIncidentPreparation",
         "deferredEncodingPreservesExactEventSizeAdmission",
-        "terminalReservationKeepsFollowingSourceIdentityAndCount"
+        "terminalReservationKeepsFollowingSourceIdentityAndCount",
+        "queuedMissingSceneIsNotPublishedBeforeItsAssociation"
       ]
     },
     {

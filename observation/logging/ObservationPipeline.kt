@@ -69,7 +69,17 @@ internal class ObservationPipeline(
         val unresolvedCount: Int,
         var terminalEvents: List<ObservationEvent> = emptyList()
     ) {
-        var resolved = false
+        // null: awaiting association; true: resolved; false: finally rejected.
+        var resolved: Boolean? = null
+
+        fun timelineEvents(): List<ObservationEvent> {
+            if (resolved == false) return emptyList()
+            // A queued scene is not yet an attributed evidence record, even
+            // when its attachment already has a definitive missing reason.
+            if (resolved == null && event.eventType in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE"))
+                return emptyList()
+            return listOf(event) + terminalEvents
+        }
     }
 
     private class PendingNode(val event: ObservationEvent, val encode: () -> ByteArray) {
@@ -327,7 +337,7 @@ internal class ObservationPipeline(
                 }
                 if (authorizedFaultEvidence && originalContentSize > contentSize) sceneProcessingDrops.incrementAndGet()
                 val normal = !highPriority
-                val association = if (previous != null && !previous.resolved) previous.association
+                val association = if (previous != null && previous.resolved == null) previous.association
                     else CompletableFuture<ObservationSubmission.Association>()
                 val pending = Pending(
                     event, normal, record.attachmentContents.mapValues { it.value.copyOf() }, encoded,
@@ -336,7 +346,7 @@ internal class ObservationPipeline(
                             tail.event.sequence == sequence)
                     },
                     record.copy(attachmentContents = emptyMap()), captureRequested, association, rejectedEnds,
-                    if (previous != null && !previous.resolved) previous.unresolvedCount + 1 else 1
+                    if (previous != null && previous.resolved == null) previous.unresolvedCount + 1 else 1
                 )
                 if (previous != null) check(queue.remove(previous))
                 check(queue.offer(pending))
@@ -371,7 +381,7 @@ internal class ObservationPipeline(
     /** Snapshot only actual earlier facts; later accepted source facts must
      * never be mistaken for the cause or context of the current event. */
     private fun resolvePending(pending: Pending): Boolean {
-        if (pending.resolved) return pending.association.join().rejection == null
+        pending.resolved?.let { return it }
         val source = pending.record
         val original = pending.event
         val firstSequence = original.sequence - pending.unresolvedCount + 1
@@ -407,7 +417,7 @@ internal class ObservationPipeline(
                     payloadBytes -= pending.contents.values.sumOf { it.size.toLong() }
                 }
                 rejectCycleLocked(source.cycle)
-                pending.resolved = true
+                pending.resolved = false
             }
             pending.association.complete(ObservationSubmission.Association(rejection = ObservationRejectReason.INVALID_INPUT))
             return false
@@ -434,7 +444,8 @@ internal class ObservationPipeline(
     private fun pendingFaultForNodeLocked(node: ObservationEvent): Boolean =
         (queue.asSequence() + listOfNotNull(inFlight).asSequence()).any { pending ->
             pending.record.faultClass != null &&
-                (!pending.resolved || pending.event.incident?.firstSequence ==
+                pending.resolved != false &&
+                (pending.resolved == null || pending.event.incident?.firstSequence ==
                     (pending.event.repeat?.firstSequence ?: pending.event.sequence)) &&
                 store.priorNodeBelongsToFault(node, pending.event,
                     crash = pending.record.faultClass == com.freedom.observation.event.ObservationFailureClass.CRASH)
@@ -583,8 +594,8 @@ internal class ObservationPipeline(
 
     /** Same ordered timeline for internal evidence reads and incident context. Caller holds lock. */
     private fun timelineLocked(): List<ObservationEvent> =
-        (recent.map { it.first } + queue.flatMap { listOf(it.event) + it.terminalEvents } +
-            inFlight?.let { listOf(it.event) + it.terminalEvents }.orEmpty() +
+        (recent.map { it.first } + queue.flatMap { it.timelineEvents() } +
+            inFlight?.timelineEvents().orEmpty() +
             listOfNotNull(nodeInFlight?.event, nodePending?.event))
             .distinctBy { it.sequence }
             .sortedBy { it.sequence }

@@ -792,6 +792,60 @@ class ObservationTest {
         }
     }
 
+    @Test fun queuedMissingSceneIsNotPublishedBeforeItsAssociation() {
+        val root = Files.createTempDirectory("obs-scene-association-publication").toFile()
+        val observation = Observation(root, ObservationPipeline.SystemClock)
+        val releaseScreenshot = CountDownLatch(1)
+        val releaseNodes = CountDownLatch(1)
+        val pipeline = Observation::class.java.getDeclaredField("pipeline").apply { isAccessible = true }.get(observation)
+        val incidentLock = pipeline.javaClass.getDeclaredField("incidentLock").apply { isAccessible = true }.get(pipeline)
+        try {
+            observation.installSceneSource(nodeReader = { _, _ ->
+                check(releaseNodes.await(10, TimeUnit.SECONDS))
+                ObservationFaultScene(nodeReason = "PLATFORM_ERROR")
+            }) { _, _ ->
+                check(releaseScreenshot.await(10, TimeUnit.SECONDS))
+                ObservationFaultScene(screenshotReason = "PLATFORM_ERROR")
+            }
+            val trigger = ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_FAULT", ObservationResult.FAILURE, reason = "TEST_FAULT",
+                correlation = ObservationCorrelation(runId = "run-1", generation = 1,
+                    taskId = "task-1", transactionId = "leaf-1"),
+                faultClass = ObservationFailureClass.UNKNOWN, nonSensitiveContentConfirmed = true)
+            val parent = observation.submit(trigger, ObservationFaultRequest(System.nanoTime()))
+                as ObservationSubmission.Accepted
+            val incident = requireNotNull(parent.association.get(5, TimeUnit.SECONDS).incidentId)
+            // Pause the existing association owner after the trigger is resolved.
+            // The screenshot is still read and admitted without waiting for it.
+            synchronized(incidentLock) {
+                releaseScreenshot.countDown()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                while (observation.stats().accepted < 2 && System.nanoTime() < deadline) Thread.sleep(5)
+                assertEquals(2L, observation.stats().accepted)
+                assertTrue(observation.recent().none {
+                    it.correlation.parentEventId == parent.eventId && it.attributes["scene_part"] == "SCREENSHOT"
+                })
+            }
+            fun screenshot() = observation.recent().singleOrNull {
+                it.correlation.parentEventId == parent.eventId && it.attributes["scene_part"] == "SCREENSHOT"
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (screenshot() == null && System.nanoTime() < deadline) Thread.sleep(5)
+            val scene = requireNotNull(screenshot())
+            assertEquals(incident, scene.incident?.incidentId)
+            assertEquals("PLATFORM_ERROR", scene.attachments.single().missingReason)
+            assertTrue(observation.recent().none {
+                it.correlation.parentEventId == parent.eventId && it.attributes["scene_part"] == "NODES"
+            })
+        } finally {
+            releaseScreenshot.countDown()
+            releaseNodes.countDown()
+            observation.close()
+            observation.awaitTermination()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun independentScenePartsRequireSamePersistedTriggerAndCompleteNodeTree() {
         val incidents = com.freedom.observation.incident.ObservationIncidents()
         val owner = ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64),
