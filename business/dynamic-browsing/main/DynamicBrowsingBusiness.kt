@@ -67,11 +67,9 @@ internal class DynamicBrowsingBusiness(
     }
     private var flight: Flight? = null
 
-    private class Pending(val owner: OperationLease, val version: Long, val actionId: String, val shape: FeedShape) {
+    private class Pending(val owner: OperationLease, val version: Long, val actionId: String) {
         var status: GestureStatus? = null
         var drained = false
-        var stableVersion: Long? = null
-        var stableAt = 0L
     }
     private var pending: Pending? = null
 
@@ -117,27 +115,12 @@ internal class DynamicBrowsingBusiness(
             selection = null
         }
         val current = checkNotNull(plan)
-        val feed = DynamicFeed.read(page)
         pending?.let { action ->
-            if (feed == null) return ListStep.Waiting
             val status = action.status ?: return ListStep.Waiting
             if (!action.drained || page.version <= action.version) return ListStep.Waiting
-            when {
-                status == GestureStatus.NOT_DISPATCHED -> Unit
-                action.shape != feed.shape -> Unit
-                feed.loading -> return ListStep.Waiting
-                else -> {
-                    val stable = action.stableVersion
-                    if (stable == null) {
-                        action.stableVersion = page.version
-                        action.stableAt = page.capturedAtMillis
-                        return ListStep.Waiting
-                    }
-                    if (page.version <= stable || page.capturedAtMillis - action.stableAt < 500L) return ListStep.Waiting
-                    // Recompute from two fresh, stable viewport observations after the physical slot
-                    // drains. No unknown action is replayed and unchanged geometry is not an end proof.
-                }
-            }
+            // A settled, dispatched action occupies its scheduled slot, not a successful
+            // reading result. The next decision uses the current page, without requiring
+            // movement or a second stable viewport observation of the previous action.
             if (status != GestureStatus.NOT_DISPATCHED) index++
             pending = null
         }
@@ -148,7 +131,7 @@ internal class DynamicBrowsingBusiness(
             ending = lease
             return ListStep.Finishing
         }
-        if (feed == null) return ListStep.Waiting
+        val feed = DynamicFeed.read(page) ?: return ListStep.Waiting
         if (feed.loading) return ListStep.Waiting
         while (index + 1 < current.actions.size &&
             elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
@@ -168,7 +151,7 @@ internal class DynamicBrowsingBusiness(
         val region = feed.scrollRegion ?: return ListStep.Waiting
         val coordinates = runtime.gestureCoordinates(lease, page) ?: return ListStep.Waiting
         val actionId = UUID.randomUUID().toString()
-        pending = Pending(lease, page.version, actionId, feed.shape)
+        pending = Pending(lease, page.version, actionId)
         val request = GestureIntentRequest(
             actionId,
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),

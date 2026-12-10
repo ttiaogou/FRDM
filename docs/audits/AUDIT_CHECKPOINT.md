@@ -1,5 +1,10 @@
 # Main 检查点
 
+## 动态页面驱动 P0（候选 / CI_PENDING / 设备 NOT_RUN）
+- Main 基线 bcd778cec3f6d64ccce680d3fe0b339ab13978fc，CI 48555068075 success。完整 AGENTS/00，相关02/03/04/07/11/13/14/15及治理和业务保护规范；不修改规范或正式 workflow。故障现场 2089 实际手势 COMPLETED，2093 新鲜页面，2144 观测叶进展阈值；两份真实节点树可见行边界变化、当前列表 forward=true→false、无可见 ProgressBar。因此本次实际停滞的具体返回分支尚未证实，不把 P0 的独立源码缺陷冒充唯一根因。
+- DynamicBrowsingBusiness.advance 原 pending 先要求 feed 可读、shape变化或第二个稳定样本，才检查120–300秒总预算；原 Pending.shape/stableVersion/stableAt 及旧视口门禁退役。精确回执、UNKNOWN 实际排空、更新后的有效页面、主业务入口归属仍保留；本次已派发占用阅读时隙不计阅读成功，NOT_DISPATCHED 不消费时隙。总时间到达优先于普通列表几何/加载，原 ComponentReturn 附近入口导航及实际到达确认不改。当前列表不可滚动仍属对应动作局部条件；不恢复已退役的首页列表底部结束逻辑。详情、个人动态、附近、私聊及招呼已比较相关等待与收尾链路：详情阅读期限已有到期分支，个人动态活跃预算、附近物理动作/归还子权、消息遍历与发送真实结果保护均不按本次局部滑动门禁机械删除。
+- B03 既有 DynamicFeedTest 新增 settledScrollUsesCurrentUnchangedViewportForNextSlot 和 expiredRootWaitsForPhysicalDrainButNotFeedProgress；旧断言不变，归属登记同步。候选静态差异待远端回读、实际 CI 及真机待验证；P1 重点按既有 70/30 有限计划核实滑动不可用时合法点击和自然到期，P2/P3 尚未施工。原始真机隐私附件不入库。
+ 
 ## OBS 主分支 CI 回归修复（候选 CI_PASS / T14_PASS；Main CI 待复验）
 - Main 基线 a0f36b6536b3d90cb8054cf4b28d39574f3d57de，CI 48532527491 行为组149103329082：87项观测测试中1项失败，blockedEvidenceProcessingDoesNotDelayCaptureAndPressureIsReported 第1130行采集开始latch超时；架构、双APK通过，发布跳过。上次候选CI成功不能替代本次失败。
 - 源码确认两个采集执行器为SynchronousQueue零排队，parent.join()也可能令工作线程WAITING；原测试仅判断WAITING，无法证明已经回到getTask待接收下一任务，可能误触发合法忙拒。相同夹具代表性留存测试同步修复。原CI未记录失败时线程栈/具体轮次，具体竞态调度待复验，不冒充确定现场证据。

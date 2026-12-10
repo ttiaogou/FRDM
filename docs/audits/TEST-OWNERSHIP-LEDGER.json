@@ -638,6 +638,8 @@
         "homeIdentityDoesNotDependOnNavigationOrListUsability",
         "positiveRegionsExcludeIndependentControlsAndScaleWithEvidence",
         "authorizedScrollWaitsForReceiptAndFreshViewport",
+        "settledScrollUsesCurrentUnchangedViewportForNextSlot",
+        "expiredRootWaitsForPhysicalDrainButNotFeedProgress",
         "completedVisitDoesNotImmediatelyReadmit",
         "rootAuthorizesVideoChildReturnsAndCompletesRound",
         "scheduledClicksRequireReturnAndMayRevisitSameVisibleCard",

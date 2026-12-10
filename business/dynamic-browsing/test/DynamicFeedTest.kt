@@ -280,6 +280,51 @@ class DynamicFeedTest {
         check(h.requests.size == 1)
     }
 
+    @Test fun settledScrollUsesCurrentUnchangedViewportForNextSlot() {
+        val root = fixture("feed")
+        val h = RuntimeHarness(snapshot(root))
+        val seed = seedFor(ListReadingAction.SWIPE, ListReadingAction.CLICK)
+        val plan = homePlan(seed)
+        val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.now = 1_000L + plan.actions[0].timing.startOffsetMs
+        check(business.advance(h.lease) == ListStep.Scrolling)
+        val request = h.requests.single()
+        business.onActionResult(RuntimeActionReceipt(h.lease, h.page.version,
+            GestureResult(request.id, GestureStatus.COMPLETED)))
+        h.page = snapshot(root, 2, 2_000)
+        h.now = 1_000L + plan.actions[1].timing.startOffsetMs
+        // No changed geometry or second stable snapshot is needed for a new legal slot.
+        check(business.advance(h.lease) is ListStep.Selected)
+        check(h.requests.size == 1 && h.released == 0)
+    }
+
+    @Test fun expiredRootWaitsForPhysicalDrainButNotFeedProgress() {
+        val root = fixture("feed")
+        val unavailable = root.transform { if (it.isList()) it.copyNode(visible = false) else it }
+        val h = RuntimeHarness(snapshot(root))
+        val seed = seedFor(ListReadingAction.SWIPE)
+        val plan = homePlan(seed)
+        val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        h.now = 1_000L + plan.actions.first().timing.startOffsetMs
+        check(business.advance(h.lease) == ListStep.Scrolling)
+        val request = h.requests.single()
+        val version = h.page.version
+        h.now = 1_000L + plan.totalMs
+        h.page = snapshot(unavailable, 2, 2_000)
+        check(DynamicFeed.matches(h.page) && DynamicFeed.read(h.page) == null)
+        check(business.advance(h.lease) == ListStep.Waiting)
+        business.onActionResult(RuntimeActionReceipt(h.lease, version,
+            GestureResult(request.id, GestureStatus.UNKNOWN)))
+        check(business.advance(h.lease) == ListStep.Waiting)
+        business.onActionChannelReleased(request.id)
+        // The root page is current and the old physical slot is drained.
+        // Missing list geometry cannot veto the independently due closing navigation.
+        check(business.advance(h.lease) == ListStep.Finishing)
+        check(h.requests.size == 1 && h.released == 0)
+    }
+
     @Test fun temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit() {
         val root = fixture("feed")
         val unavailable = root.transform { if (it.isList()) it.copyNode(forward = false) else it }
