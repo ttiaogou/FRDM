@@ -85,7 +85,16 @@ class FreedomApplication : Application() {
         val observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
         OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong(), observation?.let { source ->
             { event: OcrDiagnosticEvent ->
-                runCatching { ocrObservationRecords(event).forEach { source.submit(it) } }
+                runCatching {
+                    val occurredAt = System.nanoTime()
+                    ocrObservationRecords(event).forEach { record ->
+                        // A page-scoped recognition fault is already declared by the OCR owner.
+                        // Management diagnostics remain ordinary non-page facts.
+                        val fault = if (record.faultClass != null && record.correlation.transactionId != null)
+                            ObservationFaultRequest(occurredAt) else null
+                        source.submit(record, fault)
+                    }
+                }
                 Unit
             }
         })
@@ -149,9 +158,11 @@ class FreedomApplication : Application() {
                 )
             },
             onResult = { scope, requestId, expectedLength, result ->
+                val occurredAt = System.nanoTime()
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
                     inputObservationRecord(scope, requestId, expectedLength, result.confirmedUtf16Length,
-                        result.attemptedSegments, result.lastWriteUnverified, result.status)
+                        result.attemptedSegments, result.lastWriteUnverified, result.status, result.faultConfirmed),
+                    fault = if (result.faultConfirmed) ObservationFaultRequest(occurredAt) else null
                 )
             })
     }
@@ -526,7 +537,8 @@ private fun inputObservationRecord(
     confirmedLength: Int,
     attempted: Int,
     unverified: Boolean,
-    status: InputStatus? = null
+    status: InputStatus? = null,
+    faultConfirmed: Boolean = false
 ): ObservationRecord {
     val result = when (status) {
         null, InputStatus.COMPLETE -> ObservationResult.SUCCESS
@@ -549,7 +561,8 @@ private fun inputObservationRecord(
             "attempted_segments" to attempted.toString(),
             "last_write_unverified" to unverified.toString()
         ),
-        nonSensitiveContentConfirmed = true
+        nonSensitiveContentConfirmed = true,
+        faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed }
     ).inRound(scope)
 }
 

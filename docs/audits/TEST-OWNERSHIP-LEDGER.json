@@ -96,6 +96,7 @@
         "pendingNodeCanFreezeWithOriginalFaultAfterLogPersistence",
         "faultFreezesRetainedPriorNodesAndReusesExactPayloadWithoutAbsorbingLaterPages",
         "explicitFaultEvidencePreservesOutcomeAndReadsOnce",
+        "declaredPageFaultUsesInstalledSceneSourceWithoutSecondCallerReader",
         "explicitAndUnknownCaptureAttemptsSurviveFullLogQueue",
         "rejectedTriggerPreservesIndependentSceneWithoutInventingIncident",
         "captureStartsWhileTriggerLogAdmissionIsStillRunning",
@@ -274,6 +275,7 @@
         "detectsUserEditAtFinalCompareAndDuringDwell",
         "stopsOnRevocationBeforeOrAfterWrite",
         "targetLossAndUnknownWriteNeverTriggerAnotherWrite",
+        "unknownReadAfterAcceptedWriteDeclaresFaultButInitialUnavailableDoesNot",
         "distinguishesKnownPartialAndSupportsExactExplicitResume",
         "observationCallbackCannotChangeVerifiedInputResult",
         "invalidDwellDoesNotWriteAndConcurrentEntryIsRejected"

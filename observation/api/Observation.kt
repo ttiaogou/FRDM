@@ -149,7 +149,9 @@ data class ObservationFaultScene(
     val priorNodes: (() -> ObservationFaultNode)? = null
 )
 
-class ObservationFaultRequest(val occurredAtNanos: Long, val read: () -> ObservationFaultScene)
+/** The caller declares a scene request at the actual trigger time. The installed
+ * process reader is the default; existing detached fault-point readers remain supported. */
+class ObservationFaultRequest(val occurredAtNanos: Long, val read: (() -> ObservationFaultScene)? = null)
 
 /** The only public event-write API. Submission never waits for persistence or a consumer. */
 class Observation internal constructor(
@@ -163,11 +165,7 @@ class Observation internal constructor(
 
     @Volatile private var sceneSource: ((com.freedom.observation.event.ObservationCorrelation, Long) -> ObservationFaultScene)? = null
     private val pipeline = ObservationPipeline(rootDirectory, clock, queueCapacity, reservedCapacity, startWorker) { record, at ->
-        val request = ObservationFaultRequest(at) {
-            sceneSource?.invoke(record.correlation, at)
-                ?: ObservationFaultScene(nodeReason = "SOURCE_UNAVAILABLE", screenshotReason = "SOURCE_UNAVAILABLE")
-        }
-        observeScene(record, request, prePreserved = true)
+        observeScene(record, ObservationFaultRequest(at), prePreserved = true)
     }
 
     /** Process composition only: supplies scoped pixels and already observed nodes, not a query or business authority. */
@@ -360,7 +358,9 @@ class Observation internal constructor(
                 var missing = "CAPTURE_FAILED"
                 val scene = try {
                     // One read at the actual capture time; no retry or stale-scene replacement.
-                    request.read()
+                    request.read?.invoke()
+                        ?: sceneSource?.invoke(correlation, request.occurredAtNanos)
+                        ?: ObservationFaultScene(nodeReason = "SOURCE_UNAVAILABLE", screenshotReason = "SOURCE_UNAVAILABLE")
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     missing = "CAPTURE_CANCELLED"

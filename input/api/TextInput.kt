@@ -29,7 +29,9 @@ data class InputResult(
     val status: InputStatus,
     val confirmedUtf16Length: Int = 0,
     val attemptedSegments: Int = 0,
-    val lastWriteUnverified: Boolean = false
+    val lastWriteUnverified: Boolean = false,
+    /** Source-confirmed execution fault, independent of the caller's retry decision. */
+    val faultConfirmed: Boolean = false
 )
 
 /** Independent text input. Caller supplies current conversation identity and an editor selector;

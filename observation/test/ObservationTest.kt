@@ -670,6 +670,48 @@ class ObservationTest {
         }
     }
 
+    @Test fun declaredPageFaultUsesInstalledSceneSourceWithoutSecondCallerReader() {
+        val root = Files.createTempDirectory("obs-input-fault-source").toFile()
+        val observation = Observation(root, FakeClock(), startWorker = false)
+        val calls = AtomicLong(0)
+        val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
+            transactionId = "leaf-1", requestId = "input-1")
+        val occurredAt = System.nanoTime()
+        val received = AtomicReference<Pair<ObservationCorrelation, Long>>()
+        try {
+            observation.installSceneSource { origin, at ->
+                calls.incrementAndGet()
+                received.set(origin to at)
+                ObservationFaultScene(nodeReason = "NO_EXACT_PRIOR_NODE", screenshotReason = "PLATFORM_ERROR")
+            }
+            val unknown = ObservationRecord(ObservationLevel.WARN, "input.execution", "INPUT_RESULT",
+                ObservationResult.UNKNOWN, reason = "UNKNOWN", correlation = scope,
+                attributes = mapOf("attempted_segments" to "1", "last_write_unverified" to "true"),
+                cycle = ObservationCycle("private-messages", "root-1", ObservationCyclePhase.STEP),
+                nonSensitiveContentConfirmed = true)
+            val normal = observation.submit(unknown, ObservationFaultRequest(occurredAt)) as ObservationSubmission.Accepted
+            assertNull(normal.incidentId)
+            assertFalse(normal.captureScene)
+            assertEquals(0L, calls.get())
+            val actual = observation.submit(unknown.copy(faultClass = ObservationFailureClass.UNKNOWN),
+                ObservationFaultRequest(occurredAt)) as ObservationSubmission.Accepted
+            assertNotNull(actual.incidentId)
+            assertTrue(actual.captureScene)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (observation.recent().none { it.eventType == "PAGE_FAULT_SCENE" } &&
+                System.nanoTime() < deadline) Thread.sleep(5)
+            val scene = observation.recent().single { it.eventType == "PAGE_FAULT_SCENE" }
+            assertEquals(scope to occurredAt, received.get())
+            assertEquals(1L, calls.get())
+            assertEquals(actual.eventId, scene.correlation.parentEventId)
+            assertEquals(actual.incidentId, scene.incident?.incidentId)
+            assertEquals("PLATFORM_ERROR", scene.attachments.single { it.attachmentId == "screenshot" }.missingReason)
+        } finally {
+            observation.close()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun explicitAndUnknownCaptureAttemptsSurviveFullLogQueue() {
         for (unknown in listOf(false, true)) {
             val root = Files.createTempDirectory("obs-capture-full").toFile()

@@ -39,7 +39,10 @@ internal class InputExecution<T>(
             var unverified = false
             var expected = expectedPrefix
 
-            fun result(status: InputStatus) = InputResult(status, confirmed, attempted, unverified)
+            fun result(
+                status: InputStatus,
+                faultConfirmed: Boolean = status == InputStatus.UNKNOWN && unverified
+            ) = InputResult(status, confirmed, attempted, unverified, faultConfirmed)
 
             fun cancelled() =
                 Thread.currentThread().isInterrupted ||
@@ -88,10 +91,12 @@ internal class InputExecution<T>(
                 val delay = try {
                     dwellMillis()
                 } catch (_: RuntimeException) {
-                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
+                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN,
+                        faultConfirmed = true)
                 }
                 if (delay !in 500L..900L)
-                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN)
+                    return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN,
+                        faultConfirmed = true)
                 if (cancelled()) return result(InputStatus.CANCELLED)
                 attempted++
                 unverified = true
