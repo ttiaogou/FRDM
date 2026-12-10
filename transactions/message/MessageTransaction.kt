@@ -416,7 +416,7 @@ internal class MessageTransactionImpl(
                 val observed = MessageParser.parse(current, capture, auth, ocr, source,
                     admittedPartialRows = admittedPartialRows,
                     onRecognition = { row, reason -> fact(reason, number, current, row) }) { active(auth) }
-                if (observed.ocrStatus != OcrBatchStatus.STALE &&
+                if (observed.ocrStatus !in setOf(OcrBatchStatus.STALE, OcrBatchStatus.FAILED) &&
                     observed.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
                 ) {
                     // A newly recognized partial result is NOT admitted merely
@@ -446,9 +446,11 @@ internal class MessageTransactionImpl(
                 // A saved result remains data even when its page is subsequently
                 // invalidated. Do not reuse unread selection or receipt evidence
                 // as an independent confirmation of another sample.
-                admittedPartialRows = evidence.rows
-                    .filter { it.projectionCoverage == ProjectionCoverage.PARTIAL && it.qualifiedText() != null }
-                    .mapTo(HashSet()) { it.rowIndex }
+                if (recognitionSource === observed) {
+                    admittedPartialRows = evidence.rows
+                        .filter { it.projectionCoverage == ProjectionCoverage.PARTIAL && it.qualifiedText() != null }
+                        .mapTo(HashSet()) { it.rowIndex }
+                }
                 if (!replyRequested && receiptSample == null) admitted = evidence
                 fact(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED", number, current)
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"

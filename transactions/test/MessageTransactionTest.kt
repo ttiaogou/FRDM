@@ -4,6 +4,9 @@ import com.freedom.accessibility.api.*
 import com.freedom.ai.api.AiMessage
 import com.freedom.ai.api.AiReplyGenerator
 import com.freedom.ai.api.AiRole
+import com.freedom.ai.api.AiResult
+import com.freedom.ai.api.AiMetadata
+import com.freedom.ai.api.AiProvider
 import com.freedom.input.api.TextInput
 import com.freedom.ocr.OcrRecognition
 import com.freedom.runtime.control.PublicRuntimeImpl
@@ -231,7 +234,12 @@ class MessageTransactionTest {
         verifyOriginalDraftRecovery(includeHistory = false)
     }
 
-    private fun verifyOriginalDraftRecovery(includeHistory: Boolean) {
+    @Test fun generatedDraftSurvivesDecorationChangesWithoutRepeatedModelClaimOrAlignment() {
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true)
+        verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true)
+    }
+
+    private fun verifyOriginalDraftRecovery(includeHistory: Boolean, generateFirst: Boolean = false) {
         // JVM-only storage substitute for the real data owner. The owner's
         // persistence/codec failure contract remains in ConversationDataTest.
         val storageType = Class.forName("com.freedom.conversation.storage.ConversationStorage")
@@ -246,12 +254,16 @@ class MessageTransactionTest {
             }
         }
         val dataFacts = mutableListOf<DataFact>()
+        var afterDraft: () -> Unit = {}
         val constructor = ConversationData::class.java.declaredConstructors.single {
             it.parameterCount == 3 && it.parameterTypes.firstOrNull() == storageType
         }.apply { isAccessible = true }
         fun restart(): ConversationData {
             val clock: () -> Long = System::currentTimeMillis
-            val observe: (DataFact) -> Unit = { dataFacts += it }
+            val observe: (DataFact) -> Unit = {
+                dataFacts += it
+                if (it.kind == DataFactKind.DRAFT_PREPARED) afterDraft()
+            }
             return constructor.newInstance(storage, clock, observe) as ConversationData
         }
         val scope = ConversationScope("momo", "peer")
@@ -266,29 +278,35 @@ class MessageTransactionTest {
                 ScreenBounds(10, y + 5, 70, y + 65), "android.widget.RelativeLayout")
             return node("message_root", box, "android.widget.RelativeLayout", listOf(content, avatar))
         }
-        fun chat(hasEditor: Boolean, sent: Boolean = false): PageSnapshot {
+        fun chat(hasEditor: Boolean, sent: Boolean = false, decorated: Boolean = false): PageSnapshot {
             val rows = listOf(message(120, "来信", true)) +
                 if (sent) listOf(message(220, "回", false)) else emptyList()
             val list = node("message_chat_recycler_view", ScreenBounds(0, 100, 1000, 900),
                 "androidx.recyclerview.widget.RecyclerView", rows)
             val toolbar = node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView")
-            return page(listOf(toolbar, list) + if (hasEditor) listOf(composer(listOf(input(), send()))) else emptyList())
+            return page(listOf(toolbar, list) +
+                (if (hasEditor) listOf(composer(listOf(input(), send()))) else emptyList()) +
+                (if (decorated) listOf(node("easteregg_view", ScreenBounds(900, 10, 980, 70),
+                    "android.widget.ImageView")) else emptyList()))
         }
         val proof = ConversationProof(scope, true, true)
-        val raw = checkNotNull(bindObservation(MessageParser.parse(chat(true)), proof, scope,
-            "original", System.currentTimeMillis()))
         val first = restart()
-        val admitted = checkNotNull(first.reconcileLatest(scope, raw, 1))
-        val incoming = admitted.rows.single()
-        first.enqueue(ReplyRequest(scope, "original", incoming.stableMessageId, incoming.contentRevision))
-        val claimed = first.claim(scope, "original").task
-        first.prepare(scope, "original", checkNotNull(claimed.claimId), listOf("回"),
-            baseline(incoming), continuationProjection(admitted.rows))
-        first.failBeforeDispatch(scope, "original", checkNotNull(claimed.claimId))
-        val visit = first.bindVisit(first.rememberVisit(VisitCheckpoint("parent", scope.platform, "visit",
+        if (!generateFirst) {
+            val raw = checkNotNull(bindObservation(MessageParser.parse(chat(true)), proof, scope,
+                "original", System.currentTimeMillis()))
+            val admitted = checkNotNull(first.reconcileLatest(scope, raw, 1))
+            val incoming = admitted.rows.single()
+            first.enqueue(ReplyRequest(scope, "original", incoming.stableMessageId, incoming.contentRevision))
+            val claimed = first.claim(scope, "original").task
+            first.prepare(scope, "original", checkNotNull(claimed.claimId), listOf("回"),
+                baseline(incoming), continuationProjection(admitted.rows))
+            first.failBeforeDispatch(scope, "original", checkNotNull(claimed.claimId))
+        }
+        val visit = first.bindVisit(first.rememberVisit(VisitCheckpoint("parent", scope.platform,
+            if (generateFirst) "original" else "visit",
             messageHash("peer"), messageHash("row"), 1)), scope.contactId)
 
-        val initial = chat(false)
+        val initial = chat(generateFirst, decorated = generateFirst)
         val source = object : AccessibilityClient {
             @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
                 AccessibilityTarget(initial.window.packageName), 1, 1, true, 1)
@@ -330,6 +348,7 @@ class MessageTransactionTest {
             var typed = ""
             var sends = 0
             var modelCalls = 0
+            var revisionDuringReuse = false
             lateinit var transaction: MessageTransactionImpl
             val actions = object : PublicRuntime by runtime {
                 override fun gestureCoordinates(authorization: OperationAuthorization, evidence: PageSnapshot) =
@@ -372,13 +391,59 @@ class MessageTransactionTest {
             }.apply { isAccessible = true }
             fun invoke(data: ConversationData, taskId: String, resumeOnly: Boolean): Pair<ChildAuthorization, MessageResult> {
                 transaction = MessageTransactionImpl(actions, runtime, TextInput(editorRuntime),
-                    AiReplyGenerator { modelCalls++; error("saved draft must not regenerate") }, data, ocr, target) { facts += it }
+                    AiReplyGenerator { request ->
+                        modelCalls++
+                        check(generateFirst && modelCalls == 1) { "saved draft must not regenerate" }
+                        assertTrue(request.isCurrent())
+                        assertEquals(listOf("来信"), request.messages.map { it.text })
+                        val ctor = AiResult.Decision::class.java.declaredConstructors.single { it.parameterCount == 6 }
+                            .apply { isAccessible = true }
+                        ctor.newInstance("REPLY", null, "回", AiMetadata(AiProvider.CUSTOM, "fixture"), 1, false) as AiResult.Decision
+                    }, data, ocr, target) { fact ->
+                    facts += fact
+                    // Invalidate the page AFTER the data owner returned an admitted
+                    // continuation. The existing bounded next round must still
+                    // acquire current evidence, with no extra full alignment.
+                    if (generateFirst && !revisionDuringReuse && fact.framePhase == "BEFORE_INPUT" &&
+                        fact.reason == "FRAME_MESSAGES_REUSED") {
+                        revisionDuringReuse = true
+                        source.display(chat(true, decorated = true))
+                    }
+                }
                 val current = (runtime.refreshPage() as AccessibilityReadResult.Success).value
                 val auth = checkNotNull(runtime.authorizeChild(parent, current.version, transaction) { owner, result ->
                     consumed += result to checkNotNull(transaction.resultFor(owner))
                 })
                 return auth to (worker.invoke(transaction, auth,
                     MessageRequest(taskId, MessageMode.Generated(1, includeHistory), resumeOnly)) as MessageResult)
+            }
+
+            if (generateFirst) {
+                // The actual persistence callback occurs after DRAFT_PREPARED.
+                // Remove only the unrelated decoration; no incoming message changed.
+                afterDraft = { source.display(chat(true)) }
+                val data = restart()
+                val (_, completed) = invoke(data, visit.taskId, false)
+                assertEquals(MessageOutcome.SENT, completed.outcome)
+                assertTrue(completed.returnedToParent)
+                assertEquals(ChildResult.Status.COMPLETED, consumed.single().first.status)
+                assertEquals(1, modelCalls)
+                assertEquals(1, sends)
+                assertEquals(listOf("回"), writes)
+                assertEquals(1, dataFacts.count { it.kind == DataFactKind.TASK_CLAIMED })
+                assertEquals(1, dataFacts.count { it.kind == DataFactKind.DRAFT_PREPARED })
+                assertEquals(1, dataFacts.count { it.kind == DataFactKind.SEND_CONFIRMED })
+                assertEquals(0, facts.count { it.reason.startsWith("OCR_REQUEST_") })
+                val preWrite = facts.filter { it.framePhase in setOf("BEFORE_INPUT", "BEFORE_SEND") }
+                assertTrue(revisionDuringReuse)
+                assertTrue(preWrite.any { it.reason == "FRAME_STALE_AFTER_ALIGN" })
+                assertTrue(preWrite.count { it.reason == "FRAME_MESSAGES_REUSED" } >= 2)
+                assertEquals(0, preWrite.count { it.reason == "FRAME_MESSAGES_ALIGNED" })
+                assertEquals(TaskState.COMPLETED, data.task(scope, visit.taskId)!!.state)
+                assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
+                assertTrue(data.clearVisit(visit))
+                assertTrue(data.pendingVisits("parent", scope.platform).isEmpty())
+                return
             }
 
             // A new visit resolves to the old failed task. The unavailable local
