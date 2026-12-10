@@ -1630,7 +1630,7 @@ class ObservationTest {
                 it.attributes["scene_part"] == "SCREENSHOT" && it.correlation.parentEventId == trigger.eventId
             }.attachments.single().missingReason)
             assertTrue(File(root, "incidents").listFiles().orEmpty().isEmpty())
-            assertTrue(File(root, "normal").listFiles().orEmpty().any { it.name.contains("--evidence-") })
+            assertTrue(File(root, "anomaly").listFiles().orEmpty().any { it.name.contains("--evidence-") })
             val unrelated = observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
                 "PAGE_FAULT", ObservationResult.FAILURE, reason = "OTHER_ACTION",
                 correlation = leaf.copy(actionId = "action-2"), faultClass = ObservationFailureClass.UNKNOWN))
@@ -1824,6 +1824,68 @@ class ObservationTest {
             release.countDown()
             observation.close()
             assertTrue(observation.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun nonFaultArchivesKeepSeparateOwnersAcrossRestartAndExport() {
+        val root = Files.createTempDirectory("obs-nature-archives").toFile()
+        val producer = Observation(root, FakeClock())
+        var reader: Observation? = null
+        try {
+            val normal = producer.submit(record().copy(eventType = "NORMAL_SAMPLE")) as ObservationSubmission.Accepted
+            val unknown = producer.submit(record().copy(eventType = "UNKNOWN_EVENT", result = ObservationResult.UNKNOWN,
+                attributes = mapOf("event_origin" to "UNKNOWN"))) as ObservationSubmission.Accepted
+            val bytes = "actual evidence".toByteArray()
+            val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            val anomaly = producer.submit(record().copy(eventType = "PAGE_ISSUE", result = ObservationResult.UNKNOWN,
+                attachments = listOf(ObservationAttachment("sample", "sample.bin", "application/octet-stream",
+                    bytes.size.toLong(), hash, AttachmentAvailability.AVAILABLE)),
+                attachmentContents = mapOf("sample" to bytes))) as ObservationSubmission.Accepted
+            val fault = producer.submit(record().copy(eventType = "CONFIRMED_FAULT", result = ObservationResult.FAILURE,
+                faultClass = ObservationFailureClass.UNKNOWN)) as ObservationSubmission.Accepted
+            producer.close()
+            assertTrue(producer.awaitTermination())
+            val owners = partFiles(root).flatMap { file ->
+                file.readLines().map { ObservationCodec.decode(it).eventId to file.parentFile.name }
+            }.toMap()
+            assertEquals("normal", owners[normal.eventId])
+            assertEquals("unknown", owners[unknown.eventId])
+            assertEquals("anomaly", owners[anomaly.eventId])
+            assertTrue(owners[fault.eventId]?.startsWith("incident_") == true)
+
+            val reopened = Observation(root, FakeClock())
+            reader = reopened
+            val done = CountDownLatch(1)
+            val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            reopened.export { result.set(it); done.countDown() }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            val exported = result.get()
+            assertEquals(ObservationExportStatus.SUCCESS, exported.status)
+            ZipFile(checkNotNull(exported.file)).use { zip ->
+                val normalEvents = zip.getInputStream(zip.getEntry("normal/events.jsonl")).bufferedReader().readLines()
+                    .map(ObservationCodec::decode)
+                val unknownEvents = zip.getInputStream(zip.getEntry("unknown/events.jsonl")).bufferedReader().readLines()
+                    .map(ObservationCodec::decode)
+                val anomalyEvents = zip.getInputStream(zip.getEntry("anomaly/events.jsonl")).bufferedReader().readLines()
+                    .map(ObservationCodec::decode)
+                assertTrue(normalEvents.any { it.eventId == normal.eventId })
+                assertEquals(listOf(unknown.eventId), unknownEvents.map { it.eventId })
+                assertEquals(listOf(anomaly.eventId), anomalyEvents.map { it.eventId })
+                val attachment = anomalyEvents.single().attachments.single()
+                assertTrue(checkNotNull(attachment.path).startsWith("anomaly/attachments/"))
+                assertArrayEquals(bytes, zip.getInputStream(zip.getEntry(attachment.path)).readBytes())
+                val all = archiveLines(zip).map(ObservationCodec::decode)
+                assertEquals(all.size, all.map { it.eventId }.distinct().size)
+            }
+            assertTrue(exported.confirmSaved())
+            assertTrue(File(root, "unknown").listFiles().orEmpty().isEmpty())
+            assertTrue(File(root, "anomaly").listFiles().orEmpty().isEmpty())
+        } finally {
+            producer.close()
+            producer.awaitTermination()
+            reader?.close()
+            reader?.awaitTermination()
             root.deleteRecursively()
         }
     }
@@ -3718,7 +3780,7 @@ class ObservationTest {
     }
 
     private fun partFiles(root: File, sessionId: String? = null): List<File> =
-        listOf(File(root, "normal"), File(root, "incidents")).flatMap { directory ->
+        listOf("normal", "unknown", "anomaly", "incidents").map { File(root, it) }.flatMap { directory ->
             directory.walkTopDown().filter { it.isFile && it.name.endsWith(".jsonl") &&
                 (sessionId == null || it.name.startsWith("$sessionId--")) }.toList()
         }

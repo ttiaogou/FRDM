@@ -117,6 +117,7 @@
         "latePrepreservationKeepsItsTriggerAndRequiresExactFaultOperation",
         "unknownEventPreservesPriorNodesIndependentlyOfWaitAndFault",
         "pageAnomalyUsesSharedCaptureWithoutRequiringMatchingEvidence",
+        "nonFaultArchivesKeepSeparateOwnersAcrossRestartAndExport",
         "waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults",
         "scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget",
         "structuredEventRoundTripsAndRejectsSensitiveText",

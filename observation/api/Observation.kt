@@ -285,7 +285,10 @@ class Observation internal constructor(
                 attributes["trigger_type"] = original.eventType
             }
             val unknownEvent = original.eventType == "UNKNOWN_EVENT"
-            if (prePreserved) attributes["capture_trigger"] = original.eventType
+            if (prePreserved) {
+                attributes["capture_trigger"] = original.eventType
+                attributes["capture_nature"] = original.nature.name
+            }
             if (part == "NODES") {
                 scene?.nodeCapturedElapsedMillis?.let {
                     attributes["node_capture_elapsed_ms"] = "ms$it"

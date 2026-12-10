@@ -445,8 +445,8 @@ internal class ObservationExporter(
                     "1" to "LEGACY_MIXED_RETENTION_AND_LOSS",
                     "2" to "LOSS_AND_RETENTION_SEPARATED",
                     "historyEvictions" to "FAULT_ARCHIVES_EVICTED",
-                    "normalLogRetired" to "NORMAL_LOG_OCCURRENCES",
-                    "normalHistoryRetired" to "NORMAL_PHYSICAL_PARTS",
+                    "normalLogRetired" to "ROLLING_LOG_OCCURRENCES",
+                    "normalHistoryRetired" to "ROLLING_PHYSICAL_PARTS",
                     "normalCycleRetired" to "NORMAL_SAMPLE_OCCURRENCES",
                     "normalNodeSuperseded" to "NORMAL_PENDING_SNAPSHOTS",
                     "incidentSceneRetired" to "INTERMEDIATE_FAULT_SCENE_RECORDS"
