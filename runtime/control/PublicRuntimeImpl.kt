@@ -7,7 +7,10 @@ import com.freedom.core.accessibility.gesture.GestureCoordinateContext
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.runtime.api.*
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -31,7 +34,10 @@ class PublicRuntimeImpl(
     private val execution = Executors.newSingleThreadExecutor()
     private var executing: OperationLease? = null
     private var executionThread: Thread? = null
-    private val capturing = AtomicBoolean()
+    private class PageCapture(val generation: RuntimeGeneration, val thread: Thread) {
+        val result = CompletableFuture<AccessibilityReadResult<PageSnapshot>>()
+    }
+    private var capturing: PageCapture? = null
     private var generation = 0L
     private var running = false
     private var closed = false
@@ -570,13 +576,9 @@ class PublicRuntimeImpl(
                 reportUnavailable(expected, unavailable)
                 unavailable
             } else if (synchronized(lock) {
-                currentRun(expected) &&
-                    !editorInFlight && pendingAction?.reported != false &&
-                    ((page == null && (executing == null || businesses.size > 1)) ||
-                        (executing == null && lease == null && businesses.values.any { it.automatic } &&
-                            page != null && System.nanoTime() / 1_000_000L - checkNotNull(page).capturedAtMillis >= retryDelays.last()))
+                needsScheduledCaptureLocked(expected)
             }) {
-                when (val result = refreshPage(expected)) {
+                when (val result = refreshPage(expected, scheduled = true)) {
                     is AccessibilityReadResult.Success -> null
                     is AccessibilityReadResult.Partial -> result.reason
                     is AccessibilityReadResult.Rejected -> result.reason
@@ -807,6 +809,12 @@ class PublicRuntimeImpl(
         }
     }
 
+    private fun needsScheduledCaptureLocked(expected: RuntimeGeneration): Boolean =
+        currentRun(expected) && !editorInFlight && pendingAction?.reported != false &&
+            ((page == null && (executing == null || businesses.size > 1)) ||
+                (executing == null && lease == null && businesses.values.any { it.automatic } &&
+                    page != null && System.nanoTime() / 1_000_000L - checkNotNull(page).capturedAtMillis >= retryDelays.last()))
+
     override fun refreshPage(): AccessibilityReadResult<PageSnapshot> {
         val expected = synchronized(lock) {
             if (!running) return AccessibilityReadResult.Rejected(ReadRejection.DISCONNECTED)
@@ -815,8 +823,65 @@ class PublicRuntimeImpl(
         return refreshPage(expected)
     }
 
-    private fun refreshPage(expected: RuntimeGeneration): AccessibilityReadResult<PageSnapshot> {
-        if (!capturing.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+    private fun refreshPage(
+        expected: RuntimeGeneration,
+        scheduled: Boolean = false
+    ): AccessibilityReadResult<PageSnapshot> {
+        val (capture, owner) = synchronized(lock) {
+            if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            if (editorInFlight || pendingAction?.reported == false)
+                return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+            val existing = capturing
+            if (existing != null) {
+                // The scheduler must not wait for a business capture, or reenter its own
+                // callbacks. Other callers consume the same completed observation.
+                if (scheduled || existing.thread === Thread.currentThread() || existing.generation != expected)
+                    return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                existing to false
+            } else {
+                // A tick can have become redundant since it first checked the page.
+                if (scheduled && !needsScheduledCaptureLocked(expected))
+                    return page?.let { AccessibilityReadResult.Success(it) }
+                        ?: AccessibilityReadResult.Rejected(ReadRejection.BUSY)
+                PageCapture(expected, Thread.currentThread()).also { capturing = it } to true
+            }
+        }
+        if (!owner) {
+            val result = try {
+                // At most the three existing platform read deadlines. No retry or second capture.
+                capture.result.get(4500L, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                return AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            } catch (_: ExecutionException) {
+                return AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+            }
+            return synchronized(lock) {
+                if (!currentRun(expected)) return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                if (result is AccessibilityReadResult.Success) {
+                    val now = accessibility.status()
+                    reconcileLocked(now)
+                    if (!freshEvidenceLocked(result.value, now))
+                        return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                }
+                result
+            }
+        }
+        var result: AccessibilityReadResult<PageSnapshot> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+        try {
+            result = capturePageOnce(expected)
+            return result
+        } finally {
+            synchronized(lock) {
+                capturing = null
+                capture.result.complete(result)
+            }
+        }
+    }
+
+    private fun capturePageOnce(expected: RuntimeGeneration): AccessibilityReadResult<PageSnapshot> {
         var captureEpoch: Long? = null
         try {
             val (before, capture) = synchronized(lock) {
@@ -892,8 +957,6 @@ class PublicRuntimeImpl(
             // Only this capture owns the read slot. Never clear a replacement run's evidence.
             captureEpoch?.let { reportUnavailable(expected, ReadRejection.PLATFORM_ERROR, it) }
             return AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
-        } finally {
-            capturing.set(false)
         }
     }
 

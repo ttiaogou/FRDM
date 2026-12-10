@@ -225,7 +225,10 @@
         "faultScreenshotUsesOnlySuppliedWindowAndNeverSearchesOrRetries",
         "faultCaptureReusesBoundaryStatusWithoutRepeatingPlatformGuard",
         "unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery",
-        "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes"
+        "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes",
+        "automaticInputReadbackSharesScheduledCaptureAfterEditorResize",
+        "activeBusinessMustStillObserveOtherMainPageBeforeBlockedStepReturns",
+        "joinedRefreshRejectsCaptureInvalidatedByNewRevision"
       ]
     },
     {
