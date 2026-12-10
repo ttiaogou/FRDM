@@ -1890,6 +1890,88 @@ class ObservationTest {
         }
     }
 
+    @Test fun sameTypeArchiveKeepsCumulativeCountsAndLastUsableEvidence() {
+        val root = Files.createTempDirectory("obs-type-roll").toFile()
+        var pipeline = ObservationPipeline(root, FakeClock(), 128, 16, true)
+        fun records() = partFiles(root).flatMap { file -> file.readLines().map(ObservationCodec::decode) }
+        val source = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "PAGE_ISSUE",
+            ObservationResult.UNKNOWN, reason = "LATEST_UNREAD_TEXT_NOT_PROVEN", nonSensitiveContentConfirmed = true)
+        fun trigger(reason: String = checkNotNull(source.reason), busy: Boolean = false): ObservationSubmission.Accepted =
+            pipeline.submit(source.copy(reason = reason, attributes = mapOf("scene_state" to
+                if (busy) "CAPTURE_BUSY_BOTH" else "REQUESTED")), captureRequested = true) as ObservationSubmission.Accepted
+        fun scene(parent: ObservationSubmission.Accepted, part: String, payload: String?) {
+            val id = if (part == "NODES") "node-tree" else "screenshot"
+            val bytes = payload?.toByteArray()
+            val hash = bytes?.let { MessageDigest.getInstance("SHA-256").digest(it).joinToString("") { b -> "%02x".format(b) } }
+            val attachment = ObservationAttachment(id, if (part == "NODES") "node-tree.json" else "screenshot.jpg",
+                if (part == "NODES") "application/json" else "image/jpeg", bytes?.size?.toLong() ?: 0L, hash,
+                if (bytes == null) AttachmentAvailability.NOT_AVAILABLE else AttachmentAvailability.AVAILABLE,
+                if (bytes == null) "PLATFORM_ERROR" else null)
+            val result = pipeline.submit(ObservationRecord(ObservationLevel.WARN, source.component,
+                "PAGE_PREPRESERVED_SCENE", if (bytes == null) ObservationResult.UNKNOWN else ObservationResult.SUCCESS,
+                correlation = ObservationCorrelation(parentEventId = parent.eventId),
+                attributes = mapOf("scene_state" to "FINISHED", "scene_part" to part,
+                    "capture_trigger" to source.eventType, "capture_nature" to "ANOMALY", "trigger_seq" to "seq${parent.sequence}"),
+                attachments = listOf(attachment), attachmentContents = if (bytes == null) emptyMap() else mapOf(id to bytes)),
+                authorizedFaultEvidence = true)
+            assertTrue(result is ObservationSubmission.Accepted)
+        }
+        fun awaitWritten(count: Long) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (pipeline.stats().processed < count && System.nanoTime() < deadline) Thread.sleep(5)
+            assertTrue(pipeline.stats().processed >= count)
+        }
+        fun latest() = records().mapNotNull { it.archiveSummary }
+            .maxWithOrNull(compareBy<com.freedom.observation.event.ObservationArchiveSummary> { it.occurrenceCount }
+                .thenBy { it.captureFailureCount })!!
+        try {
+            val a = trigger()
+            scene(a, "NODES", "{}")
+            scene(a, "SCREENSHOT", "first image")
+            awaitWritten(3)
+            val initial = latest()
+            val b = trigger()
+            scene(b, "NODES", null)
+            scene(b, "SCREENSHOT", null)
+            awaitWritten(6)
+            assertEquals(2L, latest().occurrenceCount)
+            assertEquals(1L, latest().captureFailureCount)
+            assertEquals(initial.firstWallTimeMillis, latest().firstWallTimeMillis)
+            assertEquals(2, records().count { it.correlation.parentEventId == a.eventId &&
+                it.attachments.any { item -> item.availability == AttachmentAvailability.AVAILABLE } })
+
+            val c = trigger()
+            scene(c, "NODES", "{\"new\":true}")
+            scene(c, "SCREENSHOT", null)
+            val d = trigger(busy = true)
+            trigger("DIFFERENT_PAGE_ISSUE", busy = true)
+            awaitWritten(11)
+            assertEquals(4L, latest().occurrenceCount)
+            assertEquals(3L, latest().captureFailureCount)
+            val retained = records()
+            assertTrue(retained.any { it.eventId == d.eventId })
+            assertTrue(retained.none { it.correlation.parentEventId == a.eventId && it.attributes["scene_part"] == "NODES" })
+            assertTrue(retained.any { it.correlation.parentEventId == a.eventId && it.attributes["scene_part"] == "SCREENSHOT" })
+            assertTrue(retained.any { it.correlation.parentEventId == c.eventId && it.attributes["scene_part"] == "NODES" })
+            assertEquals(2, retained.mapNotNull { it.archiveSummary?.groupId }.distinct().size)
+            pipeline.close()
+            assertTrue(pipeline.awaitTermination(5000))
+
+            pipeline = ObservationPipeline(root, FakeClock(), 128, 16, true)
+            trigger(busy = true)
+            awaitWritten(1)
+            pipeline.close()
+            assertTrue(pipeline.awaitTermination(5000))
+            assertEquals(5L, latest().occurrenceCount)
+            assertEquals(4L, latest().captureFailureCount)
+            assertEquals(initial.firstWallTimeMillis, latest().firstWallTimeMillis)
+        } finally {
+            pipeline.close()
+            pipeline.awaitTermination(5000)
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults() {
         val root = Files.createTempDirectory("obs-wait-contract").toFile()
         try {

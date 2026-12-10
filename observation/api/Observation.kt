@@ -251,9 +251,8 @@ class Observation internal constructor(
         val busy = captureScene(original, request, parent, prePreserved)
         var result: ObservationSubmission = ObservationSubmission.Rejected(ObservationRejectReason.INTERNAL_FAILURE)
         try {
-            val state = busy ?: if (prePreserved) null else "REQUESTED"
-            val record = if (state == null) original else
-                original.copy(attributes = original.attributes + ("scene_state" to state))
+            val state = busy ?: "REQUESTED"
+            val record = original.copy(attributes = original.attributes + ("scene_state" to state))
             result = pipeline.submit(record, captureRequested = true)
             return result
         } finally {

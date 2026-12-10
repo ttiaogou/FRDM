@@ -256,6 +256,11 @@ internal object ObservationCodec {
                 "attachments" to event.attachments.map(::encodeAttachment)
             ).apply {
                 event.nature?.let { put("nature", it.name) }
+                event.archiveSummary?.let { summary ->
+                    put("archiveSummary", mapOf("groupId" to summary.groupId,
+                        "occurrenceCount" to summary.occurrenceCount, "captureFailureCount" to summary.captureFailureCount,
+                        "firstWallTimeMillis" to summary.firstWallTimeMillis, "lastWallTimeMillis" to summary.lastWallTimeMillis))
+                }
                 event.repeat?.let { put("repeat", mapOf("count" to it.count, "firstSequence" to it.firstSequence,
                     "firstWallTimeMillis" to it.firstWallTimeMillis, "firstElapsedNanos" to it.firstElapsedNanos)) }
             }
@@ -274,7 +279,10 @@ internal object ObservationCodec {
         val version = root.int("schemaVersion")
         require(version == 1 || version == SCHEMA_VERSION) { "unsupported schema version" }
         val keys = if (version == 1) EVENT_KEYS else EVENT_KEYS + "nature"
-        require(root.keys == keys || root.keys == keys + "repeat") { "event fields do not match schema" }
+        val optionalKeys = if (version == 1) setOf("repeat") else setOf("repeat", "archiveSummary")
+        require(root.keys.containsAll(keys) && root.keys.all { it in keys || it in optionalKeys }) {
+            "event fields do not match schema"
+        }
         val c = root.obj("correlation")
         val attributes = root.obj("attributes").entries.associate { (key, value) ->
             (key as? String ?: error("attribute key is not text")) to (value as? String ?: error("attribute is not text"))
@@ -314,6 +322,15 @@ internal object ObservationCodec {
             require(map.keys == setOf("count", "firstSequence", "firstWallTimeMillis", "firstElapsedNanos"))
             ObservationRepeat(map.int("count"), map.long("firstSequence"), map.long("firstWallTimeMillis"), map.long("firstElapsedNanos"))
         } else null
+        val archiveSummary = if ("archiveSummary" in root) root.obj("archiveSummary").let { map ->
+            require(map.keys == setOf("groupId", "occurrenceCount", "captureFailureCount", "firstWallTimeMillis", "lastWallTimeMillis"))
+            ObservationArchiveSummary(map.string("groupId"), map.long("occurrenceCount"), map.long("captureFailureCount"),
+                map.long("firstWallTimeMillis"), map.long("lastWallTimeMillis")).also { summary ->
+                require(lowerHash.matches(summary.groupId) && summary.occurrenceCount > 0 &&
+                    summary.captureFailureCount in 0..summary.occurrenceCount &&
+                    summary.firstWallTimeMillis >= 0 && summary.lastWallTimeMillis >= 0)
+            }
+        } else null
         return ObservationEvent(
             root.int("schemaVersion"), root.string("eventId"), root.string("processSessionId"), root.long("sequence"),
             root.long("wallTimeMillis"), root.long("elapsedTimeNanos"), ObservationLevel.valueOf(root.string("level")),
@@ -325,8 +342,10 @@ internal object ObservationCodec {
                 c.optionalString("traceId"), c.optionalString("requestId"), c.optionalString("parentEventId")
             ),
             root.optionalString("stage"), attributes, exception, incident, metric, attachments, repeat,
-            if (version == 1) null else ObservationNature.valueOf(root.string("nature"))
+            if (version == 1) null else ObservationNature.valueOf(root.string("nature")), archiveSummary
         ).also { event ->
+            if (archiveSummary != null) require(event.nature in setOf(ObservationNature.UNKNOWN, ObservationNature.ANOMALY) ||
+                event.eventType == "PAGE_PREPRESERVED_SCENE")
             repeat?.let {
                 require(it.count in 2..1_000_000 && it.firstSequence > 0 &&
                     event.sequence - it.firstSequence + 1 == it.count.toLong() &&

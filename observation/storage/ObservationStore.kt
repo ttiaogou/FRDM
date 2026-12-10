@@ -353,7 +353,8 @@ internal class ObservationStore(
             files.filter { it != latest }.forEach { if (retireCycle(it)) files.remove(it) }
         }
         // Restore the independent rolling inventories from existing on-disk parts.
-        rollingFiles().filter { it.isFile && (partName(it).startsWith("normal-") || isPayloadPart(it)) }
+        rollingFiles().filter { it.isFile && (partName(it).startsWith("normal-") || isPayloadPart(it) ||
+            partName(it).startsWith("sample-")) }
             .sortedBy { it.lastModified() }.forEach { file ->
                 val segment = Segment(file, count = countPart(file), bytes = file.length(),
                     lastSequence = if (isNodePart(file)) nodePartEvent(file)?.sequence ?: 0L else 0L)
@@ -458,7 +459,7 @@ internal class ObservationStore(
         if (nodePart && !makeRoom(segment.bytes + addedPayloadBytes, newPart = true)) return false
         val priorFile = segment.file
         if (!runCatching {
-                rename(segment, if (isPayloadPart(priorFile)) partName(priorFile)
+                rename(segment, if (isPayloadPart(priorFile) || partName(priorFile).startsWith("sample-")) partName(priorFile)
                     else "frozen-" + partName(priorFile).substringAfterLast('-'), destination)
             }.getOrDefault(false)) return false
         if (nodePart) nodeParts.remove(segment) else ordinary.remove(segment)
@@ -556,7 +557,10 @@ internal class ObservationStore(
             val start = destination == normalRoot && !normalPayload && phase == "START" &&
                 event.attributes["obs_cycle_admission"] == "CLEAN" && key != null && tracked == null &&
                 activeCycles.size < MAX_ACTIVE_CYCLES
+            val archiveKey = event.archiveSummary?.groupId
             val segment = when {
+                archiveKey != null -> Segment(partFile(destination, directory.name,
+                    "${if (event.attachments.any { it.availability == AttachmentAvailability.AVAILABLE }) "evidence" else "sample"}-$archiveKey-${number(event.sequence)}.jsonl"))
                 !ordinaryEvent -> importantTail?.takeIf {
                     it.file.parentFile == destination && event.attachments.isEmpty() && it.file.isFile &&
                         it.bytes + bytes.size <= SEGMENT_BYTES &&
@@ -580,7 +584,8 @@ internal class ObservationStore(
                     (newPart && rollingLogPartCount() >= MAX_NORMAL_PARTS)
                 ) {
                     val victim =
-                        ordinary.filter { it !== segment && !pinnedPart(it.file) }.minByOrNull { it.file.lastModified() } ?: return rejected()
+                        ordinary.filter { it !== segment && !pinnedPart(it.file) &&
+                            (archiveKey == null || !belongsToArchive(it.file, archiveKey)) }.minByOrNull { it.file.lastModified() } ?: return rejected()
                     if (!deletePart(victim.file)) return rejected()
                     ordinary.remove(victim)
                     normalBytes -= victim.bytes
@@ -608,10 +613,12 @@ internal class ObservationStore(
                 else if ((cycle == null || incidentBoundary) && segment !in ordinary) ordinary.addLast(segment)
             } else {
                 importantBytes += bytes.size
-                importantTail = if (event.attachments.isEmpty()) segment else null
+                importantTail = if (event.attachments.isEmpty() && archiveKey == null) segment else null
             }
             recentFiles[event.eventId] = segment
             while (recentFiles.size > 4096) recentFiles.remove(recentFiles.keys.first())
+            if (archiveKey != null) runCatching { retireSupersededArchive(event, segment.file) }
+                .onFailure { attachmentFailures.incrementAndGet() }
             if (dropped > 0L) AppendResult.Rolled(dropped) else AppendResult.Written
         } catch (_: Exception) {
             writable = false
@@ -1056,7 +1063,7 @@ internal class ObservationStore(
                 if (normalNode) {
                     if (!makeNodeRoom(incoming)) return@map missing("NODE_ROLLING_BUDGET")
                 } else if (normalPayload) {
-                    if (!makeNormalEvidenceRoom(incoming)) return@map missing("ATTACHMENT_BUDGET")
+                    if (!makeNormalEvidenceRoom(incoming, archiveKey(event))) return@map missing("ATTACHMENT_BUDGET")
                 } else if (!makeImportantRoom(incoming, protected = incidentFiles(event) + File(directory, "incident.id"),
                         sceneOwner = directory.takeIf { event.eventType == "PAGE_FAULT_SCENE" }) ||
                     !makeRoom(incoming)) return@map missing("ATTACHMENT_BUDGET")
@@ -1152,6 +1159,131 @@ internal class ObservationStore(
     }
 
     private fun isNormal(event: ObservationEvent) = event.incident == null && rollingRoot(event) == normalRoot
+
+    // One checkpoint per retained event, in the existing event files. Only stable
+    // source codes define a group; run, page, window, request and action IDs do not.
+    private fun archiveKey(event: ObservationEvent): String? {
+        if (event.eventType == "PAGE_PREPRESERVED_SCENE") {
+            val parent = event.correlation.parentEventId?.let(recentFiles::get)?.file ?: return null
+            return readArchivePart(parent)?.archiveSummary?.groupId
+        }
+        if (event.nature !in setOf(ObservationNature.UNKNOWN, ObservationNature.ANOMALY)) return null
+        val fields = event.attributes
+        val identity = listOf(event.nature?.name, event.component, event.eventType, event.reason, event.stage,
+            fields["obs_cycle_kind"], fields["event_type"], fields["gesture_status"], fields["failure_kind"],
+            fields["provider"], fields["observed_object"].takeIf { event.eventType == "WAIT_OBSERVATION_THRESHOLD" })
+        return sha256(ObservationCodec.encodeJson(identity).toByteArray(Charsets.UTF_8))
+    }
+
+    private fun belongsToArchive(file: File, key: String): Boolean =
+        partName(file).startsWith("sample-$key-") || partName(file).startsWith("evidence-$key-")
+
+    private fun readArchivePart(file: File): ObservationEvent? = runCatching {
+        Part(checkedFile(requireNotNull(file.parentFile), file), file.length()).use { part ->
+            part.next(partSession(file), true, {}, { error("CORRUPT_ARCHIVE_PART") })?.event
+        }
+    }.getOrNull()
+
+    private fun archiveParts(key: String): List<Pair<File, ObservationEvent>> =
+        (rollingFiles() + faultFiles()).filter { belongsToArchive(it, key) }.mapNotNull { file ->
+            readArchivePart(file)?.takeIf { it.archiveSummary?.groupId == key }?.let { file to it }
+        }
+
+    private fun captureFailed(event: ObservationEvent): Boolean =
+        when (event.attributes["scene_part"]) {
+            "NODES" -> event.attributes["node_read"] != null || event.attachments.none {
+                it.attachmentId == "node-tree" && it.availability == AttachmentAvailability.AVAILABLE
+            }
+            "SCREENSHOT" -> event.attachments.none {
+                it.attachmentId == "screenshot" && it.availability == AttachmentAvailability.AVAILABLE
+            }
+            else -> event.result != ObservationResult.SUCCESS
+        }
+
+    private fun captureBusy(event: ObservationEvent): Boolean =
+        event.attributes["scene_state"]?.startsWith("CAPTURE_BUSY") == true
+
+    /** Runs only on the existing log writer, after actual attachment persistence.
+     * A scene carries the same cumulative checkpoint, but never adds an occurrence.
+     * Count a capture failure only once for its real, persisted triggering event. */
+    @Synchronized fun prepareArchive(event: ObservationEvent): ObservationEvent {
+        val key = archiveKey(event) ?: return event
+        val prior = archiveParts(key).map { it.second }
+        val latest = prior.mapNotNull { it.archiveSummary }.maxWithOrNull(
+            compareBy<ObservationArchiveSummary> { it.occurrenceCount }.thenBy { it.captureFailureCount })
+        val scene = event.eventType == "PAGE_PREPRESERVED_SCENE"
+        val count = if (scene) 0L else event.repeat?.count?.toLong() ?: 1L
+        val failed = if (!scene) {
+            if (captureBusy(event)) count else 0L
+        } else {
+            val parent = prior.singleOrNull { it.eventId == event.correlation.parentEventId }
+            if (parent != null && captureFailed(event) && !captureBusy(parent) && prior.none {
+                    it.eventType == "PAGE_PREPRESERVED_SCENE" && it.correlation.parentEventId == parent.eventId &&
+                        captureFailed(it)
+                }) 1L else 0L
+        }
+        if (scene && latest == null) return event
+        return event.copy(archiveSummary = ObservationArchiveSummary(key,
+            Math.addExact(latest?.occurrenceCount ?: 0L, count),
+            Math.addExact(latest?.captureFailureCount ?: 0L, failed),
+            latest?.firstWallTimeMillis ?: event.repeat?.firstWallTimeMillis ?: event.wallTimeMillis,
+            if (scene) requireNotNull(latest).lastWallTimeMillis else event.wallTimeMillis))
+    }
+
+    /** Retire only after the replacement record and its available payloads have
+     * been published. Retain the latest real fact, latest usable evidence of each
+     * kind, its real parent, and outstanding capture results; never touch incidents. */
+    private fun retireSupersededArchive(event: ObservationEvent, published: File) {
+        val key = event.archiveSummary?.groupId ?: return
+        val all = archiveParts(key)
+        val records = all.filter { it.first.parentFile in rollingRoots }
+            .sortedWith(compareBy<Pair<File, ObservationEvent>> { it.second.processSessionId == current?.name }
+                .thenBy { if (it.second.processSessionId == current?.name) it.second.sequence else it.first.lastModified() }
+                .thenBy { it.second.sequence })
+        val keep = linkedSetOf(published)
+        val scenes = records.filter { it.second.eventType == "PAGE_PREPRESERVED_SCENE" }
+        val triggers = records.filter { it.second.eventType != "PAGE_PREPRESERVED_SCENE" }
+        triggers.lastOrNull()?.let { keep += it.first }
+        scenes.groupBy { it.second.attributes["scene_part"] }.values.forEach { keep += it.last().first }
+        val attachmentIds = records.flatMap { it.second.attachments }.map { it.attachmentId }.toSet()
+        for (id in attachmentIds) {
+            val usable = records.filter { (_, fact) -> fact.attachments.any {
+                it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE
+            } }
+            usable.lastOrNull()?.let { keep += it.first }
+            if (id == "node-tree") usable.lastOrNull { it.second.attributes["node_read"] == null }
+                ?.let { keep += it.first }
+        }
+        // A known missing half must not be lost while the other independent
+        // capture can still finish. Old sessions have no in-flight readers.
+        for ((file, trigger) in triggers) {
+            if (trigger.processSessionId != current?.name) continue
+            val expected = when (trigger.attributes["scene_state"]) {
+                "REQUESTED" -> 2
+                "CAPTURE_BUSY_SCREENSHOT", "CAPTURE_BUSY_NODES" -> 1
+                else -> 0
+            }
+            val parts = all.filter { it.second.eventType == "PAGE_PREPRESERVED_SCENE" &&
+                it.second.correlation.parentEventId == trigger.eventId }
+            if (parts.mapNotNull { it.second.attributes["scene_part"] }.distinct().size < expected) {
+                keep += file
+                parts.forEach { keep += it.first }
+            }
+        }
+        val parents = records.filter { it.first in keep }.mapNotNull { it.second.correlation.parentEventId }.toSet()
+        triggers.filter { it.second.eventId in parents }.forEach { keep += it.first }
+        for ((file, _) in records) {
+            if (file in keep || pinnedPart(file)) continue
+            val size = file.length()
+            if (deletePart(file)) {
+                normalBytes -= size
+                ordinary.removeAll { it.file == file }
+                recentFiles.entries.removeAll { it.value.file == file }
+                normalHistoryRetired.incrementAndGet()
+            }
+        }
+        pruneEmptySessions()
+    }
 
     @Synchronized fun purgeExported(cutoffs: Map<String, ExportCutoff>): Boolean = synchronized(nodeLock) {
         var complete = true
@@ -1399,10 +1531,11 @@ internal class ObservationStore(
         return result.toList()
     }
 
-    private fun makeNormalEvidenceRoom(incoming: Long): Boolean {
+    private fun makeNormalEvidenceRoom(incoming: Long, protectedArchive: String? = null): Boolean {
         if (incoming > NORMAL_BUDGET) return false
         while (normalBytes + incoming > NORMAL_BUDGET || rollingLogPartCount() >= MAX_NORMAL_PARTS) {
-            val victim = ordinary.filter { isPayloadPart(it.file) && !pinnedPart(it.file) }
+            val victim = ordinary.filter { isPayloadPart(it.file) && !pinnedPart(it.file) &&
+                (protectedArchive == null || !belongsToArchive(it.file, protectedArchive)) }
                 .minByOrNull { it.file.lastModified() } ?: return false
             if (!deletePart(victim.file)) return false
             ordinary.remove(victim)
@@ -1745,6 +1878,6 @@ internal class ObservationStore(
         private val ATTACHMENT_FILE = Regex("attachment-(?:(?:scene|node)-)?[a-f0-9]{64}\\.bin")
         private val SHARED_NODE_FILE = Regex("attachment-node-[a-f0-9]{64}\\.bin")
         private val FILE_NAME =
-            Regex("(?:normal|frozen|important|nodes|evidence)-[0-9]{20}\\.jsonl|cycle-[a-f0-9]{64}-[0-9]{20}\\.jsonl|done-[0-9]{1,7}-[a-f0-9]{64}-[0-9]{20}\\.jsonl")
+            Regex("(?:normal|frozen|important|nodes|evidence)-[0-9]{20}\\.jsonl|(?:sample|evidence)-[a-f0-9]{64}-[0-9]{20}\\.jsonl|cycle-[a-f0-9]{64}-[0-9]{20}\\.jsonl|done-[0-9]{1,7}-[a-f0-9]{64}-[0-9]{20}\\.jsonl")
     }
 }

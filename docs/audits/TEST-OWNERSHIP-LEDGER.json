@@ -118,6 +118,7 @@
         "unknownEventPreservesPriorNodesIndependentlyOfWaitAndFault",
         "pageAnomalyUsesSharedCaptureWithoutRequiringMatchingEvidence",
         "nonFaultArchivesKeepSeparateOwnersAcrossRestartAndExport",
+        "sameTypeArchiveKeepsCumulativeCountsAndLastUsableEvidence",
         "waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults",
         "scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget",
         "structuredEventRoundTripsAndRejectsSensitiveText",

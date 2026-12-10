@@ -155,6 +155,15 @@ data class ObservationRecord(
 /** Exact queued repetitions represented by one stable evidence ID and the latest occurrence. */
 internal data class ObservationRepeat(val count: Int, val firstSequence: Long, val firstWallTimeMillis: Long, val firstElapsedNanos: Long)
 
+/** Latest cumulative checkpoint for one stable non-fault event type. Counts are not per-attachment. */
+internal data class ObservationArchiveSummary(
+    val groupId: String,
+    val occurrenceCount: Long,
+    val captureFailureCount: Long,
+    val firstWallTimeMillis: Long,
+    val lastWallTimeMillis: Long
+)
+
 internal data class ObservationEvent(
     val schemaVersion: Int,
     val eventId: String,
@@ -177,7 +186,8 @@ internal data class ObservationEvent(
     val attachments: List<ObservationAttachment>,
     val repeat: ObservationRepeat? = null,
     // Null is retained only for historical v1 events that had no explicit nature.
-    val nature: ObservationNature? = null
+    val nature: ObservationNature? = null,
+    val archiveSummary: ObservationArchiveSummary? = null
 )
 
 internal fun ObservationEvent.detached() =

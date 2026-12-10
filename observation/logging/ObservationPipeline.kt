@@ -843,7 +843,7 @@ internal class ObservationPipeline(
                 event = event.copy(incident = event.incident!!.copy(
                     captureState = com.freedom.observation.event.ObservationCaptureState.COMPLETE, missingReason = null))
             }
-            event = store.prepareCycle(event)
+            event = store.prepareArchive(store.prepareCycle(event))
             if (event != encodedEvent) {
                 encoded = ObservationCodec.encodeLine(event)
                 encodedEvent = event
