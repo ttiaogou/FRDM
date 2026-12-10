@@ -100,6 +100,7 @@
         "waitObservationFollowsLeafAndIgnoresRepeatedDriverCalls",
         "waitObservationUsesActualLimitAndDeduplicatesPhysicalAction",
         "inputProgressRenewsOnlyItsOwnNoProgressDeadline",
+        "waitThresholdSeparatesCallbackEntryDelayFromMonitorAcquisitionDelay",
         "waitThresholdStartsCaptureWhileOrdinaryEventAdmissionIsBlocked",
         "waitObservationFiresWithoutFurtherSourceFacts",
         "waitThresholdPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault",

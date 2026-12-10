@@ -1510,6 +1510,47 @@ class ObservationTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun waitThresholdSeparatesCallbackEntryDelayFromMonitorAcquisitionDelay() {
+        val root = Files.createTempDirectory("obs-wait-delay-evidence").toFile()
+        val elapsed = AtomicLong(0L)
+        val samples = java.util.ArrayDeque<Long>()
+        val clock = object : ObservationPipeline.Clock {
+            override fun wallTimeMillis() = 1_700_000_000_000L
+            override fun elapsedTimeNanos(): Long = if (samples.isEmpty()) elapsed.get() else samples.removeFirst()
+        }
+        val triggers = ArrayList<ObservationRecord>()
+        try {
+            ObservationPipeline(root, clock, 128, 16, false) { fact, _ ->
+                triggers += fact
+            }.use { pipeline ->
+                val leaf = ObservationCorrelation(runId = "run-1", generation = 1,
+                    taskId = "root-1", transactionId = "leaf-1")
+                assertTrue(pipeline.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                    "ADMISSION", ObservationResult.SUCCESS, correlation = leaf)) is ObservationSubmission.Accepted)
+                assertTrue(pipeline.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                    "WAIT_STARTED", ObservationResult.UNKNOWN, correlation = leaf.copy(requestId = "ai-1"),
+                    attributes = mapOf("wait_phase" to "STARTED", "wait_object" to "AI_GENERATION",
+                        "wait_reason" to "REQUESTED"), nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
+                // Controlled samples represent callback entry and subsequent monitor acquisition.
+                // They test accounting, not the cause of a physical scheduling delay.
+                elapsed.set(TimeUnit.MILLISECONDS.toNanos(10400))
+                samples.add(TimeUnit.MILLISECONDS.toNanos(10100))
+                samples.add(TimeUnit.MILLISECONDS.toNanos(10400))
+                pipeline.observeElapsedWaits()
+                val fact = triggers.single()
+                assertEquals("10000", fact.attributes["observation_threshold_ms"])
+                assertEquals("10400", fact.attributes["observed_elapsed_ms"])
+                assertEquals("400", fact.attributes["trigger_delay_ms"])
+                assertEquals("100", fact.attributes["timer_entry_delay_ms"])
+                assertEquals(ObservationMetric("wait_threshold_delay", 400.0, "ms"), fact.metric)
+                assertEquals("ai-1", fact.correlation.requestId)
+                assertNull(fact.faultClass)
+                pipeline.observeElapsedWaits()
+                assertEquals(1, triggers.size)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun waitThresholdStartsCaptureWhileOrdinaryEventAdmissionIsBlocked() {
         val root = Files.createTempDirectory("obs-wait-lock-isolation").toFile()
         val blockNext = AtomicLong(0L)

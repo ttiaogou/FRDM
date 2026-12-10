@@ -552,6 +552,9 @@ internal class ObservationPipeline(
 
     /** Also driven by an injected clock in tests; no periodic polling or business callback. */
     internal fun observeElapsedWaits() {
+        // Separate delay before the callback entered from delay acquiring the wait monitor.
+        // Neither value establishes why the scheduler or the process was delayed.
+        val enteredAt = clock.elapsedTimeNanos()
         val triggers = synchronized(waitLock) {
             if (!accepting) return
             val now = clock.elapsedTimeNanos()
@@ -568,6 +571,8 @@ internal class ObservationPipeline(
                         put("observed_elapsed_ms", elapsed.toString())
                         put("observation_threshold_ms", threshold.toString())
                         put("trigger_delay_ms", TimeUnit.NANOSECONDS.toMillis((now - watch.dueAt).coerceAtLeast(0L)).toString())
+                        put("timer_entry_delay_ms", TimeUnit.NANOSECONDS.toMillis(
+                            (enteredAt - watch.dueAt).coerceIn(0L, (now - watch.dueAt).coerceAtLeast(0L))).toString())
                         watch.limitMs?.let { put("declared_limit_ms", it.toString()) }
                     }, cycle = leafCycle,
                     metric = ObservationMetric("wait_threshold_delay",
