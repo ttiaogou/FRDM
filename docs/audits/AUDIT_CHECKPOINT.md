@@ -1,5 +1,10 @@
 # Main 检查点
 
+## 动态页面驱动 P1 补充（用户批准可执行动作选择；候选 CI_PENDING / 设备 NOT_RUN）
+- P1 首批验证提交 9215bd1ebca8c0318578669a1351aefa0bf19e43，CI 48567495808 success；候选基线 55b257d0b90602c7ee7242999e38f774ea67d5ce，Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc。复核 AGENTS/00及前阶段相关规则、05/06安全约束；不改规范和正式workflow。用户明确批准两种作业都可用时维持70/30偏好，只有一种可用则执行该种，两种均不可用则等待页面变化/时间到达；举例广告及直播间无合法动态点击目标。
+- DynamicBrowsingBusiness.advance 保留原有限阅读计划、时隙、120–300秒含详情预算、原动作时长及回执/排空；以现有 DynamicFeed 的正向 cards 和当前列表安全滚动区域为动作候选。两种均满足原动作耗时预算时消费原计划偏好，仅一种可执行时消费该作业；不会因不具备计划动作条件而压制另一合法动作。不使用广告/直播关键字、无新识别器/补偿状态/调度器/附加手势；不因授权或派发失败直接换动作；页面归属、加载重检、选中目标重验、真实返回及操作权不变。仅在首页实施；个人动态列表的不同业务契约不顺手变更。原计划已无时隙时按原规则等待到期。
+- 旧保护迁移：temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit 与 completedVisitDoesNotImmediatelyReadmit 的原 forward=false 夹具改为无卡片且不可滑动，保留原等待、非提前结束、恢复滑动、真实到达及释放断言；原单动作可用等待语义经用户明确批准替代。新增 unscrollableFeedSelectsLegalCardAtSwipeSlot、nonDynamicRowsUseSwipeAtClickSlot（既有广告/直播间真实结构夹具移除合法动态行，受控派生样本非本次完整真机节点树）、substitutedSwipeDoesNotExceedOriginalRoundBudget；原正常双可用动作、失败返回、回执/排空及到期保护不改。B03登记同步，P2/P3未施工；实际CI、真机待验证，不核销。
+ 
 ## 动态页面驱动 P1（候选 / CI_PENDING / 设备 NOT_RUN）
 - P0 验证提交 c3d32162d747305c16c00ced83c7c1146c242eec，CI 48565057478 success；候选基线 ec97517570bb6ca60111eaf8db8a48ecaa7d406f，Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc 未移动。复核 AGENTS、00、02/03/04/07/13/15 及前阶段同基线规范、治理/业务保护契约，不改规范及正式 workflow。
 - 真机事件1106 ADMISSION 19:43:28.753 → 2162 OWNERSHIP_RELEASED USER_STOP 19:45:32.008（UTC+8，123.255秒）；根预算120–300秒含详情，未记录随机选值，不能证明到期后未返回。末次列表位移已确认；源码在当前计划为SWIPE且forward=false时等待，后续计划时隙仍按到期推进；无计划/选卡诊断无法断定实际走此分支。DB-02 已批准无底部提前结束，现有 temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit 验证不可用滑动不消费时隙；不可滑动时改点当前卡片将改变已保护的计划选择语义，需用户裁决，不修改既有断言。

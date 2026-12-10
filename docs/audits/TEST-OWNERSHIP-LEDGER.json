@@ -644,6 +644,9 @@
         "rootAuthorizesVideoChildReturnsAndCompletesRound",
         "scheduledClicksRequireReturnAndMayRevisitSameVisibleCard",
         "temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit",
+        "unscrollableFeedSelectsLegalCardAtSwipeSlot",
+        "nonDynamicRowsUseSwipeAtClickSlot",
+        "substitutedSwipeDoesNotExceedOriginalRoundBudget",
         "nearbyNavigationUsesCurrentUnobstructedTab",
         "selectedRowReconfirmationIgnoresOtherRowsButNeverSubstitutesTarget"
       ]
