@@ -225,7 +225,9 @@
         "unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery",
         "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes",
         "scheduledRefreshCanRejectPostWriteReadWhileQueryIsInFlight",
-        "competingExplicitRefreshReplacesEvidenceEvenAtSameWindowRevision"
+        "competingExplicitRefreshReplacesEvidenceEvenAtSameWindowRevision",
+        "automaticInputReadbackSurvivesScheduledRefreshAndEditorResize",
+        "activeBusinessMustStillObserveOtherMainPageBeforeBlockedStepReturns"
       ]
     },
     {
