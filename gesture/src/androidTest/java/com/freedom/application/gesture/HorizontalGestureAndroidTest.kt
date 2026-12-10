@@ -208,6 +208,10 @@ class HorizontalGestureAndroidTest {
         assertTrue("Emulator-only probe", Build.HARDWARE.contains("ranchu") ||
             Build.HARDWARE.contains("goldfish") || Build.MODEL.contains("sdk_gphone"))
         val context = instrumentation.context
+        // Verify the actual installed test APK, not just the Gradle declaration.
+        val installedTargetSdk = context.applicationInfo.targetSdkVersion
+        Log.i(tag, "TEST_APK_SDK,package=${context.packageName},targetSdk=$installedTargetSdk")
+        assertEquals("Installed test APK must target Android 15", 35, installedTargetSdk)
         val component = ComponentName(context, PagingProbeService::class.java).flattenToString()
         val previousServices = shell("settings get secure enabled_accessibility_services")
         val previousEnabled = shell("settings get secure accessibility_enabled")
