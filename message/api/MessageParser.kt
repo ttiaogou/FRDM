@@ -130,7 +130,9 @@ class MessageRow internal constructor(
     val projectionStatus: ProjectionStatus = if (textProjection == null) ProjectionStatus.NONE else ProjectionStatus.COMPLETE,
     val ocrEvidence: MessageOcrEvidence? = null,
     /** Proven row structure/ownership, independent of whether its body text can be read. */
-    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED, RowStatus.AUXILIARY)
+    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED, RowStatus.AUXILIARY),
+    /** Transient exact pixel evidence; never a permanent message identity or persisted history. */
+    internal val cropDigest: String? = null
 ) {
     /** Native node evidence has no OCR score; do not invent a value of 1.0. */
     val projectionConfidence: Float? get() = if (textProjection == null) null else ocrEvidence?.projectionConfidence
@@ -155,13 +157,19 @@ class MessageObservation internal constructor(
         rows.all { it.structureConfirmed }
 }
 
+/** Structural facts from one detached chat-page scan; not contact identity or write permission. */
+class ChatPageStructure internal constructor(
+    val title: String?,
+    val atLatest: Boolean
+)
+
 /** Read-only shared entry for the current Momo implementation.
  * Caller supplies the actual authorized runtime observation, with page text opted in when needed.
  * Does not acquire fresh platform nodes, control a transaction, identify a permanent contact,
  * decide a reply, or invoke a send. */
 object MessageParser {
-    /** Page identity only: no message-row parsing, OCR or input readiness. */
-    fun isChatPage(page: PageSnapshot): Boolean = MomoMessages.isChatPage(page)
+    /** Page structure only: no message-row parsing, OCR or input readiness. */
+    fun chatPageStructure(page: PageSnapshot): ChatPageStructure? = MomoMessages.chatPageStructure(page)
 
     fun parse(page: PageSnapshot): MessageObservation = MomoMessages.parse(page)
 
@@ -172,6 +180,7 @@ object MessageParser {
         runtime: CaptureRuntime,
         authorization: OperationAuthorization,
         ocr: OcrRecognition,
+        previous: MessageObservation? = null,
         callerCurrent: () -> Boolean
-    ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, callerCurrent)
+    ): MessageObservation = MessageVisualOcr.complete(parse(page), page, runtime, authorization, ocr, previous, callerCurrent)
 }

@@ -194,10 +194,13 @@ class MessageEvidence(
 class LatestObservation internal constructor(
     rows: List<MessageEvidence>,
     context: List<ContextMessage>,
-    val existingContact: Boolean
+    val existingContact: Boolean,
+    replyRows: List<MessageEvidence> = emptyList()
 ) {
     val rows = immutable(rows)
     val context = immutable(context)
+    /** The data owner's identified incoming candidates, not a guessed contiguous suffix. */
+    val replyRows = immutable(replyRows)
 }
 
 class ContextMessage internal constructor(

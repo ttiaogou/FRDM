@@ -7,11 +7,14 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.api.*
 import com.freedom.message.separation.ContentSeparation
 import com.freedom.message.separation.ContentSeparation.Projection
+import com.freedom.message.momo.MomoMessages.contains
+import com.freedom.message.momo.MomoMessages.digest
 import com.freedom.ocr.OcrRecognition
 import com.freedom.ocr.OcrLineResult
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.CaptureRuntime
 import com.freedom.runtime.api.OperationAuthorization
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.Collections
 import kotlin.math.ceil
@@ -30,6 +33,7 @@ internal object MessageVisualOcr {
         runtime: CaptureRuntime,
         authorization: OperationAuthorization,
         ocr: OcrRecognition,
+        previous: MessageObservation?,
         callerCurrent: () -> Boolean
     ): MessageObservation {
         val candidates = native.rows.filter { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null }
@@ -90,10 +94,13 @@ internal object MessageVisualOcr {
                     completed += update(row, ContentSeparation.failed(OcrFailure.INVALID_RESULT));
                     continue
                 }
+                var fingerprint: String? = null
                 val projection = try {
+                    val full = ScreenBounds(0, 0, crop.width, crop.height)
                     fun recognize(rect: ScreenBounds): List<OcrLineResult> {
                         check(SystemClock.elapsedRealtime() < deadline)
-                        val image = Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
+                        val image = if (rect == full) crop else
+                            Bitmap.createBitmap(crop, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
                         try {
                             val correlation = listOf("message", native.id.generation, native.id.version, row.rowIndex).joinToString("-")
                             return ocr.recognize(
@@ -107,9 +114,10 @@ internal object MessageVisualOcr {
                     val values = IntArray(crop.width * crop.height)
                     crop.getPixels(values, 0, crop.width, 0, 0, crop.width, crop.height)
                     val pixels = ContentSeparation.Pixels(crop.width, crop.height, values)
-                    ContentSeparation.project(pixels, recognize(ScreenBounds(0, 0, crop.width, crop.height))) { rect ->
-                        recognize(rect)
-                    }
+                    val digest = cropDigest(pixels, frame.windowIsolated)
+                    fingerprint = digest
+                    reusableProjection(native, row, previous, digest)
+                        ?: ContentSeparation.project(pixels, recognize(full), ::recognize)
                 } catch (
                     _: Exception
                 ) {
@@ -118,7 +126,7 @@ internal object MessageVisualOcr {
                     if (crop !== frame.bitmap) crop.recycle()
                 }
                 if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
-                completed += update(row, projection)
+                completed += update(row, projection, fingerprint)
             }
             if (!current()) return failedBatch(native, candidates, OcrFailure.STALE, OcrBatchStatus.STALE)
             completed.reverse()
@@ -167,9 +175,57 @@ internal object MessageVisualOcr {
         batch, captureFailure
     )
 
+    /** Exact current pixels, not unchanged resource IDs or a provisional visual identity alone. */
+    internal fun cropDigest(pixels: ContentSeparation.Pixels, windowIsolated: Boolean): String {
+        val hash = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteBuffer.allocate(4096)
+        buffer.putInt(pixels.width).putInt(pixels.height).putInt(if (windowIsolated) 1 else 0)
+        for (value in pixels.values) {
+            if (!buffer.hasRemaining()) {
+                hash.update(buffer.array(), 0, buffer.position())
+                buffer.clear()
+            }
+            buffer.putInt(value)
+        }
+        hash.update(buffer.array(), 0, buffer.position())
+        return hash.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Only the preceding observation of this transaction may supply a complete OCR result.
+     * New snapshot/geometry/pixels are still verified by the caller and the capture path. */
+    internal fun reusableProjection(
+        native: MessageObservation,
+        row: MessageRow,
+        previous: MessageObservation?,
+        digest: String
+    ): Projection? {
+        if (previous == null || previous.ocrStatus == OcrBatchStatus.STALE ||
+            previous.id.generation != native.id.generation ||
+            previous.id.connection != native.id.connection ||
+            previous.id.configuration != native.id.configuration ||
+            previous.id.windowId != native.id.windowId ||
+            previous.id.version >= native.id.version
+        ) return null
+        val prior = previous.rows.singleOrNull {
+            it.rowIndex == row.rowIndex &&
+                it.visualIdentity == row.visualIdentity &&
+                it.direction == row.direction &&
+                it.directionEvidence == row.directionEvidence &&
+                it.ocrRegion == row.ocrRegion &&
+                it.cropDigest == digest &&
+                it.structureConfirmed && row.structureConfirmed &&
+                it.quality == ContentQuality.VERIFIED &&
+                it.projectionStatus == ProjectionStatus.COMPLETE
+        } ?: return null
+        val evidence = prior.ocrEvidence?.takeIf { it.failure == null && it.executionFailure == null } ?: return null
+        return Projection(prior.rawText, prior.tokens, prior.textProjection, prior.projectionStatus,
+            prior.quality, prior.kind, evidence)
+    }
+
     internal fun update(
         row: MessageRow,
-        p: Projection
+        p: Projection,
+        cropDigest: String? = null
     ): MessageRow {
         val resolved = p.quality == ContentQuality.VERIFIED && p.status == ProjectionStatus.COMPLETE
         return MessageRow(
@@ -177,7 +233,8 @@ internal object MessageVisualOcr {
             row.directionEvidence, p.kind, if (resolved) RowStatus.CONFIRMED else RowStatus.UNRESOLVED,
             if (p.raw == null && row.rawText != null) ContentQuality.AMBIGUOUS else p.quality,
             p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.timeLabel, row.visualIdentity,
-            p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed
+            p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed,
+            cropDigest.takeIf { resolved }
         )
     }
 
@@ -198,19 +255,4 @@ internal object MessageVisualOcr {
         ).takeIf { it.right - it.left >= 8 && it.bottom - it.top >= 8 }
     }
 
-    private fun contains(
-        outer: ScreenBounds,
-        inner: ScreenBounds
-    ) = inner.left < inner.right &&
-        inner.top < inner.bottom &&
-        inner.left >= outer.left &&
-        inner.top >= outer.top &&
-        inner.right <= outer.right &&
-        inner.bottom <= outer.bottom
-
-    private fun digest(text: String) =
-        MessageDigest
-            .getInstance("SHA-256")
-            .digest(text.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
 }

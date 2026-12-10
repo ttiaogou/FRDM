@@ -387,6 +387,66 @@ class ConversationDataTest {
         assertEquals(prior.rows.single().stableMessageId, late.saved().single().stableMessageId)
     }
 
+    @Test fun firstContactCountSelectsIncomingAcrossOutgoingAndShortVisibleRange() {
+        for (count in listOf(3, 5)) {
+            val f = Fixture()
+            val actual = f.observe(
+                f.row(null, "旧入站", 0),
+                f.row(null, "自己发送", 1, direction = Direction.OUTGOING),
+                f.row(null, "新入站一", 2),
+                f.row(null, "新入站二", 3),
+                unreadCount = count
+            )
+            assertFalse(actual.existingContact)
+            assertEquals(4, actual.rows.size)
+            assertEquals(listOf("旧入站", "新入站一", "新入站二"), actual.replyRows.map { it.rawText })
+            assertEquals(actual.rows.filter { it.direction == Direction.INCOMING }.map { it.stableMessageId },
+                actual.replyRows.map { it.stableMessageId })
+        }
+        val noTrigger = Fixture()
+        assertNull(noTrigger.data.reconcileLatest(noTrigger.scope,
+            listOf(noTrigger.row(null, "自己发送", direction = Direction.OUTGOING)), 1))
+        assertTrue(noTrigger.saved().isEmpty())
+    }
+
+    @Test fun alignedHistoryDeterminesNewOccurrencesDespiteBadgeAndPreviewMismatch() {
+        val f = Fixture()
+        val first = f.observe(
+            f.row(null, "前文", 0),
+            f.row(null, "一样", 1),
+            f.row(null, "已回复", 2, direction = Direction.OUTGOING)
+        )
+        f.time++
+        val fresh = listOf(
+            f.row(null, "前文", 0, "new"),
+            f.row(null, "一样", 1, "new"),
+            f.row(null, "已回复", 2, "new", direction = Direction.OUTGOING),
+            f.row(null, "一样", 3, "new"),
+            f.row(null, "新消息", 4, "new")
+        )
+        val actual = checkNotNull(f.data.reconcileLatest(f.scope, fresh, unreadCount = 1))
+        assertTrue(actual.existingContact)
+        assertEquals(listOf("一样", "新消息"), actual.replyRows.map { it.rawText })
+        assertNotEquals(first.rows[1].stableMessageId, actual.replyRows.first().stableMessageId)
+        assertEquals(first.rows.map { it.stableMessageId }, actual.rows.take(3).map { it.stableMessageId })
+        val trigger = actual.replyRows.last()
+        val task = f.data.enqueue(ReplyRequest(f.scope, "task", trigger.stableMessageId, trigger.contentRevision))
+        val replay = checkNotNull(f.restart().reconcileLatest(f.scope, fresh, unreadCount = 1))
+        assertEquals(trigger.stableMessageId, replay.replyRows.single().stableMessageId)
+        assertEquals(task.request.taskId, f.restart().enqueue(ReplyRequest(f.scope, "replay",
+            replay.replyRows.single().stableMessageId, replay.replyRows.single().contentRevision)).request.taskId)
+        f.time++
+        val later = fresh.mapIndexed { index, row ->
+            f.row(null, checkNotNull(row.rawText), index, "later", direction = row.direction)
+        } + f.row(null, "另一个新消息", 5, "later")
+        val numberless = checkNotNull(f.restart().reconcileLatest(f.scope, later, replyRequested = true))
+        assertEquals(listOf("另一个新消息"), numberless.replyRows.map { it.rawText })
+        val unknown = Fixture()
+        assertNull(unknown.data.reconcileLatest(unknown.scope,
+            listOf(unknown.row(null, "无独立预览证据")), replyRequested = true))
+        assertTrue(unknown.saved().isEmpty())
+    }
+
     @Test fun repeatedObservationAndOcrRevisionAreNotNewMessagesButSameTextCanBeDistinct() {
         val f = Fixture()
         fun rows(batch: String, middle: String) = listOf("前", middle, "锚", "一样")

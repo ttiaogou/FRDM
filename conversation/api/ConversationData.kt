@@ -45,7 +45,8 @@ interface ConversationReplies {
         scope: ConversationScope,
         evidence: List<MessageEvidence>,
         unreadCount: Int? = null,
-        latestIncomingRowIndex: Int? = null
+        latestIncomingRowIndex: Int? = null,
+        replyRequested: Boolean = unreadCount != null || latestIncomingRowIndex != null
     ): LatestObservation?
 
     fun enqueue(request: ReplyRequest): ReplyTask
@@ -344,7 +345,8 @@ class ConversationData internal constructor(
         scope: ConversationScope,
         evidence: List<MessageEvidence>,
         unreadCount: Int?,
-        latestIncomingRowIndex: Int?
+        latestIncomingRowIndex: Int?,
+        replyRequested: Boolean
     ): LatestObservation? =
         synchronized(lock) {
             val at = now();
@@ -354,8 +356,7 @@ class ConversationData internal constructor(
                 evidence.map { it.rowIndex }.distinct().size != evidence.size
             ) fail(DataError.INVALID_EVIDENCE)
             if (evidence.any { it.stableMessageId != null || it.direction == Direction.UNKNOWN } ||
-                unreadCount != null &&
-                unreadCount !in 1..evidence.size
+                unreadCount != null && unreadCount <= 0
             ) return@synchronized null
             val current = evidence.sortedBy { it.rowIndex }
             // A caller may identify the latest incoming row by independently verified preview evidence.
@@ -365,7 +366,6 @@ class ConversationData internal constructor(
                     current.last().direction != Direction.INCOMING ||
                     current.last().qualifiedText() == null)
             ) return@synchronized null
-            val provenUnread = unreadCount != null || latestIncomingRowIndex != null
             val saved = s.histories.singleOrNull { it.scope == scope }
             val history = saved?.rows.orEmpty()
             if (current.isEmpty()) return@synchronized if (history.isEmpty())
@@ -409,13 +409,21 @@ class ConversationData internal constructor(
                         a.qualifiedText()?.let { it == b.qualifiedText() } == true
                 )
 
-            val unreadStart = when {
-                unreadCount != null -> current.size - unreadCount
-                latestIncomingRowIndex != null -> current.indexOfFirst { it.rowIndex == latestIncomingRowIndex }
-                else -> current.size
+            // The inbox badge is a quantity, not a contiguous range of message rows.
+            // Only positively identified incoming messages consume that quantity.
+            val hinted = if (!replyRequested || current.last().direction != Direction.INCOMING) emptyList()
+            else when {
+                unreadCount != null -> current.filter {
+                    it.direction == Direction.INCOMING && it.kind != Kind.SYSTEM
+                }.takeLast(unreadCount)
+                latestIncomingRowIndex != null -> current.filter { it.rowIndex == latestIncomingRowIndex }
+                else -> emptyList()
             }
-            if (provenUnread && current.drop(unreadStart).any { it.direction != Direction.INCOMING })
-                return@synchronized null
+            val provenUnread = hinted.isNotEmpty()
+            if (replyRequested && history.isEmpty() && !provenUnread) return@synchronized null
+            val unreadStart = hinted.firstOrNull()?.let { first ->
+                current.indexOfFirst { it.rowIndex == first.rowIndex }
+            } ?: current.size
             // Each offset represents one alignment, not a separate match per pair of rows.
             // The previous latest tail must be present in the fresh latest view.
             val matches = mutableListOf<Triple<Int, Int, Int>>()
@@ -441,7 +449,12 @@ class ConversationData internal constructor(
                     }
                 ) matches += Triple(old, fresh, count)
             }
-            val overlap = matches.filter { (_, fresh, _) -> fresh <= unreadStart }.singleOrNull()
+            // An independently aligned historical tail establishes new occurrences even
+            // when the inbox count disagrees. A late anchor with no appended rows cannot
+            // invent identities for the unaligned prefix.
+            val overlap = matches.filter { (_, fresh, count) ->
+                fresh <= unreadStart || fresh + count < current.size
+            }.singleOrNull()
             val mapped = when {
                 overlap != null -> {
                     val (old, fresh, count) = overlap
@@ -454,11 +467,12 @@ class ConversationData internal constructor(
                 }
                 history.isEmpty() -> current.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 provenUnread && matches.all { (_, fresh, count) -> fresh + count <= unreadStart } -> {
-                    // Competing older alignments need not block an independently proven new suffix.
-                    // Never allocate a new ID if any saved row could already be that message.
-                    val unread = current.drop(unreadStart)
-                    if (unread.any { row -> history.any { exact(it, row) } }) return@synchronized null
-                    unread.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
+                    // Without a unique historical alignment, only the independently
+                    // identified range is usable. Equal content is not a message ID;
+                    // if an old occurrence could be this one, do not invent a new ID.
+                    val detached = current.drop(unreadStart)
+                    if (detached.any { row -> history.any { exact(it, row) } }) return@synchronized null
+                    detached.map { it.withLocalIdentity("local-" + UUID.randomUUID()) }
                 }
                 else -> return@synchronized null
             }
@@ -493,7 +507,16 @@ class ConversationData internal constructor(
                 persist(s.copy(histories = s.histories.filterNot { it.scope == scope } + next))
                 fact(DataFactKind.OBSERVATION_SAVED)
             }
-            LatestObservation(mapped, context, history.isNotEmpty())
+            val selected = when {
+                !replyRequested || current.last().direction != Direction.INCOMING -> emptyList()
+                overlap != null && overlap.second + overlap.third < current.size ->
+                    current.drop(overlap.second + overlap.third).filter {
+                        it.direction == Direction.INCOMING && it.kind != Kind.SYSTEM
+                    }
+                else -> hinted
+            }
+            val selectedIndices = selected.mapTo(HashSet()) { it.rowIndex }
+            LatestObservation(mapped, context, history.isNotEmpty(), mapped.filter { it.rowIndex in selectedIndices })
         }
 
     /** New task and trigger uniqueness are persisted together. A new task ID cannot bypass an
