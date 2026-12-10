@@ -243,6 +243,7 @@ class GreetingListTest {
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> owns(args[0])
+                "currentPage" -> evidence.takeIf { owns(args[0]) }
                 "isPageCurrent" -> owns(args[0]) && args[1] === evidence
                 "refreshPage" -> {
                     sequence++

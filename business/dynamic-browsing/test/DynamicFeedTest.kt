@@ -206,8 +206,10 @@ class DynamicFeedTest {
         val plan = homePlan(seed)
         val business = DynamicBrowsingBusiness(h.runtime, clock = { h.now }, random = Random(seed))
         check(business.advance(h.lease) == ListStep.Waiting)
+        check(h.refreshCalls == 0)
         h.now = 1_000L + plan.actions[0].timing.startOffsetMs
         val first = business.advance(h.lease) as ListStep.Selected
+        check(h.refreshCalls == 1)
         check(first.card.slot == 2)
         check(!business.acceptReturned(h.lease, first, ChildResult(ChildResult.Status.FAILED, false), h.page))
         check(business.acceptReturned(h.lease, first, ChildResult(ChildResult.Status.COMPLETED, true), h.page))
@@ -230,10 +232,15 @@ class DynamicFeedTest {
         var now = 1_000L
         var released = 0
         var refresh: (() -> PageSnapshot)? = null
+        var refreshCalls = 0
         var onSubmit: ((GestureIntentRequest) -> Unit)? = null
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
-                "refreshPage" -> AccessibilityReadResult.Success((refresh?.invoke() ?: page).also { page = it })
+                "currentPage" -> page.takeIf { args[0] === lease && released == 0 }
+                "refreshPage" -> {
+                    refreshCalls++
+                    AccessibilityReadResult.Success((refresh?.invoke() ?: page).also { page = it })
+                }
                 "isCurrent" -> args[0] === lease && released == 0
                 "isPageCurrent" -> args[0] === lease && args[1] === page && released == 0
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
@@ -554,6 +561,7 @@ class DynamicFeedTest {
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> owns(args[0])
+                "currentPage" -> page.takeIf { owns(args[0]) }
                 "isPageCurrent" -> owns(args[0]) && args[1] === page
                 "refreshPage" -> {
                     sequence++

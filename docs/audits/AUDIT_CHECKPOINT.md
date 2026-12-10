@@ -1,5 +1,11 @@
 # Main 检查点
 
+## P1-01～03 候选 CI 修复（待复验 / 未闭合）
+
+- 候选 8e5a2bc60883e2876142646370bd2011fa226a0b CI48670449437 failure：架构及双 APK 构建通过；行为组 DynamicFeedTest 12、NearbyPageTest 9、GreetingListTest 6 失败，日志均为 IllegalStateException，源码定位三个测试模块的旧 PublicRuntime 动态代理缺 currentPage 分支（分别2/6/1处）。发布检查因行为组失败未运行。
+- 仅补齐已有测试代理的现有快照读取契约：沿原 owns/lease 谓词返回同一证据，不调用 refreshPage、不增加授权、不忽略其他未知方法。DynamicFeedTest 既有用例追加首次0次刷新及后续1次独立刷新断言，原业务/安全断言保留。生产源码、架构门禁、工作流和测试登记不改。下一候选 CI_PENDING；设备 NOT_RUN；P1-04～06 尚未施工，不核销、不合入 Main。
+
+
 ## 公共页面证据职责第一批｜RUN-01～04 续施工候选（未闭合 / CI_PENDING / 设备 NOT_RUN）
 
 - 基线 Main 5e50058895187de3402cc553ba4262ae266146c0 CI48665437697 success；前候选 99a801f8d32f6e9c68eaea39a9b83edfda71e1fa CI48666503229 success。本次仍独立候选，不合入 Main。

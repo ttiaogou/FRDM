@@ -227,6 +227,7 @@ class NearbyPageTest {
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> args[0] === (auth ?: lease)
+                "currentPage" -> snapshot.takeIf { args[0] === (auth ?: lease) }
                 "isPageCurrent" -> args[0] === (auth ?: lease) && args[1] === snapshot
                 "refreshPage" -> AccessibilityReadResult.Success(snapshot)
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
@@ -306,6 +307,7 @@ class NearbyPageTest {
                 arrayOf(PublicRuntime::class.java)) { _, method, args ->
                 when (method.name) {
                     "isCurrent" -> args[0] === lease
+                    "currentPage" -> snapshot.takeIf { args[0] === lease }
                     "isPageCurrent" -> args[0] === lease && args[1] === snapshot
                     "refreshPage" -> AccessibilityReadResult.Success(snapshot)
                     "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
@@ -349,6 +351,7 @@ class NearbyPageTest {
                 arrayOf(PublicRuntime::class.java)) { _, method, args ->
                 when (method.name) {
                     "isCurrent" -> args[0] === lease
+                    "currentPage" -> snapshot.takeIf { args[0] === lease }
                     "isPageCurrent" -> args[0] === lease && args[1] === snapshot
                     "refreshPage" -> AccessibilityReadResult.Success(snapshot)
                     "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
@@ -423,6 +426,7 @@ class NearbyPageTest {
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> args[0] === (auth ?: lease)
+                "currentPage" -> snapshot.takeIf { args[0] === (auth ?: lease) }
                 "isPageCurrent" -> args[0] === (auth ?: lease) && args[1] === snapshot
                 "refreshPage" -> AccessibilityReadResult.Success(snapshot)
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
@@ -537,6 +541,7 @@ class NearbyPageTest {
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> args[0] === lease
+                "currentPage" -> snapshot.takeIf { args[0] === lease }
                 "isPageCurrent" -> args[0] === lease && args[1] === snapshot
                 "refreshPage" -> AccessibilityReadResult.Success(snapshot)
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
@@ -583,6 +588,7 @@ class NearbyPageTest {
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> args[0] === lease
+                "currentPage" -> snapshot.takeIf { args[0] === lease }
                 "isPageCurrent" -> args[0] === lease && args[1] === snapshot
                 "refreshPage" -> AccessibilityReadResult.Success(snapshot)
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
