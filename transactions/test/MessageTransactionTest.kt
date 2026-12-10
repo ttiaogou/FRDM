@@ -277,5 +277,34 @@ class MessageTransactionTest {
         assertNull(bindObservation(observed, ConversationProof(scope, true, false), scope, "batch", 1000L))
         assertNull(bindObservation(observed, ConversationProof(
             ConversationScope("momo", "account", "wrong", "chat"), true, true), scope, "batch", 1000L))
+
+        // Synthetic reproduction of the reported ordering, using the actual
+        // node parser and transaction adapter. No claim of a real device OCR read.
+        fun message(y: Int, label: String?, incoming: Boolean): NodeSnapshot {
+            val box = ScreenBounds(0, y, 1000, y + 80)
+            val bodyNode = node("message_tv_layouttextview", ScreenBounds(110, y + 10, 280, y + 60),
+                "android.widget.TextView", label = label)
+            val payloadNode = node("message_layout_messagecontainer", ScreenBounds(100, y + 5, 290, y + 70),
+                "android.widget.RelativeLayout", listOf(bodyNode))
+            val contentNode = node("message_content_layout", box, "android.widget.RelativeLayout", listOf(payloadNode))
+            val avatarNode = node(if (incoming) "message_iv_avatar_container" else "message_layout_avatarcontainer",
+                ScreenBounds(10, y + 5, 70, y + 65), "android.widget.RelativeLayout")
+            return node("message_root", box, "android.widget.RelativeLayout", listOf(contentNode, avatarNode))
+        }
+        val dynamicCard = node("dynamic_card", ScreenBounds(0, 440, 1000, 540), "android.widget.LinearLayout",
+            listOf(node("message_tv_noticemessage", ScreenBounds(0, 440, 1000, 460),
+                "android.widget.TextView", label = "发布了动态"),
+                node("message_video", ScreenBounds(100, 465, 400, 530), "android.widget.ImageView")))
+        val combined = MessageParser.parse(page(listOf(toolbar,
+            node("message_chat_recycler_view", ScreenBounds(0, 100, 1000, 900),
+                "androidx.recyclerview.widget.RecyclerView", listOf(
+                    message(120, "旧回复", false), message(220, "本🈷️有空吗", true),
+                    message(320, "😊", true), dynamicCard)))))
+        val combinedBound = bindObservation(combined, proof, scope, "combined", 1000L)!!
+        assertEquals(3, combinedBound.size)
+        assertEquals(listOf(Direction.OUTGOING, Direction.INCOMING, Direction.INCOMING),
+            combinedBound.map { it.direction })
+        assertEquals(listOf("旧回复", "本月有空吗", null), combinedBound.map { it.qualifiedText() })
+        assertEquals(Quality.NOT_TEXT, combinedBound.last().quality)
     }
 }

@@ -20,7 +20,6 @@ internal object ContentSeparation {
     // Existing thresholds are limited to overlapping graphic-region separation.
     // Ordinary OCR text is not subjected to a second confidence gate.
     private const val TEXT_CONFIDENCE = 0.80f
-    private const val MIN_EDGE_CORROBORATION = 0.42f
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
 
     internal class Pixels(
@@ -75,7 +74,7 @@ internal object ContentSeparation {
         textOf(tokens).takeIf { value ->
             tokens.isNotEmpty() &&
                 tokens.none { it.kind == TokenKind.PLACEHOLDER } &&
-                value.codePoints().anyMatch { Character.isLetterOrDigit(it) } &&
+                value.isNotBlank() &&
                 !(tokens.any { it.kind == TokenKind.EMOJI && '\u20E3' in it.value } &&
                     value.codePoints().noneMatch { Character.isLetter(it) })
         }
@@ -433,13 +432,12 @@ internal object ContentSeparation {
                     status = if (allText) ProjectionStatus.COMPLETE else ProjectionStatus.PARTIAL
                 }
             } else {
-                // The old lower score is only the minimum for initiating an independent
-                // corroboration. It can never itself admit ordinary text.
+                // Geometry decides whether a disjoint ordinary-text region can
+                // be read. The whole-line engine score is not an admission gate.
                 if (observed.size == 1 &&
                     !detected.ambiguous &&
                     regions.isNotEmpty() &&
-                    regions.size == detected.regions.size &&
-                    line.confidence >= MIN_EDGE_CORROBORATION
+                    regions.size == detected.regions.size
                 ) {
                     val edge = edgeRegion(line.box, regions)
                     if (edge != null) {
@@ -493,6 +491,7 @@ internal object ContentSeparation {
                                 plainText != null &&
                                 visualLabel != null &&
                                 encodedEdge == visualLabel &&
+                                plain.confidence >= TEXT_CONFIDENCE &&
                                 line.confidence >= TEXT_CONFIDENCE
 
                             // Removing a character from the first read needs positive nontext
@@ -520,6 +519,7 @@ internal object ContentSeparation {
                             val provenNontextCorrection = graphicConfirmed &&
                                 encodedEdge == null &&
                                 removed?.kind == TokenKind.TEXT &&
+                                plain.confidence >= TEXT_CONFIDENCE &&
                                 line.confidence >= TEXT_CONFIDENCE
 
                             val confirmed = when {
@@ -685,7 +685,9 @@ internal object ContentSeparation {
             val found = read(box) ?: return null
             val recognized = lines(found, box.right - box.left, box.bottom - box.top)?.singleOrNull() ?: return null
             val tokens = tokenize(recognized.text)
-            if (recognized.confidence < TEXT_CONFIDENCE ||
+            // Only interpretation of the colored region retains the existing
+            // evidence threshold. Ordinary text in the isolated region is OCR output.
+            if ((colored && recognized.confidence < TEXT_CONFIDENCE) ||
                 tokens.isEmpty() ||
                 tokens.any { it.kind == TokenKind.PLACEHOLDER } ||
                 (

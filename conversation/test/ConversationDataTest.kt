@@ -413,6 +413,28 @@ class ConversationDataTest {
             assertEquals(actual.rows.filter { it.direction == Direction.INCOMING }.map { it.stableMessageId },
                 actual.replyRows.map { it.stableMessageId })
         }
+        // Mixed incoming content consumes the actual unread count; only the
+        // existing ordinary projection enters AI context. An unavailable OCR
+        // row is not invented as an emoji or a text projection.
+        val mixed = Fixture()
+        val batch = "mixed"
+        val recognized = MessageEvidence(batch, 1, "visual-1", hashText("本🈷️有空吗"), null,
+            Direction.INCOMING, "verified-direction", Kind.TEXT, Quality.VERIFIED,
+            "本🈷️有空吗", "本月有空吗", mixed.time, null, ProjectionCoverage.COMPLETE, 0.5f)
+        val noText = MessageEvidence(batch, 2, "visual-2", hashText("😊"), null,
+            Direction.INCOMING, "verified-direction", Kind.EMOJI, Quality.NOT_TEXT, "😊", null, mixed.time)
+        val unavailable = MessageEvidence(batch, 3, "visual-3", hashText(""), null,
+            Direction.INCOMING, "verified-direction", Kind.UNKNOWN, Quality.UNRESOLVED, null, null, mixed.time)
+        val observed = checkNotNull(mixed.data.reconcileLatest(mixed.scope,
+            listOf(mixed.row(null, "旧回复", 0, batch, direction = Direction.OUTGOING),
+                recognized, noText, unavailable), unreadCount = 3))
+        assertEquals(listOf(Kind.TEXT, Kind.EMOJI, Kind.UNKNOWN), observed.replyRows.map { it.kind })
+        assertEquals(listOf("旧回复", "本月有空吗"), observed.context.map { it.text })
+        assertEquals(listOf("本月有空吗"), observed.replyRows.mapNotNull { it.qualifiedText() })
+        val trigger = observed.replyRows.first()
+        val task = mixed.data.enqueue(ReplyRequest(mixed.scope, "mixed-task", trigger.stableMessageId, trigger.contentRevision))
+        assertTrue(mixed.data.claim(mixed.scope, task.request.taskId).acquired)
+
         val noTrigger = Fixture()
         assertNull(noTrigger.data.reconcileLatest(noTrigger.scope,
             listOf(noTrigger.row(null, "自己发送", direction = Direction.OUTGOING)), 1))
@@ -472,6 +494,23 @@ class ConversationDataTest {
         assertEquals(4, f.saved().size)
         assertEquals("修正", f.saved()[1].rawText)
         assertEquals("一样", f.saved().last().rawText)
+
+        // A failed OCR row bracketed by unchanged independent anchors must
+        // not prevent reconciliation of a new incoming text.
+        f.time++
+        val failed = MessageEvidence("failure", 1, "visual-1", hashText(""), null,
+            Direction.INCOMING, "verified-direction", Kind.UNKNOWN, Quality.UNRESOLVED, null, null, f.time)
+        val fresh = listOf(f.row(null, "前", 0, "failure"), failed,
+            f.row(null, "锚", 2, "failure"), f.row(null, "一样", 3, "failure"),
+            f.row(null, "新正文", 4, "failure"))
+        val recovered = checkNotNull(f.restart().reconcileLatest(f.scope, fresh, unreadCount = 1))
+        assertEquals(initial.rows.map { it.stableMessageId }, recovered.rows.take(4).map { it.stableMessageId })
+        assertEquals(listOf("新正文"), recovered.replyRows.map { it.qualifiedText() })
+        assertNull(recovered.rows[1].qualifiedText())
+        f.time++
+        val restored = rows("restored", "修正") + f.row(null, "新正文", 4, "restored")
+        val restoredResult = checkNotNull(f.restart().reconcileLatest(f.scope, restored))
+        assertEquals(recovered.rows.map { it.stableMessageId }, restoredResult.rows.map { it.stableMessageId })
     }
 
     @Test fun currentRowsWinAndHistoryRequiresChronologicalEvidence() {

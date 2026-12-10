@@ -447,8 +447,11 @@ class ConversationData internal constructor(
                             i > 0 &&
                             i + 1 < count &&
                             a.direction == b.direction &&
-                            a.kind == Kind.TEXT &&
-                            b.kind == Kind.TEXT &&
+                            (
+                                a.kind == Kind.TEXT && b.kind == Kind.TEXT ||
+                                    a.kind == Kind.TEXT && b.kind == Kind.UNKNOWN && b.qualifiedText() == null ||
+                                    b.kind == Kind.TEXT && a.kind == Kind.UNKNOWN && a.qualifiedText() == null
+                            ) &&
                             anchored(i - 1) &&
                             anchored(i + 1)
                     }

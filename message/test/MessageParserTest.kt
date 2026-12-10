@@ -249,7 +249,19 @@ class MessageParserTest {
         assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(page(many)).status)
         val nodes = List(64) { node("", ScreenBounds(0, 120, 50, 180)) }
         val oversized = MessageParser.parse(page(listOf(row(extra = nodes))))
-        assertEquals(RowStatus.UNRESOLVED, oversized.rows.single().status)
+        assertEquals(RowStatus.CONFIRMED, oversized.rows.single().status)
+        assertEquals("你好", oversized.rows.single().textProjection)
+        assertEquals(MessageParser.parse(page(listOf(row()))).rows.single().visualIdentity,
+            oversized.rows.single().visualIdentity)
+        var deepBody = node("message_tv_layouttextview", ScreenBounds(110, 130, 280, 180),
+            "android.widget.TextView", "你好")
+        repeat(32) { deepBody = node("", ScreenBounds(100, 125, 300, 185), children = listOf(deepBody)) }
+        val deep = MessageParser.parse(page(listOf(row(inner = listOf(deepBody)))))
+        assertEquals(RowStatus.UNRESOLVED, deep.rows.single().status)
+        val body = node("message_tv_layouttextview", ScreenBounds(100, 125, 300, 185),
+            children = List(65) { node("", ScreenBounds(110, 130, 280, 180), "android.widget.TextView", "正文") })
+        val largeBody = MessageParser.parse(page(listOf(row(inner = listOf(body)))))
+        assertEquals(RowStatus.UNRESOLVED, largeBody.rows.single().status)
     }
 
     private fun pixels(w: Int = 80, h: Int = 40, color: Int = 0xffffffff.toInt(),
@@ -620,7 +632,7 @@ class MessageParserTest {
         assertTrue(ocr.evidence.excludedLineIndices.isEmpty())
     }
 
-    @Test fun lowerWholeLineScoreCanOnlySupplyCorroborationForHighConfidenceIndependentText() {
+    @Test fun isolatedOrdinaryTextRetainsEngineScoresWithoutConfidenceAdmission() {
         val p = pixels(spots = listOf(ScreenBounds(4, 8, 16, 24)))
         val first = listOf(line("你好", ScreenBounds(4, 6, 70, 30), 0.60f))
         val projection = ContentSeparation.project(p, first) { crop ->
@@ -635,8 +647,19 @@ class MessageParserTest {
         val weak = ContentSeparation.project(p, first) { crop ->
             if (crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28), 0.79f)) else null
         }
-        assertNull(weak.text)
-        assertEquals(OcrFailure.LOW_CONFIDENCE, weak.evidence.failure)
+        assertEquals("你好", weak.text)
+        assertEquals(0.79f, weak.evidence.projectionConfidence!!, 0f)
+        val lowFirst = ContentSeparation.project(p,
+            listOf(line("你好", ScreenBounds(4, 6, 70, 30), 0.1f))) { crop ->
+            if (crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28), 0.35f)) else null
+        }
+        assertEquals("你好", lowFirst.text)
+        assertEquals(0.35f, lowFirst.evidence.projectionConfidence!!, 0f)
+        val punctuation = ContentSeparation.project(p,
+            listOf(line("？", ScreenBounds(4, 6, 70, 30), 0.1f))) { crop ->
+            if (crop.left == 18) listOf(line("？", ScreenBounds(4, 7, 40, 28), 0.35f)) else null
+        }
+        assertEquals("？", punctuation.text)
     }
 
     @Test fun independentRegionalCorrectionUsesMinimumOfAllSupportingScores() {

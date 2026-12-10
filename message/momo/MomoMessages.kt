@@ -281,9 +281,9 @@ internal object MomoMessages {
         }
 
         fun unresolved() = build(MessageKind.UNKNOWN, RowStatus.UNRESOLVED, ContentQuality.AMBIGUOUS)
-        // Resource and geometry checks apply to actual message candidates only.
-        if (entries.size > 64 || entries.any { it.parents.size >= 32 } || !contains(list, row.bounds))
-            return unresolved()
+        // Keep the row geometry and ambiguity checks; unrelated descendants
+        // are not part of the local message evidence budget.
+        if (!contains(list, row.bounds)) return unresolved()
         val roots = entries.filter { it.id == ROOT }
         val root = roots.singleOrNull()?.node?.takeIf {
             cls(it, "RelativeLayout") &&
@@ -314,6 +314,25 @@ internal object MomoMessages {
                 e.id in setOf(INCOMING_AVATAR, OUTGOING_AVATAR) &&
                 e.parents.none { resource(it) == CONTAINER }
         }
+        // Read the formal container or its proven noninteractive descendant, never a sibling label.
+        val textEntries = if (supplemental != null || mediaBodies.isNotEmpty()) emptyList() else entries
+            .filter { e ->
+                visible(e) && contains(body.node.bounds, e.node.bounds) &&
+                    (e.node === body.node || (
+                        e.parents.any { it === body.node } &&
+                            e.parents.drop(e.parents.indexOfFirst { it === body.node } + 1).all(::layoutWrapper) &&
+                            e.id.isEmpty() && !e.node.clickable && cls(e.node, "TextView") && e.node.children.isEmpty()
+                        ))
+            }
+        // The page snapshot already owns the global traversal budget.
+        // The local limit covers only positive payload, direction and native-text paths.
+        val structuralEntries = listOf(body) + marks + textEntries
+        val structuralNodes = Collections.newSetFromMap(IdentityHashMap<NodeSnapshot, Boolean>())
+        for (entry in structuralEntries) {
+            if (entry.parents.size >= 32) return unresolved()
+            structuralNodes.addAll(entry.trail)
+            if (structuralNodes.size > 64) return unresolved()
+        }
         val marker = marks.singleOrNull()?.takeIf {
             cls(it.node, "RelativeLayout") && visible(it) && contains(root.bounds, it.node.bounds)
         }
@@ -329,20 +348,11 @@ internal object MomoMessages {
             return build(kind, success, ContentQuality.NOT_TEXT, direction, evidence, bubble, avatar)
         }
         if (supplemental != null && marker == null) return unresolved()
-        // Read the formal container or its proven noninteractive descendant, never a sibling label.
-        val textEvidence = if (supplemental != null) emptyList() else entries
-            .filter { e ->
-                visible(e) && contains(body.node.bounds, e.node.bounds) &&
-                    (e.node === body.node || (
-                        e.parents.any { it === body.node } &&
-                            e.parents.drop(e.parents.indexOfFirst { it === body.node } + 1).all(::layoutWrapper) &&
-                            e.id.isEmpty() && !e.node.clickable && cls(e.node, "TextView") && e.node.children.isEmpty()
-                        ))
-            }.mapNotNull { e ->
-                val value = e.node.text?.takeIf { it.isNotBlank() }
-                    ?: e.node.contentDescription?.takeIf { cls(e.node, "TextView") && !e.node.clickable && it.isNotBlank() }
-                value?.let { it to e.node.bounds }
-            }.distinct()
+        val textEvidence = textEntries.mapNotNull { e ->
+            val value = e.node.text?.takeIf { it.isNotBlank() }
+                ?: e.node.contentDescription?.takeIf { cls(e.node, "TextView") && !e.node.clickable && it.isNotBlank() }
+            value?.let { it to e.node.bounds }
+        }.distinct()
         val native = textEvidence.singleOrNull()?.first
         if (native == null) {
             val crop = if (marker != null) cropRegion(body.node.bounds, root.bounds, bubble) else null

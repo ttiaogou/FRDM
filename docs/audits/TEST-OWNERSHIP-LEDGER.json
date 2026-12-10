@@ -343,7 +343,7 @@
         "ordinaryMultilineTextRetainsEachLineAndOriginalScore",
         "standaloneOcrSymbolsAndUncertaintyMarkersCannotBecomeVerifiedWords",
         "nativeAndOcrProjectionCoverageIsIndependentFromRawQuality",
-        "lowerWholeLineScoreCanOnlySupplyCorroborationForHighConfidenceIndependentText",
+        "isolatedOrdinaryTextRetainsEngineScoresWithoutConfidenceAdmission",
         "independentRegionalCorrectionUsesMinimumOfAllSupportingScores",
         "noTextAndContentUncertaintyRemainDistinctFromRegionalExecutionFailure",
         "structuralObservationSurvivesContentUncertaintyButNotUnknownRowOwnership",
