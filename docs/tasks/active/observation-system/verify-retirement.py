@@ -84,6 +84,8 @@ def retire(root):
                  "    private val conversationData: ConversationData by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {\n"
                  "        ConversationData.forProcess(this)\n"
                  "    }\n\n")
+    replace_span(root, app, "    private val textInput", "    /** A transaction instance per selected conversation.",
+                 "    private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TextInput(runtimeImpl) }\n\n")
     replace_span(root, app,
                  "        createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->",
                  "    /** Called only by an admitted main business,",

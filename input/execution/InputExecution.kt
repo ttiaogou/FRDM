@@ -24,6 +24,7 @@ internal class InputExecution<T>(
         expectedPrefix: String,
         text: String,
         seed: Long? = null,
+        onSegmentConfirmed: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false }
     ): InputResult {
         if (!busy.compareAndSet(false, true)) return InputResult(InputStatus.BUSY)
@@ -120,6 +121,8 @@ internal class InputExecution<T>(
                 }
                 verify(next)?.let { return result(it) }
                 expected = next
+                // Publish the result of the existing readback, never perform an extra read.
+                runCatching { onSegmentConfirmed(confirmed, attempted) }
             }
             return result(if (cancelled()) InputStatus.CANCELLED else InputStatus.COMPLETE)
         } finally {

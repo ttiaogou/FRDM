@@ -112,6 +112,7 @@
         "latePrepreservationKeepsItsTriggerAndRequiresExactFaultOperation",
         "unknownEventPreservesPriorNodesIndependentlyOfWaitAndFault",
         "waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults",
+        "scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget",
         "structuredEventRoundTripsAndRejectsSensitiveText",
         "accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection",
         "queueReservesCapacityForImportantEventsAndBoundsTimeline",
@@ -274,6 +275,7 @@
         "stopsOnRevocationBeforeOrAfterWrite",
         "targetLossAndUnknownWriteNeverTriggerAnotherWrite",
         "distinguishesKnownPartialAndSupportsExactExplicitResume",
+        "observationCallbackCannotChangeVerifiedInputResult",
         "invalidDwellDoesNotWriteAndConcurrentEntryIsRejected"
       ]
     },

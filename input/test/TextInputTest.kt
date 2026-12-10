@@ -60,11 +60,14 @@ class TextInputTest {
     }
     @Test fun confirmsEveryCumulativeWriteAndFinalText() {
         val e = Editor(); val waits = mutableListOf<Long>()
-        val r = input(e, 500) { waits += it }.enter("editor", "", "你好，朋友呀")
+        val confirmed = mutableListOf<Pair<Int, Int>>()
+        val r = input(e, 500) { waits += it }.enter("editor", "", "你好，朋友呀",
+            onSegmentConfirmed = { length, attempted -> confirmed += length to attempted })
         status(InputStatus.COMPLETE, r)
         val parts = InputSegments.remaining("你好，朋友呀", "") { it.last() }!!
         assertEquals(parts.runningFold("") { prefix, part -> prefix + part }.drop(1), e.writes)
         assertEquals(List(parts.size) { 500L }, waits)
+        assertEquals(e.writes.mapIndexed { index, value -> value.length to index + 1 }, confirmed)
         assertEquals(e.content.length, r.confirmedUtf16Length)
         assertFalse(r.lastWriteUnverified); assertEquals(parts.size * 2, e.reads)
     }
@@ -84,8 +87,11 @@ class TextInputTest {
     }
     @Test fun requiresActualReadbackEvenWhenWriteAccepted() {
         val e = Editor(); e.apply = false
-        val r = input(e).enter("editor", "", "你好朋友")
+        val confirmed = mutableListOf<Int>()
+        val r = input(e).enter("editor", "", "你好朋友",
+            onSegmentConfirmed = { length, _ -> confirmed += length })
         status(InputStatus.CONTENT_CONFLICT, r); assertTrue(r.lastWriteUnverified); assertEquals(1, e.writes.size)
+        assertTrue(confirmed.isEmpty())
     }
     @Test fun detectsUserEditAtFinalCompareAndDuringDwell() {
         val e = Editor(); e.beforeWrite = { e.content = "用户编辑" }
@@ -127,6 +133,16 @@ class TextInputTest {
             assertEquals(plan.drop(index), InputSegments.seededRemaining(text, prefix, 71L))
         }
         assertNull(InputSegments.seededRemaining(text, "不是原文", 71L))
+    }
+    @Test fun observationCallbackCannotChangeVerifiedInputResult() {
+        val e = Editor()
+        val r = input(e).enter("editor", "", "你好朋友",
+            onSegmentConfirmed = { _, _ -> error("diagnostic sink failed") })
+        status(InputStatus.COMPLETE, r)
+        assertEquals("你好朋友", e.content)
+        assertEquals(e.writes.size, r.attemptedSegments)
+        assertEquals(e.writes.size * 2, e.reads)
+        assertFalse(r.lastWriteUnverified)
     }
     @Test fun invalidDwellDoesNotWriteAndConcurrentEntryIsRejected() {
         val e = Editor(); status(InputStatus.NOT_WRITTEN, input(e, 499).enter("editor", "", "你好"))

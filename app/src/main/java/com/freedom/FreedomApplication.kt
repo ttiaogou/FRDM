@@ -17,6 +17,7 @@ import com.freedom.ai.api.AiConfiguration
 import com.freedom.conversation.api.ConversationData
 import com.freedom.conversation.api.DataFactKind
 import com.freedom.input.api.TextInput
+import com.freedom.input.api.InputStatus
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
 import com.freedom.transactions.message.createMessageTransaction
@@ -140,7 +141,20 @@ class FreedomApplication : Application() {
         }
     }
 
-    private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TextInput(runtimeImpl) }
+    private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        TextInput(runtimeImpl,
+            onSegmentConfirmed = { scope, requestId, expectedLength, confirmedLength, attempted ->
+                Observation.forProcess(File(filesDir, "observation"))?.submit(
+                    inputObservationRecord(scope, requestId, expectedLength, confirmedLength, attempted, false)
+                )
+            },
+            onResult = { scope, requestId, expectedLength, result ->
+                Observation.forProcess(File(filesDir, "observation"))?.submit(
+                    inputObservationRecord(scope, requestId, expectedLength, result.confirmedUtf16Length,
+                        result.attemptedSegments, result.lastWriteUnverified, result.status)
+                )
+            })
+    }
 
     /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
     private fun messageTransaction(target: MessageTarget): MessageTransaction =
@@ -225,10 +239,16 @@ class FreedomApplication : Application() {
             fact.configurationGeneration?.let { attributes["configuration_generation"] = it.toString() }
             fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
             fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
-            fact.gestureKind?.let { attributes["gesture_kind"] = it }
-            fact.gestureDirection?.let { attributes["gesture_direction"] = it }
-            fact.gestureBounds?.let { attributes["requested_gesture_bounds"] = with(it) { "$left,$top,$right,$bottom" } }
-            fact.gestureDurationMs?.let { attributes["requested_gesture_duration_ms"] = it.toString() }
+            // Intent belongs to the request (or a submission rejected before reservation).
+            // Later facts share the original action ID; do not repeat intent at the expense of
+            // the actual result, wait lifecycle, or obstruction evidence.
+            if (fact.kind == RuntimeFactKind.ACTION_REQUESTED ||
+                fact.kind == RuntimeFactKind.ACTION_SUBMISSION) {
+                fact.gestureKind?.let { attributes["gesture_kind"] = it }
+                fact.gestureDirection?.let { attributes["gesture_direction"] = it }
+                fact.gestureBounds?.let { attributes["requested_gesture_bounds"] = with(it) { "$left,$top,$right,$bottom" } }
+                fact.gestureDurationMs?.let { attributes["requested_gesture_duration_ms"] = it.toString() }
+            }
             fact.gestureStatus?.let { attributes["gesture_status"] = it.name }
             fact.gestureReason?.let { attributes["gesture_reason"] = it }
             fact.generatedGestureStart?.let { attributes["generated_gesture_start_px"] = "${it.first},${it.second}" }
@@ -496,6 +516,41 @@ internal fun ObservationRecord.inRound(scope: String?): ObservationRecord {
             traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != parts[2] }),
         cycle = ObservationCycle(parts[0], parts[2], ObservationCyclePhase.STEP)
     )
+}
+
+/** The input owner reports only counts and its real verification result, never editor text. */
+private fun inputObservationRecord(
+    scope: String,
+    requestId: String,
+    expectedLength: Int,
+    confirmedLength: Int,
+    attempted: Int,
+    unverified: Boolean,
+    status: InputStatus? = null
+): ObservationRecord {
+    val result = when (status) {
+        null, InputStatus.COMPLETE -> ObservationResult.SUCCESS
+        InputStatus.CANCELLED -> ObservationResult.CANCELLED
+        InputStatus.UNKNOWN, InputStatus.READ_UNAVAILABLE, InputStatus.TARGET_LOST, InputStatus.BUSY ->
+            ObservationResult.UNKNOWN
+        else -> ObservationResult.FAILURE
+    }
+    return ObservationRecord(
+        if (result == ObservationResult.SUCCESS || result == ObservationResult.CANCELLED)
+            ObservationLevel.INFO else ObservationLevel.WARN,
+        "input.execution",
+        if (status == null) "INPUT_SEGMENT_CONFIRMED" else "INPUT_RESULT",
+        result,
+        reason = status?.name,
+        correlation = ObservationCorrelation(requestId = requestId),
+        attributes = mapOf(
+            "expected_utf16_length" to expectedLength.toString(),
+            "confirmed_utf16_length" to confirmedLength.toString(),
+            "attempted_segments" to attempted.toString(),
+            "last_write_unverified" to unverified.toString()
+        ),
+        nonSensitiveContentConfirmed = true
+    ).inRound(scope)
 }
 
 private fun diagnosticKey(label: String) =

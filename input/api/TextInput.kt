@@ -9,6 +9,7 @@ import com.freedom.input.execution.InputExecution
 import com.freedom.runtime.api.OperationAuthorization
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.EditorRuntime
+import java.util.UUID
 
 enum class InputStatus {
     COMPLETE,
@@ -34,7 +35,9 @@ data class InputResult(
 /** Independent text input. Caller supplies current conversation identity and an editor selector;
  * it never supplies a platform writer, lease factory, raw node, or a sending action. */
 class TextInput(
-    private val runtime: EditorRuntime
+    private val runtime: EditorRuntime,
+    private val onSegmentConfirmed: ((String, String, Int, Int, Int) -> Unit)? = null,
+    private val onResult: ((String, String, Int, InputResult) -> Unit)? = null
 ) {
     private val execution = InputExecution<Request>(::access)
 
@@ -59,7 +62,21 @@ class TextInput(
         isCancelled: () -> Boolean = { false },
         selectEditor: (PageSnapshot) -> EditorTarget?
     ): InputResult {
-        return execution.enter(Request(authorization, selectEditor, isCancelled), expectedPrefix, text, seed, isCancelled)
+        val request = Request(authorization, selectEditor, isCancelled)
+        if (onSegmentConfirmed == null && onResult == null) {
+            return execution.enter(request, expectedPrefix, text, seed, isCancelled = isCancelled)
+        }
+        // An invocation identity is diagnostic only; it neither grants nor rechecks write authority.
+        val scope = authorization.diagnosticWaitScope
+        val requestId = UUID.randomUUID().toString()
+        return execution.enter(request, expectedPrefix, text, seed,
+            onSegmentConfirmed = { confirmed, attempted ->
+                onSegmentConfirmed?.invoke(scope, requestId, text.length, confirmed, attempted)
+            },
+            isCancelled = isCancelled
+        ).also { result ->
+            runCatching { onResult?.invoke(scope, requestId, text.length, result) }
+        }
     }
 
     /** Final comparison on the exact supplied current page, with no write or refresh. */

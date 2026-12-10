@@ -1432,6 +1432,67 @@ class ObservationTest {
         }
     }
 
+    @Test fun scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget() {
+        val root = Files.createTempDirectory("obs-action-contract").toFile()
+        val elapsed = AtomicLong(0L)
+        val clock = object : ObservationPipeline.Clock {
+            override fun wallTimeMillis() = 1_700_000_000_000L
+            override fun elapsedTimeNanos() = elapsed.get()
+        }
+        try {
+            ObservationPipeline(root, clock, 128, 16, false).use { pipeline ->
+                val leaf = ObservationCorrelation(runId = "run-1", generation = 1,
+                    taskId = "root-1", transactionId = "leaf-1")
+                val action = leaf.copy(actionId = "action-1")
+                val cycle = ObservationCycle("dynamic-browsing", "root-1", ObservationCyclePhase.STEP)
+                val scope = mapOf("connection_generation" to "1", "configuration_generation" to "2",
+                    "window_revision" to "3")
+                val intent = mapOf("gesture_kind" to "HORIZONTAL_PAGING", "gesture_direction" to "LEFT",
+                    "requested_gesture_bounds" to "0,100,1000,1800", "requested_gesture_duration_ms" to "300")
+                val actual = mapOf("gesture_status" to "COMPLETED", "gesture_reason" to "completed",
+                    "generated_gesture_start_px" to "850.0,700.0", "generated_gesture_end_px" to "150.0,702.0",
+                    "generated_gesture_dx_px" to "-700.0")
+                fun fact(type: String, correlation: ObservationCorrelation, attributes: Map<String, String> = emptyMap()) =
+                    ObservationRecord(ObservationLevel.INFO, "runtime.foundation", type, ObservationResult.SUCCESS,
+                        correlation = correlation, attributes = attributes, cycle = cycle,
+                        nonSensitiveContentConfirmed = true)
+                val start = fact("ACTION_REQUESTED", action, scope + intent + mapOf("wait_phase" to "STARTED",
+                    "wait_object" to "GESTURE_RESULT", "wait_reason" to "ACTION_RESERVED"))
+                val end = fact("ACTION_RESULT", action, scope + actual + mapOf("wait_phase" to "ENDED",
+                    "wait_end_reason" to "COMPLETED"))
+                assertEquals(ObservationRejectReason.INVALID_INPUT,
+                    ObservationCodec.validate(end.copy(attributes = end.attributes + intent), submitting = true))
+                // A confirmed result needs one more observation-owned scene marker before submission.
+                assertNull(ObservationCodec.validate(end.copy(result = ObservationResult.UNKNOWN,
+                    faultClass = ObservationFailureClass.UNKNOWN,
+                    attributes = end.attributes + ("scene_state" to "REQUESTED")), submitting = true))
+                assertTrue(pipeline.submit(fact("ADMISSION", leaf).copy(
+                    cycle = cycle.copy(phase = ObservationCyclePhase.START))) is ObservationSubmission.Accepted)
+                assertTrue(pipeline.submit(start) is ObservationSubmission.Accepted)
+                val waiting = fact("ACTION_RECEIPT_WAIT_STARTED", action, scope + mapOf(
+                    "wait_phase" to "CHANGED", "wait_stage" to "PLATFORM_CALLBACK_WAIT",
+                    "wait_limit_ms" to "3000"))
+                assertTrue(pipeline.submit(waiting) is ObservationSubmission.Accepted)
+                elapsed.set(TimeUnit.MILLISECONDS.toNanos(1000))
+                assertTrue(pipeline.submit(end) is ObservationSubmission.Accepted)
+                elapsed.set(TimeUnit.MILLISECONDS.toNanos(4000))
+                pipeline.observeElapsedWaits()
+                assertTrue(pipeline.recent(0, 256).none { it.eventType == "WAIT_OBSERVATION_THRESHOLD" })
+                val receipt = pipeline.recent(0, 256).single { it.eventType == "ACTION_RESULT" }
+                assertEquals(action, receipt.correlation)
+                assertEquals(actual, receipt.attributes.filterKeys { it in actual })
+                assertEquals("ENDED", receipt.attributes["wait_phase"])
+                assertEquals(receipt, ObservationCodec.decode(ObservationCodec.encode(receipt)))
+                val obstruction = mapOf("blocked_window_id" to "8", "blocked_window_type" to "2",
+                    "blocked_window_layer" to "4", "blocked_window_bounds" to "0,0,20,20",
+                    "action_area_bounds" to "0,0,100,100", "blocked_root_owner" to "OTHER",
+                    "blocked_visualization" to "title=false;marker=false;verified=false")
+                assertNull(ObservationCodec.validate(fact("ACTION_GUARD_DENIED", action, scope + obstruction),
+                    submitting = true))
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun structuredEventRoundTripsAndRejectsSensitiveText() {
         val dir = Files.createTempDirectory("obs-codec").toFile()
         Observation(dir, FakeClock(), startWorker = false).use { observation ->
