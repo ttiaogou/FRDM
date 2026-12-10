@@ -1,5 +1,9 @@
 # Main 检查点
 
+## INPUT-01 分段输入链路专项（C候选 / CI_PENDING）
+- 正式候选 fix/input-01-convergence-20261209，Main 基线 `d9787769793c896f60e48848c4eaaad6a917ccfc` / CI 48451967945 success。实验分支不合并；D两组有效反证 CI 48453272054、48453288869：全删执行期间调度刷新破坏跨主业务及时撤权，否决。未证明原真机唯一根因。
+- C 原责任位置 InputExecution.enter 删除后续段写前重复独立 verify；底层 WindowQuery.accessEditor 保留实际文本精确比较、原首次及每段写后实际回读、分段与停留及取消语义不变。A03 原计数更新至 N+1，并增加下一段写前用户编辑拒绝及已写未核验 BUSY 安全停止断言，登记同步；A/B/D 尚未施工，不合入Main，不交付APK。临时工作流只扩展候选分支触发；正式交付前恢复原工作流。真机 NOT_RUN。
+
 ## RUN-INTERRUPT-01 公共业务执行边界线程中断隔离（候选 CI_PASS / Main CI_PENDING）
 - Main 基线 `4c35d88d51f3dd1c8a693068a0b006956074c445` / CI 48437094632 success。真机导出 freedom-动态1(1).zip：原会话 seq1657 请求导航到附近，1659 派发、1661 导航回执完成，1674 MAIN_PAGE_CHANGED 释放旧权，1675 DRIVER_INVOCATION_ABORTED，1676 附近准入、1677 新调用开始，1678 FATAL UNCAUGHT_EXCEPTION / java.lang.InterruptedException（08:17:10.529 北京时间）；原崩溃栈 Thread.sleep → Navigation.read/confirmed/returnToComponent → DynamicBrowsingBusiness.finish/execute → PublicRuntimeImpl.driveAutomatic → ThreadPoolExecutor。仅登记脱敏事件锚点，不入库原始日志或节点。
 - 原责任位置 PublicRuntimeImpl.driveAutomatic：单独捕获 InterruptedException，在原锁内依据原运行代次/根租约判别已撤权取消与仍有效租约异常；前者仅原 EXECUTION_ENDED/CANCELLED/DRIVER_INVOCATION_CANCELLED，后者原 CALLBACK_FAILED/BUSINESS_STEP_INTERRUPTED 明确故障且原执行结束标为 FAILURE。保持 RuntimeException 原处理、finally 原执行槽释放/唤醒/退避、原始关联及中断语义（清理后恢复线程中断标志，由现有 executor 隔离）。不吞掉真正异常，不将中断算成功或业务闭环，不改撤权/动作排空/授权/页面准入/调度、任何业务与公共导航。所有四主业务共用此入口，原子事务局部取消清理保持。

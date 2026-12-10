@@ -80,9 +80,8 @@ internal class InputExecution<T>(
                 }
             }
             verify(expected)?.let { return result(it) }
-            for ((index, segment) in segments.withIndex()) {
+            for (segment in segments) {
                 if (cancelled()) return result(InputStatus.CANCELLED)
-                if (index > 0) verify(expected)?.let { return result(it) }
                 val next = expected + segment
                 val delay = try {
                     dwellMillis()

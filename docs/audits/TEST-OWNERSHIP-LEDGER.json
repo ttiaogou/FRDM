@@ -276,7 +276,9 @@
         "stopsOnRevocationBeforeOrAfterWrite",
         "targetLossAndUnknownWriteNeverTriggerAnotherWrite",
         "distinguishesKnownPartialAndSupportsExactExplicitResume",
-        "invalidDwellDoesNotWriteAndConcurrentEntryIsRejected"
+        "invalidDwellDoesNotWriteAndConcurrentEntryIsRejected",
+        "nextWriteStillRejectsUserEditAfterPreviousReadback",
+        "postWriteBusyStopsInputWithoutAnotherWrite"
       ]
     },
     {
