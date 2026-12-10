@@ -60,13 +60,19 @@ class TextInputTest {
     }
     @Test fun confirmsEveryCumulativeWriteAndFinalText() {
         val e = Editor(); val waits = mutableListOf<Long>()
-        val r = input(e, 500) { waits += it }.enter("editor", "", "你好，朋友呀")
+        val confirmed = mutableListOf<Pair<Int, Int>>()
+        var started = 0
+        val r = input(e, 500) { waits += it }.enter("editor", "", "你好，朋友呀",
+            onStarted = { assertEquals(0, e.reads); assertTrue(e.writes.isEmpty()); started++ },
+            onSegmentConfirmed = { length, attempted -> confirmed += length to attempted })
+        assertEquals(1, started)
         status(InputStatus.COMPLETE, r)
         val parts = InputSegments.remaining("你好，朋友呀", "") { it.last() }!!
         assertEquals(parts.runningFold("") { prefix, part -> prefix + part }.drop(1), e.writes)
         assertEquals(List(parts.size) { 500L }, waits)
+        assertEquals(e.writes.mapIndexed { index, value -> value.length to index + 1 }, confirmed)
         assertEquals(e.content.length, r.confirmedUtf16Length)
-        assertFalse(r.lastWriteUnverified); assertEquals(parts.size + 1, e.reads)
+        assertFalse(r.lastWriteUnverified); assertFalse(r.faultConfirmed); assertEquals(parts.size + 1, e.reads)
     }
     @Test fun oneGraphemeStillWaitsAndReads() {
         val e = Editor(); var waits = 0
@@ -84,8 +90,13 @@ class TextInputTest {
     }
     @Test fun requiresActualReadbackEvenWhenWriteAccepted() {
         val e = Editor(); e.apply = false
-        val r = input(e).enter("editor", "", "你好朋友")
+        val confirmed = mutableListOf<Int>()
+        val r = input(e).enter("editor", "", "你好朋友",
+            onSegmentConfirmed = { length, _ -> confirmed += length })
         status(InputStatus.CONTENT_CONFLICT, r); assertTrue(r.lastWriteUnverified); assertEquals(1, e.writes.size)
+        assertTrue(confirmed.isEmpty())
+        // A changed editor alone cannot distinguish an external edit from an unsuccessful write.
+        assertFalse(r.faultConfirmed)
     }
     @Test fun detectsUserEditAtFinalCompareAndDuringDwell() {
         val e = Editor(); e.beforeWrite = { e.content = "用户编辑" }
@@ -101,13 +112,35 @@ class TextInputTest {
         var stopped = false; val e2 = Editor()
         val r = input(e2) { stopped = true }.enter("editor", "", "你好朋友") { stopped }
         status(InputStatus.CANCELLED, r); assertTrue(r.lastWriteUnverified); assertEquals(1, e2.writes.size)
+        assertFalse(r.faultConfirmed)
     }
     @Test fun targetLossAndUnknownWriteNeverTriggerAnotherWrite() {
         val e = Editor(); val r = input(e) { e.available = false }.enter("editor", "", "你好朋友")
         status(InputStatus.TARGET_LOST, r); assertTrue(r.lastWriteUnverified); assertEquals(1, e.writes.size)
+        assertFalse(r.faultConfirmed)
         val e2 = Editor(); e2.result = EditorOutcome.Unknown
         val r2 = input(e2).enter("editor", "", "你好朋友")
         status(InputStatus.UNKNOWN, r2); assertTrue(r2.lastWriteUnverified); assertEquals(1, e2.writes.size)
+        assertTrue(r2.faultConfirmed)
+    }
+    @Test fun unknownReadAfterAcceptedWriteDeclaresFaultButInitialUnavailableDoesNot() {
+        val e = Editor()
+        var unavailable = false
+        val input = InputExecution<String>({ target, operation ->
+            if (unavailable && operation is EditorOperation.Read) EditorOutcome.Rejected(Reason.UNAVAILABLE)
+            else e.access(target, operation)
+        }, { 500L }, { unavailable = true }, { it.last() })
+        val result = input.enter("editor", "", "你好朋友")
+        status(InputStatus.UNKNOWN, result)
+        assertTrue(result.faultConfirmed)
+        assertTrue(result.lastWriteUnverified)
+        assertEquals(1, result.attemptedSegments)
+        assertEquals(1, e.writes.size)
+        val initial = input.enter("editor", "", "你好朋友")
+        status(InputStatus.READ_UNAVAILABLE, initial)
+        assertFalse(initial.faultConfirmed)
+        assertEquals(0, initial.attemptedSegments)
+        assertEquals(1, e.writes.size)
     }
     @Test fun distinguishesKnownPartialAndSupportsExactExplicitResume() {
         val e = Editor(); val r = input(e) { e.result = EditorOutcome.Rejected(Reason.NOT_WRITTEN) }
@@ -128,8 +161,21 @@ class TextInputTest {
         }
         assertNull(InputSegments.seededRemaining(text, "不是原文", 71L))
     }
+    @Test fun observationCallbackCannotChangeVerifiedInputResult() {
+        val e = Editor()
+        val r = input(e).enter("editor", "", "你好朋友",
+            onSegmentConfirmed = { _, _ -> error("diagnostic sink failed") })
+        status(InputStatus.COMPLETE, r)
+        assertEquals("你好朋友", e.content)
+        assertEquals(e.writes.size, r.attemptedSegments)
+        assertEquals(e.writes.size * 2, e.reads)
+        assertFalse(r.lastWriteUnverified)
+    }
     @Test fun invalidDwellDoesNotWriteAndConcurrentEntryIsRejected() {
-        val e = Editor(); status(InputStatus.NOT_WRITTEN, input(e, 499).enter("editor", "", "你好"))
+        val e = Editor()
+        val invalidDwell = input(e, 499).enter("editor", "", "你好")
+        status(InputStatus.NOT_WRITTEN, invalidDwell)
+        assertTrue(invalidDwell.faultConfirmed)
         assertTrue(e.writes.isEmpty())
         lateinit var i: InputExecution<String>
         i = input(e) { status(InputStatus.BUSY, i.enter("editor", "", "别写")) }

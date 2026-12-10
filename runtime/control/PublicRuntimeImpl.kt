@@ -146,22 +146,6 @@ class PublicRuntimeImpl(
             observationSink = sink
         }
 
-    /** Host-only read of existing immutable evidence; never refreshes a page or obtains write authority. */
-    fun observationSceneContext(run: Long, task: String?, transaction: String?, occurredAtNanos: Long):
-        Pair<AccessibilityFaultContext, PageSnapshot?>? = synchronized(lock) {
-        val owner = currentAuthorizationLocked()
-        if (!running || closed || generation != run || owner?.rootTaskId != task ||
-            diagnosticId(owner?.token) != transaction || (owner == null && lease != null)) return@synchronized null
-        val scope = platform
-        val snapshot = page?.takeIf {
-            scope != null && it.generation.value == run &&
-                it.connectionGeneration == scope.connectionGeneration &&
-                it.configurationGeneration == scope.configurationGeneration &&
-                it.windowRevision == scope.windowRevision
-        }
-        AccessibilityFaultContext(scope, snapshot?.window, occurredAtNanos, snapshot?.version) to snapshot
-    }
-
     // Only called at existing authority transitions. No new queue, persistence, or decision state.
     private fun factLocked(
         kind: RuntimeFactKind,
@@ -189,23 +173,24 @@ class PublicRuntimeImpl(
             // A historical report without proven platform evidence is still a real fact,
             // but must not be associated with an unrelated new page.
             val attributable = evidence != null || owner == null || currentAuthorizationLocked() === owner
+            // Historical context is copied from already available facts only.
+            // The observation worker obtains current platform evidence itself.
+            val fallback = platform?.takeIf { attributable && run == generation }
             val scope = when {
                 unknownEvent != null -> platform?.takeIf {
                     it.connectionGeneration == unknownEvent.connectionGeneration &&
                         it.configurationGeneration == unknownEvent.configurationGeneration
                 }
-                missing && faultConfirmed -> runCatching { accessibility.status() }.getOrNull()
-                    ?.takeIf { evidence == null || it.target?.packageName == evidence.window.packageName }
+                faultConfirmed -> fallback
                 else -> null
             }
-            val fallback = platform?.takeIf { attributable && run == generation }
             val exactPage = evidence?.takeIf { value ->
                 scope != null && value.generation.value == run &&
                     value.connectionGeneration == scope.connectionGeneration &&
                     value.configurationGeneration == scope.configurationGeneration &&
                     value.windowRevision == scope.windowRevision
             }?.version
-            val context = if ((missing && faultConfirmed) || unknownEvent != null) AccessibilityFaultContext(
+            val context = if (faultConfirmed || unknownEvent != null) AccessibilityFaultContext(
                 scope, evidence?.window?.takeIf { window ->
                     scope != null && scope.target?.packageName == window.packageName &&
                         evidence.connectionGeneration == scope.connectionGeneration &&

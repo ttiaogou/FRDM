@@ -64,6 +64,10 @@ class OcrPreviewScreensContractTest {
         )
         val records = ocrObservationRecords(source)
         assertTrue(records.size > 1)
+        assertEquals(1, records.count { it.metric != null })
+        assertEquals("ocr_reported_duration", records.first().metric?.name)
+        assertEquals(57.0, requireNotNull(records.first().metric).value, 0.0)
+        assertEquals("ms", records.first().metric?.unit)
         val attributes = records.flatMap { it.attributes.entries }.associate { it.key to it.value }
         assertEquals("0", attributes["decode_ms"])
         assertEquals("7", attributes["recognition_ms"])

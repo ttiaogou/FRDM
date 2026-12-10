@@ -17,7 +17,7 @@ internal class AccessibilityDiagnostics {
     fun captureRejected(
         scope: AccessibilityStatus,
         purpose: CapturePurpose,
-        windowId: Int,
+        windowId: Int?,
         rejection: AccessibilityReadResult.Rejected
     ): AccessibilityReadResult.Rejected {
         emit(AccessibilityDiagnostic(

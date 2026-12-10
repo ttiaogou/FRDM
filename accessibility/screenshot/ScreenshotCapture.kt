@@ -21,6 +21,7 @@ internal fun captureScreenshot(
     expected: WindowSnapshot,
     region: ScreenBounds,
     current: () -> Boolean,
+    validateBefore: Boolean,
     validate: () -> AccessibilityReadResult<Unit>
 ): AccessibilityReadResult<WindowImage> {
     fun fail(reason: ReadRejection, stage: CaptureStage, code: Int? = null) =
@@ -28,13 +29,15 @@ internal fun captureScreenshot(
 
     if (Build.VERSION.SDK_INT < 30) return fail(ReadRejection.PLATFORM_ERROR, CaptureStage.PLATFORM_UNSUPPORTED)
     if (!current()) return fail(ReadRejection.STALE, CaptureStage.PRE_CAPTURE)
-    val validation = validate()
-    if (validation !is AccessibilityReadResult.Success)
-        return when (validation) {
-            is AccessibilityReadResult.Rejected -> validation.copy(captureStage = CaptureStage.PRE_CAPTURE)
-            is AccessibilityReadResult.Partial -> fail(validation.reason, CaptureStage.PRE_CAPTURE)
-            is AccessibilityReadResult.Success -> error("unreachable")
-        }
+    if (validateBefore) {
+        val validation = validate()
+        if (validation !is AccessibilityReadResult.Success)
+            return when (validation) {
+                is AccessibilityReadResult.Rejected -> validation.copy(captureStage = CaptureStage.PRE_CAPTURE)
+                is AccessibilityReadResult.Partial -> fail(validation.reason, CaptureStage.PRE_CAPTURE)
+                is AccessibilityReadResult.Success -> error("unreachable")
+            }
+    }
     val displayMetrics = if (Build.VERSION.SDK_INT < 34) {
         val display = service.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
             ?: return fail(ReadRejection.NO_WINDOW, CaptureStage.PRE_CAPTURE)

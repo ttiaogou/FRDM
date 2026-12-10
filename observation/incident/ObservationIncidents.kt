@@ -135,7 +135,10 @@ internal class ObservationIncidents {
                 // OPEN snapshot on the original trigger.
                 val previous = prior.asSequence().mapNotNull { it.incident }
                     .filter { it.incidentId == cause && it.state != ObservationIncidentState.OPEN }
-                    .lastOrNull() ?: requireNotNull(causeEvent?.incident)
+                    .lastOrNull() ?: causeEvent?.incident?.takeIf { it.state != ObservationIncidentState.OPEN }
+                    // If the terminal fact has left the bounded timeline, do not
+                    // resurrect its earlier OPEN snapshot as a live incident.
+                    ?: return Prepared(null) {}
                 val evidence = ArrayDeque(previous.evidenceEventIds)
                 appendEvidence(evidence, eventId, causeEvent?.eventId)
                 return Prepared(previous.copy(
@@ -185,7 +188,14 @@ internal class ObservationIncidents {
             ?: "unique:$eventId"
         val existing = active[key]
         val evidence = ArrayDeque(existing?.evidence.orEmpty())
-        if (existing == null && correlation != null) {
+        if (existing == null && failure.failureClass == ObservationFailureClass.CRASH &&
+            record.component == "app.uncaught" && record.eventType == "thread.uncaught") {
+            // This is process history, not a claim that the last task caused
+            // the exception. The supplied timeline belongs to this process only.
+            prior.asSequence().filter { it.sequence < sequence }
+                .distinctBy { it.eventId }.sortedBy { it.sequence }.toList()
+                .takeLast(MAX_EVIDENCE - 1).forEach { appendEvidence(evidence, it.eventId) }
+        } else if (existing == null && correlation != null) {
             val base = correlationKey(record.correlation.copy(requestId = null))
             prior
                 .asSequence()
@@ -249,16 +259,31 @@ internal class ObservationIncidents {
         }
     }
 
-    fun scenePersisted(event: ObservationEvent) {
-        if (!completeScene(event)) return
+    fun scenePersisted(event: ObservationEvent, complete: Boolean) {
+        if (!complete) return
         active.values.singleOrNull { it.incidentId == event.incident?.incidentId }?.sceneCaptured = true
     }
 
-    fun completeScene(event: ObservationEvent): Boolean = event.eventType == "PAGE_FAULT_SCENE" &&
-        event.attributes["node_read"] == null &&
-        setOf("node-tree", "screenshot").all { id ->
-            event.attachments.any { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE }
+    /** Both parts must be from the same accepted trigger and actually persisted.
+     * The bounded existing timeline supplies the earlier part; no second index. */
+    fun completeScene(event: ObservationEvent, persisted: List<ObservationEvent>): Boolean {
+        if (event.eventType != "PAGE_FAULT_SCENE") return false
+        fun available(scene: ObservationEvent, id: String) =
+            (id != "node-tree" || scene.attributes["node_read"] == null) &&
+                scene.attachments.any { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE }
+        if (available(event, "node-tree") && available(event, "screenshot")) return true
+        val part = event.attributes["scene_part"] ?: return false
+        val parent = event.correlation.parentEventId ?: return false
+        val incident = event.incident?.incidentId ?: return false
+        val own = if (part == "NODES") "node-tree" else if (part == "SCREENSHOT") "screenshot" else return false
+        val other = if (part == "NODES") "screenshot" else "node-tree"
+        val otherPart = if (part == "NODES") "SCREENSHOT" else "NODES"
+        return available(event, own) && persisted.any {
+            it.eventType == event.eventType && it.processSessionId == event.processSessionId &&
+                it.correlation.parentEventId == parent && it.incident?.incidentId == incident &&
+                it.attributes["scene_part"] == otherPart && available(it, other)
         }
+    }
 
     /** Close only the collection scope the owner actually ended. Only a
      * SERIES_RECOVERED fact says that the specific capability recovered. */
