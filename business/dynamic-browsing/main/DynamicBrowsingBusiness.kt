@@ -28,6 +28,9 @@ import com.freedom.reading.ReadingPolicy
 import java.util.UUID
 import kotlin.random.Random
 
+private const val LIST_SWIPE_MS = 1800L
+private const val LIST_CLICK_MS = 1000L
+
 internal sealed interface ListStep {
     data class Selected(val page: PageSnapshot, val card: DynamicCard) : ListStep
     data object Scrolling : ListStep
@@ -67,11 +70,9 @@ internal class DynamicBrowsingBusiness(
     }
     private var flight: Flight? = null
 
-    private class Pending(val owner: OperationLease, val version: Long, val actionId: String, val shape: FeedShape) {
+    private class Pending(val owner: OperationLease, val version: Long, val actionId: String) {
         var status: GestureStatus? = null
         var drained = false
-        var stableVersion: Long? = null
-        var stableAt = 0L
     }
     private var pending: Pending? = null
 
@@ -110,34 +111,19 @@ internal class DynamicBrowsingBusiness(
             owner = lease
             ending = null
             exitNavigation = createComponentReturn(runtime)
-            plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), 1800L, 1000L, random)
+            plan = ReadingPolicy.listPlan(random.nextLong(120_000L, 300_001L), LIST_SWIPE_MS, LIST_CLICK_MS, random)
             started = clock()
             index = 0
             pending = null
             selection = null
         }
         val current = checkNotNull(plan)
-        val feed = DynamicFeed.read(page)
         pending?.let { action ->
-            if (feed == null) return ListStep.Waiting
             val status = action.status ?: return ListStep.Waiting
             if (!action.drained || page.version <= action.version) return ListStep.Waiting
-            when {
-                status == GestureStatus.NOT_DISPATCHED -> Unit
-                action.shape != feed.shape -> Unit
-                feed.loading -> return ListStep.Waiting
-                else -> {
-                    val stable = action.stableVersion
-                    if (stable == null) {
-                        action.stableVersion = page.version
-                        action.stableAt = page.capturedAtMillis
-                        return ListStep.Waiting
-                    }
-                    if (page.version <= stable || page.capturedAtMillis - action.stableAt < 500L) return ListStep.Waiting
-                    // Recompute from two fresh, stable viewport observations after the physical slot
-                    // drains. No unknown action is replayed and unchanged geometry is not an end proof.
-                }
-            }
+            // A settled, dispatched action occupies its scheduled slot, not a successful
+            // reading result. The next decision uses the current page, without requiring
+            // movement or a second stable viewport observation of the previous action.
             if (status != GestureStatus.NOT_DISPATCHED) index++
             pending = null
         }
@@ -148,27 +134,29 @@ internal class DynamicBrowsingBusiness(
             ending = lease
             return ListStep.Finishing
         }
-        if (feed == null) return ListStep.Waiting
+        val feed = DynamicFeed.read(page) ?: return ListStep.Waiting
         if (feed.loading) return ListStep.Waiting
         while (index + 1 < current.actions.size &&
             elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
         val action = current.actions.getOrNull(index) ?: return ListStep.Waiting
         if (elapsed < action.timing.startOffsetMs) return ListStep.Waiting
-        if (elapsed + action.timing.durationMs > current.totalMs) {
-            index = current.actions.size
-            return ListStep.Waiting
+        // The scheduled preference applies when both actions are available. A missing
+        // local capability excludes only its own action; an alternative must fit the
+        // original round budget using its own serial gesture allowance.
+        val remaining = current.totalMs - elapsed
+        val scrollRegion = feed.scrollRegion?.takeIf {
+            feed.scrollable && feed.forward != false && remaining >= LIST_SWIPE_MS
         }
-        if (action.action == ListReadingAction.CLICK) {
+        val canClick = feed.cards.isNotEmpty() && remaining >= LIST_CLICK_MS
+        if (canClick && (action.action == ListReadingAction.CLICK || scrollRegion == null)) {
             // Random current card; the shared detail chooses a safe region and reconfirms it.
-            val card = feed.cards.randomOrNull(random) ?: return ListStep.Waiting
+            val card = feed.cards.random(random)
             return ListStep.Selected(page, card).also { selection = it }
         }
-        // Current scroll capability is local to this action, not a list-end decision.
-        if (feed.forward == false || !feed.scrollable) return ListStep.Waiting
-        val region = feed.scrollRegion ?: return ListStep.Waiting
+        val region = scrollRegion ?: return ListStep.Waiting
         val coordinates = runtime.gestureCoordinates(lease, page) ?: return ListStep.Waiting
         val actionId = UUID.randomUUID().toString()
-        pending = Pending(lease, page.version, actionId, feed.shape)
+        pending = Pending(lease, page.version, actionId)
         val request = GestureIntentRequest(
             actionId,
             GestureIntent.VerticalSwipe(ScreenRect(region.left, region.top, region.right, region.bottom),

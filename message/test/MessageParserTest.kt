@@ -10,6 +10,7 @@ import com.freedom.message.api.*
 import com.freedom.message.momo.MessageVisualOcr
 import com.freedom.message.separation.ContentSeparation
 import com.freedom.ocr.OcrLineResult
+import com.freedom.ocr.ContentSemantics
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeGeneration
 import org.junit.Assert.*
@@ -112,11 +113,9 @@ class MessageParserTest {
         val b = node("message_tv_noticemessage", ScreenBounds(0, 260, 1000, 290), "android.widget.TextView", "你们已经成为好友")
         val r = MessageParser.parse(page(listOf(row(text = "发送"), a, b)))
         assertEquals(ObservationStatus.COMPLETE, r.status)
-        assertEquals(listOf(MessageKind.TEXT, MessageKind.UNKNOWN, MessageKind.SYSTEM), r.rows.map { it.kind })
-        assertEquals("发送", r.rows[0].textProjection)
-        assertEquals(RowStatus.AUXILIARY, r.rows[1].status)
-        assertEquals(MessageDirection.UNKNOWN, r.rows[2].direction)
-        assertNull(r.rows[2].textProjection)
+        assertEquals(listOf(MessageKind.TEXT), r.rows.map { it.kind })
+        assertEquals("发送", r.rows.single().textProjection)
+        assertEquals(0, r.rows.single().rowIndex)
     }
 
     @Test fun sameRootAvatarIsTheOnlyDirectionAuthority() {
@@ -167,8 +166,10 @@ class MessageParserTest {
         assertTrue(first.tokens.any { it.kind == TokenKind.EMOJI && it.value == "👩🏽‍🚀" })
         assertEquals(MessageKind.EMOJI, r.rows[1].kind)
         assertNull(r.rows[1].textProjection)
-        assertEquals(ContentQuality.AMBIGUOUS, r.rows[2].quality)
-        assertNull(r.rows[2].textProjection)
+        assertEquals(ContentQuality.VERIFIED, r.rows[2].quality)
+        assertEquals(ProjectionStatus.PARTIAL, r.rows[2].projectionStatus)
+        assertEquals("你好", r.rows[2].textProjection)
+        assertEquals(ContentQuality.NOT_TEXT, r.rows[1].quality)
     }
 
     @Test fun classifiesScopedMediaWithoutReadingItsDecorationAsMessageText() {
@@ -178,12 +179,10 @@ class MessageParserTest {
         val outside = node("message_image", ScreenBounds(110, 330, 280, 380), "android.widget.ImageView")
         val r = MessageParser.parse(page(listOf(row(text = null, inner = listOf(image)),
             row(220, text = null, inner = listOf(presentation)), row(320, text = null, inner = emptyList(), extra = listOf(outside)))))
-        assertEquals(MessageKind.IMAGE, r.rows[0].kind)
-        assertEquals(MessageKind.UNKNOWN, r.rows[1].kind)
-        assertEquals(RowStatus.AUXILIARY, r.rows[1].status)
-        assertEquals(MessageKind.UNKNOWN, r.rows[2].kind)
-        assertEquals(RowStatus.UNRESOLVED, r.rows[2].status)
-        assertTrue(r.rows.all { it.textProjection == null })
+        assertEquals(ObservationStatus.COMPLETE, r.status)
+        assertEquals(MessageKind.IMAGE, r.rows.single().kind)
+        assertNull(r.rows.single().textProjection)
+        assertNull(r.rows.single().ocrRegion)
     }
 
     @Test fun missingTextCreatesBoundedScreenCropAndDoesNotFakeOcrResult() {
@@ -205,7 +204,7 @@ class MessageParserTest {
     @Test fun unverifiedBodyAliasesCannotAdmitNativeText() {
         for (id in listOf("message_text", "msg_text", "chat_content", "bubble_text")) {
             val ordinary = MessageParser.parse(page(listOf(row(text = "未经证明", id = id))))
-            assertNull(ordinary.rows.single().textProjection)
+            assertTrue(ordinary.rows.isEmpty())
             val structured = MessageParser.parse(page(listOf(row(text = "未经证明",
                 hint = "message_layout_rightcontainer", id = id))))
             val candidate = structured.rows.single()
@@ -250,7 +249,19 @@ class MessageParserTest {
         assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(page(many)).status)
         val nodes = List(64) { node("", ScreenBounds(0, 120, 50, 180)) }
         val oversized = MessageParser.parse(page(listOf(row(extra = nodes))))
-        assertEquals(RowStatus.UNRESOLVED, oversized.rows.single().status)
+        assertEquals(RowStatus.CONFIRMED, oversized.rows.single().status)
+        assertEquals("你好", oversized.rows.single().textProjection)
+        assertEquals(MessageParser.parse(page(listOf(row()))).rows.single().visualIdentity,
+            oversized.rows.single().visualIdentity)
+        var deepBody = node("message_tv_layouttextview", ScreenBounds(110, 130, 280, 180),
+            "android.widget.TextView", "你好")
+        repeat(32) { deepBody = node("", ScreenBounds(100, 125, 300, 185), children = listOf(deepBody)) }
+        val deep = MessageParser.parse(page(listOf(row(inner = listOf(deepBody)))))
+        assertEquals(RowStatus.UNRESOLVED, deep.rows.single().status)
+        val body = node("message_tv_layouttextview", ScreenBounds(100, 125, 300, 185),
+            children = List(65) { node("", ScreenBounds(110, 130, 280, 180), "android.widget.TextView", "正文") })
+        val largeBody = MessageParser.parse(page(listOf(row(inner = listOf(body)))))
+        assertEquals(RowStatus.UNRESOLVED, largeBody.rows.single().status)
     }
 
     private fun pixels(w: Int = 80, h: Int = 40, color: Int = 0xffffffff.toInt(),
@@ -370,7 +381,7 @@ class MessageParserTest {
         assertEquals(ProjectionStatus.PARTIAL, result.status)
         assertEquals(ContentQuality.AMBIGUOUS, result.quality)
         assertEquals(result.raw, result.tokens.joinToString("") { it.value })
-        assertTrue(result.tokens.any { it.kind == TokenKind.PLACEHOLDER && !it.verified })
+        assertTrue(result.tokens.any { it.kind == TokenKind.UNKNOWN && !it.verified })
         val empty = ContentSeparation.project(p, emptyList())
         assertEquals(OcrFailure.NO_TEXT, empty.evidence.failure)
         assertNull(empty.text)
@@ -389,7 +400,7 @@ class MessageParserTest {
         assertEquals("你好", result.text)
         assertEquals(ProjectionStatus.PARTIAL, result.status)
         assertEquals(ContentQuality.AMBIGUOUS, result.quality)
-        assertTrue(result.tokens.any { it.kind == TokenKind.PLACEHOLDER })
+        assertTrue(result.tokens.any { it.kind == TokenKind.UNKNOWN })
         val rejected = ContentSeparation.project(p, raw) { area ->
             if (area.left == 18) listOf(line("不同", ScreenBounds(4, 7, 40, 28), 0.79f)) else null
         }
@@ -398,11 +409,18 @@ class MessageParserTest {
 
     @Test fun lowConfidenceSymbolsAndUnicodeEmojiAreNotVerifiedOcrText() {
         val low = ContentSeparation.project(pixels(), listOf(line("?", ScreenBounds(4, 4, 20, 20), 0.41f)))
-        assertNull(low.text)
+        assertEquals("?", low.text)
         val emoji = ContentSeparation.project(pixels(), listOf(line("👩‍🚀", ScreenBounds(4, 4, 20, 20))))
         assertEquals(MessageKind.EMOJI, emoji.kind)
+        assertEquals(ContentQuality.NOT_TEXT, emoji.quality)
         assertNull(emoji.text)
         assertFalse(emoji.tokens.single().verified)
+        val native = MessageParser.parse(page(listOf(row(text = null)))).rows.single()
+        assertEquals(RowStatus.CONFIRMED, MessageVisualOcr.update(native, emoji).status)
+        val colored = ContentSeparation.project(pixels(spots = listOf(ScreenBounds(4, 4, 20, 20))),
+            listOf(line("😊", ScreenBounds(4, 4, 20, 20))))
+        assertEquals(ContentQuality.NOT_TEXT, colored.quality)
+        assertNull(colored.text)
     }
 
     @Test fun arbitraryNonMessagePresentationsDoNotBlockEffectiveMessages() {
@@ -415,9 +433,24 @@ class MessageParserTest {
             row(320, inner = listOf(game)), row(420, inner = listOf(unknown)), bare, row(620, text = "乙"))))
         assertEquals(ObservationStatus.COMPLETE, result.status)
         assertTrue(result.structureComplete)
-        assertTrue(result.rows.subList(1, 5).all { it.status == RowStatus.AUXILIARY &&
-            it.kind == MessageKind.UNKNOWN && it.textProjection == null && it.ocrRegion == null })
-        assertEquals(listOf("甲", "乙"), result.rows.filter { it.status == RowStatus.CONFIRMED }.map { it.textProjection })
+        assertEquals(listOf("甲", "乙"), result.rows.map { it.textProjection })
+        assertEquals(listOf(0, 1), result.rows.map { it.rowIndex })
+        val clean = MessageParser.parse(page(listOf(row(text = "甲"), row(620, text = "乙"))))
+        assertEquals(clean.rows.map { it.visualIdentity }, result.rows.map { it.visualIdentity })
+
+        // A large, clipped, unfamiliar non-message slot (even with a reused media ID)
+        // and more than 48 such slots must not consume the message budget.
+        val complex = node("new_card", ScreenBounds(0, 200, 1000, 910),
+            children = List(70) {
+                node("message_image", ScreenBounds(0, 230, 80, 280), "android.widget.ImageView")
+            })
+        val noisy = MessageParser.parse(page(listOf(row(text = "甲"), complex) +
+            List(55) { node("new_widget_$it", ScreenBounds(0, 300, 1000, 350)) } +
+            row(620, text = "乙")))
+        assertEquals(ObservationStatus.COMPLETE, noisy.status)
+        assertEquals(clean.rows.map { it.visualIdentity }, noisy.rows.map { it.visualIdentity })
+        assertEquals(listOf("甲", "乙"), noisy.rows.map { it.textProjection })
+        assertTrue(noisy.rows.all { it.ocrRegion == null })
         val incomplete = node("new_presentation_2026", ScreenBounds(0, 420, 1000, 490), truncated = true)
         assertFalse(MessageParser.parse(page(listOf(row(), incomplete))).structureComplete)
     }
@@ -434,6 +467,26 @@ class MessageParserTest {
         val encoded = MessageParser.parse(page(listOf(row(text = "🈶 吗")))).rows.single()
         assertEquals("🈶 吗", encoded.rawText)
         assertEquals("有 吗", encoded.textProjection)
+        val mixed = "本🈷️🈚️空😊"
+        assertEquals("本月无空", ContentSemantics.text(mixed))
+        assertEquals("你好", ContentSemantics.text("你\u200B好"))
+        assertEquals("你好", ContentSemantics.text("你\r好"))
+        assertEquals("？？？", ContentSemantics.text("？？？"))
+        // Unicode presentation facts, not a claim about the OCR model dictionary.
+        val textSymbols = "©™✂∑⌘‼"
+        assertEquals(textSymbols, ContentSemantics.text(textSymbols))
+        assertEquals(textSymbols, MessageParser.parse(page(listOf(row(text = textSymbols)))).rows.single().textProjection)
+        assertEquals("©", ContentSemantics.text("©\uFE0E"))
+        assertEquals("©", MessageParser.parse(page(listOf(row(text = "©\uFE0E")))).rows.single().textProjection)
+        assertEquals("", ContentSemantics.text("©\uFE0F😊👩‍🚀🇨🇳"))
+        assertEquals("A", ContentSemantics.text("🅰️"))
+        assertEquals("你好", MessageParser.parse(page(listOf(row(text = "你\u200B好")))).rows.single().textProjection)
+        assertEquals(listOf(ContentSemantics.Kind.TEXT, ContentSemantics.Kind.TEXT_LABEL,
+            ContentSemantics.Kind.TEXT_LABEL, ContentSemantics.Kind.TEXT, ContentSemantics.Kind.EMOJI),
+            ContentSemantics.split(mixed).map { it.kind })
+        assertEquals("本月无空", MessageParser.parse(page(listOf(row(text = mixed)))).rows.single().textProjection)
+        assertEquals("本月无空", ContentSeparation.project(pixels(), listOf(line(mixed,
+            ScreenBounds(4, 4, 70, 20), 0.5f))).text)
     }
 
     @Test fun independentlyVerifiedLeadingAndTrailingGraphicsKeepTheirOrderAndGap() {
@@ -450,7 +503,7 @@ class MessageParserTest {
             assertEquals(2, calls.size)
             assertEquals("你好", result.text)
             assertEquals("你好", result.tokens.joinToString("") { it.value })
-            assertEquals(TokenKind.PLACEHOLDER, (if (leading) result.tokens.first() else result.tokens.last()).kind)
+            assertEquals(TokenKind.UNKNOWN, (if (leading) result.tokens.first() else result.tokens.last()).kind)
             assertEquals(ContentQuality.AMBIGUOUS, result.quality)
             assertEquals(ProjectionStatus.PARTIAL, result.status)
         }
@@ -465,7 +518,15 @@ class MessageParserTest {
         assertEquals("你好", known.text)
         assertEquals("😊你好", known.tokens.joinToString("") { it.value })
         assertNull(project("e你好").text)
-        assertNull(project("你😊好").text)
+        assertEquals("你好", project("你😊好").text)
+        var reads = 0
+        val explicit = ContentSeparation.project(p,
+            listOf(line("你😊好", ScreenBounds(4, 6, 70, 30), 0.1f))) { reads++; null }
+        assertEquals("你好", explicit.text)
+        assertEquals(0, reads)
+        assertEquals(ProjectionStatus.PARTIAL, explicit.status)
+        assertEquals("你😊好", explicit.tokens.joinToString("") { it.value })
+        assertTrue(explicit.tokens.any { it.kind == TokenKind.EMOJI && !it.verified })
     }
 
     @Test fun separatedComponentsMustShareOneEdgeBandAndAllBeRepresented() {
@@ -512,19 +573,18 @@ class MessageParserTest {
         assertTrue(result.tokens.none { it.verified })
     }
 
-    @Test fun ordinaryOcrTextRequiresHighLineConfidenceAndDoesNotBorrowSymbolFloor() {
+    @Test fun ordinaryOcrTextRetainsEngineOutputAndActualLineConfidence() {
         val box = ScreenBounds(4, 4, 70, 20)
         for (score in listOf(0f, 0.41f, 0.42f, 0.43f, 0.79f)) {
             val result = ContentSeparation.project(pixels(), listOf(line("你好", box, score)))
             assertEquals("你好", result.raw)
-            assertNull(result.text)
-            assertEquals(ContentQuality.AMBIGUOUS, result.quality)
-            assertEquals(ProjectionStatus.NONE, result.status)
-            assertEquals(OcrFailure.LOW_CONFIDENCE, result.evidence.failure)
+            assertEquals("你好", result.text)
+            assertEquals(ContentQuality.VERIFIED, result.quality)
+            assertEquals(ProjectionStatus.COMPLETE, result.status)
+            assertNull(result.evidence.failure)
             assertNull(result.evidence.executionFailure)
-            assertNull(result.evidence.projectionConfidence)
+            assertEquals(score, result.evidence.projectionConfidence!!, 0f)
             assertEquals(score, result.evidence.lines.single().confidence, 0f)
-            assertTrue(result.tokens.none { it.verified })
         }
         val result = ContentSeparation.project(pixels(), listOf(line("你好", box, 0.80f)))
         assertEquals("你好", result.text)
@@ -535,38 +595,45 @@ class MessageParserTest {
         assertTrue(result.evidence.excludedLineIndices.isEmpty())
     }
 
-    @Test fun confidenceIsPerLineAndProjectionDoesNotAverageInUnverifiedText() {
+    @Test fun ordinaryMultilineTextRetainsEachLineAndOriginalScore() {
         val p = pixels(h = 80)
         val result = ContentSeparation.project(p, listOf(
             line("可靠甲", ScreenBounds(4, 3, 70, 18), 0.99f),
             line("错误候选", ScreenBounds(4, 24, 70, 39), 0.50f),
             line("可靠乙", ScreenBounds(4, 47, 70, 62), 0.81f)))
         assertEquals("可靠甲\n错误候选\n可靠乙", result.raw)
-        assertEquals("可靠甲\n可靠乙", result.text)
-        assertEquals(ContentQuality.AMBIGUOUS, result.quality)
-        assertEquals(ProjectionStatus.PARTIAL, result.status)
-        assertEquals(listOf(0, 2), result.evidence.includedLineIndices)
-        assertEquals(listOf(1), result.evidence.excludedLineIndices)
-        assertEquals(0.81f, result.evidence.projectionConfidence!!, 0f)
-        assertEquals(OcrFailure.LOW_CONFIDENCE, result.evidence.lines[1].failure)
-        assertNull(result.evidence.lines[1].projectedText)
+        assertEquals(result.raw, result.text)
+        assertEquals(ContentQuality.VERIFIED, result.quality)
+        assertEquals(ProjectionStatus.COMPLETE, result.status)
+        assertEquals(listOf(0, 1, 2), result.evidence.includedLineIndices)
+        assertTrue(result.evidence.excludedLineIndices.isEmpty())
+        assertEquals(0.50f, result.evidence.projectionConfidence!!, 0f)
+        assertEquals(0.50f, result.evidence.lines[1].confidence, 0f)
+        assertEquals("错误候选", result.evidence.lines[1].projectedText)
         assertNull(result.evidence.executionFailure)
     }
 
-    @Test fun standaloneOcrSymbolsAndUncertaintyMarkersCannotBecomeVerifiedWords() {
+    @Test fun knownSymbolsAndUnknownCharactersUseOnlySharedClassification() {
         val box = ScreenBounds(4, 4, 70, 20)
-        for (raw in listOf("？？？", "…", "1️⃣2️⃣", "2️⃣3",
-            "[表情/图形未识别]你好", "你好[标点/符号待确认]", "[图形/符号内容待确认]")) {
+        for ((raw, body) in listOf("？？？" to "？？？", "…" to "…", "1️⃣2️⃣" to null, "2️⃣3" to "3",
+            "你好\uFFFC" to "你好", "你好\uFFFD" to "你好", "\uE001" to null, "\u0378" to null,
+            "[表情/图形未识别]你好" to "[表情/图形未识别]你好",
+            "你好[标点/符号待确认]" to "你好[标点/符号待确认]",
+            "[图形/符号内容待确认]" to "[图形/符号内容待确认]")) {
             val result = ContentSeparation.project(pixels(), listOf(line(raw, box, 0.99f)))
             assertEquals(raw, result.raw)
-            assertNull(result.text)
-            assertNotEquals(ContentQuality.VERIFIED, result.quality)
-            assertTrue(result.tokens.none { it.verified })
+            assertEquals(body, result.text)
+            assertTrue(result.tokens.filter { it.kind != TokenKind.TEXT }.none { it.verified })
         }
-        val native = MessageParser.parse(page(listOf(row(text = "你好[表情/图形未识别]")))).rows.single()
-        assertNull(native.textProjection)
-        assertEquals(ContentQuality.AMBIGUOUS, native.quality)
-        assertEquals("你好[表情/图形未识别]", native.tokens.joinToString("") { it.value })
+        val native = MessageParser.parse(page(listOf(row(text = "你好\uFFFC")))).rows.single()
+        assertEquals("你好", native.textProjection)
+        assertEquals(ProjectionStatus.PARTIAL, native.projectionStatus)
+        assertEquals("你好\uFFFC", native.tokens.joinToString("") { it.value })
+        assertEquals(ContentSemantics.Kind.UNKNOWN, ContentSemantics.split("\uFFFC").single().kind)
+        assertEquals(ContentSemantics.Kind.UNKNOWN, ContentSemantics.split("\u0378").single().kind)
+        assertEquals(TokenKind.UNKNOWN, native.tokens.last().kind)
+        assertEquals(MessageKind.UNKNOWN, ContentSeparation.project(pixels(), emptyList()).kind)
+        assertEquals(MessageKind.UNKNOWN, ContentSeparation.project(pixels(), listOf(line("\uE001", box))).kind)
         assertEquals("你好？", ContentSeparation.project(pixels(), listOf(line("你好？", box))).text)
     }
 
@@ -588,7 +655,7 @@ class MessageParserTest {
         assertTrue(ocr.evidence.excludedLineIndices.isEmpty())
     }
 
-    @Test fun lowerWholeLineScoreCanOnlySupplyCorroborationForHighConfidenceIndependentText() {
+    @Test fun isolatedOrdinaryTextRetainsEngineScoresWithoutConfidenceAdmission() {
         val p = pixels(spots = listOf(ScreenBounds(4, 8, 16, 24)))
         val first = listOf(line("你好", ScreenBounds(4, 6, 70, 30), 0.60f))
         val projection = ContentSeparation.project(p, first) { crop ->
@@ -603,8 +670,19 @@ class MessageParserTest {
         val weak = ContentSeparation.project(p, first) { crop ->
             if (crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28), 0.79f)) else null
         }
-        assertNull(weak.text)
-        assertEquals(OcrFailure.LOW_CONFIDENCE, weak.evidence.failure)
+        assertEquals("你好", weak.text)
+        assertEquals(0.79f, weak.evidence.projectionConfidence!!, 0f)
+        val lowFirst = ContentSeparation.project(p,
+            listOf(line("你好", ScreenBounds(4, 6, 70, 30), 0.1f))) { crop ->
+            if (crop.left == 18) listOf(line("你好", ScreenBounds(4, 7, 40, 28), 0.35f)) else null
+        }
+        assertEquals("你好", lowFirst.text)
+        assertEquals(0.35f, lowFirst.evidence.projectionConfidence!!, 0f)
+        val punctuation = ContentSeparation.project(p,
+            listOf(line("？", ScreenBounds(4, 6, 70, 30), 0.1f))) { crop ->
+            if (crop.left == 18) listOf(line("？", ScreenBounds(4, 7, 40, 28), 0.35f)) else null
+        }
+        assertEquals("？", punctuation.text)
     }
 
     @Test fun independentRegionalCorrectionUsesMinimumOfAllSupportingScores() {
@@ -647,8 +725,7 @@ class MessageParserTest {
         val native = MessageParser.parse(page(listOf(row(text = null), row(220, text = "你好"))))
         assertTrue(native.structureComplete)
         val candidate = native.rows.first()
-        val result = ContentSeparation.project(pixels(), listOf(
-            line("低分正文", ScreenBounds(4, 4, 70, 20), 0.50f)))
+        val result = ContentSeparation.project(pixels(), emptyList())
         val unresolved = MessageVisualOcr.update(candidate, result)
         assertTrue(unresolved.structureConfirmed)
         assertEquals(RowStatus.UNRESOLVED, unresolved.status)
@@ -656,6 +733,12 @@ class MessageParserTest {
         val observation = MessageObservation(native.id, true, ObservationStatus.PARTIAL,
             native.listBounds, listOf(unresolved, native.rows.last()), OcrBatchStatus.COMPLETE)
         assertTrue(observation.structureComplete)
+        val partial = ContentSeparation.project(pixels(), listOf(
+            line("😊你好", ScreenBounds(4, 4, 70, 20), 0.50f)))
+        val resolved = MessageVisualOcr.update(candidate, partial)
+        assertEquals(RowStatus.CONFIRMED, resolved.status)
+        assertEquals(ProjectionStatus.PARTIAL, resolved.projectionStatus)
+        assertEquals("你好", resolved.textProjection)
         val bad = MessageParser.parse(page(listOf(row(marks = listOf("message_iv_avatar_container",
             "message_layout_avatarcontainer")))))
         assertFalse(bad.structureComplete)

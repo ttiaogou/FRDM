@@ -156,6 +156,7 @@ def execution_public_symbols(path, source):
             "ObservationCyclePhase", "ObservationCycle", "ObservationRecord"},
         "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {"OcrLineResult", "OcrDiagnosticEvent", "OcrRequestCancellation",
             "OcrRecognition", "OcrManagement", "OcrManager"},
+        "ocr/src/main/java/com/freedom/ocr/ContentSemantics.kt": {"ContentSemantics"},
         "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt": {"OcrLifecycleState", "OcrPluginFailureKind"},
         "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt": {"InstalledOcrPlugin", "OcrPluginDiscoveryReport",
             "OcrPluginException", "OcrPluginUnavailableException"},
@@ -811,7 +812,7 @@ def message_boundary(root):
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.message.", "com.freedom.runtime.api.", "com.freedom.accessibility.api.")) or (
                 (visual and imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrLineResult"}) or
-                (relative == "separation/ContentSeparation.kt" and imp == "com.freedom.ocr.OcrLineResult")), f"Message reverse dependency: {imp}"
+                (relative == "separation/ContentSeparation.kt" and imp in {"com.freedom.ocr.OcrLineResult", "com.freedom.ocr.ContentSemantics"})), f"Message reverse dependency: {imp}"
         if not visual:
             assert not re.search(r"\b(?:PublicRuntime|CaptureRuntime|EditorRuntime|RuntimeControl|PageAccess|PageEvidence|OperationAuthorization|OcrManager|OcrRecognition|OcrManagement)\b", source), "Native parser must remain detached"
         if relative.startswith("separation/"):
@@ -898,7 +899,7 @@ def transaction_boundary(root):
             assert imp.startswith(("com.freedom.transactions.", "com.freedom.runtime.api.",
                 "com.freedom.accessibility.api.", "com.freedom.gesture.api.", "com.freedom.core.accessibility.api.",
                 "com.freedom.core.accessibility.gesture.", "com.freedom.input.api.", "com.freedom.message.api.",
-                "com.freedom.ai.api.", "com.freedom.conversation.api.")) or imp == "com.freedom.ocr.OcrRecognition" or (ownership == "dynamic" and imp.startswith("com.freedom.reading.")) or (path == module / "dynamic/DynamicText.kt" and imp == "com.freedom.ocr.OcrPluginException"), \
+                "com.freedom.ai.api.", "com.freedom.conversation.api.")) or imp == "com.freedom.ocr.OcrRecognition" or (ownership == "dynamic" and imp.startswith("com.freedom.reading.")) or (path == module / "dynamic/DynamicText.kt" and imp in {"com.freedom.ocr.OcrPluginException", "com.freedom.ocr.ContentSemantics"}), \
                 f"Transaction implementation dependency: {imp}"
         assert not re.search(r"\b(?:RuntimeBusiness|requestAdmission|AccessibilityAccess|AccessibilityClient|operateEditor|dispatchGesture|AndroidGestureSystem|GestureEngine|AtomicFile|SharedPreferences|openConnection|ExecutorService|ScheduledExecutorService)\b", source), "Public message child must not own admission, platform actions, storage or scheduling"
         if path == module / "dynamic/DynamicText.kt":

@@ -1,28 +1,53 @@
 # Main 检查点
 
-## US-R03 正常闭环及故障证据关联收敛（候选，CI_PENDING）
+## US-00–06 / US-R01–03 观测收敛整合（候选，CI_PENDING）
 
-- 基线 US-R02 86f1b50f095c981023003fba15d795cd9552556c，CI 48587354161 success。原 noteCycle 对已独立持久化的 UNKNOWN/ANOMALY 非故障 STEP 不再因物理归档分离而永久否决正常样本；仍依责任源 COMPLETE、原 CLEAN admission、实际持久化及正常终态决定覆盖。故障冻结、拒收/写入丢失、延期、取消与未确认终态原保护保持，不引入异常恢复状态或业务控制，不宣称能在线判断异常原因。
-- 原 Incident 预留证据关联统一使用 UNKNOWN/ANOMALY 性质（旧记录无 nature 时保留原两个类型）；实际父 ID、trace、同 run/generation/task/transaction 及 action/request、唯一后续故障条件不变。新异常现场不自动升级为故障，不凭同一轮次或页面推断因果。增强原 B05 正常样本及迟到现场回归，保留所有旧断言。Main d7f94b6b446755b4ae79c3a28ea0c7f0b5513ebd 已有14个并行提交，待安全整合与 CI，不直接合入 Main；设备 NOT_RUN，不核销。
+- 共同基线 bcd778cec3f6d64ccce680d3fe0b339ab13978fc，观测候选 a42e4ee13ccad04d861d097dc540c52232228774 含12个提交，Main d7f94b6b446755b4ae79c3a28ea0c7f0b5513ebd 含14个并行提交；整合仅在原独立施工分支。生产/测试无直接文件冲突，五处共享治理及架构登记合并，双方独有文件保留原 blob，正式 workflow 与现行规范不变。
+- US-R01 CI 48585324041 success，US-R02 CI 48587354161 success；US-R03 独立保存的非故障 STEP 不自动损坏正常样本，实际完成、写入丢失、故障冻结及原终态保护不变；明确 UNKNOWN/ANOMALY 的预留现场按原父事件和同一操作证据关联唯一后续确认故障。增强原 B05 两项测试，整合 CI 待验证。
+- US-00–06 与 R01–02 阶段记录见 a42e4ee13ccad04d861d097dc540c52232228774 检查点及 Git；保留三类独立归档、统一采集、统计及导出。未知同窗刷新/位移等未证明来源、长期负载、设备实际截图仍待实测，不核销 MAIN-OBS-001，不交付正式 APK。
 
-## US-R02 重复取证及滚动存储精简（候选，CI_PASS）
+## P0–P3 三方整合验证（候选 / CI_PENDING / 设备 NOT_RUN）
+- 原候选 1b076908da2f19fe2b3730eff527b41fd49e325e，最终P3 CI 48574382941 success；最新Main ea35821768849478612e0b972fc9cb50fc1a7fef（CI48580457047 success）；双方从 bcd778cec3f6d64ccce680d3fe0b339ab13978fc 分叉。保留Main新增7提交和全部其他业务/OCR/门禁变更，合并5处共享文件，P4不施工。整合CI待执行；正式Main CI与真机复测仍待实际结果。
 
-- 基线 US-R01 5d18d3b06652d0c891a97103b2e888a683db1228，独立验证 73efe43b1873f40379a56b8f56123515ddc50ce3 CI 48585324041 success。Main ea35821768849478612e0b972fc9cb50fc1a7fef 并行成果保留，仍未整合。原订阅分发不改变拓扑事件投递、版本及业务重检；对相邻、同平台时间且其余源事实相同的 invalidation-only 通知，在前一次成功投递后标记重复观测，运行层仅省略重复 UNKNOWN 事实及其取证；保留不同时间、来源、配置/连接代次及普通内容事件原处理。此为不可区分通知的保守归并，不等同实际变化次数，不增加定时器或推断因果，不扩大监听。原 A04 分发/页面观察测试增补断言，原拓扑投递及容量断言保留。
-- 同次日志写入在原 store 锁内复用累计检查点读取的同类记录进行滚动覆盖，不再二次扫描解码同组文件；统一文件归档键判定，去除滚动末尾重复空会话清理。无新增长驻统计索引或缓存，实际持久化、附件核验、故障归属、导出及原容量约束不变。原 B05 容量、待采集保护与故障迁移用例沿用同一生产准备/写入路径。候选 CI 待验证，实际性能及更广泛高频通知归并效果待真机，US-R03 正常闭环及故障关联待施工，不核销。
-
-## US-R01 事件来源及未知覆盖定向修正（候选，CI_PASS）
-
-- 基线 US-06 610566d6ba9278b812409ce2b8d14d65ad880be0，CI 48573856239 success。Main 已推进至 ea35821768849478612e0b972fc9cb50fc1a7fef（七个并行提交，主要为消息内容语义治理），本批仅在原观测施工分支工作；最终整合必须保留 Main 并行成果并重新验证，不回退、不直接合入。
-- 原 runtime 订阅入口继续记录既有 invalidation-only 事实；仅在已有页面证据、更新的平台修订、已配置目标来源及无当前手势/编辑器写入时，把目标窗口状态通知或不同窗口通知作为来源未能归因的 UNKNOWN 信号，保留实际原事件及上下文，不推断人工触摸、弹窗实际出现或页面身份变化。同窗普通内容通知不强行分类；未建立同窗刷新/位移的可靠语义证据，继续待实际数据，不增加监听、采样、因果判断、状态、业务准入或调度逻辑。原运行层 A04 测试强化真实信号、普通内容、覆盖修订、租约保持等断言。
-- 原宿主补齐明确 HTTP 响应异常及无障碍查询异常映射；已知安全拒绝/延期/取消仍是正常事件，事务结果及 SEND_UNKNOWN 不再额外推断故障，保留原责任源报告。仍未知的结果不是自动 UNKNOWN 页面事件；不宣称全仓源分类穷尽，不重复触发其他责任源故障。US-R02 重复取证与存储精简、US-R03 正常闭环及故障关联未施工；真机 NOT_RUN，候选 CI 待验证，不核销。
-
-## US-06 统一观测语义与现场归档整合（候选，CI_PASS）
-
-- Main 基线 bcd778cec3f6d64ccce680d3fe0b339ab13978fc（US-00 CI 48555068075 success）；独立施工分支 work/observation-us-20261210，US-05 基线 a447b5b4f72c7620aed6f837f144273035333269，领先 Main 8 提交、落后 0。US-01/02/03/04A/04B/05 最终候选 CI 分别为 48556915806、48558923331、48561977873、48565574605、48569698003、48571734827，均 success；各阶段原始差异与核验记录由 Git 追溯。
-- 四类事件语义由原 ObservationRecord 派生，faultClass 仍是唯一源端故障声明；正常结果、执行失败、未知事件与已确认故障分别表达。现有 UNKNOWN_EVENT 的范围仍限明确来源事实，不推断人工操作或穷尽所有页面变化。页面相关未知/异常/故障共用原异步双通道取证；窗口、版本、时间只记录事实，不构成一致性门禁，隐私及实际目标权限保留。
-- 原 Store 管理 normal/unknown/anomaly/incidents，普通三类共享8MiB、普通节点4MiB、故障16MiB、历史总限64MiB不变；同类归档累计已持久化语义事件及已证实采集失败，一次触发不按附件重复计数。最新有效证据分别保留，部分失败不冒充同次完整现场；容量可淘汰整个组，导出已保存前缀可清理；统计为仍留存检查点，不保证永久历史或底层通知总数。ZIP manifest 仅派生最新检查点，保留原始事件/附件真实归属与校验。
-- US-06 定向复核：退役取证入口重复传递的派生布尔参数；显式 capture_nature 为归档依据，旧 capture_trigger 仅用于历史记录缺字段时的读回；父归档键由现有文件名提取，已有归档读取仍核对真实父事件，不再为每次证据容量检查和汇总单独读取父文件；复用同一累计检查点比较规则及待采集证据保护判断，去除滚动保护中的嵌套重复扫描。保留实际需要的旧格式读回、底层通知合并、队列重复计数、故障因果与隐私检查、独立采集与容量处理，不以行数代替职责依据。无新增生产文件、线程、队列、业务状态、控制门禁或恢复逻辑；既有测试、正式 workflow 和现行规范不改。
-- US-06 最终候选 CI 48573856239 success，真机截图、长期压力、V11/V17/V20 实测仍 NOT_RUN 或 PENDING；本阶段未证明全仓无冗余或运行性能无回退，不核销 MAIN-OBS-001，不交付正式 APK；待候选 CI 完成与用户合入授权后，核对 Main 最新 HEAD，再按原规范整合验证。
+- P3首次候选8913807b在远端差异复核发现注释特殊字符触发替换语义，导致测试文件重复插入旧后缀；该次验证48574084025不作为验收依据。此次基于P2原测试文件重新构造，仅空class解析与两项新测试，原测试逐字保留；生产代码和两份真实投影夹具不变。
+## 动态页面驱动 P3（真实故障结构回归 / 候选 CI_PENDING / 设备 NOT_RUN）
+- P2验证提交9fa18345c992fc6336f90b4cfe3d3fce7fbcd288，CI48571557722 success；候选基线 7b0d70d15f10a9489492d6005d648022f45f836f，Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc。复核AGENTS/00，前阶段相关规范未变化；仅新增测试、既有夹具目录样本及登记，不修改生产代码、正式workflow或门禁。
+- 原《动态(4).zip》事件2076子结果消费成功；2085纵向请求，2089 COMPLETED，2093获取新页，2144观测阈值，2162用户停止。使用normal/attachments/node-tree-0b460b78ce3414751b6e33566af67880f192aaa412b5eda486c77ca2840b88df.json（原文件字节SHA256 329fefd6ceb455df5a8506f8094887d0b4eca79b2531cf6ae81afef4e4fd3077；386节点）和node-tree-75bad39c20bd3e2dba41aad2a939fde5d0ab5065142df9ff199900a21f2debd1.json（原文件字节SHA256 0d40c9e0066e69a69349c90663f0f80b11e1cc509423778df67407292aae8356；390节点）。全部子节点数一致、无truncated；保留树顺序、类/资源ID、屏幕几何、既有夹具所用布尔属性，非标签文本等值代号脱敏，仅保留动态/附近/AI小陌标签；不入库原始日志、截图、私有文字或原始contentDescription。夹具incident-feed-before.tsv SHA256 31a8167bb2291301d6c5e38bc54077c2907a4a8e69af853c077db2bf07fef290、incident-feed-after.tsv SHA256 de8d7251e24dfb4a6ae6ff2ac2774f2e963275e1bc4cbc54f6d4430f5283eed9；传输校验节点数、字符数及FNV一致，远端回读另核。
+- 实际可见列表forward true→false，最终候选合法卡片预期slot1；外层ViewPager/隐藏列表仍可滚动，不将它们当当前列表。B03 incidentViewportReplayUsesAvailableCardAfterSettledSwipe / incidentViewportWithNoHistoryUsesSameCurrentCardAndExpires 使用真实投影及注入时间、确定性计划与受控runtime回执，断言回执未到等待、后续合法点击、失败但真实返回结果消费、当前页继续及到期Finishing。原随机计划和预算未记录，不能复现原完整随机历史；原始日志的滚动确有变化，不把P0缺陷定为唯一根因。
+- 导出 Observation.kt classCode 不允许$，现场3个标签父容器class=null；原始实时类名未保留，测试解析器空class保持null，未伪造ActionBar$Tab。真实附近入口组件定位不能据本导出证明；原导航/子事务/手势的既有B03、架构、全仓回归继续保护，受控回放不等同真机。候选CI_PENDING，实际平台行为及正式合入待验，不核销。
+ 
+## 动态页面驱动 P2（历史局部条件退役，候选 CI_PENDING / 设备 NOT_RUN）
+- P1补充验证提交 69671b650e9512a753c53e72e897baecc1e45f0b，CI 48569254413 success；P2基线 f67170e47daf25d97e2829f132fe2702caa66812，Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc 未变化。AGENTS/00及已读相关规范经差异核验未变，治理及保护契约不改。
+- 复核 DynamicBrowsingBusiness 的 pending/selection/flight/ending、DynamicReadingTransaction 的 pending/entered/phase/deadline/returnRequested、PersonalDynamicTransaction 的 entry/scroll/child/ending、runtime.completeChild 和原 ComponentReturn。精确回执、排空、当前证据、逐级父权及实际返回、图片实时边界/原方向等有独立保护职责，保留；P0已退役旧首页视口稳定门禁，P1已解除局部几何对计时、动作偏好的反向控制。
+- 两个独立的详情局部活性缺陷：入口已结算、确认仍在原页面时，旧目标局部几何空集合使原稳定确认永不开始，导致子事务不交还父权；删除该局部门禁，保留原稳定来源确认及真实结果，空集合报告 DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION，只有正向旧目标证据存在才按原条件确认入口无进展故障。图片评论面板已识别而历史图序不符/未派发时原落入 DYNAMIC_COMMENT_ENTRY_UNCONFIRMED 无限重检；现停止该局部阅读，以原导航确认返回并交付FAILED，不读不确定目标。正常评论计划、未知图序原合同、图序安全及真实归属不变；未知/错误页面仍只读，物理未决仍由原 runtime 阻断写入。
+- 已核对详情原局部无进展故障可消费时隙且到期分支有效，不机械删除局部诊断/安全确认。预派发目标临时不可用的原受控重检契约保留（无独立入口期限，持续缺失的调度边界仍为风险，不擅自引入期限）；附近、私聊、招呼的独立实际结果及授权保护不改。本次两处源码缺陷未证明在《动态(4)》末次停滞实际触发。
+- 新增既有B03 settledEntryReturnsLocalFailureWhenOldTargetGeometryDisappears 和 commentImageMismatchReturnsWithoutReadingOrWaitingForOldIndex，旧测试原样、归属同步。候选待CI，P3真实节点回放未开始；无新增生产状态、恢复、目录或门禁修改，真机NOT_RUN。
+ 
+## 动态页面驱动 P1 补充（用户批准可执行动作选择；候选 CI_PENDING / 设备 NOT_RUN）
+- P1 首批验证提交 9215bd1ebca8c0318578669a1351aefa0bf19e43，CI 48567495808 success；候选基线 55b257d0b90602c7ee7242999e38f774ea67d5ce，Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc。复核 AGENTS/00及前阶段相关规则、05/06安全约束；不改规范和正式workflow。用户明确批准两种作业都可用时维持70/30偏好，只有一种可用则执行该种，两种均不可用则等待页面变化/时间到达；举例广告及直播间无合法动态点击目标。
+- DynamicBrowsingBusiness.advance 保留原有限阅读计划、时隙、120–300秒含详情预算、原动作时长及回执/排空；以现有 DynamicFeed 的正向 cards 和当前列表安全滚动区域为动作候选。两种均满足原动作耗时预算时消费原计划偏好，仅一种可执行时消费该作业；不会因不具备计划动作条件而压制另一合法动作。不使用广告/直播关键字、无新识别器/补偿状态/调度器/附加手势；不因授权或派发失败直接换动作；页面归属、加载重检、选中目标重验、真实返回及操作权不变。仅在首页实施；个人动态列表的不同业务契约不顺手变更。原计划已无时隙时按原规则等待到期。
+- 旧保护迁移：temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit 与 completedVisitDoesNotImmediatelyReadmit 的原 forward=false 夹具改为无卡片且不可滑动，保留原等待、非提前结束、恢复滑动、真实到达及释放断言；原单动作可用等待语义经用户明确批准替代。新增 unscrollableFeedSelectsLegalCardAtSwipeSlot、nonDynamicRowsUseSwipeAtClickSlot（既有广告/直播间真实结构夹具移除合法动态行，受控派生样本非本次完整真机节点树）、substitutedSwipeDoesNotExceedOriginalRoundBudget；原正常双可用动作、失败返回、回执/排空及到期保护不改。B03登记同步，P2/P3未施工；实际CI、真机待验证，不核销。
+ 
+## 动态页面驱动 P1（候选 / CI_PENDING / 设备 NOT_RUN）
+- P0 验证提交 c3d32162d747305c16c00ced83c7c1146c242eec，CI 48565057478 success；候选基线 ec97517570bb6ca60111eaf8db8a48ecaa7d406f，Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc 未移动。复核 AGENTS、00、02/03/04/07/13/15 及前阶段同基线规范、治理/业务保护契约，不改规范及正式 workflow。
+- 真机事件1106 ADMISSION 19:43:28.753 → 2162 OWNERSHIP_RELEASED USER_STOP 19:45:32.008（UTC+8，123.255秒）；根预算120–300秒含详情，未记录随机选值，不能证明到期后未返回。末次列表位移已确认；源码在当前计划为SWIPE且forward=false时等待，后续计划时隙仍按到期推进；无计划/选卡诊断无法断定实际走此分支。DB-02 已批准无底部提前结束，现有 temporarilyUnavailableScrollDoesNotConsumeSlotOrCompleteVisit 验证不可用滑动不消费时隙；不可滑动时改点当前卡片将改变已保护的计划选择语义，需用户裁决，不修改既有断言。
+- 确认公共个人动态列表事务原先把 feed 局部几何存在作为活跃时钟条件，已确认选中页却无可读列表时暂停计时。现以同窗口、真实个人动态页面身份与原运行授权/当前页安全保护决定活跃时间；列表缺失仅禁止依赖列表的作业，时间到达可复用原导航返回资料页。保留未知页面暂停、详情期间独立暂停、两个真实结束标记、滚动回执、返回控件/实际到达确认及原结果。新增既有 B03 confirmedPersonalListExpiresWithoutLocalListGeometry，登记同步。详情自身阅读时限、主动态含详情总预算、附近总预算、消息/招呼实际业务结果保护不改。
+- 本阶段候选验证待完成；未改变公共阅读算法、概率/时限、授权、观测及手势，原测试不删不改。P1 动态首页动作选择规则待决策；P2/P3 未开始，设备 NOT_RUN。
+ 
+## 动态页面驱动 P0（候选 / CI_PENDING / 设备 NOT_RUN）
+- Main 基线 bcd778cec3f6d64ccce680d3fe0b339ab13978fc，CI 48555068075 success。完整 AGENTS/00，相关02/03/04/07/11/13/14/15及治理和业务保护规范；不修改规范或正式 workflow。故障现场 2089 实际手势 COMPLETED，2093 新鲜页面，2144 观测叶进展阈值；两份真实节点树可见行边界变化、当前列表 forward=true→false、无可见 ProgressBar。因此本次实际停滞的具体返回分支尚未证实，不把 P0 的独立源码缺陷冒充唯一根因。
+- DynamicBrowsingBusiness.advance 原 pending 先要求 feed 可读、shape变化或第二个稳定样本，才检查120–300秒总预算；原 Pending.shape/stableVersion/stableAt 及旧视口门禁退役。精确回执、UNKNOWN 实际排空、更新后的有效页面、主业务入口归属仍保留；本次已派发占用阅读时隙不计阅读成功，NOT_DISPATCHED 不消费时隙。总时间到达优先于普通列表几何/加载，原 ComponentReturn 附近入口导航及实际到达确认不改。当前列表不可滚动仍属对应动作局部条件；不恢复已退役的首页列表底部结束逻辑。详情、个人动态、附近、私聊及招呼已比较相关等待与收尾链路：详情阅读期限已有到期分支，个人动态活跃预算、附近物理动作/归还子权、消息遍历与发送真实结果保护均不按本次局部滑动门禁机械删除。
+- B03 既有 DynamicFeedTest 新增 settledScrollUsesCurrentUnchangedViewportForNextSlot 和 expiredRootWaitsForPhysicalDrainButNotFeedProgress；旧断言不变，归属登记同步。候选静态差异待远端回读、实际 CI 及真机待验证；P1 重点按既有 70/30 有限计划核实滑动不可用时合法点击和自然到期，P2/P3 尚未施工。原始真机隐私附件不入库。
+ 
+## 消息内容语义第七批：唯一裁决权闭环（候选 CI_PENDING）
+- 初始 Main 96a2c95b5ee7d64ca9dba53fe8ab245ff6daabd5；当前 Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc，第14分片保留。前三批 CI 48553477329、48555882151、48559148842 success；第四批 CI 48560732987 B05 CAPTURE_BUSY 失败，第五批 c4b26a9b CI 48564969740 success，第六批 ab74a05ad2e3c95cbd47fbe8378dfe197677df2f CI 48572889867 success。第七批以其为基线，在 work/ms-message-semantics-20261210 原处闭环。
+- 用户授权：上游一次分类和投影，下游直接消费，不允许重复语义裁决；未知归 UNKNOWN，原有真实图片/表情输出待未来采集，不开展专项测试，不增加识别器或观测机制。
+- 已核实 Main 搜索与候选相关源码：三个旧文字占位符仅在分类、拒绝与测试引用，未发现活跃生产者，也无已取得真实历史样本证明必须保留。因此退役三处生产规则，字面内容按实际返回字符处理，不合成描述文字。原持久化 v9 与旧版本兼容、v1/2 无准入覆盖的历史保护保持。未读取用户真机存储，不能证明历史从未包含旧标记；不新增迁移机制。
+- 公共 ContentSemantics.Kind.UNKNOWN 及 message.TokenKind.UNKNOWN 统一未知，未分配字符不默认正文；保留 Unicode 15.1 Emoji/Emoji_Presentation 标准属性与文字型字符转换，已知表情/原始无文字和OCR失败的类型及原因分离。已知图片由正向结构确定，不从空结果推断。混合像素空间分离遗留保护保留，取消独立区域文本的额外 keycap/字母条件；未来真实引擎输出注释保留，不扩展空间推断。
+- ConversationModels.qualifiedText 直接消费上游明确 TEXT 及非 NONE 投影覆盖，退役 Quality/置信度存在/字符语义/占位字符串准入；保留方向、上下文2000字上限、非空及非法控制/代理字符保护，质量分数仍作为诊断及独立身份对齐事实。公共消息事务与数据精确预览按原始内容和已提供类别/投影消费，已知非文本正常结束不再叠加质量门槛；未知方向、稳定身份、真实未读边界、发前发后回读/哈希、去重及操作授权不变。
+- AI唯一生产调用者为公共消息事务；AiProtocol.safeText 只校验非空、容量与非法控制/代理字符，不再自行判断字母/数字/符号类别、表情、占位符或归一化正文空白；原隐私过滤/脱敏、风险判断、请求/响应协议、安全及模型调用状态均保留。直接接口不再作为非文本分类器，原有相关断言迁移到消息解析/事务隔离测试；实际 AI 调用输入仍为已准入文字投影。
+- 测试登记改名映射：standaloneOcrSymbolsAndUncertaintyMarkersCannotBecomeVerifiedWords → knownSymbolsAndUnknownCharactersUseOnlySharedClassification（保留已知非文本排除、未知字符、混合保留文字，旧字面标记不特殊处理）；partialCoverageDoesNotAuthorizeUnknownDirectionMediaOrMissingProof → admittedProjectionDoesNotRejudgeQualityConfidenceOrCharacters（保留无准入、方向、非文本与真实格式拒绝，明确允许已准入无分数及不同质量）；invalidLatestMessageAndUnsafePlaceholderNeverReachNetwork → invalidLatestMessageAndMalformedTransportNeverReachNetwork（保留角色、空、非法控制、代理字符及容量负例）；原 parserAdmittedTextIsNotReinterpretedAndPrivacyChecksRemainAtProviderBoundary 强化实际请求透明消费和隐私负例；原消息未读测试补充无分数投影。保留全部测试归属及其他保护，无新文件；自动化为合成组件回归，不冒充真机OCR。
+- 本批不新增模块、依赖、生产文件、识别器或采集，不修改观测/规范/Main/正式 workflow。候选 CI_PENDING、真机 NOT_RUN、真实图文输出规律待后续采集，MSG-02 不核销，不正式交付APK。
 
 ## OBS 主分支 CI 回归修复（候选 CI_PASS / T14_PASS；Main CI 待复验）
 - Main 基线 a0f36b6536b3d90cb8054cf4b28d39574f3d57de，CI 48532527491 行为组149103329082：87项观测测试中1项失败，blockedEvidenceProcessingDoesNotDelayCaptureAndPressureIsReported 第1130行采集开始latch超时；架构、双APK通过，发布跳过。上次候选CI成功不能替代本次失败。

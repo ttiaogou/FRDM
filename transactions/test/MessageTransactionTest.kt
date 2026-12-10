@@ -29,6 +29,10 @@ class MessageTransactionTest {
         assertSame(sent, newOutgoing(baseline(a, b), listOf(b, sent), messageHash("回复")))
         assertNull(newOutgoing(baseline(a, b), listOf(a, b), messageHash("回复")))
         assertNull(newOutgoing(baseline(a, b), listOf(sent), messageHash("回复")))
+        val lowScore = MessageEvidence("batch", 2, "visual-2", messageHash("回复"), "c",
+            Direction.OUTGOING, "same-root", Kind.TEXT, Quality.VERIFIED, "回复", "回复", 1000L,
+            null, ProjectionCoverage.COMPLETE, 0.50f)
+        assertNull(newOutgoing(baseline(a, b), listOf(a, b, lowScore), messageHash("回复")))
     }
 
     @Test fun verifiedOcrWrapOnlyJoinsIndependentCompleteLines() {
@@ -144,12 +148,28 @@ class MessageTransactionTest {
         val media = row("media", "图片", 1, Direction.INCOMING, Quality.NOT_TEXT, Kind.IMAGE)
         val latest = partial("latest", "你好", 2)
         assertSame(latest, unreadTrigger(listOf(old, media, latest)))
-        assertNull(unreadTrigger(listOf(old, media, latest, row("new", "未知", 3,
+        assertSame(latest, unreadTrigger(listOf(old, media, latest, row("new", "未知", 3,
             Direction.INCOMING, Quality.PARTIAL))))
+        val failedOcr = MessageEvidence("batch", 4, "visual-4", messageHash(""), "failed",
+            Direction.INCOMING, "same-root", Kind.UNKNOWN, Quality.UNRESOLVED, null, null, 1000L)
+        assertSame(latest, unreadTrigger(listOf(old, media, latest, failedOcr)))
+        val admittedWithoutScore = MessageEvidence("batch", 5, "visual-5", messageHash("©™😊"), "admitted",
+            Direction.INCOMING, "same-root", Kind.TEXT, Quality.PARTIAL, "©™😊", "©™", 1000L,
+            null, ProjectionCoverage.PARTIAL, null)
+        assertSame(admittedWithoutScore, unreadTrigger(listOf(latest, failedOcr, admittedWithoutScore)))
+        assertEquals("©™", admittedWithoutScore.qualifiedText())
+        assertFalse(allUnreadNonText(listOf(failedOcr), 1))
+        assertFalse(allUnreadNonText(listOf(media, failedOcr), 2))
+        assertFalse(allUnreadNonText(emptyList(), 1))
         assertNull(unreadTrigger(listOf(old, media, partial("latest", "你好", 2, direction = Direction.UNKNOWN))))
         val visual = row("visual", "图片", 3, Direction.INCOMING, Quality.NOT_TEXT, Kind.IMAGE)
         assertSame(latest, unreadTrigger(listOf(old, media, latest, visual)))
         assertNull(unreadTrigger(listOf(visual)))
+        val emoji = row("emoji", "😊", 4, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
+        assertTrue(allUnreadNonText(listOf(visual, emoji), 2))
+        assertFalse(allUnreadNonText(listOf(visual, emoji), 3))
+        assertFalse(allUnreadNonText(listOf(latest, emoji), 2))
+        assertSame(latest, unreadTrigger(listOf(latest, emoji)))
         val outgoing = row("other", "你好", 3, Direction.OUTGOING)
         assertNull(unreadTrigger(listOf(old, media, latest, outgoing)))
     }
@@ -164,7 +184,15 @@ class MessageTransactionTest {
         assertNull(previewIncoming(listOf(old, reply, latest), "你好…"))
         assertNull(previewIncoming(listOf(old, reply, latest, row("out", "你好", 3)), "你好"))
         assertNull(previewIncoming(listOf(old, partial("latest", "你好", 2)), "你好"))
+        val mixedPreview = partial("mixed-preview", "你好", 2, raw = "你好😊")
+        assertSame(mixedPreview, previewIncoming(listOf(old, mixedPreview), "你好😊"))
+        assertNull(previewIncoming(listOf(old, mixedPreview), "你好"))
+        assertNull(previewIncoming(listOf(old, row("unusable", "你好😊", 2,
+            Direction.INCOMING, Quality.PARTIAL)), "你好😊"))
         assertNull(previewIncoming(listOf(row("other", "你好", 0, Direction.UNKNOWN)), "你好"))
+        val emoji = row("emoji", "😊", 3, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
+        assertSame(emoji, previewIncoming(listOf(old, latest, emoji), "😊"))
+        assertNull(previewIncoming(listOf(old, latest, emoji), "偷笑"))
         assertNull(MessageMode.Generated(null, false, "你好").unreadCount)
         assertEquals(49, MessageMode.Generated(49, true).unreadCount)
     }
@@ -217,7 +245,7 @@ class MessageTransactionTest {
         assertEquals(listOf("新消息一", "新消息二"),
             bindObservation(uncertain, proof, scope, "batch", 1000L)!!.map { it.rawText })
         val complete = observe(true)
-        assertTrue(complete.rows.any { it.kind == com.freedom.message.api.MessageKind.SYSTEM })
+        assertEquals(listOf("旧消息", "方向未知", "新消息一", "新消息二"), complete.rows.map { it.rawText })
         assertEquals(4, bindObservation(complete, proof, scope, "batch", 1000L)!!.size)
         assertNull(bindObservation(observe(true, false), proof, scope, "batch", 1000L))
     }
@@ -251,10 +279,46 @@ class MessageTransactionTest {
         assertEquals(ProjectionCoverage.PARTIAL, bound.projectionCoverage)
         assertNull(bound.projectionConfidence)
         assertEquals("A你好", bound.qualifiedText())
+        val punctuation = this.row("punctuation", "？？？", 0, Direction.INCOMING)
+        assertEquals("？？？", punctuation.qualifiedText())
+        assertSame(punctuation, unreadTrigger(listOf(punctuation)))
         assertNull(unreadTrigger(listOf(bound))) // local identity must be assigned by the data owner
         assertNull(bindObservation(observed, ConversationProof(scope, false, true), scope, "batch", 1000L))
         assertNull(bindObservation(observed, ConversationProof(scope, true, false), scope, "batch", 1000L))
         assertNull(bindObservation(observed, ConversationProof(
             ConversationScope("momo", "account", "wrong", "chat"), true, true), scope, "batch", 1000L))
+
+        // Synthetic reproduction of the reported ordering, using the actual
+        // node parser and transaction adapter. No claim of a real device OCR read.
+        fun message(y: Int, label: String?, incoming: Boolean): NodeSnapshot {
+            val box = ScreenBounds(0, y, 1000, y + 80)
+            val bodyNode = node("message_tv_layouttextview", ScreenBounds(110, y + 10, 280, y + 60),
+                "android.widget.TextView", label = label)
+            val payloadNode = node("message_layout_messagecontainer", ScreenBounds(100, y + 5, 290, y + 70),
+                "android.widget.RelativeLayout", listOf(bodyNode))
+            val contentNode = node("message_content_layout", box, "android.widget.RelativeLayout", listOf(payloadNode))
+            val avatarNode = node(if (incoming) "message_iv_avatar_container" else "message_layout_avatarcontainer",
+                ScreenBounds(10, y + 5, 70, y + 65), "android.widget.RelativeLayout")
+            return node("message_root", box, "android.widget.RelativeLayout", listOf(contentNode, avatarNode))
+        }
+        val dynamicCard = node("dynamic_card", ScreenBounds(0, 440, 1000, 540), "android.widget.LinearLayout",
+            listOf(node("message_tv_noticemessage", ScreenBounds(0, 440, 1000, 460),
+                "android.widget.TextView", label = "发布了动态"),
+                node("message_video", ScreenBounds(100, 465, 400, 530), "android.widget.ImageView")))
+        val combined = MessageParser.parse(page(listOf(toolbar,
+            node("message_chat_recycler_view", ScreenBounds(0, 100, 1000, 900),
+                "androidx.recyclerview.widget.RecyclerView", listOf(
+                    message(120, "旧回复", false), message(220, "本🈷️有空吗", true),
+                    message(320, "😊", true), dynamicCard)))))
+        val combinedBound = bindObservation(combined, proof, scope, "combined", 1000L)!!
+        assertEquals(3, combinedBound.size)
+        assertEquals(listOf(Direction.OUTGOING, Direction.INCOMING, Direction.INCOMING),
+            combinedBound.map { it.direction })
+        assertEquals(listOf("旧回复", "本月有空吗", null), combinedBound.map { it.qualifiedText() })
+        assertEquals(Quality.NOT_TEXT, combinedBound.last().quality)
+        val punctuationIncoming = this.row("punctuation-incoming", "？？？", 1, Direction.INCOMING)
+        val tailEmoji = this.row("emoji-tail", "😊", 2, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
+        assertSame(punctuationIncoming, unreadTrigger(listOf(punctuationIncoming, tailEmoji)))
+        assertTrue(allUnreadNonText(listOf(tailEmoji), 1))
     }
 }

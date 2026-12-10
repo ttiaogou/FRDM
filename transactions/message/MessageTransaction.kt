@@ -67,6 +67,7 @@ class MessageRequest(
 enum class MessageOutcome {
     SENT,
     ALREADY_COMPLETED,
+    NO_REPLY,
     FAILED,
     RETRYABLE,
     CANCELLED,
@@ -111,6 +112,7 @@ internal fun newOutgoing(
     if (latest.direction != Direction.OUTGOING ||
         latest.kind !in setOf(Kind.TEXT, Kind.EMOJI) ||
         latest.quality != Quality.VERIFIED ||
+        latest.projectionConfidence?.let { it < 0.80f } == true ||
         raw.isBlank() ||
         raw.length > 2000 ||
         (messageHash(raw) != expectedHash && wrapped[latest.rowIndex]?.let(::messageHash) != expectedHash) ||
@@ -141,6 +143,7 @@ internal fun verifiedWrappedText(
     if (lines.map { it.index } != lines.indices.toList() ||
         lines.any {
             it.failure != null ||
+                it.confidence < 0.80f ||
                 it.projectionStatus != ProjectionStatus.COMPLETE ||
                 it.visualRegions.isNotEmpty() ||
                 it.regionReads.isNotEmpty() ||
@@ -171,7 +174,7 @@ internal fun continuationProjection(rows: List<MessageEvidence>): String =
         }
     )
 
-/** Map parser-owned evidence; exclude only known auxiliary/system rows.
+/** Map the parser's positively admitted message rows.
  * A row-local unknown direction cuts off earlier history, but not a proven later suffix.
  * Whole-page truncation, stale snapshots and unproven structures are still rejected. */
 internal fun bindObservation(
@@ -192,7 +195,7 @@ internal fun bindObservation(
         ) ||
         observed.ocrStatus == OcrBatchStatus.STALE
     ) return null
-    val rows = observed.rows.filter { it.status != RowStatus.AUXILIARY && it.kind != MessageKind.SYSTEM }
+    val rows = observed.rows
     val uncertain = rows.indexOfLast { it.direction == MessageDirection.UNKNOWN || !it.structureConfirmed }
     val suffix = rows.drop(uncertain + 1)
     if (rows.isNotEmpty() && suffix.isEmpty()) return null
@@ -212,22 +215,27 @@ internal fun bindObservation(
     }
 }
 
-/** Consume the incoming candidates selected by the data owner exactly once.
- * Earlier media/unqualified text do not invalidate the latest reliable text.
- * A confirmed nontext visual tail is not a text trigger; an unresolved tail still stops. */
+/** Select the latest available text within the data owner's incoming range.
+ * Nontext and content execution failures do not invalidate earlier available text.
+ * Direction and stable identity are still required. */
 internal fun unreadTrigger(rows: List<MessageEvidence>): MessageEvidence? {
     if (rows.any { it.direction != Direction.INCOMING }) return null
-    for (row in rows.asReversed()) {
-        if (row.qualifiedText() != null) return row.takeIf { it.stableMessageId != null }
-        if (row.kind !in setOf(Kind.IMAGE, Kind.VOICE, Kind.VIDEO, Kind.EMOJI) ||
-            row.quality !in setOf(Quality.NOT_TEXT, Quality.VERIFIED)
-        ) return null
-    }
-    return null
+    return rows.lastOrNull { it.qualifiedText() != null }?.takeIf { it.stableMessageId != null }
 }
 
+/** No text is a normal terminal only for an identified, wholly nontext unread range.
+ * An empty range or unsuccessful OCR must not be invented as nontext. */
+internal fun allUnreadNonText(rows: List<MessageEvidence>, unreadCount: Int?): Boolean =
+    rows.isNotEmpty() &&
+        (unreadCount == null || rows.size >= unreadCount) &&
+        rows.all {
+            it.direction == Direction.INCOMING &&
+                it.stableMessageId != null &&
+                it.kind in setOf(Kind.IMAGE, Kind.VOICE, Kind.VIDEO, Kind.EMOJI)
+        }
+
 /** Unknown count is not a license to use the entire history or an arbitrary tail.
- * The admitted list preview must match the actual latest, verified incoming text. */
+ * The admitted list preview must match the actual latest incoming content. */
 internal fun previewIncoming(
     rows: List<MessageEvidence>,
     preview: String?
@@ -235,10 +243,8 @@ internal fun previewIncoming(
     if (preview.isNullOrBlank()) return null
     return rows.lastOrNull()?.takeIf {
         it.direction == Direction.INCOMING &&
-            it.quality == Quality.VERIFIED &&
-            it.projectionCoverage == ProjectionCoverage.COMPLETE &&
             it.rawText == preview &&
-            it.qualifiedText() == preview
+            (it.qualifiedText() != null || it.kind == Kind.EMOJI)
     }
 }
 
@@ -457,6 +463,14 @@ internal class MessageTransactionImpl(
                 val preview = generated?.latestIncomingPreview?.takeIf { unread == null }
                 val initial = frame(auth, unread, preview, replyRequested = generated != null)
                     ?: return@execution MessageResult(MessageOutcome.IDENTITY_UNAVAILABLE, "LATEST_IDENTITY_NOT_PROVEN")
+                // A positively classified nontext-only visit needs neither composer nor AI.
+                if (generated != null && existing == null &&
+                    allUnreadNonText(initial.replyRows, generated.unreadCount)
+                ) {
+                    if (!active(auth) || !runtime.isPageCurrent(auth, initial.page))
+                        return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED")
+                    return@execution MessageResult(MessageOutcome.NO_REPLY, "UNREAD_NON_TEXT_ONLY")
+                }
                 if (MomoComposer.resolve(initial.page) == null)
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE")
                 val mode = request.mode
@@ -803,7 +817,7 @@ internal class MessageTransactionImpl(
         } ?: return result
         if (!target.parentMatches(page) || !runtime.isPageCurrent(auth, page)) return result
         val status = when (result.outcome) {
-            MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED -> ChildResult.Status.COMPLETED
+            MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED, MessageOutcome.NO_REPLY -> ChildResult.Status.COMPLETED
             MessageOutcome.SEND_UNKNOWN -> ChildResult.Status.UNKNOWN
             MessageOutcome.CANCELLED -> ChildResult.Status.CANCELLED
             else -> ChildResult.Status.FAILED

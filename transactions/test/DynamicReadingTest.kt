@@ -302,6 +302,23 @@ class DynamicReadingTest {
         check(noComments.requests.size == 2)
     }
 
+    @Test fun commentImageMismatchReturnsWithoutReadingOrWaitingForOldIndex() {
+        val h = DetailHarness("image-rich")
+        h.advance()
+        h.advance()
+        h.now += 60_000L
+        h.advance()
+        check(h.requests.size == 2 && h.outcome == null)
+        // The comment surface is confirmed, but its index differs from the entry image.
+        h.modifyDetail = { root -> root.transform { node ->
+            if (node.viewId?.endsWith("/include_feed_tv_index") == true) node.copyNode(text = "1/9") else node
+        } }
+        h.advance()
+        check(h.requests.size == 3 && h.requests.all { it.intent is GestureIntent.Tap })
+        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_COMMENT_ENTRY_UNCONFIRMED"))
+        check(h.confirmedFaults.isEmpty())
+    }
+
     @Test fun imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable() {
         val h = DetailHarness("image-rich")
         h.advance()
@@ -424,6 +441,20 @@ class DynamicReadingTest {
         check("DYNAMIC_ENTRY_NO_PROGRESS" in h.faults)
     }
 
+    @Test fun settledEntryReturnsLocalFailureWhenOldTargetGeometryDisappears() {
+        val h = DetailHarness("video")
+        h.entryArrives = false
+        h.advance()
+        h.targetRegions = emptyList()
+        h.advance()
+        check(h.requests.size == 1 && h.outcome == null)
+        h.now += 600L
+        h.advance()
+        check(h.requests.size == 1)
+        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true, "DYNAMIC_ENTRY_TARGET_UNAVAILABLE_AFTER_ACTION"))
+        check(h.confirmedFaults.isEmpty())
+    }
+
     @Test fun ocrPreparationDoesNotConsumeApprovedReadingInterval() {
         val h = DetailHarness("detail-many", captureDelay = 60_001L)
         h.advance()
@@ -468,6 +499,10 @@ class DynamicReadingTest {
             arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Native text must not recognize") } as OcrRecognition
         val adapter = DynamicText(capture, ocr, elapsedMs = { error("Native text needs no OCR deadline") })
         check(adapter.count(h.auth, page, samples, emptyList()) { error(it) } == (5 to null))
+        val mixed = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), "本🈷️🈚️空😊"))
+        check(adapter.count(h.auth, page, mixed, emptyList()) { error(it) } == (4 to null))
+        check(DynamicText.characters("😊1️⃣") == 0)
+        check(DynamicText.characters("🆗") == 2)
         val unavailable = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), null))
         val failures = mutableListOf<String>()
         check(DynamicText().count(h.auth, page, unavailable, samples) { failures += it } == (null to 5))
@@ -696,6 +731,26 @@ class DynamicReadingTest {
         h.now += h.plan.totalMs - h.plan.actions.first().timing.startOffsetMs
         h.advance()
         check(h.grants == 1 && !h.selected)
+        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+    }
+
+    @Test fun confirmedPersonalListExpiresWithoutLocalListGeometry() {
+        val h = PersonalHarness(ListReadingAction.SWIPE)
+        h.advance()
+        check(h.selected && h.outcome == null)
+        h.hideList = true
+        val current = h.page()
+        check(PersonalFeed.matches(current) && PersonalFeed.read(current) == null)
+        h.firstDue()
+        h.advance()
+        check(h.selected && h.swipes() == 0 && h.grants == 0 && h.outcome == null)
+        h.now = 1000L + h.plan.totalMs - 1
+        h.advance()
+        check(h.selected && h.outcome == null)
+        h.now++
+        h.advance()
+        check(!h.selected && h.swipes() == 0 && h.grants == 0)
+        check(h.requests.size == 2)
         check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
     }
 

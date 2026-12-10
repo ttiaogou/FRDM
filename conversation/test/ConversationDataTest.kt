@@ -271,6 +271,16 @@ class ConversationDataTest {
         assertEquals(listOf("新的招呼"), actual.context.map { it.text })
         val same = checkNotNull(f.restart().reconcileLatest(f.scope, listOf(incoming), latestIncomingRowIndex = 5))
         assertEquals(actual.rows.single().stableMessageId, same.rows.single().stableMessageId)
+
+        val emoji = Fixture()
+        val observed = emoji.row(null, "😊", kind = Kind.EMOJI, quality = Quality.NOT_TEXT)
+        val nontext = checkNotNull(emoji.data.reconcileLatest(emoji.scope, listOf(observed),
+            latestIncomingRowIndex = 0, replyRequested = true))
+        assertEquals(Kind.EMOJI, nontext.replyRows.single().kind)
+        assertTrue(nontext.context.isEmpty())
+        val replay = checkNotNull(emoji.restart().reconcileLatest(emoji.scope, listOf(observed),
+            latestIncomingRowIndex = 0, replyRequested = true))
+        assertEquals(nontext.replyRows.single().stableMessageId, replay.replyRows.single().stableMessageId)
     }
 
     @Test fun visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates() {
@@ -403,6 +413,28 @@ class ConversationDataTest {
             assertEquals(actual.rows.filter { it.direction == Direction.INCOMING }.map { it.stableMessageId },
                 actual.replyRows.map { it.stableMessageId })
         }
+        // Mixed incoming content consumes the actual unread count; only the
+        // existing ordinary projection enters AI context. An unavailable OCR
+        // row is not invented as an emoji or a text projection.
+        val mixed = Fixture()
+        val batch = "mixed"
+        val recognized = MessageEvidence(batch, 1, "visual-1", hashText("本🈷️有空吗"), null,
+            Direction.INCOMING, "verified-direction", Kind.TEXT, Quality.VERIFIED,
+            "本🈷️有空吗", "本月有空吗", mixed.time, null, ProjectionCoverage.COMPLETE, 0.5f)
+        val noText = MessageEvidence(batch, 2, "visual-2", hashText("😊"), null,
+            Direction.INCOMING, "verified-direction", Kind.EMOJI, Quality.NOT_TEXT, "😊", null, mixed.time)
+        val unavailable = MessageEvidence(batch, 3, "visual-3", hashText(""), null,
+            Direction.INCOMING, "verified-direction", Kind.UNKNOWN, Quality.UNRESOLVED, null, null, mixed.time)
+        val observed = checkNotNull(mixed.data.reconcileLatest(mixed.scope,
+            listOf(mixed.row(null, "旧回复", 0, batch, direction = Direction.OUTGOING),
+                recognized, noText, unavailable), unreadCount = 3))
+        assertEquals(listOf(Kind.TEXT, Kind.EMOJI, Kind.UNKNOWN), observed.replyRows.map { it.kind })
+        assertEquals(listOf("旧回复", "本月有空吗"), observed.context.map { it.text })
+        assertEquals(listOf("本月有空吗"), observed.replyRows.mapNotNull { it.qualifiedText() })
+        val trigger = observed.replyRows.first()
+        val task = mixed.data.enqueue(ReplyRequest(mixed.scope, "mixed-task", trigger.stableMessageId, trigger.contentRevision))
+        assertTrue(mixed.data.claim(mixed.scope, task.request.taskId).acquired)
+
         val noTrigger = Fixture()
         assertNull(noTrigger.data.reconcileLatest(noTrigger.scope,
             listOf(noTrigger.row(null, "自己发送", direction = Direction.OUTGOING)), 1))
@@ -462,6 +494,23 @@ class ConversationDataTest {
         assertEquals(4, f.saved().size)
         assertEquals("修正", f.saved()[1].rawText)
         assertEquals("一样", f.saved().last().rawText)
+
+        // A failed OCR row bracketed by unchanged independent anchors must
+        // not prevent reconciliation of a new incoming text.
+        f.time++
+        val failed = MessageEvidence("failure", 1, "visual-1", hashText(""), null,
+            Direction.INCOMING, "verified-direction", Kind.UNKNOWN, Quality.UNRESOLVED, null, null, f.time)
+        val fresh = listOf(f.row(null, "前", 0, "failure"), failed,
+            f.row(null, "锚", 2, "failure"), f.row(null, "一样", 3, "failure"),
+            f.row(null, "新正文", 4, "failure"))
+        val recovered = checkNotNull(f.restart().reconcileLatest(f.scope, fresh, unreadCount = 1))
+        assertEquals(initial.rows.map { it.stableMessageId }, recovered.rows.take(4).map { it.stableMessageId })
+        assertEquals(listOf("新正文"), recovered.replyRows.map { it.qualifiedText() })
+        assertNull(recovered.rows[1].qualifiedText())
+        f.time++
+        val restored = rows("restored", "修正") + f.row(null, "新正文", 4, "restored")
+        val restoredResult = checkNotNull(f.restart().reconcileLatest(f.scope, restored))
+        assertEquals(recovered.rows.map { it.stableMessageId }, restoredResult.rows.map { it.stableMessageId })
     }
 
     @Test fun currentRowsWinAndHistoryRequiresChronologicalEvidence() {
@@ -490,15 +539,15 @@ class ConversationDataTest {
         val rows = (0..34).map { f.row(null, "字".repeat(2200), it) } +
             listOf(f.row(null, "部分", 35, quality = Quality.PARTIAL),
                 f.row(null, "通知", 36, kind = Kind.SYSTEM),
-                f.row(null, "文字\uFFFC", 37))
+                f.row(null, "文字\u0000", 37))
         val observed = f.data.reconcileLatest(f.scope, rows)!!
         val context = observed.context
         assertEquals(30, context.size)
         assertEquals(observed.rows[5].stableMessageId, context.first().stableMessageId)
         assertTrue(context.all { it.text.length == 2000 })
         assertEquals(38, f.saved().size)
-        assertNull(f.row(null, "你好\u200d", batch = "next").qualifiedText())
-        assertNull(f.row(null, "？？？", batch = "next").qualifiedText())
+        assertNull(f.row(null, "你好\u0000", batch = "next").qualifiedText())
+        assertEquals("？？？", f.row(null, "？？？", batch = "next").qualifiedText())
     }
 
     @Test fun taskClaimsAreAtomicAndContentRevisionCannotCreateSecondTask() {
@@ -769,7 +818,7 @@ class ConversationDataTest {
         assertTrue(restored.claim(f.scope, "task").acquired)
     }
 
-    @Test fun partialCoverageDoesNotAuthorizeUnknownDirectionMediaOrMissingProof() {
+    @Test fun admittedProjectionDoesNotRejudgeQualityConfidenceOrCharacters() {
         val f = Fixture()
         fun evidence(quality: Quality, coverage: ProjectionCoverage, score: Float?,
                      kind: Kind = Kind.TEXT, direction: Direction = Direction.INCOMING,
@@ -777,14 +826,21 @@ class ConversationDataTest {
             MessageEvidence("batch", 0, "visual", hashText("原始"), "m1", direction, "verified-direction",
                 kind, quality, "原始", text, f.time, null, coverage, score)
         assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.NONE, null).qualifiedText())
-        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, null).qualifiedText())
-        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.COMPLETE, 0.9f).qualifiedText())
-        assertNull(evidence(Quality.UNRESOLVED, ProjectionCoverage.PARTIAL, 0.9f).qualifiedText())
+        assertEquals("你好", evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, null).qualifiedText())
+        assertEquals("你好", evidence(Quality.PARTIAL, ProjectionCoverage.COMPLETE, 0.9f).qualifiedText())
+        assertEquals("你好", evidence(Quality.UNRESOLVED, ProjectionCoverage.PARTIAL, 0.9f).qualifiedText())
+        assertEquals("你好", evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0f).qualifiedText())
         assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0.9f, Kind.IMAGE).qualifiedText())
         assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0.9f,
             direction = Direction.UNKNOWN).qualifiedText())
-        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0.9f,
+        assertEquals("你好[表情/图形未识别]", evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0.9f,
             text = "你好[表情/图形未识别]").qualifiedText())
+        assertEquals("©™", evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, null,
+            text = "©™").qualifiedText())
+        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, null,
+            text = "你好\u0000").qualifiedText())
+        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, null,
+            text = "\uD800").qualifiedText())
     }
 
     @Test fun legacyHistoryRetainsRawAndProjectionButRequiresFreshAdmission() {

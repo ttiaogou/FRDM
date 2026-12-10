@@ -453,7 +453,7 @@ internal class PrivateMessagesBusiness(
                 if (!runtime.isPageCurrent(auth, page)) return false
                 val outcome = active.child.resultFor(active.owner)?.outcome ?: return false
                 if (receipt.status == ChildResult.Status.COMPLETED &&
-                    outcome in setOf(ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED)
+                    outcome in setOf(ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED, ConversationOutcome.NO_REPLY)
                 ) {
                     // A failed cleanup preserves the durable visit for later recovery.
                     val cleared = runCatching {
