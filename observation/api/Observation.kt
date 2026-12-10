@@ -164,9 +164,9 @@ data class ObservationFaultScene(
     val nodeStage: String? = null
 )
 
-/** The caller declares a scene request at the actual trigger time. The installed
- * process reader is the default; existing detached fault-point readers remain supported. */
-class ObservationFaultRequest(val occurredAtNanos: Long, val read: (() -> ObservationFaultScene)? = null)
+/** The trigger carries its actual time and, when needed, the exact screenshot context.
+ * Current nodes always use the installed independent reader. */
+class ObservationFaultRequest(val occurredAtNanos: Long, val readScreenshot: (() -> ObservationFaultScene)? = null)
 
 /** The only public event-write API. Submission never waits for persistence or a consumer. */
 class Observation internal constructor(
@@ -184,10 +184,9 @@ class Observation internal constructor(
         observeScene(record, ObservationFaultRequest(at), prePreserved = true)
     }
 
-    /** Process composition only: independent read-only image and current node sources.
-     * The optional node reader allows existing detached combined readers to retain their contract. */
+    /** Process composition only: independent read-only screenshot and current node sources. */
     @Synchronized fun installSceneSource(
-        nodeReader: ((com.freedom.observation.event.ObservationCorrelation, Long) -> ObservationFaultScene)? = null,
+        nodeReader: (com.freedom.observation.event.ObservationCorrelation, Long) -> ObservationFaultScene,
         reader: (com.freedom.observation.event.ObservationCorrelation, Long) -> ObservationFaultScene
     ) {
         check(sceneSource == null)
@@ -248,11 +247,12 @@ class Observation internal constructor(
         val parent = CompletableFuture<ObservationSubmission>()
         // Start the existing bounded capture path before touching the event queue.
         // The actual parent/incident is used only after the scene read completes.
-        captureScene(original, request, parent, prePreserved)
+        val busy = captureScene(original, request, parent, prePreserved)
         var result: ObservationSubmission = ObservationSubmission.Rejected(ObservationRejectReason.INTERNAL_FAILURE)
         try {
-            val record = if (prePreserved) original else
-                original.copy(attributes = original.attributes + ("scene_state" to "REQUESTED"))
+            val state = busy ?: if (prePreserved) null else "REQUESTED"
+            val record = if (state == null) original else
+                original.copy(attributes = original.attributes + ("scene_state" to state))
             result = pipeline.submit(record, captureRequested = true)
             return result
         } finally {
@@ -261,10 +261,10 @@ class Observation internal constructor(
     }
 
     private fun captureScene(original: ObservationRecord, request: ObservationFaultRequest,
-                             parent: CompletableFuture<ObservationSubmission>, prePreserved: Boolean) {
+                             parent: CompletableFuture<ObservationSubmission>, prePreserved: Boolean): String? {
         val correlation = original.correlation
         fun finish(scene: ObservationFaultScene?, missing: String, submission: ObservationSubmission,
-                   startedAt: Long? = null, readMillis: Long? = null, part: String? = null) {
+                   startedAt: Long, readMillis: Long, part: String) {
             val accepted = submission as? ObservationSubmission.Accepted
             // The actual captured content, not an occurrence counter, determines
             // evidence value. The existing bounded store owns retention and deduplication.
@@ -274,7 +274,7 @@ class Observation internal constructor(
                 "scene_state" to "FINISHED",
                 (if (prePreserved) "trigger_elapsed_ms" else "fault_elapsed_ms") to "ms${request.occurredAtNanos / 1_000_000L}"
             )
-            part?.let { attributes["scene_part"] = it }
+            attributes["scene_part"] = part
             if (accepted != null) {
                 attributes[if (prePreserved) "trigger_seq" else "fault_seq"] = "seq${accepted.sequence}"
             } else {
@@ -285,7 +285,7 @@ class Observation internal constructor(
             }
             val unknownEvent = original.eventType == "UNKNOWN_EVENT"
             if (unknownEvent) attributes["capture_trigger"] = "UNKNOWN_EVENT"
-            if (part != "SCREENSHOT") {
+            if (part == "NODES") {
                 scene?.nodeCapturedElapsedMillis?.let {
                     attributes["node_capture_elapsed_ms"] = "ms$it"
                     attributes["node_origin"] = if (scene.nodeCapturedLive) "ACTIVE_CAPTURE" else "PRIOR_SNAPSHOT"
@@ -305,25 +305,26 @@ class Observation internal constructor(
                     availability = AttachmentAvailability.NOT_AVAILABLE,
                     missingReason = if (bytes != null) "ATTACHMENT_BUDGET" else reason)
             }
-            if (part != "SCREENSHOT" && scene?.nodePartial == true)
+            if (part == "NODES" && scene?.nodePartial == true)
                 scene.nodeReason?.let { attributes["node_read"] = it }
             val image = scene?.image
             try {
-                val nodes = scene?.nodes?.let { runCatching { it() }.getOrNull() }
-                if (part != "SCREENSHOT") {
+                val nodes = scene?.nodes?.takeIf { part == "NODES" || image != null }
+                    ?.let { runCatching { it() }.getOrNull() }
+                if (part == "NODES") {
                     val nodeBytes = nodes?.let { runCatching { sceneNodes(it) }.getOrNull() }
                     add("node-tree", "node-tree.json", "application/json", nodeBytes,
                         if (scene?.nodes != null) {
                             "NODE_ENCODING_FAILED"
                         } else scene?.nodeReason ?: missing)
                 }
-                if (part != "NODES" && unknownEvent && (scene?.priorNodes != null || scene?.nodes == null)) {
+                if (part == "SCREENSHOT" && unknownEvent && (scene?.priorNodes != null || scene?.nodes == null)) {
                     val prior = scene?.priorNodes
                     val priorBytes = prior?.let { runCatching { sceneNodes(it()) }.getOrNull() }
                     add("prior-node-tree", "prior-node-tree.json", "application/json", priorBytes,
                         if (prior != null) "NODE_ENCODING_FAILED" else "NO_PRIOR_SNAPSHOT")
                 }
-                if (part != "NODES") {
+                if (part == "SCREENSHOT") {
                     val maskNodes = nodes?.takeIf {
                         image != null && scene?.windowBounds == image.bounds &&
                             scene.capturedRevision != null && scene.capturedRevision == scene.finishedRevision
@@ -362,11 +363,9 @@ class Observation internal constructor(
             scene?.windowId?.let { attributes["captured_window"] = it.toString() }
             scene?.capturedRevision?.let { attributes["capture_start_revision"] = it.toString() }
             scene?.finishedRevision?.let { attributes["capture_end_revision"] = it.toString() }
-            val delay = scene?.captureDelayMillis ?: startedAt?.let {
-                ((it - request.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
-            }
-            delay?.let { attributes["capture_delay_ms"] = it.toString() }
-            readMillis?.let { attributes["capture_read_ms"] = it.toString() }
+            val delay = scene?.captureDelayMillis ?: ((startedAt - request.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
+            attributes["capture_delay_ms"] = delay.toString()
+            attributes["capture_read_ms"] = readMillis.toString()
             attributes["scene_relation"] = when {
                 scene?.windowId == null -> "NOT_CAPTURED"
                 scene.pageVersion != null -> "SAME_OBSERVED_REVISION"
@@ -383,7 +382,7 @@ class Observation internal constructor(
                     pageIdentity = scene?.pageVersion?.let { "page-$it" },
                     windowIdentity = scene?.windowId?.let { "window-$it" }),
                 attributes = attributes, attachments = attachments, attachmentContents = contents,
-                metric = readMillis?.let { ObservationMetric("capture_read_duration", it.toDouble(), "ms") },
+                metric = ObservationMetric("capture_read_duration", readMillis.toDouble(), "ms"),
                 // Ordinary evidence has its own rolling part. It is promoted only
                 // by a later, explicitly confirmed and attributable incident.
                 cycle = if (prePreserved || accepted == null) null else original.cycle?.copy(phase = ObservationCyclePhase.STEP)
@@ -395,7 +394,7 @@ class Observation internal constructor(
                 pipeline.recordSceneProcessingDrop()
         }
 
-        fun dispatch(worker: ThreadPoolExecutor, part: String?, read: () -> ObservationFaultScene?) {
+        fun dispatch(worker: ThreadPoolExecutor, part: String, read: () -> ObservationFaultScene?): Boolean {
             try {
                 worker.execute {
                     val startedAt = System.nanoTime()
@@ -410,6 +409,17 @@ class Observation internal constructor(
                         null
                     }
                     val readMillis = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0)
+                    // Missing evidence needs no encoding slot. Report it on this
+                    // capture worker, never on the producer that completes parent.
+                    if (scene?.image == null && (if (part == "NODES") scene?.nodes == null
+                            else original.eventType != "UNKNOWN_EVENT" || scene?.priorNodes == null)) {
+                        try {
+                            finish(scene, missing, parent.join(), startedAt, readMillis, part)
+                        } catch (_: Exception) {
+                            pipeline.recordSceneProcessingDrop()
+                        }
+                        return@execute
+                    }
                     try {
                         synchronized(evidenceAdmission) {
                             // Reserve capacity for confirmed faults without waiting
@@ -447,18 +457,25 @@ class Observation internal constructor(
                         finish(unavailable, reason, parent.join(), startedAt, readMillis, part)
                     }
                 }
+                return true
             } catch (_: RejectedExecutionException) {
-                parent.thenAccept { finish(null, "CAPTURE_BUSY", it, part = part) }
+                return false
             }
         }
 
         val imageReader = sceneSource
         val nodeReader = nodeSceneSource
-        dispatch(sceneWorker, if (nodeReader == null) null else "SCREENSHOT") {
-            request.read?.invoke() ?: imageReader?.invoke(correlation, request.occurredAtNanos)
+        val screenshot = dispatch(sceneWorker, "SCREENSHOT") {
+            request.readScreenshot?.invoke() ?: imageReader?.invoke(correlation, request.occurredAtNanos)
         }
-        if (nodeReader != null) {
-            dispatch(faultNodeWorker, "NODES") { nodeReader(correlation, request.occurredAtNanos) }
+        val nodes = dispatch(faultNodeWorker, "NODES") { nodeReader?.invoke(correlation, request.occurredAtNanos) }
+        // A busy lane did not read anything. Its missing reason belongs to the
+        // trigger itself, not a second fabricated capture event or queue entry.
+        return when {
+            !screenshot && !nodes -> "CAPTURE_BUSY_BOTH"
+            !screenshot -> "CAPTURE_BUSY_SCREENSHOT"
+            !nodes -> "CAPTURE_BUSY_NODES"
+            else -> null
         }
     }
 

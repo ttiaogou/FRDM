@@ -227,7 +227,8 @@ internal class ObservationIncidents {
             failure.stage, record.component, record.eventType, series,
             record.attributes["connection_generation"], record.attributes["configuration_generation"],
             record.correlation, sequence, wallTimeMillis, eventId, hasPrior,
-            record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY"), false, 0, false, sequence, 0, ArrayDeque()
+            record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY",
+                "CAPTURE_BUSY_SCREENSHOT", "CAPTURE_BUSY_NODES", "CAPTURE_BUSY_BOTH"), false, 0, false, sequence, 0, ArrayDeque()
         )
         val count = (item.count + 1).coerceAtMost(1_000_000)
         val result = when {
@@ -271,7 +272,6 @@ internal class ObservationIncidents {
         fun available(scene: ObservationEvent, id: String) =
             (id != "node-tree" || scene.attributes["node_read"] == null) &&
                 scene.attachments.any { it.attachmentId == id && it.availability == AttachmentAvailability.AVAILABLE }
-        if (available(event, "node-tree") && available(event, "screenshot")) return true
         val part = event.attributes["scene_part"] ?: return false
         val parent = event.correlation.parentEventId ?: return false
         val incident = event.incident?.incidentId ?: return false

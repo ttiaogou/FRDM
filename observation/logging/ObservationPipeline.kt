@@ -264,7 +264,8 @@ internal class ObservationPipeline(
                     record.eventType, record.result, record.reason, record.message,
                     record.correlation, record.stage,
                     (
-                        (if (!captureRequested && record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY") &&
+                        (if (!captureRequested && record.attributes["scene_state"] in setOf("REQUESTED", "CAPTURE_BUSY",
+                "CAPTURE_BUSY_SCREENSHOT", "CAPTURE_BUSY_NODES", "CAPTURE_BUSY_BOTH") &&
                             !preparedIncident.captureScene) record.attributes + ("scene_state" to "NOT_REQUESTED")
                         else record.attributes) + (
                             record.cycle?.let {
