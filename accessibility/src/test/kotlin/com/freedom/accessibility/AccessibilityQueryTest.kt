@@ -269,7 +269,7 @@ class AccessibilityQueryTest {
                 result.get())
             assertEquals(1L, physicalEnded.count)
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
-                admission.run { error("No second physical query") })
+                admission.run<Int> { error("No second physical query") })
             assertEquals(AccessibilityReadResult.Success(2),
                 admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(2) })
         } finally {
@@ -318,7 +318,7 @@ class AccessibilityQueryTest {
                 result.get())
             assertEquals(1L, ended.count)
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
-                admission.run { error("No second physical query") })
+                admission.run<Int> { error("No second physical query") })
         } finally {
             drain.countDown()
             caller.join(3000)
