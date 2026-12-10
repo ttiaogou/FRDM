@@ -65,6 +65,14 @@ internal class ObservationIncidents {
                 a.actionId != null && a.actionId == b.actionId
             else a.requestId != null && a.requestId == b.requestId)
 
+    private fun isPrepreservedTrigger(event: ObservationEvent): Boolean =
+        when (event.nature) {
+            ObservationNature.UNKNOWN, ObservationNature.ANOMALY -> true
+            // Historical records predate the unified nature.
+            null -> event.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT")
+            else -> false
+        }
+
     fun prepare(
         record: ObservationRecord,
         eventId: String,
@@ -93,11 +101,11 @@ internal class ObservationIncidents {
         // Explicit provenance only. Shared scope is context, not proven causality.
         val prePreserved = record.eventType == "PAGE_PREPRESERVED_SCENE"
         val causeEvent = if (prePreserved) {
-            // The original threshold remains the parent. A real, later fault
+            // The original non-fault trigger remains the parent. A real, later fault
             // may receive this late evidence only when its operation is proven.
             val trigger = prior.singleOrNull { event ->
                 event.eventId == record.correlation.parentEventId &&
-                    event.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT") &&
+                    isPrepreservedTrigger(event) &&
                     event.correlation.traceId == record.correlation.traceId &&
                     sameWaitOperation(event.correlation, record.correlation)
             }
@@ -204,7 +212,7 @@ internal class ObservationIncidents {
                 .asSequence()
                 .filter { previous ->
                     if (previous.attributes["trigger_rejection"] != null) return@filter false
-                    if (previous.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT", "PAGE_PREPRESERVED_SCENE"))
+                    if (isPrepreservedTrigger(previous) || previous.eventType == "PAGE_PREPRESERVED_SCENE")
                         return@filter sameWaitOperation(previous.correlation, record.correlation)
                     correlationKey(previous.correlation) == correlation ||
                         (record.cycle != null && record.correlation.taskId != null &&

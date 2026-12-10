@@ -1680,6 +1680,27 @@ class ObservationTest {
                 assertEquals(fault.incidentId, event.incident?.incidentId)
                 assertFalse(exact.captureScene)
                 assertEquals(1, pipeline.recent(0, 256).mapNotNull { it.incident?.incidentId }.distinct().size)
+
+                val second = origin.copy(requestId = "ocr-2")
+                val anomaly = pipeline.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                    "PAGE_ISSUE", ObservationResult.UNKNOWN, correlation = second)) as ObservationSubmission.Accepted
+                val unrelatedAnomaly = pipeline.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                    "PAGE_ISSUE", ObservationResult.UNKNOWN, correlation = second.copy(requestId = "ocr-other")))
+                    as ObservationSubmission.Accepted
+                val laterFault = pipeline.submit(ObservationRecord(ObservationLevel.WARN, "ocr.host",
+                    "OCR_CLIENT_REQUEST_FINISHED", ObservationResult.FAILURE, correlation = second,
+                    faultClass = ObservationFailureClass.UNKNOWN)) as ObservationSubmission.Accepted
+                fun lateAnomaly(parent: ObservationSubmission.Accepted, scope: ObservationCorrelation) =
+                    pipeline.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                        "PAGE_PREPRESERVED_SCENE", ObservationResult.UNKNOWN,
+                        correlation = scope.copy(parentEventId = parent.eventId),
+                        attributes = mapOf("scene_state" to "FINISHED", "trigger_seq" to "seq${parent.sequence}")),
+                        authorizedFaultEvidence = true) as ObservationSubmission.Accepted
+                assertNull(lateAnomaly(unrelatedAnomaly, second.copy(requestId = "ocr-other")).incidentId)
+                assertEquals(laterFault.incidentId, lateAnomaly(anomaly, second).incidentId)
+                val later = pipeline.recent(0, 256).single { it.eventId == laterFault.eventId }
+                assertTrue(anomaly.eventId in later.incident!!.evidenceEventIds)
+                assertFalse(unrelatedAnomaly.eventId in later.incident!!.evidenceEventIds)
                 assertEquals(ObservationRejectReason.INVALID_INPUT, (pipeline.submit(ObservationRecord(
                     ObservationLevel.INFO, "observation.wait", "PAGE_PREPRESERVED_SCENE",
                     ObservationResult.UNKNOWN, correlation = origin.copy(parentEventId = trigger.eventId)))
@@ -3119,7 +3140,7 @@ class ObservationTest {
 
     @Test fun onlyPersistedConfirmedNormalCycleReplacesPriorAcrossSessions() {
         val root = Files.createTempDirectory("obs-cycle-retention").toFile()
-        fun cycle(id: String, end: ObservationCyclePhase): String {
+        fun cycle(id: String, end: ObservationCyclePhase, nonFaultSteps: Boolean = false): String {
             val observation = Observation(root, FakeClock())
             for (phase in listOf(ObservationCyclePhase.START, ObservationCyclePhase.STEP, end)) {
                 val result = when (phase) {
@@ -3129,6 +3150,13 @@ class ObservationTest {
                 }
                 assertTrue(observation.submit(record().copy(result = result,
                     cycle = ObservationCycle("main_task", id, phase))).isAccepted())
+                if (nonFaultSteps && phase == ObservationCyclePhase.STEP) {
+                    for (nature in listOf(ObservationNature.UNKNOWN, ObservationNature.ANOMALY)) {
+                        assertTrue(observation.submit(record().copy(eventType = "page.observation",
+                            result = ObservationResult.UNKNOWN, nonFaultNature = nature,
+                            cycle = ObservationCycle("main_task", id, ObservationCyclePhase.STEP))).isAccepted())
+                    }
+                }
             }
             observation.close()
             assertTrue(observation.awaitTermination())
@@ -3141,15 +3169,21 @@ class ObservationTest {
         val firstBytes = firstFile.readBytes()
         cycle("cancelled", ObservationCyclePhase.ABORT)
         assertArrayEquals(firstBytes, firstFile.readBytes())
-        cycle("deferred", ObservationCyclePhase.DEFERRED)
+        cycle("deferred", ObservationCyclePhase.DEFERRED, nonFaultSteps = true)
         assertArrayEquals(firstBytes, firstFile.readBytes())
-        val next = cycle("next", ObservationCyclePhase.COMPLETE)
+        val next = cycle("next", ObservationCyclePhase.COMPLETE, nonFaultSteps = true)
         assertFalse(firstFile.exists())
         assertTrue(retainedEvents(firstDirectory).isEmpty())
-        val retained = retainedEvents(File(root, "sessions/$next"))
+        val retained = partFiles(root, next).single { it.name.substringAfter("--").startsWith("done-") }
+            .readLines().map(ObservationCodec::decode)
         assertEquals(3, retained.size)
         assertEquals("VALID", retained.last().attributes["obs_cycle_commit"])
         assertEquals("next", retained.last().attributes["obs_cycle_id"])
+        val separate = retainedEvents(File(root, "sessions/$next")).filter {
+            it.nature in setOf(ObservationNature.UNKNOWN, ObservationNature.ANOMALY)
+        }
+        assertEquals(setOf(ObservationNature.UNKNOWN, ObservationNature.ANOMALY), separate.map { it.nature }.toSet())
+        assertTrue(separate.all { it.incident == null })
         root.deleteRecursively()
     }
 

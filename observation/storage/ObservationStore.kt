@@ -646,6 +646,14 @@ internal class ObservationStore(
         val key = cycleKey(event) ?: return
         val track = activeCycles[key] ?: return
         val phase = event.attributes["obs_cycle_phase"]
+        // A separately archived non-fault step is not a missing normal step.
+        // Only the source's actual terminal outcome determines completion;
+        // a failed write or admission still invalidates the sample.
+        if (phase == "STEP" && event.incident == null &&
+            event.nature in setOf(ObservationNature.UNKNOWN, ObservationNature.ANOMALY)) {
+            track.valid = track.valid && written && event.attributes["obs_cycle_admission"] == "CLEAN"
+            return
+        }
         track.valid = track.valid &&
             written &&
             isNormal(event) &&
