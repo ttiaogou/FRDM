@@ -163,6 +163,15 @@ internal class PersonalDynamicTransaction(
             ?.takeIf { runtime.isPageCurrent(auth, it) }
         if (page == null || !sourceMatches(page)) {
             time.pause(clock())
+            if (page != null && origin(page)) {
+                // A verified return to the original profile is an interrupted visit,
+                // not an unknown page or a successful reading round.
+                val returned = nav.confirmed(auth, page) {
+                    origin(it) && !sourceMatches(it)
+                } ?: return
+                runtime.completeChild(auth, returned.version,
+                    ChildResult(ChildResult.Status.FAILED, true, "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
+            }
             return
         }
         if (detailAuth != null) {

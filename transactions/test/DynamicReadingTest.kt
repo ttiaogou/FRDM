@@ -629,6 +629,8 @@ class DynamicReadingTest {
         var blockEntry = false
         var entryMissingSamples = 0
         var unknownPage = false
+        var parentSamples = 0
+        var blockCurrent = false
         var rejectChild = false
         var grants = 0
         var outcome: ChildResult? = null
@@ -649,7 +651,11 @@ class DynamicReadingTest {
         fun page(): PageSnapshot {
             val blocked = blockEntry || entryMissingSamples > 0
             if (entryMissingSamples > 0) entryMissingSamples--
-            val root = profileSnapshot("动态18", selected).nodes.transform { node ->
+            val observedSelected = if (parentSamples > 0) {
+                parentSamples--
+                false
+            } else selected
+            val root = profileSnapshot("动态18", observedSelected).nodes.transform { node ->
                 if (node.isList()) {
                     when {
                         hideList -> node.copyNode(visible = false)
@@ -669,7 +675,7 @@ class DynamicReadingTest {
             arrayOf(PublicRuntime::class.java)) { _, method, args ->
             when (method.name) {
                 "isCurrent" -> outcome == null && args[0] === (detailAuth ?: auth)
-                "isPageCurrent" -> outcome == null && args[0] === (detailAuth ?: auth) && args[1] === currentPage
+                "isPageCurrent" -> !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) && args[1] === currentPage
                 "refreshPage" -> AccessibilityReadResult.Success(page().also { currentPage = it })
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "submitAction" -> {
@@ -896,6 +902,39 @@ class DynamicReadingTest {
         check(!h.selected && h.swipes() == 0 && h.grants == 0)
         check(h.requests.size == 2)
         check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+    }
+
+    @Test fun personalUnexpectedParentReturnsFailureOnlyAfterPhysicalDrain() {
+        val h = PersonalHarness(ListReadingAction.SWIPE)
+        h.advance()
+        check(h.selected && h.outcome == null)
+        val submitted = h.requests.size
+        h.selected = false
+        h.blockCurrent = true
+        h.advance()
+        check(h.outcome == null && h.requests.size == submitted)
+        h.blockCurrent = false
+        h.advance()
+        check(h.outcome == ChildResult(ChildResult.Status.FAILED, true,
+            "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
+        check(h.requests.size == submitted && h.grants == 0 && h.faults.isEmpty())
+    }
+
+    @Test fun personalUnknownOrTransientParentDoesNotEndVisit() {
+        val h = PersonalHarness(ListReadingAction.SWIPE)
+        h.advance()
+        check(h.selected && h.outcome == null)
+        val submitted = h.requests.size
+        h.unknownPage = true
+        h.advance()
+        check(h.outcome == null && h.requests.size == submitted)
+        h.unknownPage = false
+        h.parentSamples = 1
+        h.advance()
+        check(h.outcome == null && h.requests.size == submitted && h.selected)
+        h.firstDue()
+        h.advance()
+        check(h.swipes() == 1 && h.outcome == null)
     }
 
     @Test fun personalListBudgetIsLogarithmic() {

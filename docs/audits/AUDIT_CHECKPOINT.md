@@ -1,5 +1,11 @@
 # Main 检查点
 
+## P4-06 错误页面与异常事务退出（局部候选 CI_PENDING / 设备 NOT_RUN）
+- 基线 P4-05 638f51cc059d124982b4c9e785ebb921c82e0725 CI48595202455 success；Main 14f5d40cef5fc809b8e5c41c91add591406ee7ee，后续统一整合。AGENTS、00及02/03/04/05/06/07/11/13/14/15、业务回归与持续治理规则已完整读取。
+- 已确认 PersonalDynamicTransaction.execute 已建立 plan 后遇原父资料页，旧分支仅暂停活跃时钟；复用 Navigation.confirmed 的新鲜同窗独占父页证据及 runtime.isPageCurrent/completeChild 的当前授权和物理排空保护，真实父页确认后 FAILED/returnedToParent=true，不提交返回手势，不计成功、不新增超时、状态或恢复机制。未知/暂态父页继续原重检。
+- DynamicReadingTransaction 已有真实源页异常失败收尾；ProfileTransaction 已有明确身份冲突与当前合法资料页返回；Nearby/Dynamic 根事务只使用已确认列表，runtime.handoffOnPage 对真实其他主业务入口撤销旧链，reconcileLocked 对服务/配置撤权，pendingAction 未排空限制动作及归还；非目标包返回 NOT_TARGET，保留受控等待。未知同应用页面与非预期已知但无法证明本次事务归属的子页没有安全自动返回合同；现有 completeChild(false) 不等于父权已真实归还，Nearby/Dynamic 回调要求 true。未知页面禁止写入及盲目 BACK；是否允许经过明确证据确认的异常整链延期/释放、何种页面可安全返回仍需用户决策及实际页面证据，不以任意时限或假成功解除占权。P4-06 尚未整体核销。
+- 现有 B03 DynamicReadingTest 新增 personalUnexpectedParentReturnsFailureOnlyAfterPhysicalDrain、personalUnknownOrTransientParentDoesNotEndVisit；受控当前页/授权模型，非真实设备。原测试不删减。实际未知错误页、物理排空和返回设备行为 NOT_RUN；候选 CI_PENDING。
+
 ## P4-05 公共子事务入口与生命周期（候选 CI_PENDING / 设备 NOT_RUN）
 - P4-04候选5591ee203b7db3e150950e4cb9adf0b542c12995 CI48593245055 success；Main 14f5d40cef5fc809b8e5c41c91add591406ee7ee（并行观测成果保留，最终整合另验）。原已读规范保持不变；仅施工已授权子事务入口及归还。
 - PersonalDynamicTransaction入口tab或安全bounds暂缺、DynamicReadingTransaction入口regions为空时复用Navigation.confirmed已有确认；确认新鲜同窗口源页后再次取当前目标，恢复继续，仍不可用则本次局部FAILED并走原真实父页归还，目标变化null的原失败语义保留；未知页、查询失败、未排空动作不能据此核销。详情内部直接持有原Navigation及ActionStep代替仅转发的ComponentReturn；不改公共接口。
