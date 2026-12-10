@@ -160,33 +160,21 @@ class MessageEvidence(
             observedAtMillis, messageAtMillis, projectionCoverage, projectionConfidence
         )
 
-    /** Consume the parser's explicit projection, including punctuation-only text.
-     * Keep the stored-data validity/legacy admission checks; do not infer whether
-     * ordinary words are meaningful from their character categories. Reserved marker
-     * strings protect the existing historical format, not a second OCR classifier. */
+    /** Consume the admitted projection. Coverage NONE includes legacy rows without
+     * admission; direction and kind are upstream results, not reclassified here.
+     * Quality and confidence are diagnostics, never a second body admission gate.
+     * Bound stored context and reject malformed transport characters only. */
     fun qualifiedText(): String? =
         textProjection
             ?.takeIf {
                 projectionCoverage != ProjectionCoverage.NONE &&
-                    (
-                        quality == Quality.VERIFIED ||
-                            quality == Quality.PARTIAL &&
-                            projectionCoverage == ProjectionCoverage.PARTIAL &&
-                            projectionConfidence != null
-                    ) &&
                     kind == Kind.TEXT &&
                     direction != Direction.UNKNOWN &&
                     it.isNotBlank() &&
-                    it.none { c -> Character.isISOControl(c) && c != '\n' && c != '\t' } &&
                     it.codePoints().noneMatch { cp ->
-                        cp == 0xFFFC ||
-                            cp == 0xFFFD ||
-                            cp in 0xD800..0xDFFF ||
-                            Character.getType(cp) in setOf(Character.PRIVATE_USE.toInt(), Character.FORMAT.toInt()) ||
-                            cp in 0xFE0E..0xFE0F ||
-                            cp == 0x20E3
-                    } &&
-                    listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]").none(it::contains)
+                        cp in 0xD800..0xDFFF ||
+                            Character.isISOControl(cp) && cp != 10 && cp != 9
+                    }
             }?.take(2000)
             ?.let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
             ?.takeIf { it.isNotBlank() }

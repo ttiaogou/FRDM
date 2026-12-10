@@ -231,9 +231,7 @@ internal fun allUnreadNonText(rows: List<MessageEvidence>, unreadCount: Int?): B
         rows.all {
             it.direction == Direction.INCOMING &&
                 it.stableMessageId != null &&
-                it.kind in setOf(Kind.IMAGE, Kind.VOICE, Kind.VIDEO, Kind.EMOJI) &&
-                it.quality in setOf(Quality.NOT_TEXT, Quality.VERIFIED) &&
-                it.qualifiedText() == null
+                it.kind in setOf(Kind.IMAGE, Kind.VOICE, Kind.VIDEO, Kind.EMOJI)
         }
 
 /** Unknown count is not a license to use the entire history or an arbitrary tail.
@@ -246,8 +244,7 @@ internal fun previewIncoming(
     return rows.lastOrNull()?.takeIf {
         it.direction == Direction.INCOMING &&
             it.rawText == preview &&
-            (it.qualifiedText() != null ||
-                (it.kind == Kind.EMOJI && it.quality in setOf(Quality.NOT_TEXT, Quality.VERIFIED)))
+            (it.qualifiedText() != null || it.kind == Kind.EMOJI)
     }
 }
 

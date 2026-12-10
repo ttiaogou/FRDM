@@ -75,10 +75,8 @@ internal object ContentSeparation {
     private fun regionalText(tokens: List<MessageToken>): String? =
         textOf(tokens).takeIf { value ->
             tokens.isNotEmpty() &&
-                tokens.none { it.kind == TokenKind.PLACEHOLDER } &&
-                value.isNotBlank() &&
-                !(tokens.any { it.kind == TokenKind.EMOJI && '\u20E3' in it.value } &&
-                    value.codePoints().noneMatch { Character.isLetter(it) })
+                tokens.none { it.kind == TokenKind.UNKNOWN } &&
+                value.isNotBlank()
         }
 
     internal fun tokenize(value: String): List<MessageToken> =
@@ -86,7 +84,7 @@ internal object ContentSeparation {
             val kind = when (token.kind) {
                 ContentSemantics.Kind.TEXT, ContentSemantics.Kind.TEXT_LABEL -> TokenKind.TEXT
                 ContentSemantics.Kind.EMOJI -> TokenKind.EMOJI
-                ContentSemantics.Kind.GRAPHIC -> TokenKind.PLACEHOLDER
+                ContentSemantics.Kind.UNKNOWN -> TokenKind.UNKNOWN
             }
             MessageToken(kind, token.value)
         }
@@ -396,7 +394,7 @@ internal object ContentSeparation {
             if (detected.regions.isEmpty()) emptyList() else
                 listOf(
                     MessageToken(
-                        TokenKind.PLACEHOLDER, "", source = TokenSource.OCR_LINE,
+                        TokenKind.UNKNOWN, "", source = TokenSource.OCR_LINE,
                         verified = false, visualRegions = detected.regions
                     )
                 ),
@@ -417,7 +415,7 @@ internal object ContentSeparation {
             // shared result semantics; do not second-guess them from pixel color.
             val explicitMixed = original.any { it.kind == TokenKind.EMOJI } &&
                 original.any { it.kind == TokenKind.TEXT && it.value.isNotBlank() } &&
-                original.none { it.kind == TokenKind.PLACEHOLDER }
+                original.none { it.kind == TokenKind.UNKNOWN }
             val clean = original.isNotEmpty() &&
                 ((!detected.ambiguous && regions.isEmpty()) || emojiOnly || explicitMixed)
             // In a text-only region the engine's returned text is the source.
@@ -545,7 +543,7 @@ internal object ContentSeparation {
                             }
                             if (confirmed != null) {
                                 val marker = MessageToken(
-                                    TokenKind.PLACEHOLDER, "", index, line.box,
+                                    TokenKind.UNKNOWN, "", index, line.box,
                                     TokenSource.OCR_REGION, false, frozen(regions)
                                 )
                                 // Raw graphemes keep their original order and value. When a new
@@ -579,7 +577,7 @@ internal object ContentSeparation {
                     }
                 }
                 if (lineTokens.isEmpty()) lineTokens += MessageToken(
-                    TokenKind.PLACEHOLDER, line.text, index,
+                    TokenKind.UNKNOWN, line.text, index,
                     line.box, TokenSource.OCR_LINE, false, regions
                 )
             }
@@ -589,7 +587,7 @@ internal object ContentSeparation {
             val failure = when {
                 readFailed -> OcrFailure.RECOGNITION_FAILED
                 projection != null -> if (status == ProjectionStatus.COMPLETE) null else OcrFailure.AMBIGUOUS
-                clean && original.any { it.kind == TokenKind.PLACEHOLDER } -> OcrFailure.AMBIGUOUS
+                clean && original.any { it.kind == TokenKind.UNKNOWN } -> OcrFailure.AMBIGUOUS
                 clean -> OcrFailure.NON_TEXT
                 line.confidence < TEXT_CONFIDENCE -> OcrFailure.LOW_CONFIDENCE
                 else -> OcrFailure.AMBIGUOUS
@@ -698,7 +696,7 @@ internal object ContentSeparation {
             // evidence threshold. Ordinary text in the isolated region is OCR output.
             if ((colored && recognized.confidence < TEXT_CONFIDENCE) ||
                 tokens.isEmpty() ||
-                tokens.any { it.kind == TokenKind.PLACEHOLDER } ||
+                tokens.any { it.kind == TokenKind.UNKNOWN } ||
                 (
                     !colored &&
                         (

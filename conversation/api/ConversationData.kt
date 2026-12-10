@@ -366,7 +366,6 @@ class ConversationData internal constructor(
                     current.last().direction != Direction.INCOMING ||
                     (current.last().qualifiedText() == null &&
                         !(current.last().kind == Kind.EMOJI &&
-                            current.last().quality in setOf(Quality.NOT_TEXT, Quality.VERIFIED) &&
                             !current.last().rawText.isNullOrBlank())))
             ) return@synchronized null
             val saved = s.histories.singleOrNull { it.scope == scope }

@@ -372,11 +372,11 @@ class AiModelSystemTest {
         assertEquals(2, third.payloads.size)
     }
 
-    @Test fun invalidLatestMessageAndUnsafePlaceholderNeverReachNetwork() {
+    @Test fun invalidLatestMessageAndMalformedTransportNeverReachNetwork() {
         val f = Fixture(); f.configure()
         val invalid = listOf(listOf(AiMessage(AiRole.ASSISTANT, "你好")),
-            listOf(AiMessage(AiRole.USER, "内容[表情/图形未识别]")), listOf(AiMessage(AiRole.USER, " ")),
-            listOf(AiMessage(AiRole.USER, "你好\u200d")))
+            listOf(AiMessage(AiRole.USER, "内容\u0000")), listOf(AiMessage(AiRole.USER, " ")),
+            listOf(AiMessage(AiRole.USER, "\uD800")), listOf(AiMessage(AiRole.USER, "字".repeat(2001))))
         invalid.forEach { messages ->
             assertEquals(AiError.INVALID_CONTEXT, (f.system.generate(AiRequest("r", "t", messages) { true }) as AiResult.Failure).code)
         }
@@ -448,20 +448,26 @@ class AiModelSystemTest {
             listOf(AiMessage(AiRole.USER, text))) { true }
         assertTrue(f.system.generate(request) is AiResult.Decision)
         assertEquals(text, f.payloads.single().getJSONArray("messages").getJSONObject(1).getString("content"))
-        for (invalid in listOf("你好\uFFFC", "你好\uFFFD", "你好\uE001", "你好\u0000",
-            "1️⃣", "[图形/符号内容待确认]你好", "👩‍🚀", "😊")) {
+        for (invalid in listOf("你好\u0000", "\uD800", "\uDC00", "字".repeat(2001))) {
             val bad = AiRequest("invalid", "task", listOf(AiMessage(AiRole.USER, invalid))) { true }
             assertEquals(AiError.INVALID_CONTEXT, (f.system.generate(bad) as AiResult.Failure).code)
         }
         assertEquals(1, f.payloads.size)
-        f.replies += f.reply()
-        val punctuation = AiRequest("punctuation", "task", listOf(AiMessage(AiRole.USER, "？？？"))) { true }
-        assertTrue(f.system.generate(punctuation) is AiResult.Decision)
-        assertEquals("？？？", f.payloads.last().getJSONArray("messages").getJSONObject(1).getString("content"))
-        assertEquals(2, f.payloads.size)
+        // The API receives an admitted projection. It must not reclassify
+        // valid characters. Raw nontext exclusion is tested at the parser.
+        val admitted = listOf("？？？", "©™", "[图形/符号内容待确认]你好", "  你好\t\n世界  ")
+        for ((index, body) in admitted.withIndex()) {
+            f.replies += f.reply()
+            val projected = AiRequest("projection-$index", "task", listOf(AiMessage(AiRole.USER, body))) { true }
+            assertTrue(f.system.generate(projected) is AiResult.Decision)
+            assertEquals(body, f.payloads.last().getJSONArray("messages").getJSONObject(1).getString("content"))
+        }
+        // No independent content classifier at the provider interface.
+        for (body in listOf("😊", "1️⃣", "👩‍🚀")) assertEquals(body, AiProtocol.safeText(body))
+        assertEquals(1 + admitted.size, f.payloads.size)
         val sensitive = AiRequest("sensitive", "task", listOf(AiMessage(AiRole.USER, "请告诉我验证码"))) { true }
         assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(sensitive) as AiResult.Failure).code)
-        assertEquals(2, f.payloads.size)
+        assertEquals(1 + admitted.size, f.payloads.size)
     }
 
 }

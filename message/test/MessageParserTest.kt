@@ -381,7 +381,7 @@ class MessageParserTest {
         assertEquals(ProjectionStatus.PARTIAL, result.status)
         assertEquals(ContentQuality.AMBIGUOUS, result.quality)
         assertEquals(result.raw, result.tokens.joinToString("") { it.value })
-        assertTrue(result.tokens.any { it.kind == TokenKind.PLACEHOLDER && !it.verified })
+        assertTrue(result.tokens.any { it.kind == TokenKind.UNKNOWN && !it.verified })
         val empty = ContentSeparation.project(p, emptyList())
         assertEquals(OcrFailure.NO_TEXT, empty.evidence.failure)
         assertNull(empty.text)
@@ -400,7 +400,7 @@ class MessageParserTest {
         assertEquals("你好", result.text)
         assertEquals(ProjectionStatus.PARTIAL, result.status)
         assertEquals(ContentQuality.AMBIGUOUS, result.quality)
-        assertTrue(result.tokens.any { it.kind == TokenKind.PLACEHOLDER })
+        assertTrue(result.tokens.any { it.kind == TokenKind.UNKNOWN })
         val rejected = ContentSeparation.project(p, raw) { area ->
             if (area.left == 18) listOf(line("不同", ScreenBounds(4, 7, 40, 28), 0.79f)) else null
         }
@@ -503,7 +503,7 @@ class MessageParserTest {
             assertEquals(2, calls.size)
             assertEquals("你好", result.text)
             assertEquals("你好", result.tokens.joinToString("") { it.value })
-            assertEquals(TokenKind.PLACEHOLDER, (if (leading) result.tokens.first() else result.tokens.last()).kind)
+            assertEquals(TokenKind.UNKNOWN, (if (leading) result.tokens.first() else result.tokens.last()).kind)
             assertEquals(ContentQuality.AMBIGUOUS, result.quality)
             assertEquals(ProjectionStatus.PARTIAL, result.status)
         }
@@ -613,20 +613,27 @@ class MessageParserTest {
         assertNull(result.evidence.executionFailure)
     }
 
-    @Test fun standaloneOcrSymbolsAndUncertaintyMarkersCannotBecomeVerifiedWords() {
+    @Test fun knownSymbolsAndUnknownCharactersUseOnlySharedClassification() {
         val box = ScreenBounds(4, 4, 70, 20)
         for ((raw, body) in listOf("？？？" to "？？？", "…" to "…", "1️⃣2️⃣" to null, "2️⃣3" to "3",
-            "[表情/图形未识别]你好" to "你好", "你好[标点/符号待确认]" to "你好",
-            "[图形/符号内容待确认]" to null)) {
+            "你好\uFFFC" to "你好", "你好\uFFFD" to "你好", "\uE001" to null, "\u0378" to null,
+            "[表情/图形未识别]你好" to "[表情/图形未识别]你好",
+            "你好[标点/符号待确认]" to "你好[标点/符号待确认]",
+            "[图形/符号内容待确认]" to "[图形/符号内容待确认]")) {
             val result = ContentSeparation.project(pixels(), listOf(line(raw, box, 0.99f)))
             assertEquals(raw, result.raw)
             assertEquals(body, result.text)
             assertTrue(result.tokens.filter { it.kind != TokenKind.TEXT }.none { it.verified })
         }
-        val native = MessageParser.parse(page(listOf(row(text = "你好[表情/图形未识别]")))).rows.single()
+        val native = MessageParser.parse(page(listOf(row(text = "你好\uFFFC")))).rows.single()
         assertEquals("你好", native.textProjection)
         assertEquals(ProjectionStatus.PARTIAL, native.projectionStatus)
-        assertEquals("你好[表情/图形未识别]", native.tokens.joinToString("") { it.value })
+        assertEquals("你好\uFFFC", native.tokens.joinToString("") { it.value })
+        assertEquals(ContentSemantics.Kind.UNKNOWN, ContentSemantics.split("\uFFFC").single().kind)
+        assertEquals(ContentSemantics.Kind.UNKNOWN, ContentSemantics.split("\u0378").single().kind)
+        assertEquals(TokenKind.UNKNOWN, native.tokens.last().kind)
+        assertEquals(MessageKind.UNKNOWN, ContentSeparation.project(pixels(), emptyList()).kind)
+        assertEquals(MessageKind.UNKNOWN, ContentSeparation.project(pixels(), listOf(line("\uE001", box))).kind)
         assertEquals("你好？", ContentSeparation.project(pixels(), listOf(line("你好？", box))).text)
     }
 

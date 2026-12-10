@@ -59,8 +59,6 @@ internal object AiProtocol {
     private val incomingRisk = Regex("银行卡|转账|借贷|借钱|自残|自杀|伤害自己|威胁|勒索")
     private val draftRisk = Regex("卡号|转账给我|邮箱|手机号")
     private val credentialValue = Regex("""(?i)(?:[a-z0-9][a-z0-9_\-+/=]{3,127}|[0-9][0-9 -]{3,24})""")
-    // Legacy reserved input-format markers, not OCR result categories.
-    private val markers = listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]")
 
     private fun detectionText(text: String) = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
 
@@ -99,40 +97,16 @@ internal object AiProtocol {
             email.containsMatchIn(normalized)
     }
 
-    /** Validate the upstream text contract and normalize transport whitespace only.
-     * Message classification, Unicode labels and graphic removal belong to the parser.
-     * Invalid format is rejected, never silently repaired by a second parser. */
-    fun safeText(text: String): String? {
-        if (text.isBlank() || text.length > 2000 || markers.any(text::contains)) return null
-        if (text.codePoints().anyMatch { cp ->
-                (Character.isISOControl(cp) && cp != 10 && cp != 9) ||
+    /** Validate only transport format and size. The caller supplies the already
+     * admitted body; do not classify symbols, strip text or judge recognition. */
+    fun safeText(text: String): String? =
+        text.takeIf {
+            it.isNotBlank() && it.length <= 2000 &&
+                it.codePoints().noneMatch { cp ->
                     cp in 0xD800..0xDFFF ||
-                    cp == 0xFFFC ||
-                    cp == 0xFFFD ||
-                    Character.getType(cp) in setOf(Character.PRIVATE_USE.toInt(), Character.FORMAT.toInt()) ||
-                    cp in 0xFE0E..0xFE0F ||
-                    cp == 0x20E3
-            }
-        ) return null
-        val safe = text
-            .replace('\u00A0', ' ')
-            .replace(Regex("[\\t ]+"), " ")
-            .replace(Regex(" *\\n *"), "\n")
-            .trim()
-        // Keep the provider input contract against nontext-only payloads,
-        // but ordinary punctuation is valid conversational text, not a missing body.
-        return safe.takeIf { value ->
-            value.codePoints().anyMatch { cp ->
-                Character.isLetterOrDigit(cp) || Character.getType(cp) in setOf(
-                    Character.CONNECTOR_PUNCTUATION.toInt(), Character.DASH_PUNCTUATION.toInt(),
-                    Character.START_PUNCTUATION.toInt(), Character.END_PUNCTUATION.toInt(),
-                    Character.INITIAL_QUOTE_PUNCTUATION.toInt(), Character.FINAL_QUOTE_PUNCTUATION.toInt(),
-                    Character.OTHER_PUNCTUATION.toInt(), Character.MATH_SYMBOL.toInt(),
-                    Character.CURRENCY_SYMBOL.toInt()
-                )
-            }
+                        Character.isISOControl(cp) && cp != 10 && cp != 9
+                }
         }
-    }
 
     fun schema(mode: Mode): JSONObject {
         val properties = JSONObject().put(

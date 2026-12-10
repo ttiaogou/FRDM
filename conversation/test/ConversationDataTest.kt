@@ -539,14 +539,14 @@ class ConversationDataTest {
         val rows = (0..34).map { f.row(null, "字".repeat(2200), it) } +
             listOf(f.row(null, "部分", 35, quality = Quality.PARTIAL),
                 f.row(null, "通知", 36, kind = Kind.SYSTEM),
-                f.row(null, "文字\uFFFC", 37))
+                f.row(null, "文字\u0000", 37))
         val observed = f.data.reconcileLatest(f.scope, rows)!!
         val context = observed.context
         assertEquals(30, context.size)
         assertEquals(observed.rows[5].stableMessageId, context.first().stableMessageId)
         assertTrue(context.all { it.text.length == 2000 })
         assertEquals(38, f.saved().size)
-        assertNull(f.row(null, "你好\u200d", batch = "next").qualifiedText())
+        assertNull(f.row(null, "你好\u0000", batch = "next").qualifiedText())
         assertEquals("？？？", f.row(null, "？？？", batch = "next").qualifiedText())
     }
 
@@ -818,7 +818,7 @@ class ConversationDataTest {
         assertTrue(restored.claim(f.scope, "task").acquired)
     }
 
-    @Test fun partialCoverageDoesNotAuthorizeUnknownDirectionMediaOrMissingProof() {
+    @Test fun admittedProjectionDoesNotRejudgeQualityConfidenceOrCharacters() {
         val f = Fixture()
         fun evidence(quality: Quality, coverage: ProjectionCoverage, score: Float?,
                      kind: Kind = Kind.TEXT, direction: Direction = Direction.INCOMING,
@@ -826,14 +826,21 @@ class ConversationDataTest {
             MessageEvidence("batch", 0, "visual", hashText("原始"), "m1", direction, "verified-direction",
                 kind, quality, "原始", text, f.time, null, coverage, score)
         assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.NONE, null).qualifiedText())
-        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, null).qualifiedText())
-        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.COMPLETE, 0.9f).qualifiedText())
-        assertNull(evidence(Quality.UNRESOLVED, ProjectionCoverage.PARTIAL, 0.9f).qualifiedText())
+        assertEquals("你好", evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, null).qualifiedText())
+        assertEquals("你好", evidence(Quality.PARTIAL, ProjectionCoverage.COMPLETE, 0.9f).qualifiedText())
+        assertEquals("你好", evidence(Quality.UNRESOLVED, ProjectionCoverage.PARTIAL, 0.9f).qualifiedText())
+        assertEquals("你好", evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0f).qualifiedText())
         assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0.9f, Kind.IMAGE).qualifiedText())
         assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0.9f,
             direction = Direction.UNKNOWN).qualifiedText())
-        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0.9f,
+        assertEquals("你好[表情/图形未识别]", evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, 0.9f,
             text = "你好[表情/图形未识别]").qualifiedText())
+        assertEquals("©™", evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, null,
+            text = "©™").qualifiedText())
+        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, null,
+            text = "你好\u0000").qualifiedText())
+        assertNull(evidence(Quality.PARTIAL, ProjectionCoverage.PARTIAL, null,
+            text = "\uD800").qualifiedText())
     }
 
     @Test fun legacyHistoryRetainsRawAndProjectionButRequiresFreshAdmission() {

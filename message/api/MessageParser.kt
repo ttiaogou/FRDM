@@ -17,7 +17,7 @@ enum class MessageKind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, UNKNOWN }
 
 enum class ContentQuality { VERIFIED, UNEXPOSED, AMBIGUOUS, NOT_TEXT }
 
-enum class TokenKind { TEXT, EMOJI, PLACEHOLDER }
+enum class TokenKind { TEXT, EMOJI, UNKNOWN }
 
 enum class TokenSource { NODE, OCR_LINE, OCR_REGION }
 

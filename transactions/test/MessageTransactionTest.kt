@@ -153,6 +153,11 @@ class MessageTransactionTest {
         val failedOcr = MessageEvidence("batch", 4, "visual-4", messageHash(""), "failed",
             Direction.INCOMING, "same-root", Kind.UNKNOWN, Quality.UNRESOLVED, null, null, 1000L)
         assertSame(latest, unreadTrigger(listOf(old, media, latest, failedOcr)))
+        val admittedWithoutScore = MessageEvidence("batch", 5, "visual-5", messageHash("©™😊"), "admitted",
+            Direction.INCOMING, "same-root", Kind.TEXT, Quality.PARTIAL, "©™😊", "©™", 1000L,
+            null, ProjectionCoverage.PARTIAL, null)
+        assertSame(admittedWithoutScore, unreadTrigger(listOf(latest, failedOcr, admittedWithoutScore)))
+        assertEquals("©™", admittedWithoutScore.qualifiedText())
         assertFalse(allUnreadNonText(listOf(failedOcr), 1))
         assertFalse(allUnreadNonText(listOf(media, failedOcr), 2))
         assertFalse(allUnreadNonText(emptyList(), 1))

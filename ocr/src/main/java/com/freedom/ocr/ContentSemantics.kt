@@ -7,7 +7,7 @@ import java.util.regex.Pattern
 /**
  * Shared interpretation of detached recognized/native characters.
  * Recognition scores are engine facts, not proof of textual correctness.
- * A graphic without positive identity stays GRAPHIC; this is not a sticker recognizer.
+ * Content without a known classification stays UNKNOWN; this is not a sticker recognizer.
  *
  * TODO(real OCR evidence): verify actual emitted emoji/text-label characters,
  * empty results and misreads on image/sticker crops using future collected data.
@@ -15,7 +15,7 @@ import java.util.regex.Pattern
  * model's output repertoire, an image's identity or recognition accuracy.
  */
 object ContentSemantics {
-    enum class Kind { TEXT, TEXT_LABEL, EMOJI, GRAPHIC }
+    enum class Kind { TEXT, TEXT_LABEL, EMOJI, UNKNOWN }
 
     class Token internal constructor(
         val kind: Kind,
@@ -23,10 +23,7 @@ object ContentSemantics {
         val body: String?
     )
 
-    // Legacy reserved markers from the existing parser/data/provider contract.
-    // No active OCR producer was found; keep compatibility, do not synthesize them.
-    private val uncertaintyMarkers = listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]")
-    private val graphemes = Pattern.compile(uncertaintyMarkers.joinToString("|") { Pattern.quote(it) } + "|\\X")
+    private val graphemes = Pattern.compile("\\X")
 
     /** Standard text-bearing enclosed symbols only, never a label guessed from pixel color. */
     fun textLabel(cluster: String): String? {
@@ -122,8 +119,7 @@ object ContentSemantics {
                 cps.firstOrNull()?.let {
                     it in 0x30..0x39 || it == 0x23 || it == 0x2A
                 } == true
-            val uncertain = cluster in uncertaintyMarkers ||
-                cps.any {
+            val uncertain = cps.any {
                     it == 0xFFFD ||
                         it == 0xFFFC ||
                         it in 0xD800..0xDFFF ||
@@ -132,13 +128,14 @@ object ContentSemantics {
                 }
             val label = if (uncertain) null else textLabel(cluster)
             val kind = when {
-                uncertain -> Kind.GRAPHIC
+                uncertain -> Kind.UNKNOWN
                 label != null -> Kind.TEXT_LABEL
                 keycap || hasEmojiPresentation -> Kind.EMOJI
                 cps.any {
                     it == 0x20E3 || it == 0xFE0F ||
-                        Character.getType(it) == Character.FORMAT.toInt()
-                } -> Kind.GRAPHIC
+                        Character.getType(it) == Character.FORMAT.toInt() ||
+                        Character.getType(it) == Character.UNASSIGNED.toInt()
+                } -> Kind.UNKNOWN
                 else -> Kind.TEXT
             }
             tokens += Token(kind, cluster, when (kind) {

@@ -1,12 +1,14 @@
 # Main 检查点
 
-## MS-F01～07 最终职责与内容语义收敛（候选 CI_PENDING）
-- 初始 Main 96a2c95b5ee7d64ca9dba53fe8ab245ff6daabd5，当前 Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc，第四批整合保留第14分片。前三批 425d65f3、dc25c3b8、57ad79e5 独立 CI 48553477329、48555882151、48559148842 success；第四批 d84c8284 CI 48560732987 B05 CAPTURE_BUSY 断言失败；第五批补充基线 c4b26a9b7d2c85be499245f28e841b60ea01135a 全量 CI 48564969740 success，观测未改。
-- 用户确认仅统一已知返回结果，不进行表情/图片专项实测，未来按实际采集补充规律。MS-F01 原整段 Unicode 码块猜测替换为固定 Unicode 15.1 Emoji/Emoji_Presentation 精确属性（来源 unicode-org/unicodetools 的 unicodetools/data/ucd/15.1.0/emoji/emoji-data.txt，blob 0ba10e9ce4c9ac4c0abc9116aa527f4ade2fbe68；对应 Unicode UTS #51，属于字符标准，不是 OCR 模型实际输出证据）；保留文字型字符既有标准转换、文本表示选择符不充当正文。三个遗留字符串在当前搜索发现解析、数据、AI输入保护及测试引用，未见活跃OCR生产者；作为已存在的兼容/防污染契约保留，不新增生产或视为实际输出类别。
-- MS-F02：实际返回的明确表情加文字由公共语义直接分离，不再因像素颜色进入附加识别；保留原未知图形重叠的空间证据、修改初始OCR原文的安全条件和发送回读保护，不宣称掌握真实混合输出规律。MS-F06 在 ContentSemantics.kt、ContentSeparation.kt 原处注释未来采集验证事项；成功空输出只表示未返回文字，执行失败仍独立，不推断表情包。
-- MS-F03/F05：数据层原质量/覆盖及历史合法格式约束保留；核实 AI 唯一生产调用点为公共消息事务，发现模型输入原字母数字门槛仍拦普通标点，原位准入标点/数学/货币字符，同时保留原纯非文本直接接口、非法字符、保留字符串、隐私及安全协议保护；AI 独立接口仍有对其他仅符号输入的限制，未跨模块引入OCR依赖。无数字未读原始预览精确匹配实际最新入站且已有正文时直接使用其投影，不再次比较清理后的正文等于原始预览；仍拒绝不一致、无正文及身份不明。F04 已有非消息槽、局部正向路径预算等保护继续生效；不凭缺乏真实节点证据的假设缩窄同根头像及时间归属规则。
-- 现有 B07、AI及消息事务测试补充 Unicode 标准反例、显式混合输入不复认、模型传输标点、精确混合预览与不匹配反例、纯非文本不触发；测试使用合成返回和原夹具，不冒充真实 OCR/真机。不降低发送、历史身份、授权、隐私或架构保护。
-- 本批不新增文件/模块/识别器/采集机制，不改观测、正式workflow、规范及 Main；剩余未知图片、表情和混合识别规律不是本次收敛门槛，真实草稿设备验收仍 NOT_RUN。候选 CI_PENDING，MSG-02 不核销，不正式交付APK。
+## 消息内容语义第七批：唯一裁决权闭环（候选 CI_PENDING）
+- 初始 Main 96a2c95b5ee7d64ca9dba53fe8ab245ff6daabd5；当前 Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc，第14分片保留。前三批 CI 48553477329、48555882151、48559148842 success；第四批 CI 48560732987 B05 CAPTURE_BUSY 失败，第五批 c4b26a9b CI 48564969740 success，第六批 ab74a05ad2e3c95cbd47fbe8378dfe197677df2f CI 48572889867 success。第七批以其为基线，在 work/ms-message-semantics-20261210 原处闭环。
+- 用户授权：上游一次分类和投影，下游直接消费，不允许重复语义裁决；未知归 UNKNOWN，原有真实图片/表情输出待未来采集，不开展专项测试，不增加识别器或观测机制。
+- 已核实 Main 搜索与候选相关源码：三个旧文字占位符仅在分类、拒绝与测试引用，未发现活跃生产者，也无已取得真实历史样本证明必须保留。因此退役三处生产规则，字面内容按实际返回字符处理，不合成描述文字。原持久化 v9 与旧版本兼容、v1/2 无准入覆盖的历史保护保持。未读取用户真机存储，不能证明历史从未包含旧标记；不新增迁移机制。
+- 公共 ContentSemantics.Kind.UNKNOWN 及 message.TokenKind.UNKNOWN 统一未知，未分配字符不默认正文；保留 Unicode 15.1 Emoji/Emoji_Presentation 标准属性与文字型字符转换，已知表情/原始无文字和OCR失败的类型及原因分离。已知图片由正向结构确定，不从空结果推断。混合像素空间分离遗留保护保留，取消独立区域文本的额外 keycap/字母条件；未来真实引擎输出注释保留，不扩展空间推断。
+- ConversationModels.qualifiedText 直接消费上游明确 TEXT 及非 NONE 投影覆盖，退役 Quality/置信度存在/字符语义/占位字符串准入；保留方向、上下文2000字上限、非空及非法控制/代理字符保护，质量分数仍作为诊断及独立身份对齐事实。公共消息事务与数据精确预览按原始内容和已提供类别/投影消费，已知非文本正常结束不再叠加质量门槛；未知方向、稳定身份、真实未读边界、发前发后回读/哈希、去重及操作授权不变。
+- AI唯一生产调用者为公共消息事务；AiProtocol.safeText 只校验非空、容量与非法控制/代理字符，不再自行判断字母/数字/符号类别、表情、占位符或归一化正文空白；原隐私过滤/脱敏、风险判断、请求/响应协议、安全及模型调用状态均保留。直接接口不再作为非文本分类器，原有相关断言迁移到消息解析/事务隔离测试；实际 AI 调用输入仍为已准入文字投影。
+- 测试登记改名映射：standaloneOcrSymbolsAndUncertaintyMarkersCannotBecomeVerifiedWords → knownSymbolsAndUnknownCharactersUseOnlySharedClassification（保留已知非文本排除、未知字符、混合保留文字，旧字面标记不特殊处理）；partialCoverageDoesNotAuthorizeUnknownDirectionMediaOrMissingProof → admittedProjectionDoesNotRejudgeQualityConfidenceOrCharacters（保留无准入、方向、非文本与真实格式拒绝，明确允许已准入无分数及不同质量）；invalidLatestMessageAndUnsafePlaceholderNeverReachNetwork → invalidLatestMessageAndMalformedTransportNeverReachNetwork（保留角色、空、非法控制、代理字符及容量负例）；原 parserAdmittedTextIsNotReinterpretedAndPrivacyChecksRemainAtProviderBoundary 强化实际请求透明消费和隐私负例；原消息未读测试补充无分数投影。保留全部测试归属及其他保护，无新文件；自动化为合成组件回归，不冒充真机OCR。
+- 本批不新增模块、依赖、生产文件、识别器或采集，不修改观测/规范/Main/正式 workflow。候选 CI_PENDING、真机 NOT_RUN、真实图文输出规律待后续采集，MSG-02 不核销，不正式交付APK。
 
 ## OBS 主分支 CI 回归修复（候选 CI_PASS / T14_PASS；Main CI 待复验）
 - Main 基线 a0f36b6536b3d90cb8054cf4b28d39574f3d57de，CI 48532527491 行为组149103329082：87项观测测试中1项失败，blockedEvidenceProcessingDoesNotDelayCaptureAndPressureIsReported 第1130行采集开始latch超时；架构、双APK通过，发布跳过。上次候选CI成功不能替代本次失败。
