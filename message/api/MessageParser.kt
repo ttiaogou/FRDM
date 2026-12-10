@@ -13,7 +13,7 @@ enum class MessageDirection { INCOMING, OUTGOING, UNKNOWN }
 
 enum class DirectionEvidence { SAME_ROOT_AVATAR, AMBIGUOUS }
 
-enum class MessageKind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, SYSTEM, UNKNOWN }
+enum class MessageKind { TEXT, EMOJI, IMAGE, VOICE, VIDEO, UNKNOWN }
 
 enum class ContentQuality { VERIFIED, UNEXPOSED, AMBIGUOUS, NOT_TEXT }
 
@@ -39,8 +39,8 @@ enum class OcrFailure {
     NON_TEXT
 }
 
-/** AUXILIARY is a fully observed row with no positive message payload; never a message. */
-enum class RowStatus { CONFIRMED, UNKNOWN_DIRECTION, UNRESOLVED, OCR_REQUIRED, AUXILIARY }
+/** Only positively admitted message structures have a row status. */
+enum class RowStatus { CONFIRMED, UNKNOWN_DIRECTION, UNRESOLVED, OCR_REQUIRED }
 
 enum class ObservationStatus { COMPLETE, PARTIAL, OCR_REQUIRED, NOT_CHAT, NO_UNIQUE_LIST, TRUNCATED, STALE }
 
@@ -130,7 +130,7 @@ class MessageRow internal constructor(
     val projectionStatus: ProjectionStatus = if (textProjection == null) ProjectionStatus.NONE else ProjectionStatus.COMPLETE,
     val ocrEvidence: MessageOcrEvidence? = null,
     /** Proven row structure/ownership, independent of whether its body text can be read. */
-    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED, RowStatus.AUXILIARY),
+    val structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED),
     /** Transient exact pixel evidence; never a permanent message identity or persisted history. */
     internal val cropDigest: String? = null
 ) {

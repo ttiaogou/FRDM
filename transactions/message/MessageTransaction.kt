@@ -171,7 +171,7 @@ internal fun continuationProjection(rows: List<MessageEvidence>): String =
         }
     )
 
-/** Map parser-owned evidence; exclude only known auxiliary/system rows.
+/** Map the parser's positively admitted message rows.
  * A row-local unknown direction cuts off earlier history, but not a proven later suffix.
  * Whole-page truncation, stale snapshots and unproven structures are still rejected. */
 internal fun bindObservation(
@@ -192,7 +192,7 @@ internal fun bindObservation(
         ) ||
         observed.ocrStatus == OcrBatchStatus.STALE
     ) return null
-    val rows = observed.rows.filter { it.status != RowStatus.AUXILIARY && it.kind != MessageKind.SYSTEM }
+    val rows = observed.rows
     val uncertain = rows.indexOfLast { it.direction == MessageDirection.UNKNOWN || !it.structureConfirmed }
     val suffix = rows.drop(uncertain + 1)
     if (rows.isNotEmpty() && suffix.isEmpty()) return null

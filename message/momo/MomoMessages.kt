@@ -7,6 +7,7 @@ import com.freedom.message.separation.ContentSeparation
 import com.freedom.runtime.api.PageSnapshot
 import java.security.MessageDigest
 import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.Locale
 
 /** Momo-specific detached evidence only. No platform entry or retained observation state. */
@@ -19,10 +20,6 @@ internal object MomoMessages {
     private const val GALLERY = "message_editor_gallery"
     private const val EDITOR = "message_ed_msgeditor"
     private const val BODY = "message_tv_layouttextview"
-    private val ignored = setOf(
-        "message_tv_timestamp", "message_tv_noticemessage", "tv_show", "rd_tv_show",
-        "tv_tips", "tv_desc", "tv_loading_tips"
-    )
     private val payloadLayouts = setOf(
         "message_layout_leftcontainer", "message_layout_rightcontainer",
         CONTAINER, "message_bubble"
@@ -32,7 +29,6 @@ internal object MomoMessages {
         MessageKind.VOICE to setOf("msg_voice", "message_voice", "voice_wave", "audio_message"),
         MessageKind.VIDEO to setOf("msg_video", "message_video", "video_content")
     )
-    private val mediaIds = media.values.flatten().toSet()
     private const val INCOMING_AVATAR = "message_iv_avatar_container"
     private const val OUTGOING_AVATAR = "message_layout_avatarcontainer"
 
@@ -80,10 +76,7 @@ internal object MomoMessages {
 
     private fun <T> frozen(v: List<T>): List<T> = Collections.unmodifiableList(ArrayList(v))
 
-    private fun scan(
-        root: NodeSnapshot,
-        limit: Int? = null
-    ): Scan {
+    private fun scan(root: NodeSnapshot): Scan {
         val output = ArrayList<Entry>()
         var complete = true
 
@@ -91,17 +84,9 @@ internal object MomoMessages {
             node: NodeSnapshot,
             parents: List<NodeSnapshot>
         ) {
-            if (limit != null && (output.size >= limit || parents.size >= 32)) {
-                complete = false;
-                return
-            }
             output += Entry(node, parents)
             if (node.truncated) complete = false
             for (child in node.children) {
-                if (limit != null && output.size >= limit) {
-                    complete = false;
-                    break
-                }
                 visit(child, parents + node)
             }
         }
@@ -174,7 +159,16 @@ internal object MomoMessages {
             return result(true, ObservationStatus.NO_UNIQUE_LIST)
         val list = lists.single().node
         val slots = list.children.withIndex().filter { it.value.visibleToUser }
-        if (slots.size > 48) return result(true, ObservationStatus.TRUNCATED, list.bounds)
+        // Reuse the complete page scan. Only entries belonging to a visible list slot
+        // can reach the positive message-structure gate.
+        val bySlot = IdentityHashMap<NodeSnapshot, MutableList<Entry>>()
+        for (entry in all.entries) {
+            val listIndex = entry.parents.indexOfFirst { it === list }
+            if (listIndex < 0) continue
+            val parents = entry.parents.drop(listIndex + 1)
+            val slot = parents.firstOrNull() ?: entry.node
+            bySlot.getOrPut(slot) { ArrayList() }.add(Entry(entry.node, parents))
+        }
         val ordered = slots.sortedWith(
             compareBy<IndexedValue<NodeSnapshot>> { it.value.bounds.top }
                 .thenBy { it.value.bounds.bottom }
@@ -182,8 +176,11 @@ internal object MomoMessages {
         )
         val rows = ArrayList<MessageRow>()
         var previous: ScreenBounds? = null
-        for ((index, node) in ordered) {
-            rows += parseRow(index, node, list.bounds, previous)
+        for ((_, node) in ordered) {
+            val parsed = parseRow(rows.size, node, bySlot[node].orEmpty(), list.bounds, previous)
+                ?: continue
+            rows += parsed
+            if (rows.size > 48) return result(true, ObservationStatus.TRUNCATED, list.bounds)
             previous = node.bounds
         }
         val status = when {
@@ -198,18 +195,58 @@ internal object MomoMessages {
     private fun parseRow(
         index: Int,
         row: NodeSnapshot,
+        entries: List<Entry>,
         list: ScreenBounds,
         previous: ScreenBounds?
-    ): MessageRow {
-        val scanned = scan(row, 64)
-        val entries = scanned.entries
+    ): MessageRow? {
+        // A resource ID alone is not a message. Admit only a payload in its
+        // established message-root/content ancestry, including the existing
+        // exact missing-ID OCR structure. Do not classify other list slots.
+        fun rootPath(e: Entry): List<NodeSnapshot>? {
+            val nearest = e.parents.indexOfLast { resource(it) == ROOT }
+            return if (nearest < 0) null else e.parents.drop(nearest + 1)
+        }
+
+        fun layoutWrapper(n: NodeSnapshot) =
+            resource(n).isEmpty() &&
+                (cls(n, "LinearLayout") || cls(n, "RelativeLayout") || cls(n, "FrameLayout"))
+
+        fun payloadPath(parents: List<NodeSnapshot>): Boolean =
+            parents.firstOrNull()?.let(::resource) == CONTENT &&
+                parents.drop(1).all { resource(it) in payloadLayouts || layoutWrapper(it) }
+
+        val formal = entries.filter { it.id == BODY && rootPath(it)?.let(::payloadPath) == true }
+        val mediaBodies = entries.mapNotNull { e ->
+            val parents = rootPath(e) ?: return@mapNotNull null
+            if (!payloadPath(parents) || parents.none { resource(it) == CONTAINER }) return@mapNotNull null
+            val kind = media.entries.singleOrNull { e.id in it.value }?.key ?: return@mapNotNull null
+            e to kind
+        }
+        val supplemental = if (formal.isEmpty() && mediaBodies.isEmpty()) entries.filter { e ->
+            val chain = rootPath(e) ?: return@filter false
+            val ids = chain.map(::resource)
+            !e.node.clickable &&
+                cls(e.node, "TextView") &&
+                e.node.children.isEmpty() &&
+                ids.size >= 3 &&
+                ids[0] == CONTENT &&
+                ids[1] in setOf("message_layout_leftcontainer", "message_layout_rightcontainer") &&
+                ids[2] == CONTAINER &&
+                chain.drop(2).all { it.children.size == 1 && !it.clickable && !it.editable } &&
+                chain.drop(3).all(::layoutWrapper)
+        }.singleOrNull() else null
+        if (formal.isEmpty() && mediaBodies.isEmpty() && supplemental == null) return null
+
         val timestamp = entries
             .filter { it.id == "message_tv_timestamp" && visible(it) }
             .singleOrNull()
             ?.node
             ?.text
             ?.takeIf { it.length <= 80 }
-        val structure = entries.joinToString(";") { it.parents.size.toString() + ":" + it.id + ":" + it.node.className.orEmpty() }
+        val payloads = formal + mediaBodies.map { it.first } + listOfNotNull(supplemental)
+        val structure = payloads.joinToString(";") { entry ->
+            entry.trail.joinToString("/") { resource(it) + ":" + it.className.orEmpty() }
+        }
 
         fun build(
             kind: MessageKind,
@@ -227,7 +264,7 @@ internal object MomoMessages {
                     it.kind != TokenKind.TEXT
                 }
             ) ProjectionStatus.PARTIAL else ProjectionStatus.COMPLETE,
-            structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED, RowStatus.AUXILIARY)
+            structureConfirmed: Boolean = status in setOf(RowStatus.CONFIRMED, RowStatus.OCR_REQUIRED)
         ): MessageRow {
             // Text and following rows are excluded from the visual identity. Geometry is provisional.
             val identity = digest(
@@ -244,21 +281,10 @@ internal object MomoMessages {
         }
 
         fun unresolved() = build(MessageKind.UNKNOWN, RowStatus.UNRESOLVED, ContentQuality.AMBIGUOUS)
-        if (!scanned.complete || !contains(list, row.bounds)) return unresolved()
+        // Resource and geometry checks apply to actual message candidates only.
+        if (entries.size > 64 || entries.any { it.parents.size >= 32 } || !contains(list, row.bounds))
+            return unresolved()
         val roots = entries.filter { it.id == ROOT }
-        val notice = entries.filter { it.id == "message_tv_noticemessage" && visible(it) }
-
-        fun nonMessage() = build(MessageKind.UNKNOWN, RowStatus.AUXILIARY, ContentQuality.NOT_TEXT)
-        if (roots.isEmpty()) {
-            // A complete row without positive payload evidence is outside the message sequence.
-            // A misplaced formal payload is unresolved, not proof of a non-message.
-            if (entries.any { it.id == BODY || it.id in mediaIds } || notice.size > 1) return unresolved()
-            if (notice.size == 1) return build(
-                MessageKind.SYSTEM, RowStatus.CONFIRMED, ContentQuality.NOT_TEXT,
-                raw = notice.single().node.text
-            )
-            return nonMessage()
-        }
         val root = roots.singleOrNull()?.node?.takeIf {
             cls(it, "RelativeLayout") &&
                 it.visibleToUser &&
@@ -271,78 +297,12 @@ internal object MomoMessages {
             return e.parents.drop(nearest + 1)
         }
 
-        fun bodyBranch(e: Entry): List<NodeSnapshot>? {
-            val parents = scoped(e) ?: return null
-            val ids = parents.map(::resource)
-            if (CONTENT !in ids ||
-                ids.any { it in ignored } ||
-                !visible(e) ||
-                !contains(root.bounds, e.node.bounds)
-            ) return null
-            return parents
-        }
-
-        // Positive payload ancestry: named message layouts or anonymous layout wrappers.
-        // An arbitrary presentation branch does not become a message by exposing media or text.
-        fun payloadPath(parents: List<NodeSnapshot>): Boolean {
-            val ids = parents.map(::resource)
-            return ids.firstOrNull() == CONTENT &&
-                parents.drop(1).all {
-                    resource(it) in payloadLayouts ||
-                        resource(it).isEmpty() &&
-                        (cls(it, "LinearLayout") || cls(it, "RelativeLayout") || cls(it, "FrameLayout"))
-                }
-        }
-
-        fun payloadBranch(e: Entry) = bodyBranch(e)?.takeIf(::payloadPath)
-        val formal = entries.filter { it.id == BODY && payloadBranch(it) != null }
-        val mediaBodies = entries.mapNotNull { e ->
-            val parents = payloadBranch(e) ?: return@mapNotNull null
-            if (parents.none { resource(it) == CONTAINER }) return@mapNotNull null
-            val kind = media.entries.singleOrNull { e.id in it.value }?.key ?: return@mapNotNull null
-            e to kind
-        }
-        val possibleBody = entries.any { e ->
-            e.id == BODY ||
-                e.id in mediaIds &&
-                (
-                    scoped(e)?.let { parents ->
-                        // Misplaced media without a content ancestor is unresolved; media decoration
-                        // under a distinct presentation branch is not a positive message payload.
-                        parents.none { resource(it) == CONTENT } || payloadPath(parents)
-                    } != false
-                )
-        }
-        if (notice.isNotEmpty() && (possibleBody || notice.size > 1)) return unresolved()
-        if (notice.size == 1) return build(
-            MessageKind.SYSTEM, RowStatus.CONFIRMED, ContentQuality.NOT_TEXT,
-            raw = notice.single().node.text
-        )
         if (formal.size + mediaBodies.size > 1) return unresolved()
-        // Missing-ID OCR fallback: exactly one leaf at the end of the established payload chain.
-        // A nonformal label is never admitted as native conversation text.
-        val supplemental = if (formal.isEmpty() && mediaBodies.isEmpty()) entries
-            .filter { e ->
-                val chain = bodyBranch(e) ?: return@filter false
-                val ids = chain.map(::resource)
-                !e.node.clickable &&
-                    cls(e.node, "TextView") &&
-                    e.node.children.isEmpty() &&
-                    e.id !in ignored &&
-                    e.id != BODY &&
-                    ids.size >= 3 &&
-                    ids[0] == CONTENT &&
-                    ids[1] in setOf("message_layout_leftcontainer", "message_layout_rightcontainer") &&
-                    ids[2] == CONTAINER &&
-                    chain.drop(2).all { it.children.size == 1 && !it.clickable && !it.editable } &&
-                    chain.drop(3).all {
-                        resource(it).isEmpty() &&
-                            (cls(it, "LinearLayout") || cls(it, "RelativeLayout") || cls(it, "FrameLayout"))
-                    }
-            }.singleOrNull() else null
         val body = formal.singleOrNull() ?: mediaBodies.singleOrNull()?.first ?: supplemental
-            ?: return if (possibleBody) unresolved() else nonMessage()
-        val ancestors = bodyBranch(body) ?: return unresolved()
+            ?: return unresolved()
+        val ancestors = scoped(body)?.takeIf {
+            visible(body) && contains(root.bounds, body.node.bounds)
+        } ?: return unresolved()
         // Geometry belongs to crop selection only, never to sender identity.
         val bubble = ancestors
             .map { it.bounds }
@@ -372,10 +332,12 @@ internal object MomoMessages {
         // Read the formal container or its proven noninteractive descendant, never a sibling label.
         val textEvidence = if (supplemental != null) emptyList() else entries
             .filter { e ->
-                (e.node === body.node || body.node in e.parents) &&
-                    bodyBranch(e) != null &&
-                    e.id !in ignored &&
-                    (e.node === body.node || (!e.node.clickable && cls(e.node, "TextView") && e.node.children.isEmpty()))
+                visible(e) && contains(body.node.bounds, e.node.bounds) &&
+                    (e.node === body.node || (
+                        e.parents.any { it === body.node } &&
+                            e.parents.drop(e.parents.indexOfFirst { it === body.node } + 1).all(::layoutWrapper) &&
+                            e.id.isEmpty() && !e.node.clickable && cls(e.node, "TextView") && e.node.children.isEmpty()
+                        ))
             }.mapNotNull { e ->
                 val value = e.node.text?.takeIf { it.isNotBlank() }
                     ?: e.node.contentDescription?.takeIf { cls(e.node, "TextView") && !e.node.clickable && it.isNotBlank() }

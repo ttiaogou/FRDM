@@ -112,11 +112,9 @@ class MessageParserTest {
         val b = node("message_tv_noticemessage", ScreenBounds(0, 260, 1000, 290), "android.widget.TextView", "你们已经成为好友")
         val r = MessageParser.parse(page(listOf(row(text = "发送"), a, b)))
         assertEquals(ObservationStatus.COMPLETE, r.status)
-        assertEquals(listOf(MessageKind.TEXT, MessageKind.UNKNOWN, MessageKind.SYSTEM), r.rows.map { it.kind })
-        assertEquals("发送", r.rows[0].textProjection)
-        assertEquals(RowStatus.AUXILIARY, r.rows[1].status)
-        assertEquals(MessageDirection.UNKNOWN, r.rows[2].direction)
-        assertNull(r.rows[2].textProjection)
+        assertEquals(listOf(MessageKind.TEXT), r.rows.map { it.kind })
+        assertEquals("发送", r.rows.single().textProjection)
+        assertEquals(0, r.rows.single().rowIndex)
     }
 
     @Test fun sameRootAvatarIsTheOnlyDirectionAuthority() {
@@ -178,12 +176,10 @@ class MessageParserTest {
         val outside = node("message_image", ScreenBounds(110, 330, 280, 380), "android.widget.ImageView")
         val r = MessageParser.parse(page(listOf(row(text = null, inner = listOf(image)),
             row(220, text = null, inner = listOf(presentation)), row(320, text = null, inner = emptyList(), extra = listOf(outside)))))
-        assertEquals(MessageKind.IMAGE, r.rows[0].kind)
-        assertEquals(MessageKind.UNKNOWN, r.rows[1].kind)
-        assertEquals(RowStatus.AUXILIARY, r.rows[1].status)
-        assertEquals(MessageKind.UNKNOWN, r.rows[2].kind)
-        assertEquals(RowStatus.UNRESOLVED, r.rows[2].status)
-        assertTrue(r.rows.all { it.textProjection == null })
+        assertEquals(ObservationStatus.COMPLETE, r.status)
+        assertEquals(MessageKind.IMAGE, r.rows.single().kind)
+        assertNull(r.rows.single().textProjection)
+        assertNull(r.rows.single().ocrRegion)
     }
 
     @Test fun missingTextCreatesBoundedScreenCropAndDoesNotFakeOcrResult() {
@@ -205,7 +201,7 @@ class MessageParserTest {
     @Test fun unverifiedBodyAliasesCannotAdmitNativeText() {
         for (id in listOf("message_text", "msg_text", "chat_content", "bubble_text")) {
             val ordinary = MessageParser.parse(page(listOf(row(text = "未经证明", id = id))))
-            assertNull(ordinary.rows.single().textProjection)
+            assertTrue(ordinary.rows.isEmpty())
             val structured = MessageParser.parse(page(listOf(row(text = "未经证明",
                 hint = "message_layout_rightcontainer", id = id))))
             val candidate = structured.rows.single()
@@ -415,9 +411,24 @@ class MessageParserTest {
             row(320, inner = listOf(game)), row(420, inner = listOf(unknown)), bare, row(620, text = "乙"))))
         assertEquals(ObservationStatus.COMPLETE, result.status)
         assertTrue(result.structureComplete)
-        assertTrue(result.rows.subList(1, 5).all { it.status == RowStatus.AUXILIARY &&
-            it.kind == MessageKind.UNKNOWN && it.textProjection == null && it.ocrRegion == null })
-        assertEquals(listOf("甲", "乙"), result.rows.filter { it.status == RowStatus.CONFIRMED }.map { it.textProjection })
+        assertEquals(listOf("甲", "乙"), result.rows.map { it.textProjection })
+        assertEquals(listOf(0, 1), result.rows.map { it.rowIndex })
+        val clean = MessageParser.parse(page(listOf(row(text = "甲"), row(620, text = "乙"))))
+        assertEquals(clean.rows.map { it.visualIdentity }, result.rows.map { it.visualIdentity })
+
+        // A large, clipped, unfamiliar non-message slot (even with a reused media ID)
+        // and more than 48 such slots must not consume the message budget.
+        val complex = node("new_card", ScreenBounds(0, 200, 1000, 910),
+            children = List(70) {
+                node("message_image", ScreenBounds(0, 230, 80, 280), "android.widget.ImageView")
+            })
+        val noisy = MessageParser.parse(page(listOf(row(text = "甲"), complex) +
+            List(55) { node("new_widget_$it", ScreenBounds(0, 300, 1000, 350)) } +
+            row(620, text = "乙")))
+        assertEquals(ObservationStatus.COMPLETE, noisy.status)
+        assertEquals(clean.rows.map { it.visualIdentity }, noisy.rows.map { it.visualIdentity })
+        assertEquals(listOf("甲", "乙"), noisy.rows.map { it.textProjection })
+        assertTrue(noisy.rows.all { it.ocrRegion == null })
         val incomplete = node("new_presentation_2026", ScreenBounds(0, 420, 1000, 490), truncated = true)
         assertFalse(MessageParser.parse(page(listOf(row(), incomplete))).structureComplete)
     }

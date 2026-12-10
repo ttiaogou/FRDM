@@ -1,5 +1,9 @@
 # Main 检查点
 
+## MS-01/02 正向消息结构收敛（候选 CI_PENDING）
+- Main 基线 `96a2c95b5ee7d64ca9dba53fe8ab245ff6daabd5`；基线 CI 48537085715 success。独立施工分支 `work/ms-message-semantics-20261210`，只修改消息解析、公共事务对应消费及既有测试；观测、OCR内容语义、回复选择、业务和正式workflow不改。
+- 同一完整快照按正向根/正文祖先链准入，非消息不产生行、不占消息上限、不参与序号和前项身份；退役解析层 AUXILIARY/SYSTEM 及公共事务二次过滤。保留真实候选截断、方向、冲突、授权及缺ID正向结构OCR；会话持久化历史Kind.SYSTEM兼容不动。既有B07/公共消息回归按授权替换非消息记录断言，新增复杂/超量/媒体ID复用/身份一致性保护；CI_PENDING、真机NOT_RUN，不核销。
+
 ## OBS 主分支 CI 回归修复（候选 CI_PASS / T14_PASS；Main CI 待复验）
 - Main 基线 a0f36b6536b3d90cb8054cf4b28d39574f3d57de，CI 48532527491 行为组149103329082：87项观测测试中1项失败，blockedEvidenceProcessingDoesNotDelayCaptureAndPressureIsReported 第1130行采集开始latch超时；架构、双APK通过，发布跳过。上次候选CI成功不能替代本次失败。
 - 源码确认两个采集执行器为SynchronousQueue零排队，parent.join()也可能令工作线程WAITING；原测试仅判断WAITING，无法证明已经回到getTask待接收下一任务，可能误触发合法忙拒。相同夹具代表性留存测试同步修复。原CI未记录失败时线程栈/具体轮次，具体竞态调度待复验，不冒充确定现场证据。
