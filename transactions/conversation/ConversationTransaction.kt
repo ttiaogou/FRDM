@@ -113,7 +113,7 @@ internal fun chatSurface(page: PageSnapshot): ChatSurface? {
     return ChatSurface(page, name, structure.atLatest)
 }
 
-enum class ConversationOutcome { SENT, ALREADY_COMPLETED, RETRYABLE, IDENTITY_UNAVAILABLE, SEND_UNKNOWN, FAILED, CANCELLED }
+enum class ConversationOutcome { SENT, ALREADY_COMPLETED, NO_REPLY, RETRYABLE, IDENTITY_UNAVAILABLE, SEND_UNKNOWN, FAILED, CANCELLED }
 
 class ConversationResult(
     val outcome: ConversationOutcome,
@@ -310,6 +310,7 @@ internal class ConversationTransactionImpl(
                 val outcome = when (result.outcome) {
                     MessageOutcome.SENT -> ConversationOutcome.SENT
                     MessageOutcome.ALREADY_COMPLETED -> ConversationOutcome.ALREADY_COMPLETED
+                    MessageOutcome.NO_REPLY -> ConversationOutcome.NO_REPLY
                     MessageOutcome.SEND_UNKNOWN -> ConversationOutcome.SEND_UNKNOWN
                     MessageOutcome.CANCELLED -> ConversationOutcome.CANCELLED
                     MessageOutcome.IDENTITY_UNAVAILABLE -> ConversationOutcome.IDENTITY_UNAVAILABLE
@@ -322,7 +323,7 @@ internal class ConversationTransactionImpl(
             val returned = nav.returnTo(auth, ReturnSource.CHAT, back, { sameChat(it) != null }, selected.sourceMatches)
                 ?: return outcome
             val status = when (outcome.outcome) {
-                ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED -> ChildResult.Status.COMPLETED
+                ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED, ConversationOutcome.NO_REPLY -> ChildResult.Status.COMPLETED
                 ConversationOutcome.SEND_UNKNOWN -> ChildResult.Status.UNKNOWN
                 ConversationOutcome.CANCELLED -> ChildResult.Status.CANCELLED
                 else -> ChildResult.Status.FAILED

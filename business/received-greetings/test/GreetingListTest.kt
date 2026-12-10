@@ -219,7 +219,8 @@ class GreetingListTest {
         settings: GreetingSettings,
         private val screens: List<NodeSnapshot>,
         private val failed: Set<String> = emptySet(),
-        val data: RoundMemory = RoundMemory()
+        val data: RoundMemory = RoundMemory(),
+        private val noReply: Set<String> = emptySet()
     ) {
         private var sequence = 1L
         private var index = 0
@@ -353,12 +354,14 @@ class GreetingListTest {
                     selected += entry.peerName
                     entry.onCapturedIdentity("id-" + entry.peerName.removePrefix("用户").padStart(4, '0'))
                     val prior = request.taskId in data.sent
-                    val success = prior || entry.peerName !in failed
-                    if (success) data.sent += request.taskId
+                    val skipped = entry.peerName in noReply && !prior
+                    val success = prior || skipped || entry.peerName !in failed
+                    if (success && !skipped) data.sent += request.taskId
                     val result = ConversationResult(
                         if (prior) ConversationOutcome.ALREADY_COMPLETED
+                        else if (skipped) ConversationOutcome.NO_REPLY
                         else if (success) ConversationOutcome.SENT else ConversationOutcome.SEND_UNKNOWN,
-                        if (success) "CONFIRMED" else "UNKNOWN", true)
+                        if (skipped) "UNREAD_NON_TEXT_ONLY" else if (success) "CONFIRMED" else "UNKNOWN", true)
                     final = result
                     check(runtime.completeChild(auth, evidence.version, ChildResult(
                         if (success) ChildResult.Status.COMPLETED else ChildResult.Status.UNKNOWN, true)))
@@ -389,6 +392,12 @@ class GreetingListTest {
         val fewer = RoundHarness(GreetingSettings(roundLimit = 5), listOf(viewport(1, 3, false)))
         fewer.run()
         check(fewer.selected.size == 3 && fewer.swipes == 0 && fewer.released == RuntimeRoundOutcome.COMPLETE)
+        val skipped = RoundHarness(GreetingSettings(roundLimit = 2), listOf(viewport(1, 3, false)),
+            noReply = setOf("用户1"))
+        skipped.run()
+        check(skipped.selected == listOf("用户1", "用户2", "用户3"))
+        check(skipped.saved.isEmpty() && skipped.data.sent.size == 2 &&
+            skipped.released == RuntimeRoundOutcome.COMPLETE)
         val unlimited = RoundHarness(GreetingSettings(roundLimit = 0), listOf(first, second))
         unlimited.run()
         check(unlimited.selected == (1..6).map { "用户$it" } && unlimited.released == RuntimeRoundOutcome.COMPLETE)

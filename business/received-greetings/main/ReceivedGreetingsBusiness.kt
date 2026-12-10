@@ -338,7 +338,7 @@ internal class ReceivedGreetingsBusiness(
             if (GreetingList.read(page) == null || !runtime.isPageCurrent(lease, page)) return null
             val outcome = active.child.resultFor(active.authorization)?.outcome ?: return null
             val successful = receipt.status == ChildResult.Status.COMPLETED &&
-                outcome in setOf(ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED)
+                outcome in setOf(ConversationOutcome.SENT, ConversationOutcome.ALREADY_COMPLETED, ConversationOutcome.NO_REPLY)
             if (successful) {
                 val contact = active.binding.contact ?: return null
                 val saved = runCatching {
@@ -346,7 +346,12 @@ internal class ReceivedGreetingsBusiness(
                 }
                 if (saved.isFailure) return null
                 val actual = saved.getOrNull()
-                if (actual == null) {
+                if (outcome == ConversationOutcome.NO_REPLY) {
+                    // A normal visit without sending owns no reply task or count.
+                    // Keep the original completed-send CAS gate unchanged.
+                    if (actual != null && (actual.contactId != contact ||
+                            !runCatching { visits.clearVisit(actual) }.getOrDefault(false))) return null
+                } else if (actual == null) {
                     // A commit may have succeeded on disk even when its acknowledgement was lost.
                     val persisted = runCatching { visits.roundCheckpoint(id, "com.immomo.momo") }.getOrNull()
                         ?: return null

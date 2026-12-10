@@ -271,6 +271,16 @@ class ConversationDataTest {
         assertEquals(listOf("新的招呼"), actual.context.map { it.text })
         val same = checkNotNull(f.restart().reconcileLatest(f.scope, listOf(incoming), latestIncomingRowIndex = 5))
         assertEquals(actual.rows.single().stableMessageId, same.rows.single().stableMessageId)
+
+        val emoji = Fixture()
+        val observed = emoji.row(null, "😊", kind = Kind.EMOJI, quality = Quality.NOT_TEXT)
+        val nontext = checkNotNull(emoji.data.reconcileLatest(emoji.scope, listOf(observed),
+            latestIncomingRowIndex = 0, replyRequested = true))
+        assertEquals(Kind.EMOJI, nontext.replyRows.single().kind)
+        assertTrue(nontext.context.isEmpty())
+        val replay = checkNotNull(emoji.restart().reconcileLatest(emoji.scope, listOf(observed),
+            latestIncomingRowIndex = 0, replyRequested = true))
+        assertEquals(nontext.replyRows.single().stableMessageId, replay.replyRows.single().stableMessageId)
     }
 
     @Test fun visitRetainsCanonicalReplyTaskWhenExistingTriggerDeduplicates() {

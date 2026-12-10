@@ -468,6 +468,10 @@ class DynamicReadingTest {
             arrayOf(OcrRecognition::class.java)) { _, _, _ -> error("Native text must not recognize") } as OcrRecognition
         val adapter = DynamicText(capture, ocr, elapsedMs = { error("Native text needs no OCR deadline") })
         check(adapter.count(h.auth, page, samples, emptyList()) { error(it) } == (5 to null))
+        val mixed = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), "本🈷️🈚️空😊"))
+        check(adapter.count(h.auth, page, mixed, emptyList()) { error(it) } == (4 to null))
+        check(DynamicText.characters("😊1️⃣") == 0)
+        check(DynamicText.characters("🆗") == 2)
         val unavailable = listOf(ReadingTextSample(ScreenBounds(0, 0, 10, 10), null))
         val failures = mutableListOf<String>()
         check(DynamicText().count(h.auth, page, unavailable, samples) { failures += it } == (null to 5))

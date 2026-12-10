@@ -29,6 +29,10 @@ class MessageTransactionTest {
         assertSame(sent, newOutgoing(baseline(a, b), listOf(b, sent), messageHash("回复")))
         assertNull(newOutgoing(baseline(a, b), listOf(a, b), messageHash("回复")))
         assertNull(newOutgoing(baseline(a, b), listOf(sent), messageHash("回复")))
+        val lowScore = MessageEvidence("batch", 2, "visual-2", messageHash("回复"), "c",
+            Direction.OUTGOING, "same-root", Kind.TEXT, Quality.VERIFIED, "回复", "回复", 1000L,
+            null, ProjectionCoverage.COMPLETE, 0.50f)
+        assertNull(newOutgoing(baseline(a, b), listOf(a, b, lowScore), messageHash("回复")))
     }
 
     @Test fun verifiedOcrWrapOnlyJoinsIndependentCompleteLines() {
@@ -144,12 +148,23 @@ class MessageTransactionTest {
         val media = row("media", "图片", 1, Direction.INCOMING, Quality.NOT_TEXT, Kind.IMAGE)
         val latest = partial("latest", "你好", 2)
         assertSame(latest, unreadTrigger(listOf(old, media, latest)))
-        assertNull(unreadTrigger(listOf(old, media, latest, row("new", "未知", 3,
+        assertSame(latest, unreadTrigger(listOf(old, media, latest, row("new", "未知", 3,
             Direction.INCOMING, Quality.PARTIAL))))
+        val failedOcr = MessageEvidence("batch", 4, "visual-4", messageHash(""), "failed",
+            Direction.INCOMING, "same-root", Kind.UNKNOWN, Quality.UNRESOLVED, null, null, 1000L)
+        assertSame(latest, unreadTrigger(listOf(old, media, latest, failedOcr)))
+        assertFalse(allUnreadNonText(listOf(failedOcr), 1))
+        assertFalse(allUnreadNonText(listOf(media, failedOcr), 2))
+        assertFalse(allUnreadNonText(emptyList(), 1))
         assertNull(unreadTrigger(listOf(old, media, partial("latest", "你好", 2, direction = Direction.UNKNOWN))))
         val visual = row("visual", "图片", 3, Direction.INCOMING, Quality.NOT_TEXT, Kind.IMAGE)
         assertSame(latest, unreadTrigger(listOf(old, media, latest, visual)))
         assertNull(unreadTrigger(listOf(visual)))
+        val emoji = row("emoji", "😊", 4, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
+        assertTrue(allUnreadNonText(listOf(visual, emoji), 2))
+        assertFalse(allUnreadNonText(listOf(visual, emoji), 3))
+        assertFalse(allUnreadNonText(listOf(latest, emoji), 2))
+        assertSame(latest, unreadTrigger(listOf(latest, emoji)))
         val outgoing = row("other", "你好", 3, Direction.OUTGOING)
         assertNull(unreadTrigger(listOf(old, media, latest, outgoing)))
     }
@@ -165,6 +180,9 @@ class MessageTransactionTest {
         assertNull(previewIncoming(listOf(old, reply, latest, row("out", "你好", 3)), "你好"))
         assertNull(previewIncoming(listOf(old, partial("latest", "你好", 2)), "你好"))
         assertNull(previewIncoming(listOf(row("other", "你好", 0, Direction.UNKNOWN)), "你好"))
+        val emoji = row("emoji", "😊", 3, Direction.INCOMING, Quality.NOT_TEXT, Kind.EMOJI)
+        assertSame(emoji, previewIncoming(listOf(old, latest, emoji), "😊"))
+        assertNull(previewIncoming(listOf(old, latest, emoji), "偷笑"))
         assertNull(MessageMode.Generated(null, false, "你好").unreadCount)
         assertEquals(49, MessageMode.Generated(49, true).unreadCount)
     }

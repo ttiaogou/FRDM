@@ -364,7 +364,10 @@ class ConversationData internal constructor(
             if (latestIncomingRowIndex != null && (unreadCount != null ||
                     current.lastOrNull()?.rowIndex != latestIncomingRowIndex ||
                     current.last().direction != Direction.INCOMING ||
-                    current.last().qualifiedText() == null)
+                    (current.last().qualifiedText() == null &&
+                        !(current.last().kind == Kind.EMOJI &&
+                            current.last().quality in setOf(Quality.NOT_TEXT, Quality.VERIFIED) &&
+                            !current.last().rawText.isNullOrBlank())))
             ) return@synchronized null
             val saved = s.histories.singleOrNull { it.scope == scope }
             val history = saved?.rows.orEmpty()
@@ -406,6 +409,8 @@ class ConversationData internal constructor(
                 (
                     a.quality == Quality.VERIFIED &&
                         b.quality == Quality.VERIFIED ||
+                        a.kind == Kind.EMOJI &&
+                        a.quality == Quality.NOT_TEXT && b.quality == Quality.NOT_TEXT ||
                         a.qualifiedText()?.let { it == b.qualifiedText() } == true
                 )
 

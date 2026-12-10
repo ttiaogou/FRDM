@@ -2,6 +2,7 @@ package com.freedom.transactions.dynamic
 
 import android.os.SystemClock
 import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.ocr.ContentSemantics
 import com.freedom.ocr.OcrRecognition
 import com.freedom.ocr.OcrPluginException
 import com.freedom.runtime.api.CaptureRuntime
@@ -80,8 +81,7 @@ internal class DynamicText(
                             diagnosticScope = auth.diagnosticWaitScope
                         )
                         if (reader.isPageCurrent(auth, page) && elapsedMs() < deadline) {
-                            val accepted = lines.filter { line -> line.confidence.isFinite() && line.confidence >= .65f }
-                            if (accepted.isNotEmpty()) add(accepted.sumOf { line -> characters(line.text) })
+                            if (lines.isNotEmpty()) add(lines.sumOf { line -> characters(line.text) })
                         }
                     }
                 } catch (failure: Exception) {
@@ -105,6 +105,7 @@ internal class DynamicText(
     internal companion object {
         private const val PREPARATION_BUDGET_MS = 60_000L
 
-        fun characters(text: String): Int = text.codePoints().filter { Character.isLetterOrDigit(it) }.count().toInt()
+        fun characters(text: String): Int = ContentSemantics.text(text).codePoints()
+            .filter { Character.isLetterOrDigit(it) }.count().toInt()
     }
 }
