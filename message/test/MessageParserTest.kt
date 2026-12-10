@@ -407,6 +407,26 @@ class MessageParserTest {
         // Independent receipt samples do not inherit the previous projection.
         assertSame(result, project(null, fingerprint, emptySet()))
         assertEquals(4, recognitionCalls)
+
+        // A completed new OCR observation can supply the next round even if
+        // the operation page was invalidated afterwards. The next crop must
+        // independently prove identical pixels, direction and scope.
+        val roundTwo = MessageObservation(fresh.id, true, ObservationStatus.COMPLETE,
+            fresh.listBounds, listOf(MessageVisualOcr.update(fresh.rows.single(), result, fingerprint)),
+            OcrBatchStatus.COMPLETE)
+        val roundThree = MessageParser.parse(page(listOf(row(text = null)), version = 3))
+        var retryCalls = 0
+        val continued = MessageVisualOcr.projectCurrent(roundThree, roundThree.rows.single(),
+            roundTwo, fingerprint, emptySet(), onFact = { reasons += it }) {
+            retryCalls++
+            result
+        }
+        assertEquals(0, retryCalls)
+        assertEquals("OCR_REUSED", reasons.last())
+        assertSame(result.evidence, continued.evidence)
+        val stale = MessageObservation(fresh.id, true, ObservationStatus.STALE,
+            fresh.listBounds, emptyList(), OcrBatchStatus.STALE)
+        assertNull(MessageVisualOcr.reusableProjection(roundThree, roundThree.rows.single(), stale, fingerprint))
     }
 
     @Test fun ocrLineGeometryAndTokenReconstructionAreRequired() {

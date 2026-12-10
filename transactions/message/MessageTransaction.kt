@@ -382,6 +382,15 @@ internal class MessageTransactionImpl(
             fact("FRAME_REUSED", 0, previous.page)
             return previous
         }
+        // Detached recognition evidence belongs to this one bounded frame call.
+        // The newest completed observation may supply pixels-based reuse even if
+        // the page was invalidated before binding/alignment. It never grants write
+        // authority. Each independent receipt sample starts with no prior frame.
+        var recognitionSource = previous?.observation
+        var admitted = previous?.latest
+        var admittedPartialRows = previous?.rows
+            ?.filter { it.projectionCoverage == ProjectionCoverage.PARTIAL && it.qualifiedText() != null }
+            ?.mapTo(HashSet()) { it.rowIndex }.orEmpty()
         repeat(3) { attempt ->
             val number = attempt + 1
             if (!active(auth)) {
@@ -400,16 +409,26 @@ internal class MessageTransactionImpl(
                 page = current
                 val proof = target.prove(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
                 if (!proof.atLatest) return@attemptResult "FRAME_NOT_LATEST"
+                if (proof.scope != scope) return@attemptResult "BIND_SCOPE_MISMATCH"
+                if (!proof.directChat) return@attemptResult "BIND_NOT_DIRECT_CHAT"
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_BEFORE_PARSE"
-                // Only rows actually bound and admitted by the data owner can
-                // supply a previously accepted partial projection. A new receipt
-                // sample has no previous frame and independently recognizes its crop.
-                val admittedPartialRows = previous?.rows
-                    ?.filter { it.projectionCoverage == ProjectionCoverage.PARTIAL && it.qualifiedText() != null }
-                    ?.mapTo(HashSet()) { it.rowIndex }.orEmpty()
-                val observed = MessageParser.parse(current, capture, auth, ocr, previous?.observation,
+                val source = recognitionSource
+                val observed = MessageParser.parse(current, capture, auth, ocr, source,
                     admittedPartialRows = admittedPartialRows,
                     onRecognition = { row, reason -> fact(reason, number, current, row) }) { active(auth) }
+                if (observed.ocrStatus != OcrBatchStatus.STALE &&
+                    observed.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
+                ) {
+                    // A newly recognized partial result is NOT admitted merely
+                    // because its index matches a previously admitted row.
+                    // Only the very same reused OCR evidence inherits admission.
+                    admittedPartialRows = observed.rows.filter { fresh ->
+                        fresh.rowIndex in admittedPartialRows &&
+                            fresh.ocrEvidence != null &&
+                            source?.rows?.singleOrNull { it.rowIndex == fresh.rowIndex }?.ocrEvidence === fresh.ocrEvidence
+                    }.mapTo(HashSet()) { it.rowIndex }
+                    recognitionSource = observed
+                }
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_PARSE"
                 var bindRejection = "FRAME_BIND_REJECTED"
                 val raw = bindObservation(
@@ -422,10 +441,17 @@ internal class MessageTransactionImpl(
                 // continuation. Pre-input and pre-send may instead consume the
                 // original data owner's positively revalidated result.
                 val evidence = data.reconcileLatest(scope, raw, unreadCount, previewRow?.rowIndex,
-                    replyRequested, previous?.latest)
+                    replyRequested, admitted)
                     ?: return@attemptResult "FRAME_ALIGNMENT_REJECTED"
-                if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"
+                // A saved result remains data even when its page is subsequently
+                // invalidated. Do not reuse unread selection or receipt evidence
+                // as an independent confirmation of another sample.
+                admittedPartialRows = evidence.rows
+                    .filter { it.projectionCoverage == ProjectionCoverage.PARTIAL && it.qualifiedText() != null }
+                    .mapTo(HashSet()) { it.rowIndex }
+                if (!replyRequested && receiptSample == null) admitted = evidence
                 fact(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED", number, current)
+                if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"
                 // Wrapped outgoing confirmation is exclusively a receipt concern.
                 // Do not reconstruct or grade outgoing OCR on intake or pre-write frames.
                 val wrapped = if (receiptSample != null && observed.status == ObservationStatus.COMPLETE &&

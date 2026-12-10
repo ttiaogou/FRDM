@@ -715,6 +715,16 @@ class ConversationDataTest {
         assertTrue(same.replyRows.isEmpty())
         assertEquals(incoming.stableMessageId, same.rows.single().stableMessageId)
         assertEquals(1, f.facts.count { it.kind == DataFactKind.OBSERVATION_SAVED })
+        // The same ordered, uniquely anchored message can move to a new
+        // observation-local slot without rerunning full historical alignment.
+        f.time++
+        val shifted = checkNotNull(f.data.reconcileLatest(f.scope,
+            listOf(f.row(null, "来信", index = 2, batch = "shifted-slot")), admitted = same))
+        assertTrue(shifted.reused)
+        assertEquals(2, shifted.rows.single().rowIndex)
+        assertEquals(incoming.stableMessageId, shifted.rows.single().stableMessageId)
+        assertEquals(same.context.map { it.stableMessageId }, shifted.context.map { it.stableMessageId })
+        assertEquals(1, f.facts.count { it.kind == DataFactKind.OBSERVATION_SAVED })
         // The same admitted result is not authority for a new unread intake.
         val intake = checkNotNull(f.data.reconcileLatest(f.scope,
             listOf(f.row(null, "来信", batch = "new-intake")), unreadCount = 1, admitted = same))

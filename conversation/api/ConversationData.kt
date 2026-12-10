@@ -431,7 +431,7 @@ class ConversationData internal constructor(
                         stored.projectionConfidence == accepted.projectionConfidence
                 } &&
                 admitted.rows.zip(current).all { (accepted, fresh) ->
-                    exact(accepted, fresh) && accepted.rowIndex == fresh.rowIndex &&
+                    exact(accepted, fresh) &&
                         accepted.directionEvidence == fresh.directionEvidence &&
                         accepted.rawText == fresh.rawText && !fresh.rawText.isNullOrBlank() &&
                         accepted.textProjection == fresh.textProjection &&
@@ -444,7 +444,14 @@ class ConversationData internal constructor(
                 current.dropLast(1).none { exact(previous.last(), it) } &&
                 previous.zip(current).any { (stored, fresh) -> anchor(stored, fresh) }
             ) {
-                return@synchronized LatestObservation(admitted.rows, admitted.context, true, reused = true)
+                // Row indexes are observation-local, not durable identity. If
+                // an unrelated prefix shifts the slots, preserve the original
+                // identities but return the current row metadata to the caller.
+                val rows = admitted.rows.zip(current).map { (accepted, fresh) ->
+                    if (accepted.rowIndex == fresh.rowIndex) accepted
+                    else fresh.withLocalIdentity(checkNotNull(accepted.stableMessageId))
+                }
+                return@synchronized LatestObservation(rows, admitted.context, true, reused = true)
             }
 
             // The inbox badge is a quantity, not a contiguous range of message rows.
