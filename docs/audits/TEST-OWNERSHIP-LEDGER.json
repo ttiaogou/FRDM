@@ -717,6 +717,17 @@
         "totalStayExpiresInsideChildWithoutAbortingIt",
         "expiryWhileSwipePendingPreventsNewProfileAuthorization"
       ]
+    },
+    {
+      "path": "observation/src/androidTest/java/com/freedom/observation/ObservationV11V20InstrumentedTest.kt",
+      "owner": "B05",
+      "report": "observation/build/outputs/androidTest-results/connected/debug",
+      "suite": "com.freedom.observation.ObservationV11V20InstrumentedTest",
+      "cases": [
+        "v11_nodeReadFailureStillEncodesPersistsExportsAndVerifiesRealBitmap",
+        "v20_busyCaptureLanesDoNotWaitOrSubmitCompensation",
+        "v20BlockedProcessingAndFullEvidenceQueueDoNotDelayBusinessAdmission"
+      ]
     }
   ],
   "python": [

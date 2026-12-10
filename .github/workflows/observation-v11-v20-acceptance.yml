@@ -1,0 +1,94 @@
+name: Observation V11 V20 Android acceptance
+
+on:
+  push:
+    branches:
+      - test/obs-v11-v20-acceptance-20261210
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-emulator:
+    name: V11 and V20 on Android API 35 emulator
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout isolated test branch
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run V11 and V20 against an Android emulator
+        id: instrumented
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            set +e
+            mkdir -p observation-acceptance-artifacts
+            gradle --no-daemon --console=plain :observation:connectedDebugAndroidTest
+            test_status=$?
+            adb logcat -d -s FRDM-V11:I FRDM-V20:I > observation-acceptance-artifacts/android-test-logcat.txt
+            find observation/build/outputs/androidTest-results observation/build/reports/androidTests \
+              -type f -print 2>/dev/null > observation-acceptance-artifacts/result-files.txt
+            exit "$test_status"
+
+      - name: Summarize specialized test results
+        if: always()
+        env:
+          INSTRUMENTATION_OUTCOME: ${{ steps.instrumented.outcome }}
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import xml.etree.ElementTree as ET
+
+          reports = glob.glob("observation/build/outputs/androidTest-results/connected/debug/**/*.xml", recursive=True)
+          tests = failures = errors = skipped = 0
+          for path in reports:
+              try:
+                  root = ET.parse(path).getroot()
+              except (ET.ParseError, OSError):
+                  continue
+              if root.tag == "testsuite":
+                  tests += int(root.get("tests", 0))
+                  failures += int(root.get("failures", 0))
+                  errors += int(root.get("errors", 0))
+                  skipped += int(root.get("skipped", 0))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## Observation V11 / V20 Android acceptance\n\n")
+              summary.write(f"- Instrumentation step: **{os.environ['INSTRUMENTATION_OUTCOME']}**\n")
+              summary.write(f"- Android instrumentation cases: {tests}; failures: {failures}; errors: {errors}; skipped: {skipped}\n")
+              summary.write(f"- Candidate commit: `{os.environ['GITHUB_SHA']}`\n")
+              summary.write("- Device environment: GitHub Actions Android API 35 x86_64 emulator\n\n")
+              summary.write("### V20 producer timing samples\n\n")
+              summary.write("See the uploaded `android-test-logcat.txt` for `V20_TIMING` samples and V11 bitmap hash.\n")
+          PY
+
+      - name: Upload raw instrumentation reports and timing evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: observation-v11-v20-android-api35-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            observation/build/outputs/androidTest-results/connected/debug/**
+            observation/build/reports/androidTests/connected/debug/**
+            observation-acceptance-artifacts/**
