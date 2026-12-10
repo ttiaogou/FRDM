@@ -182,7 +182,6 @@ internal class ObservationStore(
     )
 
     private data class ActiveCycle(
-        val loss: String,
         val segment: Segment,
         var valid: Boolean = true
     )
@@ -428,7 +427,7 @@ internal class ObservationStore(
         val track = activeCycles[key]
         val valid = track != null &&
             track.valid &&
-            track.loss == event.attributes["obs_cycle_loss"] &&
+            event.attributes["obs_cycle_admission"] == "CLEAN" &&
             event.result == ObservationResult.SUCCESS &&
             normalEvent
         return event.copy(attributes = event.attributes + ("obs_cycle_commit" to if (valid) "VALID" else "INCOMPLETE"))
@@ -543,7 +542,9 @@ internal class ObservationStore(
                 it.valid &&
                     partName(it.segment.file).startsWith("cycle-")
             } else null
-            val start = ordinaryEvent && !normalPayload && phase == "START" && key != null && tracked == null && activeCycles.size < MAX_CYCLE_KINDS
+            val start = ordinaryEvent && !normalPayload && phase == "START" &&
+                event.attributes["obs_cycle_admission"] == "CLEAN" && key != null && tracked == null &&
+                activeCycles.size < MAX_ACTIVE_CYCLES
             val destination = if (ordinaryEvent) normalRoot else incidentDirectory(event)
             val segment = when {
                 !ordinaryEvent -> importantTail?.takeIf {
@@ -591,7 +592,7 @@ internal class ObservationStore(
             historyBytes += bytes.size
             if (ordinaryEvent) {
                 normalBytes += bytes.size
-                if (start) activeCycles[key!!] = ActiveCycle(event.attributes["obs_cycle_loss"].orEmpty(), segment)
+                if (start) activeCycles[key!!] = ActiveCycle(segment)
                 else if ((cycle == null || incidentBoundary) && segment !in ordinary) ordinary.addLast(segment)
             } else {
                 importantBytes += bytes.size
@@ -617,25 +618,44 @@ internal class ObservationStore(
             written &&
             isNormal(event) &&
             (phase == "STEP" || event.result == ObservationResult.SUCCESS) &&
-            track.loss == event.attributes["obs_cycle_loss"] &&
+            event.attributes["obs_cycle_admission"] == "CLEAN" &&
             track.segment.lastSequence == event.sequence &&
             (phase != "START" || track.segment.count == 1L)
         if (phase != "COMPLETE" && phase != "ABORT" && phase != "DEFERRED") return
-        activeCycles.remove(key)
         val segment = track.segment
-        if (!partName(segment.file).startsWith("cycle-")) return // already frozen as evidence
+        if (!partName(segment.file).startsWith("cycle-")) {
+            activeCycles.remove(key)
+            return // already frozen as evidence
+        }
         if (phase == "COMPLETE" && track.valid && event.attributes["obs_cycle_commit"] == "VALID") {
             // The complete file is synced before atomic publication and before the old sample is retired.
-            if (!rename(segment, partName(segment.file).replaceFirst("cycle-", "done-${segment.count}-"))) return
+            if (!rename(segment, partName(segment.file).replaceFirst("cycle-", "done-${segment.count}-"))) {
+                retireIncompleteCycle(key)
+                return
+            }
+            activeCycles.remove(key)
             val published = completedCycles.getOrPut(kindHash(key.first)) { LinkedHashSet() }
             for (prior in published.toList()) {
                 if (pinnedPart(prior)) retired.add(prior)
                 else if (retireCycle(prior)) published.remove(prior)
             }
             published.add(segment.file)
-        } else if (rename(segment, "normal-" + partName(segment.file).substringAfterLast('-'))) {
-            ordinary.addLast(segment)
+        } else {
+            retireIncompleteCycle(key)
         }
+    }
+
+    /** A terminal rejected at admission still ends sample eligibility. Keep its actual
+     * prefix as ordinary evidence, never fabricate a terminal event or touch a complete sample. */
+    @Synchronized fun retireIncompleteCycle(key: Pair<String, String>) {
+        val track = activeCycles[key] ?: return
+        track.valid = false
+        val segment = track.segment
+        if (partName(segment.file).startsWith("cycle-")) {
+            check(rename(segment, "normal-" + partName(segment.file).substringAfterLast('-')))
+            if (segment !in ordinary) ordinary.addLast(segment)
+        }
+        activeCycles.remove(key)
     }
 
     private fun cycleKey(event: ObservationEvent): Pair<String, String>? {
@@ -1694,7 +1714,7 @@ internal class ObservationStore(
         private const val MARKER_RESERVE = 64L * 1024
         private const val MAX_NORMAL_PARTS = 192
         private const val MAX_FAULT_PARTS = 192
-        private const val MAX_CYCLE_KINDS = 64
+        internal const val MAX_ACTIVE_CYCLES = 64
         private const val MAX_PARTS = MAX_NORMAL_PARTS + MAX_FAULT_PARTS
         private val SESSION_ID = Regex("[a-f0-9-]{36}")
         private val INCIDENT_NAME = Regex("incident_(?:[0-9]{8}_[0-9]{6}_[0-9]{3}|unknown_[a-f0-9]{16})(?:_[0-9]+)?")

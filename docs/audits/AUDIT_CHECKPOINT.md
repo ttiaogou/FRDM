@@ -1,7 +1,13 @@
 # Main 检查点
 
+## OBS-G09 损失归属返工（CI_PENDING / T14_PENDING）
+- 固定 Main 379b02605273befab216a4035fc56ad88ae91fe4、整合候选基线 d221a4b9d27b1f2301b0e9993d572f2681320816。复核 AGENTS、00/11/12/13/14/15 分片及治理/业务保护规范；原任务书 G09 要求无关全局损失不得污染完整轮次。源码证据：Pipeline.submit 旧 obs_cycle_loss 加总 queueDrops/invalidInputs/internalFailures/persistenceFailures/storageDrops/nodeProcessingDrops，Store.prepareCycle/noteCycle 比较开始与当前全局计数；源端 FreedomApplication.inRound 和 runtime 原 START/STEP/COMPLETE/ABORT/DEFERRED 已提供精确 kind/id，无需询问业务权威。
+- 退役新增事件的 obs_cycle_loss 与存储全局快照比较。原 admission 锁内按实际已接收 START 的 kind/id、原64轮容量记录准入证据；队列拒收、校验拒收及提交异常仅标记明确归属轮次，未追踪或缺失 START 为 UNTRACKED，不伪造 CLEAN；非法节点接线统一计入原拒收统计。生成 obs_cycle_admission CLEAN/LOSS/UNTRACKED，原全局计数/历史检查点保持；历史 obs_cycle_loss 原样读出，不迁移或重判。无归属损失仍在原统计中，但不推断属于任何轮；普通节点滚动和故障独立现场的实际缺失记录保持。
+- Store 继续唯一负责实际落盘、Incident、权威终态与同轮分段证明；准入 CLEAN 不代替持久化成功。明确被拒的结束按同一日志队列的下一已接收事实或排空时交给原 writer，精确退休该未完成前缀到普通池，避免占满旧轮次槽；不生成虚假终态、不覆盖旧完整样本。不新增线程、目录、业务状态/超时或恢复条件，不改变隐私、架构门禁、预算及业务。
+- B05 在原 ObservationTest 增加3项独立失败边界：实际磁盘样本证明无关/晚到拒收不污染、同轮拒收和缺失开始不替换、终态拒收退休；确定性满队列隔离及缺失 START；真实 Store append 失败即使准入 CLEAN 也禁止替换。测试登记同步，CI_PENDING，真机 NOT_RUN；全局未归属损失不能证明实际来源，历史旧格式仍保留原语义。不核销，不合入 Main。
+
 ## OBS-G01～G10 最终整合（CI_PENDING / T14_PENDING）
-- 首次整合 CI 48470444859 的行为组另有输入15项中1项失败：原观测回调隔离测试仍断言旧2N读取数，Main已退役每段重复预读，保留初读、每段写前平台比较及写后回读，实际读取为N+1。仅在原测试修正数量并加强逐段回调、确认长度、无伪故障和结果不变断言；不变更生产输入、安全或其他用例。G09原文另要求无关损失不得污染正常轮次，当前 obs_cycle_loss 仍是全局计数，属于未闭合项，不核销。
+- 首次整合 CI 48470444859 的行为组另有输入15项中1项失败：原观测回调隔离测试仍断言旧2N读取数，Main已退役每段重复预读，保留初读、每段写前平台比较及写后回读，实际读取为N+1。仅在原测试修正数量并加强逐段回调、确认长度、无伪故障和结果不变断言；不变更生产输入、安全或其他用例。当时另发现G09全局损失污染正常轮次，现见上方返工记录，仍待验证，不核销。
 - 首次整合 CI 48470444859 的架构组48项有2项失败：原门禁要求 faultNodes 显式用途分槽，整合时等价嵌套条件失去原锚点。恢复原四类显式单槽选择与共同CAS，业务槽仍由Main的期限线程实际排空释放，故障槽直接执行；未改检测、测试、安全或容量。复验待执行。
 - Main固定基线 `379b02605273befab216a4035fc56ad88ae91fe4`；候选 `ba9cfc8caf0a0d0dae3057d91e2454e1c76c1435`，共同祖先 `4c35d88d51f3dd1c8a693068a0b006956074c445`；G10 CI 48469246134 success。33个变更文件：18个观测独有，15个共同变更，保留Main INPUT-01及RUN-INTERRUPT-01。原规范、正式workflow、非观测业务保持；业务查询截止和故障独立采集并存，编辑器授权及原读写保护保留，测试登记合并。真机NOT_RUN，不核销；整合CI及T14待验。
 

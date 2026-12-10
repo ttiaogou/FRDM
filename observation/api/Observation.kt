@@ -215,12 +215,12 @@ class Observation internal constructor(
         nodes: (() -> ObservationFaultNode)? = null
     ): ObservationSubmission {
         if (record.eventType == "PAGE_SNAPSHOT" && nodes == null)
-            return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
+            return pipeline.rejectInvalid(record)
         if (nodes != null) {
             if (record.eventType != "PAGE_SNAPSHOT" || record.faultClass != null || fault != null ||
                 record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty() ||
                 record.cycle != null || record.incidentEndId != null || record.attributes["fault_boundary"] != null)
-                return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
+                return pipeline.rejectInvalid(record)
             return pipeline.submit(record, nodeEvidence = { sceneNodes(nodes()) })
         }
         // A fault declaration and optional scene request are separate.

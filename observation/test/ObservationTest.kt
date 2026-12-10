@@ -2698,6 +2698,130 @@ class ObservationTest {
         root.deleteRecursively()
     }
 
+    @Test fun cycleAdmissionLossIsScopedAndRejectedEndRetiresOnlyItsOwnPrefix() {
+        val root = Files.createTempDirectory("obs-cycle-admission-scope").toFile()
+        val observation = Observation(root, FakeClock())
+        fun fact(id: String?, phase: ObservationCyclePhase = ObservationCyclePhase.STEP) =
+            record().copy(correlation = ObservationCorrelation(runId = "run-1", taskId = id, generation = 1),
+                cycle = id?.let { ObservationCycle("private-messages", it, phase) })
+        fun accepted(id: String, phase: ObservationCyclePhase) {
+            assertTrue(observation.submit(fact(id, phase)).isAccepted())
+        }
+        fun rejected(id: String?, phase: ObservationCyclePhase = ObservationCyclePhase.STEP) {
+            // An empty event type is rejected by the unchanged codec.
+            assertEquals(ObservationRejectReason.INVALID_INPUT,
+                (observation.submit(fact(id, phase).copy(eventType = "")) as ObservationSubmission.Rejected).reason)
+        }
+        try {
+            accepted("baseline", ObservationCyclePhase.START)
+            accepted("baseline", ObservationCyclePhase.COMPLETE)
+            accepted("clean", ObservationCyclePhase.START)
+            rejected(null)
+            rejected("other-root")
+            rejected("baseline") // late loss must not poison a different root of the same kind
+            accepted("clean", ObservationCyclePhase.STEP)
+            accepted("clean", ObservationCyclePhase.COMPLETE)
+
+            accepted("damaged", ObservationCyclePhase.START)
+            rejected("damaged")
+            accepted("damaged", ObservationCyclePhase.COMPLETE)
+
+            accepted("lost-end", ObservationCyclePhase.START)
+            accepted("lost-end", ObservationCyclePhase.STEP)
+            rejected("lost-end", ObservationCyclePhase.COMPLETE)
+            accepted("after", ObservationCyclePhase.START)
+            accepted("after", ObservationCyclePhase.ABORT)
+            accepted("missing-start", ObservationCyclePhase.COMPLETE)
+
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            assertEquals(5L, observation.stats().invalidInputs)
+            val files = partFiles(root)
+            val sample = files.single { it.name.substringAfter("--").startsWith("done-") }
+                .readLines().map(ObservationCodec::decode)
+            assertEquals(listOf("clean", "clean", "clean"), sample.map { it.attributes["obs_cycle_id"] })
+            assertTrue(sample.all { it.attributes["obs_cycle_admission"] == "CLEAN" })
+            assertEquals("VALID", sample.last().attributes["obs_cycle_commit"])
+            assertTrue(files.none { it.name.substringAfter("--").startsWith("cycle-") })
+            val retained = files.flatMap { it.readLines().map(ObservationCodec::decode) }
+            val damaged = retained.single { it.attributes["obs_cycle_id"] == "damaged" &&
+                it.attributes["obs_cycle_phase"] == "COMPLETE" }
+            assertEquals("LOSS", damaged.attributes["obs_cycle_admission"])
+            assertEquals("INCOMPLETE", damaged.attributes["obs_cycle_commit"])
+            val missing = retained.single { it.attributes["obs_cycle_id"] == "missing-start" }
+            assertEquals("UNTRACKED", missing.attributes["obs_cycle_admission"])
+            assertEquals("INCOMPLETE", missing.attributes["obs_cycle_commit"])
+            assertEquals(listOf("START", "STEP"), retained.filter { it.attributes["obs_cycle_id"] == "lost-end" }
+                .sortedBy { it.sequence }.map { it.attributes["obs_cycle_phase"] })
+            assertTrue(retained.none { "obs_cycle_loss" in it.attributes })
+        } finally {
+            observation.close()
+            observation.awaitTermination()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun queuePressureMarksOnlyExplicitlyRejectedRootAndCannotCertifyMissingStart() {
+        val root = Files.createTempDirectory("obs-cycle-queue-loss").toFile()
+        try {
+            ObservationPipeline(root, FakeClock(), 2, 4, false).use { pipeline ->
+                fun fact(id: String?, phase: ObservationCyclePhase, level: ObservationLevel = ObservationLevel.INFO) =
+                    record(level = level).copy(correlation = ObservationCorrelation(taskId = id),
+                        cycle = id?.let { ObservationCycle("main_task", it, phase) })
+                assertTrue(pipeline.submit(fact("a", ObservationCyclePhase.START)).isAccepted())
+                assertTrue(pipeline.submit(fact("b", ObservationCyclePhase.START)).isAccepted())
+                for (id in listOf("b", "unrelated", null)) {
+                    assertEquals(ObservationRejectReason.QUEUE_FULL,
+                        (pipeline.submit(fact(id, ObservationCyclePhase.STEP)) as ObservationSubmission.Rejected).reason)
+                }
+                assertEquals(ObservationRejectReason.QUEUE_FULL,
+                    (pipeline.submit(fact("missing", ObservationCyclePhase.START)) as ObservationSubmission.Rejected).reason)
+                for (id in listOf("a", "b", "missing"))
+                    assertTrue(pipeline.submit(fact(id, ObservationCyclePhase.COMPLETE, ObservationLevel.ERROR)).isAccepted())
+                assertEquals(4L, pipeline.stats().queueDrops)
+                val ends = pipeline.recent(0, 256).filter { it.attributes["obs_cycle_phase"] == "COMPLETE" }
+                    .associate { it.attributes["obs_cycle_id"] to it.attributes["obs_cycle_admission"] }
+                assertEquals(mapOf("a" to "CLEAN", "b" to "LOSS", "missing" to "UNTRACKED"), ends)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun persistedCycleLossCannotReplacePriorSampleEvenWithCleanAdmission() {
+        val root = Files.createTempDirectory("obs-cycle-persistence-loss").toFile()
+        val store = ObservationStore(root)
+        val session = UUID.randomUUID().toString()
+        store.openSession(session)
+        var sequence = 0L
+        fun write(id: String, phase: ObservationCyclePhase, fail: Boolean = false): ObservationEvent {
+            sequence++
+            val event = ObservationEvent(1, UUID.randomUUID().toString(), session, sequence, 100, sequence,
+                ObservationLevel.INFO, "runtime.foundation", "step", ObservationResult.SUCCESS, null, "",
+                ObservationCorrelation(taskId = id), null, mapOf("obs_cycle_kind" to "main_task",
+                    "obs_cycle_id" to id, "obs_cycle_phase" to phase.name, "obs_cycle_admission" to "CLEAN"),
+                null, null, null, emptyList())
+            val prepared = store.prepareCycle(event)
+            val result = if (fail) store.append(prepared, true, ByteArray(ObservationCodec.MAX_EVENT_BYTES + 2))
+                else store.append(prepared, true)
+            if (fail) assertEquals(ObservationStore.AppendResult.Failed, result)
+            else assertTrue(result is ObservationStore.AppendResult.Written)
+            store.noteCycle(prepared, !fail)
+            return prepared
+        }
+        try {
+            write("baseline", ObservationCyclePhase.START)
+            assertEquals("VALID", write("baseline", ObservationCyclePhase.COMPLETE).attributes["obs_cycle_commit"])
+            write("damaged", ObservationCyclePhase.START)
+            write("damaged", ObservationCyclePhase.STEP, fail = true)
+            assertEquals("INCOMPLETE", write("damaged", ObservationCyclePhase.COMPLETE).attributes["obs_cycle_commit"])
+            val complete = partFiles(root).single { it.name.substringAfter("--").startsWith("done-") }
+                .readLines().map(ObservationCodec::decode)
+            assertTrue(complete.all { it.attributes["obs_cycle_id"] == "baseline" })
+        } finally {
+            store.sealSession()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun failedRoundFreezesItsPriorAndSubsequentRecoveryFacts() {
         val root = Files.createTempDirectory("obs-frozen-round").toFile()
         val observation = Observation(root, FakeClock())

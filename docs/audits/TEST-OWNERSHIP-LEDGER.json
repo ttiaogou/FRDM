@@ -171,7 +171,10 @@
         "nodeCapacityPressureCannotEvictOrdinaryEvidenceAcrossRestart",
         "normalLogAndNodePersistenceDoNotAcquireEachOthersStorageLock",
         "rollingNodesContinueWhileExportSnapshotIsOpen",
-        "exportOfNormalNodeCannotConsumeItsLaterFaultArchive"
+        "exportOfNormalNodeCannotConsumeItsLaterFaultArchive",
+        "cycleAdmissionLossIsScopedAndRejectedEndRetiresOnlyItsOwnPrefix",
+        "queuePressureMarksOnlyExplicitlyRejectedRootAndCannotCertifyMissingStart",
+        "persistedCycleLossCannotReplacePriorSampleEvenWithCleanAdmission"
       ]
     },
     {
