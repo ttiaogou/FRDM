@@ -130,7 +130,8 @@ class FreedomApplication : Application() {
                     faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
                     // The producer has actually reported a transport or response problem, not a normal AI decision.
                     nonFaultNature = when (fact.code) {
-                        "HTTP_408", "HTTP_429", "HTTP_5XX", "TIMEOUT", "TRANSPORT",
+                        "HTTP_401", "HTTP_403", "HTTP_404", "HTTP_408", "HTTP_413", "HTTP_429",
+                        "HTTP_5XX", "HTTP_OTHER", "TIMEOUT", "TRANSPORT",
                         "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL" -> ObservationNature.ANOMALY
                         else -> null
                     },
@@ -204,6 +205,9 @@ class FreedomApplication : Application() {
                         else -> ObservationResult.UNKNOWN
                     },
                     reason = fact.reason,
+                    // This is the actual transaction outcome, not a second declaration of the
+                    // page/input/storage failure already reported by its owner. A carried
+                    // SEND_UNKNOWN is not itself a new unknown page event.
                     correlation = ObservationCorrelation(
                         runId = "run-${fact.generation}", generation = fact.generation, taskId = fact.taskDigest,
                         transactionId = fact.transactionId
@@ -380,8 +384,12 @@ class FreedomApplication : Application() {
                 faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
                 nonFaultNature = when {
                     fact.kind == RuntimeFactKind.PAGE_ISSUE && fact.reason in setOf(
-                        "GREETINGS_ROUND_CAPACITY", "PROFILE_ID_MISSING", "PROFILE_AVATAR_UNAVAILABLE"
-                    ) -> ObservationNature.NORMAL // explicit capacity deferral or missing profile data
+                        "GREETINGS_ROUND_CAPACITY", "PROFILE_ID_MISSING", "PROFILE_AVATAR_UNAVAILABLE",
+                        "SCROLL_REGION_UNAVAILABLE", "SCROLL_CAPABILITY_UNCONFIRMED",
+                        "SELECTED_ROW_NOT_ACTIONABLE", "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE",
+                        "CONVERSATION_CHANGED", "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE",
+                        "DYNAMIC_OCR_REQUEST_CANCELLED"
+                    ) -> ObservationNature.NORMAL // explicit deferral, safety refusal or cancellation
                     fact.kind == RuntimeFactKind.ACTION_RESULT &&
                         fact.gestureStatus == com.freedom.gesture.api.GestureStatus.FAILED -> ObservationNature.ANOMALY
                     else -> null
@@ -440,7 +448,8 @@ class FreedomApplication : Application() {
                     faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
                     nonFaultNature = when {
                         fact.kind == AccessibilityDiagnosticKind.EVENT_OVERFLOW ||
-                            fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED -> ObservationNature.ANOMALY
+                            fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED ||
+                            fact.kind == AccessibilityDiagnosticKind.QUERY_REJECTED && failure -> ObservationNature.ANOMALY
                         else -> null
                     },
                     attributes = attributes,

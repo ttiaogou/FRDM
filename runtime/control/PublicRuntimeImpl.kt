@@ -747,10 +747,25 @@ class PublicRuntimeImpl(
                     // Preserve the existing source classification before invalidating the
                     // current immutable snapshot. A topology signal proves neither a user
                     // operation nor a failure, including when its revision is already covered.
-                    if (event.invalidationOnly) {
+                    val observed = page
+                    // A target notification can establish a window change signal, not its cause.
+                    // Ordinary same-window content notifications alone establish no such change.
+                    val unknownReason = when {
+                        event.invalidationOnly -> "INVALIDATION_ONLY"
+                        observed != null && revision != null && revision > observed.windowRevision &&
+                            event.sourcePackage == observed.window.packageName && event.windowId >= 0 &&
+                            pendingAction == null && !editorInFlight -> when {
+                                event.windowId != observed.window.windowId -> "TARGET_OTHER_WINDOW_UNATTRIBUTED"
+                                event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ->
+                                    "TARGET_WINDOW_STATE_UNATTRIBUTED"
+                                else -> null
+                            }
+                        else -> null
+                    }
+                    if (unknownReason != null) {
                         val owner = currentAuthorizationLocked()
                         factLocked(RuntimeFactKind.UNKNOWN_EVENT, RuntimeFactOutcome.UNKNOWN,
-                            "INVALIDATION_ONLY", owner = owner, taskId = owner?.rootTaskId,
+                            unknownReason, owner = owner, taskId = owner?.rootTaskId,
                             actionId = pendingAction?.takeIf { it.authorization === owner }?.request?.id,
                             evidence = page, unknownEvent = event)
                     }

@@ -361,6 +361,46 @@ class RuntimePageObservationTest {
             assertEquals(2, facts.count { it.kind == RuntimeFactKind.UNKNOWN_EVENT })
             assertTrue(source.capturePurposes.isEmpty())
             assertTrue(facts.filter { it.kind == RuntimeFactKind.UNKNOWN_EVENT }.none { it.faultConfirmed })
+
+            // A new target state notification is a fact, even when the window ID is unchanged.
+            val beforeState = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            source.state = source.state.copy(windowRevision = beforeState.windowRevision + 1)
+            val stateEvent = event.copy(eventType = 32, sourcePackage = source.window.packageName,
+                windowId = source.window.windowId, sequence = 81, invalidationOnly = false,
+                windowRevision = source.state.windowRevision)
+            observer.onEvent(stateEvent)
+            val stateFact = facts.last { it.kind == RuntimeFactKind.UNKNOWN_EVENT }
+            assertEquals("TARGET_WINDOW_STATE_UNATTRIBUTED", stateFact.reason)
+            assertEquals(stateEvent, stateFact.unknownEvent)
+            assertSame(beforeState, stateFact.pageSnapshot)
+            assertFalse(stateFact.faultConfirmed)
+            assertNotNull(stateFact.faultContext)
+            await { consumer.pages.last().windowRevision == source.state.windowRevision }
+            observer.onEvent(stateEvent.copy(sequence = 82))
+            assertEquals(3, facts.count { it.kind == RuntimeFactKind.UNKNOWN_EVENT })
+
+            // Same-window content notification is not a proven semantic page change.
+            val beforeContent = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            source.state = source.state.copy(windowRevision = beforeContent.windowRevision + 1)
+            val content = stateEvent.copy(eventType = 2048, sequence = 83, windowRevision = source.state.windowRevision)
+            observer.onEvent(content)
+            assertEquals(3, facts.count { it.kind == RuntimeFactKind.UNKNOWN_EVENT })
+            await { consumer.pages.last().windowRevision == source.state.windowRevision }
+
+            // Another target window's content is a different-window signal, not proof of a popup or a touch.
+            val beforeOther = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            source.state = source.state.copy(windowRevision = beforeOther.windowRevision + 1)
+            val other = content.copy(windowId = source.window.windowId + 1, sequence = 84,
+                windowRevision = source.state.windowRevision)
+            observer.onEvent(other)
+            val otherFact = facts.last { it.kind == RuntimeFactKind.UNKNOWN_EVENT }
+            assertEquals("TARGET_OTHER_WINDOW_UNATTRIBUTED", otherFact.reason)
+            assertEquals(other, otherFact.unknownEvent)
+            assertSame(beforeOther, otherFact.pageSnapshot)
+            assertFalse(otherFact.faultConfirmed)
+            assertEquals(4, facts.count { it.kind == RuntimeFactKind.UNKNOWN_EVENT })
+            assertTrue(runtime.isCurrent(lease))
+            assertTrue(source.capturePurposes.isEmpty())
         }
     }
 
