@@ -1,5 +1,11 @@
 # Main 检查点
 
+## OBS 最终两项收敛（候选 CI_PENDING；Codex V11/V20 验证待执行）
+- 基线 a3d91c34fae0d6fa709e47e873dc648ae8c367bc；Main 379b02605273befab216a4035fc56ad88ae91fe4。上一生产基线 1f5ab6d 的 CI 48472813505 与 T14 PASS 不替代本次验证。按 AGENTS/00/11/12/13/14/15 及治理、业务保护规范施工；不改规范、业务、授权、恢复、平台截图实现、正式workflow、线程数或容量。
+- 旧组合取证退役：Observation.installSceneSource 的 nodeReader 必填，ObservationFaultRequest 的单次覆盖仅明确 readScreenshot；captureScene 永远分别派发 SCREENSHOT / NODES，finish 的 part 不再可空，删除同一回调生成两种现场附件及 Incident 完整性对同事件双附件的旧捷径。真实截图的原精确旧树隐私遮盖、未知事件独立历史树、主动节点源、源端实际拒绝/时间/父ID、原唯一编码与归档保持。存储历史组合格式读取及兼容不等于生产组合采集。
+- 忙时不再 parent.thenAccept 后在生产者 parent.complete 中执行第二次 finish/submit。原一次触发入队内 scene_state 明确 CAPTURE_BUSY_SCREENSHOT / CAPTURE_BUSY_NODES / CAPTURE_BUSY_BOTH，未执行读取不伪造子事件、时间或附件。已有 captureRequested 与 Incident sceneExpected 保证不把忙当完整；另一通道照常申请、按真实结果留存。原队列满时仍有真实拒绝统计，不保证原事件被接收。无载荷缺失仅在原取证工作线程提交，不占编码队列；有载荷仍走原有界证据加工，绝不新增补偿线程、重试、队列或旁路。
+- 测试迁移：原 B05 组合夹具改成两个明确采集源，原双附件断言拆到同一父事件的两条事实，保持历史节点复用、拒绝后真实无父现场、阈值保留、独立采集、处理压力、未知事件历史节点、代表性证据及一次实际读取等契约。busyCaptureRejectsWithoutQueueingOrRetrying 迁移为原触发记录忙、无虚假子事件与无重试；新增 bothBusyCaptureLanesReportOnOriginalTriggerWithoutSecondAdmission 验证两槽实际阻塞、生产者时钟调用仅一次、两次真实读与确切父关联、无忙时子事件、未完整。B05登记同步。现有 JVM/架构/构建/T14 待本次CI验证；V11真实Bitmap及V20设备或受控性能实测交Codex，禁止为测试新增生产接口、删除有效断言或降低门禁。真机 NOT_RUN，不核销、不合入Main。
+
 ## OBS 最终验收复核（自动化 CI_PASS / T14_PASS / V11、V20证据不足 / 设备 NOT_RUN）
 - 受验生产基线 1f5ab6da02335c040c600298e312d3da300c8000，Main 379b02605273befab216a4035fc56ad88ae91fe4 未移动；验证提交 9ef62e48f368448f1b6f0b529747265e3a06a66f，Freedom CI 48472813505 success，行为组 job 148900990104 实际日志 04:35:29 Required Gradle test evidence passed，04:35:53 OBS retirement reverse scan PASS，04:37:16 删除后保留测试证据通过，04:37:17 OBS_T14_PASS。架构、双APK、发布检查通过，CodeQL按原配置跳过。原规范及正式workflow不改。
 - 以下为原任务书20项的组件/受控工程证据映射，不宣称真机通过。B05=observation/test/ObservationTest.kt；A03=runtime/test/RuntimeAuthorizationTest.kt 或 input/test/TextInputTest.kt；A04=runtime/test/RuntimePageObservationTest.kt 或 accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt。

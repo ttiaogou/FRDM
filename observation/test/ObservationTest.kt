@@ -937,11 +937,17 @@ class ObservationTest {
                 val node = com.freedom.observation.api.ObservationFaultNode("android.view.View", null, bounds,
                     true, false, emptyList(), false, false, true, false, false, false, false,
                     null, null, null, null, text = "safe node")
+                val nodeThread = AtomicReference<Thread>()
+                val imageThread = AtomicReference<Thread>()
                 observation.installSceneSource(nodeReader = { _, _ ->
+                    nodeThread.set(Thread.currentThread())
                     val index = calls.getAndIncrement()
                     ObservationFaultScene(nodes = { node.copy(text = "safe node $index") }, nodeCapturedLive = true)
-                }) { _, _ -> ObservationFaultScene(screenshotReason = "PLATFORM_ERROR") }
-                repeat(3) { index ->
+                }) { _, _ ->
+                    imageThread.set(Thread.currentThread())
+                    ObservationFaultScene(screenshotReason = "PLATFORM_ERROR")
+                }
+                repeat(3) {
                     val accepted = observation.submit(trigger, ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
                     assertTrue(accepted.captureScene)
                     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
@@ -951,9 +957,14 @@ class ObservationTest {
                     while (persisted() == null && System.nanoTime() < deadline) Thread.sleep(5)
                     val scene = requireNotNull(persisted())
                     assertEquals(accepted.incidentId, scene.incident?.incidentId)
-                    val screenshot = observation.recent().single { it.eventType == "PAGE_FAULT_SCENE" &&
+                    fun screenshot() = observation.recent().singleOrNull { it.eventType == "PAGE_FAULT_SCENE" &&
                         it.attributes["scene_part"] == "SCREENSHOT" && it.correlation.parentEventId == accepted.eventId }
-                    assertEquals("PLATFORM_ERROR", screenshot.attachments.single().missingReason)
+                    while (screenshot() == null && System.nanoTime() < deadline) Thread.sleep(5)
+                    assertEquals("PLATFORM_ERROR", requireNotNull(screenshot()).attachments.single().missingReason)
+                    while ((nodeThread.get()?.state != Thread.State.WAITING || imageThread.get()?.state != Thread.State.WAITING) &&
+                        System.nanoTime() < deadline) Thread.sleep(5)
+                    assertEquals(Thread.State.WAITING, nodeThread.get()?.state)
+                    assertEquals(Thread.State.WAITING, imageThread.get()?.state)
                     assertNotNull(scene.attachments.single { it.attachmentId == "node-tree" }.sha256)
                 }
                 val nodes = observation.recent().filter { it.eventType == "PAGE_FAULT_SCENE" && it.attributes["scene_part"] == "NODES" }
@@ -1006,11 +1017,71 @@ class ObservationTest {
         }
     }
 
+    @Test fun bothBusyCaptureLanesReportOnOriginalTriggerWithoutSecondAdmission() {
+        val root = Files.createTempDirectory("obs-both-lanes-busy").toFile()
+        val entered = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        val calls = AtomicLong(0)
+        val producerClockCalls = AtomicLong(0)
+        val producer = Thread.currentThread()
+        val clock = object : ObservationPipeline.Clock {
+            override fun elapsedTimeNanos() = System.nanoTime()
+            override fun wallTimeMillis(): Long {
+                if (Thread.currentThread() === producer) producerClockCalls.incrementAndGet()
+                return 1_700_000_000_000L
+            }
+        }
+        val observation = Observation(root, clock, startWorker = false)
+        fun block(): ObservationFaultScene {
+            calls.incrementAndGet()
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            return ObservationFaultScene(nodeReason = "PLATFORM_ERROR", screenshotReason = "PLATFORM_ERROR")
+        }
+        try {
+            observation.installSceneSource(nodeReader = { _, _ -> block() }) { _, _ -> block() }
+            val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
+                transactionId = "leaf-1", actionId = "action-1")
+            val trigger = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "PAGE_FAULT",
+                ObservationResult.FAILURE, correlation = scope, faultClass = ObservationFailureClass.UNKNOWN,
+                nonSensitiveContentConfirmed = true)
+            val first = observation.submit(trigger, ObservationFaultRequest(System.nanoTime()))
+                as ObservationSubmission.Accepted
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val before = producerClockCalls.get()
+            val busy = observation.submit(trigger.copy(correlation = scope.copy(actionId = "action-2")),
+                ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
+            assertEquals(before + 1, producerClockCalls.get())
+            val pending = observation.recent()
+            assertEquals(setOf(first.eventId, busy.eventId), pending.map { it.eventId }.toSet())
+            val fault = pending.single { it.eventId == busy.eventId }
+            assertEquals("CAPTURE_BUSY_BOTH", fault.attributes["scene_state"])
+            assertNotNull(fault.incident)
+            assertNotEquals(ObservationCaptureState.COMPLETE, fault.incident?.captureState)
+            assertEquals(2L, calls.get())
+            release.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (observation.recent().count { it.correlation.parentEventId == first.eventId } < 2 &&
+                System.nanoTime() < deadline) Thread.sleep(5)
+            val after = observation.recent()
+            assertEquals(setOf("NODES", "SCREENSHOT"), after.filter { it.correlation.parentEventId == first.eventId }
+                .map { it.attributes["scene_part"] }.toSet())
+            assertTrue(after.none { it.correlation.parentEventId == busy.eventId })
+            assertEquals(2L, calls.get())
+        } finally {
+            release.countDown()
+            observation.close()
+            observation.awaitTermination()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun blockedEvidenceProcessingDoesNotDelayCaptureAndPressureIsReported() {
         val root = Files.createTempDirectory("obs-capture-processing-isolation").toFile()
         val processingEntered = CountDownLatch(1)
         val releaseProcessing = CountDownLatch(1)
         val captureThread = AtomicReference<Thread>()
+        val screenshotThread = AtomicReference<Thread>()
         val captures = AtomicLong(0)
         val conversions = AtomicLong(0)
         val observation = Observation(root, FakeClock())
@@ -1020,12 +1091,14 @@ class ObservationTest {
             null, null, null, null, text = "safe node")
         fun awaitCaptureIdle() {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            while (captureThread.get()?.state != Thread.State.WAITING && System.nanoTime() < deadline)
-                Thread.sleep(5)
+            while ((captureThread.get()?.state != Thread.State.WAITING || screenshotThread.get()?.state != Thread.State.WAITING) &&
+                System.nanoTime() < deadline) Thread.sleep(5)
             assertEquals(Thread.State.WAITING, captureThread.get()?.state)
+            assertEquals(Thread.State.WAITING, screenshotThread.get()?.state)
         }
         val nodeRead = AtomicReference<() -> ObservationFaultScene>()
         observation.installSceneSource(nodeReader = { _, _ -> requireNotNull(nodeRead.get()).invoke() }) { _, _ ->
+            screenshotThread.set(Thread.currentThread())
             ObservationFaultScene(screenshotReason = "PLATFORM_ERROR")
         }
         fun capture(index: Int, formal: Boolean = false): ObservationSubmission.Accepted {
@@ -1507,7 +1580,8 @@ class ObservationTest {
             null, null, null, null, text = "safe scene")
         fun awaitScene(): ObservationEvent {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (observation.recent().none { it.eventType == "PAGE_PREPRESERVED_SCENE" && it.attributes["scene_part"] == "NODES" } &&
+            while (observation.recent().filter { it.eventType == "PAGE_PREPRESERVED_SCENE" }
+                    .map { it.attributes["scene_part"] }.toSet() != setOf("NODES", "SCREENSHOT") &&
                 System.nanoTime() < deadline) Thread.sleep(5)
             return observation.recent().single { it.eventType == "PAGE_PREPRESERVED_SCENE" && it.attributes["scene_part"] == "NODES" }
         }
@@ -1619,6 +1693,9 @@ class ObservationTest {
                 "event_uptime_ms" to "ms17", "event_revision" to "6", "captured_elapsed_ms" to "ms1"),
             nonSensitiveContentConfirmed = true)
         try {
+            observation.installSceneSource(nodeReader = { _, _ ->
+                ObservationFaultScene(nodeReason = "NO_EXACT_PRIOR_NODE")
+            }) { _, _ -> error("The request-specific screenshot reader must be used") }
             observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
                 "ADMISSION", ObservationResult.SUCCESS, correlation = leaf))
             observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
@@ -1633,9 +1710,11 @@ class ObservationTest {
             }) as ObservationSubmission.Accepted
             assertNull(accepted.incidentId)
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (observation.recent().none { it.eventType == "PAGE_PREPRESERVED_SCENE" &&
+            while ((observation.recent().none { it.eventType == "PAGE_PREPRESERVED_SCENE" &&
                     it.attachments.any { a -> a.attachmentId == "prior-node-tree" &&
-                        a.availability == AttachmentAvailability.AVAILABLE } } &&
+                        a.availability == AttachmentAvailability.AVAILABLE } } ||
+                    observation.recent().none { it.eventType == "PAGE_PREPRESERVED_SCENE" &&
+                        it.attributes["scene_part"] == "NODES" }) &&
                 System.nanoTime() < deadline) Thread.sleep(5)
             val events = observation.recent()
             val trigger = events.single { it.eventId == accepted.eventId }
@@ -1649,7 +1728,7 @@ class ObservationTest {
             assertEquals("UNKNOWN_EVENT", scene.attributes["capture_trigger"])
             assertEquals("CURRENT_TARGET_AFTER_UNKNOWN_EVENT", scene.attributes["scene_relation"])
             assertNull(scene.correlation.pageIdentity)
-            assertEquals("SOURCE_UNAVAILABLE", events.single {
+            assertEquals("NO_EXACT_PRIOR_NODE", events.single {
                 it.eventType == "PAGE_PREPRESERVED_SCENE" && it.attributes["scene_part"] == "NODES"
             }.attachments.single { it.attachmentId == "node-tree" }.missingReason)
             assertEquals(AttachmentAvailability.AVAILABLE,

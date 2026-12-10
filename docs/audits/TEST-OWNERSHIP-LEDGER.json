@@ -174,7 +174,8 @@
         "exportOfNormalNodeCannotConsumeItsLaterFaultArchive",
         "cycleAdmissionLossIsScopedAndRejectedEndRetiresOnlyItsOwnPrefix",
         "queuePressureMarksOnlyExplicitlyRejectedRootAndCannotCertifyMissingStart",
-        "persistedCycleLossCannotReplacePriorSampleEvenWithCleanAdmission"
+        "persistedCycleLossCannotReplacePriorSampleEvenWithCleanAdmission",
+        "bothBusyCaptureLanesReportOnOriginalTriggerWithoutSecondAdmission"
       ]
     },
     {
