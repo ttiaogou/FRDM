@@ -17,6 +17,9 @@ import kotlin.math.ln
 import kotlin.math.roundToLong
 import kotlin.random.Random
 
+private const val LIST_SWIPE_MS = 1800L
+private const val LIST_CLICK_MS = 1000L
+
 /** Profile tab owns this list. The hidden sibling profile list and nested media lists are not it. */
 internal class PersonalFeed(
     val regions: List<ScreenBounds>,
@@ -116,19 +119,25 @@ internal class PersonalDynamicTransaction(
             if (childResult == null) checkNotNull(child).execute(detailAuth)
             val returned = childResult ?: return
             if (!returned.returnedToParent || !nav.active(auth)) return
-            // A returned visit occupies this scheduled slot, not a successful-read counter.
-            // Its actual outcome remains the detail owner's result.
-            index++
-            child = null
-            childAuth = null
-            childResult = null
+            // Consume the returned visit only after the live parent list is confirmed below.
         }
         if (!nav.active(auth)) return
         if (ending) { finish(auth); return }
         if (plan == null) {
             if (!entry.submitted) {
-                val page = nav.read(auth, origin) ?: return
-                val tab = profileShell(page)?.let(::personalDynamicTab) ?: return
+                var page = nav.read(auth, origin) ?: return
+                var tab = profileShell(page)?.let(::personalDynamicTab)
+                if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
+                    // Recheck the actual parent using the existing navigation confirmation.
+                    page = nav.confirmed(auth, page, origin) ?: return
+                    tab = profileShell(page)?.let(::personalDynamicTab)
+                }
+                if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
+                    failureReason = "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"
+                    ending = true
+                    finish(auth)
+                    return
+                }
                 if (tab.count <= 10) {
                     failureReason = "PERSONAL_DYNAMIC_COUNT_INELIGIBLE"
                     ending = true
@@ -148,13 +157,29 @@ internal class PersonalDynamicTransaction(
                 finish(auth)
                 return
             }
-            plan = ReadingPolicy.listPlan(personalListReadingTime(count), 1800L, 1000L, random)
+            plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
         }
         val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
             ?.takeIf { runtime.isPageCurrent(auth, it) }
         if (page == null || !sourceMatches(page)) {
             time.pause(clock())
+            if (page != null && origin(page)) {
+                // A verified return to the original profile is an interrupted visit,
+                // not an unknown page or a successful reading round.
+                val returned = nav.confirmed(auth, page) {
+                    origin(it) && !sourceMatches(it)
+                } ?: return
+                runtime.completeChild(auth, returned.version,
+                    ChildResult(ChildResult.Status.FAILED, true, "PERSONAL_DYNAMIC_UNEXPECTED_PARENT"))
+            }
             return
+        }
+        if (detailAuth != null) {
+            // A real returned visit occupies one scheduled slot, not a successful-read count.
+            index++
+            child = null
+            childAuth = null
+            childResult = null
         }
         // The confirmed personal-list page owns this active time, not its local
         // scroll/card geometry. Temporary absence of that geometry cannot stop
@@ -181,30 +206,27 @@ internal class PersonalDynamicTransaction(
             elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
         val action = current.actions.getOrNull(index) ?: return
         if (elapsed < action.timing.startOffsetMs) return
-        if (elapsed + action.timing.durationMs > current.totalMs) {
-            index = current.actions.size
+        // The plan provides preference, not permission. Use the current safe regions
+        // and the actual action's existing allowance within the original active-list budget.
+        val remaining = current.totalMs - elapsed
+        val scrollRegion = list.scroll?.takeIf { remaining >= LIST_SWIPE_MS }
+        val canClick = list.regions.isNotEmpty() && remaining >= LIST_CLICK_MS
+        if (canClick && (action.action == ListReadingAction.CLICK || scrollRegion == null)) {
+            // Any current safe content region is eligible for this random reading slot.
+            // Missing geometry is temporary unavailability, never a changed fixed target.
+            val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
+            val granted = runtime.authorizeChild(auth, page.version, detail) { _, result -> childResult = result }
+                ?: return
+            time.pause(clock())
+            child = detail
+            childAuth = granted
+            detail.execute(granted)
             return
         }
-        when (action.action) {
-            ListReadingAction.SWIPE -> {
-                val region = list.scroll ?: return
-                val step = ActionStep()
-                val status = nav.swipeUp(auth, page, region, step, "personal-dynamic-list-scroll")
-                if (status != GestureStatus.NOT_DISPATCHED) scroll = step
-            }
-            ListReadingAction.CLICK -> {
-                if (list.regions.isEmpty()) return
-                // Any current safe content region is eligible for this random reading slot.
-                // Missing geometry is temporary unavailability, never a changed fixed target.
-                val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
-                val granted = runtime.authorizeChild(auth, page.version, detail) { _, result -> childResult = result }
-                    ?: return
-                time.pause(clock())
-                child = detail
-                childAuth = granted
-                detail.execute(granted)
-            }
-        }
+        val region = scrollRegion ?: return
+        val step = ActionStep()
+        val status = nav.swipeUp(auth, page, region, step, "personal-dynamic-list-scroll")
+        if (status != GestureStatus.NOT_DISPATCHED) scroll = step
     }
 
     private fun finish(auth: ChildAuthorization) {

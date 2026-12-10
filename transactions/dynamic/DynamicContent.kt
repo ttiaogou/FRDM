@@ -4,20 +4,6 @@ import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
 
 fun ScreenBounds.valid() = left < right && top < bottom
-fun ScreenBounds.intersect(b: ScreenBounds): ScreenBounds? =
-    ScreenBounds(maxOf(left, b.left), maxOf(top, b.top), minOf(right, b.right), minOf(bottom, b.bottom))
-        .takeIf { it.valid() }
-
-fun ScreenBounds.subtract(b: ScreenBounds): List<ScreenBounds> {
-    val i = intersect(b) ?: return listOf(this)
-    return listOf(
-        ScreenBounds(left, top, right, i.top),
-        ScreenBounds(left, i.bottom, right, bottom),
-        ScreenBounds(left, i.top, i.left, i.bottom),
-        ScreenBounds(i.right, i.top, right, i.bottom)
-    ).filter { it.valid() }
-}
-
 private fun NodeSnapshot.kind(name: String) = className?.substringAfterLast('.') == name
 private fun NodeSnapshot.visibleRegion() = visibleToUser && bounds.valid()
 private fun NodeSnapshot.usable() = visibleRegion() && enabled

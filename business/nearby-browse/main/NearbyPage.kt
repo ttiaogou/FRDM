@@ -64,7 +64,9 @@ internal object NearbyPage {
         val tab = tabs.nodes().singleOrNull { it.kind("ActionBar\$Tab") && it.clickable && it.usable() &&
             it.nodes().any { title -> title.id("tab_title") && title.text == "动态" && title.visibleToUser }
         } ?: return null
-        return tab.bounds.takeIf { tabs.bounds.contains(it) && page.window.bounds.contains(it) }
+        return tab.bounds.takeIf {
+            tabs.bounds.contains(it) && page.window.bounds.contains(it) && unobstructed(it, advertisement(page))
+        }
     }
 
     fun homeControl(page: PageSnapshot): ScreenBounds? {
@@ -80,10 +82,16 @@ internal object NearbyPage {
             it.selected && it.clickable && it.usable() &&
             it.nodes().any { label -> label.id("tab_item_tv_label") && label.text == "首页" && label.visibleToUser }
         } ?: return null
-        return control.bounds.takeIf { bottom.bounds.contains(it) && page.window.bounds.contains(it) }
+        return control.bounds.takeIf {
+            bottom.bounds.contains(it) && page.window.bounds.contains(it) &&
+                unobstructed(it, advertisement(home, page.window.bounds))
+        }
     }
 
-    internal data class Advertisement(val close: ScreenBounds?)
+    internal data class Advertisement(val close: ScreenBounds?, val bounds: ScreenBounds? = null)
+
+    private fun unobstructed(region: ScreenBounds, ad: Advertisement?): Boolean =
+        ad == null || ad.bounds?.let { region.intersect(it) == null } == true
 
     internal data class ListContent(
         val viewport: ScreenBounds,
@@ -95,28 +103,43 @@ internal object NearbyPage {
     /** Recognize the actual ad independently of whether its close control is usable. */
     fun advertisement(page: PageSnapshot): Advertisement? {
         val root = listRoot(page) ?: return null
-        val list = outerLists(root).single()
-        val listNodes = list.nodes().toSet()
+        return advertisement(root, page.window.bounds)
+    }
+
+    private fun advertisement(root: NodeSnapshot, window: ScreenBounds): Advertisement? {
+        val listNodes = outerLists(root).flatMap { it.nodes() }.toSet()
         val outside = root.nodes().filter { it !in listNodes && it.visibleToUser }.toList()
-        val labels = outside.filter { it.kind("TextView") && it.text == "帮我找" }
-        if (labels.isEmpty()) return null
-        val label = labels.singleOrNull() ?: return Advertisement(null)
-        val ad = outside.singleOrNull { candidate ->
+        val labels = outside.filter { it.kind("TextView") &&
+            it.text in setOf("帮我找", "还没有找合适的？", "小陌按你的偏好找人") }
+        val candidates = outside.filter { candidate ->
             candidate.kind("FrameLayout") && candidate.clickable &&
                 candidate.children.size == 3 &&
                 candidate.children[0].kind("ImageView") &&
-                candidate.children[1].kind("ViewGroup") &&
-                candidate.children[1].nodes().any { it === label } &&
+                candidate.children[1].kind("ViewGroup")
+        }
+        // Missing text alone does not prove that the previously visible component disappeared.
+        if (labels.isEmpty() && candidates.none { candidate ->
+                candidate.children[0].bounds == candidate.bounds &&
+                    candidate.children[2].kind("FrameLayout") &&
+                    candidate.children[2].children.singleOrNull()?.kind("ImageView") == true &&
+                    candidate.children[2].bounds.left >= candidate.children[1].bounds.right
+            }) return null
+        val label = labels.singleOrNull { it.text == "帮我找" } ?: return Advertisement(null)
+        val ad = candidates.singleOrNull { candidate ->
+            candidate.children[1].nodes().any { it === label } &&
                 candidate.children[1].nodes().any { it.text == "还没有找合适的？" } &&
                 candidate.children[1].nodes().any { it.text == "小陌按你的偏好找人" }
+        } ?: return Advertisement(null)
+        val bounds = ad.bounds.takeIf { region ->
+            window.contains(region) && ad.children.all { region.contains(it.bounds) }
         } ?: return Advertisement(null)
         val close = ad.children[2].takeIf { candidate ->
             candidate.kind("FrameLayout") && candidate.clickable && candidate.usable() &&
                 candidate.children.singleOrNull()?.let { it.kind("ImageView") && it.visibleToUser } == true &&
-                ad.bounds.contains(candidate.bounds) && page.window.bounds.contains(candidate.bounds) &&
+                bounds.contains(candidate.bounds) &&
                 candidate.bounds.left >= ad.children[1].bounds.right
         }
-        return Advertisement(close?.bounds)
+        return Advertisement(close?.bounds, bounds)
     }
 
     /** Ephemeral current target evidence, never a person ID, visit history or deduplication key. */
@@ -141,7 +164,7 @@ internal object NearbyPage {
         val viewport = list.bounds.takeIf { list.visibleToUser && page.window.bounds.contains(it) }
             ?: return null
         val ad = advertisement(page)
-        val people = if (ad != null) emptyList() else list.children.mapNotNull { row ->
+        val people = list.children.mapNotNull { row ->
             if (!row.kind("FrameLayout") || !row.clickable || !row.usable() ||
                 !viewport.contains(row.bounds) || row.bounds.top <= viewport.top ||
                 row.bounds.bottom >= viewport.bottom) return@mapNotNull null
@@ -157,9 +180,19 @@ internal object NearbyPage {
                 avatar.nodes().none { it.kind("ImageView") && it.visibleToUser } ||
                 info?.kind("ViewGroup") != true ||
                 info.nodes().count { it.kind("TextView") && it.visibleToUser } < 2) return@mapNotNull null
-            body.bounds
+            // Preserve the original positive target identity. A partly covered body is
+            // unavailable until its remaining clickable semantics are established.
+            body.bounds.takeIf { unobstructed(it, ad) }
         }
-        return ListContent(viewport, people, ad,
-            viewport.takeIf { ad == null && list.usable() && list.scrollable })
+        val scroll = if (list.usable() && list.scrollable && list.canScrollForward != false) {
+            when {
+                ad == null -> viewport
+                ad.bounds == null -> null
+                else -> viewport.subtract(ad.bounds).maxByOrNull {
+                    (it.right - it.left).toLong() * (it.bottom - it.top)
+                }
+            }
+        } else null
+        return ListContent(viewport, people, ad, scroll)
     }
 }

@@ -29,7 +29,6 @@ import com.freedom.reading.ListReadingPlan
 import com.freedom.reading.ReadingPolicy
 import kotlin.random.Random
 import com.freedom.transactions.dynamic.valid
-import com.freedom.transactions.dynamic.intersect
 
 class DynamicFeedTest {
     private val window = ScreenBounds(0, 0, 720, 1600)

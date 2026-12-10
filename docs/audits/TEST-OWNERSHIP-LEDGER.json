@@ -35,6 +35,7 @@
         "queuedCancellationAndPlatformReceiptKeepExecutionSerial",
         "unknownReceiptKeepsPhysicalSlotUntilLateTerminalDrain",
         "trajectoryBoundsIncludeControlPointsAndEveryStroke",
+        "compiledTapAndSwipeStayInsideCallerSafeRectangles",
         "continuationGuardRejectsSkippedAndDuplicatePhysicalSegments"
       ]
     },
@@ -674,7 +675,13 @@
         "completedEntryWithoutArrivalPreservesActualFailureReason",
         "settledEntryReturnsLocalFailureWhenOldTargetGeometryDisappears",
         "personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity",
-        "personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot"
+        "personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot",
+        "personalListUsesOnlyAvailableActionWithoutAddingSlots",
+        "personalListUsesActualActionBudgetNearExpiry",
+        "persistentDetailEntryAbsenceReturnsOnlyConfirmedParent",
+        "personalEntryMissingControlRechecksAndReturnsLocalFailure",
+        "personalUnexpectedParentReturnsFailureOnlyAfterPhysicalDrain",
+        "personalUnknownOrTransientParentDoesNotEndVisit"
       ]
     },
     {
@@ -719,7 +726,15 @@
         "advertisementRequiresIndependentCloseAndActualDisappearance",
         "oneSwipeOneChildAndRealReturnBeforeNextSwipe",
         "totalStayExpiresInsideChildWithoutAbortingIt",
-        "expiryWhileSwipePendingPreventsNewProfileAuthorization"
+        "expiryWhileSwipePendingPreventsNewProfileAuthorization",
+        "settledFailedSwipeDoesNotVetoCurrentProfile",
+        "unavailableForwardSwipeAllowsCurrentProfile",
+        "currentOuterListControlsForwardScrollWithoutChangingAdmission",
+        "noProfileTargetUsesCurrentScrollOrWaitsUntilDeadline",
+        "popupGeometryRestrictsOnlyVerifiedLocalRegions",
+        "popupCloseFailureAllowsSafeVisitAfterPhysicalDrain",
+        "popupCloseDoesNotOwnTheRoundDeadline",
+        "popupDisappearanceOrUnavailableCloseAllowsScroll"
       ]
     }
   ],

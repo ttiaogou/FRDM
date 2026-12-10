@@ -20,7 +20,8 @@ import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.RuntimeActionReceipt
 import com.freedom.runtime.api.RuntimeTransaction
-import com.freedom.transactions.navigation.createComponentReturn
+import com.freedom.transactions.navigation.ActionStep
+import com.freedom.transactions.navigation.Navigation
 import java.util.UUID
 import kotlin.random.Random
 
@@ -60,7 +61,8 @@ internal class DynamicReadingTransaction(
         var stableVersion = 0L
     }
     private data class Turn(val timing: TimedSwipe, val direction: ImageDirection? = null)
-    private val returning = createComponentReturn(runtime)
+    private val nav = Navigation(runtime)
+    private val back = ActionStep()
     @Volatile private var pending: Pending? = null
     private var owner: ChildAuthorization? = null
     private var entered: ReadingKind? = null
@@ -80,7 +82,7 @@ internal class DynamicReadingTransaction(
             if (receipt.authorization === it.owner && receipt.pageVersion == it.version && receipt.result.id == it.id)
                 it.status = receipt.result.status
         }
-        returning.onActionResult(receipt)
+        nav.receipt(receipt)
     }
 
     private fun active(auth: ChildAuthorization) =
@@ -205,14 +207,21 @@ internal class DynamicReadingTransaction(
         if (returnRequested) return finish(auth)
         if (entered == null) {
             if (!atSource) return null
-            val regions = locateRegions(page)
-            if (regions == null) {
-                failureReason = "DYNAMIC_ENTRY_TARGET_CHANGED"
+            var source = page
+            var regions = locateRegions(source)
+            if (regions?.isEmpty() == true) {
+                // Re-observe the confirmed parent before treating a temporarily
+                // unavailable local target as an unperformed visit.
+                source = nav.confirmed(auth, source, sourceMatches) ?: return null
+                regions = locateRegions(source)
+            }
+            if (regions.isNullOrEmpty()) {
+                failureReason = if (regions == null) "DYNAMIC_ENTRY_TARGET_CHANGED"
+                    else "DYNAMIC_ENTRY_TARGET_UNAVAILABLE"
                 returnRequested = true
                 return finish(auth)
             }
-            val region = regions.randomOrNull(random) ?: return null
-            return submit(auth, page, Kind.ENTRY, tap(region), null)
+            return submit(auth, source, Kind.ENTRY, tap(regions.random(random)), null)
         }
         if (atSource) {
             failureReason = "DYNAMIC_DETAIL_UNEXPECTED_SOURCE"
@@ -345,7 +354,7 @@ internal class DynamicReadingTransaction(
 
     private fun finish(auth: ChildAuthorization): Long? {
         if (!active(auth)) return null
-        val page = returning.returnTo(auth,
+        val page = nav.returnToComponent(auth, back,
             sourceMatches = { !sourceMatches(it) && owns(DynamicReadingPage.read(it)) },
             destination = sourceMatches,
             control = { DynamicReadingPage.read(it)?.takeIf(::owns)?.close }) ?: return null
