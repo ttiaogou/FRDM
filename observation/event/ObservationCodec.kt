@@ -33,6 +33,9 @@ internal object ObservationCodec {
         submitting: Boolean = false,
         authorizedFaultEvidence: Boolean = false
     ): ObservationRejectReason? {
+        // Retired autonomous event: historical records remain readable, but new submissions are invalid.
+        if (submitting && record.eventType == "WAIT_OBSERVATION_THRESHOLD")
+            return ObservationRejectReason.INVALID_INPUT
         if (authorizedFaultEvidence && (!submitting || record.eventType !in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") ||
                 record.attachments.any {
                     (it.attachmentId to it.mediaType) !in setOf(

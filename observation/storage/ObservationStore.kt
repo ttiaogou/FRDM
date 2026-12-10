@@ -1191,6 +1191,7 @@ internal class ObservationStore(
         }
         if (event.nature !in setOf(ObservationNature.UNKNOWN, ObservationNature.ANOMALY)) return null
         val fields = event.attributes
+        // Keep the existing group-key shape, including historical threshold grouping, for old archives.
         val identity = listOf(event.nature?.name, event.component, event.eventType, event.reason, event.stage,
             fields["obs_cycle_kind"], fields["event_type"], fields["gesture_status"], fields["failure_kind"],
             fields["provider"], fields["observed_object"].takeIf { event.eventType == "WAIT_OBSERVATION_THRESHOLD" })
