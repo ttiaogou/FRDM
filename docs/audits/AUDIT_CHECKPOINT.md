@@ -1,5 +1,11 @@
 # Main 检查点
 
+## P1-04｜节点采样边界候选 CI 修复（待复验 / 未闭合）
+
+- 068e3e2549d4727b1faf1c67ff1aebbd0e4ebfac CI48675710908 failure：架构、主程序及 OCR APK 构建通过；运行层45项测试1项失败，contentChangeAfterNodeReadPreservesDetachedEvidenceWithoutWriteAuthority 的 RuntimePageObservationTest.kt:733 错误比较两次独立 NodeSnapshot 实例。NodeSnapshot 非 data class 且无值相等实现；不是该断言所称的证据内容差异。
+- 仅修复新增回归测试：平台替身记录本次节点查询实际返回的原对象，断言部分结果同一对象、与上次快照不同对象，保留修订、旧证据失效、部分证据不能授权、有效租约连续性全部断言。生产源码、架构门禁、原测试、工作流未改。候选 CI_PENDING、设备 NOT_RUN。下游审计已核对四主业务解析器及公共导航、资料、会话、动态、消息事务：完整树条件涉及唯一目标/遮挡/负向证据，禁止直接将不完整树当完整写权证据；后续仍需具体消费需求及重复读取裁决，未闭合，不合入 Main。
+
+
 ## P1-04｜窗口复核与节点采样时段分离（候选 / CI_PENDING / 未闭合）
 
 - 前候选 367d48e3ff23c0279108b3fc4a3589c329dd6073 CI48673836351 success；Main 5e50058895187de3402cc553ba4262ae266146c0 未变。

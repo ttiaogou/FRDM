@@ -712,7 +712,15 @@ class RuntimePageObservationTest {
     @Test fun contentChangeAfterNodeReadPreservesDetachedEvidenceWithoutWriteAuthority() {
         val source = Source()
         val countdown = AtomicInteger(0)
+        val sampled = java.util.concurrent.atomic.AtomicReference<NodeSnapshot>()
         val gateway = object : AccessibilityClient by source {
+            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> {
+                val result = source.nodeSnapshot(windowId, includeText, purpose, onWindowSelected)
+                if (countdown.get() == 1 && result is AccessibilityReadResult.Success)
+                    sampled.set(result.value)
+                return result
+            }
             override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
                 val result = source.activeWindow()
                 if (countdown.decrementAndGet() == 0)
@@ -730,7 +738,11 @@ class RuntimePageObservationTest {
             countdown.set(2)
             val read = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
             assertEquals(ReadRejection.STALE, read.reason)
-            assertEquals(original.nodes, read.value.nodes)
+            // NodeSnapshot intentionally uses object identity, not structural equality.
+            // Verify the exact newly sampled detached tree survives the later signal.
+            assertNotNull(sampled.get())
+            assertSame(sampled.get(), read.value.nodes)
+            assertNotSame(original.nodes, read.value.nodes)
             assertEquals(original.windowRevision, read.value.windowRevision)
             assertFalse(runtime.isPageCurrent(lease, original))
             assertFalse(runtime.isPageCurrent(lease, read.value))
