@@ -306,7 +306,9 @@ class MessageTransactionTest {
         val complete = observe(true)
         assertEquals(listOf("旧消息", "方向未知", "新消息一", "新消息二"), complete.rows.map { it.rawText })
         assertEquals(4, bindObservation(complete, proof, scope, "batch", 1000L)!!.size)
-        assertNull(bindObservation(observe(true, false), proof, scope, "batch", 1000L))
+        val rejection = mutableListOf<String>()
+        assertNull(bindObservation(observe(true, false), proof, scope, "batch", 1000L) { rejection += it })
+        assertEquals(listOf("BIND_UNPROVEN_SUFFIX"), rejection)
     }
 
     @Test fun actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText() {
@@ -342,10 +344,18 @@ class MessageTransactionTest {
         assertEquals("？？？", punctuation.qualifiedText())
         assertSame(punctuation, unreadTrigger(listOf(punctuation)))
         assertNull(unreadTrigger(listOf(bound))) // local identity must be assigned by the data owner
-        assertNull(bindObservation(observed, ConversationProof(scope, false, true), scope, "batch", 1000L))
-        assertNull(bindObservation(observed, ConversationProof(scope, true, false), scope, "batch", 1000L))
+        val rejections = mutableListOf<String>()
+        assertNull(bindObservation(observed, ConversationProof(scope, false, true), scope, "batch", 1000L) {
+            rejections += it
+        })
+        assertNull(bindObservation(observed, ConversationProof(scope, true, false), scope, "batch", 1000L) {
+            rejections += it
+        })
         assertNull(bindObservation(observed, ConversationProof(
-            ConversationScope("momo", "account", "wrong", "chat"), true, true), scope, "batch", 1000L))
+            ConversationScope("momo", "account", "wrong", "chat"), true, true), scope, "batch", 1000L) {
+            rejections += it
+        })
+        assertEquals(listOf("BIND_NOT_DIRECT_CHAT", "BIND_NOT_LATEST", "BIND_SCOPE_MISMATCH"), rejections)
 
         // Synthetic reproduction of the reported ordering, using the actual
         // node parser and transaction adapter. No claim of a real device OCR read.

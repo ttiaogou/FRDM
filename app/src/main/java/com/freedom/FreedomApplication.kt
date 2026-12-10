@@ -209,7 +209,9 @@ class FreedomApplication : Application() {
                 fact.rowIndex?.let { attributes["row_index"] = it.toString() }
                 source?.submit(ObservationRecord(
                     ObservationLevel.INFO, "message.transaction", "FRAME_EVIDENCE",
-                    ObservationResult.UNKNOWN, reason = fact.reason,
+                    if (fact.reason in setOf("FRAME_READY", "FRAME_REUSED", "OCR_REUSED"))
+                        ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
+                    reason = fact.reason,
                     correlation = ObservationCorrelation(
                         runId = "run-${fact.generation}", generation = fact.generation, taskId = fact.taskDigest,
                         transactionId = fact.transactionId, pageIdentity = fact.pageVersion?.let { "page-$it" },

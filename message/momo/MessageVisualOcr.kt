@@ -231,11 +231,11 @@ internal object MessageVisualOcr {
                     it.visualIdentity != row.visualIdentity -> "OCR_REUSE_VISUAL_ID_CHANGED"
                     it.direction != row.direction || it.directionEvidence != row.directionEvidence -> "OCR_REUSE_DIRECTION_CHANGED"
                     it.ocrRegion != row.ocrRegion -> "OCR_REUSE_REGION_CHANGED"
-                    it.cropDigest == null -> "OCR_REUSE_PREVIOUS_PIXELS_UNAVAILABLE"
-                    it.cropDigest != digest -> "OCR_REUSE_PIXELS_CHANGED"
                     !it.structureConfirmed || !row.structureConfirmed -> "OCR_REUSE_STRUCTURE_UNPROVEN"
                     it.quality != ContentQuality.VERIFIED || it.projectionStatus != ProjectionStatus.COMPLETE ->
                         "OCR_REUSE_PROJECTION_INCOMPLETE"
+                    it.cropDigest == null -> "OCR_REUSE_PREVIOUS_PIXELS_UNAVAILABLE"
+                    it.cropDigest != digest -> "OCR_REUSE_PIXELS_CHANGED"
                     else -> null
                 }
                 if (rejection == null) matches++ else reason = rejection

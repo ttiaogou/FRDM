@@ -328,25 +328,32 @@ class MessageParserTest {
         fun previous(candidate: MessageRow = recognized, id: MessageObservationId = first.id) =
             MessageObservation(id, true, ObservationStatus.COMPLETE, first.listBounds,
                 listOf(candidate), OcrBatchStatus.COMPLETE)
+        val reasons = mutableListOf<String>()
         fun reuse(old: MessageObservation? = previous(), hash: String = fingerprint,
                   current: MessageObservation = fresh) =
-            MessageVisualOcr.reusableProjection(current, current.rows.single(), old, hash)
+            MessageVisualOcr.reusableProjection(current, current.rows.single(), old, hash) { reasons += it }
 
         val reused = checkNotNull(reuse())
+        assertTrue(reasons.isEmpty())
         assertEquals("你好", reused.text)
         assertSame(result.evidence, reused.evidence)
         assertEquals(ProjectionStatus.COMPLETE, reused.status)
         assertNull(reuse(null))
+        assertEquals("OCR_REUSE_NO_PREVIOUS", reasons.last())
         assertNull(reuse(current = first))
+        assertEquals("OCR_REUSE_NOT_NEWER", reasons.last())
         val changed = ContentSeparation.Pixels(image.width, image.height, image.values.copyOf().also {
             it[it.lastIndex] = 0xff000000.toInt()
         })
         assertNull(reuse(hash = MessageVisualOcr.cropDigest(changed, true)))
+        assertEquals("OCR_REUSE_PIXELS_CHANGED", reasons.last())
         assertNull(reuse(hash = MessageVisualOcr.cropDigest(image, false)))
+        assertEquals("OCR_REUSE_PIXELS_CHANGED", reasons.last())
         assertNull(reuse(hash = MessageVisualOcr.cropDigest(pixels(w = 40, h = 80), true)))
         for (id in listOf(first.id.copy(generation = 9), first.id.copy(connection = 9),
             first.id.copy(configuration = 9), first.id.copy(windowId = 9))) {
             assertNull(reuse(previous(id = id)))
+            assertEquals("OCR_REUSE_SCOPE_CHANGED", reasons.last())
         }
         val moved = MessageParser.parse(page(listOf(row(y = 220, text = null)), version = 2))
         assertNull(reuse(current = moved))
@@ -359,6 +366,7 @@ class MessageParserTest {
         val partial = MessageVisualOcr.update(first.rows.single(),
             ContentSeparation.project(image, listOf(line("😊你好", ScreenBounds(4, 4, 70, 20)))), fingerprint)
         assertNull(reuse(previous(partial)))
+        assertEquals("OCR_REUSE_PROJECTION_INCOMPLETE", reasons.last())
     }
 
     @Test fun ocrLineGeometryAndTokenReconstructionAreRequired() {
