@@ -1,4 +1,4 @@
-name: Temporary horizontal paging controlled experiment
+name: Temporary horizontal paging phased speed experiment
 on:
   push:
     branches: ['work/gesture-horizontal-ab-emulator-20261210']
@@ -26,7 +26,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run controlled Android trials
+      - name: Run phased Android trials
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -43,41 +43,45 @@ jobs:
             adb shell wm dismiss-keyguard;
             adb logcat -c;
             status=0;
-            gradle --no-daemon :gesture:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.freedom.application.gesture.HorizontalGestureAndroidTest#controlledHorizontalPagingOnAndroid || status=$?;
+            gradle --no-daemon :gesture:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.freedom.application.gesture.HorizontalGestureAndroidTest#phasedHorizontalPagingOnAndroid || status=$?;
             adb logcat -d -v raw -s GestureAB:I > gesture-ab-results/trace.txt;
             sed -n "s/^HEADER,//p; s/^RESULT,//p" gesture-ab-results/trace.txt > gesture-ab-results/trials.csv;
             if [ "$status" -ne 0 ]; then cat gesture-ab-results/trace.txt; exit "$status"; fi;
-            grep -q "^COMPLETE,220$" gesture-ab-results/trace.txt'
-      - name: Summarize controlled observations
+            grep -q "^COMPLETE,250$" gesture-ab-results/trace.txt'
+      - name: Summarize phased observations
         run: |
           python3 - <<'PY'
           import csv, statistics, collections
           from pathlib import Path
           p=Path("gesture-ab-results")
           rows=list(csv.DictReader((p/"trials.csv").open()))
-          levels=["C01_55","C01_75","C01_90","C01_100","C02_350","C02_550","C02_800","C02_1100","C03_20","C03_33","C03_50"]
-          assert len(rows)==220, f"Expected 220 trials, got {len(rows)}"
-          expected_keys={(d,str(s)) for d in ("LEFT","RIGHT") for s in range(10)}
+          levels=["D01_BASE","D02_550","D02_800","D03_550","D03_800"]
+          assert len(rows)==250, f"Expected 250 trials, got {len(rows)}"
+          expected_keys={(d,str(s)) for d in ("LEFT","RIGHT") for s in range(25)}
           def median(rs, key):
               v=[float(r[key]) for r in rs if float(r[key])>=0]
               return round(statistics.median(v),2) if v else "NA"
-          lines=["# Controlled Android ViewPager experiment (test fixture only)", "", "|Group|Trials|Flips|Completed|No drag|Drag returned|Other/invalid|Median dx px|Median release speed px/s|Median release scroll px|Median touch ms|", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+          lines=["# Phased horizontal paging experiment (test fixture only)", "", "|Group|Trials|Flips|Completed|No drag|Drag returned|Other/invalid|Median dx px|Median release speed px/s|Median release scroll px|Median touch ms|", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
           keyed={}
           for group in levels:
               subset=[r for r in rows if r["group"]==group]
-              assert len(subset)==20
+              assert len(subset)==50
               assert {(r["direction"],r["seed"]) for r in subset}==expected_keys
               keyed[group]={(r["direction"],r["seed"]):r for r in subset}
               counts=collections.Counter(r["response"] for r in subset)
               values=[group,len(subset),counts["FLIPPED"],sum(r["receipt"]=="COMPLETED" for r in subset),counts["NO_DRAG"],counts["DRAG_RETURNED"],sum(counts[x] for x in ("SELECTED_THEN_CHANGED","OTHER_PAGE","INVALID_TOUCH")),median(subset,"actual_dx_px"),median(subset,"terminal_speed_px_s"),median(subset,"release_scroll_px"),median(subset,"touch_ms")]
               lines.append("|"+"|".join(map(str,values))+"|")
-          lines+=["","|Group|Reference|Recovered flips|Lost flips|Both flipped|Both not flipped|","|---|---|---:|---:|---:|---:|"]
+          lines+=["","|Group|Measured inner phase 1 median px/s|Phase 2|Phase 3|Valid phase samples|Accelerate then decelerate count|","|---|---:|---:|---:|---:|---:|"]
           for group in levels:
-              ref={"C01":"C01_100","C02":"C02_800","C03":"C03_33"}[group.split("_")[0]]
-              if group==ref: continue
+              phases=[list(map(float,r["observed_inner_segment_speed_px_s"].split(";"))) for r in keyed[group].values()]
+              valid=[v for v in phases if len(v)==3 and all(x>=0 for x in v)]
+              med=[round(statistics.median(v[i] for v in valid),2) if valid else "NA" for i in range(3)]
+              lines.append("|"+"|".join(map(str,[group,*med,len(valid),sum(v[0]<v[1] and v[2]<v[1] and v[2]>v[0] for v in valid)]))+"|")
+          lines+=["","|Group|Reference|Recovered flips|Lost flips|Both flipped|Both not flipped|","|---|---|---:|---:|---:|---:|"]
+          for group,ref in [("D02_550","D01_BASE"),("D02_800","D01_BASE"),("D03_550","D02_550"),("D03_800","D02_800")]:
               pairs=[(keyed[ref][k]["response"]=="FLIPPED",keyed[group][k]["response"]=="FLIPPED") for k in expected_keys]
               lines.append("|"+"|".join(map(str,[group,ref,pairs.count((False,True)),pairs.count((True,False)),pairs.count((True,True)),pairs.count((False,False))]))+"|")
-          lines+=["","C01 varies X extent at fixed nominal 800 ms; speed also changes. C02 varies nominal duration at unchanged geometry and segment proportions. C03 varies nominal terminal time share at fixed geometry and total 800 ms, redistributing earlier segment time; actual speed and elapsed time must be checked. All variants use three continued strokes and stay inside the approved base geometry envelope.","The 80+ ms terminal velocity estimate is not the app's exact fling velocity. This tests a standard ViewPager, not Momo or production runtime authorization. No production parameter changes are proposed from this fixture alone."]
+          lines+=["","D01 is the original production command. D02 preserves original arc-proportional timing at fixed 550/800 ms. D03 uses relative horizontal segment-average speeds 0.70:1.40:1.20 at the same nominal durations. All groups have identical contours and three continued strokes. Segment averages approximate a phased profile, not continuous acceleration or an exact release speed. Compare observed speeds and gaps before attributing benefit.","The 80+ ms terminal velocity estimate is not the app's exact fling velocity. This tests a standard ViewPager, not Momo or production runtime authorization. No production parameter changes are proposed from this fixture alone."]
           (p/"summary.md").write_text("\n".join(lines)+"\n")
           print("\n".join(lines))
           PY
@@ -86,7 +90,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: horizontal-paging-controlled-evidence
+          name: horizontal-paging-phased-evidence
           path: |
             gesture-ab-results/
             gesture/build/outputs/androidTest-results/

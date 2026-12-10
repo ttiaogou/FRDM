@@ -239,9 +239,45 @@ class HorizontalGestureAndroidTest {
         return value.get()
     }
 
-    @Test fun pairedHorizontalDispatchOnAndroid() = runProbe(false)
+    @Test fun pairedHorizontalDispatchOnAndroid() = runProbe("AB")
 
-    @Test fun controlledHorizontalPagingOnAndroid() = runProbe(true)
+    @Test fun controlledHorizontalPagingOnAndroid() = runProbe("C")
+
+    @Test fun phasedHorizontalPagingOnAndroid() = runProbe("D")
+
+    // Keep exactly the same three cubic contours and continuation boundaries.
+    // The experimental profile controls segment-average horizontal speed, not continuous acceleration.
+    private fun phasedSpecs(base: GestureSpec): List<Pair<String, GestureSpec>> {
+        val commands = listOf(base.commands) + base.additionalStrokes.map { it.commands }
+        val original = listOf(base.durationMs) + base.additionalStrokes.map { it.durationMs }
+        assertEquals(3, commands.size)
+        val dx = commands.map { segment ->
+            abs((segment.last() as GesturePathCommand.CubicTo).end.x -
+                (segment.first() as GesturePathCommand.MoveTo).point.x).toDouble()
+        }
+        require(dx.all { it > 0 })
+        fun variant(total: Long, phased: Boolean): GestureSpec {
+            val weights = if (phased) dx.zip(listOf(0.70, 1.40, 1.20)).map { (d, v) -> d / v }
+                else original.map { it.toDouble() }
+            val first = (total * weights[0] / weights.sum()).roundToLong()
+            val secondEnd = (total * (weights[0] + weights[1]) / weights.sum()).roundToLong()
+            val times = listOf(first, secondEnd - first, total - secondEnd)
+            require(times.all { it > 0 })
+            val speeds = dx.zip(times).map { (d, t) -> d * 1000 / t }
+            if (phased) {
+                assertTrue("Planned phase averages must accelerate then decelerate",
+                    speeds[0] < speeds[1] && speeds[2] < speeds[1] && speeds[2] > speeds[0])
+            }
+            val result = base.copy(durationMs = times[0], additionalStrokes = listOf(
+                base.additionalStrokes[0].copy(durationMs = times[1], startDelayMs = times[0]),
+                base.additionalStrokes[1].copy(durationMs = times[2], startDelayMs = secondEnd)))
+            assertEquals(base.trajectoryBounds(), result.trajectoryBounds())
+            return result
+        }
+        return listOf("D01_BASE" to base, "D02_550" to variant(550, false),
+            "D02_800" to variant(800, false), "D03_550" to variant(550, true),
+            "D03_800" to variant(800, true))
+    }
 
     /** Experimental inputs only. The production compiler, validator and dispatcher are unchanged. */
     private fun controlledSpecs(base: GestureSpec): List<Pair<String, GestureSpec>> {
@@ -285,7 +321,7 @@ class HorizontalGestureAndroidTest {
         }
     }
 
-    private fun runProbe(controlled: Boolean) {
+    private fun runProbe(mode: String) {
         // This fixture never operates a real third-party application or a real user device.
         assertTrue("Emulator-only probe", Build.HARDWARE.contains("ranchu") ||
             Build.HARDWARE.contains("goldfish") || Build.MODEL.contains("sdk_gphone"))
@@ -317,11 +353,11 @@ class HorizontalGestureAndroidTest {
             val (metrics, viewport) = onMain { page.geometry() }
             assertTrue(viewport.width > 600 && viewport.height > 500)
             val validator = GesturePolicyValidator { metrics }
-            Log.i(tag, "HEADER,group,seed,direction,planned_ms,submission,receipt,dispatch_to_receipt_ms,touch_ms,max_sample_gap_ms,max_stationary_gap_ms,down_count,up_count,cancel_count,expected_page,actual_page,flipped,dispatch_times_ms,planned_dx_px,planned_terminal_ms,actual_dx_px,terminal_speed_px_s,terminal_window_ms,peak_contact_scroll_px,release_scroll_px,pager_width,selected_expected,response")
+            Log.i(tag, "HEADER,group,seed,direction,planned_ms,submission,receipt,dispatch_to_receipt_ms,touch_ms,max_sample_gap_ms,max_stationary_gap_ms,down_count,up_count,cancel_count,expected_page,actual_page,flipped,dispatch_times_ms,planned_dx_px,planned_terminal_ms,actual_dx_px,terminal_speed_px_s,terminal_window_ms,peak_contact_scroll_px,release_scroll_px,pager_width,selected_expected,response,planned_segment_ms,planned_segment_dx_px,observed_inner_segment_speed_px_s")
             Log.i(tag, "GEOMETRY,width=${metrics.widthPixels},height=${metrics.heightPixels},density=${metrics.density},viewport=$viewport")
             AndroidGestureDispatcher(service).use { adapter ->
                 for (direction in HorizontalPagingDirection.entries) {
-                    repeat(if (controlled) 10 else 25) { seed ->
+                    repeat(if (mode == "C") 10 else 25) { seed ->
                         val request = GestureIntentRequest("probe-$direction-$seed",
                             GestureIntent.HorizontalPagingSwipe(viewport, direction),
                             GestureExecutionContext(metrics.toGestureCoordinateContext()))
@@ -337,10 +373,12 @@ class HorizontalGestureAndroidTest {
                         val duration = split.durationMs + split.additionalStrokes.sumOf { it.durationMs }
                         val whole = GestureSpec(split.commands + split.additionalStrokes.flatMap { it.commands.drop(1) }, duration)
                         assertEquals(split.trajectoryBounds(), whole.trajectoryBounds())
-                        val groups = if (controlled)
-                            controlledSpecs(split).shuffled(Random(2026 + direction.ordinal * 1000 + seed))
-                        else if (seed % 2 == 0) listOf("A" to split, "B" to whole)
-                        else listOf("B" to whole, "A" to split)
+                        val groups = when (mode) {
+                            "C" -> controlledSpecs(split).shuffled(Random(2026 + direction.ordinal * 1000 + seed))
+                            "D" -> phasedSpecs(split).shuffled(Random(2027 + direction.ordinal * 1000 + seed))
+                            else -> if (seed % 2 == 0) listOf("A" to split, "B" to whole)
+                                else listOf("B" to whole, "A" to split)
+                        }
                         for ((group, spec) in groups) {
                             onMain { page.beginTrial() }
                             awaitFixture(page, service, 3_000)
@@ -411,11 +449,33 @@ class HorizontalGestureAndroidTest {
                                 peakDrag > 0 || release > 0 -> "DRAG_RETURNED"
                                 else -> "NO_DRAG"
                             }
+                            val segmentCommands = listOf(spec.commands) + spec.additionalStrokes.map { it.commands }
+                            val segmentTimes = listOf(spec.durationMs) + spec.additionalStrokes.map { it.durationMs }
+                            val segmentDx = segmentCommands.map { commands ->
+                                abs((commands.last() as GesturePathCommand.CubicTo).end.x -
+                                    (commands.first() as GesturePathCommand.MoveTo).point.x)
+                            }
+                            // Estimate movement inside each spatial segment, excluding its join regions.
+                            // These are sampled speeds, not exact platform fling velocity.
+                            val innerSpeeds = segmentCommands.map { commands ->
+                                val x0 = (commands.first() as GesturePathCommand.MoveTo).point.x
+                                val x1 = (commands.last() as GesturePathCommand.CubicTo).end.x
+                                val inner = trace.filter { sample ->
+                                    val fraction = (sample.x - x0) / (x1 - x0)
+                                    fraction in 0.10f..0.90f && sample.action == MotionEvent.ACTION_MOVE
+                                }
+                                if (inner.size >= 2 && inner.last().timeMs > inner.first().timeMs)
+                                    abs(inner.last().x - inner.first().x) * 1000f /
+                                        (inner.last().timeMs - inner.first().timeMs)
+                                else -1f
+                            }
                             Log.i(tag, listOf("RESULT", group, seed, direction, plannedDuration, submit,
                                 terminal.get()?.name ?: "UNKNOWN", actualMs, touchMs, maxGap, stationaryGap,
                                 downCount, upCount, cancelCount, expected, actual, actual == expected,
                                 dispatchTimes.joinToString(";"), abs(end.x - start.x), terminalDuration,
-                                actualDx, speed, speedWindow, peakDrag, release, trial.width, selected, response).joinToString(","))
+                                actualDx, speed, speedWindow, peakDrag, release, trial.width, selected, response,
+                                segmentTimes.joinToString(";"), segmentDx.joinToString(";"),
+                                innerSpeeds.joinToString(";")).joinToString(","))
                             trial.pageEvents.forEach { event ->
                                 Log.i(tag, "PAGE,$group,$seed,$direction,${event.kind},${event.timeMs},${event.scrollX},${event.page},${event.state},${event.contact}")
                             }
@@ -430,7 +490,7 @@ class HorizontalGestureAndroidTest {
                     }
                 }
             }
-            Log.i(tag, "COMPLETE,${if (controlled) 220 else 100}")
+            Log.i(tag, "COMPLETE,${when (mode) { "C" -> 220; "D" -> 250; else -> 100 }}")
         } finally {
             activity?.let { page -> onMain { page.finish() } }
             if (previousServices == "null") shell("settings delete secure enabled_accessibility_services")
