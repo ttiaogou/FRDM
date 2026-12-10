@@ -923,6 +923,14 @@ class ObservationTest {
         assertTrue(submitted.get() is ObservationSubmission.Accepted)
     }
 
+    // WAITING alone can mean a capture is still awaiting its parent event.
+    // Both workers use SynchronousQueue; a new request is admissible only
+    // when their executor is waiting for the next task, not inside a task.
+    private fun awaitingCaptureTask(thread: Thread?): Boolean =
+        thread != null && thread.stackTrace.any {
+            it.className == "java.util.concurrent.ThreadPoolExecutor" && it.methodName == "getTask"
+        } && thread.state == Thread.State.WAITING
+
     @Test fun representativeRetentionDoesNotSuppressExplicitCaptureAttempt() {
         val root = Files.createTempDirectory("obs-capture-representative").toFile()
         try {
@@ -961,10 +969,10 @@ class ObservationTest {
                         it.attributes["scene_part"] == "SCREENSHOT" && it.correlation.parentEventId == accepted.eventId }
                     while (screenshot() == null && System.nanoTime() < deadline) Thread.sleep(5)
                     assertEquals("PLATFORM_ERROR", requireNotNull(screenshot()).attachments.single().missingReason)
-                    while ((nodeThread.get()?.state != Thread.State.WAITING || imageThread.get()?.state != Thread.State.WAITING) &&
+                    while ((!awaitingCaptureTask(nodeThread.get()) || !awaitingCaptureTask(imageThread.get())) &&
                         System.nanoTime() < deadline) Thread.sleep(5)
-                    assertEquals(Thread.State.WAITING, nodeThread.get()?.state)
-                    assertEquals(Thread.State.WAITING, imageThread.get()?.state)
+                    assertTrue("Node worker must await its next task", awaitingCaptureTask(nodeThread.get()))
+                    assertTrue("Screenshot worker must await its next task", awaitingCaptureTask(imageThread.get()))
                     assertNotNull(scene.attachments.single { it.attachmentId == "node-tree" }.sha256)
                 }
                 val nodes = observation.recent().filter { it.eventType == "PAGE_FAULT_SCENE" && it.attributes["scene_part"] == "NODES" }
@@ -1091,10 +1099,10 @@ class ObservationTest {
             null, null, null, null, text = "safe node")
         fun awaitCaptureIdle() {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            while ((captureThread.get()?.state != Thread.State.WAITING || screenshotThread.get()?.state != Thread.State.WAITING) &&
+            while ((!awaitingCaptureTask(captureThread.get()) || !awaitingCaptureTask(screenshotThread.get())) &&
                 System.nanoTime() < deadline) Thread.sleep(5)
-            assertEquals(Thread.State.WAITING, captureThread.get()?.state)
-            assertEquals(Thread.State.WAITING, screenshotThread.get()?.state)
+            assertTrue("Node worker must await its next task", awaitingCaptureTask(captureThread.get()))
+            assertTrue("Screenshot worker must await its next task", awaitingCaptureTask(screenshotThread.get()))
         }
         val nodeRead = AtomicReference<() -> ObservationFaultScene>()
         observation.installSceneSource(nodeReader = { _, _ -> requireNotNull(nodeRead.get()).invoke() }) { _, _ ->
@@ -1127,7 +1135,10 @@ class ObservationTest {
                     capturedRevision = 1, finishedRevision = 1, nodeCapturedElapsedMillis = 3)
             }
             val accepted = observation.submit(trigger, ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
-            assertTrue("capture must start independently", entered.await(3, TimeUnit.SECONDS))
+            assertTrue("capture $index must start independently", entered.await(3, TimeUnit.SECONDS))
+            assertFalse("capture $index must not be rejected as busy",
+                observation.recent().single { it.eventId == accepted.eventId }
+                    .attributes["scene_state"].orEmpty().startsWith("CAPTURE_BUSY"))
             awaitCaptureIdle()
             return accepted
         }
