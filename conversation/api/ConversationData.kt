@@ -46,7 +46,8 @@ interface ConversationReplies {
         evidence: List<MessageEvidence>,
         unreadCount: Int? = null,
         latestIncomingRowIndex: Int? = null,
-        replyRequested: Boolean = unreadCount != null || latestIncomingRowIndex != null
+        replyRequested: Boolean = unreadCount != null || latestIncomingRowIndex != null,
+        admitted: LatestObservation? = null
     ): LatestObservation?
 
     fun enqueue(request: ReplyRequest): ReplyTask
@@ -345,7 +346,8 @@ class ConversationData internal constructor(
         evidence: List<MessageEvidence>,
         unreadCount: Int?,
         latestIncomingRowIndex: Int?,
-        replyRequested: Boolean
+        replyRequested: Boolean,
+        admitted: LatestObservation?
     ): LatestObservation? =
         synchronized(lock) {
             val at = now();
@@ -411,6 +413,39 @@ class ConversationData internal constructor(
                         a.quality == Quality.NOT_TEXT && b.quality == Quality.NOT_TEXT ||
                         a.qualifiedText()?.let { it == b.qualifiedText() } == true
                 )
+
+            // A continuation may consume its already admitted data only when the
+            // stored latest chain and the actual fresh ordered evidence agree.
+            // With equal lengths, a different full-tail alignment must end at
+            // an earlier occurrence of the last row. A unique exact last row
+            // and an actual anchor therefore prove the original alignment
+            // without enumerating historical offsets or assigning any new IDs.
+            if (admitted != null && !replyRequested && unreadCount == null &&
+                latestIncomingRowIndex == null && chain.isNotEmpty() &&
+                previous.size == current.size && admitted.rows.size == current.size &&
+                previous.zip(admitted.rows).all { (stored, accepted) ->
+                    stored.stableMessageId != null && stored.stableMessageId == accepted.stableMessageId &&
+                        exact(stored, accepted) && stored.rawText == accepted.rawText &&
+                        stored.textProjection == accepted.textProjection &&
+                        stored.quality == accepted.quality && stored.projectionCoverage == accepted.projectionCoverage &&
+                        stored.projectionConfidence == accepted.projectionConfidence
+                } &&
+                admitted.rows.zip(current).all { (accepted, fresh) ->
+                    exact(accepted, fresh) && accepted.rowIndex == fresh.rowIndex &&
+                        accepted.directionEvidence == fresh.directionEvidence &&
+                        accepted.rawText == fresh.rawText && !fresh.rawText.isNullOrBlank() &&
+                        accepted.textProjection == fresh.textProjection &&
+                        accepted.quality == fresh.quality &&
+                        accepted.projectionCoverage == fresh.projectionCoverage &&
+                        accepted.projectionConfidence == fresh.projectionConfidence &&
+                        (fresh.kind == Kind.TEXT && fresh.projectionCoverage == ProjectionCoverage.COMPLETE ||
+                            fresh.kind == Kind.EMOJI && fresh.quality == Quality.NOT_TEXT)
+                } &&
+                current.dropLast(1).none { exact(previous.last(), it) } &&
+                previous.zip(current).any { (stored, fresh) -> anchor(stored, fresh) }
+            ) {
+                return@synchronized LatestObservation(admitted.rows, admitted.context, true, reused = true)
+            }
 
             // The inbox badge is a quantity, not a contiguous range of message rows.
             // Only positively identified incoming messages consume that quantity.

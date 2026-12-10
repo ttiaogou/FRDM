@@ -352,12 +352,16 @@ class ConversationDataTest {
         assertFalse(first.existingContact)
         assertEquals(3, first.rows.map { it.stableMessageId }.distinct().size)
         f.time++
-        val repeated = f.restart().reconcileLatest(f.scope, rows("second", "甲", "一样", "一样"))!!
+        val repeated = f.restart().reconcileLatest(f.scope, rows("second", "甲", "一样", "一样"),
+            admitted = first)!!
+        assertFalse(repeated.reused) // repeated last content must use the original alignment rule
         assertEquals(first.rows.map { it.stableMessageId }, repeated.rows.map { it.stableMessageId })
-        val appended = f.restart().reconcileLatest(f.scope, rows("third", "甲", "一样", "一样", "新消息"))!!
+        val appended = f.restart().reconcileLatest(f.scope, rows("third", "甲", "一样", "一样", "新消息"),
+            admitted = repeated)!!
+        assertFalse(appended.reused)
         assertEquals(first.rows.map { it.stableMessageId }, appended.rows.dropLast(1).map { it.stableMessageId })
         assertFalse(first.rows.any { it.stableMessageId == appended.rows.last().stableMessageId })
-        val ambiguous = f.restart().reconcileLatest(f.scope, rows("ambiguous", "一样", "一样"))
+        val ambiguous = f.restart().reconcileLatest(f.scope, rows("ambiguous", "一样", "一样"), admitted = appended)
         assertNull(ambiguous)
         f.time++
         val shifted = f.restart().reconcileLatest(f.scope, rows("shifted", "一样", "新消息", "后一条"))!!
@@ -677,7 +681,8 @@ class ConversationDataTest {
 
     @Test fun preparedDraftSurvivesKnownPageFailureAndRestartWithoutAnotherGeneration() {
         val f = Fixture()
-        val incoming = f.observe(f.row(null, "来信"), unreadCount = 1).rows.single()
+        val admitted = f.observe(f.row(null, "来信"), unreadCount = 1)
+        val incoming = admitted.rows.single()
         val claimed = f.claim(trigger = incoming)
         val claim = checkNotNull(claimed.claimId)
         val baseline = SendBaseline(listOf(BaselineRow(checkNotNull(incoming.stableMessageId), incoming.contentRevision)))
@@ -694,7 +699,10 @@ class ConversationDataTest {
         // manufacture a new message ID or store another history batch.
         f.time++
         val same = checkNotNull(f.data.reconcileLatest(f.scope,
-            listOf(f.row(null, "来信", batch = "same-after-page-change"))))
+            listOf(f.row(null, "来信", batch = "same-after-page-change")), admitted = admitted))
+        assertTrue(same.reused)
+        assertSame(incoming, same.rows.single())
+        assertTrue(same.replyRows.isEmpty())
         assertEquals(incoming.stableMessageId, same.rows.single().stableMessageId)
         assertEquals(1, f.facts.count { it.kind == DataFactKind.OBSERVATION_SAVED })
         val savedBeforeRejection = checkNotNull(f.disk.encoded).copyOf()
@@ -702,7 +710,7 @@ class ConversationDataTest {
         // new projection. This is not a device reproduction or proof of new content.
         f.time++
         assertNull(f.data.reconcileLatest(f.scope,
-            listOf(f.row(null, "无法对齐", batch = "unproven-after-page-change"))))
+            listOf(f.row(null, "无法对齐", batch = "unproven-after-page-change")), admitted = same))
         assertArrayEquals(savedBeforeRejection, checkNotNull(f.disk.encoded))
         assertEquals(TaskState.EXECUTING, f.data.task(f.scope, "task")!!.state)
         assertEquals(draft, f.data.task(f.scope, "task")!!.segments.map { it.originalText })

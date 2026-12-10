@@ -312,13 +312,14 @@ internal class MessageTransactionImpl(
 
     private class Frame(
         val page: PageSnapshot,
-        val rows: List<MessageEvidence>,
+        val latest: LatestObservation,
         val wrapped: Map<Int, String>,
-        val context: List<ContextMessage>,
-        val existingContact: Boolean,
-        val replyRows: List<MessageEvidence>,
         val observation: MessageObservation
     ) {
+        val rows get() = latest.rows
+        val context get() = latest.context
+        val existingContact get() = latest.existingContact
+        val replyRows get() = latest.replyRows
         val baseline by lazy { SendBaseline(rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) }) }
         val projection by lazy { continuationProjection(rows) }
 
@@ -410,9 +411,14 @@ internal class MessageTransactionImpl(
                 ) { bindRejection = it } ?: return@attemptResult bindRejection
                 val previewRow = previewIncoming(raw, latestIncomingPreview)
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_BEFORE_ALIGN"
-                val evidence = data.reconcileLatest(scope, raw, unreadCount, previewRow?.rowIndex, replyRequested)
+                // Initial intake and independent receipt samples have no admitted
+                // continuation. Pre-input and pre-send may instead consume the
+                // original data owner's positively revalidated result.
+                val evidence = data.reconcileLatest(scope, raw, unreadCount, previewRow?.rowIndex,
+                    replyRequested, previous?.latest)
                     ?: return@attemptResult "FRAME_ALIGNMENT_REJECTED"
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"
+                if (evidence.reused) fact("FRAME_MESSAGES_REUSED", number, current)
                 val wrapped = if (observed.status == ObservationStatus.COMPLETE &&
                     observed.ocrStatus == OcrBatchStatus.COMPLETE
                 ) observed.rows
@@ -427,7 +433,7 @@ internal class MessageTransactionImpl(
                         else verifiedWrappedText(row.rawText, row.textProjection, row.ocrEvidence)?.let { row.rowIndex to it }
                     }.toMap() else emptyMap()
                 fact("FRAME_READY", number, current)
-                return Frame(current, evidence.rows, wrapped, evidence.context, evidence.existingContact, evidence.replyRows, observed)
+                return Frame(current, evidence, wrapped, observed)
             }
             fact(rejection, number, page)
             if (attempt < 2) pause()
