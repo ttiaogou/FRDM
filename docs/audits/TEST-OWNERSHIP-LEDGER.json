@@ -162,6 +162,7 @@
         "transientQueryFactsRemainInNormalPoolWithoutCreatingIncidents",
         "guardCauseAndUndispatchedResultAggregateWithinExactFaultScope",
         "repeatedFactsRetainExactCountsAndMaterialChangesUnderQueuePressure",
+        "unknownSceneNodeRolesShareBytesWithoutSharingArchiveOwnership",
         "identicalIncidentSceneBytesAreSharedAndExportCleanupPreservesNewReferences",
         "ordinaryLogEvidencePressureCannotEvictRollingNodes",
         "nodeCapacityPressureCannotEvictOrdinaryEvidenceAcrossRestart",

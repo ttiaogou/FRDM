@@ -1,9 +1,21 @@
 # Main 检查点
 
-## 本轮 OBS-01 等待阈值完整退役候选（CI_PENDING / 设备 NOT_RUN）
+## 本轮 OBS-01 等待阈值完整退役候选（独立 CI_PASS / 设备 NOT_RUN）
 - 基线 `33a5ae1920aee5bc2964adac76089b8230d5fc20`，继承其观测测试同步修正；此前 Main `82232faf3f1a0733eea8309e9faccd5db63bd264` CI48615528106 success。本轮不改规范、正式 workflow、业务执行超时、业务流程、节点编码、容量或附件与隐私机制。删除观测内部等待定时器、兜底计时、主动异常事件及迟发指标；原源端等待身份、真实耗时与 UNKNOWN 上下文保留；只拒绝新 `WAIT_OBSERVATION_THRESHOLD` 提交，历史 v1/v2 记录及归档语义、原归档键兼容保留。
-- 首次独立 CI 48625837588：架构、双 APK 构建成功；B05 93 项中 1 项失败（sourceAnomalyPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault:1647）。测试源端异常缺少 nonSensitiveContentConfirmed，既有取证入口添加 scene_state 后触发既有敏感内容准入；本批仅补齐两个迁移测试的非敏感事实确认，并验证阻塞测试的父事件实际接纳，不修改生产校验或削弱断言。完整复验待执行。
-- 回归迁移：旧自主触发断言随授权退役，B05 保留实际等待时长、叶事务/请求身份隔离、源端异常在日志锁阻塞时仍取证、证据父子关联及精确故障提升；替代断言证明等待不派生异常、旧历史可解码、新自主事件拒绝。原正常/未知/异常/故障语义、取证、安全与存储回归保持。候选 CI_PENDING，不以静态核查代替构建或真机；OBS-02 至 OBS-07 另行治理。
+- 首次独立 CI 48625837588：架构、双 APK 构建成功；B05 93 项中 1 项失败（sourceAnomalyPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault:1647）。测试源端异常缺少 nonSensitiveContentConfirmed，既有取证入口添加 scene_state 后触发既有敏感内容准入；本批仅补齐两个迁移测试的非敏感事实确认，并验证阻塞测试的父事件实际接纳，不修改生产校验或削弱断言。完整复验 CI48627156823 success（架构、全模块测试及测试登记、禁止跨模块编译检查、双 APK 构建及发布检查通过，CodeQL 按原配置跳过）。实际生产/测试候选 `3d1ca80443496d1a83b8f4685a5a126344b5a5df`，验证树 `a941b6157a05bfa845bd9d6cc136cc72c7e895a0` 仅额外改变临时 workflow 触发分支。Main 未合入。
+- 回归迁移：旧自主触发断言随授权退役，B05 保留实际等待时长、叶事务/请求身份隔离、源端异常在日志锁阻塞时仍取证、证据父子关联及精确故障提升；替代断言证明等待不派生异常、旧历史可解码、新自主事件拒绝。原正常/未知/异常/故障语义、取证、安全与存储回归保持。独立候选 CI_PASS，不以组件回归代替真机；OBS-03 至 OBS-07 另行治理。
+
+## 本轮 OBS-02 统一语义直接取证闭环（候选组件回归 PASS / 设备 NOT_RUN）
+- 在 OBS-01 已通过 CI 的 `3d1ca80443496d1a83b8f4685a5a126344b5a5df` 上核实 `ObservationRecord.nature` → `FreedomApplication` 原事实转换/页面取证请求 → `Observation.submit/observeScene/captureScene` → `ObservationPipeline.submit` → `ObservationIncidents/ObservationStore/ObservationExporter`。NORMAL 即使附带现场请求也不取证；已声明 UNKNOWN/ANOMALY 的页面事实复用独立双读槽，保留真实时间、父事件、缺失原因及各自窗口版本；明确 FAULT 关联 Incident 并冻结；纯 AI/数据类事实无页面请求时只走记录/相应归档。无阈值生成依赖，未新增判断中心或取证入口。
+- B05 已有测试证据：declaredPageFaultUsesInstalledSceneSourceWithoutSecondCallerReader、pageAnomalyUsesSharedCaptureWithoutRequiringMatchingEvidence、unknownEventPreservesPriorNodesIndependentlyOfWaitAndFault、liveFaultNodesAndScreenshotAreDispatchedAndSavedIndependently、sourceAnomalyStartsCaptureWhileOrdinaryEventAdmissionIsBlocked、sourceAnomalyPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault、explicitAndUnknownCaptureAttemptsSurviveFullLogQueue、nonFaultArchivesKeepSeparateOwnersAcrossRestartAndExport、busyCaptureRejectsWithoutQueueingOrRetrying；CI48627156823 全量实际测试及登记检查通过。现有断言足以验证本轮组件边界，不追加重复测试。
+- 本轮仅验证及证据登记，生产代码、测试、规范、正式 workflow 均不变，不重跑相同生产树 CI。现场取证成功率、真实设备时机及责任源是否全面声明正确语义未核销；后者归 OBS-07，不在本批补判。Main `a50c8c86386c2fbadbfa2279e8b81bf7337d7dc5` 相对共同基线仅新增 HomePage.kt 独立 UI 变更，最终统一整合需继承并复验，不提前合入。
+
+## 本轮 OBS-03 / OBS-04 保留验证（既有组件 CI_PASS / 设备 NOT_RUN）
+- 基线 e3438370a42a8da9c736c42a3acb8d8f66f9df85；沿原 runNodeWriter/persistNodeEvent、store.withNodeStorage/appendNode、makeNodeRoom、retireRollingPart、accountAppend 核实独立节点线程、两锁及容量退役口径。既有 B05 rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes、normalLogAndNodePersistenceDoNotAcquireEachOthersStorageLock、nodeWriterRetainsLatestPendingWhileLogsContinueAndExportKeepsLateNode、ordinaryLogEvidencePressureCannotEvictRollingNodes、nodeCapacityPressureCannotEvictOrdinaryEvidenceAcrossRestart、archiveCapacityEvictsWholeRollingGroupRatherThanOlderCount 等在 CI48627156823 通过。不改生产代码或新增重复测试。16个序列缺口与原留存计数11+2、后续14+2相符，不虚构逐条淘汰身份；实际设备 CPU 影响未证实，保留独立编码。
+ 
+## 本轮 OBS-05 同一未知事件节点附件物理精简（候选 CI_PENDING / 设备 NOT_RUN）
+- 真机动态归档 seq63 prior-node-tree 与 seq64 node-tree 字节数133794、SHA-256一致；实际旧路径按事件+附件ID保存两份，ZIP同样按附件ID命名。原 Store 复用既有内容哈希载荷：仅同会话、同真实未知父事件、同字节哈希及同物理归档所有者下两种JSON节点角色共享；原事件、附件ID及采集时序不合并，旧文件保持可读，无历史迁移。沿既有冻结、引用保护、容量记账、重启及导出确认清理处理共享载荷；跨归档所有者保留各自必要字节，不新增索引、线程或采集。Exporter 保留原分组，以相同父事件及内容标识统一两个节点角色的ZIP路径，截图和其他附件不变。
+- B05 独立缺口新增 unknownSceneNodeRolesShareBytesWithoutSharingArchiveOwnership，检查物理文件、同ZIP路径、原身份、部分冻结、跨所有者独立、重启及分批清理。既有普通节点和正式故障共享及滚动保护保持。候选全量CI待执行，OBS-06 隐私边界另行核实；Main 未合入。
 
 ## AI-GEN-01 P1–P4 统一整合候选（CI_PENDING / 设备 NOT_RUN）
 - 最新 Main 基线 `f4c1fc7b299941dad21255b67cd4a2c11b37d24a`；P1候选 `d7bb5a5bd135b32ee2adf6cfde6cee4c25285172` CI48603246603、P2 `976678d45d842f06c548cedf277bd0ba1502e665` CI48605685496、P3 `aea5c1a29b4788b98ca74fe3840ab71074c6bf32` CI48606684313、P4 `c009a67e06d7db88efbfe90484d75d7eb28a0bd1` CI48608319367均success；上述独立验证不代替整合树验证。Main未改。最新Main独有15提交相对P1起点、10提交相对P2起点；9个非重叠源码/测试文件原blob继承；AI实现及AI测试逐行三方合并无重叠，测试登记保留Main全部现行用例，仅增加5项、迁移1项旧页面取消契约；治理记录原位更新。正式workflow、规范及其他Main成果不变。

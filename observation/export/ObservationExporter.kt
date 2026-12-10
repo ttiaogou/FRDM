@@ -249,12 +249,21 @@ internal class ObservationExporter(
                                             item.copy(availability = AttachmentAvailability.CORRUPT,
                                                 missingReason = "ATTACHMENT_MISSING_OR_HASH_MISMATCH")
                                         } else {
+                                            // Identical prior/current node roles of one unknown event
+                                            // share one ZIP entry, without merging the event records.
+                                            val sharedUnknownNode = decoded.eventType == "PAGE_PREPRESERVED_SCENE" &&
+                                                decoded.attributes["capture_trigger"] == "UNKNOWN_EVENT" &&
+                                                decoded.correlation.parentEventId != null &&
+                                                item.attachmentId in setOf("node-tree", "prior-node-tree") &&
+                                                item.mediaType == "application/json"
+                                            val identity = if (sharedUnknownNode)
+                                                "${decoded.correlation.parentEventId}:node-tree" else item.attachmentId
                                             val key = MessageDigest.getInstance("SHA-256").digest(
-                                                "${decoded.processSessionId}:${item.attachmentId}:${item.sha256!!.lowercase(java.util.Locale.ROOT)}"
+                                                "${decoded.processSessionId}:$identity:${item.sha256!!.lowercase(java.util.Locale.ROOT)}"
                                                     .toByteArray(Charsets.UTF_8)
                                             ).toHex()
                                             val name = when {
-                                                item.attachmentId == "node-tree" && item.mediaType == "application/json" -> "node-tree-$key.json"
+                                                sharedUnknownNode || item.attachmentId == "node-tree" && item.mediaType == "application/json" -> "node-tree-$key.json"
                                                 item.attachmentId == "screenshot" && item.mediaType == "image/jpeg" -> "screenshot-$key.jpg"
                                                 else -> "$key.bin"
                                             }
