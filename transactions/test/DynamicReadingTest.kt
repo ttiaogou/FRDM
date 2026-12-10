@@ -676,9 +676,11 @@ class DynamicReadingTest {
             check(h.selected && h.outcome == null && h.requests.size == 2)
             h.firstDue()
             h.blockScroll = true
+            h.blockContent = true
             h.advance()
-            check(h.swipes() == 0)
+            check(h.swipes() == 0 && h.grants == 0)
             h.blockScroll = false
+            h.blockContent = false
             h.rejectSwipe = reject
             h.swipeStatus = GestureStatus.NOT_DISPATCHED
             h.advance()
@@ -700,9 +702,11 @@ class DynamicReadingTest {
         h.advance()
         h.firstDue()
         h.blockContent = true
+        h.blockScroll = true
         h.advance()
-        check(h.grants == 0)
+        check(h.grants == 0 && h.swipes() == 0)
         h.blockContent = false
+        h.blockScroll = false
         h.rejectChild = true
         h.advance()
         check(h.grants == 0)
@@ -732,6 +736,67 @@ class DynamicReadingTest {
         h.advance()
         check(h.grants == 1 && !h.selected)
         check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+    }
+
+    @Test fun personalListUsesOnlyAvailableActionWithoutAddingSlots() {
+        val swipe = PersonalHarness(ListReadingAction.CLICK)
+        swipe.advance()
+        swipe.firstDue()
+        swipe.blockContent = true
+        swipe.advance()
+        check(swipe.swipes() == 1 && swipe.grants == 0)
+        swipe.advance()
+        check(swipe.swipes() == 1 && swipe.grants == 0)
+        swipe.now = 1000L + swipe.plan.totalMs
+        swipe.advance()
+        check(swipe.swipes() == 1 && swipe.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+
+        val click = PersonalHarness(ListReadingAction.SWIPE)
+        click.advance()
+        click.firstDue()
+        click.blockScroll = true
+        click.advance()
+        check(click.grants == 1 && click.swipes() == 0)
+        click.advance()
+        check(click.grants == 1 && click.outcome == null)
+        val owner = checkNotNull(click.detailAuth)
+        click.detailAuth = null
+        checkNotNull(click.callback)(owner, ChildResult(ChildResult.Status.FAILED, true, "LOCAL_DETAIL_FAILURE"))
+        click.advance()
+        check(click.grants == 1 && click.selected && click.outcome == null)
+        click.now = 1000L + click.plan.totalMs
+        click.advance()
+        check(click.grants == 1 && !click.selected)
+        check(click.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+    }
+
+    @Test fun personalListUsesActualActionBudgetNearExpiry() {
+        val swipe = PersonalHarness(ListReadingAction.CLICK)
+        swipe.advance()
+        swipe.blockContent = true
+        swipe.now = 1000L + swipe.plan.totalMs - 1000L
+        swipe.advance()
+        check(swipe.swipes() == 0 && swipe.grants == 0 && swipe.outcome == null)
+        swipe.now += 1000L
+        swipe.advance()
+        check(swipe.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+
+        val click = PersonalHarness(ListReadingAction.SWIPE)
+        click.advance()
+        click.blockScroll = true
+        click.now = 1000L + click.plan.totalMs - 1000L
+        click.advance()
+        check(click.grants == 1 && click.swipes() == 0)
+
+        val tooLate = PersonalHarness(ListReadingAction.SWIPE)
+        tooLate.advance()
+        tooLate.blockScroll = true
+        tooLate.now = 1000L + tooLate.plan.totalMs - 999L
+        tooLate.advance()
+        check(tooLate.grants == 0 && tooLate.swipes() == 0 && tooLate.outcome == null)
+        tooLate.now += 999L
+        tooLate.advance()
+        check(tooLate.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
     }
 
     @Test fun confirmedPersonalListExpiresWithoutLocalListGeometry() {

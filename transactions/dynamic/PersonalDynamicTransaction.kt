@@ -17,6 +17,9 @@ import kotlin.math.ln
 import kotlin.math.roundToLong
 import kotlin.random.Random
 
+private const val LIST_SWIPE_MS = 1800L
+private const val LIST_CLICK_MS = 1000L
+
 /** Profile tab owns this list. The hidden sibling profile list and nested media lists are not it. */
 internal class PersonalFeed(
     val regions: List<ScreenBounds>,
@@ -148,7 +151,7 @@ internal class PersonalDynamicTransaction(
                 finish(auth)
                 return
             }
-            plan = ReadingPolicy.listPlan(personalListReadingTime(count), 1800L, 1000L, random)
+            plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
         }
         val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
             ?.takeIf { runtime.isPageCurrent(auth, it) }
@@ -181,30 +184,27 @@ internal class PersonalDynamicTransaction(
             elapsed >= current.actions[index + 1].timing.startOffsetMs) index++
         val action = current.actions.getOrNull(index) ?: return
         if (elapsed < action.timing.startOffsetMs) return
-        if (elapsed + action.timing.durationMs > current.totalMs) {
-            index = current.actions.size
+        // The plan provides preference, not permission. Use the current safe regions
+        // and the actual action's existing allowance within the original active-list budget.
+        val remaining = current.totalMs - elapsed
+        val scrollRegion = list.scroll?.takeIf { remaining >= LIST_SWIPE_MS }
+        val canClick = list.regions.isNotEmpty() && remaining >= LIST_CLICK_MS
+        if (canClick && (action.action == ListReadingAction.CLICK || scrollRegion == null)) {
+            // Any current safe content region is eligible for this random reading slot.
+            // Missing geometry is temporary unavailability, never a changed fixed target.
+            val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
+            val granted = runtime.authorizeChild(auth, page.version, detail) { _, result -> childResult = result }
+                ?: return
+            time.pause(clock())
+            child = detail
+            childAuth = granted
+            detail.execute(granted)
             return
         }
-        when (action.action) {
-            ListReadingAction.SWIPE -> {
-                val region = list.scroll ?: return
-                val step = ActionStep()
-                val status = nav.swipeUp(auth, page, region, step, "personal-dynamic-list-scroll")
-                if (status != GestureStatus.NOT_DISPATCHED) scroll = step
-            }
-            ListReadingAction.CLICK -> {
-                if (list.regions.isEmpty()) return
-                // Any current safe content region is eligible for this random reading slot.
-                // Missing geometry is temporary unavailability, never a changed fixed target.
-                val detail = createDetail(::sourceMatches, { feed(it)?.regions.orEmpty() })
-                val granted = runtime.authorizeChild(auth, page.version, detail) { _, result -> childResult = result }
-                    ?: return
-                time.pause(clock())
-                child = detail
-                childAuth = granted
-                detail.execute(granted)
-            }
-        }
+        val region = scrollRegion ?: return
+        val step = ActionStep()
+        val status = nav.swipeUp(auth, page, region, step, "personal-dynamic-list-scroll")
+        if (status != GestureStatus.NOT_DISPATCHED) scroll = step
     }
 
     private fun finish(auth: ChildAuthorization) {

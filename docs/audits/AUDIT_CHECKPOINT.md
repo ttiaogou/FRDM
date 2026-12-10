@@ -1,5 +1,10 @@
 # Main 检查点
 
+## P4-01 个人动态合法作业选择（候选 CI_PENDING / 设备 NOT_RUN）
+- 基线 Main d7f94b6b446755b4ae79c3a28ea0c7f0b5513ebd，整合 CI48585755768 success，Main CI48587193206 success；AGENTS/00及02/03/04/05/06/07/11/13/14/15和业务回归、持续治理规范已完整读取。独立候选 fix/dynamic-page-progress-p4-20261210，不操作 PP-DEV，不修改规范、正式workflow或门禁。
+- PersonalDynamicTransaction.execute 在原时隙内以 PersonalFeed 当前正向安全区域及实际动作预算选择；双方可用保留原70/30计划偏好，单方可用执行该方，均不可用等待；无新算法、补偿状态、内容分类器、次数或时间。currentPageStatus/authorizeChild 已排除未决物理动作，继续复用原导航回执、子授权和真实归还。数量对数预算、独立活跃时钟、真实选中页、加载等待、两种真实结束标记不变。
+- 现有 B03 两个等待用例的夹具改为两种动作均不可用，保留原未派发、暂缺恢复、回执、子授权及归还断言；新增两项覆盖双向替代、局部失败真实返回、一次时隙及临近到期实际预算，归属同步。候选待 CI；设备 NOT_RUN。P4-02至08不在本批施工。
+
 ## P0–P3 三方整合验证（候选 / CI_PENDING / 设备 NOT_RUN）
 - 原候选 1b076908da2f19fe2b3730eff527b41fd49e325e，最终P3 CI 48574382941 success；最新Main ea35821768849478612e0b972fc9cb50fc1a7fef（CI48580457047 success）；双方从 bcd778cec3f6d64ccce680d3fe0b339ab13978fc 分叉。保留Main新增7提交和全部其他业务/OCR/门禁变更，合并5处共享文件，P4不施工。整合CI待执行；正式Main CI与真机复测仍待实际结果。
 
