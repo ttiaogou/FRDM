@@ -1098,10 +1098,20 @@ class ObservationTest {
         val node = com.freedom.observation.api.ObservationFaultNode("android.view.View", null, bounds,
             true, false, emptyList(), false, false, true, false, false, false, false,
             null, null, null, null, text = "safe node")
-        fun awaitCaptureIdle() {
+        fun awaitCaptureIdle(accepted: ObservationSubmission.Accepted) {
+            // A waiting screenshot worker may still refer to the previous capture.
+            // Confirm this trigger's screenshot result before observing worker readiness.
+            fun screenshotResult() = observation.recent().singleOrNull {
+                it.correlation.parentEventId == accepted.eventId && it.attributes["scene_part"] == "SCREENSHOT"
+            }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            while ((!awaitingCaptureTask(captureThread.get()) || !awaitingCaptureTask(screenshotThread.get())) &&
+            while ((screenshotResult() == null || !awaitingCaptureTask(captureThread.get()) ||
+                    !awaitingCaptureTask(screenshotThread.get())) &&
                 System.nanoTime() < deadline) Thread.sleep(5)
+            val screenshot = requireNotNull(screenshotResult()) {
+                "Screenshot result must belong to capture ${accepted.eventId}"
+            }
+            assertEquals("PLATFORM_ERROR", screenshot.attachments.single { it.attachmentId == "screenshot" }.missingReason)
             assertTrue("Node worker must await its next task", awaitingCaptureTask(captureThread.get()))
             assertTrue("Screenshot worker must await its next task", awaitingCaptureTask(screenshotThread.get()))
         }
@@ -1137,10 +1147,10 @@ class ObservationTest {
             }
             val accepted = observation.submit(trigger, ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
             assertTrue("capture $index must start independently", entered.await(3, TimeUnit.SECONDS))
-            assertFalse("capture $index must not be rejected as busy",
-                observation.recent().single { it.eventId == accepted.eventId }
-                    .attributes["scene_state"].orEmpty().startsWith("CAPTURE_BUSY"))
-            awaitCaptureIdle()
+            val sceneState = observation.recent().single { it.eventId == accepted.eventId }
+                .attributes["scene_state"].orEmpty()
+            assertFalse("capture $index must not be rejected as busy: $sceneState", sceneState.startsWith("CAPTURE_BUSY"))
+            awaitCaptureIdle(accepted)
             return accepted
         }
         try {
