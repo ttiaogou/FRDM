@@ -1,12 +1,32 @@
 # Main 检查点
 
-## OBS-G09 损失归属返工（CI_PENDING / T14_PENDING）
+## OBS 最终验收复核（自动化 CI_PASS / T14_PASS / V11、V20证据不足 / 设备 NOT_RUN）
+- 受验生产基线 1f5ab6da02335c040c600298e312d3da300c8000，Main 379b02605273befab216a4035fc56ad88ae91fe4 未移动；验证提交 9ef62e48f368448f1b6f0b529747265e3a06a66f，Freedom CI 48472813505 success，行为组 job 148900990104 实际日志 04:35:29 Required Gradle test evidence passed，04:35:53 OBS retirement reverse scan PASS，04:37:16 删除后保留测试证据通过，04:37:17 OBS_T14_PASS。架构、双APK、发布检查通过，CodeQL按原配置跳过。原规范及正式workflow不改。
+- 以下为原任务书20项的组件/受控工程证据映射，不宣称真机通过。B05=observation/test/ObservationTest.kt；A03=runtime/test/RuntimeAuthorizationTest.kt 或 input/test/TextInputTest.kt；A04=runtime/test/RuntimePageObservationTest.kt 或 accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt。
+  - V01 B05: scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget，断言实际生成坐标、actionId、结束回执、耗时、合法字段预算与编解码；生成坐标不是硬件实际触点。
+  - V02 A03: requiresActualReadbackEvenWhenWriteAccepted、observationCallbackCannotChangeVerifiedInputResult，断言未确认不计成功、逐段确认与N+1实际读取；V03 unknownReadAfterAcceptedWriteDeclaresFaultButInitialUnavailableDoesNot、targetLossAndUnknownWriteNeverTriggerAnotherWrite，区分真实异常、未写入、合法取消/目标丢失。
+  - V04 B05: waitObservationUsesActualLimitAndDeduplicatesPhysicalAction、inputProgressRenewsOnlyItsOwnNoProgressDeadline、waitThresholdStartsCaptureWhileOrdinaryEventAdmissionIsBlocked，受控时钟及阻塞证据，不声称已复现原20.855秒设备原因。
+  - V05 A04: faultScreenshotUsesCurrentAuthorizedWindowWithoutBusinessPageOrRetry，无历史页面/窗口仍申请；V06、V07 A03: explicitFaultSceneCapturesChangedRevisionWithoutClaimingOriginalPage，停止后及迟到故障仍可读、真实业务授权不作为取证审批，平台权限仍须有效。
+  - V08 A04: concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure，原业务截图/业务查询/故障截图/故障树独立有界准入，实际Android并发及频控NOT_RUN；V09 faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage，错误码6及阶段原样，真实平台错误仍需设备。
+  - V10 A04: activeFaultTreeUsesLiveTargetWithoutBusinessWindowOrNodeCache，实际读、部分树、拒绝及授权隔离。
+  - V11 PENDING：B05 liveFaultNodesAndScreenshotAreDispatchedAndSavedIndependently 的截图夹具始终PLATFORM_ERROR，未覆盖节点失败+成功Bitmap经sceneScreenshot编码、附件写入、导出。当前Gradle仅JUnit，非真实Android Bitmap环境；不能以普通ByteArray写入替代实际像素验证。需真机或获准的现有可执行Android图像环境，禁止为测试重建生产图像架构。
+  - V12 同一B05双向阻塞用例证明截图失败时节点ACTIVE_CAPTURE及附件AVAILABLE；V13 A03 explicitFaultSceneCapturesChangedRevisionWithoutClaimingOriginalPage 与B05 blockedEvidenceProcessingDoesNotDelayCaptureAndPressureIsReported，实际修订、采集延迟及历史身份分离。
+  - V14 B05 blockedEvidenceProcessingDoesNotDelayCaptureAndPressureIsReported、faultCapacityPreservesFirstAndLatestSceneWithExplicitIntermediateRetirement、faultCapacityPrefersClosedArchivesBeforeOlderOpenArchive，实际队列压力、缺失原因、关键留存优先及物理容量证据。
+  - V15 B05 fatalEvidenceNeverSealsAsNormalAndRecoveryDistinguishesConfirmedCrash、unfinishedSessionRestoresValidPrefixAndReportsUnknownExit，模拟崩溃事实、原历史与启动恢复，不代表实际系统强杀。
+  - V16 B05 failedRoundFreezesItsPriorAndSubsequentRecoveryFacts、sourceRecoveryAndTransactionEndCloseOnlyTheirOwnIncidentsAndLateEvidenceDoesNotReopen，故障终止、普通池物理分离、迟到不复活。
+  - V17 B05 normalSessionRollsOldestOrdinaryEventsWithinEightMiB、globalNormalRetentionRollsAcrossProcessRestartsWithoutSessionQuotas、rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes、cycleAdmissionLossIsScopedAndRejectedEndRetiresOnlyItsOwnPrefix、queuePressureMarksOnlyExplicitlyRejectedRootAndCannotCertifyMissingStart、persistedCycleLossCannotReplacePriorSampleEvenWithCleanAdmission，容量压力及归属回归通过，长时设备资源曲线NOT_RUN。
+  - V18 B05 exportProducesVerifiedZipWithSingleEventAuthority、exportIncludesVerifiedAttachmentPayloadAndMarksDamagedReference、confirmedExportRemovesOnlySavedPrefixAndItsPayloads，单一ZIP、哈希、历史统计、损坏附件及保存确认；真实SAF设备NOT_RUN。
+  - V19 实际T14 PASS：独立worktree删除模块/接入/测试适配，保留其余架构与回归、双APK及DEX反扫；不冒充真机运行。
+  - V20 PARTIAL：B05 busyCaptureRejectsWithoutQueueingOrRetrying、captureStartsWhileTriggerLogAdmissionIsStillRunning、storageFailureDoesNotRejectOrBlockEventSubmission 与 A03 observationCallbackCannotChangeVerifiedInputResult，已证实无采集重试、持久化不在业务线程、回调失败不改变输入结果。Observation.captureScene的RejectedExecutionException使用parent.thenAccept，observeScene finally parent.complete 可能在提交线程执行finish(null,CAPTURE_BUSY)并再次pipeline.submit；仅缺失元数据、无图像或磁盘操作，但尚无真实生产者耗时/高压受控证据，不能宣称完全不阻塞。先核实是否需要直接减少同步入队，不增线程/补偿。
+- 职责核查：observation 7个生产Kotlin文件；API接线/取证加工、Event事实类型、Codec唯一契约/隐私、Pipeline准入/时序/等待、Incidents关联与生命周期、Store唯一物理留存及Exporter唯一ZIP分别承担必要职责，未发现第二套业务授权或恢复所有者。已退役业务取证审批observationSceneContext、ORIGIN_ENDED主动弃图、frozenRound路由、全局obs_cycle_loss新写入；历史migrateLegacyParts属于原落盘读取升级兼容，缺真实已安装版本证据不删除。可选旧组合读取installSceneSource(nodeReader=null)/captureScene part=null仍被B05夹具使用，生产宿主FreedomApplication 239明确安装两个源；不将测试依赖当生产需求，待逐断言迁移验证后再判断可否退役，不破坏已有效回归或原精确旧树隐私遮盖/UNKNOWN_EVENT历史树。截图独立成功保存与真实设备隐私、平台频控及时间仍未证实。此次仅验收记录，不改生产或测试；不核销，不合入Main。
+
+## OBS-G09 损失归属返工（CI_PASS / T14_PASS / 真机NOT_RUN）
 - 固定 Main 379b02605273befab216a4035fc56ad88ae91fe4、整合候选基线 d221a4b9d27b1f2301b0e9993d572f2681320816。复核 AGENTS、00/11/12/13/14/15 分片及治理/业务保护规范；原任务书 G09 要求无关全局损失不得污染完整轮次。源码证据：Pipeline.submit 旧 obs_cycle_loss 加总 queueDrops/invalidInputs/internalFailures/persistenceFailures/storageDrops/nodeProcessingDrops，Store.prepareCycle/noteCycle 比较开始与当前全局计数；源端 FreedomApplication.inRound 和 runtime 原 START/STEP/COMPLETE/ABORT/DEFERRED 已提供精确 kind/id，无需询问业务权威。
 - 退役新增事件的 obs_cycle_loss 与存储全局快照比较。原 admission 锁内按实际已接收 START 的 kind/id、原64轮容量记录准入证据；队列拒收、校验拒收及提交异常仅标记明确归属轮次，未追踪或缺失 START 为 UNTRACKED，不伪造 CLEAN；非法节点接线统一计入原拒收统计。生成 obs_cycle_admission CLEAN/LOSS/UNTRACKED，原全局计数/历史检查点保持；历史 obs_cycle_loss 原样读出，不迁移或重判。无归属损失仍在原统计中，但不推断属于任何轮；普通节点滚动和故障独立现场的实际缺失记录保持。
 - Store 继续唯一负责实际落盘、Incident、权威终态与同轮分段证明；准入 CLEAN 不代替持久化成功。明确被拒的结束按同一日志队列的下一已接收事实或排空时交给原 writer，精确退休该未完成前缀到普通池，避免占满旧轮次槽；不生成虚假终态、不覆盖旧完整样本。不新增线程、目录、业务状态/超时或恢复条件，不改变隐私、架构门禁、预算及业务。
-- B05 在原 ObservationTest 增加3项独立失败边界：实际磁盘样本证明无关/晚到拒收不污染、同轮拒收和缺失开始不替换、终态拒收退休；确定性满队列隔离及缺失 START；真实 Store append 失败即使准入 CLEAN 也禁止替换。测试登记同步，CI_PENDING，真机 NOT_RUN；全局未归属损失不能证明实际来源，历史旧格式仍保留原语义。不核销，不合入 Main。
+- B05 在原 ObservationTest 增加3项独立失败边界：实际磁盘样本证明无关/晚到拒收不污染、同轮拒收和缺失开始不替换、终态拒收退休；确定性满队列隔离及缺失 START；真实 Store append 失败即使准入 CLEAN 也禁止替换。测试登记同步，CI 48472813505 success，T14_PASS，真机 NOT_RUN；全局未归属损失不能证明实际来源，历史旧格式仍保留原语义。不核销，不合入 Main。
 
-## OBS-G01～G10 最终整合（CI_PENDING / T14_PENDING）
+## OBS-G01～G10 最终整合（CI_PASS / T14_PASS / 总验收仍未闭合）
 - 首次整合 CI 48470444859 的行为组另有输入15项中1项失败：原观测回调隔离测试仍断言旧2N读取数，Main已退役每段重复预读，保留初读、每段写前平台比较及写后回读，实际读取为N+1。仅在原测试修正数量并加强逐段回调、确认长度、无伪故障和结果不变断言；不变更生产输入、安全或其他用例。当时另发现G09全局损失污染正常轮次，现见上方返工记录，仍待验证，不核销。
 - 首次整合 CI 48470444859 的架构组48项有2项失败：原门禁要求 faultNodes 显式用途分槽，整合时等价嵌套条件失去原锚点。恢复原四类显式单槽选择与共同CAS，业务槽仍由Main的期限线程实际排空释放，故障槽直接执行；未改检测、测试、安全或容量。复验待执行。
 - Main固定基线 `379b02605273befab216a4035fc56ad88ae91fe4`；候选 `ba9cfc8caf0a0d0dae3057d91e2454e1c76c1435`，共同祖先 `4c35d88d51f3dd1c8a693068a0b006956074c445`；G10 CI 48469246134 success。33个变更文件：18个观测独有，15个共同变更，保留Main INPUT-01及RUN-INTERRUPT-01。原规范、正式workflow、非观测业务保持；业务查询截止和故障独立采集并存，编辑器授权及原读写保护保留，测试登记合并。真机NOT_RUN，不核销；整合CI及T14待验。
