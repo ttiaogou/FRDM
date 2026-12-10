@@ -227,14 +227,19 @@ internal object MessageVisualOcr {
         p: Projection,
         cropDigest: String? = null
     ): MessageRow {
-        val resolved = p.quality == ContentQuality.VERIFIED && p.status == ProjectionStatus.COMPLETE
+        // A usable text projection or positively classified nontext content is
+        // independent of whether every original graphic contributed to the body.
+        val resolved = row.structureConfirmed &&
+            (p.text != null || p.quality == ContentQuality.NOT_TEXT)
+        val reusable = p.quality == ContentQuality.VERIFIED &&
+            p.status == ProjectionStatus.COMPLETE && p.evidence.failure == null
         return MessageRow(
             row.rowIndex, row.rowBounds, row.bubbleBounds, row.avatarBounds, row.direction,
             row.directionEvidence, p.kind, if (resolved) RowStatus.CONFIRMED else RowStatus.UNRESOLVED,
             if (p.raw == null && row.rawText != null) ContentQuality.AMBIGUOUS else p.quality,
             p.raw ?: row.rawText, frozen(if (p.raw == null) row.tokens else p.tokens), p.text, row.timeLabel, row.visualIdentity,
             p.raw?.let { digest(it) } ?: row.contentRevision, row.ocrRegion, p.status, p.evidence, row.structureConfirmed,
-            cropDigest.takeIf { resolved }
+            cropDigest.takeIf { resolved && reusable }
         )
     }
 

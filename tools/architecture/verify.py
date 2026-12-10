@@ -156,6 +156,7 @@ def execution_public_symbols(path, source):
             "ObservationCyclePhase", "ObservationCycle", "ObservationRecord"},
         "ocr/src/main/java/com/freedom/ocr/OcrManager.kt": {"OcrLineResult", "OcrDiagnosticEvent", "OcrRequestCancellation",
             "OcrRecognition", "OcrManagement", "OcrManager"},
+        "ocr/src/main/java/com/freedom/ocr/ContentSemantics.kt": {"ContentSemantics"},
         "ocr/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt": {"OcrLifecycleState", "OcrPluginFailureKind"},
         "ocr/src/main/java/com/freedom/ocr/OcrPluginHost.kt": {"InstalledOcrPlugin", "OcrPluginDiscoveryReport",
             "OcrPluginException", "OcrPluginUnavailableException"},
@@ -811,7 +812,7 @@ def message_boundary(root):
         for imp in re.findall(r"^\s*import\s+(com\.freedom\.[\w.*]+)", source, re.M):
             assert imp.startswith(("com.freedom.message.", "com.freedom.runtime.api.", "com.freedom.accessibility.api.")) or (
                 (visual and imp in {"com.freedom.ocr.OcrRecognition", "com.freedom.ocr.OcrLineResult"}) or
-                (relative == "separation/ContentSeparation.kt" and imp == "com.freedom.ocr.OcrLineResult")), f"Message reverse dependency: {imp}"
+                (relative == "separation/ContentSeparation.kt" and imp in {"com.freedom.ocr.OcrLineResult", "com.freedom.ocr.ContentSemantics"})), f"Message reverse dependency: {imp}"
         if not visual:
             assert not re.search(r"\b(?:PublicRuntime|CaptureRuntime|EditorRuntime|RuntimeControl|PageAccess|PageEvidence|OperationAuthorization|OcrManager|OcrRecognition|OcrManagement)\b", source), "Native parser must remain detached"
         if relative.startswith("separation/"):

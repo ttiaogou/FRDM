@@ -354,7 +354,10 @@ internal object MomoMessages {
         }
         if (native.length > 4000) return unresolved()
         val tokens = ContentSeparation.tokenize(native)
-        if (tokens.isEmpty() || tokens.any { it.kind == TokenKind.PLACEHOLDER }) {
+        val projection = ContentSeparation.textOf(tokens).takeIf { it.isNotBlank() }
+        val emojiOnly = tokens.any { it.kind == TokenKind.EMOJI } &&
+            tokens.filter { it.value.isNotBlank() }.all { it.kind == TokenKind.EMOJI }
+        if (projection == null && !emojiOnly) {
             val crop = if (marker != null) cropRegion(body.node.bounds, root.bounds, bubble) else null
             return build(
                 MessageKind.UNKNOWN, if (crop != null) RowStatus.OCR_REQUIRED else RowStatus.UNRESOLVED,
@@ -362,11 +365,11 @@ internal object MomoMessages {
                 structureConfirmed = marker != null
             )
         }
-        val projection = ContentSeparation.textOf(tokens)
-        val kind = if (projection.isBlank() && tokens.any { it.kind == TokenKind.EMOJI }) MessageKind.EMOJI else MessageKind.TEXT
+        val kind = if (emojiOnly) MessageKind.EMOJI else MessageKind.TEXT
         return build(
-            kind, success, ContentQuality.VERIFIED, direction, evidence, bubble, avatar, native, tokens,
-            projection.takeIf { kind == MessageKind.TEXT && direction != MessageDirection.UNKNOWN && it.isNotBlank() }
+            kind, success, if (emojiOnly) ContentQuality.NOT_TEXT else ContentQuality.VERIFIED,
+            direction, evidence, bubble, avatar, native, tokens,
+            projection.takeIf { direction != MessageDirection.UNKNOWN }
         )
     }
 

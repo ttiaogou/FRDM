@@ -21,8 +21,8 @@ enum class TokenKind { TEXT, EMOJI, PLACEHOLDER }
 
 enum class TokenSource { NODE, OCR_LINE, OCR_REGION }
 
-/** Coverage of the original content, not an accuracy guarantee. PARTIAL can contain
- * independently verified text even when graphics or other lines remain unresolved. */
+/** Coverage of the original content, not an accuracy guarantee. PARTIAL contains
+ * text with other semantic content isolated. */
 enum class ProjectionStatus { COMPLETE, PARTIAL, NONE }
 
 enum class OcrBatchStatus { NOT_REQUESTED, COMPLETE, PARTIAL, FAILED, STALE }
@@ -119,7 +119,7 @@ class MessageRow internal constructor(
     val quality: ContentQuality,
     val rawText: String?,
     val tokens: List<MessageToken>,
-    /** Only independently confirmed ordinary text; emoji remain in the ordered tokens. */
+    /** Ordinary text and text-bearing labels; other content remains in ordered tokens. */
     val textProjection: String?,
     val timeLabel: String?,
     /** Provisional visual identity; must not be used as a cross-viewport message ID. */

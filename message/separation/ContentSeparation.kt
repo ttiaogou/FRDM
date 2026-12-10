@@ -3,9 +3,8 @@ package com.freedom.message.separation
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.api.*
 import com.freedom.ocr.OcrLineResult
-import java.text.Normalizer
+import com.freedom.ocr.ContentSemantics
 import java.util.Collections
-import java.util.regex.Pattern
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -18,13 +17,10 @@ internal object ContentSeparation {
     private const val MAX_LINES = 64
     private const val ISOLATION_GAP = 2
 
-    // The engine provides line scores, not character scores. 0.80 is a conservative
-    // initial line gate, using the already established independent-region threshold.
+    // Existing thresholds are limited to overlapping graphic-region separation.
+    // Ordinary OCR text is not subjected to a second confidence gate.
     private const val TEXT_CONFIDENCE = 0.80f
     private const val MIN_EDGE_CORROBORATION = 0.42f
-    private val uncertaintyMarkers = listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]")
-    private val graphemes = Pattern.compile(uncertaintyMarkers.joinToString("|") { Pattern.quote(it) } + "|\\X")
-
     private fun <T> frozen(list: List<T>): List<T> = Collections.unmodifiableList(ArrayList(list))
 
     internal class Pixels(
@@ -69,88 +65,30 @@ internal object ContentSeparation {
         val evidence: MessageOcrEvidence
     )
 
-    /** Standard text-bearing enclosed symbols only, never a label guessed from pixel color. */
-    private fun recognizedLabel(cluster: String): String? {
-        val cps = cluster.codePoints().toArray()
-        if (cps.size !in 1..2 || cps.size == 2 && cps[1] !in 0xFE0E..0xFE0F) return null
-        val cp = cps[0]
-        return when (cp) {
-            0x1F170 -> "A";
-            0x1F171 -> "B";
-            0x1F17E -> "O";
-            0x1F17F -> "P";
-            0x1F18E -> "AB"
-            in 0x1F191..0x1F19A -> listOf("CL", "COOL", "FREE", "ID", "NEW", "NG", "OK", "SOS", "UP", "VS")[cp - 0x1F191]
-            in 0x1F100..0x1F2FF -> {
-                val raw = String(Character.toChars(cp))
-                Normalizer.normalize(raw, Normalizer.Form.NFKC).takeIf {
-                    it != raw &&
-                        it.isNotEmpty() &&
-                        it.codePoints().allMatch { n -> Character.isLetterOrDigit(n) }
-                }
-            }
-            else -> null
-        }
-    }
-
-    private fun pictograph(cp: Int) =
-        cp in 0x1F000..0x1FAFF ||
-            cp in 0x2600..0x27BF ||
-            cp in 0x2300..0x23FF ||
-            cp in setOf(
-                0x00A9, 0x00AE, 0x203C, 0x2049, 0x2122, 0x2139,
-                0x2934, 0x2935, 0x2B05, 0x2B06, 0x2B07, 0x2B1B, 0x2B1C, 0x2B50, 0x2B55
-            )
-
     internal fun textOf(tokens: List<MessageToken>): String =
-        tokens
-            .filter { it.kind == TokenKind.TEXT }
-            .joinToString("") { recognizedLabel(it.value) ?: it.value }
+        tokens.filter { it.kind == TokenKind.TEXT }
+            .joinToString("") { ContentSemantics.text(it.value) }
 
-    /** The ordinary-text OCR policy is owned here, not inferred by consumers.
-     * Standalone punctuation, emoji and uncertainty markers are not OCR conversational text. */
-    private fun verifiedOcrText(tokens: List<MessageToken>): String? =
+    // Regional reads distinguish overlapping graphic and text areas, not the
+    // correctness of ordinary OCR words. Keep the existing spatial evidence rules.
+    private fun regionalText(tokens: List<MessageToken>): String? =
         textOf(tokens).takeIf { value ->
             tokens.isNotEmpty() &&
                 tokens.none { it.kind == TokenKind.PLACEHOLDER } &&
-                uncertaintyMarkers.none(value::contains) &&
                 value.codePoints().anyMatch { Character.isLetterOrDigit(it) } &&
-                !(
-                    tokens.any { it.kind == TokenKind.EMOJI && '\u20E3' in it.value } &&
-                        value.codePoints().noneMatch { Character.isLetter(it) }
-                )
+                !(tokens.any { it.kind == TokenKind.EMOJI && '\u20E3' in it.value } &&
+                    value.codePoints().noneMatch { Character.isLetter(it) })
         }
 
-    internal fun tokenize(value: String): List<MessageToken> {
-        val matcher = graphemes.matcher(value)
-        val tokens = ArrayList<MessageToken>()
-        while (matcher.find()) {
-            val cluster = matcher.group()
-            val cps = cluster.codePoints().toArray()
-            val hasPictograph = cps.any(::pictograph)
-            val keycap = cps.lastOrNull() == 0x20E3 &&
-                cps.firstOrNull()?.let {
-                    it in 0x30..0x39 || it == 0x23 || it == 0x2A
-                } == true
-            val uncertain = cluster in uncertaintyMarkers ||
-                cps.any {
-                    it == 0xFFFD ||
-                        it == 0xFFFC ||
-                        it in 0xD800..0xDFFF ||
-                        Character.getType(it) == Character.PRIVATE_USE.toInt() ||
-                        (Character.isISOControl(it) && it != 9 && it != 10 && it != 13)
-                }
-            val kind = when {
-                uncertain -> TokenKind.PLACEHOLDER
-                recognizedLabel(cluster) != null -> TokenKind.TEXT
-                keycap || hasPictograph -> TokenKind.EMOJI
-                cps.any { it == 0x20E3 || it == 0x200D || it in 0xFE0E..0xFE0F || it in 0xE0020..0xE007F } -> TokenKind.PLACEHOLDER
-                else -> TokenKind.TEXT
+    internal fun tokenize(value: String): List<MessageToken> =
+        ContentSemantics.split(value).map { token ->
+            val kind = when (token.kind) {
+                ContentSemantics.Kind.TEXT, ContentSemantics.Kind.TEXT_LABEL -> TokenKind.TEXT
+                ContentSemantics.Kind.EMOJI -> TokenKind.EMOJI
+                ContentSemantics.Kind.GRAPHIC -> TokenKind.PLACEHOLDER
             }
-            tokens += MessageToken(kind, cluster)
+            MessageToken(kind, token.value)
         }
-        return tokens.takeIf { it.joinToString("") { t -> t.value } == value }.orEmpty()
-    }
 
     internal fun failed(reason: OcrFailure) =
         Projection(
@@ -470,12 +408,13 @@ internal object ContentSeparation {
         for ((index, line) in observed.withIndex()) {
             val regions = detected.regions.filter { belongs(it, line.box) }
             val original = tokenize(line.text)
-            val clean = !detected.ambiguous &&
-                regions.isEmpty() &&
-                original.isNotEmpty() &&
-                original.none { it.kind == TokenKind.PLACEHOLDER } &&
-                line.confidence >= TEXT_CONFIDENCE
-            val cleanText = if (clean) verifiedOcrText(original) else null
+            val emojiOnly = original.any { it.kind == TokenKind.EMOJI } &&
+                original.filter { it.value.isNotBlank() }.all { it.kind == TokenKind.EMOJI }
+            val clean = original.isNotEmpty() &&
+                ((!detected.ambiguous && regions.isEmpty()) || emojiOnly)
+            // In a text-only region the engine's returned text is the source.
+            // Scores remain available as evidence; they do not gate the text.
+            val cleanText = if (clean) textOf(original).takeIf { it.isNotBlank() } else null
             val allText = cleanText != null && original.all { it.kind == TokenKind.TEXT }
             var independent: List<OcrRegionRead> = emptyList()
             var projection: String? = null
@@ -515,14 +454,14 @@ internal object ContentSeparation {
                         val plain = independent.firstOrNull()
                         if (plain != null) {
                             val visual = independent.getOrNull(1)
-                            val rawText = verifiedOcrText(original)?.trim()
-                            val plainText = verifiedOcrText(tokenize(plain.text))?.trim()
+                            val rawText = regionalText(original)?.trim()
+                            val plainText = regionalText(tokenize(plain.text))?.trim()
                             val leading = edge.leading
                             val explicitEmoji = if (leading) original.takeWhile { it.kind == TokenKind.EMOJI }
                             else original.takeLastWhile { it.kind == TokenKind.EMOJI }
                             val emojiText = explicitEmoji.joinToString("") { it.value }
                             val visualTokens = visual?.let { tokenize(it.text) }.orEmpty()
-                            val visualLabel = verifiedOcrText(visualTokens)
+                            val visualLabel = regionalText(visualTokens)
                                 ?.trim()
                                 ?.takeIf { visualTokens.all { t -> t.kind == TokenKind.TEXT } }
                             val visualIsEmoji = visualTokens.isNotEmpty() &&
@@ -546,7 +485,7 @@ internal object ContentSeparation {
                             // only a real encoded label anchors correction of the other region.
                             // A guessed OCR edge character is not that evidence.
                             val encodedEdge = (if (leading) original.firstOrNull() else original.lastOrNull())
-                                ?.let { recognizedLabel(it.value) }
+                                ?.let { ContentSemantics.textLabel(it.value) }
                             val explicitCorrection = allOriginalText &&
                                 !plainMatches &&
                                 rawRemainder != null &&
@@ -641,8 +580,9 @@ internal object ContentSeparation {
             val failure = when {
                 readFailed -> OcrFailure.RECOGNITION_FAILED
                 projection != null -> if (status == ProjectionStatus.COMPLETE) null else OcrFailure.AMBIGUOUS
-                line.confidence < TEXT_CONFIDENCE -> OcrFailure.LOW_CONFIDENCE
+                clean && original.any { it.kind == TokenKind.PLACEHOLDER } -> OcrFailure.AMBIGUOUS
                 clean -> OcrFailure.NON_TEXT
+                line.confidence < TEXT_CONFIDENCE -> OcrFailure.LOW_CONFIDENCE
                 else -> OcrFailure.AMBIGUOUS
             }
             evidence += OcrLineEvidence(
@@ -662,6 +602,7 @@ internal object ContentSeparation {
             tokens.filter { it.value.isNotBlank() }.all { it.kind == TokenKind.EMOJI }
         val failure = when {
             complete && text != null -> null
+            emojiOnly -> OcrFailure.NON_TEXT
             evidence.any { it.failure == OcrFailure.RECOGNITION_FAILED } -> OcrFailure.RECOGNITION_FAILED
             text != null -> OcrFailure.AMBIGUOUS
             evidence.any { it.failure == OcrFailure.LOW_CONFIDENCE } -> OcrFailure.LOW_CONFIDENCE
@@ -670,7 +611,11 @@ internal object ContentSeparation {
         }
         return Projection(
             raw, frozen(tokens), text, status,
-            if (complete && text != null) ContentQuality.VERIFIED else ContentQuality.AMBIGUOUS,
+            when {
+                emojiOnly -> ContentQuality.NOT_TEXT
+                complete && text != null -> ContentQuality.VERIFIED
+                else -> ContentQuality.AMBIGUOUS
+            },
             if (text != null) MessageKind.TEXT else if (emojiOnly) MessageKind.EMOJI else MessageKind.UNKNOWN,
             MessageOcrEvidence(frozen(evidence), detected.regions, failure)
         )
@@ -747,7 +692,7 @@ internal object ContentSeparation {
                     !colored &&
                         (
                             tokens.any { it.kind != TokenKind.TEXT } ||
-                                verifiedOcrText(tokens) == null
+                                regionalText(tokens) == null
                         )
                 )
             ) return null
