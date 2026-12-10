@@ -116,6 +116,7 @@
         "waitThresholdPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault",
         "latePrepreservationKeepsItsTriggerAndRequiresExactFaultOperation",
         "unknownEventPreservesPriorNodesIndependentlyOfWaitAndFault",
+        "pageAnomalyUsesSharedCaptureWithoutRequiringMatchingEvidence",
         "waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults",
         "scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget",
         "structuredEventRoundTripsAndRejectsSensitiveText",

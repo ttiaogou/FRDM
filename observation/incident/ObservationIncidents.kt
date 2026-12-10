@@ -76,7 +76,8 @@ internal class ObservationIncidents {
         if (record.eventType in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") &&
             record.attributes["trigger_rejection"] != null) return Prepared(null) {}
         // A normal page snapshot is rolling evidence, not a new incident or a scene retry.
-        if (record.faultClass == null && (record.eventType in setOf("PAGE_SNAPSHOT", "WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT") ||
+        if (record.faultClass == null && (record.eventType == "PAGE_SNAPSHOT" ||
+                record.nature == ObservationNature.UNKNOWN || record.nature == ObservationNature.ANOMALY ||
                 record.attributes["fault_boundary"] != null)) return Prepared(null) {}
         if (record.faultClass == null && record.cycle?.phase in setOf(
                 ObservationCyclePhase.COMPLETE, ObservationCyclePhase.DEFERRED, ObservationCyclePhase.ABORT

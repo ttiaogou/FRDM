@@ -5,6 +5,7 @@ import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationException
 import com.freedom.observation.event.ObservationFailureClass
 import com.freedom.observation.event.ObservationLevel
+import com.freedom.observation.event.ObservationNature
 import com.freedom.observation.event.ObservationResult
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationMetric
@@ -181,7 +182,7 @@ class Observation internal constructor(
     @Volatile private var sceneSource: ((com.freedom.observation.event.ObservationCorrelation, Long) -> ObservationFaultScene)? = null
     @Volatile private var nodeSceneSource: ((com.freedom.observation.event.ObservationCorrelation, Long) -> ObservationFaultScene)? = null
     private val pipeline = ObservationPipeline(rootDirectory, clock, queueCapacity, reservedCapacity, startWorker) { record, at ->
-        observeScene(record, ObservationFaultRequest(at), prePreserved = true)
+        submit(record, ObservationFaultRequest(at))
     }
 
     /** Process composition only: independent read-only screenshot and current node sources. */
@@ -222,13 +223,12 @@ class Observation internal constructor(
                 return pipeline.rejectInvalid(record)
             return pipeline.submit(record, nodeEvidence = { sceneNodes(nodes()) })
         }
-        // A fault declaration and optional scene request are separate.
-        // Neither a result, level, exception nor a scene request declares a fault.
-        if (record.eventType == "UNKNOWN_EVENT" && record.faultClass == null && fault != null)
-            return observeScene(record, fault, prePreserved = true)
-        if (fault == null || record.faultClass == null)
+        // Page-scoped requests use the same capture path for all three non-normal natures.
+        // A request alone never declares an anomaly or a fault.
+        val nature = record.nature
+        if (fault == null || nature == ObservationNature.NORMAL)
             return pipeline.submit(record)
-        return observeScene(record, fault, prePreserved = false)
+        return observeScene(record, fault, prePreserved = nature != ObservationNature.FAULT)
     }
 
     private fun observeScene(original: ObservationRecord, request: ObservationFaultRequest,
@@ -237,6 +237,7 @@ class Observation internal constructor(
         // unrelated log text, attachments, cycle metadata or archive admission.
         val trigger = ObservationRecord(original.level, original.component, original.eventType,
             original.result, correlation = original.correlation, faultClass = original.faultClass,
+            nonFaultNature = original.nonFaultNature,
             attributes = if (original.eventType == "UNKNOWN_EVENT")
                 mapOf("event_origin" to original.attributes["event_origin"].orEmpty()) else emptyMap(),
             nonSensitiveContentConfirmed = true)
@@ -284,7 +285,7 @@ class Observation internal constructor(
                 attributes["trigger_type"] = original.eventType
             }
             val unknownEvent = original.eventType == "UNKNOWN_EVENT"
-            if (unknownEvent) attributes["capture_trigger"] = "UNKNOWN_EVENT"
+            if (prePreserved) attributes["capture_trigger"] = original.eventType
             if (part == "NODES") {
                 scene?.nodeCapturedElapsedMillis?.let {
                     attributes["node_capture_elapsed_ms"] = "ms$it"
@@ -370,7 +371,9 @@ class Observation internal constructor(
                 scene?.windowId == null -> "NOT_CAPTURED"
                 scene.pageVersion != null -> "SAME_OBSERVED_REVISION"
                 unknownEvent -> "CURRENT_TARGET_AFTER_UNKNOWN_EVENT"
-                else -> if (prePreserved) "CURRENT_TARGET_AFTER_THRESHOLD" else "CURRENT_TARGET_AFTER_FAULT"
+                original.eventType == "WAIT_OBSERVATION_THRESHOLD" -> "CURRENT_TARGET_AFTER_THRESHOLD"
+                prePreserved -> "CURRENT_TARGET_AFTER_ANOMALY"
+                else -> "CURRENT_TARGET_AFTER_FAULT"
             }
             val complete = (part == "SCREENSHOT" || scene?.nodePartial != true) &&
                 attachments.all { it.availability == AttachmentAvailability.AVAILABLE }

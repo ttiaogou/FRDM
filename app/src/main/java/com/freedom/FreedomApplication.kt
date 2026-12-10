@@ -93,9 +93,9 @@ class FreedomApplication : Application() {
                 runCatching {
                     val occurredAt = System.nanoTime()
                     ocrObservationRecords(event).forEach { record ->
-                        // A page-scoped recognition fault is already declared by the OCR owner.
-                        // Management diagnostics remain ordinary non-page facts.
-                        val fault = if (record.faultClass != null && record.correlation.transactionId != null)
+                        // Only recognition facts with an original transaction scope request page evidence.
+                        // Management diagnostics do not acquire the current business identity.
+                        val fault = if (record.nature != ObservationNature.NORMAL && record.correlation.transactionId != null)
                             ObservationFaultRequest(occurredAt) else null
                         source.submit(record, fault)
                     }
@@ -177,10 +177,10 @@ class FreedomApplication : Application() {
             },
             onResult = { scope, requestId, expectedLength, result ->
                 val occurredAt = System.nanoTime()
+                val record = inputObservationRecord(scope, requestId, expectedLength, result.confirmedUtf16Length,
+                    result.attemptedSegments, result.lastWriteUnverified, result.status, result.faultConfirmed)
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
-                    inputObservationRecord(scope, requestId, expectedLength, result.confirmedUtf16Length,
-                        result.attemptedSegments, result.lastWriteUnverified, result.status, result.faultConfirmed),
-                    fault = if (result.faultConfirmed) ObservationFaultRequest(occurredAt) else null
+                    record, fault = if (record.nature != ObservationNature.NORMAL) ObservationFaultRequest(occurredAt) else null
                 )
             })
     }
@@ -251,6 +251,7 @@ class FreedomApplication : Application() {
         }
         runtimeImpl.installObservationSink { fact ->
             val source = observation ?: return@installObservationSink
+            val occurredAt = System.nanoTime()
             val attributes = mutableMapOf<String, String>()
             fact.connectionGeneration?.let { attributes["connection_generation"] = it.toString() }
             fact.configurationGeneration?.let { attributes["configuration_generation"] = it.toString() }
@@ -392,7 +393,11 @@ class FreedomApplication : Application() {
                         .toObservationScene(fact.pageSnapshot,
                             retainPrior = fact.kind == RuntimeFactKind.UNKNOWN_EVENT)
                 }
-            }, nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
+            } ?: if (record.nature == ObservationNature.ANOMALY &&
+                (fact.kind == RuntimeFactKind.PAGE_ISSUE || fact.kind == RuntimeFactKind.ACTION_RESULT) &&
+                (fact.transactionId != null || fact.taskId != null || fact.pageVersion != null))
+                ObservationFaultRequest(occurredAt) else null,
+                nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
                 // The snapshot is immutable. Conversion and privacy encoding run on the
                 // independent node writer, not under the runtime authority lock.
                 { snapshot.nodes.toObservationNode() }

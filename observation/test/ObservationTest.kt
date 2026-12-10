@@ -1763,6 +1763,68 @@ class ObservationTest {
         }
     }
 
+    @Test fun pageAnomalyUsesSharedCaptureWithoutRequiringMatchingEvidence() {
+        val root = Files.createTempDirectory("obs-page-anomaly").toFile()
+        val observation = Observation(root, ObservationPipeline.SystemClock)
+        val release = CountDownLatch(1)
+        val reads = CountDownLatch(2)
+        val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10)
+        val node = com.freedom.observation.api.ObservationFaultNode("android.view.View", null, bounds,
+            true, false, emptyList(), false, false, true, false, false, false, false,
+            null, null, null, null, text = "observed page")
+        val fact = ObservationRecord(ObservationLevel.WARN, "runtime.foundation", "PAGE_ISSUE",
+            ObservationResult.UNKNOWN, reason = "LATEST_UNREAD_TEXT_NOT_PROVEN",
+            correlation = ObservationCorrelation(runId = "run-1", generation = 1,
+                taskId = "root-1", transactionId = "child-1", pageIdentity = "page-4"),
+            nonSensitiveContentConfirmed = true)
+        try {
+            observation.installSceneSource(nodeReader = { _, _ ->
+                reads.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                ObservationFaultScene(windowId = 8, pageVersion = 5,
+                    capturedRevision = 7, finishedRevision = 8, nodeCapturedElapsedMillis = 20,
+                    nodeCapturedLive = true, nodes = { node }, nodePartial = true, nodeReason = "BUDGET_NODES")
+            }) { _, _ ->
+                reads.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                ObservationFaultScene(windowId = 9, pageVersion = null,
+                    capturedRevision = 9, finishedRevision = 10, screenshotReason = "PLATFORM_ERROR")
+            }
+            val normal = observation.submit(fact.copy(nonFaultNature = ObservationNature.NORMAL),
+                ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
+            assertEquals(2L, reads.count)
+            val anomaly = observation.submit(fact, ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
+            assertNull(anomaly.incidentId)
+            assertTrue(reads.await(5, TimeUnit.SECONDS))
+            release.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            fun scenes() = observation.recent().filter { it.eventType == "PAGE_PREPRESERVED_SCENE" }
+            while (scenes().size < 2 && System.nanoTime() < deadline) Thread.sleep(5)
+            val parts = scenes()
+            assertEquals(2, parts.size)
+            assertTrue(parts.all { it.correlation.parentEventId == anomaly.eventId &&
+                it.attributes["capture_trigger"] == "PAGE_ISSUE" && it.incident == null })
+            assertTrue(parts.none { it.correlation.parentEventId == normal.eventId })
+            val tree = parts.single { it.attributes["scene_part"] == "NODES" }
+            val screen = parts.single { it.attributes["scene_part"] == "SCREENSHOT" }
+            assertEquals("window-8", tree.correlation.windowIdentity)
+            assertEquals("page-5", tree.correlation.pageIdentity)
+            assertEquals("BUDGET_NODES", tree.attributes["node_read"])
+            assertEquals("7", tree.attributes["capture_start_revision"])
+            assertEquals("8", tree.attributes["capture_end_revision"])
+            assertEquals(AttachmentAvailability.AVAILABLE, tree.attachments.single().availability)
+            assertEquals("window-9", screen.correlation.windowIdentity)
+            assertNull(screen.correlation.pageIdentity)
+            assertEquals("CURRENT_TARGET_AFTER_ANOMALY", screen.attributes["scene_relation"])
+            assertEquals("PLATFORM_ERROR", screen.attachments.single().missingReason)
+        } finally {
+            release.countDown()
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults() {
         val root = Files.createTempDirectory("obs-wait-contract").toFile()
         try {
