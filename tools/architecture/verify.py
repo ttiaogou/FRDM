@@ -611,11 +611,18 @@ def accessibility(root):
     node_signature = re.search(r"\bfun\s+nodeSnapshot\s*\(([^)]*)\)", api, re.S)
     assert node_signature and "CapturePurpose" not in node_signature.group(1), "Fault node query capability must stay retired"
     screenshot_entry = api.split("fun AccessibilityClient.readFaultScreenshot(", 1)
-    assert len(screenshot_entry) == 2 and not re.search(r"\b(?:nodeSnapshot|activeWindow|targetWindows)\s*\(", screenshot_entry[1]), "Fault screenshot must not query or substitute a target window or node tree"
+    assert len(screenshot_entry) == 2, "Missing unique fault screenshot entry"
+    fault_reader = screenshot_entry[1].split("object AccessibilityAccess", 1)[0]
+    assert len(re.findall(r"\bactiveWindow\s*\(", fault_reader)) == 1, "Fault screenshot must obtain the actual current target once"
+    assert not re.search(r"\b(?:nodeSnapshot|targetWindows)\s*\(", fault_reader), "Fault screenshot must not enumerate alternate windows or traverse a tree"
+    assert "context.priorWindow == window" in fault_reader and "context.pageVersion?.takeIf" in fault_reader, "Historical page identity must be proven separately"
+    runtime = code_without_comments((root / RUNTIME_IMPL).read_text(encoding="utf-8"))
+    assert "observationSceneContext" not in runtime, "Retired business approval for observation capture"
     assert not re.search(r"\bfun\s+targetWindows\s*\(", api), "Retired window enumeration capability"
-    assert re.search(r"\bfun\s+activeWindow\s*\(\s*\)", api), "Active window lookup is not a fault screenshot capability"
+    assert re.search(r"\bfun\s+activeWindow\s*\(\s*\)", api), "Missing shared current-window lookup"
     host = code_without_comments((root / RUNTIME_HOST).read_text(encoding="utf-8"))
     assert not re.search(r"\bnodeSnapshot\s*\(", host), "Observer host must not query node trees"
+    assert not re.search(r"\b(?:observationSceneContext|originCurrent|ORIGIN_ENDED)\b", host), "Observation capture must not require business lifecycle approval"
     owners = []
     for path in paths:
         if Path(path).name != "AndroidManifest.xml" or test_source(path) or not (root / path).is_file():

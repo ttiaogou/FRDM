@@ -1182,15 +1182,8 @@ class RuntimeAuthorizationTest {
                 assertTrue(guard())
                 AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
             }
-            val at = System.nanoTime()
-            val observed = requireNotNull(runtime.observationSceneContext(
-                lease.generation.value, lease.rootTaskId, lease.rootTaskId, at))
-            assertEquals(at, observed.first.occurredAtNanos)
-            assertEquals(observed.second?.version, observed.first.pageVersion)
-            assertNotNull(observed.second)
+            // Declaring a fault does not synchronously capture or acquire business approval.
             assertEquals(0, called)
-            assertNull(runtime.observationSceneContext(lease.generation.value, lease.rootTaskId, "other-leaf", at))
-            assertNull(runtime.observationSceneContext(lease.generation.value + 1, lease.rootTaskId, lease.rootTaskId, at))
             runtime.reportPageFact(lease, "PAGE_MATCH_UNCONFIRMED", faultConfirmed = true)
             val fact = facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }
             assertEquals(lease.generation.value, fact.generation)
@@ -1213,17 +1206,19 @@ class RuntimeAuthorizationTest {
             runtime.reportPageFact(lease, "RETURN_CONTROL_UNAVAILABLE", faultConfirmed = true)
             val beforeStop = requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext)
             runtime.stop()
-            assertNull(runtime.observationSceneContext(lease.generation.value, lease.rootTaskId, lease.rootTaskId, at))
-            // Stopping changes write authority, not already proven platform evidence.
+            // Stopping changes write authority, not the ability to observe.
             assertEquals(source.window, source.readFaultScreenshot(beforeStop).window)
+            assertEquals(source.window, source.readFaultScreenshot(
+                com.freedom.accessibility.api.AccessibilityFaultContext(occurredAtNanos = System.nanoTime())).window)
             val count = facts.count { it.kind == RuntimeFactKind.PAGE_FAULT }
             runtime.reportPageFact(lease, "PAGE_MATCH_UNCONFIRMED", faultConfirmed = true)
             assertEquals(count + 1, facts.count { it.kind == RuntimeFactKind.PAGE_FAULT })
             val late = facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }
             assertEquals(lease.rootTaskId, late.taskId)
             assertEquals(lease.generation.value, late.generation)
-            assertNotNull(requireNotNull(late.faultContext).status)
+            assertNotNull(late.faultContext)
             assertNull(late.faultContext?.pageVersion)
+            assertEquals(source.window, source.readFaultScreenshot(requireNotNull(late.faultContext)).window)
             runtime.reportPageFact(lease.copy(), "PAGE_MATCH_UNCONFIRMED", faultConfirmed = true)
             assertEquals(count + 1, facts.count { it.kind == RuntimeFactKind.PAGE_FAULT })
             assertTrue(facts.filter { it.kind == RuntimeFactKind.STOPPED }.all { it.faultContext == null })

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.AccessibilityFaultScreenshot
+import com.freedom.accessibility.api.AccessibilityFaultContext
 import com.freedom.accessibility.api.readFaultScreenshot
 import com.freedom.observation.api.ObservationFaultBounds
 import com.freedom.observation.api.ObservationFaultNode
@@ -230,23 +231,9 @@ class FreedomApplication : Application() {
             null
         }
         // Only the process host knows observation. The runtime remains removable/portable.
-        observation?.installSceneSource { origin, at ->
-            val run = origin.generation
-            val task = origin.taskId
-            val transaction = origin.transactionId
-            val context = if (run != null && task != null && transaction != null)
-                runtimeImpl.observationSceneContext(run, task, transaction, at) else null
-            if (context == null) {
-                ObservationFaultScene(nodeReason = "ORIGIN_ENDED", screenshotReason = "ORIGIN_ENDED")
-            } else {
-                val scene = platform.readFaultScreenshot(context.first).toObservationScene(context.second)
-                // A different task may have acquired the target during the asynchronous capture.
-                if (runtimeImpl.observationSceneContext(requireNotNull(run), requireNotNull(task),
-                        requireNotNull(transaction), at) == null) {
-                    scene.image?.close()
-                    ObservationFaultScene(nodeReason = "ORIGIN_ENDED", screenshotReason = "ORIGIN_ENDED")
-                } else scene
-            }
+        observation?.installSceneSource { _, at ->
+            platform.readFaultScreenshot(AccessibilityFaultContext(occurredAtNanos = at))
+                .toObservationScene(null)
         }
         runtimeImpl.installObservationSink { fact ->
             val source = observation ?: return@installObservationSink
@@ -379,23 +366,9 @@ class FreedomApplication : Application() {
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) {
-                    val unknown = fact.kind == RuntimeFactKind.UNKNOWN_EVENT
-                    // The existing origin check applies to both unknown events and
-                    // confirmed faults with an original transaction. No later task's pixels.
-                    val hasOrigin = unknown || fact.taskId != null || fact.transactionId != null
-                    fun originCurrent() = !hasOrigin || runtimeImpl.observationSceneContext(
-                        fact.generation, fact.taskId, fact.transactionId, context.occurredAtNanos) != null
-                    fun ended() = ObservationFaultScene(nodeReason = "ORIGIN_ENDED",
-                        screenshotReason = "ORIGIN_ENDED",
-                        priorNodes = fact.pageSnapshot?.takeIf { unknown }?.let { prior -> { prior.nodes.toObservationNode() } })
-                    if (!originCurrent()) ended() else {
-                        val scene = platform.readFaultScreenshot(context)
-                            .toObservationScene(fact.pageSnapshot, retainPrior = unknown)
-                        if (!originCurrent()) {
-                            scene.image?.close()
-                            ended()
-                        } else scene
-                    }
+                    platform.readFaultScreenshot(context)
+                        .toObservationScene(fact.pageSnapshot,
+                            retainPrior = fact.kind == RuntimeFactKind.UNKNOWN_EVENT)
                 }
             }, nodes = fact.pageSnapshot?.takeIf { fact.kind == RuntimeFactKind.PAGE_SNAPSHOT }?.let { snapshot ->
                 // The snapshot is immutable. Conversion and privacy encoding run on the

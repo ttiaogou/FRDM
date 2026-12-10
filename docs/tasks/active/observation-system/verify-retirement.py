@@ -98,6 +98,7 @@ def retire(root):
     strip_lines(root, app, lambda line:
                 line.startswith("import com.freedom.observation.") or
                 line.startswith(("import java.io.File", "import com.freedom.accessibility.api.AccessibilityFaultScreenshot",
+                                 "import com.freedom.accessibility.api.AccessibilityFaultContext",
                                  "import com.freedom.accessibility.api.readFaultScreenshot",
                                  "import com.freedom.accessibility.api.AccessibilityDiagnosticKind")))
 

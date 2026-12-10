@@ -224,7 +224,7 @@
         "failedReadInvalidatesOldPageAndRecoversFromEvent",
         "reconnectionReplacesSubscriptionAndRejectsOldLease",
         "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage",
-        "faultScreenshotUsesOnlySuppliedWindowAndNeverSearchesOrRetries",
+        "faultScreenshotUsesCurrentAuthorizedWindowWithoutBusinessPageOrRetry",
         "faultCaptureReusesBoundaryStatusWithoutRepeatingPlatformGuard",
         "unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery",
         "coveredEventDoesNotWithdrawNewEvidenceButNewRevisionDoes"

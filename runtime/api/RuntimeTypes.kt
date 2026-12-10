@@ -216,7 +216,7 @@ data class RuntimeFact(
     val configurationGeneration: Long?,
     val windowRevision: Long?,
     val evidenceMissing: Boolean = false,
-    /** Detached fault-point platform facts, not an operation capability or a capture decision. */
+    /** Optional historical platform facts and trigger time, never capture approval. */
     val faultContext: AccessibilityFaultContext? = null,
     val businessId: String? = null,
     val roundOutcome: RuntimeRoundOutcome? = null,

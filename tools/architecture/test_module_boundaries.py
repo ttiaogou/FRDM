@@ -556,8 +556,17 @@ class ModuleBoundariesTest(unittest.TestCase):
         self.assertNotIn("fun targetWindows(", query)
         api = (root / "accessibility/api/AccessibilityTypes.kt").read_text(encoding="utf-8")
         fault = api.split("fun AccessibilityClient.readFaultScreenshot(", 1)[1]
-        for retired in ("activeWindow(", "targetWindows(", "nodeSnapshot("):
+        for retired in ("targetWindows(", "nodeSnapshot("):
             self.assertNotIn(retired, fault)
+        self.assertEqual(1, fault.count("activeWindow()"))
+        self.assertIn("context.priorWindow == window", fault)
+        self.assertIn("context.pageVersion?.takeIf", fault)
+        host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")
+        runtime = (root / "runtime/control/PublicRuntimeImpl.kt").read_text(encoding="utf-8")
+        self.assertNotIn("observationSceneContext", host)
+        self.assertNotIn("observationSceneContext", runtime)
+        self.assertNotIn("ORIGIN_ENDED", host)
+        self.assertNotIn("originCurrent", host)
         reader = (root / "accessibility/screenshot/ScreenshotCapture.kt").read_text(encoding="utf-8")
         for retired in ("requiresDisplayScopeCheck", "intersectScreenshotBounds", "CapturePurpose", "maskAreas", "postMasks", "Canvas(", "Region("):
             self.assertNotIn(retired, reader)
