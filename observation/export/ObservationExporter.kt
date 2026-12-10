@@ -433,6 +433,8 @@ internal class ObservationExporter(
                     "managedHeapCommittedBytes" to stats.managedHeapCommittedBytes,
                     "managedHeapMaxBytes" to stats.managedHeapMaxBytes
                 ),
+                "storageUsageScope" to "ARCHIVE_CAPACITY_ACCOUNTING_AT_MANIFEST_CREATION",
+                "storageUsage" to store.storageUsage(),
                 "unavailableAttachments" to attachmentsMissing,
                 "lossCheckpointColumns" to listOf(
                     "queueDrops", "invalidInputs", "internalFailures", "persistenceFailures",

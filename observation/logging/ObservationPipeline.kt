@@ -714,7 +714,9 @@ internal class ObservationPipeline(
                     continue
                 }
                 // Conversion is outside both the ordinary log lock and the store lock.
+                val started = clock.elapsedTimeNanos()
                 val bytes = runCatching { node.encode() }.getOrNull()
+                val encodeDuration = (clock.elapsedTimeNanos() - started).coerceAtLeast(0L) / 1_000_000.0
                 val attachment = if (bytes != null && bytes.isNotEmpty() && bytes.size <= 4 * 1024 * 1024) {
                     val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
                         .joinToString("") { "%02x".format(it) }
@@ -722,7 +724,8 @@ internal class ObservationPipeline(
                         hash, AttachmentAvailability.NOT_AVAILABLE, "PENDING_PERSISTENCE")
                 } else ObservationAttachment("node-tree", "node-tree.json", "application/json", 0,
                     availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "NODE_ENCODING_FAILED")
-                val event = node.event.copy(attachments = listOf(attachment))
+                val event = node.event.copy(attachments = listOf(attachment),
+                    metric = ObservationMetric("node_encode_duration", encodeDuration, "ms"))
                 persistNodeEvent(node, event,
                     if (attachment.sha256 != null && bytes != null) mapOf("node-tree" to bytes) else emptyMap())
             }

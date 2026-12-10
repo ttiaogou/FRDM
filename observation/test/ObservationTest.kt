@@ -89,6 +89,11 @@ class ObservationTest {
                 assertEquals((5..36).map { "page-$it" }, events.map { it.correlation.pageIdentity })
                 assertEquals("BUDGET_NODES", events.last().reason)
                 assertTrue(events.all { it.incident == null && it.attachments.single().availability == AttachmentAvailability.AVAILABLE })
+                assertTrue(events.all { it.metric?.name == "node_encode_duration" && it.metric.unit == "ms" && it.metric.value >= 0.0 })
+                val manifest = com.google.gson.JsonParser.parseString(zip.getInputStream(zip.getEntry("manifest.json"))
+                    .bufferedReader().use { it.readText() }).asJsonObject
+                assertEquals("ARCHIVE_CAPACITY_ACCOUNTING_AT_MANIFEST_CREATION", manifest["storageUsageScope"].asString)
+                assertTrue(manifest["storageUsage"].asJsonObject["rollingNodeBytes"].asLong > 0L)
                 val last = events.last().attachments.single()
                 val json = zip.getInputStream(zip.getEntry(checkNotNull(last.path))).bufferedReader().use { it.readText() }
                 assertTrue(json.contains("page 36"))
@@ -2367,6 +2372,10 @@ class ObservationTest {
             assertTrue(performance["managedHeapUsedBytes"].asLong >= 0L)
             assertTrue(performance["managedHeapCommittedBytes"].asLong > 0L)
             assertTrue(performance["managedHeapMaxBytes"].asLong > 0L)
+            assertEquals("ARCHIVE_CAPACITY_ACCOUNTING_AT_MANIFEST_CREATION", json["storageUsageScope"].asString)
+            val usage = json["storageUsage"].asJsonObject
+            assertTrue(usage["faultLogBytes"].asLong > 0L)
+            assertTrue(usage["archiveAndSessionMetadataBytesExcludingRollingNodes"].asLong > 0L)
             assertEquals(0L, json["lost"].asJsonObject["invalidInputs"].asLong)
             val history = json["sessions"].asJsonArray.map { it.asJsonObject }
                 .single { it["sessionId"].asString == priorSession }

@@ -225,6 +225,13 @@ internal class ObservationStore(
 
     fun additionalRetentionCounts(): Pair<Long, Long> = normalHistoryRetired.get() to incidentSceneRetired.get()
 
+    /** Existing capacity accounting, read only by the background exporter. */
+    @Synchronized fun storageUsage(): Map<String, Long> = synchronized(nodeLock) {
+        mapOf("normalLogAndPayloadBytes" to normalBytes, "rollingNodeBytes" to nodeBytes,
+            "faultLogBytes" to importantBytes, "faultAttachmentBytes" to attachmentBytes,
+            "archiveAndSessionMetadataBytesExcludingRollingNodes" to historyBytes)
+    }
+
     /** Node persistence never acquires the log/archive monitor. Shared operations acquire
      * that monitor first and the node lock second. The callback must not enter log storage. */
     internal fun <T> withNodeStorage(action: () -> T): T = synchronized(nodeLock, action)
