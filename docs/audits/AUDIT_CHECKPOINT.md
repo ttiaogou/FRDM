@@ -1,5 +1,10 @@
 # Main 检查点
 
+## OBS 主分支 CI 回归修复（CI_PENDING）
+- Main 基线 a0f36b6536b3d90cb8054cf4b28d39574f3d57de，CI 48532527491 行为组149103329082：87项观测测试中1项失败，blockedEvidenceProcessingDoesNotDelayCaptureAndPressureIsReported 第1130行采集开始latch超时；架构、双APK通过，发布跳过。上次候选CI成功不能替代本次失败。
+- 源码确认两个采集执行器为SynchronousQueue零排队，parent.join()也可能令工作线程WAITING；原测试仅判断WAITING，无法证明已经回到getTask待接收下一任务，可能误触发合法忙拒。相同夹具代表性留存测试同步修复。原CI未记录失败时线程栈/具体轮次，具体竞态调度待复验，不冒充确定现场证据。
+- 仅调整既有B05两项测试的空闲等待条件为executor getTask栈且WAITING，原超时、采集次数、处理队列压力、证据归属、缺失原因、导出计数断言均保留；新增具体轮次和非忙断言。生产代码、门禁、测试归属、正式workflow及其他业务不改。独立验证分支先重复运行受影响两项并执行完整CI/T14；通过前不更新Main。V11/V20设备/性能专项仍待验收，不核销。
+
 ## OBS 主分支整合（用户授权；候选 CI_PASS / T14_PASS；专项验收未闭合）
 - 用户授权将 OBS-G01～G10 与最后两项职责收敛成果合入 Main。合并前 Main 379b02605273befab216a4035fc56ad88ae91fe4，候选 4fcd5ca651071afaf029a149d65fdd0f64e3c87f，领先19提交、落后0，33个变更文件。候选验证提交 70fb021dfa279f39177cecf9c7c0862c331df8f2 与候选仅差临时workflow；CI 48475792561 success，架构、全部已登记回归、双APK、发布检查及T14通过；行为组148910902413实际日志 05:00:55 OBS_T14_PASS，CodeQL按原配置跳过。整合只补治理状态，不改变已验证生产代码/测试；正式workflow、规范、其他分支不改。Main自身CI以实际合并提交另行核验。
 - Codex专项验证分支 test/obs-v11-v20-acceptance-20261210，报告HEAD 807015680f3538b3258298a34711f3866784c008；Actions 48482938837 failure，原始日志明确软件CPU模拟不受支持、无硬件加速，模拟器未启动，未执行instrumentation，无真实Bitmap哈希和V20耗时报告。仅环境阻塞，不能证明专项行为通过或失败。临时测试配置不合入。
