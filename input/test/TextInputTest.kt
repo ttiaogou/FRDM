@@ -61,8 +61,11 @@ class TextInputTest {
     @Test fun confirmsEveryCumulativeWriteAndFinalText() {
         val e = Editor(); val waits = mutableListOf<Long>()
         val confirmed = mutableListOf<Pair<Int, Int>>()
+        var started = 0
         val r = input(e, 500) { waits += it }.enter("editor", "", "你好，朋友呀",
+            onStarted = { assertEquals(0, e.reads); assertTrue(e.writes.isEmpty()); started++ },
             onSegmentConfirmed = { length, attempted -> confirmed += length to attempted })
+        assertEquals(1, started)
         status(InputStatus.COMPLETE, r)
         val parts = InputSegments.remaining("你好，朋友呀", "") { it.last() }!!
         assertEquals(parts.runningFold("") { prefix, part -> prefix + part }.drop(1), e.writes)

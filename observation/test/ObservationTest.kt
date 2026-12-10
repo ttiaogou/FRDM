@@ -1227,6 +1227,105 @@ class ObservationTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun inputProgressRenewsOnlyItsOwnNoProgressDeadline() {
+        val root = Files.createTempDirectory("obs-input-progress").toFile()
+        val elapsed = AtomicLong(0L)
+        val clock = object : ObservationPipeline.Clock {
+            override fun wallTimeMillis() = 1_700_000_000_000L
+            override fun elapsedTimeNanos() = elapsed.get()
+        }
+        try {
+            ObservationPipeline(root, clock, 128, 16, false).use { pipeline ->
+                val leaf = ObservationCorrelation(runId = "run-1", generation = 1,
+                    taskId = "root-1", transactionId = "leaf-1")
+                val input = leaf.copy(requestId = "input-1")
+                fun submit(type: String, owner: ObservationCorrelation, fields: Map<String, String>,
+                           component: String = "input.execution") {
+                    assertTrue(pipeline.submit(ObservationRecord(ObservationLevel.INFO, component,
+                        type, ObservationResult.SUCCESS, correlation = owner, attributes = fields,
+                        nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
+                }
+                fun tick(ms: Long) {
+                    elapsed.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms))
+                    pipeline.observeElapsedWaits()
+                }
+                fun thresholds() = pipeline.recent(0, 256).filter { it.eventType == "WAIT_OBSERVATION_THRESHOLD" }
+                val progress = mapOf("wait_phase" to "PROGRESSED", "wait_stage" to "SEGMENT_CONFIRMED")
+                submit("ADMISSION", leaf, emptyMap(), "runtime.foundation")
+                submit("INPUT_STARTED", input, mapOf("wait_phase" to "STARTED",
+                    "wait_object" to "INPUT_PROGRESS", "wait_reason" to "INPUT_STARTED"))
+                repeat(4) {
+                    tick(3000)
+                    submit("INPUT_SEGMENT_CONFIRMED", input, progress)
+                    assertTrue(thresholds().isEmpty())
+                }
+                tick(9000)
+                submit("INPUT_SEGMENT_CONFIRMED", input.copy(requestId = "other-input"), progress)
+                tick(1250)
+                val first = thresholds().single()
+                assertEquals("input-1", first.correlation.requestId)
+                assertEquals("INPUT_PROGRESS", first.attributes["observed_object"])
+                assertEquals("10250", first.attributes["observed_elapsed_ms"])
+                assertEquals("250", first.attributes["trigger_delay_ms"])
+                assertNull(first.incident)
+                tick(3000)
+                assertEquals(1, thresholds().size)
+                submit("INPUT_SEGMENT_CONFIRMED", input, progress)
+                tick(10000)
+                assertEquals(2, thresholds().size)
+                submit("INPUT_RESULT", input, mapOf("wait_phase" to "ENDED", "wait_end_reason" to "COMPLETE"))
+                tick(9999)
+                assertEquals(2, thresholds().size)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun waitThresholdStartsCaptureWhileOrdinaryEventAdmissionIsBlocked() {
+        val root = Files.createTempDirectory("obs-wait-lock-isolation").toFile()
+        val blockNext = AtomicLong(0L)
+        val logEntered = CountDownLatch(1)
+        val releaseLog = CountDownLatch(1)
+        val captureEntered = CountDownLatch(1)
+        val clock = object : ObservationPipeline.Clock {
+            override fun wallTimeMillis(): Long {
+                if (blockNext.compareAndSet(1L, 0L)) {
+                    logEntered.countDown()
+                    check(releaseLog.await(5, TimeUnit.SECONDS))
+                }
+                return 1_700_000_000_000L
+            }
+            override fun elapsedTimeNanos() = System.nanoTime()
+        }
+        val observation = Observation(root, clock)
+        val leaf = ObservationCorrelation(runId = "run-1", generation = 1,
+            taskId = "root-1", transactionId = "leaf-1")
+        val producer = Thread { observation.submit(record("ordinary blocked log")) }
+        try {
+            observation.installSceneSource { origin, _ ->
+                if (origin.requestId == "short") captureEntered.countDown()
+                ObservationFaultScene(nodeReason = "NO_EXACT_PRIOR_NODE", screenshotReason = "PLATFORM_ERROR")
+            }
+            assertTrue(observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                "ADMISSION", ObservationResult.SUCCESS, correlation = leaf)) is ObservationSubmission.Accepted)
+            assertTrue(observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
+                "WAIT_STARTED", ObservationResult.UNKNOWN, correlation = leaf.copy(requestId = "short"),
+                attributes = mapOf("wait_phase" to "STARTED", "wait_object" to "OCR_RECOGNITION",
+                    "wait_reason" to "REQUESTED", "wait_limit_ms" to "500"),
+                nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
+            blockNext.set(1L)
+            producer.start()
+            assertTrue(logEntered.await(2, TimeUnit.SECONDS))
+            // The previous shared monitor prevents the timer reaching the reader here.
+            assertTrue(captureEntered.await(2, TimeUnit.SECONDS))
+        } finally {
+            releaseLog.countDown()
+            producer.join(5000)
+            observation.close()
+            observation.awaitTermination()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun waitObservationFiresWithoutFurtherSourceFacts() {
         val root = Files.createTempDirectory("obs-timer-wake").toFile()
         try {

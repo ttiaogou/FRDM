@@ -108,6 +108,8 @@
         "generatedIncidentUuidDoesNotBecomeSensitivePhoneText",
         "waitObservationFollowsLeafAndIgnoresRepeatedDriverCalls",
         "waitObservationUsesActualLimitAndDeduplicatesPhysicalAction",
+        "inputProgressRenewsOnlyItsOwnNoProgressDeadline",
+        "waitThresholdStartsCaptureWhileOrdinaryEventAdmissionIsBlocked",
         "waitObservationFiresWithoutFurtherSourceFacts",
         "waitThresholdPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault",
         "latePrepreservationKeepsItsTriggerAndRequiresExactFaultOperation",

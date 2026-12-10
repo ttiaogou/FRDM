@@ -39,7 +39,8 @@ data class InputResult(
 class TextInput(
     private val runtime: EditorRuntime,
     private val onSegmentConfirmed: ((String, String, Int, Int, Int) -> Unit)? = null,
-    private val onResult: ((String, String, Int, InputResult) -> Unit)? = null
+    private val onResult: ((String, String, Int, InputResult) -> Unit)? = null,
+    private val onStarted: ((String, String, Int) -> Unit)? = null
 ) {
     private val execution = InputExecution<Request>(::access)
 
@@ -65,13 +66,14 @@ class TextInput(
         selectEditor: (PageSnapshot) -> EditorTarget?
     ): InputResult {
         val request = Request(authorization, selectEditor, isCancelled)
-        if (onSegmentConfirmed == null && onResult == null) {
+        if (onSegmentConfirmed == null && onResult == null && onStarted == null) {
             return execution.enter(request, expectedPrefix, text, seed, isCancelled = isCancelled)
         }
         // An invocation identity is diagnostic only; it neither grants nor rechecks write authority.
         val scope = authorization.diagnosticWaitScope
         val requestId = UUID.randomUUID().toString()
         return execution.enter(request, expectedPrefix, text, seed,
+            onStarted = { onStarted?.invoke(scope, requestId, text.length) },
             onSegmentConfirmed = { confirmed, attempted ->
                 onSegmentConfirmed?.invoke(scope, requestId, text.length, confirmed, attempted)
             },

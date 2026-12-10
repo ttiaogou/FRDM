@@ -24,6 +24,7 @@ internal class InputExecution<T>(
         expectedPrefix: String,
         text: String,
         seed: Long? = null,
+        onStarted: () -> Unit = {},
         onSegmentConfirmed: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false }
     ): InputResult {
@@ -83,6 +84,7 @@ internal class InputExecution<T>(
                     else -> InputStatus.UNKNOWN
                 }
             }
+            runCatching { onStarted() }
             verify(expected)?.let { return result(it) }
             for ((index, segment) in segments.withIndex()) {
                 if (cancelled()) return result(InputStatus.CANCELLED)

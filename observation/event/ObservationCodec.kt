@@ -131,6 +131,8 @@ internal object ObservationCodec {
                     fields["wait_reason"]?.let(::isCode) == true && record.faultClass == null
                 "CHANGED" -> (fields["wait_stage"]?.let(::isCode) == true || limit != null) &&
                     record.faultClass == null
+                "PROGRESSED" -> fields["wait_stage"]?.let(::isCode) == true &&
+                    limit == null && record.faultClass == null
                 "ENDED" -> fields["wait_end_reason"]?.let(::isCode) == true
                 else -> false
             }

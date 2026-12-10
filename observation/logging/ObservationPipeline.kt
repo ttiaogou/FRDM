@@ -83,6 +83,9 @@ internal class ObservationPipeline(
         val members = linkedMapOf<String, WaitWatch>()
         var observed = false
     }
+    // Deadline observation never waits for the event admission/encoding monitor.
+    // Never acquire the event lock while holding this monitor.
+    private val waitLock = Any()
     private var leaf: ObservationCorrelation? = null
     private var leafCycle: ObservationCycle? = null
     private var fallback: WaitWatch? = null
@@ -108,14 +111,14 @@ internal class ObservationPipeline(
     private val incidents = ObservationIncidents()
     private var normalQueued = 0
     private var sequence = 0L
-    private var accepting = true
+    @Volatile private var accepting = true
     private var recentBytes = 0
     private var accepted = 0L
     private var processed = 0L
     private var queueDrops = 0L
     private val sceneProcessingDrops = AtomicLong()
     private var invalidInputs = 0L
-    private var internalFailures = 0L
+    private val internalFailures = AtomicLong()
     private var persistenceFailures = 0L
     private var storageDrops = 0L
     private var queueHighWater = 0
@@ -152,11 +155,14 @@ internal class ObservationPipeline(
                 synchronized(lock) { invalidInputs++ }
                 return ObservationSubmission.Rejected(invalid)
             }
+            // Consume valid source lifecycle facts independently of log admission.
+            // Same wait state, same single timer, no disk or business calls under waitLock.
+            synchronized(waitLock) {
+                if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
+                observeWaitFactLocked(record)
+            }
             synchronized(lock) {
                 if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
-                // Lifecycle observation consumes validated source facts even if the
-                // ordinary archive queue is full. Dropped log records are still counted.
-                observeWaitFactLocked(record)
                 val contentSize = record.attachmentContents.values.sumOf { it.size.toLong() }
                 val highPriority = record.level.ordinal >= ObservationLevel.ERROR.ordinal ||
                     record.result == com.freedom.observation.event.ObservationResult.FAILURE ||
@@ -204,18 +210,21 @@ internal class ObservationPipeline(
                     return ObservationSubmission.Rejected(ObservationRejectReason.INVALID_INPUT)
                 }
                 val now = clock.elapsedTimeNanos()
-                val unknownContext = if (record.eventType == "UNKNOWN_EVENT" &&
-                    correlation.leafIdentity() == leaf && record.attributes.size <= 9) {
-                    val group = correlation.actionId?.let(waits::get) ?: waits.values.singleOrNull()
-                    val watch = group?.members?.values?.minByOrNull { it.startedAt }
-                        ?: fallback?.takeIf { waits.isEmpty() }
-                    if (watch != null) mapOf(
-                        "observed_object" to watch.objectCode,
-                        "observed_elapsed_ms" to TimeUnit.NANOSECONDS.toMillis(
-                            (now - watch.startedAt).coerceAtLeast(0L)).toString()
-                    ) else if (waits.isNotEmpty()) mapOf("observed_object" to "MULTIPLE_ACTIVE_WAITS")
-                    else emptyMap()
-                } else emptyMap()
+                val unknownContext = if (record.eventType == "UNKNOWN_EVENT" && record.attributes.size <= 9)
+                    synchronized(waitLock) {
+                        if (correlation.leafIdentity() != leaf) emptyMap()
+                        else {
+                            val group = correlation.actionId?.let(waits::get) ?: waits.values.singleOrNull()
+                            val watch = group?.members?.values?.minByOrNull { it.startedAt }
+                                ?: fallback?.takeIf { waits.isEmpty() }
+                            if (watch != null) mapOf(
+                                "observed_object" to watch.objectCode,
+                                "observed_elapsed_ms" to TimeUnit.NANOSECONDS.toMillis(
+                                    (now - watch.startedAt).coerceAtLeast(0L)).toString()
+                            ) else if (waits.isNotEmpty()) mapOf("observed_object" to "MULTIPLE_ACTIVE_WAITS")
+                            else emptyMap()
+                        }
+                    } else emptyMap()
                 val event = ObservationEvent(
                     ObservationCodec.SCHEMA_VERSION, eventId, sessionId, nextSequence,
                     wallTime, (now - sessionStartNanos).coerceAtLeast(0), record.level, record.component,
@@ -228,7 +237,7 @@ internal class ObservationPipeline(
                             record.cycle?.let {
                                 mapOf(
                                     "obs_cycle_kind" to it.kind, "obs_cycle_id" to it.id, "obs_cycle_phase" to it.phase.name,
-                                    "obs_cycle_loss" to (queueDrops + invalidInputs + internalFailures + persistenceFailures + nodeProcessingDrops).toString()
+                                    "obs_cycle_loss" to (queueDrops + invalidInputs + internalFailures.get() + persistenceFailures + nodeProcessingDrops).toString()
                                 )
                             } ?: emptyMap()
                         ) + unknownContext
@@ -305,7 +314,7 @@ internal class ObservationPipeline(
                 )
             }
         } catch (_: Exception) {
-            synchronized(lock) { internalFailures++ }
+            synchronized(lock) { internalFailures.incrementAndGet() }
             ObservationSubmission.Rejected(ObservationRejectReason.INTERNAL_FAILURE)
         }
     }
@@ -393,11 +402,11 @@ internal class ObservationPipeline(
         when (phase) {
             "STARTED" -> {
                 val group = waits[groupId] ?: run {
-                    if (waits.size >= 8) { internalFailures++; return }
+                    if (waits.size >= 8) { internalFailures.incrementAndGet(); return }
                     WaitGroup().also { waits[groupId] = it }
                 }
                 if (group.members.containsKey(member)) return
-                if (group.members.size >= 2) { internalFailures++; return }
+                if (group.members.size >= 2) { internalFailures.incrementAndGet(); return }
                 val watch = WaitWatch(c.copy(pageIdentity = null, windowIdentity = null,
                     parentEventId = null), requireNotNull(record.attributes["wait_object"]), now, limit)
                 if (limit != null) watch.dueAt = now + TimeUnit.MILLISECONDS.toNanos(minOf(10_000L, limit))
@@ -412,6 +421,15 @@ internal class ObservationPipeline(
                 // request reservation. It never extends the ten-second observation.
                 watch.dueAt = minOf(watch.startedAt + TimeUnit.SECONDS.toNanos(10),
                     now + TimeUnit.MILLISECONDS.toNanos(minOf(10_000L, limit)))
+            }
+            "PROGRESSED" -> {
+                val group = waits[groupId] ?: return
+                val watch = group.members[member] ?: return
+                // Only an explicit progress fact from the same outstanding operation
+                // starts a new no-progress interval; polls and driver returns do not.
+                group.members[member] = watch.copy(startedAt = now,
+                    dueAt = now + TimeUnit.MILLISECONDS.toNanos(minOf(10_000L, watch.limitMs ?: 10_000L)))
+                if (group.members.size == 1) group.observed = false
             }
             "ENDED" -> {
                 val group = waits[groupId] ?: return
@@ -440,7 +458,7 @@ internal class ObservationPipeline(
 
     /** Also driven by an injected clock in tests; no periodic polling or business callback. */
     internal fun observeElapsedWaits() {
-        val triggers = synchronized(lock) {
+        val triggers = synchronized(waitLock) {
             if (!accepting) return
             val now = clock.elapsedTimeNanos()
             val pendingTriggers = ArrayList<Pair<ObservationRecord, Long>>()
@@ -455,6 +473,7 @@ internal class ObservationPipeline(
                         put("observed_object", watch.objectCode)
                         put("observed_elapsed_ms", elapsed.toString())
                         put("observation_threshold_ms", threshold.toString())
+                        put("trigger_delay_ms", TimeUnit.NANOSECONDS.toMillis((now - watch.dueAt).coerceAtLeast(0L)).toString())
                         watch.limitMs?.let { put("declared_limit_ms", it.toString()) }
                     }, cycle = leafCycle
                 )
@@ -482,11 +501,11 @@ internal class ObservationPipeline(
             runCatching {
                 if (onWaitThreshold != null) onWaitThreshold.invoke(record, at) else submit(record)
             }
-                .onFailure { synchronized(lock) { internalFailures++ } }
+                .onFailure { synchronized(lock) { internalFailures.incrementAndGet() } }
         }
     }
 
-    private fun stopWaitObservationLocked() {
+    private fun stopWaitObservationLocked() = synchronized(waitLock) {
         waitWake?.cancel(false)
         waitWake = null
         waitTimer?.shutdownNow()
@@ -518,7 +537,7 @@ internal class ObservationPipeline(
         synchronized(lock) {
             val (evictions, retired, attachmentFailures) = store.retentionLosses()
             ObservationStats(
-                accepted, processed, queue.size, queueHighWater, queueDrops, invalidInputs, internalFailures,
+                accepted, processed, queue.size, queueHighWater, queueDrops, invalidInputs, internalFailures.get(),
                 persistenceFailures, storageDrops, recent.size, recentBytes, evictions, retired, attachmentFailures,
                 sceneProcessingDrops.get(), nodeProcessingDrops
             )
@@ -531,7 +550,7 @@ internal class ObservationPipeline(
             val handle = exporter.start(stats(), recovery, ::confirmExportSaved, callback)
             ObservationExportHandle(handle.cancel)
         } catch (_: Exception) {
-            synchronized(lock) { internalFailures++ }
+            synchronized(lock) { internalFailures.incrementAndGet() }
             runCatching { callback(ObservationExportResult(ObservationExportStatus.FAILED, reason = "EXPORT_START_FAILED")) }
             ObservationExportHandle {}
         }
@@ -608,12 +627,12 @@ internal class ObservationPipeline(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             synchronized(lock) {
-                internalFailures++;
+                internalFailures.incrementAndGet();
                 accepting = false
             }
         } catch (_: Exception) {
             synchronized(lock) {
-                internalFailures++;
+                internalFailures.incrementAndGet();
                 accepting = false
             }
         } finally {
@@ -671,7 +690,7 @@ internal class ObservationPipeline(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         } catch (_: Exception) {
-            synchronized(lock) { internalFailures++ }
+            synchronized(lock) { internalFailures.incrementAndGet() }
         } finally {
             synchronized(lock) {
                 if (nodeInFlight != null) nodeProcessingDrops++

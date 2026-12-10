@@ -152,6 +152,11 @@ class FreedomApplication : Application() {
 
     private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         TextInput(runtimeImpl,
+            onStarted = { scope, requestId, expectedLength ->
+                Observation.forProcess(File(filesDir, "observation"))?.submit(
+                    inputObservationRecord(scope, requestId, expectedLength, 0, 0, false, started = true)
+                )
+            },
             onSegmentConfirmed = { scope, requestId, expectedLength, confirmedLength, attempted ->
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
                     inputObservationRecord(scope, requestId, expectedLength, confirmedLength, attempted, false)
@@ -538,10 +543,12 @@ private fun inputObservationRecord(
     attempted: Int,
     unverified: Boolean,
     status: InputStatus? = null,
-    faultConfirmed: Boolean = false
+    faultConfirmed: Boolean = false,
+    started: Boolean = false
 ): ObservationRecord {
     val result = when (status) {
-        null, InputStatus.COMPLETE -> ObservationResult.SUCCESS
+        null -> if (started) ObservationResult.UNKNOWN else ObservationResult.SUCCESS
+        InputStatus.COMPLETE -> ObservationResult.SUCCESS
         InputStatus.CANCELLED -> ObservationResult.CANCELLED
         InputStatus.UNKNOWN, InputStatus.READ_UNAVAILABLE, InputStatus.TARGET_LOST, InputStatus.BUSY ->
             ObservationResult.UNKNOWN
@@ -551,7 +558,11 @@ private fun inputObservationRecord(
         if (result == ObservationResult.SUCCESS || result == ObservationResult.CANCELLED)
             ObservationLevel.INFO else ObservationLevel.WARN,
         "input.execution",
-        if (status == null) "INPUT_SEGMENT_CONFIRMED" else "INPUT_RESULT",
+        when {
+            started -> "INPUT_STARTED"
+            status == null -> "INPUT_SEGMENT_CONFIRMED"
+            else -> "INPUT_RESULT"
+        },
         result,
         reason = status?.name,
         correlation = ObservationCorrelation(requestId = requestId),
@@ -560,7 +571,12 @@ private fun inputObservationRecord(
             "confirmed_utf16_length" to confirmedLength.toString(),
             "attempted_segments" to attempted.toString(),
             "last_write_unverified" to unverified.toString()
-        ),
+        ) + when {
+            started -> mapOf("wait_phase" to "STARTED", "wait_object" to "INPUT_PROGRESS",
+                "wait_reason" to "INPUT_STARTED")
+            status == null -> mapOf("wait_phase" to "PROGRESSED", "wait_stage" to "SEGMENT_CONFIRMED")
+            else -> mapOf("wait_phase" to "ENDED", "wait_end_reason" to status.name)
+        },
         nonSensitiveContentConfirmed = true,
         faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed }
     ).inRound(scope)
