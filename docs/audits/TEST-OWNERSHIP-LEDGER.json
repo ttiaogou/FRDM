@@ -683,7 +683,9 @@
         "personalEntryAndUndispatchedSwipeRetainTheirScheduledOpportunity",
         "personalClickWaitsForLiveRegionsAndChildResultWithoutConsumingSlot",
         "personalListUsesOnlyAvailableActionWithoutAddingSlots",
-        "personalListUsesActualActionBudgetNearExpiry"
+        "personalListUsesActualActionBudgetNearExpiry",
+        "persistentDetailEntryAbsenceReturnsOnlyConfirmedParent",
+        "personalEntryMissingControlRechecksAndReturnsLocalFailure"
       ]
     },
     {

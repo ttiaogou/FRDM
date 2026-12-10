@@ -1,6 +1,12 @@
 # Main 检查点
 
-## P4-04 附近悬浮弹窗局部安全与关闭自治（候选 CI_PENDING / 设备 NOT_RUN）
+## P4-05 公共子事务入口与生命周期（候选 CI_PENDING / 设备 NOT_RUN）
+- P4-04候选5591ee203b7db3e150950e4cb9adf0b542c12995 CI48593245055 success；Main 14f5d40cef5fc809b8e5c41c91add591406ee7ee（并行观测成果保留，最终整合另验）。原已读规范保持不变；仅施工已授权子事务入口及归还。
+- PersonalDynamicTransaction入口tab或安全bounds暂缺、DynamicReadingTransaction入口regions为空时复用Navigation.confirmed已有确认；确认新鲜同窗口源页后再次取当前目标，恢复继续，仍不可用则本次局部FAILED并走原真实父页归还，目标变化null的原失败语义保留；未知页、查询失败、未排空动作不能据此核销。详情内部直接持有原Navigation及ActionStep代替仅转发的ComponentReturn；不改公共接口。
+- 个人动态消费详情返回前核实当前真实列表，资料事务消费动态返回前核实原sameProfile；原独立ID、MISSING、已授权子事务自身执行及父任务独立期限保留。附近及动态首页父调用方既有真实归还/失败消费条件已核对，不重复施工。重复未派发但几何有效的重检合同不改；未确认页面持续等待及实际错误归属走P4-06，不新增业务期限或补偿。
+- B03新增 persistentDetailEntryAbsenceReturnsOnlyConfirmedParent、personalEntryMissingControlRechecksAndReturnsLocalFailure；原目标改变及暂缺恢复用例使用首次与第二次观测不同的受控样本，原父权归还用例增加未知页不消费；设备NOT_RUN，候选CI_PENDING。
+
+## P4-04 附近悬浮弹窗局部安全与关闭自治（候选 CI_PASS / 设备 NOT_RUN）
 - P4-02/03候选ade98a1b39cd92f112313e930438e5fd60808e58 CI48590128447 success；Main d7f94b6b未变，规范与P4-01已读基线一致。重新取得原始“帮我找”弹窗(1).json，394节点，2026-12-05 14:24:48 +0800，SHA256 b025d9e19ff010ee392667f7e27a5dcae59ed40e11c2d4574925917cbb5ff71c；浮层[30,1310,690,1456]覆盖列表[0,156,720,1486]约10.1%，关闭[620,1353,680,1413]；真实列表含ACTION_SCROLL_FORWARD/BACKWARD，三条原正向人物候选不重叠。原始私人节点、坐标以外文本不入库。
 - 原两项纯矩形运算由动态扩展移至已有ScreenBounds公共坐标值类型、原实现删除及原动态调用迁移；不复制工具、不加模块依赖、不改架构检测。NearbyPage保持只读，已知当前浮层仅排除相交的人物原目标（部分重叠剩余语义无证据，整条局部不可用）、滑动取实际连续安全矩形；完全/未知遮挡不放行。顶部动态及底部首页控制按当前识别及实际遮挡判断。
 - 退役广告关闭独占ComponentReturn及关闭成功全局门禁；复用原物理PendingAction和精确ID、回执、实际排空及新页，连续观察同一浮层一次关闭尝试，未派发、仍存在、证据不全分别如实记录；无结构/文本匹配只记录当前未观察到组件，不推断回执证明关闭。保留原运行层授权、新鲜性、首段窗口修订及后续拓扑守卫、两段收尾及原期限。原手势编译器/校验器校验控制点与全部轨迹，不改算法。

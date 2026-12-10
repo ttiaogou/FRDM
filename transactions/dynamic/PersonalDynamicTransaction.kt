@@ -119,19 +119,25 @@ internal class PersonalDynamicTransaction(
             if (childResult == null) checkNotNull(child).execute(detailAuth)
             val returned = childResult ?: return
             if (!returned.returnedToParent || !nav.active(auth)) return
-            // A returned visit occupies this scheduled slot, not a successful-read counter.
-            // Its actual outcome remains the detail owner's result.
-            index++
-            child = null
-            childAuth = null
-            childResult = null
+            // Consume the returned visit only after the live parent list is confirmed below.
         }
         if (!nav.active(auth)) return
         if (ending) { finish(auth); return }
         if (plan == null) {
             if (!entry.submitted) {
-                val page = nav.read(auth, origin) ?: return
-                val tab = profileShell(page)?.let(::personalDynamicTab) ?: return
+                var page = nav.read(auth, origin) ?: return
+                var tab = profileShell(page)?.let(::personalDynamicTab)
+                if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
+                    // Recheck the actual parent using the existing navigation confirmation.
+                    page = nav.confirmed(auth, page, origin) ?: return
+                    tab = profileShell(page)?.let(::personalDynamicTab)
+                }
+                if (tab == null || (tab.count > 10 && (tab.bounds == null || tab.selected))) {
+                    failureReason = "PERSONAL_DYNAMIC_ENTRY_UNAVAILABLE"
+                    ending = true
+                    finish(auth)
+                    return
+                }
                 if (tab.count <= 10) {
                     failureReason = "PERSONAL_DYNAMIC_COUNT_INELIGIBLE"
                     ending = true
@@ -158,6 +164,13 @@ internal class PersonalDynamicTransaction(
         if (page == null || !sourceMatches(page)) {
             time.pause(clock())
             return
+        }
+        if (detailAuth != null) {
+            // A real returned visit occupies one scheduled slot, not a successful-read count.
+            index++
+            child = null
+            childAuth = null
+            childResult = null
         }
         // The confirmed personal-list page owns this active time, not its local
         // scroll/card geometry. Temporary absence of that geometry cannot stop
