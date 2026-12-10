@@ -13,6 +13,7 @@ import com.freedom.observation.event.ObservationAttachment
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationLevel
+import com.freedom.observation.event.ObservationNature
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationMetric
 import com.freedom.observation.event.ObservationRepeat
@@ -191,10 +192,11 @@ internal class ObservationPipeline(
                 val contentSize = record.attachmentContents.values.sumOf { it.size.toLong() }
                 val fatal = record.faultClass == com.freedom.observation.event.ObservationFailureClass.CRASH &&
                     record.component == "app.uncaught" && record.eventType == "thread.uncaught"
+                val nature = record.nature
                 val highPriority = record.level.ordinal >= ObservationLevel.ERROR.ordinal ||
                     record.result == com.freedom.observation.event.ObservationResult.FAILURE ||
                     record.exception != null ||
-                    record.faultClass != null ||
+                    nature == ObservationNature.FAULT ||
                     record.attributes["scene_state"] == "REQUESTED" ||
                     record.eventType in setOf("WAIT_OBSERVATION_THRESHOLD", "UNKNOWN_EVENT", "PAGE_PREPRESERVED_SCENE") ||
                     record.incidentEndId != null || record.attributes["fault_boundary"] != null ||
@@ -222,7 +224,7 @@ internal class ObservationPipeline(
                 val nextSequence = sequence + 1
                 var eventId = previous?.event?.eventId ?: UUID.randomUUID().toString()
                 val wallTime = clock.wallTimeMillis()
-                val prior = if (record.faultClass != null || correlation.parentEventId != null)
+                val prior = if (nature == ObservationNature.FAULT || correlation.parentEventId != null)
                     timelineLocked() else emptyList()
                 var preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)
                 if (previous != null && (preparedIncident.captureScene ||
@@ -293,7 +295,7 @@ internal class ObservationPipeline(
                         ObservationRepeat((repeat?.count ?: 1) + 1, repeat?.firstSequence ?: last.sequence,
                             repeat?.firstWallTimeMillis ?: last.wallTimeMillis,
                             repeat?.firstElapsedNanos ?: last.elapsedTimeNanos)
-                    }
+                    }, nature = nature
                 )
                 val encoded = ObservationCodec.encodeLine(event)
                 if (encoded.size - 1 > ObservationCodec.MAX_EVENT_BYTES) {
@@ -332,7 +334,7 @@ internal class ObservationPipeline(
                 check(queue.offer(pending.copy(terminalEvents = terminals)))
                 rejectedEnds.forEach { cycleAdmissions.remove(it) }
                 record.cycle?.let { acceptCycleLocked(it, requireNotNull(cycleAdmission)) }
-                if (record.faultClass != null && event.incident?.firstSequence == event.sequence) {
+                if (nature == ObservationNature.FAULT && event.incident?.firstSequence == event.sequence) {
                     for (node in listOfNotNull(nodeInFlight, nodePending)) {
                         if (node.fault == null && store.priorNodeBelongsToFault(node.event, event))
                             node.fault = event
@@ -348,7 +350,7 @@ internal class ObservationPipeline(
                 ObservationSubmission.Accepted(
                     event.eventId, event.sequence,
                     event.incident?.takeIf { it.state == com.freedom.observation.event.ObservationIncidentState.OPEN }?.incidentId,
-                    preparedIncident.captureScene || (captureRequested && record.faultClass != null)
+                    preparedIncident.captureScene || (captureRequested && nature == ObservationNature.FAULT)
                 )
             }
         } catch (_: Exception) {

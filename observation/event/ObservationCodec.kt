@@ -11,7 +11,7 @@ import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 
 internal object ObservationCodec {
-    const val SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
     const val MAX_EVENT_BYTES = 16 * 1024
     private const val MAX_ATTRIBUTES = 16
     private const val MAX_ATTACHMENTS = 8
@@ -254,6 +254,7 @@ internal object ObservationCodec {
                 "incident" to event.incident?.let(::encodeIncident), "metric" to event.metric?.let(::encodeMetric),
                 "attachments" to event.attachments.map(::encodeAttachment)
             ).apply {
+                event.nature?.let { put("nature", it.name) }
                 event.repeat?.let { put("repeat", mapOf("count" to it.count, "firstSequence" to it.firstSequence,
                     "firstWallTimeMillis" to it.firstWallTimeMillis, "firstElapsedNanos" to it.firstElapsedNanos)) }
             }
@@ -269,8 +270,10 @@ internal object ObservationCodec {
             require(reader.peek() == JsonToken.END_DOCUMENT) { "trailing JSON" }
             value as? Map<*, *> ?: error("event is not an object")
         }
-        require(root.keys == EVENT_KEYS || root.keys == EVENT_KEYS + "repeat") { "event fields do not match schema" }
-        require(root.int("schemaVersion") == SCHEMA_VERSION) { "unsupported schema version" }
+        val version = root.int("schemaVersion")
+        require(version == 1 || version == SCHEMA_VERSION) { "unsupported schema version" }
+        val keys = if (version == 1) EVENT_KEYS else EVENT_KEYS + "nature"
+        require(root.keys == keys || root.keys == keys + "repeat") { "event fields do not match schema" }
         val c = root.obj("correlation")
         val attributes = root.obj("attributes").entries.associate { (key, value) ->
             (key as? String ?: error("attribute key is not text")) to (value as? String ?: error("attribute is not text"))
@@ -320,7 +323,8 @@ internal object ObservationCodec {
                 c.optionalString("pageIdentity"), c.optionalString("windowIdentity"), c.optionalLong("generation"),
                 c.optionalString("traceId"), c.optionalString("requestId"), c.optionalString("parentEventId")
             ),
-            root.optionalString("stage"), attributes, exception, incident, metric, attachments, repeat
+            root.optionalString("stage"), attributes, exception, incident, metric, attachments, repeat,
+            if (version == 1) null else ObservationNature.valueOf(root.string("nature"))
         ).also { event ->
             repeat?.let {
                 require(it.count in 2..1_000_000 && it.firstSequence > 0 &&

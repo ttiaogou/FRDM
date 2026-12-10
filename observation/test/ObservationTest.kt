@@ -10,6 +10,7 @@ import com.freedom.observation.api.ObservationExportStatus
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
 import com.freedom.observation.event.ObservationLevel
+import com.freedom.observation.event.ObservationNature
 import com.freedom.observation.event.ObservationRecord
 import com.freedom.observation.event.ObservationResult
 import com.freedom.observation.event.ObservationFailureClass
@@ -1881,6 +1882,9 @@ class ObservationTest {
             val event = observation.recent().single()
             val encoded = ObservationCodec.encode(event)
             assertEquals(event, ObservationCodec.decode(encoded))
+            assertEquals(ObservationNature.NORMAL, event.nature)
+            val legacy = event.copy(schemaVersion = 1, nature = null)
+            assertEquals(legacy, ObservationCodec.decode(ObservationCodec.encode(legacy)))
             val exact = event.copy(sequence = 9_007_199_254_740_993L,
                 message = "Unicode 中文 \"quote\" \\ \n", correlation = ObservationCorrelation(generation = Long.MAX_VALUE))
             assertEquals(exact, ObservationCodec.decode(ObservationCodec.encode(exact)))
@@ -1891,6 +1895,25 @@ class ObservationTest {
                 (observation.submit(record("token=do-not-store")) as ObservationSubmission.Rejected).reason)
             assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
                 (observation.submit(record("private@example.test")) as ObservationSubmission.Rejected).reason)
+            val cases = listOf(
+                record().copy(level = ObservationLevel.ERROR, result = ObservationResult.FAILURE) to ObservationNature.NORMAL,
+                record().copy(result = ObservationResult.UNKNOWN) to ObservationNature.NORMAL,
+                record().copy(result = ObservationResult.CANCELLED) to ObservationNature.NORMAL,
+                record().copy(eventType = "UNKNOWN_EVENT", result = ObservationResult.UNKNOWN,
+                    attributes = mapOf("event_origin" to "UNKNOWN")) to ObservationNature.UNKNOWN,
+                record().copy(eventType = "PAGE_ISSUE", result = ObservationResult.UNKNOWN) to ObservationNature.ANOMALY,
+                record().copy(eventType = "WAIT_OBSERVATION_THRESHOLD", result = ObservationResult.UNKNOWN) to ObservationNature.ANOMALY,
+                record().copy(eventType = "PAGE_FAULT", result = ObservationResult.FAILURE,
+                    faultClass = ObservationFailureClass.UNKNOWN) to ObservationNature.FAULT
+            )
+            cases.forEach { (fact, expected) ->
+                assertTrue(observation.submit(fact).isAccepted())
+                val stored = observation.recent().last()
+                assertEquals(expected, stored.nature)
+                assertEquals(fact.result, stored.result)
+                assertEquals(expected, ObservationCodec.decode(ObservationCodec.encode(stored)).nature)
+                assertEquals(expected == ObservationNature.FAULT, stored.incident != null)
+            }
         }
         dir.deleteRecursively()
     }
@@ -1940,7 +1963,9 @@ class ObservationTest {
                 encoded.dropLast(1) + ",\"sequence\":1}",
                 encoded.replace("\"runId\":null", "\"runId\":null,\"runId\":null"),
                 encoded.replace("\"sequence\":${event.sequence}", "\"sequence\":1.5"),
-                encoded.replace("\"schemaVersion\":1", "\"schemaVersion\":4294967297"),
+                encoded.replace("\"schemaVersion\":${event.schemaVersion}", "\"schemaVersion\":4294967297"),
+                encoded.replace(",\"nature\":\"NORMAL\"", ""),
+                encoded.replace("\"nature\":\"NORMAL\"", "\"nature\":\"UNDECLARED\""),
                 encoded + " {}",
                 encoded.dropLast(1) + ",\"extra\":" + "[".repeat(1024) + "0" + "]".repeat(1024) + "}"
             )

@@ -1,5 +1,10 @@
 # Main 检查点
 
+## US-01 统一观测事件语义（候选，CI_PENDING）
+
+- 基线 Main `bcd778cec3f6d64ccce680d3fe0b339ab13978fc`，US-00 CI 48555068075 success。按第14节新语义在原事件模型内建立 NORMAL/UNKNOWN/ANOMALY/FAULT；源端 faultClass 仍是唯一故障声明及失败分类，不新增业务侧状态，不按日志级别、执行结果或 Incident 附着推断故障。初始映射仅使用原明确 UNKNOWN_EVENT、PAGE_ISSUE、WAIT_OBSERVATION_THRESHOLD 与故障声明，其他源事实的语义校核属于 US-02；不得把候选视作全仓语义覆盖已完成。
+- 新事件编码 v2 保存事件性质，旧 v1 原样读取并保留未分类状态，已关联故障的正常上下文不因此被重分类；原严格 JSON、隐私校验、业务授权、现场采集、归档、存储与导出入口不变。增强原 B05 codec 测试覆盖四类、结果独立、旧记录兼容及错误字段；待候选 CI 验证，不核销，不合入 Main，不宣称真机通过。
+
 ## OBS 主分支 CI 回归修复（候选 CI_PASS / T14_PASS；Main CI 待复验）
 - Main 基线 a0f36b6536b3d90cb8054cf4b28d39574f3d57de，CI 48532527491 行为组149103329082：87项观测测试中1项失败，blockedEvidenceProcessingDoesNotDelayCaptureAndPressureIsReported 第1130行采集开始latch超时；架构、双APK通过，发布跳过。上次候选CI成功不能替代本次失败。
 - 源码确认两个采集执行器为SynchronousQueue零排队，parent.join()也可能令工作线程WAITING；原测试仅判断WAITING，无法证明已经回到getTask待接收下一任务，可能误触发合法忙拒。相同夹具代表性留存测试同步修复。原CI未记录失败时线程栈/具体轮次，具体竞态调度待复验，不冒充确定现场证据。

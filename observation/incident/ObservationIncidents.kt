@@ -1,6 +1,8 @@
 package com.freedom.observation.incident
 
 import com.freedom.observation.event.ObservationCaptureState
+import com.freedom.observation.event.ObservationCodec
+import com.freedom.observation.event.ObservationNature
 import com.freedom.observation.event.AttachmentAvailability
 import com.freedom.observation.event.ObservationCyclePhase
 import com.freedom.observation.event.ObservationCorrelation
@@ -358,10 +360,11 @@ internal class ObservationIncidents {
                 finishReason = "OBSERVATION_SESSION_CLOSED"
             )
             ObservationEvent(
-                1, UUID.randomUUID().toString(), sessionId, sequence, wallTimeMillis, elapsedNanos,
+                ObservationCodec.SCHEMA_VERSION, UUID.randomUUID().toString(), sessionId, sequence, wallTimeMillis, elapsedNanos,
                 ObservationLevel.WARN, "observation.incident", "incident.interrupted", ObservationResult.UNKNOWN,
                 "OBSERVATION_SESSION_CLOSED", "Incident evidence collection ended; business outcome remains unknown.",
-                item.correlation, item.stage, emptyMap(), null, incident, null, emptyList()
+                item.correlation, item.stage, emptyMap(), null, incident, null, emptyList(),
+                nature = ObservationNature.NORMAL
             )
         }
         active.clear()

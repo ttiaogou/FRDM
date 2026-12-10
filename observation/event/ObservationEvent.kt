@@ -6,6 +6,9 @@ enum class ObservationLevel { DEBUG, INFO, WARN, ERROR, FATAL }
 
 enum class ObservationResult { SUCCESS, FAILURE, CANCELLED, UNKNOWN }
 
+/** Event nature is distinct from severity, operation outcome and failure detail. */
+internal enum class ObservationNature { NORMAL, UNKNOWN, ANOMALY, FAULT }
+
 enum class ObservationFailureClass { NONE, CANCELLED, TRANSIENT, PERMANENT, UNKNOWN, SEVERE, CRASH }
 
 enum class AttachmentAvailability { AVAILABLE, NOT_AVAILABLE, NOT_AUTHORIZED, REJECTED, CORRUPT }
@@ -134,7 +137,17 @@ data class ObservationRecord(
     val cycle: ObservationCycle? = null,
     /** Non-null is a source-owned fault declaration; UNKNOWN is a reported fault with unknown classification. */
     val faultClass: ObservationFailureClass? = null
-)
+) {
+    // The explicit source fault declaration is the only authority for FAULT.
+    // Existing source-owned problem and unknown facts supply the initial non-fault mapping.
+    internal val nature: ObservationNature
+        get() = when {
+            faultClass != null -> ObservationNature.FAULT
+            eventType == "UNKNOWN_EVENT" -> ObservationNature.UNKNOWN
+            eventType == "PAGE_ISSUE" || eventType == "WAIT_OBSERVATION_THRESHOLD" -> ObservationNature.ANOMALY
+            else -> ObservationNature.NORMAL
+        }
+}
 
 /** Exact queued repetitions represented by one stable evidence ID and the latest occurrence. */
 internal data class ObservationRepeat(val count: Int, val firstSequence: Long, val firstWallTimeMillis: Long, val firstElapsedNanos: Long)
@@ -159,7 +172,9 @@ internal data class ObservationEvent(
     val incident: ObservationIncident?,
     val metric: ObservationMetric?,
     val attachments: List<ObservationAttachment>,
-    val repeat: ObservationRepeat? = null
+    val repeat: ObservationRepeat? = null,
+    // Null is retained only for historical v1 events that had no explicit nature.
+    val nature: ObservationNature? = null
 )
 
 internal fun ObservationEvent.detached() =
