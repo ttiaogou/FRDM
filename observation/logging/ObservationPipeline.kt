@@ -174,6 +174,9 @@ internal class ObservationPipeline(
                 if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
                 observeWaitFactLocked(record)
             }
+            // Wall time is source evidence, not event-order authority. Sample it before
+            // taking the event monitor; a delayed clock read cannot hold other producers.
+            val wallTime = clock.wallTimeMillis()
             synchronized(lock) {
                 if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
                 val originalContentSize = record.attachmentContents.values.sumOf { it.size.toLong() }
@@ -223,7 +226,6 @@ internal class ObservationPipeline(
                 }
                 val nextSequence = sequence + 1
                 var eventId = previous?.event?.eventId ?: UUID.randomUUID().toString()
-                val wallTime = clock.wallTimeMillis()
                 val prior = if (nature == ObservationNature.FAULT || correlation.parentEventId != null)
                     timelineLocked() else emptyList()
                 var preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)
@@ -666,15 +668,28 @@ internal class ObservationPipeline(
 
     private fun confirmExportSaved(cutoffs: Map<String, ObservationStore.ExportCutoff>): Boolean = synchronized(store) {
         val purged = store.purgeExported(cutoffs)
-        if (purged) synchronized(lock) {
+        if (purged) {
             val cutoff = cutoffs[sessionId]
-            if (cutoff != null) {
-                recent.removeAll { it.first.sequence <= cutoff.forEvent(it.first) &&
-                    (it.first.eventType == "PAGE_SNAPSHOT" || !store.retainsLog(it.first.eventId)) }
-                recentBytes = recent.sumOf { it.second }
-                incidents.afterExport(cutoff.logSequence)
+            // The store monitor already excludes ordinary log persistence while
+            // export confirmation is in progress. Only snapshot the candidate
+            // identities under the event monitor; filesystem checks stay outside it.
+            val removedLogs = if (cutoff == null) emptySet() else {
+                val candidates = synchronized(lock) {
+                    recent.map { it.first }.filter {
+                        it.eventType != "PAGE_SNAPSHOT" && it.sequence <= cutoff.forEvent(it)
+                    }.map { it.eventId }
+                }
+                candidates.filterNot(store::retainsLog).toSet()
             }
-            recovery = recovery.filterNot { it.sessionId in cutoffs }
+            synchronized(lock) {
+                if (cutoff != null) {
+                    recent.removeAll { it.first.sequence <= cutoff.forEvent(it.first) &&
+                        (it.first.eventType == "PAGE_SNAPSHOT" || it.first.eventId in removedLogs) }
+                    recentBytes = recent.sumOf { it.second }
+                    incidents.afterExport(cutoff.logSequence)
+                }
+                recovery = recovery.filterNot { it.sessionId in cutoffs }
+            }
         }
         purged
     }

@@ -1,9 +1,11 @@
 # Main 检查点
 
-## P1｜运行层观测提交非阻塞边界（RED 回归候选 / CI_PENDING）
+## P1｜运行层观测提交非阻塞边界（RED 已证实 / 第一批锁范围收敛 CI_PENDING）
 
 - 基线 `a50c8c86386c2fbadbfa2279e8b81bf7337d7dc5`，Main CI 48627004746 success。用户授权 P1；仅在独立分支建立原 B05 可控阻塞回归，不变更生产实现、规范、现有断言、调度或业务。并行 OBS-01～05 候选 08c96e4ce334a3fefc6bc4c473c9f627d02cbb3f 涉及同一观测入口、Pipeline、存储和 B05，须保留其退役成果，不把旧等待实现带回 Main。
 - 源码证据：PublicRuntimeImpl.factLocked 持运行权威锁同步调用宿主 sink；FreedomApplication 调 Observation.submit；Pipeline.submit 在事件监视器内执行时钟采样、编码及关联。新增 sourceSubmissionDoesNotWaitForOccupiedEventAdmission 使用真实 Observation.submit 与受控时钟阻塞原事件接收，独立线程提交 STOPPED；要求队列有空间时立即返回且真实接收，不以静默丢弃或假成功换取非阻塞。原实现预计 RED，实际 CI 尚待核验，禁止据此核销或合入 Main。后续在并行成果安全整合后的唯一原队列边界实施 P1；不新增旁路队列或补偿线程，不改变事实语义、容量与取证关联。
+
+- RED 提交 `8e381967e04154177c7d01f57c3b4a97da01572b`，CI 48635574314 failure：行为 job 149470889644 仅新增 B05 sourceSubmissionDoesNotWaitForOccupiedEventAdmission 失败（94项/1失败，AssertionError:1607）；架构和两个 APK 构建成功，发布跳过。该结果证实受控墙钟阻塞可经事件监视器影响其他生产者，不证明设备实际墙钟阻塞。原位将墙钟采样移出事件监视器（保留唯一序号与单调入队时钟在原锁内）；导出确认原 store 监视器不变，先短锁取待检查日志ID，锁外执行原 retainsLog 文件存在性检查，再短锁消费实际已清理证据，保留后来节点及 Incident 边界。原 B05 等待计时隔离测试改用普通提交在锁内的单调时钟受控阻塞，保留原断言和真实采集链；新增 RED 回归再验证停止事实可从时间线查询。无新增线程、队列、接口或补偿逻辑。同步编码、Incident关联与其他锁内工作仍未完整收敛；此批不声称 P1 完成。并行 OBS-01～06 最新候选 bb9b2ce859bdaf2c077603205b3a68a8f819ded9，等待计时退役的测试迁移须尊重其现行契约，禁止将退役逻辑复活。Main 不写入，候选 CI_PENDING，设备 NOT_RUN。
 
 ## AI-GEN-01 P1–P4 统一整合候选（CI_PENDING / 设备 NOT_RUN）
 - 最新 Main 基线 `f4c1fc7b299941dad21255b67cd4a2c11b37d24a`；P1候选 `d7bb5a5bd135b32ee2adf6cfde6cee4c25285172` CI48603246603、P2 `976678d45d842f06c548cedf277bd0ba1502e665` CI48605685496、P3 `aea5c1a29b4788b98ca74fe3840ab71074c6bf32` CI48606684313、P4 `c009a67e06d7db88efbfe90484d75d7eb28a0bd1` CI48608319367均success；上述独立验证不代替整合树验证。Main未改。最新Main独有15提交相对P1起点、10提交相对P2起点；9个非重叠源码/测试文件原blob继承；AI实现及AI测试逐行三方合并无重叠，测试登记保留Main全部现行用例，仅增加5项、迁移1项旧页面取消契约；治理记录原位更新。正式workflow、规范及其他Main成果不变。

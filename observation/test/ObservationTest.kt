@@ -1608,6 +1608,11 @@ class ObservationTest {
                 secondReturned.await(2, TimeUnit.SECONDS))
             assertTrue("An available queue must not discard the stop fact",
                 secondResult.get() is ObservationSubmission.Accepted)
+            val stop = secondResult.get() as ObservationSubmission.Accepted
+            assertTrue(observation.recent().any {
+                it.eventId == stop.eventId && it.eventType == "STOPPED" &&
+                    it.correlation.generation == 1L
+            })
         } finally {
             releaseFirst.countDown()
             first.join(5000)
@@ -1623,19 +1628,21 @@ class ObservationTest {
 
     @Test fun waitThresholdStartsCaptureWhileOrdinaryEventAdmissionIsBlocked() {
         val root = Files.createTempDirectory("obs-wait-lock-isolation").toFile()
-        val blockNext = AtomicLong(0L)
+        val blockingProducer = AtomicReference<Thread>()
         val logEntered = CountDownLatch(1)
         val releaseLog = CountDownLatch(1)
         val captureEntered = CountDownLatch(1)
         val clock = object : ObservationPipeline.Clock {
-            override fun wallTimeMillis(): Long {
-                if (blockNext.compareAndSet(1L, 0L)) {
+            override fun wallTimeMillis() = 1_700_000_000_000L
+            override fun elapsedTimeNanos(): Long {
+                // Ordinary events sample this clock inside the event monitor.
+                // Keep testing actual monitor isolation, not pre-admission work.
+                if (blockingProducer.compareAndSet(Thread.currentThread(), null)) {
                     logEntered.countDown()
                     check(releaseLog.await(5, TimeUnit.SECONDS))
                 }
-                return 1_700_000_000_000L
+                return System.nanoTime()
             }
-            override fun elapsedTimeNanos() = System.nanoTime()
         }
         val observation = Observation(root, clock)
         val leaf = ObservationCorrelation(runId = "run-1", generation = 1,
@@ -1653,7 +1660,7 @@ class ObservationTest {
                 attributes = mapOf("wait_phase" to "STARTED", "wait_object" to "OCR_RECOGNITION",
                     "wait_reason" to "REQUESTED", "wait_limit_ms" to "500"),
                 nonSensitiveContentConfirmed = true)) is ObservationSubmission.Accepted)
-            blockNext.set(1L)
+            blockingProducer.set(producer)
             producer.start()
             assertTrue(logEntered.await(2, TimeUnit.SECONDS))
             // The previous shared monitor prevents the timer reaching the reader here.
