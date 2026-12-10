@@ -15,7 +15,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+      - name: Install compile SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -33,17 +35,17 @@ jobs:
           profile: pixel_2
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
-            mkdir -p gesture-ab-results
-            adb logcat -G 16M
-            adb logcat -c
-            set +e
-            gradle --no-daemon :gesture:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.freedom.application.gesture.HorizontalGestureAndroidTest
-            status=$?
-            adb logcat -d -v raw -s GestureAB:I > gesture-ab-results/trace.txt
-            sed -n 's/^HEADER,//p; s/^RESULT,//p' gesture-ab-results/trace.txt > gesture-ab-results/trials.csv
-            if [ "$status" -ne 0 ]; then exit "$status"; fi
-            grep -q '^COMPLETE,100$' gesture-ab-results/trace.txt
+          script: >-
+            bash -c 'set -uo pipefail;
+            mkdir -p gesture-ab-results;
+            adb logcat -G 16M;
+            adb logcat -c;
+            status=0;
+            gradle --no-daemon :gesture:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.freedom.application.gesture.HorizontalGestureAndroidTest || status=$?;
+            adb logcat -d -v raw -s GestureAB:I > gesture-ab-results/trace.txt;
+            sed -n "s/^HEADER,//p; s/^RESULT,//p" gesture-ab-results/trace.txt > gesture-ab-results/trials.csv;
+            if [ "$status" -ne 0 ]; then exit "$status"; fi;
+            grep -q "^COMPLETE,100$" gesture-ab-results/trace.txt'
       - name: Summarize paired observations
         run: |
           python3 - <<'PY'
