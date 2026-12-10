@@ -1,5 +1,11 @@
 # Main 检查点
 
+## P1-03C｜Incident 处理与源端接收隔离（反证候选 / CI_PENDING / 生产迁移待设计闭合）
+
+- P1-03B 0b01dff95dc2dd9acfed0b999eafba3f619d9a09 CI 48641445088 success；Main b14627ded6c42059cb5c490286135551d3e27013 未移动。保留已通过的 P1 分支；本独立 RED 分支仅验证真实关联处理阻塞，不改变生产实现或有效保护。原 B05 新增 sourceStopDoesNotWaitForUnrelatedIncidentPreparation，通过测试控制的只读 Map 在真实 ObservationIncidents.prepare 的证据签名计算中暂停，要求空余容量下独立 STOPPED 生产者在解除阻塞前返回且不得丢弃；随后核对两个真实事件及无队列丢弃。此为原实现反证夹具，若迁移改变数据脱离边界，后续必须以等效实际后台处理阻塞夹具保留失败边界。CI_PENDING，预期原实现 RED，不冒充通过。
+- 现有具体耦合：PublicRuntimeImpl.factLocked 持运行权威锁调用宿主 sink，ObservationPipeline.submit 在事件锁内执行 incidents.prepare/commit/finishBoundary，后者同时分配已确认故障与合成结束记录的连续序号；Accepted 返回实际序号和 Incident 身份。ObservationIncidents 的 active、节点冻结和 recent/queued/inFlight 关联依赖这一原子处理。现有 B05 acceptedBoundaryRetainsEveryTerminalEvenWhenQueueHasOnlyOneSlot 要求同一边界完整终止事件且序号4/5，repeatedFactsRetainExactCountsAndMaterialChangesUnderQueuePressure 保护连续序号对应次数，nodeWriterRetainsLatestPendingWhileLogsContinueAndExportKeepsLateNode 及 NODE-R2 保护独立普通节点写入和导出前缀。
+- 未找到已核验的仅移位实现能够同时保证快速源端接收、原唯一队列/线程数、真实接收与最终关联回执、连续终止事件序号、独立节点在日志存储阻塞时仍继续、原拒收与聚合语义。禁止用后台补号/重写、静默丢弃、旧同步旁路或合并独立节点写入伪造闭合。下一设计需明确是否授权调整观测序号/回执契约，或授权在原有界队列内引入独立处理执行资源；均保留业务/观测职责、真实因果关联和资源容量，先证明原测试契约的等效保护再施工。不核销，不合入 Main；设备 NOT_RUN。
+
 ## P1-03B｜现场证据加工与父事件关联分离（候选 / CI_PENDING）
 
 - P1-03A `bc209d308dfca65e1c8284783f19a2eee709c44a` CI 48639531182 success，Main b14627ded6c42059cb5c490286135551d3e27013 保持。用户批准接收与后台处理职责分离。源端统一事件序号目前同时承担真实故障终结事实连续排序、普通节点独立保存及导出前缀，Accepted 仍含 Incident 身份；不能直接丢弃原回执或在后台随意补号。先拆除现场加工对关联结果的非必要前置依赖。

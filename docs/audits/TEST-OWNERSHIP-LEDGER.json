@@ -92,6 +92,7 @@
         "explicitAndUnknownCaptureAttemptsSurviveFullLogQueue",
         "rejectedTriggerPreservesIndependentSceneWithoutInventingIncident",
         "sourceSubmissionDoesNotWaitForOccupiedEventAdmission",
+        "sourceStopDoesNotWaitForUnrelatedIncidentPreparation",
         "captureStartsWhileTriggerLogAdmissionIsStillRunning",
         "representativeRetentionDoesNotSuppressExplicitCaptureAttempt",
         "busyCaptureRejectsWithoutQueueingOrRetrying",

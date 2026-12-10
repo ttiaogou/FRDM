@@ -951,6 +951,80 @@ class ObservationTest {
         assertTrue(firstResult.get() is ObservationSubmission.Accepted)
     }
 
+    @Test fun sourceStopDoesNotWaitForUnrelatedIncidentPreparation() {
+        val root = Files.createTempDirectory("obs-incident-admission-isolation").toFile()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val stopReturned = CountDownLatch(1)
+        val faultResult = AtomicReference<ObservationSubmission>()
+        val stopResult = AtomicReference<ObservationSubmission>()
+        val attributes = object : Map<String, String> by mapOf("fault_series" to "PAGE_SUPPLY") {
+            override val entries: Set<Map.Entry<String, String>>
+                get() {
+                    // Controlled read at the actual incident signature calculation,
+                    // not source validation or asynchronous disk persistence.
+                    if (Thread.currentThread().stackTrace.any {
+                            it.className == "com.freedom.observation.incident.ObservationIncidents" &&
+                                it.methodName == "prepare"
+                        }) {
+                        entered.countDown()
+                        check(release.await(10, TimeUnit.SECONDS))
+                    }
+                    return mapOf("fault_series" to "PAGE_SUPPLY").entries
+                }
+        }
+        val observation = Observation(root, FakeClock())
+        val fault = Thread {
+            faultResult.set(observation.submit(ObservationRecord(
+                ObservationLevel.WARN, "runtime.foundation", "PAGE_UNAVAILABLE",
+                ObservationResult.FAILURE, reason = "PLATFORM_ERROR",
+                correlation = ObservationCorrelation(runId = "run-1", generation = 1,
+                    taskId = "root-1", transactionId = "leaf-1"),
+                attributes = attributes, faultClass = ObservationFailureClass.UNKNOWN,
+                nonSensitiveContentConfirmed = true
+            )))
+        }
+        val stop = Thread {
+            try {
+                stopResult.set(observation.submit(ObservationRecord(
+                    ObservationLevel.INFO, "runtime.foundation", "STOPPED",
+                    ObservationResult.SUCCESS, reason = "USER_STOP",
+                    correlation = ObservationCorrelation(runId = "run-1", generation = 1),
+                    nonSensitiveContentConfirmed = true
+                )))
+            } finally {
+                stopReturned.countDown()
+            }
+        }
+        try {
+            fault.start()
+            assertTrue("Must reach actual incident preparation", entered.await(5, TimeUnit.SECONDS))
+            stop.start()
+            assertTrue("A source stop must not await unrelated incident processing",
+                stopReturned.await(2, TimeUnit.SECONDS))
+            assertTrue("Free capacity must accept the stop fact",
+                stopResult.get() is ObservationSubmission.Accepted)
+            release.countDown()
+            fault.join(5000)
+            stop.join(5000)
+            assertFalse(fault.isAlive)
+            assertFalse(stop.isAlive)
+            val acceptedFault = faultResult.get() as ObservationSubmission.Accepted
+            val acceptedStop = stopResult.get() as ObservationSubmission.Accepted
+            val facts = observation.recent()
+            assertNotNull(facts.single { it.eventId == acceptedFault.eventId }.incident)
+            assertEquals("STOPPED", facts.single { it.eventId == acceptedStop.eventId }.eventType)
+            assertEquals(0L, observation.stats().queueDrops)
+        } finally {
+            release.countDown()
+            fault.join(5000)
+            stop.join(5000)
+            observation.close()
+            observation.awaitTermination()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun captureStartsWhileTriggerLogAdmissionIsStillRunning() {
         val root = Files.createTempDirectory("obs-capture-before-log").toFile()
         val logEntered = CountDownLatch(1)
