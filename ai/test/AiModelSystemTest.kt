@@ -25,8 +25,11 @@ class AiModelSystemTest {
         val facts = mutableListOf<AiFact>()
         val replies = ArrayDeque<WireResult>()
         var onDelay: () -> Unit = {}
-        val system = AiModelSystem(store, AiTransport { _, payload, current ->
-            assertTrue(current()); payloads += payload; replies.removeFirst()
+        var onTransport: ((String, Map<String, String>) -> Unit) -> Unit = {}
+        val system = AiModelSystem(store, AiTransport { _, payload, current, observe ->
+            assertTrue(current()); payloads += payload
+            onTransport(observe)
+            replies.removeFirst()
         }, { waits += it; onDelay() }, { 100L }, { facts += it })
         fun configure() {
             system.saveModel(ModelSettings(), KeyChange.Replace("unit-test-key"))
@@ -48,6 +51,76 @@ class AiModelSystemTest {
         assertEquals("30000", attempt.attributes["connectTimeoutMs"])
         assertEquals("30000", attempt.attributes["readTimeoutMs"])
         assertFalse(attempt.attributes.containsKey("waitLimitMs"))
+    }
+
+    @Test fun transportFactsAndResponseMetadataSurviveCallerCancellation() {
+        val f = Fixture()
+        f.configure()
+        var active = true
+        f.replies += WireResult.Body(
+            """{"action":"REPLY","reason":"NORMAL","draft":"hello"}""",
+            AiMetadata(AiProvider.DEEPSEEK, "deepseek-flash", httpStatus = 200, providerRequestId = "request-123")
+        )
+        f.onTransport = { observe ->
+            observe("HTTP_RESPONSE_HEADERS_RECEIVED", mapOf("httpStatus" to "200", "transportElapsedMs" to "12"))
+            active = false
+        }
+        val result = f.system.generate(f.request { active }) as AiResult.Failure
+        assertEquals(AiError.CANCELLED, result.code)
+        assertEquals(listOf("ATTEMPT", "HTTP_RESPONSE_HEADERS_RECEIVED", "CANCELLED"), f.facts.map { it.code })
+        assertEquals(1, f.facts.map { it.requestDigest }.distinct().size)
+        assertEquals("200", f.facts.last().attributes["httpStatus"])
+        assertEquals("request-123", f.facts.last().attributes["providerRequestId"])
+        assertEquals("BODY_RECEIVED", f.facts.last().attributes["transportOutcome"])
+        assertEquals("CALLER_INVALID", f.facts.last().attributes["cancellationSource"])
+        assertEquals("HTTP_RESPONSE_HEADERS_RECEIVED", f.facts.last().attributes["lastTransportStage"])
+        assertEquals(1, f.payloads.size)
+    }
+
+    @Test fun httpTransportReportsOnlyReachedStages() {
+        val f = Fixture()
+        f.configure()
+        val output = java.io.ByteArrayOutputStream()
+        val response = """{"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}"""
+        var disconnected = false
+        val connection = object : javax.net.ssl.HttpsURLConnection(java.net.URL("https://example.invalid")) {
+            override fun connect() {}
+            override fun disconnect() { disconnected = true }
+            override fun usingProxy() = false
+            override fun getCipherSuite() = "test"
+            override fun getLocalCertificates(): Array<java.security.cert.Certificate>? = null
+            override fun getServerCertificates(): Array<java.security.cert.Certificate>? = null
+            override fun getOutputStream(): java.io.OutputStream = output
+            override fun getResponseCode() = 200
+            override fun getHeaderField(name: String?) = if (name == "x-request-id") "request-123" else null
+            override fun getInputStream(): java.io.InputStream = response.byteInputStream()
+        }
+        val stages = mutableListOf<Pair<String, Map<String, String>>>()
+        val transport = AiHttp { connection }
+        val result = transport.call(f.store.stored, JSONObject().put("test", "value"), { true }) { code, fields ->
+            stages += code to fields
+        }
+        assertTrue(result is WireResult.Body)
+        assertTrue(disconnected)
+        assertEquals(listOf(
+            "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
+            "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
+            "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ"
+        ), stages.map { it.first })
+        assertEquals("200", stages[5].second["httpStatus"])
+        assertEquals("request-123", stages[5].second["providerRequestId"])
+        assertTrue(stages.all { it.second["transportElapsedMs"]!!.toLong() >= 0L })
+        assertEquals("""{"test":"value"}""", output.toString("UTF-8"))
+
+        stages.clear()
+        var active = true
+        val cancelled = transport.call(f.store.stored, JSONObject(), { active }) { code, fields ->
+            stages += code to fields
+            if (code == "HTTP_RESPONSE_HEADERS_RECEIVED") active = false
+        }
+        assertEquals(AiError.CANCELLED, (cancelled as WireResult.Error).code)
+        assertTrue(stages.any { it.first == "HTTP_RESPONSE_HEADERS_RECEIVED" })
+        assertFalse(stages.any { it.first == "HTTP_RESPONSE_BODY_READ" })
     }
 
     @Test fun catalogAndPromptPreserveAllSixDimensions() {

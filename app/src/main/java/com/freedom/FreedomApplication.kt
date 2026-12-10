@@ -111,12 +111,19 @@ class FreedomApplication : Application() {
     private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AiModelSystem.forProcess(this) { fact ->
             val observation = Observation.forProcess(File(filesDir, "observation"))
+            val transportStage = fact.code in setOf(
+                "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
+                "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
+                "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ"
+            )
             val record = ObservationRecord(
-                    if (fact.code in setOf("ATTEMPT", "REPLY", "LOCAL_FALLBACK")) ObservationLevel.INFO else ObservationLevel.WARN,
-                    "ai.generation", "MODEL_ATTEMPT",
+                    if (transportStage || fact.code in setOf("ATTEMPT", "REPLY", "LOCAL_FALLBACK")) ObservationLevel.INFO else ObservationLevel.WARN,
+                    "ai.generation", if (transportStage) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT",
                     when (fact.code) {
-                        "ATTEMPT" -> ObservationResult.UNKNOWN
-                        "REPLY", "LOCAL_FALLBACK" -> ObservationResult.SUCCESS
+                        "ATTEMPT", "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED",
+                        "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_BODY_READING" -> ObservationResult.UNKNOWN
+                        "REPLY", "LOCAL_FALLBACK", "HTTP_OUTPUT_STREAM_READY", "HTTP_REQUEST_BODY_WRITTEN",
+                        "HTTP_RESPONSE_HEADERS_RECEIVED", "HTTP_RESPONSE_BODY_READ" -> ObservationResult.SUCCESS
                         "WAIT", "DO_NOT_REPLY" -> ObservationResult.UNKNOWN
                         "CANCELLED" -> ObservationResult.CANCELLED
                         else -> ObservationResult.FAILURE
@@ -130,6 +137,9 @@ class FreedomApplication : Application() {
                     faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
                     // The producer has actually reported a transport or response problem, not a normal AI decision.
                     nonFaultNature = when (fact.code) {
+                        "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
+                        "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
+                        "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ" -> ObservationNature.NORMAL
                         "HTTP_401", "HTTP_403", "HTTP_404", "HTTP_408", "HTTP_413", "HTTP_429",
                         "HTTP_5XX", "HTTP_OTHER", "TIMEOUT", "TRANSPORT",
                         "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL" -> ObservationNature.ANOMALY
