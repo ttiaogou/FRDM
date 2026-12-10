@@ -1,5 +1,13 @@
 # Main 检查点
 
+## 公共消息 R6 遗漏项收敛（联合 CI_PENDING / 设备 NOT_RUN）
+
+- Main 基线 `ee3e966bb49307957faed92f1215d3ec2957a835`，正式 CI48647519156 success；此前 R1–R5 已合入，原独立及联合 CI 均通过。本次仅补原任务书 R2-02/03、R3-02/03、V01/02/07–09/V14 的剩余可证明事项，不重复 R1–R5。原因：原阶段验收覆盖局部复用与预制草稿恢复，未反查三轮读取中新完成识别成果的实际消费者，也未覆盖真实 worker 从首次生成至保存、修订变化和续发的组合计数。
+- R6-01：ConversationData.reconcileLatest 原快速复用将 observation-local rowIndex 当作必要相等条件；实际有序身份、内容及唯一末项证明成立时，按原稳定身份返回新行位置，不枚举完整历史对齐、不改变正文准入、历史歧义、真实相关消息变化、跨会话、未知方向规则。Frame 在确认目标证明作用域和直接会话之前不执行 OCR。仍需新鲜当前页面、最新位置和相关内容证据；无可靠证据时保留原安全采集/对齐，不以节点树相等、同标题或不可见最新内容证明无变化。未将媒体空正文/真实消息变化扩大为可直接复用。
+- R6-02：MessageTransaction.frame 原三轮均使用初始 previous.observation/latest；现仅本次有界 frame 调用持有最近有效已完成识别来源及数据所有者已准入结果。页面后续过期不抹除已取得的脱离页面的识别成果；下一轮仍须新鲜截图、相同像素、行结构/方向/区域/作用域、授权等原条件。新部分识别不得继承旧行号准入，只有同一已复用识别证据或本轮实际数据准入才能继续。失败/STALE 批次不提升为有效源；OCR 执行中失效而未产出有效观察的批次仍不可使用。每次独立回执采样从空来源开始，保留两次独立回读；不增加第四轮、等待、缓存系统、数据格式、授权、任务或物理执行入口。完成对齐的事实在页面最终时效复核前记录，避免漏计实际已执行对齐；时效拒绝仍原位生效。
+- R6-03：原 B06 preparedDraftSurvivesKnownPageFailureAndRestartWithoutAnotherGeneration 增加行位置变化而稳定身份、上下文及保存次数不变断言；原 A04 completeOcrReuseRequiresExactFreshPixelsAndScope 增加下一轮消费刚完成识别的生产复用分支零调用、STALE 负例。A03 新增 generatedDraftSurvivesDecorationChangesWithoutRepeatedModelClaimOrAlignment（同一个原测试夹具，includeHistory true/false；首次生成后无关节点变化即时续发，以及编辑器暂缺正常返回/新运行代次恢复）：真实 worker、数据所有者及授权/父结果回调；实际草稿保存触发页面变化、首次数据复用后再变化触发原第二轮；断言即时续发模型/认领/草稿/发送均1、前写完整对齐0、原生文字 OCR0；恢复模型仍1、原任务唯一及真实回执确认。平台派发、AI 网络、截图/OCR 为 JVM 受控替身或独立分项测试，不等同真实设备混合 OCR 全链路计数；真实无障碍与两主业务完整设备回归 NOT_RUN。原测试、发送未知、分段、写入失败、父遍历和计数保护不减。
+- R6-04：专项工作 HEAD `dab0c89dd3304a0b94d61ba1a7fa3416f38f69b2`，候选以当前 Main 为唯一父提交，联合全仓 CI_PENDING，临时 workflow 仅验证分支；正式推送须独立授权和最新 Main 核验。最终 Main CI/本专项临时分支清理、真实设备复测及原唯一拒绝源定位待完成，不提前核销。
+
 ## 公共消息事务 R1–R5 联合候选（CI_PENDING / 设备 NOT_RUN）
 
 - 首次联合 CI48645557401（候选 a81a77b01f4dafccaa5ed954b8b07b79afc91f2c）：架构、主程序/OCR APK 构建成功，B01 测试编译失败：PrivateMessagesBusinessTest.kt:354 错将 SessionSelection.unreadCount 引用在 Decision.Select。仅改为实际 Traversal.selection 的 SessionSelection 并同时断言其原 replyTaskId、原未读数量；保留原断言、全部生产代码和 Main 并行成果。修正候选仍为相对 Main 单提交，完整联合 CI_PENDING，设备 NOT_RUN。
