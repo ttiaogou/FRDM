@@ -146,7 +146,8 @@ internal class ObservationStore(
     data class ExportCutoff(
         val logSequence: Long = 0,
         val nodeSequence: Long = 0,
-        val nodeGroups: Map<String, String> = emptyMap()
+        val nodeGroups: Map<String, String> = emptyMap(),
+        val logGroups: Map<String, String>? = null
     ) {
         fun forEvent(event: ObservationEvent): Long =
             if (event.eventType == "PAGE_SNAPSHOT") nodeSequence else logSequence
@@ -156,7 +157,7 @@ internal class ObservationStore(
         fun includes(event: ObservationEvent, archiveGroup: String): Boolean =
             if (event.eventType == "PAGE_SNAPSHOT") event.sequence <= nodeSequence &&
                 nodeGroups[event.eventId] == archiveGroup
-            else event.sequence <= logSequence
+            else event.sequence <= logSequence && (logGroups == null || logGroups[event.eventId] == archiveGroup)
     }
 
     sealed class AppendResult {
@@ -376,12 +377,9 @@ internal class ObservationStore(
         // Trim each normal inventory independently at upgrade/start as well as on append. Latest complete samples are
         // never evicted just because a process restarted.
         while (normalBytes > NORMAL_BUDGET || rollingLogPartCount() > MAX_NORMAL_PARTS) {
-            val victim = ordinary.minByOrNull { it.file.lastModified() }
-            if (victim != null) {
-                if (!deletePart(victim.file)) break
-                ordinary.remove(victim)
-                normalBytes -= victim.bytes
-                normalHistoryRetired.incrementAndGet()
+            val victims = rollingVictims()
+            if (victims.isNotEmpty()) {
+                if (!victims.all { retireRollingPart(it) }) break
             } else {
                 val sample = completedCycles.values.flatten().minByOrNull { it.lastModified() } ?: break
                 if (!retireCycle(sample)) break
@@ -585,15 +583,12 @@ internal class ObservationStore(
                 while (normalBytes + bytes.size > NORMAL_BUDGET ||
                     (newPart && rollingLogPartCount() >= MAX_NORMAL_PARTS)
                 ) {
-                    val victim =
-                        ordinary.filter { it !== segment && !pinnedPart(it.file) &&
-                            (archiveKey == null || !belongsToArchive(it.file, archiveKey)) }.minByOrNull { it.file.lastModified() } ?: return rejected()
-                    if (!deletePart(victim.file)) return rejected()
-                    ordinary.remove(victim)
-                    normalBytes -= victim.bytes
-                    dropped += victim.count
-                    recentFiles.entries.removeAll { it.value === victim }
-                    pruneEmptySessions()
+                    val victims = rollingVictims(exclude = segment, protectedArchive = archiveKey)
+                    if (victims.isEmpty()) return rejected()
+                    for (victim in victims) {
+                        if (!retireRollingPart(victim, countHistory = false)) return rejected()
+                        dropped += victim.count
+                    }
                 }
             } else if (!makeImportantRoom(bytes.size.toLong(), newPart,
                     protected = incidentFiles(event) + segment.file)) return rejected()
@@ -1284,13 +1279,7 @@ internal class ObservationStore(
         triggers.filter { it.second.eventId in parents }.forEach { keep += it.first }
         for ((file, _) in records) {
             if (file in keep || pinnedPart(file)) continue
-            val size = file.length()
-            if (deletePart(file)) {
-                normalBytes -= size
-                ordinary.removeAll { it.file == file }
-                recentFiles.entries.removeAll { it.value.file == file }
-                normalHistoryRetired.incrementAndGet()
-            }
+            ordinary.firstOrNull { it.file == file }?.let { retireRollingPart(it) }
         }
         pruneEmptySessions()
     }
@@ -1323,6 +1312,16 @@ internal class ObservationStore(
         complete
     }
 
+    // A saved prefix can precede one of the independent capture results.
+    // Keep its real parent and completed sibling until both reads finish.
+    private fun pendingArchiveEvidence(event: ObservationEvent): Boolean {
+        val id = if (event.eventType == "PAGE_PREPRESERVED_SCENE") event.correlation.parentEventId else event.eventId
+        return id != null && recentFiles[id]?.pendingSceneParts?.isNotEmpty() == true
+    }
+
+    @Synchronized fun retainsLog(eventId: String): Boolean =
+        recentFiles[eventId]?.file?.isFile == true
+
     private fun purgePart(directory: File, input: File, cutoff: ExportCutoff): Boolean {
         val parent = requireNotNull(input.parentFile)
         val file = checkedFile(parent, input)
@@ -1340,7 +1339,7 @@ internal class ObservationStore(
                     while (true) {
                         val line = part.next(directory.name, false, {}, { corrupt = true }) ?: break
                         val event = line.event
-                        if (cutoff.includes(event, part.archiveGroup)) {
+                        if (cutoff.includes(event, part.archiveGroup) && !pendingArchiveEvidence(event)) {
                             removed += event.eventId
                             event.attachments.filter { it.availability == AttachmentAvailability.AVAILABLE }.forEach {
                                 findAttachmentFile(event, it)?.let(payloads::add)
@@ -1541,18 +1540,45 @@ internal class ObservationStore(
         return result.toList()
     }
 
+    // Reuse the rolling inventory. Under quota pressure ordinary history yields
+    // first; a non-fault group is evicted as a unit rather than silently rolling
+    // its newest checkpoint back to an older count. Incident files are untouched.
+    private fun rollingVictims(
+        exclude: Segment? = null,
+        protectedArchive: String? = null,
+        payloadOnly: Boolean = false
+    ): List<Segment> {
+        fun eligible(segment: Segment) = segment !== exclude && !pinnedPart(segment.file) &&
+            (protectedArchive == null || !belongsToArchive(segment.file, protectedArchive))
+        val candidates = ordinary.filter { eligible(it) && (!payloadOnly || isPayloadPart(it.file)) }
+            .sortedBy { it.file.lastModified() }
+        fun group(segment: Segment): String? = partName(segment.file).split('-').let { parts ->
+            parts.getOrNull(1)?.takeIf { parts.size == 3 && parts[0] in setOf("sample", "evidence") && it.length == 64 }
+        }
+        candidates.firstOrNull { group(it) == null }?.let { return listOf(it) }
+        for (candidate in candidates) {
+            val key = group(candidate) ?: continue
+            val members = ordinary.filter { belongsToArchive(it.file, key) }
+            if (members.all(::eligible)) return members.sortedBy { it.file.lastModified() }
+        }
+        return emptyList()
+    }
+
+    private fun retireRollingPart(segment: Segment, countHistory: Boolean = true): Boolean {
+        if (!deletePart(segment.file)) return false
+        ordinary.remove(segment)
+        normalBytes -= segment.bytes
+        recentFiles.entries.removeAll { it.value === segment }
+        if (countHistory) normalHistoryRetired.incrementAndGet()
+        pruneEmptySessions()
+        return true
+    }
+
     private fun makeNormalEvidenceRoom(incoming: Long, protectedArchive: String? = null): Boolean {
         if (incoming > NORMAL_BUDGET) return false
         while (normalBytes + incoming > NORMAL_BUDGET || rollingLogPartCount() >= MAX_NORMAL_PARTS) {
-            val victim = ordinary.filter { isPayloadPart(it.file) && !pinnedPart(it.file) &&
-                (protectedArchive == null || !belongsToArchive(it.file, protectedArchive)) }
-                .minByOrNull { it.file.lastModified() } ?: return false
-            if (!deletePart(victim.file)) return false
-            ordinary.remove(victim)
-            normalBytes -= victim.bytes
-            recentFiles.entries.removeAll { it.value === victim }
-            normalHistoryRetired.incrementAndGet()
-            pruneEmptySessions()
+            val victims = rollingVictims(protectedArchive = protectedArchive, payloadOnly = true)
+            if (victims.isEmpty() || !victims.all { retireRollingPart(it) }) return false
         }
         return makeRoom(incoming, newPart = true)
     }

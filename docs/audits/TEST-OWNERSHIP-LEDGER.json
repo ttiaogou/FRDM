@@ -119,6 +119,8 @@
         "pageAnomalyUsesSharedCaptureWithoutRequiringMatchingEvidence",
         "nonFaultArchivesKeepSeparateOwnersAcrossRestartAndExport",
         "sameTypeArchiveKeepsCumulativeCountsAndLastUsableEvidence",
+        "archiveCapacityEvictsWholeRollingGroupRatherThanOlderCount",
+        "savedArchivePrefixKeepsOutstandingCaptureAndLaterIncidentOwnership",
         "waitFactsUseOriginalOwnerAndPreserveUnconfirmedResults",
         "scopedActionReceiptPreservesGeometryAndEndsPhysicalWaitWithinEventBudget",
         "structuredEventRoundTripsAndRejectsSensitiveText",

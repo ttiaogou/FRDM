@@ -664,7 +664,8 @@ internal class ObservationPipeline(
         if (purged) synchronized(lock) {
             val cutoff = cutoffs[sessionId]
             if (cutoff != null) {
-                recent.removeAll { it.first.sequence <= cutoff.forEvent(it.first) }
+                recent.removeAll { it.first.sequence <= cutoff.forEvent(it.first) &&
+                    (it.first.eventType == "PAGE_SNAPSHOT" || !store.retainsLog(it.first.eventId)) }
                 recentBytes = recent.sumOf { it.second }
                 incidents.afterExport(cutoff.logSequence)
             }

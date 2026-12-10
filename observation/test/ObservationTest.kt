@@ -1834,8 +1834,10 @@ class ObservationTest {
         var reader: Observation? = null
         try {
             val normal = producer.submit(record().copy(eventType = "NORMAL_SAMPLE")) as ObservationSubmission.Accepted
-            val unknown = producer.submit(record().copy(eventType = "UNKNOWN_EVENT", result = ObservationResult.UNKNOWN,
-                attributes = mapOf("event_origin" to "UNKNOWN"))) as ObservationSubmission.Accepted
+            val unknownFact = record().copy(eventType = "UNKNOWN_EVENT", result = ObservationResult.UNKNOWN,
+                attributes = mapOf("event_origin" to "UNKNOWN"))
+            assertTrue(producer.submit(unknownFact).isAccepted())
+            val unknown = producer.submit(unknownFact) as ObservationSubmission.Accepted
             val bytes = "actual evidence".toByteArray()
             val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             val anomaly = producer.submit(record().copy(eventType = "PAGE_ISSUE", result = ObservationResult.UNKNOWN,
@@ -1872,6 +1874,14 @@ class ObservationTest {
                 assertTrue(normalEvents.any { it.eventId == normal.eventId })
                 assertEquals(listOf(unknown.eventId), unknownEvents.map { it.eventId })
                 assertEquals(listOf(anomaly.eventId), anomalyEvents.map { it.eventId })
+                val manifest = com.google.gson.JsonParser.parseString(zip.getInputStream(zip.getEntry("manifest.json"))
+                    .bufferedReader().use { it.readText() }).asJsonObject
+                assertEquals("PERSISTED_SEMANTIC_EVENTS_NOT_RAW_NOTIFICATIONS", manifest["archiveSummaryCountingUnit"].asString)
+                val summaries = manifest["archiveSummaries"].asJsonArray.map { it.asJsonObject }
+                assertEquals(2, summaries.size)
+                val unknownSummary = summaries.single { it["groupId"].asString == unknownEvents.single().archiveSummary!!.groupId }
+                assertEquals(2L, unknownSummary["occurrenceCount"].asLong)
+                assertEquals(0L, unknownSummary["captureFailureCount"].asLong)
                 val attachment = anomalyEvents.single().attachments.single()
                 assertTrue(checkNotNull(attachment.path).startsWith("anomaly/attachments/"))
                 assertArrayEquals(bytes, zip.getInputStream(zip.getEntry(attachment.path)).readBytes())
@@ -1976,6 +1986,96 @@ class ObservationTest {
         } finally {
             pipeline.close()
             pipeline.awaitTermination(5000)
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun archiveCapacityEvictsWholeRollingGroupRatherThanOlderCount() {
+        val root = Files.createTempDirectory("obs-archive-pressure").toFile()
+        try {
+            val store = ObservationStore(root)
+            val session = UUID.randomUUID().toString()
+            store.openSession(session)
+            fun event(sequence: Long, reason: String, attributes: Map<String, String> = emptyMap()) =
+                ObservationEvent(ObservationCodec.SCHEMA_VERSION, UUID.randomUUID().toString(), session, sequence,
+                    100 + sequence, sequence, ObservationLevel.WARN, "runtime.foundation", "PAGE_ISSUE",
+                    ObservationResult.UNKNOWN, reason, "", ObservationCorrelation(), null, attributes,
+                    null, null, null, emptyList(), nature = ObservationNature.ANOMALY)
+            fun append(input: ObservationEvent): ObservationEvent {
+                val fact = store.prepareArchive(input)
+                val result = store.append(fact, false)
+                assertTrue(result is ObservationStore.AppendResult.Written || result is ObservationStore.AppendResult.Rolled)
+                return fact
+            }
+            val first = append(event(1, "OLD_GROUP", mapOf("scene_state" to "REQUESTED")))
+            val second = append(event(2, "OLD_GROUP", mapOf("scene_state" to "CAPTURE_BUSY_BOTH")))
+            val group = first.archiveSummary!!.groupId
+            assertEquals(2L, second.archiveSummary!!.occurrenceCount)
+            val oldParts = partFiles(root).filter { it.name.contains(group) }
+            assertEquals(2, oldParts.size)
+            oldParts.forEach { assertTrue(it.setLastModified(1000L)) }
+            for (sequence in 3L..193L) append(event(sequence, "TYPE_$sequence"))
+            val retained = partFiles(root)
+            assertTrue(retained.none { it.name.contains(group) })
+            assertTrue(retained.size <= 192)
+            val next = append(event(194, "OLD_GROUP"))
+            assertEquals(1L, next.archiveSummary!!.occurrenceCount)
+            store.sealSession()
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun savedArchivePrefixKeepsOutstandingCaptureAndLaterIncidentOwnership() {
+        val root = Files.createTempDirectory("obs-archive-export-prefix").toFile()
+        try {
+            val store = ObservationStore(root)
+            val session = UUID.randomUUID().toString()
+            store.openSession(session)
+            val trigger = store.prepareArchive(ObservationEvent(ObservationCodec.SCHEMA_VERSION,
+                UUID.randomUUID().toString(), session, 1, 100, 1, ObservationLevel.WARN,
+                "runtime.foundation", "PAGE_ISSUE", ObservationResult.UNKNOWN, "PAGE_NOT_PROVEN", "",
+                ObservationCorrelation(), null, mapOf("scene_state" to "REQUESTED"), null, null, null,
+                emptyList(), nature = ObservationNature.ANOMALY))
+            assertTrue(store.append(trigger, false) is ObservationStore.AppendResult.Written)
+            fun scene(sequence: Long, part: String): ObservationEvent {
+                val id = if (part == "NODES") "node-tree" else "screenshot"
+                val fact = store.prepareArchive(trigger.copy(eventId = UUID.randomUUID().toString(),
+                    sequence = sequence, wallTimeMillis = 100 + sequence, elapsedTimeNanos = sequence,
+                    eventType = "PAGE_PREPRESERVED_SCENE", reason = null, nature = ObservationNature.NORMAL,
+                    correlation = ObservationCorrelation(parentEventId = trigger.eventId),
+                    attributes = mapOf("capture_trigger" to "PAGE_ISSUE", "capture_nature" to "ANOMALY",
+                        "scene_part" to part, "scene_state" to "FINISHED"),
+                    attachments = listOf(ObservationAttachment(id, "$id.bin", "application/octet-stream", 0,
+                        availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "PLATFORM_ERROR")),
+                    archiveSummary = null))
+                assertTrue(store.append(fact, false) is ObservationStore.AppendResult.Written)
+                return fact
+            }
+            val nodes = scene(2, "NODES")
+            val cutoff = ObservationStore.ExportCutoff(logSequence = 2,
+                logGroups = mapOf(trigger.eventId to "anomaly", nodes.eventId to "anomaly"))
+            assertTrue(store.purgeExported(mapOf(session to cutoff)))
+            assertTrue(store.retainsLog(trigger.eventId))
+            assertTrue(store.retainsLog(nodes.eventId))
+            val screen = scene(3, "SCREENSHOT")
+            assertEquals(1L, screen.archiveSummary!!.occurrenceCount)
+            assertEquals(1L, screen.archiveSummary!!.captureFailureCount)
+
+            val fault = trigger.copy(eventId = UUID.randomUUID().toString(), sequence = 4,
+                wallTimeMillis = 104, elapsedTimeNanos = 4, eventType = "PAGE_FAULT", nature = ObservationNature.FAULT,
+                result = ObservationResult.FAILURE, attributes = emptyMap(), archiveSummary = null,
+                incident = ObservationIncident(UUID.randomUUID().toString(), "a".repeat(64),
+                    ObservationFailureClass.UNKNOWN, "PAGE_FAULT", firstSequence = 4,
+                    firstWallTimeMillis = 104, evidenceEventIds = listOf(trigger.eventId)))
+            assertTrue(store.append(store.prepareCycle(fault), false) is ObservationStore.AppendResult.Written)
+            assertTrue(store.purgeExported(mapOf(session to cutoff)))
+            val remaining = store.snapshotSessions().flatMap { snapshot -> snapshot.use { it.records().toList() } }
+            assertTrue(remaining.any { it.event.eventId == trigger.eventId && it.archiveGroup.startsWith("incidents/") })
+            assertTrue(remaining.none { it.event.eventId == nodes.eventId })
+            assertTrue(remaining.any { it.event.eventId == screen.eventId })
+            store.sealSession()
+        } finally {
             root.deleteRecursively()
         }
     }

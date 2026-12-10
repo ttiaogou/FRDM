@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets
 import com.freedom.observation.event.AttachmentAvailability
 import com.freedom.observation.event.ObservationCodec
 import com.freedom.observation.event.ObservationEvent
+import com.freedom.observation.event.ObservationArchiveSummary
 import com.freedom.observation.storage.ObservationStore
 import java.io.BufferedOutputStream
 import java.io.File
@@ -178,6 +179,7 @@ internal class ObservationExporter(
         var evidenceReferencesMissing = 0
         val crossArchiveReferences = LinkedHashMap<String, MutableSet<String>>()
         var referenceIndexLimited = 0
+        val archiveSummaries = LinkedHashMap<String, ObservationArchiveSummary>()
         for (snapshot in snapshots) {
             val ids = eventGroups.getOrPut(snapshot.sessionId) { HashMap() }
             for (line in snapshot.records(check = { checkActive(cancelled) }, corrupt = { corruptCount++ })) {
@@ -200,6 +202,12 @@ internal class ObservationExporter(
                             if (decoded.eventId in ids && !seen.add(decoded.eventId)) {
                                 corruptCount++
                                 continue
+                            }
+                            decoded.archiveSummary?.let { summary ->
+                                val old = archiveSummaries[summary.groupId]
+                                if (old == null || summary.occurrenceCount > old.occurrenceCount ||
+                                    summary.occurrenceCount == old.occurrenceCount && summary.captureFailureCount > old.captureFailureCount)
+                                    archiveSummaries[summary.groupId] = summary
                             }
                             val incident = decoded.incident?.let { item ->
                                 val missing = item.evidenceEventIds.filterNot { it == decoded.eventId || it in ids }
@@ -302,7 +310,8 @@ internal class ObservationExporter(
             }
             val manifest = manifestJson(
                 snapshots, ranges.values.toList(), digests, corruptCount,
-                evidenceReferencesMissing, referenceIndexLimited, attachmentsMissing, crossArchiveReferences, stats, recovery
+                evidenceReferencesMissing, referenceIndexLimited, attachmentsMissing, crossArchiveReferences, stats, recovery,
+                archiveSummaries.values.toList()
             )
             digests += writeEntry(zip, "manifest.json") { it.write(manifest.toByteArray(StandardCharsets.UTF_8)) }
             checkActive(cancelled)
@@ -313,7 +322,8 @@ internal class ObservationExporter(
         // whose originally available bytes or event records were not actually exported.
         if (corruptCount > 0 || payloadOmitted || indexLimited) return null
         val cutoffs = ranges.values.filter { it.last != null }.associate {
-            it.sessionId to ObservationStore.ExportCutoff(it.lastLog, it.lastNode, it.nodeGroups.toMap())
+            it.sessionId to ObservationStore.ExportCutoff(it.lastLog, it.lastNode, it.nodeGroups.toMap(),
+                eventGroups.getValue(it.sessionId))
         }.toMutableMap()
         recovery.filter { it.recoveredEvents == 0 && it.corruptLines == 0 &&
             it.state in setOf(com.freedom.observation.api.ObservationExitState.EMPTY,
@@ -375,11 +385,19 @@ internal class ObservationExporter(
         attachmentsMissing: Int,
         crossArchiveReferences: Map<String, Set<String>>,
         stats: ObservationStats,
-        recovery: List<ObservationRecovery>
+        recovery: List<ObservationRecovery>,
+        archiveSummaries: List<ObservationArchiveSummary>
     ): String =
         ObservationCodec.encodeJson(
             linkedMapOf(
                 "formatVersion" to 3,
+                "archiveSummaryScope" to "LATEST_RETAINED_CHECKPOINT_PER_GROUP_NOT_LIFETIME_TOTAL",
+                "archiveSummaryCountingUnit" to "PERSISTED_SEMANTIC_EVENTS_NOT_RAW_NOTIFICATIONS",
+                "archiveSummaries" to archiveSummaries.sortedBy { it.groupId }.map { summary ->
+                    mapOf("groupId" to summary.groupId, "occurrenceCount" to summary.occurrenceCount,
+                        "captureFailureCount" to summary.captureFailureCount,
+                        "firstWallTimeMillis" to summary.firstWallTimeMillis, "lastWallTimeMillis" to summary.lastWallTimeMillis)
+                },
                 "exportedAtMillis" to System.currentTimeMillis(),
                 "exportTimeZone" to java.util.TimeZone.getDefault().id,
                 "files" to files.map { mapOf("path" to it.path, "bytes" to it.bytes, "sha256" to it.sha256) },
