@@ -740,8 +740,13 @@ class ObservationTest {
                     "PAGE_FAULT", ObservationResult.FAILURE, reason = "TEST_FAULT",
                     correlation = ObservationCorrelation(runId = "run-1", generation = 1,
                         taskId = "task-1", transactionId = "leaf-1"),
-                    faultClass = ObservationFailureClass.UNKNOWN)
-                val parent = observation.submit(trigger, ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
+                    faultClass = ObservationFailureClass.UNKNOWN,
+                    nonSensitiveContentConfirmed = true)
+                val submission = observation.submit(trigger, ObservationFaultRequest(System.nanoTime()))
+                assertTrue("Expected accepted fault trigger, got $submission", submission is ObservationSubmission.Accepted)
+                val parent = submission as ObservationSubmission.Accepted
+                assertNotNull(parent.incidentId)
+                assertTrue(parent.captureScene)
                 assertTrue(entered.await(2, TimeUnit.SECONDS))
                 val firstPart = if (blockNodes) "SCREENSHOT" else "NODES"
                 fun part(name: String) = observation.recent().firstOrNull {
