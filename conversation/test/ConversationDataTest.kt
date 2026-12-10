@@ -889,8 +889,8 @@ class ConversationDataTest {
         val evidence = MessageEvidence("batch-1", 0, "visual", hashText(raw), null, Direction.INCOMING,
             "verified-direction", Kind.TEXT, Quality.PARTIAL, raw, "你好", f.time, 100L,
             ProjectionCoverage.PARTIAL, 0.85f)
-        val context = f.observe(evidence).context
-        assertEquals(listOf("你好"), context.map { it.text })
+        val admitted = f.observe(evidence)
+        assertEquals(listOf("你好"), admitted.context.map { it.text })
         val restored = f.restart()
         val saved = f.saved().single()
         assertEquals(raw, saved.rawText)
@@ -902,8 +902,15 @@ class ConversationDataTest {
         val repeated = MessageEvidence("batch-2", 0, "visual", hashText(raw), null, Direction.INCOMING,
             "verified-direction", Kind.TEXT, Quality.PARTIAL, raw, "你好", f.time, 100L,
             ProjectionCoverage.PARTIAL, 0.85f)
+        val same = restored.reconcileLatest(f.scope, listOf(repeated), admitted = admitted)!!
+        assertTrue(same.reused)
+        assertSame(admitted.rows.single(), same.rows.single())
+        assertEquals(ProjectionCoverage.PARTIAL, same.rows.single().projectionCoverage)
+        assertEquals(Quality.PARTIAL, same.rows.single().quality)
+        assertEquals(1, f.facts.count { it.kind == DataFactKind.OBSERVATION_SAVED })
         val current = f.row(null, "新的", 1, "batch-2", timestamp = 200L)
-        val combined = restored.reconcileLatest(f.scope, listOf(repeated, current))!!
+        val combined = restored.reconcileLatest(f.scope, listOf(repeated, current), admitted = same)!!
+        assertFalse(combined.reused)
         assertEquals(listOf("你好", "新的"), combined.context.map { it.text })
         assertEquals(saved.stableMessageId, combined.rows.first().stableMessageId)
         restored.enqueue(ReplyRequest(f.scope, "task", saved.stableMessageId, saved.contentRevision))

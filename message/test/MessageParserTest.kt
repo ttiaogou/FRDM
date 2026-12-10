@@ -375,6 +375,38 @@ class MessageParserTest {
             ContentSeparation.project(image, listOf(line("😊你好", ScreenBounds(4, 4, 70, 20)))), fingerprint)
         assertNull(reuse(previous(partial)))
         assertEquals("OCR_REUSE_PROJECTION_INCOMPLETE", reasons.last())
+        assertEquals(ProjectionStatus.PARTIAL, partial.projectionStatus)
+        assertNotNull(partial.textProjection)
+        val partialEvidence = checkNotNull(partial.ocrEvidence)
+        assertNull(partialEvidence.executionFailure)
+        val admitted = setOf(partial.rowIndex)
+        var recognitionCalls = 0
+        fun project(old: MessageObservation?, hash: String, allowed: Set<Int> = admitted) =
+            MessageVisualOcr.projectCurrent(fresh, fresh.rows.single(), old, hash, allowed,
+                onFact = { reasons += it }) {
+                recognitionCalls++
+                result
+            }
+
+        // Actual production branch: no recognizer invocation when the
+        // independently captured current pixels and admitted row still agree.
+        val same = project(previous(partial), fingerprint)
+        assertEquals(0, recognitionCalls)
+        assertEquals("OCR_REUSED_PARTIAL", reasons.last())
+        assertEquals(partial.rawText, same.raw)
+        assertEquals(partial.textProjection, same.text)
+        assertEquals(partial.quality, same.quality)
+        assertEquals(ProjectionStatus.PARTIAL, same.status)
+        assertSame(partialEvidence, same.evidence)
+        assertSame(result, project(previous(partial), MessageVisualOcr.cropDigest(changed, true)))
+        assertEquals(1, recognitionCalls)
+        assertSame(result, project(previous(partial), fingerprint, emptySet()))
+        assertEquals(2, recognitionCalls)
+        assertSame(result, project(previous(unresolved), fingerprint))
+        assertEquals(3, recognitionCalls)
+        // Independent receipt samples do not inherit the previous projection.
+        assertSame(result, project(null, fingerprint, emptySet()))
+        assertEquals(4, recognitionCalls)
     }
 
     @Test fun ocrLineGeometryAndTokenReconstructionAreRequired() {

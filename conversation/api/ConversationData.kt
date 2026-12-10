@@ -438,7 +438,7 @@ class ConversationData internal constructor(
                         accepted.quality == fresh.quality &&
                         accepted.projectionCoverage == fresh.projectionCoverage &&
                         accepted.projectionConfidence == fresh.projectionConfidence &&
-                        (fresh.kind == Kind.TEXT && fresh.projectionCoverage == ProjectionCoverage.COMPLETE ||
+                        (fresh.kind == Kind.TEXT && fresh.qualifiedText() != null ||
                             fresh.kind == Kind.EMOJI && fresh.quality == Quality.NOT_TEXT)
                 } &&
                 current.dropLast(1).none { exact(previous.last(), it) } &&

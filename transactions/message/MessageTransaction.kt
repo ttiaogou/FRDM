@@ -401,7 +401,14 @@ internal class MessageTransactionImpl(
                 val proof = target.prove(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
                 if (!proof.atLatest) return@attemptResult "FRAME_NOT_LATEST"
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_BEFORE_PARSE"
+                // Only rows actually bound and admitted by the data owner can
+                // supply a previously accepted partial projection. A new receipt
+                // sample has no previous frame and independently recognizes its crop.
+                val admittedPartialRows = previous?.rows
+                    ?.filter { it.projectionCoverage == ProjectionCoverage.PARTIAL && it.qualifiedText() != null }
+                    ?.mapTo(HashSet()) { it.rowIndex }.orEmpty()
                 val observed = MessageParser.parse(current, capture, auth, ocr, previous?.observation,
+                    admittedPartialRows = admittedPartialRows,
                     onRecognition = { row, reason -> fact(reason, number, current, row) }) { active(auth) }
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_PARSE"
                 var bindRejection = "FRAME_BIND_REJECTED"
@@ -418,8 +425,10 @@ internal class MessageTransactionImpl(
                     replyRequested, previous?.latest)
                     ?: return@attemptResult "FRAME_ALIGNMENT_REJECTED"
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"
-                if (evidence.reused) fact("FRAME_MESSAGES_REUSED", number, current)
-                val wrapped = if (observed.status == ObservationStatus.COMPLETE &&
+                fact(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED", number, current)
+                // Wrapped outgoing confirmation is exclusively a receipt concern.
+                // Do not reconstruct or grade outgoing OCR on intake or pre-write frames.
+                val wrapped = if (receiptSample != null && observed.status == ObservationStatus.COMPLETE &&
                     observed.ocrStatus == OcrBatchStatus.COMPLETE
                 ) observed.rows
                     .mapNotNull { row ->
