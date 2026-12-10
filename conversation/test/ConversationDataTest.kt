@@ -378,6 +378,10 @@ class ConversationDataTest {
         val isolated = f.restart().reconcileLatest(other, rows("isolated", "甲"), 1)!!
         assertFalse(isolated.existingContact)
         assertNotEquals(first.rows.first().stableMessageId, isolated.rows.first().stableMessageId)
+        f.time++
+        val wrongScope = f.data.reconcileLatest(other, rows("wrong-scope", "甲"), admitted = first)!!
+        assertFalse(wrongScope.reused)
+        assertEquals(isolated.rows.single().stableMessageId, wrongScope.rows.single().stableMessageId)
         val repeatedOnly = Fixture()
         fun repeatedRows(batch: String, vararg texts: String) =
             texts.mapIndexed { i, text -> repeatedOnly.row(null, text, i, batch) }
@@ -705,6 +709,11 @@ class ConversationDataTest {
         assertTrue(same.replyRows.isEmpty())
         assertEquals(incoming.stableMessageId, same.rows.single().stableMessageId)
         assertEquals(1, f.facts.count { it.kind == DataFactKind.OBSERVATION_SAVED })
+        // The same admitted result is not authority for a new unread intake.
+        val intake = checkNotNull(f.data.reconcileLatest(f.scope,
+            listOf(f.row(null, "来信", batch = "new-intake")), unreadCount = 1, admitted = same))
+        assertFalse(intake.reused)
+        assertEquals(listOf(incoming.stableMessageId), intake.replyRows.map { it.stableMessageId })
         val savedBeforeRejection = checkNotNull(f.disk.encoded).copyOf()
         // Without a usable historical anchor the actual data owner rejects the
         // new projection. This is not a device reproduction or proof of new content.
