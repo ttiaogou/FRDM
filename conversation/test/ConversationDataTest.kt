@@ -508,7 +508,7 @@ class ConversationDataTest {
         assertTrue(context.all { it.text.length == 2000 })
         assertEquals(38, f.saved().size)
         assertNull(f.row(null, "你好\u200d", batch = "next").qualifiedText())
-        assertNull(f.row(null, "？？？", batch = "next").qualifiedText())
+        assertEquals("？？？", f.row(null, "？？？", batch = "next").qualifiedText())
     }
 
     @Test fun taskClaimsAreAtomicAndContentRevisionCannotCreateSecondTask() {

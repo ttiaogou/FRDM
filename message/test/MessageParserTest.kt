@@ -457,6 +457,10 @@ class MessageParserTest {
         assertEquals("有 吗", encoded.textProjection)
         val mixed = "本🈷️🈚️空😊"
         assertEquals("本月无空", ContentSemantics.text(mixed))
+        assertEquals("你好", ContentSemantics.text("你\u200B好"))
+        assertEquals("你好", ContentSemantics.text("你\r好"))
+        assertEquals("？？？", ContentSemantics.text("？？？"))
+        assertEquals("你好", MessageParser.parse(page(listOf(row(text = "你\u200B好")))).rows.single().textProjection)
         assertEquals(listOf(ContentSemantics.Kind.TEXT, ContentSemantics.Kind.TEXT_LABEL,
             ContentSemantics.Kind.TEXT_LABEL, ContentSemantics.Kind.TEXT, ContentSemantics.Kind.EMOJI),
             ContentSemantics.split(mixed).map { it.kind })

@@ -72,18 +72,22 @@ object ContentSemantics {
                         it == 0xFFFC ||
                         it in 0xD800..0xDFFF ||
                         Character.getType(it) == Character.PRIVATE_USE.toInt() ||
-                        (Character.isISOControl(it) && it != 9 && it != 10 && it != 13)
+                        (Character.isISOControl(it) && it != 9 && it != 10)
                 }
+            val label = if (uncertain) null else textLabel(cluster)
             val kind = when {
                 uncertain -> Kind.GRAPHIC
-                textLabel(cluster) != null -> Kind.TEXT_LABEL
+                label != null -> Kind.TEXT_LABEL
                 keycap || hasPictograph -> Kind.EMOJI
-                cps.any { it == 0x20E3 || it == 0x200D || it in 0xFE0E..0xFE0F || it in 0xE0020..0xE007F } -> Kind.GRAPHIC
+                cps.any {
+                    it == 0x20E3 || it in 0xFE0E..0xFE0F ||
+                        Character.getType(it) == Character.FORMAT.toInt()
+                } -> Kind.GRAPHIC
                 else -> Kind.TEXT
             }
             tokens += Token(kind, cluster, when (kind) {
                 Kind.TEXT -> cluster
-                Kind.TEXT_LABEL -> checkNotNull(textLabel(cluster))
+                Kind.TEXT_LABEL -> checkNotNull(label)
                 else -> null
             })
         }

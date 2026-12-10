@@ -269,6 +269,9 @@ class MessageTransactionTest {
         assertEquals(ProjectionCoverage.PARTIAL, bound.projectionCoverage)
         assertNull(bound.projectionConfidence)
         assertEquals("A你好", bound.qualifiedText())
+        val punctuation = this.row("punctuation", "？？？", 0, Direction.INCOMING)
+        assertEquals("？？？", punctuation.qualifiedText())
+        assertSame(punctuation, unreadTrigger(listOf(punctuation)))
         assertNull(unreadTrigger(listOf(bound))) // local identity must be assigned by the data owner
         assertNull(bindObservation(observed, ConversationProof(scope, false, true), scope, "batch", 1000L))
         assertNull(bindObservation(observed, ConversationProof(scope, true, false), scope, "batch", 1000L))

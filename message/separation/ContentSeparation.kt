@@ -66,8 +66,8 @@ internal object ContentSeparation {
     )
 
     internal fun textOf(tokens: List<MessageToken>): String =
-        tokens.filter { it.kind == TokenKind.TEXT }
-            .joinToString("") { ContentSemantics.text(it.value) }
+        tokens.asSequence().filter { it.kind == TokenKind.TEXT }
+            .joinToString("") { ContentSemantics.textLabel(it.value) ?: it.value }
 
     // Regional reads distinguish overlapping graphic and text areas, not the
     // correctness of ordinary OCR words. Keep the existing spatial evidence rules.

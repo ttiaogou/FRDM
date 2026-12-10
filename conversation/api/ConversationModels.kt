@@ -160,8 +160,9 @@ class MessageEvidence(
             observedAtMillis, messageAtMillis, projectionCoverage, projectionConfidence
         )
 
-    /** Consume the parser's explicit admission, without reclassifying graphics or recalculating scores.
-     * Legacy/unqualified partial rows never become usable merely because a string exists. */
+    /** Consume the parser's explicit projection, including punctuation-only text.
+     * Keep the stored-data validity/legacy admission checks; do not infer whether
+     * ordinary words are meaningful from their character categories. */
     fun qualifiedText(): String? =
         textProjection
             ?.takeIf {
@@ -187,7 +188,7 @@ class MessageEvidence(
                     listOf("[表情/图形未识别]", "[标点/符号待确认]", "[图形/符号内容待确认]").none(it::contains)
             }?.take(2000)
             ?.let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
-            ?.takeIf { it.codePoints().anyMatch { cp -> Character.isLetterOrDigit(cp) } }
+            ?.takeIf { it.isNotBlank() }
 }
 
 /** One actual latest-window reconciliation; identity and context share the same data snapshot. */
