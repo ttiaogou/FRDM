@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, verify/message-transaction-evidence-r1-03-20261210]
   workflow_dispatch:
 
 permissions:
