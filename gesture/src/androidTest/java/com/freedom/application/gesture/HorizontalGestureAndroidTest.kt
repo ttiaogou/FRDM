@@ -31,6 +31,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.hypot
+import kotlin.math.abs
+import kotlin.math.roundToLong
 import kotlin.random.Random
 import org.junit.Assert.*
 import org.junit.Test
@@ -73,6 +75,11 @@ class PagingProbeService : AccessibilityService() {
 }
 
 data class ProbeTouch(val action: Int, val timeMs: Long, val x: Float, val y: Float)
+data class ProbePageEvent(val kind: String, val timeMs: Long, val scrollX: Int,
+    val page: Int, val state: Int, val contact: Boolean)
+data class ProbeTrial(val actualPage: Int, val touches: List<ProbeTouch>,
+    val pageEvents: List<ProbePageEvent>, val startScrollX: Int, val releaseScrollX: Int?,
+    val width: Int)
 
 class PagingProbeActivity : Activity() {
     lateinit var pager: ViewPager
@@ -85,6 +92,15 @@ class PagingProbeActivity : Activity() {
         private set
     private val touches = mutableListOf<ProbeTouch>()
     private var recording = false
+    private val pageEvents = mutableListOf<ProbePageEvent>()
+    private var contact = false
+    private var startScrollX = 0
+    private var releaseScrollX: Int? = null
+
+    private fun recordPage(kind: String) {
+        if (recording) pageEvents += ProbePageEvent(kind, SystemClock.uptimeMillis(),
+            pager.scrollX, pager.currentItem, scrollState, contact)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -111,7 +127,14 @@ class PagingProbeActivity : Activity() {
                 }
             }
             addOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
-                override fun onPageScrollStateChanged(state: Int) { scrollState = state }
+                override fun onPageScrollStateChanged(state: Int) {
+                    scrollState = state
+                    recordPage("STATE")
+                }
+                override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
+                    recordPage("SCROLL")
+                }
+                override fun onPageSelected(position: Int) { recordPage("SELECT") }
             })
             setCurrentItem(2, false)
         }
@@ -127,6 +150,12 @@ class PagingProbeActivity : Activity() {
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (recording) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) contact = true
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                releaseScrollX = pager.scrollX
+                recordPage("RELEASE")
+                contact = false
+            }
             for (i in 0 until event.historySize) {
                 touches += ProbeTouch(MotionEvent.ACTION_MOVE, event.getHistoricalEventTime(i),
                     event.getHistoricalX(i), event.getHistoricalY(i))
@@ -140,12 +169,19 @@ class PagingProbeActivity : Activity() {
         recording = false
         pager.setCurrentItem(2, false)
         touches.clear()
+        pageEvents.clear()
+        contact = false
+        startScrollX = pager.scrollX
+        releaseScrollX = null
         recording = true
+        recordPage("START")
     }
 
-    fun endTrial(): Pair<Int, List<ProbeTouch>> {
+    fun endTrial(): ProbeTrial {
+        recordPage("END")
         recording = false
-        return pager.currentItem to touches.toList()
+        return ProbeTrial(pager.currentItem, touches.toList(), pageEvents.toList(),
+            startScrollX, releaseScrollX, pager.width)
     }
 
     @Suppress("DEPRECATION")
@@ -203,7 +239,53 @@ class HorizontalGestureAndroidTest {
         return value.get()
     }
 
-    @Test fun pairedHorizontalDispatchOnAndroid() {
+    @Test fun pairedHorizontalDispatchOnAndroid() = runProbe(false)
+
+    @Test fun controlledHorizontalPagingOnAndroid() = runProbe(true)
+
+    /** Experimental inputs only. The production compiler, validator and dispatcher are unchanged. */
+    private fun controlledSpecs(base: GestureSpec): List<Pair<String, GestureSpec>> {
+        val original = listOf(base.durationMs) + base.additionalStrokes.map { it.durationMs }
+        assertEquals(3, original.size)
+        val origin = (base.commands.first() as GesturePathCommand.MoveTo).point
+        fun scaled(commands: List<GesturePathCommand>, factor: Float): List<GesturePathCommand> {
+            fun point(p: GesturePoint) = GesturePoint(origin.x + (p.x - origin.x) * factor, p.y)
+            return commands.map { c ->
+                when (c) {
+                    is GesturePathCommand.MoveTo -> GesturePathCommand.MoveTo(point(c.point))
+                    is GesturePathCommand.CubicTo -> GesturePathCommand.CubicTo(
+                        point(c.control1), point(c.control2), point(c.end))
+                    is GesturePathCommand.LineTo -> GesturePathCommand.LineTo(point(c.point))
+                }
+            }
+        }
+        fun variant(total: Long, factor: Float = 1f, terminalShare: Double? = null): GestureSpec {
+            val last = terminalShare?.let { (total * it).roundToLong() }
+                ?: (total.toDouble() * original[2] / original.sum()).roundToLong()
+            val first = ((total - last).toDouble() * original[0] / (original[0] + original[1])).roundToLong()
+            val middle = total - first - last
+            require(listOf(first, middle, last).all { it > 0L })
+            val result = base.copy(commands = scaled(base.commands, factor), durationMs = first,
+                additionalStrokes = listOf(
+                    base.additionalStrokes[0].copy(commands = scaled(base.additionalStrokes[0].commands, factor),
+                        durationMs = middle, startDelayMs = first),
+                    base.additionalStrokes[1].copy(commands = scaled(base.additionalStrokes[1].commands, factor),
+                        durationMs = last, startDelayMs = first + middle)))
+            val bounds = result.trajectoryBounds()
+            val allowed = base.trajectoryBounds()
+            assertTrue("Fixture experiment must stay inside original safe envelope",
+                bounds.left >= allowed.left && bounds.top >= allowed.top &&
+                    bounds.right <= allowed.right && bounds.bottom <= allowed.bottom)
+            return result
+        }
+        return buildList {
+            for (percent in listOf(55, 75, 90, 100)) add("C01_$percent" to variant(800, percent / 100f))
+            for (ms in listOf(350L, 550L, 800L, 1100L)) add("C02_$ms" to variant(ms))
+            for (percent in listOf(20, 33, 50)) add("C03_$percent" to variant(800, terminalShare = percent / 100.0))
+        }
+    }
+
+    private fun runProbe(controlled: Boolean) {
         // This fixture never operates a real third-party application or a real user device.
         assertTrue("Emulator-only probe", Build.HARDWARE.contains("ranchu") ||
             Build.HARDWARE.contains("goldfish") || Build.MODEL.contains("sdk_gphone"))
@@ -235,10 +317,11 @@ class HorizontalGestureAndroidTest {
             val (metrics, viewport) = onMain { page.geometry() }
             assertTrue(viewport.width > 600 && viewport.height > 500)
             val validator = GesturePolicyValidator { metrics }
-            Log.i(tag, "HEADER,group,seed,direction,planned_ms,submission,receipt,dispatch_to_receipt_ms,touch_ms,max_sample_gap_ms,max_stationary_gap_ms,down_count,up_count,cancel_count,expected_page,actual_page,flipped,dispatch_times_ms")
+            Log.i(tag, "HEADER,group,seed,direction,planned_ms,submission,receipt,dispatch_to_receipt_ms,touch_ms,max_sample_gap_ms,max_stationary_gap_ms,down_count,up_count,cancel_count,expected_page,actual_page,flipped,dispatch_times_ms,planned_dx_px,planned_terminal_ms,actual_dx_px,terminal_speed_px_s,terminal_window_ms,peak_contact_scroll_px,release_scroll_px,pager_width,selected_expected,response")
+            Log.i(tag, "GEOMETRY,width=${metrics.widthPixels},height=${metrics.heightPixels},density=${metrics.density},viewport=$viewport")
             AndroidGestureDispatcher(service).use { adapter ->
                 for (direction in HorizontalPagingDirection.entries) {
-                    repeat(25) { seed ->
+                    repeat(if (controlled) 10 else 25) { seed ->
                         val request = GestureIntentRequest("probe-$direction-$seed",
                             GestureIntent.HorizontalPagingSwipe(viewport, direction),
                             GestureExecutionContext(metrics.toGestureCoordinateContext()))
@@ -254,8 +337,10 @@ class HorizontalGestureAndroidTest {
                         val duration = split.durationMs + split.additionalStrokes.sumOf { it.durationMs }
                         val whole = GestureSpec(split.commands + split.additionalStrokes.flatMap { it.commands.drop(1) }, duration)
                         assertEquals(split.trajectoryBounds(), whole.trajectoryBounds())
-                        val groups = if (seed % 2 == 0) listOf("A" to split, "B" to whole)
-                            else listOf("B" to whole, "A" to split)
+                        val groups = if (controlled)
+                            controlledSpecs(split).shuffled(Random(2026 + direction.ordinal * 1000 + seed))
+                        else if (seed % 2 == 0) listOf("A" to split, "B" to whole)
+                        else listOf("B" to whole, "A" to split)
                         for ((group, spec) in groups) {
                             onMain { page.beginTrial() }
                             awaitFixture(page, service, 3_000)
@@ -269,7 +354,7 @@ class HorizontalGestureAndroidTest {
                                 done.countDown()
                             }, "$group-$direction-$seed", GestureDispatchGuard { index, action ->
                                 // Test-only safety boundary: exact fixture must stay in foreground,
-                                // original viewport/geometry is identical in both groups.
+                                // all experimental geometry stays inside the approved base envelope.
                                 if (!page.focused || !page.resumed || !service.fixtureIsForeground(page.packageName) ||
                                     index != dispatchTimes.size) {
                                     Log.w(tag, "GUARD_DENIED,$group,$direction,$seed,$index,resumed=${page.resumed},focused=${page.focused},active=${service.activeWindowPackage()}")
@@ -287,7 +372,9 @@ class HorizontalGestureAndroidTest {
                                 }
                                 instrumentation.waitForIdleSync()
                             }
-                            val (actual, trace) = onMain { page.endTrial() }
+                            val trial = onMain { page.endTrial() }
+                            val actual = trial.actualPage
+                            val trace = trial.touches
                             val expected = if (direction == HorizontalPagingDirection.LEFT) 3 else 1
                             val first = trace.firstOrNull { it.action == MotionEvent.ACTION_DOWN }
                             val last = trace.lastOrNull { it.action == MotionEvent.ACTION_UP || it.action == MotionEvent.ACTION_CANCEL }
@@ -300,22 +387,50 @@ class HorizontalGestureAndroidTest {
                             }.maxOfOrNull { (x, y) -> y.timeMs - x.timeMs } ?: 0L
                             val actualMs = if (received && dispatchTimes.isNotEmpty()) receiptTime.get() - dispatchTimes.first() else -1L
                             val touchMs = if (first != null && last != null) last.timeMs - first.timeMs else -1L
-                            Log.i(tag, listOf("RESULT", group, seed, direction, duration, submit,
+                            val plannedDuration = spec.durationMs + spec.additionalStrokes.sumOf { it.durationMs }
+                            val start = (spec.commands.first() as GesturePathCommand.MoveTo).point
+                            val finalCommands = spec.additionalStrokes.lastOrNull()?.commands ?: spec.commands
+                            val end = (finalCommands.last() as GesturePathCommand.CubicTo).end
+                            val terminalDuration = spec.additionalStrokes.lastOrNull()?.durationMs ?: spec.durationMs
+                            val actualDx = if (first != null && last != null) abs(last.x - first.x) else -1f
+                            val prior = last?.let { up ->
+                                trace.lastOrNull { it.action == MotionEvent.ACTION_MOVE && it.timeMs <= up.timeMs - 80 }
+                            }
+                            val speedWindow = if (prior != null && last != null) last.timeMs - prior.timeMs else -1L
+                            val speed = if (prior != null && last != null && speedWindow > 0L)
+                                abs(last.x - prior.x) * 1000f / speedWindow else -1f
+                            val peakDrag = trial.pageEvents.filter { it.contact }
+                                .maxOfOrNull { abs(it.scrollX - trial.startScrollX) } ?: 0
+                            val release = trial.releaseScrollX?.let { abs(it - trial.startScrollX) } ?: -1
+                            val selected = trial.pageEvents.any { it.kind == "SELECT" && it.page == expected }
+                            val response = when {
+                                terminal.get() != GestureCompletion.COMPLETED || downCount != 1 || upCount != 1 || cancelCount != 0 -> "INVALID_TOUCH"
+                                actual == expected -> "FLIPPED"
+                                selected -> "SELECTED_THEN_CHANGED"
+                                actual != 2 -> "OTHER_PAGE"
+                                peakDrag > 0 || release > 0 -> "DRAG_RETURNED"
+                                else -> "NO_DRAG"
+                            }
+                            Log.i(tag, listOf("RESULT", group, seed, direction, plannedDuration, submit,
                                 terminal.get()?.name ?: "UNKNOWN", actualMs, touchMs, maxGap, stationaryGap,
                                 downCount, upCount, cancelCount, expected, actual, actual == expected,
-                                dispatchTimes.joinToString(";")).joinToString(","))
+                                dispatchTimes.joinToString(";"), abs(end.x - start.x), terminalDuration,
+                                actualDx, speed, speedWindow, peakDrag, release, trial.width, selected, response).joinToString(","))
+                            trial.pageEvents.forEach { event ->
+                                Log.i(tag, "PAGE,$group,$seed,$direction,${event.kind},${event.timeMs},${event.scrollX},${event.page},${event.state},${event.contact}")
+                            }
                             trace.forEach { touch ->
                                 Log.i(tag, "TOUCH,$group,$seed,$direction,${touch.action},${touch.timeMs},${touch.x},${touch.y}")
                             }
                             assertTrue("No trustworthy terminal receipt; stop instead of overlapping another gesture", received)
                             if (terminal.get() == GestureCompletion.COMPLETED) {
-                                assertEquals("accepted dispatch count", if (group == "A") 3 else 1, dispatchTimes.size)
+                                assertEquals("accepted dispatch count", 1 + spec.additionalStrokes.size, dispatchTimes.size)
                             }
                         }
                     }
                 }
             }
-            Log.i(tag, "COMPLETE,100")
+            Log.i(tag, "COMPLETE,${if (controlled) 220 else 100}")
         } finally {
             activity?.let { page -> onMain { page.finish() } }
             if (previousServices == "null") shell("settings delete secure enabled_accessibility_services")

@@ -1,4 +1,4 @@
-name: Temporary horizontal gesture Android A-B
+name: Temporary horizontal paging controlled experiment
 on:
   push:
     branches: ['work/gesture-horizontal-ab-emulator-20261210']
@@ -26,7 +26,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run paired Android trials
+      - name: Run controlled Android trials
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -43,28 +43,41 @@ jobs:
             adb shell wm dismiss-keyguard;
             adb logcat -c;
             status=0;
-            gradle --no-daemon :gesture:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.freedom.application.gesture.HorizontalGestureAndroidTest || status=$?;
+            gradle --no-daemon :gesture:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.freedom.application.gesture.HorizontalGestureAndroidTest#controlledHorizontalPagingOnAndroid || status=$?;
             adb logcat -d -v raw -s GestureAB:I > gesture-ab-results/trace.txt;
             sed -n "s/^HEADER,//p; s/^RESULT,//p" gesture-ab-results/trace.txt > gesture-ab-results/trials.csv;
             if [ "$status" -ne 0 ]; then cat gesture-ab-results/trace.txt; exit "$status"; fi;
-            grep -q "^COMPLETE,100$" gesture-ab-results/trace.txt'
-      - name: Summarize paired observations
+            grep -q "^COMPLETE,220$" gesture-ab-results/trace.txt'
+      - name: Summarize controlled observations
         run: |
           python3 - <<'PY'
-          import csv, statistics
+          import csv, statistics, collections
           from pathlib import Path
           p=Path("gesture-ab-results")
           rows=list(csv.DictReader((p/"trials.csv").open()))
-          assert len(rows)==100, f"Expected 100 trials, got {len(rows)}"
-          lines=["# Android emulator A/B — experimental fixture only", "", "|Group|Trials|Flips|Completed|Median callback ms|Median touch ms|Max event gap ms|", "|---|---:|---:|---:|---:|---:|---:|"]
-          for group in ("A","B"):
+          levels=["C01_55","C01_75","C01_90","C01_100","C02_350","C02_550","C02_800","C02_1100","C03_20","C03_33","C03_50"]
+          assert len(rows)==220, f"Expected 220 trials, got {len(rows)}"
+          expected_keys={(d,str(s)) for d in ("LEFT","RIGHT") for s in range(10)}
+          def median(rs, key):
+              v=[float(r[key]) for r in rs if float(r[key])>=0]
+              return round(statistics.median(v),2) if v else "NA"
+          lines=["# Controlled Android ViewPager experiment (test fixture only)", "", "|Group|Trials|Flips|Completed|No drag|Drag returned|Other/invalid|Median dx px|Median release speed px/s|Median release scroll px|Median touch ms|", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+          keyed={}
+          for group in levels:
               subset=[r for r in rows if r["group"]==group]
-              assert len(subset)==50
-              assert len({(r["direction"],r["seed"]) for r in subset})==50
-              callback=[int(r["dispatch_to_receipt_ms"]) for r in subset if int(r["dispatch_to_receipt_ms"])>=0]
-              touch=[int(r["touch_ms"]) for r in subset if int(r["touch_ms"])>=0]
-              lines.append(f'|{group}|{len(subset)}|{sum(r["flipped"]=="true" for r in subset)}|{sum(r["receipt"]=="COMPLETED" for r in subset)}|{statistics.median(callback) if callback else "NA"}|{statistics.median(touch) if touch else "NA"}|{max(int(r["max_sample_gap_ms"]) for r in subset)}|')
-          lines+=["", "A uses the existing compiler's three continued strokes; B is an experimental single stroke with the same geometry and nominal duration.", "This isolates the production Android dispatcher, not the full runtime authorization chain or any third-party app. A sample gap is not necessarily a stationary pause."]
+              assert len(subset)==20
+              assert {(r["direction"],r["seed"]) for r in subset}==expected_keys
+              keyed[group]={(r["direction"],r["seed"]):r for r in subset}
+              counts=collections.Counter(r["response"] for r in subset)
+              values=[group,len(subset),counts["FLIPPED"],sum(r["receipt"]=="COMPLETED" for r in subset),counts["NO_DRAG"],counts["DRAG_RETURNED"],sum(counts[x] for x in ("SELECTED_THEN_CHANGED","OTHER_PAGE","INVALID_TOUCH")),median(subset,"actual_dx_px"),median(subset,"terminal_speed_px_s"),median(subset,"release_scroll_px"),median(subset,"touch_ms")]
+              lines.append("|"+"|".join(map(str,values))+"|")
+          lines+=["","|Group|Reference|Recovered flips|Lost flips|Both flipped|Both not flipped|","|---|---|---:|---:|---:|---:|"]
+          for group in levels:
+              ref={"C01":"C01_100","C02":"C02_800","C03":"C03_33"}[group.split("_")[0]]
+              if group==ref: continue
+              pairs=[(keyed[ref][k]["response"]=="FLIPPED",keyed[group][k]["response"]=="FLIPPED") for k in expected_keys]
+              lines.append("|"+"|".join(map(str,[group,ref,pairs.count((False,True)),pairs.count((True,False)),pairs.count((True,True)),pairs.count((False,False))]))+"|")
+          lines+=["","C01 varies X extent at fixed nominal 800 ms; speed also changes. C02 varies nominal duration at unchanged geometry and segment proportions. C03 varies nominal terminal time share at fixed geometry and total 800 ms, redistributing earlier segment time; actual speed and elapsed time must be checked. All variants use three continued strokes and stay inside the approved base geometry envelope.","The 80+ ms terminal velocity estimate is not the app's exact fling velocity. This tests a standard ViewPager, not Momo or production runtime authorization. No production parameter changes are proposed from this fixture alone."]
           (p/"summary.md").write_text("\n".join(lines)+"\n")
           print("\n".join(lines))
           PY
@@ -73,7 +86,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: horizontal-gesture-ab-evidence
+          name: horizontal-paging-controlled-evidence
           path: |
             gesture-ab-results/
             gesture/build/outputs/androidTest-results/
