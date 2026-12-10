@@ -1,0 +1,386 @@
+0	android.widget.FrameLayout		0,0,720,1600	ve	
+1	android.widget.LinearLayout		0,0,720,1600	ve	
+2	android.widget.FrameLayout		0,0,720,1600	ve	
+3	android.widget.LinearLayout	com.immomo.momo:id/action_bar_root	0,0,720,1600	ve	
+4	android.widget.FrameLayout	android:id/content	0,0,720,1600	ve	
+5	android.widget.FrameLayout		0,0,720,1600	ve	
+6	android.widget.FrameLayout		0,0,720,1600	ve	
+7	android.widget.FrameLayout	com.immomo.momo:id/draggable_content	0,0,720,1600	ve	
+8	android.widget.FrameLayout	com.immomo.momo:id/tabcontent	0,0,720,1486	ve	
+9	android.view.ViewGroup	com.immomo.momo:id/home_page_layout	0,0,720,1486	ve	
+10	android.widget.ImageView	com.immomo.momo:id/second_scroller_gradient_head_iv	0,0,720,0	e	
+10	android.widget.FrameLayout		0,0,720,1486	ve	
+10	androidx.viewpager.widget.ViewPager	com.immomo.momo:id/pagertabcontent	0,0,720,1486	verfu	
+11	android.widget.FrameLayout		0,0,720,1486	ve	
+12	android.widget.FrameLayout		0,156,720,1486	ve	
+13	android.widget.FrameLayout		0,156,720,1486	ve	
+14	android.view.ViewGroup		0,156,720,1486	ve	
+15	androidx.recyclerview.widget.RecyclerView		0,156,720,1486	verfbu	
+16	android.widget.FrameLayout		0,156,720,742	vcelau	
+17	android.widget.FrameLayout		0,156,720,742	ve	
+18	android.view.ViewGroup		0,156,720,742	ve	
+19	android.view.ViewGroup		0,156,720,68	e	
+20	android.widget.FrameLayout		20,156,120,68	ceau	
+21	android.widget.ImageView		30,156,110,58	e	
+21	android.widget.FrameLayout		88,156,108,56	e	
+20	android.view.ViewGroup		126,156,690,58	e	
+21	android.view.ViewGroup		126,156,253,19	e	
+22	android.widget.TextView		126,156,253,19	ceau	T1
+21	android.widget.FrameLayout		126,156,326,34	e	
+21	android.view.ViewGroup		126,156,183,58	e	
+22	android.widget.LinearLayout		126,156,183,58	e	
+23	android.widget.LinearLayout		126,156,183,58	ceau	
+24	android.widget.ImageView		134,156,150,54	e	
+24	android.widget.TextView		152,156,175,58	e	T2
+19	android.view.ViewGroup		0,156,720,581	ve	
+20	android.view.View		30,156,690,128	celau	
+20	android.view.ViewGroup		30,156,690,581	ve	
+21	android.view.ViewGroup		30,156,690,360	ve	
+22	android.widget.FrameLayout		30,156,246,360	vceau	
+23	android.widget.ImageView		30,156,246,360	ve	
+22	android.widget.FrameLayout		252,156,468,360	vceau	
+23	android.widget.ImageView		252,156,468,360	ve	
+22	android.widget.FrameLayout		474,156,690,360	vceau	
+23	android.widget.ImageView		474,156,690,360	ve	
+21	android.view.ViewGroup		30,365,690,581	ve	
+22	android.widget.FrameLayout		30,365,246,581	vceau	
+23	android.widget.ImageView		30,365,246,581	ve	
+22	android.widget.FrameLayout		252,365,468,581	vceau	
+23	android.widget.ImageView		252,365,468,581	ve	
+21	android.view.ViewGroup		30,586,690,581	e	
+19	android.view.View		30,597,720,630	ve	
+19	android.view.ViewGroup		0,644,720,724	ve	
+20	android.widget.FrameLayout		0,644,720,724	ve	
+21	android.widget.FrameLayout		10,644,172,724	vceau	
+22	android.view.ViewGroup		30,644,108,724	ve	
+23	android.widget.FrameLayout		30,660,78,708	ve	
+24	android.widget.ImageView		30,660,78,708	ve	
+24	android.widget.ImageView		30,660,78,708	ve	
+23	android.view.ViewGroup		84,644,108,724	ve	
+24	android.widget.FrameLayout		84,644,108,724	ve	
+25	android.widget.TextView		84,644,108,724	ve	T3
+24	android.widget.FrameLayout		108,644,108,724	e	
+25	android.widget.TextView		108,644,108,724	e	
+21	android.view.ViewGroup		156,644,318,724	vceau	
+22	android.widget.ImageView		176,660,224,708	ve	
+22	android.widget.TextView		236,667,284,700	ve	T4
+21	android.view.ViewGroup		324,644,486,724	vceau	
+22	android.widget.ImageView		344,660,392,708	ve	
+22	android.widget.TextView		404,667,476,700	ve	T5
+21	android.widget.FrameLayout		636,644,716,724	vceau	
+22	android.widget.ImageView		652,660,700,708	ve	
+19	android.widget.FrameLayout		30,734,690,742	ve	
+16	android.widget.FrameLayout		0,742,720,1090	vcelau	
+17	android.widget.FrameLayout		0,742,720,1090	ve	
+18	android.view.ViewGroup		0,742,720,1090	ve	
+19	android.view.ViewGroup		0,772,720,872	ve	
+20	android.widget.FrameLayout		20,772,120,872	vceau	
+21	android.widget.ImageView		30,782,110,862	ve	
+20	android.view.ViewGroup		126,782,690,862	ve	
+21	android.view.ViewGroup		126,782,286,823	ve	
+22	android.widget.TextView		126,782,246,823	vceau	T6
+22	android.widget.ImageView		256,787,286,817	vceau	
+21	android.widget.FrameLayout		126,823,326,838	ve	
+21	android.view.ViewGroup		126,838,181,862	ve	
+22	android.widget.LinearLayout		126,838,181,862	ve	
+23	android.widget.LinearLayout		126,838,181,862	vceau	
+24	android.widget.ImageView		134,842,150,858	ve	
+24	android.widget.TextView		152,838,173,862	ve	T7
+19	android.view.ViewGroup		0,888,720,929	ve	
+20	android.view.View		30,888,690,929	vcelau	
+19	android.view.View		30,945,720,978	ve	
+19	android.view.ViewGroup		0,992,720,1072	ve	
+20	android.widget.FrameLayout		0,992,720,1072	ve	
+21	android.widget.FrameLayout		10,992,172,1072	vceau	
+22	android.view.ViewGroup		30,992,98,1072	ve	
+23	android.widget.FrameLayout		30,1008,78,1056	ve	
+24	android.widget.ImageView		30,1008,78,1056	ve	
+24	android.widget.ImageView		30,1008,78,1056	ve	
+23	android.view.ViewGroup		84,992,98,1072	ve	
+24	android.widget.FrameLayout		84,992,98,1072	ve	
+25	android.widget.TextView		84,992,98,1072	ve	T8
+24	android.widget.FrameLayout		98,992,98,1072	e	
+25	android.widget.TextView		98,992,98,1072	e	
+21	android.view.ViewGroup		156,992,318,1072	vceau	
+22	android.widget.ImageView		176,1008,224,1056	ve	
+22	android.widget.TextView		236,1015,284,1048	ve	T4
+21	android.view.ViewGroup		324,992,486,1072	vceau	
+22	android.widget.ImageView		344,1008,392,1056	ve	
+22	android.widget.TextView		404,1015,476,1048	ve	T5
+21	android.widget.FrameLayout		636,992,716,1072	vceau	
+22	android.widget.ImageView		652,1008,700,1056	ve	
+19	android.widget.FrameLayout		30,1082,690,1090	ve	
+16	android.widget.FrameLayout		0,1090,720,1486	vcelau	
+17	android.widget.FrameLayout		0,1090,720,1486	ve	
+18	android.view.ViewGroup		0,1090,720,1486	ve	
+19	android.view.ViewGroup		0,1120,720,1220	ve	
+20	android.widget.FrameLayout		20,1120,120,1220	vceau	
+21	android.widget.ImageView		30,1130,110,1210	ve	
+21	android.widget.FrameLayout		88,1188,108,1208	ve	
+20	android.view.ViewGroup		126,1130,690,1210	ve	
+21	android.view.ViewGroup		126,1130,186,1171	ve	
+22	android.widget.TextView		126,1130,186,1171	vceau	T9
+21	android.widget.FrameLayout		126,1171,326,1186	ve	
+21	android.view.ViewGroup		126,1186,181,1210	ve	
+22	android.widget.LinearLayout		126,1186,181,1210	ve	
+23	android.widget.LinearLayout		126,1186,181,1210	vceau	
+24	android.widget.ImageView		134,1190,150,1206	ve	
+24	android.widget.TextView		152,1186,173,1210	ve	T10
+19	android.view.ViewGroup		0,1236,720,1486	ve	
+20	android.view.View		30,1236,690,1314	vcelau	
+20	android.view.ViewGroup		30,1330,690,1486	ve	
+21	android.view.ViewGroup		30,1330,690,1486	ve	
+22	android.widget.FrameLayout		30,1330,246,1486	vceau	
+23	android.widget.ImageView		30,1330,246,1486	ve	
+22	android.widget.FrameLayout		252,1330,468,1486	vceau	
+23	android.widget.ImageView		252,1330,468,1486	ve	
+21	android.view.ViewGroup		30,1551,690,1486	e	
+22	android.widget.FrameLayout		30,1551,246,1486	ceau	
+23	android.widget.ImageView		30,1551,246,1486	e	
+23	android.widget.ImageView		36,1557,76,1486	e	
+22	android.widget.FrameLayout		252,1551,468,1486	ceau	
+23	android.widget.ImageView		252,1551,468,1486	e	
+23	android.widget.ImageView		258,1557,298,1486	e	
+19	android.view.View		30,1783,720,1486	e	
+19	android.view.ViewGroup		0,1830,720,1486	e	
+20	android.widget.FrameLayout		0,1830,720,1486	e	
+21	android.widget.FrameLayout		10,1830,172,1486	ceau	
+22	android.view.ViewGroup		30,1830,113,1486	e	
+23	android.widget.FrameLayout		30,1846,78,1486	e	
+24	android.widget.ImageView		30,1846,78,1486	e	
+24	android.widget.ImageView		30,1846,78,1486	e	
+23	android.view.ViewGroup		84,1830,113,1486	e	
+24	android.widget.FrameLayout		84,1830,98,1486	e	
+25	android.widget.TextView		84,1830,98,1486	e	T11
+24	android.widget.FrameLayout		98,1830,113,1486	e	
+25	android.widget.TextView		98,1830,113,1486	e	T12
+21	android.view.ViewGroup		156,1830,318,1486	ceau	
+22	android.widget.ImageView		176,1846,224,1486	e	
+22	android.widget.TextView		236,1853,251,1486	e	T13
+21	android.view.ViewGroup		324,1830,486,1486	ceau	
+22	android.widget.ImageView		344,1846,392,1486	e	
+22	android.widget.TextView		404,1853,476,1486	e	T5
+21	android.widget.FrameLayout		636,1830,716,1486	ceau	
+22	android.widget.ImageView		652,1846,700,1486	e	
+19	android.widget.FrameLayout		30,1920,690,1486	e	
+11	android.widget.FrameLayout	com.immomo.momo:id/view_root	720,0,720,1486	e	
+12	android.view.View	com.immomo.momo:id/viewPosition	720,156,720,156	e	
+12	android.widget.FrameLayout		720,156,720,1486	e	
+13	android.view.ViewGroup		720,156,720,1486	e	
+14	androidx.recyclerview.widget.RecyclerView		720,156,720,1486	erfu	
+15	android.widget.FrameLayout		720,156,720,495	celau	
+16	android.view.ViewGroup		720,156,720,495	ceau	
+17	android.widget.FrameLayout		750,156,720,332	e	
+18	android.widget.FrameLayout		750,156,720,332	ceau	
+19	android.widget.FrameLayout		750,156,720,332	e	
+20	android.widget.FrameLayout		750,156,720,332	e	
+20	android.widget.ImageView		751,174,720,314	e	
+19	android.widget.ImageView		851,272,720,316	ceau	
+18	android.view.ViewGroup		914,169,720,294	e	
+19	android.view.ViewGroup		914,179,720,222	e	
+20	android.widget.FrameLayout		1042,179,720,179	e	
+20	android.widget.TextView		914,179,720,222	e	T14
+20	android.widget.TextView		1266,185,720,215	e	T15
+19	android.widget.LinearLayout		914,230,720,254	e	
+20	android.widget.LinearLayout		914,230,720,254	ceau	
+21	android.widget.ImageView		922,234,720,250	e	
+21	android.widget.TextView		940,230,720,254	e	T2
+19	android.view.ViewGroup		914,258,720,294	e	
+20	android.widget.TextView		914,258,720,294	e	T16
+17	android.view.ViewGroup		914,332,720,495	e	
+18	android.widget.FrameLayout		914,332,720,495	ceau	
+19	android.widget.ImageView		914,332,720,495	e	
+18	android.widget.FrameLayout		1081,332,720,495	ceau	
+19	android.widget.ImageView		1081,332,720,495	e	
+18	android.widget.FrameLayout		1248,332,720,495	ceau	
+19	android.widget.ImageView		1248,332,720,495	e	
+15	android.widget.FrameLayout		720,495,720,671	celau	
+16	android.view.ViewGroup		720,495,720,671	ceau	
+17	android.widget.FrameLayout		750,495,720,671	e	
+18	android.widget.FrameLayout		750,495,720,671	ceau	
+19	android.widget.FrameLayout		750,495,720,671	e	
+20	android.widget.FrameLayout		750,495,720,671	e	
+20	android.widget.ImageView		751,513,720,653	e	
+19	android.widget.ImageView		851,611,720,655	ceau	
+18	android.view.ViewGroup		914,508,720,633	e	
+19	android.view.ViewGroup		914,518,720,561	e	
+20	android.widget.FrameLayout		1074,518,720,518	e	
+20	android.widget.TextView		914,518,720,561	e	T17
+20	android.widget.TextView		1266,524,720,554	e	T15
+19	android.widget.LinearLayout		914,569,720,593	e	
+20	android.widget.LinearLayout		914,569,720,593	ceau	
+21	android.widget.ImageView		922,573,720,589	e	
+21	android.widget.TextView		940,569,720,593	e	T18
+19	android.view.ViewGroup		914,597,720,633	e	
+20	android.widget.TextView		914,597,720,633	e	T19
+15	android.widget.FrameLayout		720,671,720,847	celau	
+16	android.view.ViewGroup		720,671,720,847	ceau	
+17	android.widget.FrameLayout		750,671,720,847	e	
+18	android.widget.FrameLayout		750,671,720,847	ceau	
+19	android.widget.FrameLayout		750,671,720,847	e	
+20	android.widget.FrameLayout		750,671,720,847	e	
+20	android.widget.ImageView		751,689,720,829	e	
+19	android.widget.ImageView		851,787,720,831	ceau	
+18	android.view.ViewGroup		914,684,720,809	e	
+19	android.view.ViewGroup		914,694,720,737	e	
+20	android.widget.FrameLayout		1004,694,720,694	e	
+20	android.widget.TextView		914,694,720,737	e	T20
+20	android.widget.TextView		1266,700,720,730	e	T15
+19	android.widget.LinearLayout		914,745,720,769	e	
+20	android.widget.LinearLayout		914,745,720,769	ceau	
+21	android.widget.ImageView		922,749,720,765	e	
+21	android.widget.TextView		940,745,720,769	e	T2
+19	android.view.ViewGroup		914,773,720,809	e	
+20	android.widget.TextView		914,773,720,809	e	T21
+15	android.widget.FrameLayout		720,847,720,1186	celau	
+16	android.view.ViewGroup		720,847,720,1186	ceau	
+17	android.widget.FrameLayout		750,847,720,1023	e	
+18	android.widget.FrameLayout		750,847,720,1023	ceau	
+19	android.widget.FrameLayout		750,847,720,1023	e	
+20	android.widget.FrameLayout		750,847,720,1023	e	
+20	android.widget.ImageView		751,865,720,1005	e	
+18	android.view.ViewGroup		914,860,720,985	e	
+19	android.view.ViewGroup		914,870,720,913	e	
+20	android.widget.FrameLayout		978,870,720,870	e	
+20	android.widget.TextView		914,870,720,913	e	T22
+20	android.widget.TextView		1366,876,720,906	e	T23
+19	android.widget.LinearLayout		914,921,720,945	e	
+20	android.widget.LinearLayout		914,921,720,945	ceau	
+21	android.widget.ImageView		922,925,720,941	e	
+21	android.widget.TextView		940,921,720,945	e	T24
+19	android.view.ViewGroup		914,949,720,985	e	
+20	android.widget.TextView		914,949,720,985	e	T25
+17	android.view.ViewGroup		914,1023,720,1186	e	
+18	android.widget.FrameLayout		914,1023,720,1186	ceau	
+19	android.widget.ImageView		914,1023,720,1186	e	
+19	android.widget.TextView		997,1132,720,1172	e	T26
+18	android.widget.FrameLayout		1081,1023,720,1186	ceau	
+19	android.widget.ImageView		1081,1023,720,1186	e	
+18	android.widget.FrameLayout		1248,1023,720,1186	ceau	
+19	android.widget.ImageView		1248,1023,720,1186	e	
+15	android.widget.FrameLayout		720,1186,720,1362	celau	
+16	android.view.ViewGroup		720,1186,720,1362	ceau	
+17	android.widget.FrameLayout		750,1186,720,1362	e	
+18	android.widget.FrameLayout		750,1186,720,1362	ceau	
+19	android.widget.FrameLayout		750,1186,720,1362	e	
+20	android.widget.FrameLayout		750,1186,720,1362	e	
+20	android.widget.ImageView		751,1204,720,1344	e	
+19	android.widget.ImageView		851,1302,720,1346	ceau	
+18	android.view.ViewGroup		914,1199,720,1324	e	
+19	android.view.ViewGroup		914,1209,720,1252	e	
+20	android.widget.FrameLayout		1042,1209,720,1209	e	
+20	android.widget.TextView		914,1209,720,1252	e	T27
+20	android.widget.TextView		1244,1215,720,1245	e	T28
+19	android.widget.LinearLayout		914,1260,720,1284	e	
+20	android.widget.LinearLayout		914,1260,720,1284	ceau	
+21	android.widget.ImageView		922,1264,720,1280	e	
+21	android.widget.TextView		940,1260,720,1284	e	T29
+19	android.view.ViewGroup		914,1288,720,1324	e	
+20	android.widget.TextView		914,1288,720,1324	e	T30
+15	android.widget.FrameLayout		720,1362,720,1486	celau	
+16	android.view.ViewGroup		720,1362,720,1486	ceau	
+17	android.widget.FrameLayout		750,1362,720,1486	e	
+18	android.widget.FrameLayout		750,1362,720,1486	ceau	
+19	android.widget.FrameLayout		750,1362,720,1486	e	
+20	android.widget.FrameLayout		750,1362,720,1486	e	
+20	android.widget.ImageView		751,1380,720,1486	e	
+18	android.view.ViewGroup		914,1375,720,1486	e	
+19	android.view.ViewGroup		914,1385,720,1428	e	
+20	android.widget.FrameLayout		1010,1385,720,1385	e	
+20	android.widget.TextView		914,1385,720,1428	e	T31
+20	android.widget.TextView		1232,1391,720,1421	e	T32
+19	android.widget.LinearLayout		914,1436,720,1460	e	
+20	android.widget.LinearLayout		914,1436,720,1460	ceau	
+21	android.widget.ImageView		922,1440,720,1456	e	
+21	android.widget.TextView		940,1436,720,1460	e	T33
+19	android.view.ViewGroup		914,1464,720,1486	e	
+20	android.widget.TextView		914,1464,720,1486	e	T34
+11	android.widget.FrameLayout		1440,0,720,1486	e	
+12	android.view.ViewGroup	com.immomo.momo:id/mk_webview_swiperefreshlayout	1440,0,720,1486	e	
+13	android.webkit.WebView	com.immomo.momo:id/main_mk_webview	1440,0,720,1486	ceau	
+10	android.widget.ImageView	com.immomo.momo:id/v_home_bg	0,0,720,480	ve	
+10	android.widget.LinearLayout	com.immomo.momo:id/appbar_id	0,0,720,156	ve	
+11	android.widget.FrameLayout	com.immomo.momo:id/collapsingToolbarLayout	0,0,720,56	e	
+12	android.view.ViewGroup	com.immomo.momo:id/toolbar_id	0,56,720,56	e	
+13	android.view.View		32,56,720,56	e	
+13	androidx.appcompat.widget.LinearLayoutCompat		720,56,720,56	e	
+11	android.widget.RelativeLayout		0,56,720,156	ve	
+12	android.widget.HorizontalScrollView	com.immomo.momo:id/tablayout_id	0,56,464,156	veu	
+13	android.view.ViewGroup		10,56,395,156	ve	
+14			10,56,126,156	vcesau	
+15	android.widget.RelativeLayout		30,80,106,131	ves	
+16	android.view.ViewGroup	com.immomo.momo:id/tab_title_scale_layout	30,80,106,131	ves	
+17	android.widget.TextView	com.immomo.momo:id/tab_title	30,80,106,131	ves	动态
+15	android.view.ViewGroup		68,80,68,131	es	
+16	android.widget.TextView		68,80,68,131	es	
+14			126,56,242,156	vceau	
+15	android.widget.RelativeLayout		146,80,222,131	ve	
+16	android.view.ViewGroup	com.immomo.momo:id/tab_title_scale_layout	146,80,222,131	ve	
+17	android.widget.TextView	com.immomo.momo:id/tab_title	146,80,222,131	ve	附近
+15	android.view.ViewGroup		184,80,184,131	e	
+16	android.widget.TextView		184,80,184,131	e	
+14			242,56,395,156	vceau	
+15	android.widget.RelativeLayout		262,80,375,131	ve	
+16	android.view.ViewGroup	com.immomo.momo:id/tab_title_scale_layout	262,80,375,131	ve	
+17	android.widget.TextView	com.immomo.momo:id/tab_title	262,80,375,131	ve	AI小陌
+15	android.view.ViewGroup		318,80,318,131	e	
+16	android.widget.TextView		318,80,318,131	e	
+12	android.widget.FrameLayout	com.immomo.momo:id/menu_btns	494,70,720,142	ve	
+13	android.widget.LinearLayout		494,70,720,142	ve	
+14	android.widget.FrameLayout	com.immomo.momo:id/btn_publish	494,70,690,142	vceau	
+15	android.widget.FrameLayout	com.immomo.momo:id/root_btn	514,70,690,142	ve	
+16	android.widget.LinearLayout	com.immomo.momo:id/img_publish_layout	514,70,690,142	ve	
+17	android.widget.FrameLayout	com.immomo.momo:id/view_icon	530,82,578,130	ve	
+18	android.widget.ImageView	com.immomo.momo:id/img_publish_state	530,82,578,130	ve	
+17	android.widget.TextView	com.immomo.momo:id/tv_publish	582,87,666,125	ve	T35
+8	android.widget.FrameLayout	com.immomo.momo:id/guide_pull_up_nearyfeed_fl	0,1600,720,1600	e	
+9	android.widget.LinearLayout		262,1657,456,1600	e	
+10	android.widget.TextView		262,1657,408,1600	e	T36
+10	android.widget.ImageView		418,1662,456,1600	e	
+8	android.widget.FrameLayout	com.immomo.momo:id/maintab_bottom_container	0,1486,720,1600	ve	
+9	android.widget.LinearLayout	com.immomo.momo:id/tabwidget	0,1486,720,1600	ve	
+10	android.widget.FrameLayout	com.immomo.momo:id/maintab_layout_nearby	0,1486,144,1600	vcesau	
+11	android.widget.RelativeLayout		0,1486,144,1600	ves	
+12	android.widget.RelativeLayout	com.immomo.momo:id/fl_bubble_container	0,1499,144,1600	ves	
+13	android.widget.FrameLayout	com.immomo.momo:id/tab_item_notice	0,1499,144,1509	ves	
+12	android.widget.LinearLayout	com.immomo.momo:id/ll_tab_item_tv_label	40,1499,104,1587	ves	
+13	android.widget.FrameLayout	com.immomo.momo:id/flDefaultIcon	40,1499,104,1563	ves	
+14	android.widget.ImageView	com.immomo.momo:id/iv_tab	40,1499,104,1563	ves	
+13	android.widget.TextView	com.immomo.momo:id/tab_item_tv_label	54,1563,90,1587	ves	T37
+10	android.widget.FrameLayout	com.immomo.momo:id/maintab_layout_live	144,1486,288,1600	vceau	
+11	android.widget.RelativeLayout		144,1486,288,1600	ve	
+12	android.widget.RelativeLayout	com.immomo.momo:id/fl_bubble_container	144,1499,288,1600	ve	
+13	android.widget.FrameLayout	com.immomo.momo:id/tab_item_notice	144,1499,288,1539	ve	
+14	android.widget.TextView	com.immomo.momo:id/tab_item_tv_badge	226,1499,258,1529	ve	T38
+12	android.widget.LinearLayout	com.immomo.momo:id/ll_tab_item_tv_label	184,1499,248,1587	ve	
+13	android.widget.FrameLayout	com.immomo.momo:id/flDefaultIcon	184,1499,248,1563	ve	
+14	android.widget.ImageView	com.immomo.momo:id/iv_tab	184,1499,248,1563	ve	
+13	android.widget.TextView	com.immomo.momo:id/tab_item_tv_label	198,1563,234,1587	ve	T26
+10	android.widget.FrameLayout	com.immomo.momo:id/maintab_layout_chat	288,1486,432,1600	vceau	
+11	android.widget.RelativeLayout		288,1486,432,1600	ve	
+12	android.widget.RelativeLayout	com.immomo.momo:id/fl_bubble_container	288,1499,432,1600	ve	
+13	android.widget.FrameLayout	com.immomo.momo:id/tab_item_notice	288,1499,432,1539	ve	
+14	android.widget.TextView	com.immomo.momo:id/tab_item_tv_badge	344,1499,402,1529	ve	T39
+12	android.widget.LinearLayout	com.immomo.momo:id/ll_tab_item_tv_label	328,1499,392,1587	ve	
+13	android.widget.FrameLayout	com.immomo.momo:id/flDefaultIcon	328,1499,392,1563	ve	
+14	android.widget.ImageView	com.immomo.momo:id/iv_tab	328,1499,392,1563	ve	
+13	android.widget.TextView	com.immomo.momo:id/tab_item_tv_label	342,1563,378,1587	ve	T40
+10	android.widget.FrameLayout	com.immomo.momo:id/maintab_layout_follow	432,1486,576,1600	vceau	
+11	android.widget.RelativeLayout		432,1486,576,1600	ve	
+12	android.widget.RelativeLayout	com.immomo.momo:id/fl_bubble_container	432,1499,576,1600	ve	
+13	android.widget.FrameLayout	com.immomo.momo:id/tab_item_notice	432,1499,576,1539	ve	
+14	android.widget.TextView	com.immomo.momo:id/tab_item_tv_badge	488,1499,546,1529	ve	T39
+12	android.widget.LinearLayout	com.immomo.momo:id/ll_tab_item_tv_label	472,1499,536,1587	ve	
+13	android.widget.FrameLayout	com.immomo.momo:id/flDefaultIcon	472,1499,536,1563	ve	
+14	android.widget.ImageView	com.immomo.momo:id/iv_tab	472,1499,536,1563	ve	
+13	android.widget.TextView	com.immomo.momo:id/tab_item_tv_label	477,1563,531,1587	ve	T41
+10	android.widget.FrameLayout	com.immomo.momo:id/maintab_layout_profile	576,1486,720,1600	vceau	
+11	android.widget.RelativeLayout		576,1486,720,1600	ve	
+12	android.widget.RelativeLayout	com.immomo.momo:id/fl_bubble_container	576,1499,720,1600	ve	
+13	android.widget.FrameLayout	com.immomo.momo:id/tab_item_notice	576,1499,720,1539	ve	
+14	android.widget.TextView	com.immomo.momo:id/tab_item_tv_badge	632,1499,690,1529	ve	T39
+12	android.widget.LinearLayout	com.immomo.momo:id/ll_tab_item_tv_label	616,1499,680,1587	ve	
+13	android.widget.FrameLayout	com.immomo.momo:id/flDefaultIcon	616,1499,680,1563	ve	
+14	android.widget.ImageView	com.immomo.momo:id/iv_tab	616,1499,680,1563	ve	
+13	android.widget.TextView	com.immomo.momo:id/tab_item_tv_label	630,1563,666,1587	ve	T42
+9	android.view.View	com.immomo.momo:id/view_bottom_div	0,1486,720,1488	ve	

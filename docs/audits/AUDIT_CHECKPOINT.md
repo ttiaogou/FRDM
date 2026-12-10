@@ -1,5 +1,11 @@
 # Main 检查点
 
+## 动态页面驱动 P3（真实故障结构回归 / 候选 CI_PENDING / 设备 NOT_RUN）
+- P2验证提交9fa18345c992fc6336f90b4cfe3d3fce7fbcd288，CI48571557722 success；候选基线 7b0d70d15f10a9489492d6005d648022f45f836f，Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc。复核AGENTS/00，前阶段相关规范未变化；仅新增测试、既有夹具目录样本及登记，不修改生产代码、正式workflow或门禁。
+- 原《动态(4).zip》事件2076子结果消费成功；2085纵向请求，2089 COMPLETED，2093获取新页，2144观测阈值，2162用户停止。使用normal/attachments/node-tree-0b460b78ce3414751b6e33566af67880f192aaa412b5eda486c77ca2840b88df.json（原文件字节SHA256 329fefd6ceb455df5a8506f8094887d0b4eca79b2531cf6ae81afef4e4fd3077；386节点）和node-tree-75bad39c20bd3e2dba41aad2a939fde5d0ab5065142df9ff199900a21f2debd1.json（原文件字节SHA256 0d40c9e0066e69a69349c90663f0f80b11e1cc509423778df67407292aae8356；390节点）。全部子节点数一致、无truncated；保留树顺序、类/资源ID、屏幕几何、既有夹具所用布尔属性，非标签文本等值代号脱敏，仅保留动态/附近/AI小陌标签；不入库原始日志、截图、私有文字或原始contentDescription。夹具incident-feed-before.tsv SHA256 31a8167bb2291301d6c5e38bc54077c2907a4a8e69af853c077db2bf07fef290、incident-feed-after.tsv SHA256 de8d7251e24dfb4a6ae6ff2ac2774f2e963275e1bc4cbc54f6d4430f5283eed9；传输校验节点数、字符数及FNV一致，远端回读另核。
+- 实际可见列表forward true→false，最终候选合法卡片预期slot1；外层ViewPager/隐藏列表仍可滚动，不将它们当当前列表。B03 incidentViewportReplayUsesAvailableCardAfterSettledSwipe / incidentViewportWithNoHistoryUsesSameCurrentCardAndExpires 使用真实投影及注入时间、确定性计划与受控runtime回执，断言回执未到等待、后续合法点击、失败但真实返回结果消费、当前页继续及到期Finishing。原随机计划和预算未记录，不能复现原完整随机历史；原始日志的滚动确有变化，不把P0缺陷定为唯一根因。
+- 导出 Observation.kt classCode 不允许$，现场3个标签父容器class=null；原始实时类名未保留，测试解析器空class保持null，未伪造ActionBar$Tab。真实附近入口组件定位不能据本导出证明；原导航/子事务/手势的既有B03、架构、全仓回归继续保护，受控回放不等同真机。候选CI_PENDING，实际平台行为及正式合入待验，不核销。
+ 
 ## 动态页面驱动 P2（历史局部条件退役，候选 CI_PENDING / 设备 NOT_RUN）
 - P1补充验证提交 69671b650e9512a753c53e72e897baecc1e45f0b，CI 48569254413 success；P2基线 f67170e47daf25d97e2829f132fe2702caa66812，Main bcd778cec3f6d64ccce680d3fe0b339ab13978fc 未变化。AGENTS/00及已读相关规范经差异核验未变，治理及保护契约不改。
 - 复核 DynamicBrowsingBusiness 的 pending/selection/flight/ending、DynamicReadingTransaction 的 pending/entered/phase/deadline/returnRequested、PersonalDynamicTransaction 的 entry/scroll/child/ending、runtime.completeChild 和原 ComponentReturn。精确回执、排空、当前证据、逐级父权及实际返回、图片实时边界/原方向等有独立保护职责，保留；P0已退役旧首页视口稳定门禁，P1已解除局部几何对计时、动作偏好的反向控制。

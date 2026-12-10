@@ -647,6 +647,8 @@
         "unscrollableFeedSelectsLegalCardAtSwipeSlot",
         "nonDynamicRowsUseSwipeAtClickSlot",
         "substitutedSwipeDoesNotExceedOriginalRoundBudget",
+        "incidentViewportReplayUsesAvailableCardAfterSettledSwipe",
+        "incidentViewportWithNoHistoryUsesSameCurrentCardAndExpires",
         "nearbyNavigationUsesCurrentUnobstructedTab",
         "selectedRowReconfirmationIgnoresOtherRowsButNeverSubstitutesTarget"
       ]
