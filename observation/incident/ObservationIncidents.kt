@@ -185,7 +185,14 @@ internal class ObservationIncidents {
             ?: "unique:$eventId"
         val existing = active[key]
         val evidence = ArrayDeque(existing?.evidence.orEmpty())
-        if (existing == null && correlation != null) {
+        if (existing == null && failure.failureClass == ObservationFailureClass.CRASH &&
+            record.component == "app.uncaught" && record.eventType == "thread.uncaught") {
+            // This is process history, not a claim that the last task caused
+            // the exception. The supplied timeline belongs to this process only.
+            prior.asSequence().filter { it.sequence < sequence }
+                .distinctBy { it.eventId }.sortedBy { it.sequence }.toList()
+                .takeLast(MAX_EVIDENCE - 1).forEach { appendEvidence(evidence, it.eventId) }
+        } else if (existing == null && correlation != null) {
             val base = correlationKey(record.correlation.copy(requestId = null))
             prior
                 .asSequence()

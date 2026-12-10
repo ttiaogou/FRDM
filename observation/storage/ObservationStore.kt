@@ -267,6 +267,8 @@ internal class ObservationStore(
             var corrupt = 0
             var crash = false
             var unreadable = false
+            val openIncidents = LinkedHashSet<String>()
+            var incidentIndexLimited = false
             try {
                 snapshot(directory).use { snap ->
                     for (line in snap.records(prefixOnly = true, corrupt = { corrupt++ })) {
@@ -275,6 +277,13 @@ internal class ObservationStore(
                             event.eventType == "thread.uncaught" &&
                             event.exception?.failureClass == ObservationFailureClass.CRASH
                         ) crash = true
+                        event.incident?.let { incident ->
+                            if (incident.state == ObservationIncidentState.OPEN) {
+                                if (incident.incidentId in openIncidents || openIncidents.size < 64)
+                                    openIncidents.add(incident.incidentId)
+                                else incidentIndexLimited = true
+                            } else openIncidents.remove(incident.incidentId)
+                        }
                         valid++
                     }
                 }
@@ -298,7 +307,10 @@ internal class ObservationStore(
                     ObservationExitState.EMPTY -> "EMPTY_EVENT_FILE"
                     ObservationExitState.CORRUPT_TAIL -> "CORRUPT_JSONL_TAIL"
                     else -> null
-                }
+                },
+                interruptedIncidentIds = if (state == ObservationExitState.NORMAL) emptyList()
+                    else openIncidents.toList(),
+                incidentIndexLimited = incidentIndexLimited
             )
             // Only published, complete cycle files are candidates. No history event scan is needed for replacement.
             files.filter { partName(it).startsWith("done-") && it.isFile }.sortedBy { it.lastModified() }.forEach { file ->
@@ -1247,8 +1259,12 @@ internal class ObservationStore(
     internal fun priorNodeBelongsToFault(prior: ObservationEvent, fault: ObservationEvent): Boolean {
         val source = prior.correlation
         val target = fault.correlation
-        if (prior.processSessionId != fault.processSessionId || prior.sequence >= fault.sequence ||
-            source.runId == null || source.runId != target.runId ||
+        if (prior.processSessionId != fault.processSessionId || prior.sequence >= fault.sequence) return false
+        // Confirmed process crashes retain historical nodes from that process,
+        // regardless of business identity. Original timestamps and owners stay intact.
+        if (fault.component == "app.uncaught" && fault.eventType == "thread.uncaught" &&
+            fault.incident?.failureClass == ObservationFailureClass.CRASH) return true
+        if (source.runId == null || source.runId != target.runId ||
             source.generation == null || source.generation != target.generation) return false
         if (target.taskId != null && source.taskId == target.taskId) return true
         // A pre-admission node may belong to the new task only with exact page and

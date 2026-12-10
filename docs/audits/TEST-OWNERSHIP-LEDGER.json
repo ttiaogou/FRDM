@@ -121,6 +121,8 @@
         "structuredEventRoundTripsAndRejectsSensitiveText",
         "accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection",
         "queueReservesCapacityForImportantEventsAndBoundsTimeline",
+        "fatalFactRetainsReservedAdmissionWhenAllNormalAndImportantSlotsAreFull",
+        "scenePayloadPressureKeepsAssociatedMissingEvidenceFactWithoutRetry",
         "acceptedBoundaryRetainsEveryTerminalEvenWhenQueueHasOnlyOneSlot",
         "realtimeSubscriptionIsNotExposed",
         "concurrentSubmissionsHaveUniqueMonotonicSequenceNumbers",

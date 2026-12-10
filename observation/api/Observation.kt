@@ -75,7 +75,9 @@ internal data class ObservationRecovery(
     val state: ObservationExitState,
     val recoveredEvents: Int,
     val corruptLines: Int,
-    val missingReason: String? = null
+    val missingReason: String? = null,
+    val interruptedIncidentIds: List<String> = emptyList(),
+    val incidentIndexLimited: Boolean = false
 )
 
 enum class ObservationExportStatus { SUCCESS, CANCELLED, FAILED, BUSY }
@@ -189,10 +191,12 @@ class Observation internal constructor(
     private val faultNodeWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
         SynchronousQueue(), { task -> Thread(task, "Freedom-Fault-Nodes").apply { isDaemon = true } })
 
-    // Only detached evidence is queued here, never a screenshot request. Bound
-    // the raw-image backlog to one in processing and one waiting.
+    // Only detached evidence is queued here, never a capture request. Retain
+    // the original one pending pre-capture allowance; reserve two additional
+    // pending positions for the independently captured parts of a declared fault.
+    private val evidenceAdmission = Any()
     private val evidenceWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(1), { task -> Thread(task, "Freedom-Fault-Evidence").apply { isDaemon = true } })
+        ArrayBlockingQueue(3), { task -> Thread(task, "Freedom-Fault-Evidence").apply { isDaemon = true } })
 
     fun submit(
         record: ObservationRecord,
@@ -251,7 +255,8 @@ class Observation internal constructor(
         fun finish(scene: ObservationFaultScene?, missing: String, submission: ObservationSubmission,
                    startedAt: Long? = null, readMillis: Long? = null, part: String? = null) {
             val accepted = submission as? ObservationSubmission.Accepted
-            val retain = prePreserved || accepted == null || accepted.captureScene
+            // The actual captured content, not an occurrence counter, determines
+            // evidence value. The existing bounded store owns retention and deduplication.
             val contents = linkedMapOf<String, ByteArray>()
             val attachments = ArrayList<ObservationAttachment>()
             val attributes = mutableMapOf(
@@ -293,12 +298,12 @@ class Observation internal constructor(
                 scene.nodeReason?.let { attributes["node_read"] = it }
             val image = scene?.image
             try {
-                val nodes = scene?.nodes?.takeIf { retain }?.let { runCatching { it() }.getOrNull() }
+                val nodes = scene?.nodes?.let { runCatching { it() }.getOrNull() }
                 if (part != "SCREENSHOT") {
                     val nodeBytes = nodes?.let { runCatching { sceneNodes(it) }.getOrNull() }
                     add("node-tree", "node-tree.json", "application/json", nodeBytes,
                         if (scene?.nodes != null) {
-                            if (retain) "NODE_ENCODING_FAILED" else "REPRESENTATIVE_RETENTION"
+                            "NODE_ENCODING_FAILED"
                         } else scene?.nodeReason ?: missing)
                 }
                 if (part != "NODES" && unknownEvent && (scene?.priorNodes != null || scene?.nodes == null)) {
@@ -312,13 +317,13 @@ class Observation internal constructor(
                         image != null && scene?.windowBounds == image.bounds &&
                             scene.capturedRevision != null && scene.capturedRevision == scene.finishedRevision
                     }
-                    val screenshot = image?.takeIf { retain }?.let { captured ->
+                    val screenshot = image?.let { captured ->
                         runCatching { sceneScreenshot(captured, maskNodes) }.getOrNull()
                     }
                     add("screenshot", "screenshot.jpg", "image/jpeg", screenshot,
                         if (scene?.screenshotStage == "PLATFORM_UNSUPPORTED") "SCREENSHOT_UNSUPPORTED_API"
                         else scene?.screenshotReason ?: if (image != null) {
-                            if (retain) "PRIVACY_OR_ENCODING_UNAVAILABLE" else "REPRESENTATIVE_RETENTION"
+                            "PRIVACY_OR_ENCODING_UNAVAILABLE"
                         } else missing)
                     scene?.screenshotStage?.let { attributes["screenshot_stage"] = it }
                     scene?.screenshotErrorCode?.let { attributes["screenshot_error_code"] = it.toString() }
@@ -336,7 +341,9 @@ class Observation internal constructor(
                         }
                         attributes["screenshot_stage"] = if (attachments.last().availability == AttachmentAvailability.AVAILABLE)
                             "ENCODED" else "ATTACHMENT_BUDGET"
-                    } else if (image != null && retain) attributes["screenshot_stage"] = "PRIVACY_ENCODING"
+                    } else if (image != null) attributes["screenshot_stage"] = "PRIVACY_ENCODING"
+                    else if (missing in setOf("EVIDENCE_PROCESSING_BUSY", "EVIDENCE_PROCESSING_CLOSED") &&
+                        scene?.screenshotStage == null) attributes["screenshot_stage"] = "EVIDENCE_PROCESSING"
                 }
             } finally {
                 image?.close()
@@ -357,7 +364,7 @@ class Observation internal constructor(
             }
             val complete = (part == "SCREENSHOT" || scene?.nodePartial != true) &&
                 attachments.all { it.availability == AttachmentAvailability.AVAILABLE }
-            pipeline.submit(ObservationRecord(
+            val saved = pipeline.submit(ObservationRecord(
                 if (complete) ObservationLevel.INFO else ObservationLevel.WARN,
                 original.component, if (prePreserved) "PAGE_PREPRESERVED_SCENE" else "PAGE_FAULT_SCENE",
                 if (complete) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
@@ -369,6 +376,11 @@ class Observation internal constructor(
                 // by a later, explicitly confirmed and attributable incident.
                 cycle = if (prePreserved || accepted == null) null else original.cycle?.copy(phase = ObservationCyclePhase.STEP)
             ), authorizedFaultEvidence = true)
+            // A full/closed/invalid event admission is a genuine loss, not a
+            // successful capture. The original queue and loss checkpoint own it.
+            if (saved is ObservationSubmission.Rejected &&
+                missing !in setOf("EVIDENCE_PROCESSING_BUSY", "EVIDENCE_PROCESSING_CLOSED"))
+                pipeline.recordSceneProcessingDrop()
         }
 
         fun dispatch(worker: ThreadPoolExecutor, part: String?, read: () -> ObservationFaultScene?) {
@@ -387,13 +399,18 @@ class Observation internal constructor(
                     }
                     val readMillis = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0)
                     try {
-                        evidenceWorker.execute {
-                            // Each detached part can be saved independently. Only the
-                            // original event association, not the other reader, is awaited.
-                            try {
-                                finish(scene, missing, parent.join(), startedAt, readMillis, part)
-                            } catch (_: Exception) {
-                                pipeline.recordSceneProcessingDrop()
+                        synchronized(evidenceAdmission) {
+                            // Reserve capacity for confirmed faults without waiting
+                            // or letting preliminary captures fill the entire queue.
+                            if (prePreserved && evidenceWorker.queue.isNotEmpty())
+                                throw RejectedExecutionException("pre-capture allowance")
+                            evidenceWorker.execute {
+                                // Only the original event association, not the other reader, is awaited.
+                                try {
+                                    finish(scene, missing, parent.join(), startedAt, readMillis, part)
+                                } catch (_: Exception) {
+                                    pipeline.recordSceneProcessingDrop()
+                                }
                             }
                         }
                     } catch (_: RejectedExecutionException) {
@@ -402,6 +419,20 @@ class Observation internal constructor(
                         } finally {
                             pipeline.recordSceneProcessingDrop()
                         }
+                        // Keep actual read identity and time, but release the detached
+                        // payload. Do not replace an existing platform failure reason.
+                        val reason = if (evidenceWorker.isShutdown) "EVIDENCE_PROCESSING_CLOSED"
+                            else "EVIDENCE_PROCESSING_BUSY"
+                        val unavailable = scene?.copy(
+                            nodes = null, image = null, priorNodes = null,
+                            nodeReason = if (scene.nodes != null) reason else scene.nodeReason,
+                            nodeStage = if (scene.nodes != null) "EVIDENCE_PROCESSING" else scene.nodeStage,
+                            screenshotReason = if (scene.image != null) reason else scene.screenshotReason,
+                            screenshotStage = if (scene.image != null) "EVIDENCE_PROCESSING" else scene.screenshotStage
+                        )
+                        // Only this capture worker waits for the actual parent.
+                        // A producer must not perform the missing-scene submission.
+                        finish(unavailable, reason, parent.join(), startedAt, readMillis, part)
                     }
                 }
             } catch (_: RejectedExecutionException) {
@@ -600,6 +631,7 @@ class Observation internal constructor(
                     ObservationLevel.FATAL, "app.uncaught", "thread.uncaught",
                     ObservationResult.FAILURE, reason = "UNCAUGHT_EXCEPTION", message = "Uncaught exception captured",
                     exception = ObservationException.capture(error, "uncaught", uncaught = true),
+                    attributes = mapOf("prior_context" to "PROCESS_HISTORY"),
                     faultClass = ObservationFailureClass.CRASH, nonSensitiveContentConfirmed = true
                 )
             )
@@ -607,7 +639,15 @@ class Observation internal constructor(
             sceneWorker.shutdown()
             faultNodeWorker.shutdown()
             evidenceWorker.shutdown()
-            pipeline.closeAfterCrash()
+            // A short portion of the existing fatal-path budget is available to
+            // already detached evidence. Never wait for a new platform read.
+            try {
+                evidenceWorker.awaitTermination(50, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } finally {
+                pipeline.closeAfterCrash()
+            }
         }
     }
 
@@ -636,7 +676,7 @@ class Observation internal constructor(
                     try {
                         observation.recordUncaught(error)
                         // Best effort only on the fatal path, never on ordinary lifecycle callbacks.
-                        observation.awaitTermination(200)
+                        observation.awaitTermination(150)
                     } catch (_: Throwable) {
                         // The original crash handler must still receive the original error.
                     } finally {

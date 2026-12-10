@@ -395,7 +395,9 @@ internal class ObservationExporter(
                 "startupRecovery" to recovery.map { report ->
                     mapOf("sessionId" to report.sessionId, "state" to report.state.name,
                         "recoveredEvents" to report.recoveredEvents, "corruptLines" to report.corruptLines,
-                        "missingReason" to report.missingReason)
+                        "missingReason" to report.missingReason,
+                        "interruptedIncidentIds" to report.interruptedIncidentIds,
+                        "incidentIndexLimited" to report.incidentIndexLimited)
                 },
                 "corruptLines" to corrupt, "missingEvidenceReferences" to missingEvidenceReferences,
                 "referenceIndexLimitedIncidents" to referenceIndexLimited,

@@ -98,6 +98,7 @@ internal class ObservationPipeline(
 
     private var payloadBytes = 0L
     private val normalCapacity: Int
+    private val eventCapacity: Int
     private val lock = Any()
     private val queue: ArrayBlockingQueue<Pending>
     private val available = Semaphore(0)
@@ -136,7 +137,10 @@ internal class ObservationPipeline(
         require(normalCapacity in 1..512 && reservedCapacity in 1..128)
         require(rootDirectory.path.isNotBlank())
         this.normalCapacity = normalCapacity
-        queue = ArrayBlockingQueue(normalCapacity + reservedCapacity)
+        eventCapacity = normalCapacity + reservedCapacity
+        // The fatal process fact has one reserved position even when all ordinary
+        // and important positions are occupied. No ordinary producer may use it.
+        queue = ArrayBlockingQueue(eventCapacity + 1)
         nodeWorker = if (startWorker) Thread(::runNodeWriter, "Freedom-Observation-Nodes").apply { isDaemon = true } else null
         worker = if (startWorker) Thread(::runWriter, "Freedom-Observation-Events").apply { isDaemon = true } else null
         worker?.start()
@@ -163,7 +167,22 @@ internal class ObservationPipeline(
             }
             synchronized(lock) {
                 if (!accepting) return ObservationSubmission.Rejected(ObservationRejectReason.CLOSED)
+                val originalContentSize = record.attachmentContents.values.sumOf { it.size.toLong() }
+                // A captured part exceeding the remaining shared payload budget
+                // must still report its actual loss if an event position exists.
+                val record = if (authorizedFaultEvidence &&
+                    payloadBytes + originalContentSize > Observation.MAX_ATTACHMENT_BYTES) {
+                    record.copy(level = ObservationLevel.WARN, result = ObservationResult.UNKNOWN,
+                        attachments = record.attachments.map { item ->
+                            if (item.attachmentId in record.attachmentContents)
+                                item.copy(availability = AttachmentAvailability.NOT_AVAILABLE,
+                                    missingReason = "EVIDENCE_QUEUE_PAYLOAD_LIMIT")
+                            else item
+                        }, attachmentContents = emptyMap())
+                } else record
                 val contentSize = record.attachmentContents.values.sumOf { it.size.toLong() }
+                val fatal = record.faultClass == com.freedom.observation.event.ObservationFailureClass.CRASH &&
+                    record.component == "app.uncaught" && record.eventType == "thread.uncaught"
                 val highPriority = record.level.ordinal >= ObservationLevel.ERROR.ordinal ||
                     record.result == com.freedom.observation.event.ObservationResult.FAILURE ||
                     record.exception != null ||
@@ -198,7 +217,7 @@ internal class ObservationPipeline(
                     eventId = UUID.randomUUID().toString()
                     preparedIncident = incidents.prepare(record, eventId, nextSequence, wallTime, prior)
                 }
-                if (nodeEvidence == null && ((previous == null && (queue.remainingCapacity() == 0 ||
+                if (nodeEvidence == null && ((previous == null && (queue.size >= eventCapacity + (if (fatal) 1 else 0) ||
                     (!highPriority && normalQueued >= normalCapacity))) ||
                     payloadBytes + contentSize > Observation.MAX_ATTACHMENT_BYTES)
                 ) {
@@ -279,6 +298,7 @@ internal class ObservationPipeline(
                     accepted++
                     return ObservationSubmission.Accepted(eventId, nextSequence)
                 }
+                if (authorizedFaultEvidence && originalContentSize > contentSize) sceneProcessingDrops.incrementAndGet()
                 val pending = Pending(
                     event, normal = !highPriority && event.incident == null,
                     contents = record.attachmentContents.mapValues { it.value.copyOf() }, encoded = encoded,
@@ -310,7 +330,7 @@ internal class ObservationPipeline(
                 ObservationSubmission.Accepted(
                     event.eventId, event.sequence,
                     event.incident?.takeIf { it.state == com.freedom.observation.event.ObservationIncidentState.OPEN }?.incidentId,
-                    preparedIncident.captureScene
+                    preparedIncident.captureScene || (captureRequested && record.faultClass != null)
                 )
             }
         } catch (_: Exception) {
@@ -712,6 +732,10 @@ internal class ObservationPipeline(
         var encoded = initialBytes
         try {
             if (contents.isNotEmpty()) event = store.persistAttachments(event, contents)
+            if (event.eventType in setOf("PAGE_FAULT_SCENE", "PAGE_PREPRESERVED_SCENE") &&
+                event.result == ObservationResult.SUCCESS && event.attachments.any {
+                    it.availability != AttachmentAvailability.AVAILABLE
+                }) event = event.copy(level = ObservationLevel.WARN, result = ObservationResult.UNKNOWN)
             val sceneComplete = event.eventType == "PAGE_FAULT_SCENE" && synchronized(lock) {
                 incidents.completeScene(event, recent.map { it.first })
             }
