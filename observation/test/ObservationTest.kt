@@ -71,7 +71,7 @@ class ObservationTest {
                         true, false, emptyList(), false, false, true, false, false, false, false,
                         null, null, null, null, text = "page $i")
                 }) as ObservationSubmission.Accepted
-                assertNull(accepted.incidentId)
+                assertNull(accepted.association.join().incidentId)
                 awaitWritten(i.toLong())
             }
             val normal = File(root, "normal")
@@ -525,7 +525,7 @@ class ObservationTest {
                 .flatMap { it.readLines().map(ObservationCodec::decode) }
             assertEquals(listOf(page.eventId), frozen.map { it.eventId })
             assertEquals(AttachmentAvailability.AVAILABLE, frozen.single().attachments.single().availability)
-            assertNotNull(fault.incidentId)
+            assertNotNull(fault.association.join().incidentId)
         } finally {
             release.countDown()
             observation.close()
@@ -661,14 +661,14 @@ class ObservationTest {
                 }
                 // Ordinary admission observations are not incidents or capture requests.
                 val waiting = observation.submit(fact) as ObservationSubmission.Accepted
-                assertNull(waiting.incidentId)
-                assertFalse(waiting.captureScene)
+                assertNull(waiting.association.join().incidentId)
+                assertFalse(waiting.association.join().captureScene)
                 assertEquals(0L, calls.get())
                 val authorized = fact.copy(eventType = "PAGE_FAULT", reason = "TEST_FAULT",
                     faultClass = ObservationFailureClass.UNKNOWN,
                     correlation = fact.correlation.copy(taskId = "task-1", transactionId = "transaction-1"))
                 val first = observation.submit(authorized, evidence) as ObservationSubmission.Accepted
-                assertTrue(first.captureScene)
+                assertTrue(first.association.join().captureScene)
                 assertTrue(read.await(2, TimeUnit.SECONDS))
                 val deadline = System.nanoTime() + 2_000_000_000L
                 while (observation.recent().none { it.eventType == "PAGE_FAULT_SCENE" && it.attributes["scene_part"] == "SCREENSHOT" } &&
@@ -704,13 +704,13 @@ class ObservationTest {
                 cycle = ObservationCycle("private-messages", "root-1", ObservationCyclePhase.STEP),
                 nonSensitiveContentConfirmed = true)
             val normal = observation.submit(unknown, ObservationFaultRequest(occurredAt)) as ObservationSubmission.Accepted
-            assertNull(normal.incidentId)
-            assertFalse(normal.captureScene)
+            assertNull(normal.association.join().incidentId)
+            assertFalse(normal.association.join().captureScene)
             assertEquals(0L, calls.get())
             val actual = observation.submit(unknown.copy(faultClass = ObservationFailureClass.UNKNOWN),
                 ObservationFaultRequest(occurredAt)) as ObservationSubmission.Accepted
-            assertNotNull(actual.incidentId)
-            assertTrue(actual.captureScene)
+            assertNotNull(actual.association.join().incidentId)
+            assertTrue(actual.association.join().captureScene)
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
             while (observation.recent().none { it.eventType == "PAGE_FAULT_SCENE" && it.attributes["scene_part"] == "SCREENSHOT" } &&
                 System.nanoTime() < deadline) Thread.sleep(5)
@@ -718,7 +718,7 @@ class ObservationTest {
             assertEquals(scope to occurredAt, received.get())
             assertEquals(1L, calls.get())
             assertEquals(actual.eventId, scene.correlation.parentEventId)
-            assertEquals(actual.incidentId, scene.incident?.incidentId)
+            assertEquals(actual.association.join().incidentId, scene.incident?.incidentId)
             assertEquals("PLATFORM_ERROR", scene.attachments.single { it.attachmentId == "screenshot" }.missingReason)
         } finally {
             observation.close()
@@ -759,8 +759,8 @@ class ObservationTest {
                 val submission = observation.submit(trigger, ObservationFaultRequest(System.nanoTime()))
                 assertTrue("Expected accepted fault trigger, got $submission", submission is ObservationSubmission.Accepted)
                 val parent = submission as ObservationSubmission.Accepted
-                assertNotNull(parent.incidentId)
-                assertTrue(parent.captureScene)
+                assertNotNull(parent.association.join().incidentId)
+                assertTrue(parent.association.join().captureScene)
                 assertTrue(entered.await(2, TimeUnit.SECONDS))
                 val firstPart = if (blockNodes) "SCREENSHOT" else "NODES"
                 fun part(name: String) = observation.recent().firstOrNull {
@@ -770,7 +770,7 @@ class ObservationTest {
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
                 while (part(firstPart) == null && System.nanoTime() < deadline) Thread.sleep(5)
                 val first = requireNotNull(part(firstPart))
-                assertEquals(parent.incidentId, first.incident?.incidentId)
+                assertEquals(parent.association.join().incidentId, first.incident?.incidentId)
                 if (blockNodes) {
                     assertEquals("PLATFORM_ERROR", first.attachments.single().missingReason)
                 } else {
@@ -856,7 +856,7 @@ class ObservationTest {
                 val existing = observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
                     "PAGE_FAULT", ObservationResult.UNKNOWN, correlation = scope,
                     faultClass = ObservationFailureClass.UNKNOWN)) as ObservationSubmission.Accepted
-                assertNotNull(existing.incidentId)
+                assertNotNull(existing.association.join().incidentId)
                 val calls = AtomicLong(0)
                 val request = ObservationFaultRequest(System.nanoTime()) {
                     calls.incrementAndGet()
@@ -1080,7 +1080,7 @@ class ObservationTest {
             val parts = observation.recent().filter { it.correlation.parentEventId == parent.eventId }
             assertEquals(setOf("NODES", "SCREENSHOT"), parts.map { it.attributes["scene_part"] }.toSet())
             assertTrue(parts.all {
-                it.incident?.incidentId == parent.incidentId &&
+                it.incident?.incidentId == parent.association.join().incidentId &&
                     it.attributes["fault_seq"] == "seq${parent.sequence}"
             })
             val nodes = parts.single { it.attributes["scene_part"] == "NODES" }
@@ -1129,14 +1129,14 @@ class ObservationTest {
                 }
                 repeat(3) {
                     val accepted = observation.submit(trigger, ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
-                    assertTrue(accepted.captureScene)
+                    assertTrue(accepted.association.join().captureScene)
                     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
                     fun persisted() = observation.recent().singleOrNull { it.eventType == "PAGE_FAULT_SCENE" && it.attributes["scene_part"] == "NODES" &&
                         it.correlation.parentEventId == accepted.eventId &&
                         it.attachments.single { a -> a.attachmentId == "node-tree" }.availability == AttachmentAvailability.AVAILABLE }
                     while (persisted() == null && System.nanoTime() < deadline) Thread.sleep(5)
                     val scene = requireNotNull(persisted())
-                    assertEquals(accepted.incidentId, scene.incident?.incidentId)
+                    assertEquals(accepted.association.join().incidentId, scene.incident?.incidentId)
                     fun screenshot() = observation.recent().singleOrNull { it.eventType == "PAGE_FAULT_SCENE" &&
                         it.attributes["scene_part"] == "SCREENSHOT" && it.correlation.parentEventId == accepted.eventId }
                     while (screenshot() == null && System.nanoTime() < deadline) Thread.sleep(5)
@@ -1341,8 +1341,8 @@ class ObservationTest {
                 it.attributes["scene_part"] == "SCREENSHOT" && it.correlation.parentEventId == third.eventId
             }.attachments.single { it.attachmentId == "screenshot" }.missingReason)
             assertEquals("ms3", dropped.attributes["node_capture_elapsed_ms"])
-            assertNotNull(formalFirst.incidentId)
-            assertNotNull(formalSecond.incidentId)
+            assertNotNull(formalFirst.association.join().incidentId)
+            assertNotNull(formalSecond.association.join().incidentId)
             // Ordinary logs remain writable while evidence processing is stalled.
             val ordinary = observation.submit(record("independent log")) as ObservationSubmission.Accepted
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
@@ -1884,13 +1884,13 @@ class ObservationTest {
                     attributes = mapOf("scene_state" to "FINISHED", "trigger_seq" to "seq${trigger.sequence}")),
                     authorizedFaultEvidence = true) as ObservationSubmission.Accepted
                 val unrelated = scene(origin.copy(transactionId = "other-child"))
-                assertNull(unrelated.incidentId)
+                assertNull(unrelated.association.join().incidentId)
                 val exact = scene(origin)
-                assertEquals(fault.incidentId, exact.incidentId)
+                assertEquals(fault.association.join().incidentId, exact.association.join().incidentId)
                 val event = pipeline.recent(0, 256).single { it.eventId == exact.eventId }
                 assertEquals(trigger.eventId, event.correlation.parentEventId)
-                assertEquals(fault.incidentId, event.incident?.incidentId)
-                assertFalse(exact.captureScene)
+                assertEquals(fault.association.join().incidentId, event.incident?.incidentId)
+                assertFalse(exact.association.join().captureScene)
                 assertEquals(1, pipeline.recent(0, 256).mapNotNull { it.incident?.incidentId }.distinct().size)
 
                 val second = origin.copy(requestId = "ocr-2")
@@ -1908,8 +1908,8 @@ class ObservationTest {
                         correlation = scope.copy(parentEventId = parent.eventId),
                         attributes = mapOf("scene_state" to "FINISHED", "trigger_seq" to "seq${parent.sequence}")),
                         authorizedFaultEvidence = true) as ObservationSubmission.Accepted
-                assertNull(lateAnomaly(unrelatedAnomaly, second.copy(requestId = "ocr-other")).incidentId)
-                assertEquals(laterFault.incidentId, lateAnomaly(anomaly, second).incidentId)
+                assertNull(lateAnomaly(unrelatedAnomaly, second.copy(requestId = "ocr-other")).association.join().incidentId)
+                assertEquals(laterFault.association.join().incidentId, lateAnomaly(anomaly, second).association.join().incidentId)
                 val later = pipeline.recent(0, 256).single { it.eventId == laterFault.eventId }
                 assertTrue(anomaly.eventId in later.incident!!.evidenceEventIds)
                 assertFalse(unrelatedAnomaly.eventId in later.incident!!.evidenceEventIds)
@@ -1953,7 +1953,7 @@ class ObservationTest {
                     nodeReason = "NO_EXACT_PRIOR_NODE", screenshotReason = "PLATFORM_ERROR",
                     capturedRevision = 6, finishedRevision = 6, priorNodes = { prior })
             }) as ObservationSubmission.Accepted
-            assertNull(accepted.incidentId)
+            assertNull(accepted.association.join().incidentId)
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while ((observation.recent().none { it.eventType == "PAGE_PREPRESERVED_SCENE" &&
                     it.attachments.any { a -> a.attachmentId == "prior-node-tree" &&
@@ -2027,7 +2027,7 @@ class ObservationTest {
                 ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
             assertEquals(2L, reads.count)
             val anomaly = observation.submit(fact, ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
-            assertNull(anomaly.incidentId)
+            assertNull(anomaly.association.join().incidentId)
             assertTrue(reads.await(5, TimeUnit.SECONDS))
             release.countDown()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
@@ -2329,8 +2329,8 @@ class ObservationTest {
                     attributes = mapOf("wait_phase" to "ENDED", "wait_end_reason" to "RESULT_UNKNOWN"))
                 for (fact in listOf(start, change, end)) {
                     val result = observation.submit(fact) as ObservationSubmission.Accepted
-                    assertNull(result.incidentId)
-                    assertFalse(result.captureScene)
+                    assertNull(result.association.join().incidentId)
+                    assertFalse(result.association.join().captureScene)
                 }
                 val events = observation.recent()
                 assertEquals(listOf("STARTED", "CHANGED", "ENDED"), events.map { it.attributes["wait_phase"] })
@@ -2356,7 +2356,7 @@ class ObservationTest {
                 // from the waiting contract; elapsed time never declares it.
                 val confirmed = observation.submit(end.copy(result = ObservationResult.FAILURE,
                     faultClass = ObservationFailureClass.UNKNOWN)) as ObservationSubmission.Accepted
-                assertNotNull(confirmed.incidentId)
+                assertNotNull(confirmed.association.join().incidentId)
             }
         } finally {
             root.deleteRecursively()
@@ -2642,7 +2642,7 @@ class ObservationTest {
                 assertEquals("PENDING_PERSISTENCE", pending.attachments.single().missingReason)
                 val lost = events.single { it.eventId == missing.eventId }
                 assertEquals(second.eventId, lost.correlation.parentEventId)
-                assertEquals(second.incidentId, lost.incident?.incidentId)
+                assertEquals(second.association.join().incidentId, lost.incident?.incidentId)
                 assertEquals(ObservationResult.UNKNOWN, lost.result)
                 assertEquals("EVIDENCE_QUEUE_PAYLOAD_LIMIT", lost.attachments.single().missingReason)
                 assertEquals(hash, lost.attachments.single().sha256)
@@ -2666,7 +2666,7 @@ class ObservationTest {
                 correlation = scope, cycle = ObservationCycle("private-messages", "root-1",
                     ObservationCyclePhase.DEFERRED))) as ObservationSubmission.Accepted
             val terminals = observation.recent().filter { it.eventType == "incident.round_ended" }
-            assertEquals(setOf(first.incidentId, second.incidentId), terminals.map { it.incident!!.incidentId }.toSet())
+            assertEquals(setOf(first.association.join().incidentId, second.association.join().incidentId), terminals.map { it.incident!!.incidentId }.toSet())
             assertTrue(terminals.all { it.correlation.parentEventId == boundary.eventId &&
                 it.incident!!.finishReason == "ROUND_DEFERRED" })
             assertEquals(listOf(4L, 5L), terminals.map { it.sequence })
@@ -3563,22 +3563,22 @@ class ObservationTest {
         assertTrue(observation.submit(fact("runtime.foundation", ObservationCyclePhase.START, ObservationResult.SUCCESS)).isAccepted())
         val fault = observation.submit(fact("ai.generation", ObservationCyclePhase.STEP, ObservationResult.FAILURE)
             .copy(faultClass = ObservationFailureClass.UNKNOWN)) as ObservationSubmission.Accepted
-        assertNotNull(fault.incidentId)
+        assertNotNull(fault.association.join().incidentId)
         val recovery = observation.submit(fact("conversation.storage", ObservationCyclePhase.STEP,
             ObservationResult.SUCCESS)) as ObservationSubmission.Accepted
-        assertEquals(fault.incidentId, recovery.incidentId)
+        assertEquals(fault.association.join().incidentId, recovery.association.join().incidentId)
         // An unrelated operation may produce normal facts before the explicit
         // closing boundary. The boundary must not move the whole normal tail.
         val unrelated = observation.submit(fact("ocr.host", ObservationCyclePhase.STEP, ObservationResult.SUCCESS)
             .copy(correlation = ObservationCorrelation(runId = "run-1", taskId = "root",
                 generation = 1, transactionId = "other-child"))) as ObservationSubmission.Accepted
-        assertNull(unrelated.incidentId)
+        assertNull(unrelated.association.join().incidentId)
         val boundary = observation.submit(fact("runtime.foundation", ObservationCyclePhase.STEP,
             ObservationResult.SUCCESS).copy(eventType = "CHILD_RESULT_CONSUMED",
             correlation = ObservationCorrelation(runId = "run-1", taskId = "root", generation = 1,
                 transactionId = "child"), attributes = mapOf("fault_boundary" to "TRANSACTION_ENDED",
                 "child_result_status" to "COMPLETED"))) as ObservationSubmission.Accepted
-        assertNull(boundary.incidentId)
+        assertNull(boundary.association.join().incidentId)
         val ordinary = (1..20).map { index ->
             observation.submit(fact("ocr.host", ObservationCyclePhase.STEP, ObservationResult.SUCCESS)
                 .copy(message = "normal after fault $index")) as ObservationSubmission.Accepted
@@ -3595,10 +3595,10 @@ class ObservationTest {
                     transactionId = "child", parentEventId = fault.eventId),
                 attachments = listOf(ObservationAttachment("screenshot", "screenshot.jpg", "image/jpeg", 0,
                     availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "PLATFORM_ERROR")))) as ObservationSubmission.Accepted
-        assertNull(late.incidentId)
+        assertNull(late.association.join().incidentId)
         val complete = observation.submit(fact("runtime.foundation", ObservationCyclePhase.COMPLETE,
             ObservationResult.SUCCESS)) as ObservationSubmission.Accepted
-        assertTrue((ordinary + payload + complete).all { it.incidentId == null })
+        assertTrue((ordinary + payload + complete).all { it.association.join().incidentId == null })
         observation.close()
         assertTrue(observation.awaitTermination())
         val session = File(root, "sessions").listFiles()!!.single()
@@ -3615,7 +3615,7 @@ class ObservationTest {
             .flatMap { it.readLines().map(ObservationCodec::decode) }
         assertTrue(archiveEvents.any { it.eventId == boundary.eventId })
         val lateEvent = archiveEvents.single { it.eventId == late.eventId }
-        assertEquals(fault.incidentId, lateEvent.incident?.incidentId)
+        assertEquals(fault.association.join().incidentId, lateEvent.incident?.incidentId)
         assertEquals(ObservationIncidentState.ENDED, lateEvent.incident?.state)
         assertEquals("TRANSACTION_COMPLETED", lateEvent.incident?.finishReason)
         val normalEvents = files.filter { it.parentFile.name == "normal" }
@@ -3966,11 +3966,11 @@ class ObservationTest {
             ObservationFaultScene(nodeReason = "BUSY", screenshotReason = "BUSY")
         }
         val failed = observation.submit(ordinaryFailure, request) as ObservationSubmission.Accepted
-        assertNull(failed.incidentId)
-        assertFalse(failed.captureScene)
+        assertNull(failed.association.join().incidentId)
+        assertFalse(failed.association.join().captureScene)
         val unknown = observation.submit(record("ordinary unknown", ObservationLevel.ERROR)
             .copy(result = ObservationResult.UNKNOWN)) as ObservationSubmission.Accepted
-        assertNull(unknown.incidentId)
+        assertNull(unknown.association.join().incidentId)
         assertEquals(0L, calls.get())
         observation.close()
         assertTrue(observation.awaitTermination())
@@ -3999,41 +3999,41 @@ class ObservationTest {
             repeat(4) { index ->
                 val correlation = base.copy(actionId = "action-${index + 1}", pageIdentity = "page-${index + 12}")
                 val guard = observation.submit(failure.copy(correlation = correlation)) as ObservationSubmission.Accepted
-                if (index == 0) incidentId = guard.incidentId
+                if (index == 0) incidentId = guard.association.join().incidentId
                 assertNotNull(incidentId)
-                assertEquals(incidentId, guard.incidentId)
-                assertEquals(index < 2, guard.captureScene)
+                assertEquals(incidentId, guard.association.join().incidentId)
+                assertEquals(index < 2, guard.association.join().captureScene)
                 val outcome = observation.submit(failure.copy(eventType = "ACTION_RESULT", reason = "NOT_DISPATCHED",
                     correlation = correlation.copy(requestId = "result-scope", parentEventId = guard.eventId),
                     faultClass = null,
                     exception = ObservationException("runtime.page_fault", "NOT_DISPATCHED",
                         ObservationFailureClass.UNKNOWN, "ACTION_RESULT"))) as ObservationSubmission.Accepted
-                assertEquals(incidentId, outcome.incidentId)
+                assertEquals(incidentId, outcome.association.join().incidentId)
                 assertEquals(guard.eventId, observation.recent().last().correlation.parentEventId)
-                assertFalse(outcome.captureScene)
+                assertFalse(outcome.association.join().captureScene)
                 assertEquals(index + 1, observation.recent().last().incident!!.occurrenceCount)
             }
             val changed = observation.submit(failure.copy(correlation = base.copy(actionId = "action-new"),
                 attributes = failure.attributes + ("window_revision" to "32"))) as ObservationSubmission.Accepted
-            assertEquals(incidentId, changed.incidentId)
+            assertEquals(incidentId, changed.association.join().incidentId)
             val withoutContinuity = failure.copy(attributes = failure.attributes - "fault_series")
             val firstIndependent = observation.submit(withoutContinuity) as ObservationSubmission.Accepted
             val secondIndependent = observation.submit(withoutContinuity.copy(
                 correlation = base.copy(actionId = "independent-action"))) as ObservationSubmission.Accepted
-            assertNotEquals(firstIndependent.incidentId, secondIndependent.incidentId)
+            assertNotEquals(firstIndependent.association.join().incidentId, secondIndependent.association.join().incidentId)
             val other = observation.submit(failure.copy(correlation = base.copy(actionId = "action-other",
                 taskId = "task-2", transactionId = "transaction-2"))) as ObservationSubmission.Accepted
-            assertNotEquals(incidentId, other.incidentId)
+            assertNotEquals(incidentId, other.association.join().incidentId)
             val unpaired = observation.submit(failure.copy(eventType = "ACTION_RESULT", reason = "NOT_DISPATCHED",
                 correlation = base.copy(actionId = "action-unpaired", requestId = "result-scope"), faultClass = null,
                 exception = ObservationException("runtime.page_fault", "NOT_DISPATCHED",
                     ObservationFailureClass.UNKNOWN, "ACTION_RESULT"))) as ObservationSubmission.Accepted
-            assertNull(unpaired.incidentId)
+            assertNull(unpaired.association.join().incidentId)
             assertNull(observation.recent().last().correlation.parentEventId)
             val sameActionWithoutExplicitLink = observation.submit(failure.copy(
                 eventType = "ACTION_RESULT", reason = "NOT_DISPATCHED", faultClass = null,
                 correlation = base.copy(requestId = "ordinary-result"))) as ObservationSubmission.Accepted
-            assertNull(sameActionWithoutExplicitLink.incidentId)
+            assertNull(sameActionWithoutExplicitLink.association.join().incidentId)
             assertNull(observation.recent().last().correlation.parentEventId)
         }
         root.deleteRecursively()
@@ -4057,9 +4057,9 @@ class ObservationTest {
             assertEquals(999, last.repeat!!.count)
             assertTrue(observation.recent().any { it.incident?.occurrenceCount == 1 })
             val changed = observation.submit(failure.copy(reason = "OTHER_ERROR")) as ObservationSubmission.Accepted
-            assertNotEquals(last.incident!!.incidentId, changed.incidentId)
+            assertNotEquals(last.incident!!.incidentId, changed.association.join().incidentId)
             val unrelated = observation.submit(failure.copy(correlation = ObservationCorrelation(requestId = "request-2"))) as ObservationSubmission.Accepted
-            assertNotEquals(last.incident!!.incidentId, unrelated.incidentId)
+            assertNotEquals(last.incident!!.incidentId, unrelated.association.join().incidentId)
             assertEquals(2002L, observation.stats().accepted)
             assertEquals(0L, observation.stats().queueDrops)
         }
@@ -4249,13 +4249,13 @@ class ObservationTest {
             val first = submit(failure)
             val repeated = submit(failure.copy(correlation = scope.copy(pageIdentity = "page-11"),
                 attributes = failure.attributes + ("window_revision" to "11")))
-            assertEquals(first.incidentId, repeated.incidentId)
+            assertEquals(first.association.join().incidentId, repeated.association.join().incidentId)
             assertEquals(2, observation.recent().last().incident!!.occurrenceCount)
             val other = submit(failure.copy(correlation = scope.copy(transactionId = "child-2")))
             val business = submit(failure.copy(eventType = "PAGE_FAULT", reason = "SEND_NOT_CONFIRMED",
                 attributes = platform, correlation = scope))
-            assertNotEquals(first.incidentId, other.incidentId)
-            assertNotEquals(first.incidentId, business.incidentId)
+            assertNotEquals(first.association.join().incidentId, other.association.join().incidentId)
+            assertNotEquals(first.association.join().incidentId, business.association.join().incidentId)
             val ordinary = record("page refreshed").copy(component = "runtime.foundation",
                 eventType = "PAGE_AVAILABLE", correlation = scope, attributes = platform)
             submit(ordinary)
@@ -4266,32 +4266,32 @@ class ObservationTest {
             assertTrue(observation.recent().none { it.eventType == "incident.scope_ended" })
             val boundary = submit(recovered)
             val ended = observation.recent().single { it.eventType == "incident.scope_ended" }
-            assertEquals(first.incidentId, ended.incident!!.incidentId)
+            assertEquals(first.association.join().incidentId, ended.incident!!.incidentId)
             assertEquals(ObservationIncidentState.ENDED, ended.incident.state)
             assertEquals("SOURCE_RECOVERED", ended.incident.finishReason)
             assertEquals(boundary.eventId, ended.correlation.parentEventId)
             val next = submit(failure)
-            assertNotEquals(first.incidentId, next.incidentId)
+            assertNotEquals(first.association.join().incidentId, next.association.join().incidentId)
             val late = submit(record("late capture", ObservationLevel.WARN).copy(
                 component = "runtime.foundation", eventType = "PAGE_FAULT_SCENE",
                 result = ObservationResult.UNKNOWN, correlation = scope.copy(parentEventId = first.eventId)))
-            assertNull(late.incidentId)
+            assertNull(late.association.join().incidentId)
             val lateEvent = observation.recent().last()
-            assertEquals(first.incidentId, lateEvent.incident!!.incidentId)
+            assertEquals(first.association.join().incidentId, lateEvent.incident!!.incidentId)
             assertEquals(ObservationIncidentState.ENDED, lateEvent.incident.state)
             assertEquals("SOURCE_RECOVERED", lateEvent.incident.finishReason)
             submit(record("child ended").copy(component = "runtime.foundation", eventType = "CHILD_RESULT_CONSUMED",
                 correlation = scope, result = ObservationResult.FAILURE,
                 attributes = mapOf("fault_boundary" to "TRANSACTION_ENDED", "child_result_status" to "FAILED")))
             val terminals = observation.recent().filter { it.eventType == "incident.scope_ended" }
-            assertEquals(setOf(first.incidentId, next.incidentId, business.incidentId), terminals.map { it.incident!!.incidentId }.toSet())
-            assertTrue(terminals.filter { it.incident!!.incidentId != first.incidentId }
+            assertEquals(setOf(first.association.join().incidentId, next.association.join().incidentId, business.association.join().incidentId), terminals.map { it.incident!!.incidentId }.toSet())
+            assertTrue(terminals.filter { it.incident!!.incidentId != first.association.join().incidentId }
                 .all { it.incident!!.finishReason == "TRANSACTION_FAILED" })
-            assertFalse(terminals.any { it.incident!!.incidentId == other.incidentId })
+            assertFalse(terminals.any { it.incident!!.incidentId == other.association.join().incidentId })
             val round = submit(record("round ended").copy(correlation = scope.copy(transactionId = "root-tx"),
                 cycle = ObservationCycle("private-messages", "root-1", ObservationCyclePhase.DEFERRED)))
             val last = observation.recent().last()
-            assertEquals(other.incidentId, last.incident!!.incidentId)
+            assertEquals(other.association.join().incidentId, last.incident!!.incidentId)
             assertEquals("ROUND_DEFERRED", last.incident.finishReason)
             assertEquals(round.eventId, last.correlation.parentEventId)
         }
@@ -4310,8 +4310,8 @@ class ObservationTest {
                 exception = ObservationException("runtime.page_fault", "PAGE_MATCH_UNCONFIRMED",
                     ObservationFailureClass.UNKNOWN, "PAGE_FAULT"))
             val fault = observation.submit(failure) as ObservationSubmission.Accepted
-            val incidentId = requireNotNull(fault.incidentId)
-            assertTrue(fault.captureScene)
+            val incidentId = requireNotNull(fault.association.join().incidentId)
+            assertTrue(fault.association.join().captureScene)
             val result = record("scene", ObservationLevel.WARN).copy(correlation = correlation.copy(parentEventId = fault.eventId),
                 result = ObservationResult.UNKNOWN,
                 attachments = listOf(ObservationAttachment("screenshot", "screenshot.jpg", "image/jpeg", 0,
@@ -4327,24 +4327,24 @@ class ObservationTest {
             assertEquals(ObservationResult.UNKNOWN, event.result)
             assertEquals(AttachmentAvailability.NOT_AVAILABLE, event.attachments.single().availability)
             assertEquals("STALE", event.attachments.single().missingReason)
-            assertEquals(incidentId, accepted.incidentId)
+            assertEquals(incidentId, accepted.association.join().incidentId)
             val repeat = observation.submit(failure) as ObservationSubmission.Accepted
-            assertEquals(incidentId, repeat.incidentId)
-            assertTrue(repeat.captureScene)
+            assertEquals(incidentId, repeat.association.join().incidentId)
+            assertTrue(repeat.association.join().captureScene)
             assertEquals(2, observation.recent().last().incident!!.occurrenceCount)
             val recovery = observation.submit(record("recheck").copy(correlation = base)) as ObservationSubmission.Accepted
-            assertEquals(incidentId, recovery.incidentId)
+            assertEquals(incidentId, recovery.association.join().incidentId)
             val next = observation.submit(failure.copy(correlation = base.copy(requestId = "fault-scope-2"))) as ObservationSubmission.Accepted
-            assertNotNull(next.incidentId)
-            assertNotEquals(incidentId, next.incidentId)
+            assertNotNull(next.association.join().incidentId)
+            assertNotEquals(incidentId, next.association.join().incidentId)
             val boundary = observation.submit(record("round deferred").copy(correlation = base,
                 cycle = ObservationCycle("private-messages", "task-1", ObservationCyclePhase.DEFERRED))) as ObservationSubmission.Accepted
             val endings = observation.recent().filter { it.eventType == "incident.round_ended" }
-            assertEquals(setOf(incidentId, next.incidentId), endings.map { it.incident!!.incidentId }.toSet())
+            assertEquals(setOf(incidentId, next.association.join().incidentId), endings.map { it.incident!!.incidentId }.toSet())
             assertTrue(endings.all { it.correlation.parentEventId == boundary.eventId &&
                 it.incident?.finishReason == "ROUND_DEFERRED" })
             val later = observation.submit(failure) as ObservationSubmission.Accepted
-            assertNotEquals(incidentId, later.incidentId)
+            assertNotEquals(incidentId, later.association.join().incidentId)
         }
         root.deleteRecursively()
     }

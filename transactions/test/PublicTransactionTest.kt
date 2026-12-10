@@ -333,6 +333,9 @@ class PublicTransactionTest {
         assertTrue(changed.anchors.isNotEmpty())
         assertTrue(original.anchors.intersect(changed.anchors).isEmpty())
         assertTrue(changed.matchesMessageTarget("目标", original.windowId))
+        val scrolled = checkNotNull(chatSurface(chat(true, text = "历史消息")))
+        assertTrue(scrolled.matchesMessageTarget("目标", original.windowId))
+        assertFalse(scrolled.atLatest) // same contact is not proof of latest content
         assertFalse(changed.matchesOrigin("目标", 2, original.anchors))
         assertFalse(surface.matchesMessageTarget("目标", 2))
         assertFalse(surface.matchesMessageTarget("另一个人", 1))

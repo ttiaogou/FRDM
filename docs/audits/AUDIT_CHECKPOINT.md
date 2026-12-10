@@ -1,5 +1,13 @@
 # Main 检查点
 
+## P1-03C-2｜接收凭据与内部关联结果契约、运行组合反证（CI_PENDING / BLOCKED）
+
+- 上一候选 `fe9e647d505d940a8082dc6cd96a458d495160ac` CI 48645882238 success；P1-04 源码反证：运行层 factLocked 持权威锁同步调用宿主 Observation.submit，仍同步计算 Incident 签名、关联和 finishBoundary。此前测试只覆盖两个观测生产者，不覆盖业务权威锁；P1-04 V06/V07 未通过，设备 NOT_RUN，不核销。以最新 Main `ee3e966bb49307957faed92f1215d3ec2957a835` 为整合树，保留 R1–R5 公共消息事务全部变更及原测试登记。
+- 用户批准方案 A。唯一公开 Accepted 回执仅含事件ID、序号，观测内部 association completion 独立承载真实 Incident 身份和取证判定；原证据线程在编码/释放资源后消费该结果，全部 B05 原关联断言改为显式检查原同一真实关联结果，不删断言、不新增公开写入入口。不新增线程、队列或生产文件。本批关联完成仍为同步完成的 future，尚未把关联迁移至后台，不能当作非阻塞完成。
+- 新增 app 组合测试 RuntimeObservationContractTest（唯一主归属 B05，关联 A03/A05/A09）：实际 PublicRuntimeImpl + 实际 Observation 实例、真实 PAGE_UNAVAILABLE/PLATFORM_ERROR 源事实；仅平台 Gateway 与最小记录转换用夹具。用反射在 JVM 测试内阻塞原 Incident active 查找，避免为测试增加生产接口或换掉真实关联算法。要求在解除关联阻塞前，用户停止、重新启动、新代次自动业务执行均完成，真实事实接收且无丢弃。原实现预期 RED，未执行前 CI_PENDING；不能以测试通过替代源调用链核查。
+- 下一迁移边界：原事件队列接收已验证、脱离源可变对象的原始事实；原事件写线程成为唯一 Incident 处理者，接收与最终关联/拒收独立。源序号需保持统一源端顺序，合成终止事件拥有不冲突的同边界顺序（不能篡改源身份或把编号空隙冒充丢事件）；重复累计必须以真实接受次数计算而非序号差；正常节点独立编码/写盘不等关联，待确认故障的相关节点与导出前缀必须按原证据归属保护。现行 freezeLateNode、makeNodeRoom、purgeExported、finishBoundary、重复累计和拒收证据需等效迁移。禁止平行同步旁路、附加调度器或额外队列。本批只完成回执契约与最终验收反证准备，迁移尚未完成；Main 不写入。
+
+
 ## P1-03C-1｜真实 Incident 签名计算脱离事件监视器（修复候选 / CI_PENDING）
 
 - 用户批准方案 A（内部序号和回执允许收敛，不增加队列或线程）。RED 788d9197551dfa769967fdd8db504836fffa591d CI 48642894967：job 149496997152 中 97 项观测测试仅 sourceStopDoesNotWaitForUnrelatedIncidentPreparation 失败（ObservationTest.kt:1003）；架构及 app/OCR 构建均通过。保留原失败测试及所有断言，不更改测试夹具。
@@ -23,6 +31,16 @@
 - P1-01 RED 8e381967e04154177c7d01f57c3b4a97da01572b，CI 48635574314 仅新增非阻塞回归失败；P1-02 0752fe548948919ff0c9e2ca2410741cd12923ce，CI 48636771173 success。本次以 Main b14627ded6c42059cb5c490286135551d3e27013 为整合树基准，合并前者历史并原位迁移墙钟/导出文件检查锁范围及新增停止事实回归；完整保留 Main OBS-01～06 已退役计时器、源等待事实、节点载荷治理及原测试归属，不恢复已退役阈值夹具。
 - 现有唯一 Codec 事件字段表派生保守 JSON 字节上界；可证明小于原16KiB限额的事实不在提交线程序列化，由原事件写线程编码，界限不确定时保留原精确大小拒收及编码结果，不改事件格式、容量或接受语义。原 Incident 处理跳过无可关联对象的普通事实及非终止边界扫描，保留故障触发、真实序号、Incident身份、原子关联和归档边界。新增 B05 deferredEncodingPreservesExactEventSizeAdmission 检查普通、保守上界超限但真实合法、真实转义超限三种路径。保持原线程数、队列、模块、接口和业务安全规则。
 - P1-03 未闭合：需要同步返回的真实 Accepted.incidentId/sequence 及 finishBoundary 关联仍在原锁下；不能宣称 Incident 全部异步化或高压下业务彻底非阻塞。后续应先确定接收与关联完成的独立契约，不通过假 Accepted、丢弃、旁路队列或额外线程规避。候选 CI_PENDING，设备 NOT_RUN；临时工作流只限验证分支，不合入 Main。
+
+## 公共消息事务 R1–R5 联合候选（CI_PENDING / 设备 NOT_RUN）
+
+- 首次联合 CI48645557401（候选 a81a77b01f4dafccaa5ed954b8b07b79afc91f2c）：架构、主程序/OCR APK 构建成功，B01 测试编译失败：PrivateMessagesBusinessTest.kt:354 错将 SessionSelection.unreadCount 引用在 Decision.Select。仅改为实际 Traversal.selection 的 SessionSelection 并同时断言其原 replyTaskId、原未读数量；保留原断言、全部生产代码和 Main 并行成果。修正候选仍为相对 Main 单提交，完整联合 CI_PENDING，设备 NOT_RUN。
+- 施工基线 `a50c8c86386c2fbadbfa2279e8b81bf7337d7dc5`；R5 最新 Main `b14627ded6c42059cb5c490286135551d3e27013`，专项施工 HEAD `5cc0394b465d5f5520743ac5b08a3c42b8138164`。P1–P4 原结果继承；本次 Main OBS-01 等新增观测实现、测试与台账全部保留，唯一文件重叠为测试登记，按 Main 原条目追加 A03 一个既有新增用例。R1–R4 独立 CI 48636252784、48638003531、48640982772、48642108741、48643646747 success；R2 首次 CI48640038745 的 B06 失败系测试使用旧重启前内存实例，仅修正夹具并强化跨作用域断言。
+- R1：实际 frame 各次拒绝、OCR 调用/复用原因、历史对齐/数据复用按原事务/任务/页面/采样关联记录；仅被动普通事实，不增加故障触发或业务门禁。原报告草稿保存后 BEFORE_INPUT_UNAVAILABLE 的唯一内部拒绝源未直接证实，原始设备 ZIP 本会话未取得；三轮拒绝及撤权受控回归不等同设备复现。
+- R2/R3：数据与操作证据分离；已准入的消息在实际新鲜有序证据、保存链和唯一末项一致时直接复用，不完整枚举历史对齐；部分文字 OCR 复用须原数据准入、同归属、结构/区域及精确像素、无执行故障，保留原覆盖等级；未准入、像素/作用域变化、失败及独立回执继续必要识别。原完整帧复用、发送前真实控制、写前预约、双独立回执及未知只读保留。只在回执阶段计算出站换行确认，无 OCR 候选不启动识别计时。不得以同树代替像素或语义证据。实际设备 OCR、采集与耗时计数待验。
+- R4：原 FAILED 草稿经直接历史入口或 enqueue 绑定的原任务别名统一按原基线/投影、授权、认领和分段恢复；不重复 AI，不新建回复任务，缺草稿不再先采集；原输入前缀、已确认段、未知派发、持久化及真实父结果消费保留。A03 originalDraftResumesThroughActualWorkerAndParentReceiptAfterRestart 用实际数据所有者、运行代次、worker、输入和父回调，JVM平台/存储替身，不是物理发送或加密设备证明；R5 同一用例覆盖 includeHistory true/false。
+- R5-01/02：实际 app 组装共用 createConversationTransaction/createMessageTransaction；私聊 Generated(count,true,preview)，招呼 Generated(count,false,preview)，均以 replyTaskId ?: taskId 接续；私聊保留原下至上未读和到顶历史补查，招呼保留正常顺序、完成/无回复差异和轮次CAS核销；不变更两个主业务生产源码。动态、附近仅调用既有共享详情/运行/识别能力，不走消息事务。旧分支中直接 FAILED 与别名普通 claim 的分叉已合一，旧部分投影一律复认及非回执换行计算条件退役。保留单一 frame、reconcileLatest、OCR 和发送入口，无兼容旁路。
+- 验收矩阵：V01–04/V08/V10：A04 MessageParserTest.completeOcrReuseRequiresExactFreshPixelsAndScope、A03 generationUsesCurrentAuthorizationNotCurrentConversationPage、changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend、PublicTransactionTest.chatIdentityIsIndependentOfComposerAndActualLatestEvidence、B06 latestLocalIdentityUsesOrderedOverlapAndRejectsAmbiguousRepeatedContent；V05/06：原编辑器/按钮与运行层授权/页面回归；V07/V09/V12/13：A03 原草稿恢复组合、B06 preparedDraftSurvivesKnownPageFailureAndRestartWithoutAnotherGeneration、failedDraftWriteDoesNotReportPreparedOrPermitUnstoredDispatch、preDispatchFailureDoesNotRestartModelOrCompleteWithoutReceipt、原回执与前缀测试，AI原网络/响应测试继承；V11 原固定、非文本及无草稿合同保持；V14 B01 historyStartsOnlyAfterOrdinaryTopAndCanSelectAnAlreadyReadVisit 原别名断言、B02 normalTraversalRestoresReadVisitWithoutPrioritySearchOrDuplicateSend 增加父级原任务计数回归，分别与 A03 组合测试支撑，非两主业务完整真机或单一端到端重放。V15 联合全仓CI_PENDING；V16 设备 NOT_RUN。无新增规范、生产文件、持久化格式或调度/补偿。联合候选相对 Main 单正式提交，验证工作流只在独立验证分支；最终 CI 成功且用户明确授权后才更新 Main，不核销。
 
 ## 本轮 OBS-01 等待阈值完整退役候选（独立 CI_PASS / 设备 NOT_RUN）
 - 基线 `33a5ae1920aee5bc2964adac76089b8230d5fc20`，继承其观测测试同步修正；此前 Main `82232faf3f1a0733eea8309e9faccd5db63bd264` CI48615528106 success。本轮不改规范、正式 workflow、业务执行超时、业务流程、节点编码、容量或附件与隐私机制。删除观测内部等待定时器、兜底计时、主动异常事件及迟发指标；原源端等待身份、真实耗时与 UNKNOWN 上下文保留；只拒绝新 `WAIT_OBSERVATION_THRESHOLD` 提交，历史 v1/v2 记录及归档语义、原归档键兼容保留。

@@ -319,8 +319,16 @@ class MessageParserTest {
     }
 
     @Test fun completeOcrReuseRequiresExactFreshPixelsAndScope() {
-        val first = MessageParser.parse(page(listOf(row(text = null))))
+        // Synthetic non-message decoration removal: the node tree and revision change,
+        // while the message row remains the same. Pixels still require their own proof.
+        val decoration = node("easteregg_view", ScreenBounds(900, 10, 980, 70),
+            "android.widget.ImageView")
+        val first = MessageParser.parse(page(listOf(row(text = null)), extra = listOf(decoration)))
         val fresh = MessageParser.parse(page(listOf(row(text = null)), version = 2))
+        assertNotEquals(first.id.revision, fresh.id.revision)
+        assertEquals(first.id.windowId, fresh.id.windowId)
+        assertEquals(first.rows.single().visualIdentity, fresh.rows.single().visualIdentity)
+        assertEquals(first.rows.single().ocrRegion, fresh.rows.single().ocrRegion)
         val image = pixels()
         val fingerprint = MessageVisualOcr.cropDigest(image, true)
         val result = ContentSeparation.project(image, listOf(line("你好", ScreenBounds(4, 4, 70, 20))))
@@ -328,25 +336,32 @@ class MessageParserTest {
         fun previous(candidate: MessageRow = recognized, id: MessageObservationId = first.id) =
             MessageObservation(id, true, ObservationStatus.COMPLETE, first.listBounds,
                 listOf(candidate), OcrBatchStatus.COMPLETE)
+        val reasons = mutableListOf<String>()
         fun reuse(old: MessageObservation? = previous(), hash: String = fingerprint,
                   current: MessageObservation = fresh) =
-            MessageVisualOcr.reusableProjection(current, current.rows.single(), old, hash)
+            MessageVisualOcr.reusableProjection(current, current.rows.single(), old, hash) { reasons += it }
 
         val reused = checkNotNull(reuse())
+        assertTrue(reasons.isEmpty())
         assertEquals("你好", reused.text)
         assertSame(result.evidence, reused.evidence)
         assertEquals(ProjectionStatus.COMPLETE, reused.status)
         assertNull(reuse(null))
+        assertEquals("OCR_REUSE_NO_PREVIOUS", reasons.last())
         assertNull(reuse(current = first))
+        assertEquals("OCR_REUSE_NOT_NEWER", reasons.last())
         val changed = ContentSeparation.Pixels(image.width, image.height, image.values.copyOf().also {
             it[it.lastIndex] = 0xff000000.toInt()
         })
         assertNull(reuse(hash = MessageVisualOcr.cropDigest(changed, true)))
+        assertEquals("OCR_REUSE_PIXELS_CHANGED", reasons.last())
         assertNull(reuse(hash = MessageVisualOcr.cropDigest(image, false)))
+        assertEquals("OCR_REUSE_PIXELS_CHANGED", reasons.last())
         assertNull(reuse(hash = MessageVisualOcr.cropDigest(pixels(w = 40, h = 80), true)))
         for (id in listOf(first.id.copy(generation = 9), first.id.copy(connection = 9),
             first.id.copy(configuration = 9), first.id.copy(windowId = 9))) {
             assertNull(reuse(previous(id = id)))
+            assertEquals("OCR_REUSE_SCOPE_CHANGED", reasons.last())
         }
         val moved = MessageParser.parse(page(listOf(row(y = 220, text = null)), version = 2))
         assertNull(reuse(current = moved))
@@ -359,6 +374,39 @@ class MessageParserTest {
         val partial = MessageVisualOcr.update(first.rows.single(),
             ContentSeparation.project(image, listOf(line("😊你好", ScreenBounds(4, 4, 70, 20)))), fingerprint)
         assertNull(reuse(previous(partial)))
+        assertEquals("OCR_REUSE_PROJECTION_INCOMPLETE", reasons.last())
+        assertEquals(ProjectionStatus.PARTIAL, partial.projectionStatus)
+        assertNotNull(partial.textProjection)
+        val partialEvidence = checkNotNull(partial.ocrEvidence)
+        assertNull(partialEvidence.executionFailure)
+        val admitted = setOf(partial.rowIndex)
+        var recognitionCalls = 0
+        fun project(old: MessageObservation?, hash: String, allowed: Set<Int> = admitted) =
+            MessageVisualOcr.projectCurrent(fresh, fresh.rows.single(), old, hash, allowed,
+                onFact = { reasons += it }) {
+                recognitionCalls++
+                result
+            }
+
+        // Actual production branch: no recognizer invocation when the
+        // independently captured current pixels and admitted row still agree.
+        val same = project(previous(partial), fingerprint)
+        assertEquals(0, recognitionCalls)
+        assertEquals("OCR_REUSED_PARTIAL", reasons.last())
+        assertEquals(partial.rawText, same.raw)
+        assertEquals(partial.textProjection, same.text)
+        assertEquals(partial.quality, same.quality)
+        assertEquals(ProjectionStatus.PARTIAL, same.status)
+        assertSame(partialEvidence, same.evidence)
+        assertSame(result, project(previous(partial), MessageVisualOcr.cropDigest(changed, true)))
+        assertEquals(1, recognitionCalls)
+        assertSame(result, project(previous(partial), fingerprint, emptySet()))
+        assertEquals(2, recognitionCalls)
+        assertSame(result, project(previous(unresolved), fingerprint))
+        assertEquals(3, recognitionCalls)
+        // Independent receipt samples do not inherit the previous projection.
+        assertSame(result, project(null, fingerprint, emptySet()))
+        assertEquals(4, recognitionCalls)
     }
 
     @Test fun ocrLineGeometryAndTokenReconstructionAreRequired() {

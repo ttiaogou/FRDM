@@ -39,12 +39,18 @@ enum class ObservationRejectReason {
 }
 
 sealed class ObservationSubmission {
-    data class Accepted(
+    /** Receipt for the source fact only. Incident resolution is observer-owned. */
+    class Accepted internal constructor(
         val eventId: String,
         val sequence: Long,
+        internal val association: CompletableFuture<Association>
+    ) : ObservationSubmission()
+
+    /** Separate internal completion; never a result required by a business producer. */
+    internal data class Association(
         val incidentId: String? = null,
         val captureScene: Boolean = false
-    ) : ObservationSubmission()
+    )
 
     data class Rejected(
         val reason: ObservationRejectReason
@@ -378,7 +384,7 @@ class Observation internal constructor(
                 attributes["trigger_rejection"] = (submission as ObservationSubmission.Rejected).reason.name
                 attributes["trigger_type"] = original.eventType
             }
-            accepted?.incidentId?.let { attributes["scene_incident_id"] = it }
+            accepted?.association?.join()?.incidentId?.let { attributes["scene_incident_id"] = it }
             val saved = pipeline.submit(ObservationRecord(
                 if (complete) ObservationLevel.INFO else ObservationLevel.WARN,
                 original.component, if (prePreserved) "PAGE_PREPRESERVED_SCENE" else "PAGE_FAULT_SCENE",

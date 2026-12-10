@@ -32,6 +32,7 @@ import java.util.ArrayDeque
 import java.util.UUID
 import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -309,7 +310,8 @@ internal class ObservationPipeline(
                     nodePending = PendingNode(event, nodeEvidence)
                     sequence = nextSequence
                     accepted++
-                    return ObservationSubmission.Accepted(eventId, nextSequence)
+                    return ObservationSubmission.Accepted(eventId, nextSequence,
+                        CompletableFuture.completedFuture(ObservationSubmission.Association()))
                 }
                 if (authorizedFaultEvidence && originalContentSize > contentSize) sceneProcessingDrops.incrementAndGet()
                 val pending = Pending(
@@ -345,8 +347,10 @@ internal class ObservationPipeline(
                 queueHighWater = maxOf(queueHighWater, queue.size)
                 ObservationSubmission.Accepted(
                     event.eventId, event.sequence,
-                    event.incident?.takeIf { it.state == com.freedom.observation.event.ObservationIncidentState.OPEN }?.incidentId,
-                    preparedIncident.captureScene || (captureRequested && nature == ObservationNature.FAULT)
+                    CompletableFuture.completedFuture(ObservationSubmission.Association(
+                        event.incident?.takeIf { it.state == com.freedom.observation.event.ObservationIncidentState.OPEN }?.incidentId,
+                        preparedIncident.captureScene || (captureRequested && nature == ObservationNature.FAULT)
+                    ))
                 )
             }
         } catch (_: Exception) {

@@ -185,7 +185,9 @@ class LatestObservation internal constructor(
     rows: List<MessageEvidence>,
     context: List<ContextMessage>,
     val existingContact: Boolean,
-    replyRows: List<MessageEvidence> = emptyList()
+    replyRows: List<MessageEvidence> = emptyList(),
+    /** The data owner proved the admitted result still applies to this continuation. */
+    val reused: Boolean = false
 ) {
     val rows = immutable(rows)
     val context = immutable(context)

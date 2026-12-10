@@ -446,6 +446,27 @@ class GreetingListTest {
         restarted.run()
         check(restarted.selected == listOf("用户1", "用户2"))
         check(memory.sent.size == 2 && memory.saved.isEmpty() && memory.checkpoint == null)
+
+        // At the real root/child contract, a deferred visit can later return
+        // SENT for its canonical original task. Account exactly once and clear
+        // the original visit, not a fabricated second task.
+        val pending = RoundMemory()
+        val deferred = RoundHarness(GreetingSettings(roundLimit = 1),
+            listOf(viewport(1, 1, false)), failed = setOf("用户1"), data = pending)
+        deferred.step()
+        deferred.step()
+        check(pending.sent.isEmpty() && pending.saved.size == 1)
+        check(GreetingRound.restore(checkNotNull(pending.checkpoint)).count == 0)
+        val original = pending.saved.single().copy(replyTaskId = "original-reply")
+        pending.saved[0] = original
+        val recovered = RoundHarness(GreetingSettings(roundLimit = 1),
+            listOf(viewport(1, 1, false, read = setOf(1))), data = pending)
+        recovered.step()
+        recovered.step()
+        check(pending.sent == setOf("original-reply") && pending.saved.isEmpty())
+        check(GreetingRound.restore(checkNotNull(pending.checkpoint)).count == 1)
+        recovered.run()
+        check(recovered.selected == listOf("用户1") && pending.checkpoint == null)
     }
 
     @Test fun durableCountLostAcknowledgementReloadsWithoutOpeningAnotherConversation() {

@@ -200,14 +200,37 @@ class FreedomApplication : Application() {
     private fun messageTransaction(target: MessageTarget): MessageTransaction =
         createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->
             val source = Observation.forProcess(File(filesDir, "observation"))
-            val successful = fact.outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)
+            val outcome = fact.outcome
+            if (outcome == null) {
+                val attributes = mutableMapOf<String, String>()
+                fact.framePhase?.let { attributes["frame_phase"] = it }
+                fact.frameAttempt?.let { attributes["frame_attempt"] = it.toString() }
+                fact.receiptSample?.let { attributes["receipt_sample"] = it.toString() }
+                fact.rowIndex?.let { attributes["row_index"] = it.toString() }
+                source?.submit(ObservationRecord(
+                    ObservationLevel.INFO, "message.transaction", "FRAME_EVIDENCE",
+                    if (fact.reason in setOf("FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED", "FRAME_MESSAGES_ALIGNED",
+                        "OCR_REUSED", "OCR_REUSED_PARTIAL"))
+                        ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
+                    reason = fact.reason,
+                    correlation = ObservationCorrelation(
+                        runId = "run-${fact.generation}", generation = fact.generation, taskId = fact.taskDigest,
+                        transactionId = fact.transactionId, pageIdentity = fact.pageVersion?.let { "page-$it" },
+                        windowIdentity = fact.windowId?.let { "window-$it" }
+                    ),
+                    attributes = attributes, nonSensitiveContentConfirmed = true,
+                    nonFaultNature = ObservationNature.NORMAL
+                ).inRound(fact.diagnosticScope))
+                return@createMessageTransaction
+            }
+            val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)
             source?.submit(ObservationRecord(
                     when {
                         successful -> ObservationLevel.INFO
                         fact.outcome == MessageOutcome.SEND_UNKNOWN -> ObservationLevel.ERROR
                         else -> ObservationLevel.WARN
                     },
-                    "message.transaction", fact.outcome.name,
+                    "message.transaction", outcome.name,
                     when {
                         successful -> ObservationResult.SUCCESS
                         fact.outcome == MessageOutcome.CANCELLED -> ObservationResult.CANCELLED
