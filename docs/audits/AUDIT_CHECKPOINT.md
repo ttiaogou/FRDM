@@ -2,6 +2,7 @@
 
 ## 本轮 OBS-01 等待阈值完整退役候选（CI_PENDING / 设备 NOT_RUN）
 - 基线 `33a5ae1920aee5bc2964adac76089b8230d5fc20`，继承其观测测试同步修正；此前 Main `82232faf3f1a0733eea8309e9faccd5db63bd264` CI48615528106 success。本轮不改规范、正式 workflow、业务执行超时、业务流程、节点编码、容量或附件与隐私机制。删除观测内部等待定时器、兜底计时、主动异常事件及迟发指标；原源端等待身份、真实耗时与 UNKNOWN 上下文保留；只拒绝新 `WAIT_OBSERVATION_THRESHOLD` 提交，历史 v1/v2 记录及归档语义、原归档键兼容保留。
+- 首次独立 CI 48625837588：架构、双 APK 构建成功；B05 93 项中 1 项失败（sourceAnomalyPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault:1647）。测试源端异常缺少 nonSensitiveContentConfirmed，既有取证入口添加 scene_state 后触发既有敏感内容准入；本批仅补齐两个迁移测试的非敏感事实确认，并验证阻塞测试的父事件实际接纳，不修改生产校验或削弱断言。完整复验待执行。
 - 回归迁移：旧自主触发断言随授权退役，B05 保留实际等待时长、叶事务/请求身份隔离、源端异常在日志锁阻塞时仍取证、证据父子关联及精确故障提升；替代断言证明等待不派生异常、旧历史可解码、新自主事件拒绝。原正常/未知/异常/故障语义、取证、安全与存储回归保持。候选 CI_PENDING，不以静态核查代替构建或真机；OBS-02 至 OBS-07 另行治理。
 
 ## AI-GEN-01 P1–P4 统一整合候选（CI_PENDING / 设备 NOT_RUN）

@@ -1538,10 +1538,12 @@ class ObservationTest {
         val leaf = ObservationCorrelation(runId = "run-1", generation = 1,
             taskId = "root-1", transactionId = "leaf-1")
         val producer = Thread { observation.submit(record("ordinary blocked log")) }
+        val sourceResult = AtomicReference<ObservationSubmission>()
         val source = Thread {
-            observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
-                "PAGE_ISSUE", ObservationResult.UNKNOWN, correlation = leaf.copy(requestId = "short")),
-                ObservationFaultRequest(System.nanoTime()))
+            sourceResult.set(observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_ISSUE", ObservationResult.UNKNOWN, correlation = leaf.copy(requestId = "short"),
+                nonSensitiveContentConfirmed = true),
+                ObservationFaultRequest(System.nanoTime())))
         }
         try {
             observation.installSceneSource(nodeReader = { _, _ -> ObservationFaultScene(nodeReason = "NO_EXACT_PRIOR_NODE") }) { origin, _ ->
@@ -1563,6 +1565,11 @@ class ObservationTest {
             // Actual source anomaly still dispatches before ordinary event admission.
             source.start()
             assertTrue(captureEntered.await(2, TimeUnit.SECONDS))
+            releaseLog.countDown()
+            source.join(5000)
+            assertFalse("Source submission must finish after releasing log admission", source.isAlive)
+            val result = sourceResult.get()
+            assertTrue("Source anomaly must be accepted: $result", result is ObservationSubmission.Accepted)
         } finally {
             releaseLog.countDown()
             producer.join(5000)
@@ -1644,9 +1651,12 @@ class ObservationTest {
             }) { _, _ -> ObservationFaultScene(screenshotReason = "PLATFORM_ERROR") }
             observation.submit(ObservationRecord(ObservationLevel.INFO, "runtime.foundation",
                 "ADMISSION", ObservationResult.SUCCESS, correlation = leaf))
-            val submitted = observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
-                "PAGE_ISSUE", ObservationResult.UNKNOWN, correlation = operation),
-                ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
+            val submission = observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_ISSUE", ObservationResult.UNKNOWN, correlation = operation,
+                nonSensitiveContentConfirmed = true),
+                ObservationFaultRequest(System.nanoTime()))
+            assertTrue("Source anomaly must be accepted: $submission", submission is ObservationSubmission.Accepted)
+            val submitted = submission as ObservationSubmission.Accepted
             val scene = awaitScene()
             awaitWritten(scene.sequence)
             val persisted = observation.recent().single { it.eventId == scene.eventId }
