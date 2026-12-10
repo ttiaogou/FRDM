@@ -844,12 +844,13 @@ internal class ObservationPipeline(
                 event = event.copy(incident = event.incident!!.copy(
                     captureState = com.freedom.observation.event.ObservationCaptureState.COMPLETE, missingReason = null))
             }
-            event = store.prepareArchive(store.prepareCycle(event))
+            val (prepared, archivePrior) = store.prepareArchive(store.prepareCycle(event))
+            event = prepared
             if (event != encodedEvent) {
                 encoded = ObservationCodec.encodeLine(event)
                 encodedEvent = event
             }
-            val result = store.append(event, normal, encoded, incidentBoundary)
+            val result = store.append(event, normal, encoded, incidentBoundary, archivePrior)
             val written = result is ObservationStore.AppendResult.Written || result is ObservationStore.AppendResult.Rolled
             if (!written) {
                 event = notPersisted(event, contents.isNotEmpty())

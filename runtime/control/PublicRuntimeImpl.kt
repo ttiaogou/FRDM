@@ -762,7 +762,7 @@ class PublicRuntimeImpl(
                             }
                         else -> null
                     }
-                    if (unknownReason != null) {
+                    if (unknownReason != null && !event.repeatedObservation) {
                         val owner = currentAuthorizationLocked()
                         factLocked(RuntimeFactKind.UNKNOWN_EVENT, RuntimeFactOutcome.UNKNOWN,
                             unknownReason, owner = owner, taskId = owner?.rootTaskId,

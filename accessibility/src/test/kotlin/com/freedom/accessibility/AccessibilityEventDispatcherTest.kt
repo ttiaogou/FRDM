@@ -44,12 +44,24 @@ class AccessibilityEventDispatcherTest {
         val dispatcher = AccessibilityEventDispatcher()
         dispatcher.open()
         try {
-            checkNotNull(dispatcher.subscribe(observer { received.add(it.sequence) }))
+            val observed = LinkedBlockingQueue<NormalizedAccessibilityEvent>()
+            checkNotNull(dispatcher.subscribe(observer { received.add(it.sequence); observed.add(it) }))
             dispatcher.dispatch(event(1))
             dispatcher.dispatch(event(2))
-            dispatcher.dispatch(event(3, 4194304).copy(sourcePackage = null, windowId = -1, invalidationOnly = true))
+            val topology = event(3, 4194304).copy(sourcePackage = null, windowId = -1,
+                invalidationOnly = true, windowRevision = 3)
+            dispatcher.dispatch(topology)
             dispatcher.dispatch(event(4, 4194304).copy(sourcePackage = null, windowId = -1, invalidationOnly = true))
             assertEquals(listOf(1L, 2L, 3L, 4L), List(4) { next(received) })
+            assertTrue(List(4) { checkNotNull(observed.poll(3, TimeUnit.SECONDS)) }.none { it.repeatedObservation })
+            dispatcher.dispatch(topology.copy(sequence = 5, windowRevision = 5))
+            dispatcher.dispatch(topology.copy(sequence = 6, windowRevision = 6))
+            assertEquals(listOf(5L, 6L), List(2) { next(received) })
+            val first = checkNotNull(observed.poll(3, TimeUnit.SECONDS))
+            val second = checkNotNull(observed.poll(3, TimeUnit.SECONDS))
+            assertFalse(first.repeatedObservation)
+            assertTrue(second.repeatedObservation)
+            assertEquals(6L, second.windowRevision)
             assertEquals(0L, dispatcher.stats().coalesced)
         } finally { dispatcher.close() }
     }

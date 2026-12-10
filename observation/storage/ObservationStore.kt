@@ -504,11 +504,12 @@ internal class ObservationStore(
         event: ObservationEvent,
         normal: Boolean,
         bytes: ByteArray = ObservationCodec.encodeLine(event),
-        incidentBoundary: Boolean = false
+        incidentBoundary: Boolean = false,
+        archivePrior: List<Pair<File, ObservationEvent>> = emptyList()
     ): AppendResult = if (isOrdinaryNode(event)) synchronized(nodeLock) {
         appendNode(event, bytes)
     } else synchronized(this) {
-        appendLog(event, normal, bytes, incidentBoundary)
+        appendLog(event, normal, bytes, incidentBoundary, archivePrior)
     }
 
     private fun isOrdinaryNode(event: ObservationEvent) =
@@ -537,7 +538,7 @@ internal class ObservationStore(
     }
 
     private fun appendLog(event: ObservationEvent, normal: Boolean, bytes: ByteArray,
-                          incidentBoundary: Boolean): AppendResult {
+                          incidentBoundary: Boolean, archivePrior: List<Pair<File, ObservationEvent>>): AppendResult {
         val directory = current ?: return AppendResult.Failed
         if (!writable || bytes.size - 1 > ObservationCodec.MAX_EVENT_BYTES) return AppendResult.Failed
         var dropped = 0L
@@ -628,7 +629,7 @@ internal class ObservationStore(
                         else -> emptySet()
                     }
                 }
-                runCatching { retireSupersededArchive(event, segment.file) }
+                runCatching { retireSupersededArchive(archivePrior + (segment.file to event), segment.file) }
                     .onFailure { attachmentFailures.incrementAndGet() }
             }
             if (dropped > 0L) AppendResult.Rolled(dropped) else AppendResult.Written
@@ -1193,7 +1194,7 @@ internal class ObservationStore(
     }
 
     private fun belongsToArchive(file: File, key: String): Boolean =
-        partName(file).startsWith("sample-$key-") || partName(file).startsWith("evidence-$key-")
+        archiveGroupKey(file) == key
 
     private fun readArchivePart(file: File): ObservationEvent? = runCatching {
         Part(checkedFile(requireNotNull(file.parentFile), file), file.length()).use { part ->
@@ -1223,36 +1224,37 @@ internal class ObservationStore(
     /** Runs only on the existing log writer, after actual attachment persistence.
      * A scene carries the same cumulative checkpoint, but never adds an occurrence.
      * Count a capture failure only once for its real, persisted triggering event. */
-    @Synchronized fun prepareArchive(event: ObservationEvent): ObservationEvent {
-        val key = archiveKey(event) ?: return event
-        val prior = archiveParts(key).map { it.second }
+    @Synchronized fun prepareArchive(event: ObservationEvent): Pair<ObservationEvent, List<Pair<File, ObservationEvent>>> {
+        val key = archiveKey(event) ?: return event to emptyList()
+        val parts = archiveParts(key)
+        val prior = parts.map { it.second }
         val latest = prior.mapNotNull { it.archiveSummary }.maxWithOrNull(ObservationArchiveSummary.checkpointOrder)
         val scene = event.eventType == "PAGE_PREPRESERVED_SCENE"
         val count = if (scene) 0L else event.repeat?.count?.toLong() ?: 1L
         val failed = if (!scene) {
             if (captureBusy(event)) count else 0L
         } else {
-            val parent = prior.singleOrNull { it.eventId == event.correlation.parentEventId } ?: return event
+            val parent = prior.singleOrNull { it.eventId == event.correlation.parentEventId }
+                ?: return event to emptyList()
             if (captureFailed(event) && !captureBusy(parent) && prior.none {
                     it.eventType == "PAGE_PREPRESERVED_SCENE" && it.correlation.parentEventId == parent.eventId &&
                         captureFailed(it)
                 }) 1L else 0L
         }
-        if (scene && latest == null) return event
+        if (scene && latest == null) return event to emptyList()
         return event.copy(archiveSummary = ObservationArchiveSummary(key,
             Math.addExact(latest?.occurrenceCount ?: 0L, count),
             Math.addExact(latest?.captureFailureCount ?: 0L, failed),
             latest?.firstWallTimeMillis ?: event.repeat?.firstWallTimeMillis ?: event.wallTimeMillis,
-            if (scene) requireNotNull(latest).lastWallTimeMillis else event.wallTimeMillis))
+            if (scene) requireNotNull(latest).lastWallTimeMillis else event.wallTimeMillis)) to parts
     }
 
     /** Retire only after the replacement record and its available payloads have
      * been published. Retain the latest real fact, latest usable evidence of each
      * kind, its real parent, and outstanding capture results; never touch incidents. */
-    private fun retireSupersededArchive(event: ObservationEvent, published: File) {
-        val key = event.archiveSummary?.groupId ?: return
-        val all = archiveParts(key)
-        val records = all.filter { it.first.parentFile in rollingRoots }
+    private fun retireSupersededArchive(parts: List<Pair<File, ObservationEvent>>, published: File) {
+        // The writer already read these parts to compute the checkpoint, under the same store lock.
+        val records = parts.filter { it.first.parentFile in rollingRoots && it.first.isFile }
             .sortedWith(compareBy<Pair<File, ObservationEvent>> { it.second.processSessionId == current?.name }
                 .thenBy { if (it.second.processSessionId == current?.name) it.second.sequence else it.first.lastModified() }
                 .thenBy { it.second.sequence })
@@ -1279,7 +1281,6 @@ internal class ObservationStore(
             if (file in keep || pinnedPart(file)) continue
             ordinary.firstOrNull { it.file == file }?.let { retireRollingPart(it) }
         }
-        pruneEmptySessions()
     }
 
     @Synchronized fun purgeExported(cutoffs: Map<String, ExportCutoff>): Boolean = synchronized(nodeLock) {

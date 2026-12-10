@@ -2002,8 +2002,8 @@ class ObservationTest {
                     ObservationResult.UNKNOWN, reason, "", ObservationCorrelation(), null, attributes,
                     null, null, null, emptyList(), nature = ObservationNature.ANOMALY)
             fun append(input: ObservationEvent): ObservationEvent {
-                val fact = store.prepareArchive(input)
-                val result = store.append(fact, false)
+                val (fact, prior) = store.prepareArchive(input)
+                val result = store.append(fact, false, archivePrior = prior)
                 assertTrue(result is ObservationStore.AppendResult.Written || result is ObservationStore.AppendResult.Rolled)
                 return fact
             }
@@ -2032,15 +2032,15 @@ class ObservationTest {
             val store = ObservationStore(root)
             val session = UUID.randomUUID().toString()
             store.openSession(session)
-            val trigger = store.prepareArchive(ObservationEvent(ObservationCodec.SCHEMA_VERSION,
+            val (trigger, prior) = store.prepareArchive(ObservationEvent(ObservationCodec.SCHEMA_VERSION,
                 UUID.randomUUID().toString(), session, 1, 100, 1, ObservationLevel.WARN,
                 "runtime.foundation", "PAGE_ISSUE", ObservationResult.UNKNOWN, "PAGE_NOT_PROVEN", "",
                 ObservationCorrelation(), null, mapOf("scene_state" to "REQUESTED"), null, null, null,
                 emptyList(), nature = ObservationNature.ANOMALY))
-            assertTrue(store.append(trigger, false) is ObservationStore.AppendResult.Written)
+            assertTrue(store.append(trigger, false, archivePrior = prior) is ObservationStore.AppendResult.Written)
             fun scene(sequence: Long, part: String): ObservationEvent {
                 val id = if (part == "NODES") "node-tree" else "screenshot"
-                val fact = store.prepareArchive(trigger.copy(eventId = UUID.randomUUID().toString(),
+                val (fact, scenePrior) = store.prepareArchive(trigger.copy(eventId = UUID.randomUUID().toString(),
                     sequence = sequence, wallTimeMillis = 100 + sequence, elapsedTimeNanos = sequence,
                     eventType = "PAGE_PREPRESERVED_SCENE", reason = null, nature = ObservationNature.NORMAL,
                     correlation = ObservationCorrelation(parentEventId = trigger.eventId),
@@ -2049,7 +2049,7 @@ class ObservationTest {
                     attachments = listOf(ObservationAttachment(id, "$id.bin", "application/octet-stream", 0,
                         availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "PLATFORM_ERROR")),
                     archiveSummary = null))
-                assertTrue(store.append(fact, false) is ObservationStore.AppendResult.Written)
+                assertTrue(store.append(fact, false, archivePrior = scenePrior) is ObservationStore.AppendResult.Written)
                 return fact
             }
             val nodes = scene(2, "NODES")

@@ -399,6 +399,13 @@ class RuntimePageObservationTest {
             assertSame(beforeOther, otherFact.pageSnapshot)
             assertFalse(otherFact.faultConfirmed)
             assertEquals(4, facts.count { it.kind == RuntimeFactKind.UNKNOWN_EVENT })
+            await { consumer.pages.last().windowRevision == source.state.windowRevision }
+            val beforeRepeat = consumer.pages.last()
+            source.state = source.state.copy(windowRevision = beforeRepeat.windowRevision + 1)
+            observer.onEvent(event.copy(sequence = 85, windowRevision = source.state.windowRevision,
+                repeatedObservation = true))
+            assertEquals(4, facts.count { it.kind == RuntimeFactKind.UNKNOWN_EVENT })
+            await { consumer.pages.last().windowRevision == source.state.windowRevision }
             assertTrue(runtime.isCurrent(lease))
             assertTrue(source.capturePurposes.isEmpty())
         }

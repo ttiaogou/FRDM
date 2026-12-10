@@ -156,6 +156,7 @@ internal class AccessibilityEventDispatcher(
     }
 
     private fun drain(slot: Slot) {
+        var previous: NormalizedAccessibilityEvent? = null
         try {
             while (true) {
                 val next = synchronized(lock) {
@@ -167,8 +168,16 @@ internal class AccessibilityEventDispatcher(
                         synchronized(lock) { staleDiscarded++ }
                         continue
                     }
-                    slot.observer.onEvent(next.event)
+                    // Keep topology delivery intact. Only annotate indistinguishable adjacent
+                    // invalidation notifications after the previous delivery actually succeeded.
+                    val event = next.event
+                    val repeated = event.invalidationOnly && previous?.copy(
+                        sequence = event.sequence, windowRevision = event.windowRevision
+                    ) == event
+                    slot.observer.onEvent(if (repeated) event.copy(repeatedObservation = true) else event)
+                    previous = event
                 } catch (_: Exception) {
+                    previous = null
                     synchronized(lock) { if (!slot.closed) observerFailures++ }
                 }
             }

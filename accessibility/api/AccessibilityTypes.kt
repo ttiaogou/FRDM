@@ -45,7 +45,9 @@ data class NormalizedAccessibilityEvent(
     val contentChangeTypes: Int,
     val invalidationOnly: Boolean = false,
     // Source revision at normalization, not the subscriber's later delivery time.
-    val windowRevision: Long? = null
+    val windowRevision: Long? = null,
+    /** Indistinguishable adjacent topology notification; delivery and revision remain unchanged. */
+    val repeatedObservation: Boolean = false
 )
 
 /** Detached screen coordinates; unlike IntArray, cannot be modified by callers. */
