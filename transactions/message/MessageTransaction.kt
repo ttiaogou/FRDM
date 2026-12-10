@@ -248,26 +248,6 @@ internal fun previewIncoming(
     }
 }
 
-/** Reuse a current snapshot, or rebind to fresh evidence of the same authorized conversation.
- * A draft still needs the existing exact message/projection checks before any input/send. */
-internal fun currentConversationEvidence(
-    initial: PageSnapshot,
-    active: () -> Boolean,
-    current: (PageSnapshot) -> Boolean,
-    refresh: () -> PageSnapshot?,
-    matches: (PageSnapshot) -> Boolean
-): () -> Boolean {
-    var evidence = initial
-    return check@{
-        if (!active()) return@check false
-        if (current(evidence)) return@check true
-        val fresh = refresh() ?: return@check false
-        if (!matches(fresh) || !current(fresh) || !active()) return@check false
-        evidence = fresh
-        true
-    }
-}
-
 /** Shared, same-page child transaction. No list navigation, main admission, scheduler or new
  * authorization. A parent creates this instance and authorizes it through PublicRuntime. */
 interface MessageTransaction : RuntimeTransaction {
@@ -349,12 +329,17 @@ internal class MessageTransactionImpl(
         Thread.sleep(Random.nextLong(500, 701))
     }
 
-    private fun aiPageValidity(auth: ChildAuthorization, initial: PageSnapshot): () -> Boolean =
-        currentConversationEvidence(
-            initial, { active(auth) }, { runtime.isPageCurrent(auth, it) },
-            { (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value },
-            target::matches
-        )
+    /** The admitted, stored message context no longer needs a live page for generation.
+     * Actual authorization loss still cancels; fresh page evidence gates input and send. */
+    internal fun generationRequest(
+        auth: ChildAuthorization,
+        taskId: String,
+        messages: List<AiMessage>
+    ): AiRequest = AiRequest(
+        UUID.randomUUID().toString(), taskId, messages,
+        diagnosticScope = auth.diagnosticWaitScope,
+        isCurrent = { active(auth) }
+    )
 
     private fun frame(
         auth: ChildAuthorization,
@@ -526,18 +511,15 @@ internal class MessageTransactionImpl(
                     val draft = when (mode) {
                         is MessageMode.Fixed -> listOf(mode.text)
                         is MessageMode.Generated -> {
-                            val aiRequest = AiRequest(
-                                UUID.randomUUID().toString(), taskId,
-                                context.map {
+                            val aiRequest = generationRequest(
+                                auth, taskId, context.map {
                                     AiMessage(
                                         if (it.direction ==
                                             Direction.INCOMING
                                         ) AiRole.USER else AiRole.ASSISTANT,
                                         it.text
                                     )
-                                },
-                                diagnosticScope = auth.diagnosticWaitScope,
-                                isCurrent = aiPageValidity(auth, initial.page)
+                                }
                             )
                             // Observe the caller's actual generation wait, with no invented total deadline.
                             runtime.reportWaitFact(auth, aiRequest.requestId, RuntimeFactKind.WAIT_STARTED,

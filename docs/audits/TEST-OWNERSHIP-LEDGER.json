@@ -550,7 +550,7 @@
         "latestReliablePartialTextCanReplyDespiteEarlierUnreadMediaOrUnqualifiedContent",
         "changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend",
         "actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText",
-        "modelRequestRebindsFreshSameConversationButRejectsChangedTargetOrRevocation",
+        "generationUsesCurrentAuthorizationNotCurrentConversationPage",
         "numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview",
         "directionUncertaintyCutsOffOnlyUnprovenPrefix"
       ]
