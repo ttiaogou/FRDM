@@ -313,6 +313,7 @@ class SendReceipt(
 enum class DataFactKind {
     OBSERVATION_SAVED,
     TASK_CLAIMED,
+    DRAFT_PREPARED,
     DISPATCH_RESERVED,
     SEND_CONFIRMED,
     TASK_FAILED,

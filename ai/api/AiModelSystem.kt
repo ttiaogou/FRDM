@@ -126,16 +126,22 @@ class AiModelSystem internal constructor(
         }
         if (!ready(snapshot)) return AiResult.Failure(AiError.NOT_CONFIGURED)
 
+        var cancellationSource: String? = null
         fun validity(): AiError? {
-            if (!active()) return AiError.CANCELLED
+            if (!active()) {
+                cancellationSource = if (Thread.currentThread().isInterrupted) "THREAD_INTERRUPTED" else "CALLER_INVALID"
+                return AiError.CANCELLED
+            }
             val live = try {
                 synchronized(lock) { repository.load() }
             } catch (_: Exception) {
                 return AiError.CONFIG_STORAGE_FAILED
             }
             if (!ready(live)) return AiError.NOT_CONFIGURED
-            if (!live.model.same(snapshot.model) || live.key != snapshot.key || live.revision != snapshot.revision)
+            if (!live.model.same(snapshot.model) || live.key != snapshot.key || live.revision != snapshot.revision) {
+                cancellationSource = "CONFIGURATION_CHANGED"
                 return AiError.CANCELLED
+            }
             return null
         }
         val requestDigest = digest(request.requestId);
@@ -171,19 +177,24 @@ class AiModelSystem internal constructor(
                 )
             )
             val started = now()
+            var lastTransportStage: String? = null
             val response = try {
-                transport.call(snapshot, payload) { validity() == null }
+                transport.call(snapshot, payload, { validity() == null }) { stage, attributes ->
+                    lastTransportStage = stage
+                    fact(attempt, stage, attributes)
+                }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                fact(attempt, AiError.CANCELLED.name, mapOf("elapsedMs" to (now() - started).coerceAtLeast(0).toString()))
+                fact(attempt, AiError.CANCELLED.name, buildMap {
+                    put("elapsedMs", (now() - started).coerceAtLeast(0).toString())
+                    put("cancellationSource", "THREAD_INTERRUPTED")
+                    lastTransportStage?.let { put("lastTransportStage", it) }
+                })
                 return AiResult.Failure(AiError.CANCELLED, attempt)
             } catch (_: Exception) {
                 WireResult.Error(AiError.TRANSPORT, true)
             }
-            validity()?.let {
-                fact(attempt, it.name);
-                return AiResult.Failure(it, attempt)
-            }
+            val invalidAfterTransport = validity()
             val metadata = when (response) {
                 is WireResult.Body -> response.metadata
                 is WireResult.Error -> response.metadata
@@ -191,6 +202,7 @@ class AiModelSystem internal constructor(
             val fields = buildMap {
                 put("mode", mode.name)
                 put("elapsedMs", (now() - started).coerceAtLeast(0).toString())
+                lastTransportStage?.let { put("lastTransportStage", it) }
                 metadata?.let {
                     it.httpStatus?.let { v -> put("httpStatus", v.toString()) }
                     it.finishReason?.let { v -> put("finishReason", v) }
@@ -206,9 +218,23 @@ class AiModelSystem internal constructor(
                     }
                 }
             }
+            if (invalidAfterTransport != null) {
+                fact(attempt, invalidAfterTransport.name, fields + buildMap {
+                    put("transportOutcome", when (response) {
+                        is WireResult.Body -> "BODY_RECEIVED"
+                        is WireResult.Error -> response.code.name
+                    })
+                    cancellationSource?.let { put("cancellationSource", it) }
+                })
+                return AiResult.Failure(invalidAfterTransport, attempt)
+            }
             when (response) {
                 is WireResult.Error -> {
-                    fact(attempt, response.code.name, fields + ("transient" to response.transient.toString()))
+                    fact(attempt, response.code.name, fields + buildMap {
+                        put("transient", response.transient.toString())
+                        if (response.code == AiError.CANCELLED)
+                            cancellationSource?.let { put("cancellationSource", it) }
+                    })
                     if (response.code in setOf(
                             AiError.CANCELLED, AiError.SAFETY_BLOCKED, AiError.INVALID_CONTEXT,
                             AiError.CONFIG_STORAGE_FAILED, AiError.NOT_CONFIGURED

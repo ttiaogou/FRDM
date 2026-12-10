@@ -248,26 +248,6 @@ internal fun previewIncoming(
     }
 }
 
-/** Reuse a current snapshot, or rebind to fresh evidence of the same authorized conversation.
- * A draft still needs the existing exact message/projection checks before any input/send. */
-internal fun currentConversationEvidence(
-    initial: PageSnapshot,
-    active: () -> Boolean,
-    current: (PageSnapshot) -> Boolean,
-    refresh: () -> PageSnapshot?,
-    matches: (PageSnapshot) -> Boolean
-): () -> Boolean {
-    var evidence = initial
-    return check@{
-        if (!active()) return@check false
-        if (current(evidence)) return@check true
-        val fresh = refresh() ?: return@check false
-        if (!matches(fresh) || !current(fresh) || !active()) return@check false
-        evidence = fresh
-        true
-    }
-}
-
 /** Shared, same-page child transaction. No list navigation, main admission, scheduler or new
  * authorization. A parent creates this instance and authorizes it through PublicRuntime. */
 interface MessageTransaction : RuntimeTransaction {
@@ -349,12 +329,17 @@ internal class MessageTransactionImpl(
         Thread.sleep(Random.nextLong(500, 701))
     }
 
-    private fun aiPageValidity(auth: ChildAuthorization, initial: PageSnapshot): () -> Boolean =
-        currentConversationEvidence(
-            initial, { active(auth) }, { runtime.isPageCurrent(auth, it) },
-            { (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value },
-            target::matches
-        )
+    /** The admitted, stored message context no longer needs a live page for generation.
+     * Actual authorization loss still cancels; fresh page evidence gates input and send. */
+    internal fun generationRequest(
+        auth: ChildAuthorization,
+        taskId: String,
+        messages: List<AiMessage>
+    ): AiRequest = AiRequest(
+        UUID.randomUUID().toString(), taskId, messages,
+        diagnosticScope = auth.diagnosticWaitScope,
+        isCurrent = { active(auth) }
+    )
 
     private fun frame(
         auth: ChildAuthorization,
@@ -471,7 +456,9 @@ internal class MessageTransactionImpl(
                         return@execution MessageResult(MessageOutcome.CANCELLED, "AUTH_REVOKED")
                     return@execution MessageResult(MessageOutcome.NO_REPLY, "UNREAD_NON_TEXT_ONLY")
                 }
-                if (MomoComposer.resolve(initial.page) == null)
+                // Generating a new draft needs admitted message evidence, not a writable editor.
+                // Fixed replies and existing prepared tasks retain their initial composer check.
+                if (generated == null && MomoComposer.resolve(initial.page) == null)
                     return@execution MessageResult(MessageOutcome.RETRYABLE, "COMPOSER_UNAVAILABLE")
                 val mode = request.mode
                 val owner: String
@@ -526,18 +513,15 @@ internal class MessageTransactionImpl(
                     val draft = when (mode) {
                         is MessageMode.Fixed -> listOf(mode.text)
                         is MessageMode.Generated -> {
-                            val aiRequest = AiRequest(
-                                UUID.randomUUID().toString(), taskId,
-                                context.map {
+                            val aiRequest = generationRequest(
+                                auth, taskId, context.map {
                                     AiMessage(
                                         if (it.direction ==
                                             Direction.INCOMING
                                         ) AiRole.USER else AiRole.ASSISTANT,
                                         it.text
                                     )
-                                },
-                                diagnosticScope = auth.diagnosticWaitScope,
-                                isCurrent = aiPageValidity(auth, initial.page)
+                                }
                             )
                             // Observe the caller's actual generation wait, with no invented total deadline.
                             runtime.reportWaitFact(auth, aiRequest.requestId, RuntimeFactKind.WAIT_STARTED,
@@ -585,10 +569,10 @@ internal class MessageTransactionImpl(
                     val before = frame(auth, previous = expected) ?: return@execution failKnown("BEFORE_INPUT_UNAVAILABLE")
                     if (!before.matches(expected, generatedReply))
                         return@execution failKnown("CONVERSATION_CHANGED")
+                    val editor = MomoComposer.resolve(before.page)?.editor
+                        ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
                     val prefix = text.take(segment.verifiedInputPrefix)
                     val verifiedPrefix = if (prefix.isEmpty()) "" else {
-                        val editor = MomoComposer.resolve(before.page)?.editor
-                            ?: return@execution failKnown("COMPOSER_UNAVAILABLE")
                         when {
                             input.matches(auth, before.page, editor, prefix) -> prefix
                             input.matches(auth, before.page, editor, "") -> ""

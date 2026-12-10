@@ -101,6 +101,7 @@
         "waitObservationFollowsLeafAndIgnoresRepeatedDriverCalls",
         "waitObservationUsesActualLimitAndDeduplicatesPhysicalAction",
         "inputProgressRenewsOnlyItsOwnNoProgressDeadline",
+        "waitThresholdSeparatesCallbackEntryDelayFromMonitorAcquisitionDelay",
         "waitThresholdStartsCaptureWhileOrdinaryEventAdmissionIsBlocked",
         "waitObservationFiresWithoutFurtherSourceFacts",
         "waitThresholdPreservesSceneOnceAndPromotesOnlyMatchingConfirmedFault",
@@ -471,6 +472,8 @@
       "suite": "com.freedom.ai.AiModelSystemTest",
       "cases": [
         "modelFactsRetainTheExplicitOriginWithoutChangingGeneration",
+        "transportFactsAndResponseMetadataSurviveCallerCancellation",
+        "httpTransportReportsOnlyReachedStages",
         "catalogAndPromptPreserveAllSixDimensions",
         "strictAndSimpleFormatsHaveExactContracts",
         "invalidOutputCodesAreSpecificAndContainNoModelText",
@@ -510,6 +513,8 @@
         "receiptIsExactIdempotentAndCannotConfirmAnotherTaskOrChangedRevision",
         "orderedSegmentsDoNotAdvanceUntilConfirmedAndKnownFailureResumesOnlyRemainder",
         "encryptedCodecRetainsOnlyUnconfirmedOriginalsAndContinuationAcrossRestart",
+        "preparedDraftSurvivesKnownPageFailureAndRestartWithoutAnotherGeneration",
+        "failedDraftWriteDoesNotReportPreparedOrPermitUnstoredDispatch",
         "preDispatchFailureDoesNotRestartModelOrCompleteWithoutReceipt",
         "writeFailureDoesNotPublishAndCorruptionDoesNotBecomeEmptyHistory",
         "historyExpiresFromFirstRecordButUnknownSendIsNeverEvicted",
@@ -551,7 +556,7 @@
         "latestReliablePartialTextCanReplyDespiteEarlierUnreadMediaOrUnqualifiedContent",
         "changedProjectionCannotReuseModelDraftAndPartialTextCannotConfirmSend",
         "actualParserProjectionReachesTransactionDataWithoutReinterpretingRawText",
-        "modelRequestRebindsFreshSameConversationButRejectsChangedTargetOrRevocation",
+        "generationUsesCurrentAuthorizationNotCurrentConversationPage",
         "numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview",
         "directionUncertaintyCutsOffOnlyUnprovenPrefix"
       ]

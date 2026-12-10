@@ -1,13 +1,17 @@
 package com.freedom.transactions.message
 
-import com.freedom.accessibility.api.NodeSnapshot
-import com.freedom.accessibility.api.ScreenBounds
-import com.freedom.accessibility.api.WindowSnapshot
+import com.freedom.accessibility.api.*
+import com.freedom.ai.api.AiMessage
+import com.freedom.ai.api.AiReplyGenerator
+import com.freedom.ai.api.AiRole
+import com.freedom.input.api.TextInput
+import com.freedom.ocr.OcrRecognition
+import com.freedom.runtime.control.PublicRuntimeImpl
+import java.util.concurrent.atomic.AtomicReference
 import com.freedom.conversation.api.*
 import com.freedom.message.api.MessageParser
 import com.freedom.message.api.ProjectionStatus
-import com.freedom.runtime.api.PageSnapshot
-import com.freedom.runtime.api.RuntimeGeneration
+import com.freedom.runtime.api.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -94,28 +98,83 @@ class MessageTransactionTest {
     private fun send(label: String? = null, enabled: Boolean = true, bounds: ScreenBounds = button) =
         node("message_btn_sendtext", bounds, "android.widget.Button", label = label, clickable = true, enabled = enabled)
 
-    @Test fun modelRequestRebindsFreshSameConversationButRejectsChangedTargetOrRevocation() {
-        val first = page(listOf(composer(listOf(input(), send()))))
-        var latest = first
-        var permitted = true
-        var matches = true
-        var reads = 0
-        val valid = currentConversationEvidence(first, { permitted }, { it === latest },
-            { reads++; latest }, { matches })
-        assertTrue(valid())
-        assertEquals(0, reads)
-        latest = first.copy(version = 2, windowRevision = 2)
-        assertTrue(valid())
-        assertEquals(1, reads)
-        assertTrue(valid())
-        assertEquals(1, reads)
-        latest = first.copy(version = 3, windowRevision = 3)
-        matches = false
-        assertFalse(valid())
-        matches = true
-        permitted = false
-        assertFalse(valid())
-        assertEquals(2, reads)
+    @Test fun generationUsesCurrentAuthorizationNotCurrentConversationPage() {
+        val initial = page(listOf(composer(listOf(input(), send()))))
+        val source = object : AccessibilityClient {
+            @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+                AccessibilityTarget(initial.window.packageName), 1, 1, true, 1)
+            @Volatile var unavailable = false
+            @Volatile var shown = initial.nodes
+
+            override fun status() = state
+            override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
+                AccessibilityReadResult.Success(AutoCloseable {})
+            override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
+                if (unavailable) AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET)
+                else AccessibilityReadResult.Success(initial.window)
+            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
+                AccessibilityReadResult.Success(shown)
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
+                error("generation must not write")
+        }
+        fun <T> unused(type: Class<T>): T = type.cast(java.lang.reflect.Proxy.newProxyInstance(
+            type.classLoader, arrayOf(type)
+        ) { _, method, _ -> error("Unexpected dependency access: " + method.name) })
+        PublicRuntimeImpl(source).use { runtime ->
+            val pageSeen = AtomicReference<PageSnapshot?>()
+            val admitted = AtomicReference<OperationLease?>()
+            val root = object : RuntimeBusiness {
+                override val id = "generation-root"
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? {
+                    admitted.compareAndSet(null, lease)
+                    return null
+                }
+                override fun onPage(snapshot: PageSnapshot) { pageSeen.set(snapshot) }
+            }
+            val target = object : MessageTarget {
+                override val scope = ConversationScope("momo", "peer")
+                override fun matches(page: PageSnapshot): Boolean = error("generation must not check a page")
+                override fun prove(page: PageSnapshot): ConversationProof? = error("generation must not read a page")
+            }
+            val transaction = MessageTransactionImpl(
+                runtime, runtime, TextInput(runtime), AiReplyGenerator { error("not used") },
+                unused(ConversationReplies::class.java), unused(OcrRecognition::class.java), target
+            )
+            assertTrue(runtime.register(root))
+            runtime.start()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while ((pageSeen.get() == null || admitted.get() == null) && System.nanoTime() < deadline)
+                Thread.sleep(10)
+            val auth = checkNotNull(runtime.authorizeChild(checkNotNull(admitted.get()),
+                checkNotNull(pageSeen.get()).version, transaction) { _, _ -> })
+            val before = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+            val request = transaction.generationRequest(auth, "task", listOf(AiMessage(AiRole.USER, "stored text")))
+            assertTrue(request.isCurrent())
+            assertEquals("stored text", request.messages.single().text)
+            assertEquals(auth.diagnosticWaitScope, request.diagnosticScope)
+
+            // A changed page or a temporarily absent target invalidates UI evidence,
+            // not the still-owned generation request.
+            source.shown = page(emptyList()).nodes
+            source.state = source.state.copy(windowRevision = 2)
+            runtime.refreshPage()
+            assertFalse(runtime.isPageCurrent(auth, before))
+            assertTrue(runtime.isCurrent(auth))
+            assertTrue(request.isCurrent())
+            source.unavailable = true
+            source.state = source.state.copy(windowRevision = 3)
+            runtime.refreshPage()
+            assertTrue(runtime.isCurrent(auth))
+            assertTrue(request.isCurrent())
+
+            // Actual stop/revocation invalidates the original authorization.
+            runtime.stop()
+            assertFalse(request.isCurrent())
+            assertFalse(runtime.isPageCurrent(auth, before))
+        }
     }
 
     @Test fun actualComposerRequiresUniqueSiblingButtonWithCorrectTypeAndBounds() {

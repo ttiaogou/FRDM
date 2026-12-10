@@ -1,5 +1,10 @@
 # Main 检查点
 
+## AI-GEN-01 P1–P4 统一整合候选（CI_PENDING / 设备 NOT_RUN）
+- 最新 Main 基线 `f4c1fc7b299941dad21255b67cd4a2c11b37d24a`；P1候选 `d7bb5a5bd135b32ee2adf6cfde6cee4c25285172` CI48603246603、P2 `976678d45d842f06c548cedf277bd0ba1502e665` CI48605685496、P3 `aea5c1a29b4788b98ca74fe3840ab71074c6bf32` CI48606684313、P4 `c009a67e06d7db88efbfe90484d75d7eb28a0bd1` CI48608319367均success；上述独立验证不代替整合树验证。Main未改。最新Main独有15提交相对P1起点、10提交相对P2起点；9个非重叠源码/测试文件原blob继承；AI实现及AI测试逐行三方合并无重叠，测试登记保留Main全部现行用例，仅增加5项、迁移1项旧页面取消契约；治理记录原位更新。正式workflow、规范及其他Main成果不变。
+- 证据锚点：真机同请求 seq986/987开始及attempt，988前台变化，990阈值21649ms（阈值10000ms、迟发11649ms），995页面不可用、996取消、997等待结束、1000任务失败、1006用户停止；APK提交身份缺失，未证实网络到达及实际响应，未证实调度迟发根因。P1复用现有AI事实出口记录实际传输阶段、累计耗时、取消时已取得元数据；本地写入不等于远端收件。P2退役生成的页面有效性回调，原停止/撤权/代次/配置检查保留。P3原任务加密保存后发DRAFT_PREPARED，输入前原真实页面、投影、编辑器及发送门禁保留；原失败无草稿不盲目重生，已保存草稿按既有检查点恢复。P4仅补timer_entry_delay_ms，原阈值、计时线程、取证、业务控制不变；差值为超期时间中回调进入后的部分，不证明物理阻塞原因。
+- 回归映射：A07 transportFactsAndResponseMetadataSurviveCallerCancellation、httpTransportReportsOnlyReachedStages；公共消息 generationUsesCurrentAuthorizationNotCurrentConversationPage 替代旧页面直接取消断言（保留真实撤权）；B06 preparedDraftSurvivesKnownPageFailureAndRestartWithoutAnotherGeneration、failedDraftWriteDoesNotReportPreparedOrPermitUnstoredDispatch；B05 waitThresholdSeparatesCallbackEntryDelayFromMonitorAcquisitionDelay；旧发送保护、原测试及最新Main其他成果保持。全量联合CI及真机待验，未核销。
+
 ## P4-08 整合候选 CI 通过后续接 Main 新成果（再次联合验证待执行）
 - 前次整合候选 67bd676aecba7689cab489583ca971cb5f345f8d，验证提交 4f8a9be7a2f42261b7277e4eeb6c156bea7ceadd，CI48610236130 success；架构、全量业务回归、双APK构建与发布检查通过，CodeQL 按原条件跳过；15处整合文件已回读核实，V01–V20证据界限与设备NOT_RUN不变。前次验证不代替新整合树CI。
 - 验证期间Main推进至 301a93aac1614656129452d179b82e9df0657dfb，CI48610748378 success；新增UI及其测试5文件，与P4变更无交集，原blob完整继承。双亲再整合，不修改其他生产代码或测试，不带入临时workflow，完整联合CI待验，Main尚未合入。
