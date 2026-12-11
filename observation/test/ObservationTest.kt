@@ -538,14 +538,14 @@ class ObservationTest {
         try {
             Observation(root, FakeClock(), startWorker = false).use { observation ->
                 fun check(record: ObservationRecord, nature: ObservationNature, result: ObservationResult,
-                    level: ObservationLevel) {
+                    level: ObservationLevel, incidentExpected: Boolean = nature == ObservationNature.FAULT) {
                     val receipt = observation.submit(record) as ObservationSubmission.Accepted
                     val event = observation.recent().single { it.eventId == receipt.eventId }
                     assertEquals(scope, event.correlation)
                     assertEquals(nature, event.nature)
                     assertEquals(result, event.result)
                     assertEquals(level, event.level)
-                    assertEquals(nature == ObservationNature.FAULT, event.incident != null)
+                    assertEquals(incidentExpected, event.incident != null)
                 }
                 for (reason in listOf("GREETINGS_ROUND_CAPACITY", "PROFILE_ID_MISSING", "PROFILE_AVATAR_UNAVAILABLE",
                     "SCROLL_REGION_UNAVAILABLE", "SCROLL_CAPABILITY_UNCONFIRMED", "SELECTED_ROW_NOT_ACTIONABLE",
@@ -567,9 +567,11 @@ class ObservationTest {
                 check(ObservationRecord.fromRuntime("PAGE_ISSUE", "UNKNOWN", "BEFORE_INPUT_UNAVAILABLE",
                     scope, emptyMap(), ObservationNature.ANOMALY, null),
                     ObservationNature.ANOMALY, ObservationResult.UNKNOWN, ObservationLevel.WARN)
+                // An ordinary fact can remain linked to an already-open Incident without becoming a fault.
                 check(ObservationRecord.fromRuntime("PAGE_ISSUE", "UNKNOWN", "SOURCE_DEFERRAL",
                     scope, emptyMap(), ObservationNature.NORMAL, null),
-                    ObservationNature.NORMAL, ObservationResult.UNKNOWN, ObservationLevel.WARN)
+                    ObservationNature.NORMAL, ObservationResult.UNKNOWN, ObservationLevel.WARN,
+                    incidentExpected = true)
                 for ((phase, result) in listOf(ObservationCyclePhase.ABORT to ObservationResult.CANCELLED,
                     ObservationCyclePhase.DEFERRED to ObservationResult.UNKNOWN)) {
                     check(ObservationRecord.fromRuntime("OWNERSHIP_RELEASED", "SUCCESS", "RELEASED", scope,
@@ -1464,7 +1466,18 @@ class ObservationTest {
                 defaultCalls.incrementAndGet()
                 ObservationFaultScene(screenshotReason = "BUSY")
             }
-            val unknown = runtime("UNKNOWN_EVENT", scope).copy(attributes = mapOf("event_origin" to "UNKNOWN"))
+            val incorrectlyClassifiedUnknown = runtime("UNKNOWN_EVENT", scope)
+                .copy(attributes = mapOf("event_origin" to "UNKNOWN"))
+            val rejected = observation.submit(incorrectlyClassifiedUnknown, ObservationFaultRequest(at) {
+                calls.incrementAndGet()
+                called.countDown()
+                ObservationFaultScene(screenshotReason = "PLATFORM_ERROR")
+            }, occurredAtNanos = at + 1000000) as ObservationSubmission.Rejected
+            assertEquals(ObservationRejectReason.INVALID_INPUT, rejected.reason)
+            assertEquals(0L, calls.get())
+
+            val unknown = runtime("UNKNOWN_EVENT", scope, nature = ObservationNature.UNKNOWN)
+                .copy(attributes = mapOf("event_origin" to "UNKNOWN"))
             val receipt = observation.submit(unknown, ObservationFaultRequest(at) {
                 calls.incrementAndGet()
                 called.countDown()
