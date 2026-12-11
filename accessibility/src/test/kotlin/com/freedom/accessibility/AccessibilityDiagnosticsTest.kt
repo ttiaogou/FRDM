@@ -12,12 +12,16 @@ class AccessibilityDiagnosticsTest {
     @Test fun missingOrFailingObservationSinkDoesNotInterruptPlatformFacts() {
         val diagnostics = AccessibilityDiagnostics()
         val connected = fact(AccessibilityDiagnosticKind.CONNECTED)
-        diagnostics.emit(connected)
+        var constructed = 0
+        diagnostics.emit { constructed++; connected }
+        assertEquals(0, constructed)
         diagnostics.install { error("observation failure") }
-        diagnostics.emit(connected)
+        diagnostics.emit { constructed++; connected }
+        assertEquals(1, constructed)
         val recorded = mutableListOf<AccessibilityDiagnostic>()
         diagnostics.install { recorded.add(it) }
-        diagnostics.emit(connected)
+        diagnostics.emit { constructed++; connected }
+        assertEquals(2, constructed)
         assertEquals(listOf(connected), recorded)
     }
 
@@ -52,10 +56,18 @@ class AccessibilityDiagnosticsTest {
         val diagnostics = AccessibilityDiagnostics()
         val recorded = mutableListOf<AccessibilityDiagnostic>()
         diagnostics.install { recorded.add(it) }
-        repeat(65) { diagnostics.emit(fact(AccessibilityDiagnosticKind.QUERY_REJECTED, ReadRejection.STALE)
-            .copy(queryOperation = QueryOperation.ACTIVE_WINDOW.name, queryStage = QueryStage.WINDOW_RECHECK.name)) }
-        repeat(65) { diagnostics.emit(fact(AccessibilityDiagnosticKind.QUERY_PARTIAL, ReadRejection.BUDGET_EXCEEDED)
-            .copy(queryOperation = QueryOperation.NODE_SNAPSHOT.name, queryStage = QueryStage.TREE_TRAVERSAL.name)) }
+        repeat(65) {
+            diagnostics.emit {
+                fact(AccessibilityDiagnosticKind.QUERY_REJECTED, ReadRejection.STALE)
+                    .copy(queryOperation = QueryOperation.ACTIVE_WINDOW.name, queryStage = QueryStage.WINDOW_RECHECK.name)
+            }
+        }
+        repeat(65) {
+            diagnostics.emit {
+                fact(AccessibilityDiagnosticKind.QUERY_PARTIAL, ReadRejection.BUDGET_EXCEEDED)
+                    .copy(queryOperation = QueryOperation.NODE_SNAPSHOT.name, queryStage = QueryStage.TREE_TRAVERSAL.name)
+            }
+        }
         assertEquals(130, recorded.size)
         assertTrue(recorded.all { it.count == 1L && it.connectionGeneration == 2L })
         assertEquals(65, recorded.count { it.kind == AccessibilityDiagnosticKind.QUERY_REJECTED && it.reason == ReadRejection.STALE })

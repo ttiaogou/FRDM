@@ -23,16 +23,16 @@ class AiModelSystem internal constructor(
     private val transport: AiTransport,
     private val delay: (Long) -> Unit,
     private val now: () -> Long,
-    private val observation: (AiFact) -> Unit
+    private val observation: ((AiFact) -> Unit)?
 ) : AiReplyGenerator, AiConfiguration {
-    private constructor(context: Context, observation: (AiFact) -> Unit) :
+    private constructor(context: Context, observation: ((AiFact) -> Unit)?) :
         this(AiSettingsStore(context.applicationContext), AiHttp(), { Thread.sleep(it) }, System::currentTimeMillis, observation)
 
     companion object {
         private var processOwner: AiModelSystem? = null
 
         @Synchronized
-        fun forProcess(context: Context, observation: (AiFact) -> Unit = {}): AiModelSystem =
+        fun forProcess(context: Context, observation: ((AiFact) -> Unit)? = null): AiModelSystem =
             processOwner ?: AiModelSystem(context, observation).also { processOwner = it }
     }
 
@@ -118,8 +118,8 @@ class AiModelSystem internal constructor(
             // No model provider has been read successfully. Report the storage
             // fault without guessing a provider or recording configuration contents.
             runCatching {
-                observation(AiFact(digest(request.requestId), digest(request.taskId), null, 0,
-                    AiError.CONFIG_STORAGE_FAILED.name, diagnosticScope = request.diagnosticScope,
+                observation?.invoke(AiFact(digest(request.requestId), digest(request.taskId), null, 0,
+                    AiError.CONFIG_STORAGE_FAILED.name, diagnosticScope = runCatching { request.diagnosticScope?.invoke() }.getOrNull(),
                     faultConfirmed = true))
             }
             return AiResult.Failure(AiError.CONFIG_STORAGE_FAILED)
@@ -144,16 +144,21 @@ class AiModelSystem internal constructor(
             }
             return null
         }
-        val requestDigest = digest(request.requestId);
-        val taskDigest = digest(request.taskId)
+        val report = observation?.let { sink ->
+            val requestDigest = digest(request.requestId)
+            val taskDigest = digest(request.taskId)
+            val diagnosticScope = runCatching { request.diagnosticScope?.invoke() }.getOrNull()
+            fun emit(attempt: Int, code: String, attributes: Map<String, String>) {
+                runCatching {
+                    sink(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code, attributes,
+                        diagnosticScope, faultConfirmed = code == AiError.CONFIG_STORAGE_FAILED.name))
+                }
+            }
+            ::emit
+        }
 
-        fun fact(
-            attempt: Int,
-            code: String,
-            attributes: Map<String, String> = emptyMap()
-        ) {
-            runCatching { observation(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code, attributes,
-                request.diagnosticScope, faultConfirmed = code == AiError.CONFIG_STORAGE_FAILED.name)) }
+        fun fact(attempt: Int, code: String, attributes: Map<String, String> = emptyMap()) {
+            report?.invoke(attempt, code, attributes)
         }
         val payloadFor = AiProtocol.preparePayloads(snapshot.model, snapshot.personalization, safeContext)
         for (attempt in 1..3) {
@@ -165,7 +170,7 @@ class AiModelSystem internal constructor(
             // the same simple contract, never treats unvalidated prose as a draft.
             val mode = if (attempt == 1) Mode.STRICT_JSON else Mode.SIMPLE_JSON
             val payload = payloadFor(mode)
-            fact(
+            if (observation != null) fact(
                 attempt, "ATTEMPT",
                 mapOf(
                     "mode" to mode.name,
@@ -176,16 +181,17 @@ class AiModelSystem internal constructor(
                     "wireMessageCount" to payload.getJSONArray("messages").length().toString()
                 )
             )
-            val started = now()
+            val started = if (observation != null) now() else 0L
             var lastTransportStage: String? = null
             val response = try {
-                transport.call(snapshot, payload, { validity() == null }) { stage, attributes ->
-                    lastTransportStage = stage
-                    fact(attempt, stage, attributes)
-                }
+                transport.call(snapshot, payload, { validity() == null },
+                    observation?.let { { stage: String, attributes: Map<String, String> ->
+                        lastTransportStage = stage
+                        fact(attempt, stage, attributes)
+                    } })
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                fact(attempt, AiError.CANCELLED.name, buildMap {
+                if (observation != null) fact(attempt, AiError.CANCELLED.name, buildMap {
                     put("elapsedMs", (now() - started).coerceAtLeast(0).toString())
                     put("cancellationSource", "THREAD_INTERRUPTED")
                     lastTransportStage?.let { put("lastTransportStage", it) }
@@ -199,7 +205,7 @@ class AiModelSystem internal constructor(
                 is WireResult.Body -> response.metadata
                 is WireResult.Error -> response.metadata
             }
-            val fields = buildMap {
+            val fields = if (observation != null) buildMap {
                 put("mode", mode.name)
                 put("elapsedMs", (now() - started).coerceAtLeast(0).toString())
                 lastTransportStage?.let { put("lastTransportStage", it) }
@@ -217,9 +223,9 @@ class AiModelSystem internal constructor(
                         put("outputTokens", u.outputTokens.toString())
                     }
                 }
-            }
+            } else emptyMap()
             if (invalidAfterTransport != null) {
-                fact(attempt, invalidAfterTransport.name, fields + buildMap {
+                if (observation != null) fact(attempt, invalidAfterTransport.name, fields + buildMap {
                     put("transportOutcome", when (response) {
                         is WireResult.Body -> "BODY_RECEIVED"
                         is WireResult.Error -> response.code.name
@@ -230,7 +236,7 @@ class AiModelSystem internal constructor(
             }
             when (response) {
                 is WireResult.Error -> {
-                    fact(attempt, response.code.name, fields + buildMap {
+                    if (observation != null) fact(attempt, response.code.name, fields + buildMap {
                         put("transient", response.transient.toString())
                         if (response.code == AiError.CANCELLED)
                             cancellationSource?.let { put("cancellationSource", it) }
@@ -246,7 +252,7 @@ class AiModelSystem internal constructor(
                     val parsed = AiProtocol.parseDetailed(response.text, mode)
                     val decision = parsed.decision
                     if (decision == null) {
-                        fact(attempt, AiError.INVALID_PROTOCOL.name, fields + ("invalidReason" to checkNotNull(parsed.invalid).name))
+                        if (observation != null) fact(attempt, AiError.INVALID_PROTOCOL.name, fields + ("invalidReason" to checkNotNull(parsed.invalid).name))
                     } else {
                         if (decision.draft != null && AiProtocol.blockedDraft(decision.draft)) {
                             fact(attempt, "SAFETY_BLOCKED", fields)

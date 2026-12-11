@@ -477,6 +477,21 @@ class MessageParserTest {
         assertEquals(0, retryCalls)
         assertEquals("OCR_REUSED", reasons.last())
         assertSame(result.evidence, continued.evidence)
+        val withoutReport = MessageVisualOcr.projectCurrent(roundThree, roundThree.rows.single(),
+            roundTwo, fingerprint, emptySet(), onFact = null) {
+            retryCalls++
+            result
+        }
+        assertEquals(0, retryCalls)
+        assertSame(continued.evidence, withoutReport.evidence)
+        assertEquals(continued.text, withoutReport.text)
+        assertEquals(continued.status, withoutReport.status)
+        assertSame(result, MessageVisualOcr.projectCurrent(roundThree, roundThree.rows.single(),
+            roundTwo, MessageVisualOcr.cropDigest(changed, true), emptySet(), onFact = null) {
+            retryCalls++
+            result
+        })
+        assertEquals(1, retryCalls)
         val stale = MessageObservation(fresh.id, true, ObservationStatus.STALE,
             fresh.listBounds, emptyList(), OcrBatchStatus.STALE)
         assertNull(MessageVisualOcr.reusableProjection(roundThree, roundThree.rows.single(), stale, fingerprint))

@@ -391,33 +391,33 @@ internal class Navigation(
             }
             // The caller's receipt wait is distinct from the engine callback budget.
             val limitMs = TimeUnit.SECONDS.toMillis(8)
-            val waitId = "navigation-receipt/${request.id}"
+            val waitId = { "navigation-receipt/${request.id}" }
             runtime.reportWaitFact(auth, waitId, RuntimeFactKind.WAIT_STARTED,
-                "AWAIT_ACTION_RECEIPT", waitObject = "NAVIGATION_RECEIPT",
+                { "AWAIT_ACTION_RECEIPT" to RuntimeFactOutcome.UNKNOWN }, waitObject = "NAVIGATION_RECEIPT",
                 waitLimitMs = limitMs, actionId = request.id)
-            var waitOutcome = RuntimeFactOutcome.UNKNOWN
+            var received: GestureStatus? = null
             var endReason = "WAIT_ABORTED"
             return try {
-                p.result.get(limitMs, TimeUnit.MILLISECONDS).also { status ->
-                    endReason = status.name
-                    waitOutcome = when (status) {
-                        GestureStatus.COMPLETED -> RuntimeFactOutcome.SUCCESS
-                        GestureStatus.CANCELLED -> RuntimeFactOutcome.CANCELLED
-                        GestureStatus.UNKNOWN -> RuntimeFactOutcome.UNKNOWN
-                        else -> RuntimeFactOutcome.FAILURE
-                    }
-                }
+                p.result.get(limitMs, TimeUnit.MILLISECONDS).also { received = it }
             } catch (_: TimeoutException) {
                 endReason = "ACTION_RECEIPT_TIMEOUT"
                 if (active(auth)) runtime.reportPageFact(auth, "ACTION_RECEIPT_TIMEOUT", faultConfirmed = true)
                 GestureStatus.UNKNOWN
             } catch (interrupted: InterruptedException) {
-                waitOutcome = RuntimeFactOutcome.CANCELLED
                 endReason = "INTERRUPTED"
                 throw interrupted
             } finally {
-                runtime.reportWaitFact(auth, waitId, RuntimeFactKind.WAIT_ENDED,
-                    endReason, outcome = waitOutcome, actionId = request.id)
+                runtime.reportWaitFact(auth, waitId, RuntimeFactKind.WAIT_ENDED, {
+                    val status = received
+                    val outcome = when (status) {
+                        GestureStatus.COMPLETED -> RuntimeFactOutcome.SUCCESS
+                        GestureStatus.CANCELLED -> RuntimeFactOutcome.CANCELLED
+                        GestureStatus.UNKNOWN -> RuntimeFactOutcome.UNKNOWN
+                        null -> if (endReason == "INTERRUPTED") RuntimeFactOutcome.CANCELLED else RuntimeFactOutcome.UNKNOWN
+                        else -> RuntimeFactOutcome.FAILURE
+                    }
+                    (status?.name ?: endReason) to outcome
+                }, actionId = request.id)
             }
         } finally {
             // Preserve late receipts only for their exact action/authorization.

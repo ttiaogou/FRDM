@@ -47,10 +47,18 @@ internal object ObservationCodec {
     private val control = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]")
 
     fun validate(
-        record: ObservationRecord,
+        source: ObservationRecord,
         submitting: Boolean = false,
-        authorizedFaultEvidence: Boolean = false
+        authorizedFaultEvidence: Boolean = false,
+        frozenAttributes: Map<String, String>? = null
     ): ObservationRejectReason? {
+        // The deferred writer validates the exact detached values which can be
+        // published, never a later mutation of the original host record.
+        val record = if (frozenAttributes != null) {
+            if (source.attributes.toMap() != frozenAttributes)
+                return ObservationRejectReason.INVALID_INPUT
+            source.copy(attributes = frozenAttributes)
+        } else source
         // Retired autonomous event: historical records remain readable, but new submissions are invalid.
         if (submitting && record.eventType == "WAIT_OBSERVATION_THRESHOLD")
             return ObservationRejectReason.INVALID_INPUT
@@ -118,19 +126,8 @@ internal object ObservationCodec {
             record.incidentEndReason?.let { !isCode(it) } == true ||
             (record.incidentEndId != null && record.exception != null)
         ) return ObservationRejectReason.INVALID_INPUT
-        if (!isCode(record.component) ||
-            !isCode(record.eventType) ||
-            (record.reason != null && !isCode(record.reason)) ||
-            (record.stage != null && !isCode(record.stage))
-        ) return ObservationRejectReason.INVALID_INPUT
-        textRejectReason(record.message, 2048)?.let { return it }
+        validateSourceIdentity(record)?.let { return it }
         val c = record.correlation
-        if (listOf(c.runId, c.taskId, c.transactionId, c.actionId, c.pageIdentity, c.windowIdentity, c.traceId, c.requestId, c.parentEventId)
-                .any { it != null && !isCode(it) } ||
-            (c.generation != null && c.generation < 0)
-        ) {
-            return ObservationRejectReason.INVALID_INPUT
-        }
         // These two storage-owned markers are derived after source admission,
         // not an increase in the producer's permitted attribute budget.
         val storedNodeFields = if (submitting) 0 else record.attributes.count { (key, value) ->
@@ -150,30 +147,7 @@ internal object ObservationCodec {
             record.attributes.keys.any { !fieldKey.matches(it) } ||
             (!submitting && storedNodeFields != record.attributes.keys.count { it in setOf("node_payload", "node_ref_payload") }))
             return ObservationRejectReason.INVALID_INPUT
-        // A source-owned wait is an ordinary fact, never an inferred failure.
-        // Reuse the original transaction and request/action identities rather than
-        // assigning another identity or changing the persisted event schema.
-        val waitPhase = record.attributes["wait_phase"]
-        if (waitPhase != null) {
-            val fields = record.attributes
-            val limit = fields["wait_limit_ms"]
-            if (c.transactionId == null || (c.requestId == null && c.actionId == null) ||
-                (limit != null && limit.toLongOrNull()?.let { it >= 0 && it.toString() == limit } != true))
-                return ObservationRejectReason.INVALID_INPUT
-            val valid = when (waitPhase) {
-                "STARTED" -> fields["wait_object"]?.let(::isCode) == true &&
-                    fields["wait_reason"]?.let(::isCode) == true && record.faultClass == null
-                "CHANGED" -> (fields["wait_stage"]?.let(::isCode) == true || limit != null) &&
-                    record.faultClass == null
-                "PROGRESSED" -> fields["wait_stage"]?.let(::isCode) == true &&
-                    limit == null && record.faultClass == null
-                "ENDED" -> fields["wait_end_reason"]?.let(::isCode) == true
-                else -> false
-            }
-            if (!valid) return ObservationRejectReason.INVALID_INPUT
-        } else if (record.attributes.keys.any { it in setOf(
-                "wait_object", "wait_reason", "wait_stage", "wait_limit_ms", "wait_end_reason"
-            ) }) return ObservationRejectReason.INVALID_INPUT
+        validateWaitFields(record)?.let { return it }
         record.attributes.forEach { (key, value) ->
             // The incident owner generates a UUIDv4, not a phone number. Only this
             // typed link on a scene with a parent event is exempt from free-text screening.
@@ -261,6 +235,119 @@ internal object ObservationCodec {
         return null
     }
 
+    /** Only the fixed source identity, bounded memory shape and actual wait
+     * lifecycle are needed during a runtime authority transition. Free-text privacy,
+     * the complete schema and precise bytes are checked by the existing writer. */
+    internal fun validateRuntimeHandoff(record: ObservationRecord): ObservationRejectReason? {
+        // Only known host fact projections use deferred full validation.
+        // General records, evidence payloads and observer-owned terminal records
+        // still use the original immediate contract.
+        val metricName = when (record.component) {
+            "ocr.host" -> "ocr_reported_duration"
+            "ai.generation" -> "ai_attempt_duration"
+            "runtime.foundation", "conversation.storage", "accessibility.foundation",
+            "input.execution", "message.transaction", "app.lifecycle", "app.ui", "app.floating" -> null
+            else -> return ObservationRejectReason.INVALID_INPUT
+        }
+        if (record.metric?.let { metric ->
+                metric.name != metricName || metric.unit != "ms" ||
+                    !metric.value.isFinite() || metric.value < 0
+            } == true) return ObservationRejectReason.INVALID_INPUT
+        val validMessage = when (record.component) {
+            "ocr.host" -> record.message == record.eventType
+            "app.lifecycle" -> record.message == "Main host lifecycle: ${record.eventType}"
+            // UI details are bounded by validateSourceIdentity.
+            "app.ui" -> true
+            else -> record.message.isEmpty()
+        }
+        if (!validMessage) return ObservationRejectReason.INVALID_INPUT
+        if (record.component == "conversation.storage" &&
+            (record.attributes.isNotEmpty() || record.cycle != null ||
+                record.correlation != ObservationCorrelation(taskId = record.correlation.taskId,
+                    actionId = record.correlation.actionId)))
+            return ObservationRejectReason.INVALID_INPUT
+        if (record.component != "runtime.foundation" && record.cycle?.phase?.let {
+                it != ObservationCyclePhase.STEP
+            } == true) return ObservationRejectReason.INVALID_INPUT
+        if (record.exception != null || record.incident != null ||
+            record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty() ||
+            record.incidentEndId != null || record.incidentEndReason != null ||
+            record.correlation.parentEventId != null ||
+            record.eventType == "WAIT_OBSERVATION_THRESHOLD" ||
+            record.nonFaultNature == ObservationNature.FAULT || record.faultClass == ObservationFailureClass.NONE ||
+            (record.eventType == "UNKNOWN_EVENT" && (record.nature != ObservationNature.UNKNOWN ||
+                record.result != ObservationResult.UNKNOWN || record.attributes["event_origin"] != "UNKNOWN"))
+        ) return ObservationRejectReason.INVALID_INPUT
+        if (!record.nonSensitiveContentConfirmed && (record.attributes.isNotEmpty() || record.message.isNotEmpty()))
+            return ObservationRejectReason.SENSITIVE_INPUT
+        val limit = if (record.cycle == null) MAX_ATTRIBUTES else MAX_ATTRIBUTES - 5
+        if (record.attributes.size > limit || record.attributes.keys.any { it.length > 48 } ||
+            record.attributes.values.any { it.length > 128 })
+            return ObservationRejectReason.INVALID_INPUT
+        record.cycle?.let {
+            if (!isCode(it.kind) || !isCode(it.id) ||
+                (it.phase == ObservationCyclePhase.COMPLETE && record.result != ObservationResult.SUCCESS))
+                return ObservationRejectReason.INVALID_INPUT
+        }
+        validateSourceIdentity(record)?.let { return it }
+        validateWaitFields(record)?.let { return it }
+        // These values can contribute to later source-derived wait/leaf context.
+        // Validate them before that state changes, not just before log publication.
+        for (key in listOf("parent_transaction_id", "wait_object", "wait_reason",
+            "wait_stage", "wait_limit_ms", "wait_end_reason")) {
+            record.attributes[key]?.let { value ->
+                textRejectReason(value, 128)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun validateSourceIdentity(record: ObservationRecord): ObservationRejectReason? {
+        if (!isCode(record.component) ||
+            !isCode(record.eventType) ||
+            (record.reason != null && !isCode(record.reason)) ||
+            (record.stage != null && !isCode(record.stage))
+        ) return ObservationRejectReason.INVALID_INPUT
+        textRejectReason(record.message, 2048)?.let { return it }
+        val c = record.correlation
+        if (listOf(c.runId, c.taskId, c.transactionId, c.actionId, c.pageIdentity, c.windowIdentity, c.traceId, c.requestId, c.parentEventId)
+                .any { it != null && !isCode(it) } ||
+            (c.generation != null && c.generation < 0)
+        ) {
+            return ObservationRejectReason.INVALID_INPUT
+        }
+        return null
+    }
+
+    private fun validateWaitFields(record: ObservationRecord): ObservationRejectReason? {
+        val c = record.correlation
+        // A source-owned wait is an ordinary fact, never an inferred failure.
+        // Reuse the original transaction and request/action identities rather than
+        // assigning another identity or changing the persisted event schema.
+        val waitPhase = record.attributes["wait_phase"]
+        if (waitPhase != null) {
+            val fields = record.attributes
+            val limit = fields["wait_limit_ms"]
+            if (c.transactionId == null || (c.requestId == null && c.actionId == null) ||
+                (limit != null && limit.toLongOrNull()?.let { it >= 0 && it.toString() == limit } != true))
+                return ObservationRejectReason.INVALID_INPUT
+            val valid = when (waitPhase) {
+                "STARTED" -> fields["wait_object"]?.let(::isCode) == true &&
+                    fields["wait_reason"]?.let(::isCode) == true && record.faultClass == null
+                "CHANGED" -> (fields["wait_stage"]?.let(::isCode) == true || limit != null) &&
+                    record.faultClass == null
+                "PROGRESSED" -> fields["wait_stage"]?.let(::isCode) == true &&
+                    limit == null && record.faultClass == null
+                "ENDED" -> fields["wait_end_reason"]?.let(::isCode) == true
+                else -> false
+            }
+            if (!valid) return ObservationRejectReason.INVALID_INPUT
+        } else if (record.attributes.keys.any { it in setOf(
+                "wait_object", "wait_reason", "wait_stage", "wait_limit_ms", "wait_end_reason"
+            ) }) return ObservationRejectReason.INVALID_INPUT
+        return null
+    }
+
     private val json = GsonBuilder()
         .serializeNulls()
         .disableHtmlEscaping()
@@ -296,16 +383,35 @@ internal object ObservationCodec {
     // JSON can escape each UTF-16 code unit as six ASCII bytes. This upper
     // bound uses the same fields as the encoder, so an ordinary accepted event
     // can defer serialization without weakening the exact 16 KiB admission limit.
-    internal fun encodedSizeBound(event: ObservationEvent): Long = jsonSizeBound(eventFields(event))
+    internal fun encodedSizeBound(event: ObservationEvent): Long =
+        jsonSize(eventFields(event), true) { 2L + 6L * it.length }
 
-    private fun jsonSizeBound(value: Any?): Long = when (value) {
+    // Prepare producer-owned strings before the admission monitor. Use the same
+    // Gson scalar encoding as the actual event, including escapes and UTF-8.
+    // This local map never survives admission and is not a second event cache.
+    internal fun prepareAdmissionTextSizes(event: ObservationEvent): Map<String, Long> {
+        val sizes = HashMap<String, Long>()
+        jsonSize(eventFields(event), false) { sizes.getOrPut(it) { encodedTextSize(it) } }
+        return sizes
+    }
+
+    // The final event has its actual sequence, time, repeat and generated fields.
+    // Only bounded generated scalars can be absent from the prepared source map.
+    internal fun exactEncodedSize(event: ObservationEvent, textSizes: Map<String, Long>): Long =
+        jsonSize(eventFields(event), false) { textSizes[it] ?: encodedTextSize(it) }
+
+    private fun encodedTextSize(value: String): Long =
+        encodeJson(value).toByteArray(StandardCharsets.UTF_8).size.toLong()
+
+    private fun jsonSize(value: Any?, conservative: Boolean, textSize: (String) -> Long): Long = when (value) {
         null -> 4L
-        is String -> 2L + 6L * value.length
+        is String -> textSize(value)
         is Number, is Boolean -> value.toString().length.toLong()
         is Map<*, *> -> 2L + value.entries.sumOf { (key, item) ->
-            jsonSizeBound(key) + jsonSizeBound(item) + 2L
-        }
-        is List<*> -> 2L + value.sumOf { jsonSizeBound(it) + 1L }
+            jsonSize(key, conservative, textSize) + jsonSize(item, conservative, textSize) + 2L
+        } - if (!conservative && value.isNotEmpty()) 1L else 0L
+        is List<*> -> 2L + value.sumOf { jsonSize(it, conservative, textSize) + 1L } -
+            if (!conservative && value.isNotEmpty()) 1L else 0L
         else -> error("Unsupported observation JSON field")
     }
 

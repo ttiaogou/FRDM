@@ -1,5 +1,15 @@
 # Main 检查点
 
+## 五候选整合第二批｜观测核心与源端退役联合候选（CI_PENDING / 设备 NOT_RUN）
+
+- 本轮起点82aa2b41f5d80088d7194ddeb57f8fc7e324bda0，CI48876280645 completed/success：架构150305747335、动作安全和业务闭环150305746985、App APK150305926672、OCR APK150305926639、发布150307529440 success；CodeQL150305930258 skipped。Main仍42a6b3c7a9c598ab0034d257e9952c1b7d592e15，整合授权分支integration/five-candidates-20261211；已实际读取AGENTS、00/01/02/03/09/10/11/12/13/14/15及治理/业务保护规范。
+- 以固定观测候选b17d4a595cbf6caa0ce531d6cebf35b8aeb04973（CI48864491702和剥离48864499917 success）逐文件比对375b07c8共同基线及实际82aa2b41树。观测API/Codec/Pipeline/ObservationTest在观测候选上原样应用run的真实字段/childGaps、4MiB写入前容量治理、ATTACHMENT_BUDGET、原因/阶段与实际导出测试全部独立增量；ObservationEvent工厂加入runtime queryStage及input readReason/queryStage，保持既有验证/隐私/容量规则；历史快照queryStage随已证明的原快照关联进入既有withPriorSnapshot，不引入取证门禁。原厂提交路径runtimeHandoff=true交给现有writer完整校验/精确字节/Incident关联/归档，生产者仍只承担最小受控接纳及真实事实构造；不能声称完全无同步锁或wait-free。
+- FreedomApplication原位替换宿主手工ObservationRecord构造为fromFloating/fromAi/fromStorage/fromInput/fromMessage/fromRuntime/fromAccessibility/fromOcr工厂，退役原宿主专属groupedObservationFields/diagnosticKey/inRound/OCR单记录/输入映射；MainActivity只传布尔结果/取消及真实原因给fromUi/fromLifecycle，保留UI系统栏/侧滑/配置/导出实际行为。UI独立源消费者保留，在可空archive前返回之前发布真实事实；保留唯一observationOwner，存储及input START仅实际archive存在时接入。UI自身事件分类/范围语义和归档转换仍有同形条件，需要后续语义并集/剥离审计进一步检查，不将它们视为已经唯一共用一套分类算法。
+- 源端按候选迁入AccessibilityDiagnostics惰性报告、原captureStartedAtNanos、AI nullable sink与惰性scope、OCR nullable sink及请求scope/插件诊断桥按需、MessageParser/MessageVisualOcr/MessageTransaction可空报告、DynamicText、Navigation与Runtime reportWaitFact supplier；退役runtime.evidenceMissing/faultSeries/faultBoundary及旧Inbox行失败字符串，不恢复RunIndicator；保留当前运行层的初始/最终目标证据、expectedDraft、locateTarget、实际派发marker、真实queryStage/pageReadBoundary与动作/观察lane、首批fault target selector、原业务解析与存储批容量退役。保留UI所需实际回调，不以观测初始化决定业务。
+- 回归：将观测候选新增22项B05、1项OCR宿主、8项实际运行/业务宿主隔离、1项架构反证共32项登记并入当前ledger；保留run的nodeMetadataCapacityKeepsActualReadReasonAndReportsAttachmentBudgetInExport与hostPreservesReadFailureAndLocalNodeEvidence，后者由旧宿主私有映射改为真实fromInput工厂、实际源读取映射和ZIP断言。运行/导航/Inbox/Greeting/MessageParser/MessageTransaction混合测试按最新合同迁移，保留局部字段及真实数据结果驱动测试，UI原测试不动；旧无观测断言不得替代业务结果。架构门禁保留UI独立和唯一owner并新增/迁移实际factories、deferred handoff、独立负向变异及逆依赖。无新增生产文件/队列/线程/补偿，原观测worker复用。现有物理剥离脚本仍待按完整整合树适配（其历史源端锚点不能直接覆盖现有UI和f98实现）；尚未完成整个整合树逐方法/逐断言反查，不能宣称全部残留清零。
+- 自检：1针对同步Incident/精确编码校验处置职责根因；2归档语义与验证归原观测所有者，UI仅视觉、业务权威不变；3源报告不由归档结果控制，仍需实际整合CI及短锁耦合反证；4不添加业务前置条件；5不添加模块依赖；6原事实拥有者触发、原worker执行归档副作用；7原异常分类/容量拒绝，非观测异常不吞；8候选源码迁入，CI与完整剥离/真机待验证；9旧宿主归档工厂/字段退役，UI同形分类待审计；10不新增无明确需求机制；11去无consumer加工与重复映射，保留真实授权/隐私/资源约束。MAIN-OBS-001、RUN-AUDIT-01、FLOAT-01、UI-R3不核销。
+- 下一恢复点：先核验本次CI并原位修复实际失败，不跳过新安全合同；完整逆向反查源端剩余专属诊断和重复分类、最终适配strict retirement probe与UI保留测试。第二批候选CI及剩余自检明确后推进第三批f66手势分段诊断；95文件/35重叠全并集及最后回归、物理剥离、真机验收后才允许合Main。
+
 ## 五候选整合第二批｜UI实际消费者与可空归档宿主接线（候选 CI_PENDING，设备 NOT_RUN）
 
 - 第一批73416fa8087bfa8a61ce7e21fecfa5066a2581cc CI48873950464 completed/success，实查架构150297551824、动作安全/业务闭环150297551392、App APK150297700862、OCR APK150297700910、发布150299333232 success，CodeQL150297703295 skipped；固定整合HEAD，以此作为第二批起点，不重做第一批。Main仍42a6b3c7a9c598ab0034d257e9952c1b7d592e15；原五候选固定SHA见下方首链检查点。重新读取AGENTS、00/01/02/03/11–15及治理/业务保护规范。

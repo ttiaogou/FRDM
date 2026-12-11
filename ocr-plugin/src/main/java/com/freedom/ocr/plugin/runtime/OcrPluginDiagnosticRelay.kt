@@ -55,6 +55,7 @@ internal object OcrPluginDiagnosticRelay {
         requestId: String,
         block: () -> T
     ): T {
+        if (!journals.containsKey(requestId)) return block()
         engineRequest = requestId
         try {
             return block()
@@ -97,6 +98,7 @@ internal object OcrPluginDiagnosticRelay {
         tag: String,
         message: String
     ) {
+        if (journals.isEmpty()) return
         // Explicit request IDs also bind watchdog threads; model management outside the OCR
         // request must never borrow an active engine's journal.
         runCatching {

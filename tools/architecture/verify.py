@@ -664,7 +664,8 @@ def accessibility(root):
     assert "FLAG_INCLUDE_NOT_IMPORTANT_VIEWS" in (root / ACC_SERVICE).read_text(encoding="utf-8"), "Full node visibility missing from runtime configuration"
     assert "flagReportViewIds" in config.get(ANDROID + "accessibilityFlags", "")
     host = (root / "app/src/main/java/com/freedom/FreedomApplication.kt").read_text(encoding="utf-8")
-    assert "AccessibilityAccess.installDiagnosticSink" in host and "Observation.forProcess(" in host and ".submit(ObservationRecord(" in host
+    assert "AccessibilityAccess.installDiagnosticSink" in host and "Observation.forProcess(" in host
+    assert re.search(r"source\.submit\(\s*ObservationRecord\.fromAccessibility\(", host), "Missing accessibility fact submission"
     app = ET.parse(root / "app/src/main/AndroidManifest.xml").getroot().find("application")
     assert app is not None and app.get(ANDROID + "name") == ".FreedomApplication", "Missing process diagnostic host"
 
@@ -713,13 +714,31 @@ def observation(root):
     host_code = code_without_comments(host)
     assert host_code.count("Observation.forProcess(") == 1, "Only one optional process archive owner"
     runtime_callback = host_code.split("runtimeImpl.installObservationSink {", 1)[1].split("AccessibilityAccess.installDiagnosticSink {", 1)[0]
-    assert runtime_callback.index("publishRuntimeVisual(") < runtime_callback.index("observation ?: return@installObservationSink"), "Runtime presentation must not require archive availability"
+    assert "publishRuntimeVisual(" in runtime_callback and "observation ?: return@installObservationSink" in runtime_callback and runtime_callback.index("publishRuntimeVisual(") < runtime_callback.index("observation ?: return@installObservationSink"), "Runtime presentation must not require archive availability"
     platform_callback = host_code.split("AccessibilityAccess.installDiagnosticSink {", 1)[1]
-    assert platform_callback.index("FloatingWindowService.feedbackChanged()") < platform_callback.index("observation ?: return@installDiagnosticSink"), "Connection presentation must not require archive availability"
+    assert "FloatingWindowService.feedbackChanged()" in platform_callback and "observation ?: return@installDiagnosticSink" in platform_callback and platform_callback.index("FloatingWindowService.feedbackChanged()") < platform_callback.index("observation ?: return@installDiagnosticSink"), "Connection presentation must not require archive availability"
     assert "ConversationData.forProcess(this, observationOwner?.let" in host_code, "Storage reports must have a real archive consumer"
     visual = host_code.split("private fun publishRuntimeVisual(", 1)[1].split("internal fun isRunningFromFloating", 1)[0]
     assert "fact.faultSeries" not in visual and "fact.faultBoundary" not in visual and "ObservationRecord" not in visual, "Presentation consumes source facts, not archive lifecycle metadata"
-    assert "source.submit(ObservationRecord(" in host
+    assert "val record = ObservationRecord.fromRuntime(" in runtime_callback, "Missing runtime fact mapping"
+    assert re.search(r"source\.submit\(\s*record\s*,", runtime_callback), "Missing runtime fact submission"
+    assert "runtimeHandoff = true" in runtime_callback, "Runtime producer must use deferred validation"
+    assert re.search(r"source\.submit\(\s*ObservationRecord\.fromAccessibility\(", platform_callback), "Missing accessibility fact submission"
+    assert "runtimeHandoff = true" in platform_callback, "Platform producer must use deferred validation"
+    for before, after in (
+        ("private val aiOwner", "private val conversationData"),
+        ("private val ocrOwner", "private val aiOwner"),
+        ("private val textInput", "private fun messageTransaction"),
+        ("private fun messageTransaction", "private fun conversationTransaction"),
+    ):
+        consumer = host_code.split(before, 1)[1].split(after, 1)[0]
+        assert "publishFloating(" in consumer and "runtimeHandoff = true" in consumer, f"Missing visual/observation fact split: {before}"
+    assert "onStarted = source?.let" in host_code, "Observation-only input start must not install an empty consumer"
+    assert "val source = observationOwner ?: return@createMessageTransaction" in host_code
+    assert "val observation = source ?: return@forProcess" in host_code
+    assert "val observation = source ?: return@result" in host_code
+    assert "ObservationRecord.fromLifecycle(" in activity and "ObservationRecord.fromUi(" in activity
+    assert "ObservationRecord(" not in host_code and "ObservationRecord(" not in activity, "Retired host-specific record construction"
     app_manifest = (root / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
     assert not re.search(r"<uses-permission\b[^>]*(?:INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)",
                          app_manifest, re.I), "Observation integration must not add broad storage/network permissions"

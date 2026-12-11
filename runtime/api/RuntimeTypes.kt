@@ -251,7 +251,6 @@ data class RuntimeFact(
     val connectionGeneration: Long?,
     val configurationGeneration: Long?,
     val windowRevision: Long?,
-    val evidenceMissing: Boolean = false,
     /** Optional historical platform facts and trigger time, never capture approval. */
     val faultContext: AccessibilityFaultContext? = null,
     val businessId: String? = null,
@@ -263,9 +262,6 @@ data class RuntimeFact(
     val faultConfirmed: Boolean = false,
     /** The detached result of a completed normal read; never a new query capability. */
     val pageSnapshot: PageSnapshot? = null,
-    /** Source-declared continuity and collection boundary; never a recovery instruction. */
-    val faultSeries: String? = null,
-    val faultBoundary: String? = null,
     val waitRequestId: String? = null,
     val waitObject: String? = null,
     val waitLimitMs: Long? = null,
@@ -378,15 +374,15 @@ interface PublicRuntime : PageAccess {
         faultConfirmed: Boolean
     )
 
-    /** Source-owned waiting facts only; never grants or changes operation authority. */
+    /** Source-owned waiting facts only. Suppliers describe already obtained facts,
+     * without reading or changing operation authority or performing I/O. */
     fun reportWaitFact(
         authorization: OperationAuthorization,
-        waitId: String,
+        waitId: () -> String,
         kind: RuntimeFactKind,
-        reason: String,
+        result: () -> Pair<String, RuntimeFactOutcome>,
         waitObject: String? = null,
         waitLimitMs: Long? = null,
-        outcome: RuntimeFactOutcome = RuntimeFactOutcome.UNKNOWN,
         actionId: String? = null
     )
 

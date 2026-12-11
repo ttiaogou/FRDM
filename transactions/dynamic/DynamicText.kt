@@ -78,7 +78,7 @@ internal class DynamicText(
                         val lines = recognizer.recognize(
                             it.bitmap, requestDeadlineElapsedMs = deadline,
                             correlationId = "dynamic-${page.generation.value}-${page.version}",
-                            diagnosticScope = auth.diagnosticWaitScope
+                            diagnosticScope = { auth.diagnosticWaitScope }
                         )
                         if (elapsedMs() < deadline && lines.isNotEmpty())
                             add(lines.sumOf { line -> characters(line.text) })

@@ -129,10 +129,13 @@ class RuntimeAuthorizationTest {
             runtime.reportPageFact(lease, "PAGE_MATCH_UNCONFIRMED", faultConfirmed = false)
             val ordinary = facts.last { it.kind == RuntimeFactKind.PAGE_ISSUE }
             assertFalse(ordinary.faultConfirmed)
-            runtime.reportWaitFact(lease, "test-unbounded-ai", RuntimeFactKind.WAIT_STARTED,
-                "AI_GENERATION_REQUESTED", waitObject = "AI_GENERATION")
-            runtime.reportWaitFact(lease, "test-unbounded-ai", RuntimeFactKind.WAIT_ENDED,
-                "REPLY", outcome = RuntimeFactOutcome.SUCCESS)
+            var waitFactsRead = 0
+            val waitId = { "test-unbounded-ai" }
+            runtime.reportWaitFact(lease, waitId, RuntimeFactKind.WAIT_STARTED,
+                { waitFactsRead++; "AI_GENERATION_REQUESTED" to RuntimeFactOutcome.UNKNOWN }, waitObject = "AI_GENERATION")
+            runtime.reportWaitFact(lease, waitId, RuntimeFactKind.WAIT_ENDED,
+                { waitFactsRead++; "REPLY" to RuntimeFactOutcome.SUCCESS })
+            assertEquals(2, waitFactsRead)
             val waitStart = facts.single { it.kind == RuntimeFactKind.WAIT_STARTED }
             val waitEnd = facts.single { it.kind == RuntimeFactKind.WAIT_ENDED }
             assertNotNull(waitStart.waitRequestId)
@@ -181,13 +184,15 @@ class RuntimeAuthorizationTest {
             source.failure = ReadRejection.PLATFORM_ERROR
             source.event()
             await { facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
-                it.reason == "PLATFORM_ERROR" && it.outcome == RuntimeFactOutcome.FAILURE && it.faultConfirmed && it.faultContext != null &&
-                it.faultSeries == "PAGE_SUPPLY" && it.faultBoundary == null } }
+                it.reason == "PLATFORM_ERROR" && it.outcome == RuntimeFactOutcome.FAILURE &&
+                it.faultConfirmed && it.faultContext != null } }
             source.failure = null
             source.event()
             await { business.pages.isNotEmpty() }
+            // The runtime proves actual recovery; the archive labels are observer-owned.
             assertTrue(facts.any { it.kind == RuntimeFactKind.PAGE_AVAILABLE &&
-                it.faultSeries == "PAGE_SUPPLY" && it.faultBoundary == "SERIES_RECOVERED" })
+                it.outcome == RuntimeFactOutcome.SUCCESS && !it.faultConfirmed &&
+                it.pageVersion != null && it.faultContext == null })
             val lease = (runtime.requestAdmission(business.id) as Admission.Granted).lease
             for (reason in budgetReasons) {
                 source.failure = reason
@@ -945,6 +950,18 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.isCurrent(second))
             assertFalse(runtime.isCurrent(second.copy()))
             await { nested.pages.isNotEmpty() }
+            // Reporting is optional and cannot change the real leaf or parent result.
+            runtime.reportPageFact(second, "PAGE_MATCH_UNCONFIRMED", false)
+            runtime.reportPageFact(second.copy(), "PAGE_MATCH_UNCONFIRMED", true)
+            var waitFactsRead = 0
+            val waitId = { waitFactsRead++; "nested-wait" }
+            runtime.reportWaitFact(second, waitId, RuntimeFactKind.WAIT_STARTED,
+                { waitFactsRead++; "WAIT_STARTED" to RuntimeFactOutcome.UNKNOWN })
+            runtime.reportWaitFact(second, waitId, RuntimeFactKind.WAIT_ENDED,
+                { waitFactsRead++; "WAIT_ENDED" to RuntimeFactOutcome.SUCCESS })
+            assertEquals(0, waitFactsRead)
+            assertTrue(runtime.isCurrent(second))
+            assertFalse(runtime.isCurrent(first))
             val success = ChildResult(ChildResult.Status.COMPLETED, true)
             assertFalse(runtime.completeChild(first, nested.version(), success))
             val returnedPage = nested.pages.last()
@@ -1154,8 +1171,25 @@ class RuntimeAuthorizationTest {
             assertNotEquals(root.token, granted.taskId)
             assertNotEquals(request.id, submitted.actionId)
             assertTrue(facts.any { it.kind == RuntimeFactKind.ACTION_SUBMISSION && it.outcome == RuntimeFactOutcome.FAILURE })
-            assertTrue(facts.any { it.kind == RuntimeFactKind.ACTION_RESULT && it.outcome == RuntimeFactOutcome.UNKNOWN &&
-                it.evidenceMissing && it.faultConfirmed && it.reason == "platform_callback_timeout" && it.faultContext != null })
+            // The source's actual unknown receipt, not a redundant evidence flag,
+            // establishes the fault result without granting physical release.
+            assertEquals(RuntimeFactOutcome.UNKNOWN, unknownReceipt.outcome)
+            assertTrue(unknownReceipt.faultConfirmed)
+            assertEquals("platform_callback_timeout", unknownReceipt.reason)
+            assertNotNull(unknownReceipt.faultContext)
+            val unknownSubmission = facts.last { it.kind == RuntimeFactKind.ACTION_REQUESTED }
+            val unknownDrain = facts.single { it.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED &&
+                it.actionId == unknownSubmission.actionId }
+            assertNotNull(unknownSubmission.actionId)
+            assertEquals(next.rootTaskId, unknownReceipt.taskId)
+            assertEquals(unknownSubmission.transactionId, unknownReceipt.transactionId)
+            assertEquals(unknownSubmission.actionId, unknownReceipt.actionId)
+            assertEquals(unknownVersion, unknownReceipt.pageVersion)
+            assertEquals(next.generation.value, unknownReceipt.generation)
+            assertEquals(unknownReceipt.transactionId, unknownDrain.transactionId)
+            assertTrue(facts.indexOf(unknownReceipt) < facts.indexOf(unknownDrain))
+            assertEquals(GestureStatus.UNKNOWN, nextChild.receipts.single().result.status)
+            assertSame(next, nextChild.receipts.single().authorization)
             runtime.stop()
             assertTrue(facts.any { it.kind == RuntimeFactKind.STOPPED && it.generation == root.generation.value })
         }

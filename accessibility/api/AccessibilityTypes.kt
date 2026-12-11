@@ -463,7 +463,7 @@ data class AccessibilityFaultScreenshot(
     val window: WindowSnapshot?,
     val screenshot: AccessibilityReadResult<WindowImage>,
     val pageVersion: Long? = null,
-    val captureDelayMillis: Long? = null,
+    val captureStartedAtNanos: Long? = null,
     val capturedRevision: Long? = null,
     val finishedRevision: Long? = null
 )
@@ -531,11 +531,11 @@ fun AccessibilityClient.readFaultScreenshot(
     // Target selection is part of the single capture operation, not a business
     // query or a second pre-capture request. The callback carries facts only.
     var window: WindowSnapshot? = null
-    var delay = ((System.nanoTime() - context.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
+    var captureStartedAtNanos = System.nanoTime()
     val captured = try {
         captureWindow(null, started, null, purpose, onWindowSelected = {
             window = it
-            delay = ((System.nanoTime() - context.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
+            captureStartedAtNanos = System.nanoTime()
         }) { true }
     } catch (_: RuntimeException) {
         AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
@@ -558,7 +558,7 @@ fun AccessibilityClient.readFaultScreenshot(
             context.status?.windowRevision == started.windowRevision &&
             started.windowRevision == finished.windowRevision
     }
-    return AccessibilityFaultScreenshot(window, image, exactPage, delay,
+    return AccessibilityFaultScreenshot(window, image, exactPage, captureStartedAtNanos,
         started.windowRevision, finished.windowRevision)
 }
 

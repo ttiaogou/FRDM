@@ -20,19 +20,21 @@ internal class AccessibilityDiagnostics {
         windowId: Int?,
         rejection: AccessibilityReadResult.Rejected
     ): AccessibilityReadResult.Rejected {
-        emit(AccessibilityDiagnostic(
-            AccessibilityDiagnosticKind.SCREENSHOT_REJECTED,
-            scope.connectionGeneration, scope.configurationGeneration,
-            reason = rejection.reason, capturePurpose = purpose,
-            captureStage = rejection.captureStage, screenshotErrorCode = rejection.screenshotErrorCode,
-            requestedWindowId = windowId
-        ))
+        emit {
+            AccessibilityDiagnostic(
+                AccessibilityDiagnosticKind.SCREENSHOT_REJECTED,
+                scope.connectionGeneration, scope.configurationGeneration,
+                reason = rejection.reason, capturePurpose = purpose,
+                captureStage = rejection.captureStage, screenshotErrorCode = rejection.screenshotErrorCode,
+                requestedWindowId = windowId
+            )
+        }
         return rejection
     }
 
-    fun emit(fact: AccessibilityDiagnostic) {
+    fun emit(fact: () -> AccessibilityDiagnostic) {
         try {
-            sink?.invoke(fact)
+            sink?.invoke(fact())
         } catch (_: Exception) {
             // Observation failure must not alter platform operation or query results.
         }

@@ -166,10 +166,46 @@ class PrivateMessagesBusinessTest {
         }
         assertEquals("INBOX_ANCHOR_STRUCTURE", rejection(page(row(200), search = false)))
         assertEquals("INBOX_PARTIAL_TREE", rejection(page(row(200), partial = true)))
-        assertEquals("INBOX_NO_FULL_ROW:ROW_NON_USER", rejection(page(row(200, user = false))))
-        assertEquals("INBOX_NO_FULL_ROW:ROW_TIME_FIRE", rejection(page(row(200, timestamp = false))))
-        assertEquals("INBOX_NO_FULL_ROW:ROW_CLIPPED", rejection(page(row(710))))
-        assertNull(rejection(page(row(200))))
+        // These are valid list workspaces, not admission rejections. Protect
+        // the actual row outcomes instead of a discarded diagnostic string.
+        val systemPage = page(row(200, user = false))
+        val system = checkNotNull(Inbox.read(systemPage))
+        assertTrue(Inbox.matches(systemPage))
+        assertFalse(system.hasFullRow)
+        assertTrue(system.rows.isEmpty())
+        assertFalse(system.anonymous)
+        assertFalse(system.hasPrivateUnread)
+        assertTrue(system.readBoundary)
+        assertNull(rejection(systemPage))
+
+        val missingTimePage = page(row(200, timestamp = false))
+        val missingTime = checkNotNull(Inbox.read(missingTimePage))
+        assertTrue(Inbox.matches(missingTimePage))
+        assertFalse(missingTime.hasFullRow)
+        assertTrue(missingTime.rows.isEmpty())
+        assertTrue(missingTime.anonymous)
+        assertTrue(missingTime.hasPrivateUnread)
+        assertFalse(missingTime.readBoundary)
+        assertNull(rejection(missingTimePage))
+
+        val clippedPage = page(row(710))
+        val clipped = checkNotNull(Inbox.read(clippedPage))
+        assertTrue(Inbox.matches(clippedPage))
+        assertFalse(clipped.hasFullRow)
+        assertFalse(clipped.anonymous)
+        assertTrue(clipped.hasPrivateUnread)
+        assertFalse(clipped.readBoundary)
+        assertFalse(clipped.rows.single().full)
+        assertNull(clipped.rows.single().target)
+        assertNull(clipped.rows.single().avatar)
+        assertNull(rejection(clippedPage))
+
+        val completePage = page(row(200))
+        val complete = checkNotNull(Inbox.read(completePage))
+        assertTrue(complete.hasFullRow)
+        assertNotNull(complete.rows.single().target)
+        assertNotNull(complete.rows.single().avatar)
+        assertNull(rejection(completePage))
     }
 
     @Test fun completeLargeInboxIsNotTruncatedAgainByTheBusiness() {

@@ -67,7 +67,7 @@ internal data class OcrLifecycleTransition(
  */
 internal class OcrLifecycleStateMachine(
     private val nowElapsedRealtimeMs: () -> Long = System::currentTimeMillis,
-    private val onTransition: (OcrLifecycleTransition) -> Unit = {},
+    private val onTransition: ((OcrLifecycleTransition) -> Unit)? = null,
 ) {
     private val lock = Any()
     private var currentState = OcrLifecycleState.IDLE
@@ -81,13 +81,15 @@ internal class OcrLifecycleStateMachine(
         attempt: Int = 1,
         packageName: String? = null,
         reason: String,
-        report: (OcrLifecycleTransition) -> Unit = onTransition,
+        report: ((OcrLifecycleTransition) -> Unit)? = onTransition,
     ): Boolean {
         val transition = synchronized(lock) {
             val previous = currentState
             if (previous == next) return true
             if (next !in ALLOWED_TRANSITIONS.getValue(previous)) return false
             currentState = next
+            val currentSequence = ++sequence
+            if (report == null) return true
             OcrLifecycleTransition(
                 previous = previous,
                 current = next,
@@ -96,10 +98,10 @@ internal class OcrLifecycleStateMachine(
                 packageName = packageName,
                 reason = reason,
                 atElapsedRealtimeMs = nowElapsedRealtimeMs(),
-                sequence = ++sequence,
+                sequence = currentSequence,
             )
         }
-        report(transition)
+        report?.invoke(transition)
         return true
     }
 

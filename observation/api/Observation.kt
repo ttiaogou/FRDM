@@ -35,11 +35,14 @@ enum class ObservationRejectReason {
     INVALID_INPUT,
     SENSITIVE_INPUT,
     QUEUE_FULL,
-    INTERNAL_FAILURE
+    INTERNAL_FAILURE,
+    SUPERSEDED
 }
 
 sealed class ObservationSubmission {
-    /** Receipt for the source fact only. Incident resolution is observer-owned. */
+    /** Receipt for the source fact's actual admission position. For a runtime handoff,
+     * full validation also belongs to the existing association completion; a rejected
+     * handoff is never a persisted event. No producer waits for that completion. */
     class Accepted internal constructor(
         val eventId: String,
         val sequence: Long,
@@ -168,7 +171,7 @@ data class ObservationFaultScene(
     val nodeReason: String? = null, val nodePartial: Boolean = false,
     val image: ObservationFaultImage? = null, val screenshotReason: String? = null,
     val screenshotStage: String? = null, val screenshotErrorCode: Int? = null,
-    val captureDelayMillis: Long? = null, val capturedRevision: Long? = null,
+    val captureStartedAtNanos: Long? = null, val capturedRevision: Long? = null,
     val finishedRevision: Long? = null,
     val screenshotWindowIsolated: Boolean? = null,
     val nodeCapturedElapsedMillis: Long? = null,
@@ -177,7 +180,33 @@ data class ObservationFaultScene(
     val priorNodes: (() -> ObservationFaultNode)? = null,
     val nodeCapturedLive: Boolean = false,
     val nodeStage: String? = null
-)
+) {
+    /** Select historical evidence for a screenshot using only the actual platform
+     * proof and the producer's immutable prior snapshot. Never query a new tree
+     * or use revision agreement as a capture or persistence gate. */
+    fun withPriorSnapshot(
+        sourceEventType: String?,
+        priorWindowId: Int?,
+        priorPageVersion: Long?,
+        priorRevision: Long?,
+        priorCapturedAtMillis: Long?,
+        priorPartialReason: String?,
+        prior: (() -> ObservationFaultNode)?,
+        priorQueryStage: String? = null
+    ): ObservationFaultScene {
+        val exact = prior != null && pageVersion == priorPageVersion &&
+            windowId == priorWindowId && capturedRevision == priorRevision &&
+            finishedRevision == priorRevision
+        return copy(
+            nodes = prior.takeIf { exact },
+            nodeReason = if (exact) priorPartialReason else "NO_EXACT_PRIOR_NODE",
+            nodePartial = exact && priorPartialReason != null,
+            nodeStage = priorQueryStage.takeIf { exact },
+            nodeCapturedElapsedMillis = priorCapturedAtMillis.takeIf { exact },
+            priorNodes = prior.takeIf { !exact && sourceEventType == "UNKNOWN_EVENT" }
+        )
+    }
+}
 
 /** The trigger carries its actual time and, when needed, the exact screenshot context.
  * Current nodes always use the installed independent reader. */
@@ -221,10 +250,18 @@ class Observation internal constructor(
     private val evidenceWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue(3), { task -> Thread(task, "Freedom-Fault-Evidence").apply { isDaemon = true } })
 
+    /** Source time is an immutable fact, not an instruction to capture.
+     * An explicit source screenshot context, when present, retains its own original time.
+     * runtimeHandoff selects the existing minimal handoff for the host's immutable, bounded fact projections.
+     * It reserves the original queue/slot immediately; the original writer validates
+     * the record and exact encoded size before publishing it. General submissions retain
+     * the existing immediate validation and rejection contract. */
     fun submit(
         record: ObservationRecord,
         fault: ObservationFaultRequest? = null,
-        nodes: (() -> ObservationFaultNode)? = null
+        nodes: (() -> ObservationFaultNode)? = null,
+        occurredAtNanos: Long? = null,
+        runtimeHandoff: Boolean = false
     ): ObservationSubmission {
         if (record.eventType == "PAGE_SNAPSHOT" && nodes == null)
             return pipeline.rejectInvalid(record)
@@ -233,17 +270,31 @@ class Observation internal constructor(
                 record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty() ||
                 record.cycle != null || record.incidentEndId != null || record.attributes["fault_boundary"] != null)
                 return pipeline.rejectInvalid(record)
-            return pipeline.submit(record, nodeEvidence = { sceneNodes(nodes()) })
+            return pipeline.submit(record, nodeEvidence = { sceneNodes(nodes()) }, runtimeHandoff = runtimeHandoff)
         }
-        // Page-scoped requests use the same capture path for all three non-normal natures.
-        // A request alone never declares an anomaly or a fault.
+        // A request or source time alone never declares an anomaly or a fault.
         val nature = record.nature
-        if (fault == null || nature == ObservationNature.NORMAL)
-            return pipeline.submit(record)
-        return observeScene(record, fault)
+        if (nature == ObservationNature.NORMAL) return pipeline.submit(record, runtimeHandoff = runtimeHandoff)
+        val correlation = record.correlation
+        // Preserve the original source-specific capture scope. Management OCR, ordinary
+        // input progress and unrelated runtime events do not acquire page authority.
+        // The source-provided exact screenshot context always takes precedence.
+        val request = fault ?: occurredAtNanos?.takeIf {
+            when (record.component) {
+                "input.execution" -> record.eventType == "INPUT_RESULT"
+                "ocr.host" -> correlation.transactionId != null
+                "runtime.foundation" -> nature == ObservationNature.ANOMALY &&
+                    record.eventType in setOf("PAGE_ISSUE", "ACTION_RESULT") &&
+                    (correlation.transactionId != null || correlation.taskId != null || correlation.pageIdentity != null)
+                else -> false
+            }
+        }?.let { ObservationFaultRequest(it) }
+        return if (request == null) pipeline.submit(record, runtimeHandoff = runtimeHandoff)
+        else observeScene(record, request, runtimeHandoff)
     }
 
-    private fun observeScene(original: ObservationRecord, request: ObservationFaultRequest): ObservationSubmission {
+    private fun observeScene(original: ObservationRecord, request: ObservationFaultRequest,
+                             runtimeHandoff: Boolean): ObservationSubmission {
         // Validate the trigger's own identity and explicit declaration, not its
         // unrelated log text, attachments, cycle metadata or archive admission.
         val trigger = ObservationRecord(original.level, original.component, original.eventType,
@@ -254,7 +305,7 @@ class Observation internal constructor(
             nonSensitiveContentConfirmed = true)
         if (original.incident != null || original.incidentEndId != null ||
             ObservationCodec.validate(trigger, submitting = true) != null || sceneWorker.isShutdown)
-            return pipeline.submit(original)
+            return pipeline.submit(original, runtimeHandoff = runtimeHandoff)
 
         val parent = CompletableFuture<ObservationSubmission>()
         // Start the existing bounded capture path before touching the event queue.
@@ -264,7 +315,7 @@ class Observation internal constructor(
         try {
             val state = busy ?: "REQUESTED"
             val record = original.copy(attributes = original.attributes + ("scene_state" to state))
-            result = pipeline.submit(record, captureRequested = true)
+            result = pipeline.submit(record, captureRequested = true, runtimeHandoff = runtimeHandoff)
             return result
         } finally {
             parent.complete(result)
@@ -375,7 +426,7 @@ class Observation internal constructor(
             scene?.windowId?.let { attributes["captured_window"] = it.toString() }
             scene?.capturedRevision?.let { attributes["capture_start_revision"] = it.toString() }
             scene?.finishedRevision?.let { attributes["capture_end_revision"] = it.toString() }
-            val delay = scene?.captureDelayMillis ?: ((startedAt - request.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
+            val delay = (((scene?.captureStartedAtNanos ?: startedAt) - request.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
             attributes["capture_delay_ms"] = delay.toString()
             attributes["capture_read_ms"] = readMillis.toString()
             attributes["scene_relation"] = when {

@@ -388,13 +388,22 @@ class OcrHostContractTest {
         assertFalse(state.transition(OcrLifecycleState.OCR_SUCCESS, "r2", packageName = "p", reason = "late"))
         assertEquals(OcrLifecycleState.OCR_TIMEOUT, state.current())
 
-        val bindingTimeout = OcrLifecycleStateMachine()
+        var silentClockReads = 0
+        val bindingTimeout = OcrLifecycleStateMachine({ silentClockReads++; 20L })
         assertTrue(bindingTimeout.transition(OcrLifecycleState.DISCOVERING, "r3", reason = "start"))
         assertTrue(bindingTimeout.transition(OcrLifecycleState.BINDING, "r3", reason = "bind"))
         assertTrue(bindingTimeout.transition(OcrLifecycleState.OCR_TIMEOUT, "r3", reason = "deadline"))
         assertFalse(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY, "r3", reason = "late bind"))
         assertTrue(bindingTimeout.transition(OcrLifecycleState.DISCOVERING, "r4", reason = "new request"))
         assertTrue(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY, "r4", reason = "rediscovered"))
+        assertEquals(0, silentClockReads)
+        assertEquals(OcrLifecycleState.SERVICE_READY, bindingTimeout.current())
+        val resumedReports = mutableListOf<OcrLifecycleTransition>()
+        assertTrue(bindingTimeout.transition(OcrLifecycleState.OCR_RUNNING, "r4", reason = "recognize",
+            report = resumedReports::add))
+        assertEquals(1, silentClockReads)
+        assertEquals(6L, resumedReports.single().sequence)
+        assertEquals(OcrLifecycleState.OCR_RUNNING, resumedReports.single().current)
     }
 
     @Test
@@ -540,6 +549,41 @@ class OcrHostContractTest {
                 { key -> if (key == decodeKey) -1L else if (key == detectionKey) 2L else null },
                 { if (it == seriesKey) "[640,640](+1)" else "/private/path" },
             ))
+
+        // The v1 extras carrier and the optional pipe carry the same source measurements.
+        // A zero is measured, absent/invalid fields are unavailable, and an empty OCR
+        // result has no first-row extras: its performance still survives the actual wire/drain.
+        val numbers = OcrPerformanceDiagnostics.numericFields.mapIndexed { index, (_, key) ->
+            key to index.toLong()
+        }.toMap() - recognitionKey
+        val series = OcrPerformanceDiagnostics.seriesFields.mapIndexed { index, (_, key) ->
+            key to "[${index + 1},2]"
+        }.toMap()
+        val extrasFields = OcrPerformanceDiagnostics.fields(numbers::get, series::get)
+        assertEquals(23, extrasFields.size)
+        val events = mutableListOf<OcrDiagnosticEvent>()
+        val drain = OcrPluginDiagnosticDrain(100L) { event ->
+            events += event.forRequest("host-original", 2, "preview-original", "root-scope")
+        }
+        val payload = OcrPerformanceDiagnostics.formatFields(numbers::get, series::get)
+        val performanceFrame = checkNotNull(OcrPluginDiagnosticWire.encode("INFO", 108L,
+            "OCR_STAGE stage=REQUEST_PERFORMANCE;requestId=peer-id;durationMs=8;$payload"))
+        val terminalFrame = checkNotNull(OcrPluginDiagnosticWire.encode("INFO", 109L,
+            "OCR_PLUGIN_DIAGNOSTIC_END dropped=0"))
+        drain.read(sequenceOf(performanceFrame.decodeToString().trim(), terminalFrame.decodeToString().trim()))
+        drain.finish(interrupted = false)
+        val performance = events.first()
+        assertEquals(extrasFields + ("metricsCarrier" to "DIAGNOSTIC_PIPE"), performance.performanceFields)
+        assertEquals("0", performance.performanceFields["decodeMs"])
+        assertEquals("UNAVAILABLE", performance.performanceFields["recognitionMs"])
+        assertEquals("host-original", performance.requestId)
+        assertEquals(2, performance.attempt)
+        assertEquals("preview-original", performance.correlationId)
+        assertEquals("root-scope", performance.diagnosticScope)
+        assertEquals(8L, performance.pluginRequestOffsetMs)
+        assertEquals(8L, performance.elapsedMs)
+        assertEquals("PLUGIN_END", events.last().result)
+        assertEquals(0, events.last().droppedRecords)
 
         // No timer runs beside recognition; actual transport duration is the evidence.
         val measured = ocrDiagnosticEventFromMessage("OCR_CLIENT_BINDER_CALL_SUCCESS durationMs=1000;outcome=SUCCESS")

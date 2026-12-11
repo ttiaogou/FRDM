@@ -18,7 +18,7 @@ class AiModelSystemTest {
             return load()
         }
     }
-    private class Fixture {
+    private class Fixture(reportFacts: Boolean = true) {
         val store = Memory()
         val payloads = mutableListOf<JSONObject>()
         val waits = mutableListOf<Long>()
@@ -28,9 +28,9 @@ class AiModelSystemTest {
         var onTransport: ((String, Map<String, String>) -> Unit) -> Unit = {}
         val system = AiModelSystem(store, AiTransport { _, payload, current, observe ->
             assertTrue(current()); payloads += payload
-            onTransport(observe)
+            observe?.let(onTransport)
             replies.removeFirst()
-        }, { waits += it; onDelay() }, { 100L }, { facts += it })
+        }, { waits += it; onDelay() }, { 100L }, if (reportFacts) ({ fact -> facts += fact }) else null)
         fun configure() {
             system.saveModel(ModelSettings(), KeyChange.Replace("unit-test-key"))
         }
@@ -43,14 +43,28 @@ class AiModelSystemTest {
     @Test fun modelFactsRetainTheExplicitOriginWithoutChangingGeneration() {
         val f = Fixture(); f.configure(); f.replies += f.reply()
         val scope = "private-messages/1/" + "a".repeat(64)
-        val request = AiRequest("request-scoped", "task-scoped", listOf(AiMessage(AiRole.USER, "你好")), diagnosticScope = scope) { true }
+        var scopeReads = 0
+        val request = AiRequest("request-scoped", "task-scoped", listOf(AiMessage(AiRole.USER, "你好")),
+            diagnosticScope = { scopeReads++; scope }) { true }
         assertTrue(f.system.generate(request) is AiResult.Decision)
         assertTrue(f.facts.isNotEmpty())
         assertTrue(f.facts.all { it.diagnosticScope == scope })
+        assertEquals(1, scopeReads)
         val attempt = f.facts.single { it.code == "ATTEMPT" }
         assertEquals("30000", attempt.attributes["connectTimeoutMs"])
         assertEquals("30000", attempt.attributes["readTimeoutMs"])
         assertFalse(attempt.attributes.containsKey("waitLimitMs"))
+
+        val without = Fixture(reportFacts = false)
+        without.configure()
+        without.replies += without.reply()
+        without.onTransport = { fail("No reporting callback should be installed") }
+        val decision = without.system.generate(request) as AiResult.Decision
+        assertEquals("挺开心的", decision.draft)
+        assertEquals(1, decision.attempts)
+        assertEquals(f.payloads.single().toString(), without.payloads.single().toString())
+        assertTrue(without.facts.isEmpty())
+        assertEquals(1, scopeReads)
     }
 
     @Test fun transportFactsAndResponseMetadataSurviveCallerCancellation() {
@@ -121,6 +135,13 @@ class AiModelSystemTest {
         assertEquals(AiError.CANCELLED, (cancelled as WireResult.Error).code)
         assertTrue(stages.any { it.first == "HTTP_RESPONSE_HEADERS_RECEIVED" })
         assertFalse(stages.any { it.first == "HTTP_RESPONSE_BODY_READ" })
+
+        disconnected = false
+        val without = transport.call(f.store.stored, JSONObject(), { true }, null)
+        assertTrue(without is WireResult.Body)
+        assertTrue(disconnected)
+        val rejected = transport.call(f.store.stored, JSONObject(), { false }, null)
+        assertEquals(AiError.CANCELLED, (rejected as WireResult.Error).code)
     }
 
     @Test fun catalogAndPromptPreserveAllSixDimensions() {

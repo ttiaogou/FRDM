@@ -208,7 +208,7 @@ class MessageTransactionTest {
             val request = transaction.generationRequest(auth, "task", listOf(AiMessage(AiRole.USER, "stored text")))
             assertTrue(request.isCurrent())
             assertEquals("stored text", request.messages.single().text)
-            assertEquals(auth.diagnosticWaitScope, request.diagnosticScope)
+            assertEquals(auth.diagnosticWaitScope, request.diagnosticScope?.invoke())
 
             // A changed page or a temporarily absent target invalidates UI evidence,
             // not the still-owned generation request.
@@ -276,6 +276,7 @@ class MessageTransactionTest {
         verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true)
         verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, deferGenerated = true)
         verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true, deferGenerated = true)
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportFacts = false)
     }
 
     @Test fun actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt() {
@@ -286,7 +287,8 @@ class MessageTransactionTest {
         includeHistory: Boolean,
         generateFirst: Boolean = false,
         deferGenerated: Boolean = false,
-        partialFields: Boolean = false
+        partialFields: Boolean = false,
+        reportFacts: Boolean = true
     ) {
         // JVM-only storage substitute for the real data owner. The owner's
         // persistence/codec failure contract remains in ConversationDataTest.
@@ -302,16 +304,12 @@ class MessageTransactionTest {
             }
         }
         val dataFacts = mutableListOf<DataFact>()
-        var afterDraft: () -> Unit = {}
         val constructor = ConversationData::class.java.declaredConstructors.single {
             it.parameterCount == 3 && it.parameterTypes.firstOrNull() == storageType
         }.apply { isAccessible = true }
         fun restart(): ConversationData {
             val clock: () -> Long = System::currentTimeMillis
-            val observe: (DataFact) -> Unit = {
-                dataFacts += it
-                if (it.kind == DataFactKind.DRAFT_PREPARED) afterDraft()
-            }
+            val observe: (DataFact) -> Unit = { dataFacts += it }
             return constructor.newInstance(storage, clock, observe) as ConversationData
         }
         val scope = ConversationScope("momo", "peer")
@@ -474,6 +472,47 @@ class MessageTransactionTest {
                 it.name == "executeWorker" && it.parameterCount == 2
             }.apply { isAccessible = true }
             fun invoke(data: ConversationData, taskId: String, resumeOnly: Boolean): Pair<ChildAuthorization, MessageResult> {
+                // The real data owner returns authoritative results. Simulate a page
+                // change after successful persistence or positive continuation reuse,
+                // independently of whether any observation fact is emitted.
+                var preparedThisInvocation = false
+                val replies = object : ConversationReplies by data {
+                    override fun prepare(
+                        scope: ConversationScope,
+                        taskId: String,
+                        claimId: String,
+                        segments: List<String>,
+                        baseline: SendBaseline?,
+                        projection: String?
+                    ): ReplyTask {
+                        val result = data.prepare(scope, taskId, claimId, segments, baseline, projection)
+                        if (generateFirst) {
+                            preparedThisInvocation = true
+                            assertEquals(TaskState.EXECUTING, result.state)
+                            assertEquals(result.segments, checkNotNull(data.task(scope, taskId)).segments)
+                            source.display(chat(!deferGenerated))
+                        }
+                        return result
+                    }
+
+                    override fun reconcileLatest(
+                        scope: ConversationScope,
+                        evidence: List<MessageEvidence>,
+                        unreadCount: Int?,
+                        latestIncomingRowIndex: Int?,
+                        replyRequested: Boolean,
+                        admitted: LatestObservation?
+                    ): LatestObservation? {
+                        val result = data.reconcileLatest(scope, evidence, unreadCount,
+                            latestIncomingRowIndex, replyRequested, admitted)
+                        if (preparedThisInvocation && !revisionDuringReuse && result?.reused == true) {
+                            assertNotNull(admitted)
+                            revisionDuringReuse = true
+                            source.display(chat(!deferGenerated, decorated = true))
+                        }
+                        return result
+                    }
+                }
                 transaction = MessageTransactionImpl(actions, runtime,
                     TextInput(if (partialFields) runtime else editorRuntime),
                     AiReplyGenerator { request ->
@@ -484,17 +523,8 @@ class MessageTransactionTest {
                         val ctor = AiResult.Decision::class.java.declaredConstructors.single { it.parameterCount == 6 }
                             .apply { isAccessible = true }
                         ctor.newInstance("REPLY", null, "回", AiMetadata(AiProvider.CUSTOM, "fixture"), 1, false) as AiResult.Decision
-                    }, data, ocr, target) { fact ->
-                    facts += fact
-                    // Invalidate the page AFTER the data owner returned an admitted
-                    // continuation. The existing bounded next round must still
-                    // acquire current evidence, with no extra full alignment.
-                    if (generateFirst && !revisionDuringReuse && fact.framePhase == "BEFORE_INPUT" &&
-                        fact.reason == "FRAME_MESSAGES_REUSED") {
-                        revisionDuringReuse = true
-                        source.display(chat(!deferGenerated, decorated = true))
-                    }
-                }
+                    }, replies, ocr, target,
+                    observe = if (reportFacts) ({ fact -> facts += fact }) else null)
                 val current = (runtime.refreshPage() as AccessibilityReadResult.Success).value
                 val auth = checkNotNull(runtime.authorizeChild(parent, current.version, transaction) { owner, result ->
                     consumed += result to checkNotNull(transaction.resultFor(owner))
@@ -503,12 +533,6 @@ class MessageTransactionTest {
                     MessageRequest(taskId, MessageMode.Generated(1, includeHistory), resumeOnly)) as MessageResult)
             }
 
-            if (generateFirst) {
-                // The actual persistence callback occurs after DRAFT_PREPARED.
-                // Remove the unrelated decoration; in the recovery case the
-                // local editor also becomes unavailable, not a different chat.
-                afterDraft = { source.display(chat(!deferGenerated)) }
-            }
             if (generateFirst && !deferGenerated) {
                 val data = restart()
                 val (_, completed) = invoke(data, visit.taskId, false)
@@ -525,14 +549,18 @@ class MessageTransactionTest {
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.TASK_CLAIMED })
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.DRAFT_PREPARED })
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.SEND_CONFIRMED })
-                assertEquals(0, facts.count { it.reason.startsWith("OCR_REQUEST_") })
-                val preWrite = facts.filter { it.framePhase in setOf("BEFORE_INPUT", "BEFORE_SEND") }
                 assertTrue(revisionDuringReuse)
-                assertTrue(preWrite.any { it.reason == "FRAME_STALE_AFTER_ALIGN" })
-                assertTrue(preWrite.count { it.reason == "FRAME_MESSAGES_REUSED" } >= 2)
-                assertEquals(0, preWrite.count { it.reason == "FRAME_MESSAGES_ALIGNED" })
                 assertEquals(TaskState.COMPLETED, data.task(scope, visit.taskId)!!.state)
-                assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
+                if (reportFacts) {
+                    assertEquals(0, facts.count { it.reason.startsWith("OCR_REQUEST_") })
+                    val preWrite = facts.filter { it.framePhase in setOf("BEFORE_INPUT", "BEFORE_SEND") }
+                    assertTrue(preWrite.any { it.reason == "FRAME_STALE_AFTER_ALIGN" })
+                    assertTrue(preWrite.count { it.reason == "FRAME_MESSAGES_REUSED" } >= 2)
+                    assertEquals(0, preWrite.count { it.reason == "FRAME_MESSAGES_ALIGNED" })
+                    assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
+                } else {
+                    assertTrue(facts.isEmpty())
+                }
                 assertTrue(data.clearVisit(visit))
                 assertTrue(data.pendingVisits("parent", scope.platform).isEmpty())
                 return

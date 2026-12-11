@@ -121,7 +121,6 @@ internal class Inbox(
         fun read(page: PageSnapshot, rejected: (String) -> Unit = {}): Inbox? {
             val (list, entries) = messageInboxWorkspace(page, rejected = rejected) ?: return null
             val rows = ArrayList<InboxRow>()
-            val rowFailures = linkedSetOf<String>()
             var anonymous = false
             var hasPrivateUnread = false
             for (holder in list.children) {
@@ -133,7 +132,6 @@ internal class Inbox(
                 if (item == null) {
                     if (fields.none { it.first.id("active_rv") || it.first.id("notice_layout_content_root") }) {
                         anonymous = true
-                        rowFailures += "ROW_ITEM"
                     }
                     continue
                 }
@@ -163,20 +161,15 @@ internal class Inbox(
                 val timestamp = field("chatlist_item_tv_timestamp")
                 val fire = field("session_fire")
                 if (avatar == null || !avatar.kind("FrameLayout")) {
-                    rowFailures += "ROW_AVATAR_STRUCTURE"
                     anonymous = true
                     continue
                 }
                 // Definitive non-user interaction structure; never filter a nickname or preview.
-                if (nonUser && avatar.visibleIn(item.bounds)) {
-                    rowFailures += "ROW_NON_USER"
-                    continue
-                }
+                if (nonUser && avatar.visibleIn(item.bounds)) continue
                 if (!avatar.clickable ||
                     avatar.focusable != true ||
                     avatar.hasClickAction != true
                 ) {
-                    rowFailures += "ROW_AVATAR_INTERACTION"
                     anonymous = true
                     continue
                 }
@@ -185,7 +178,6 @@ internal class Inbox(
                     preview == null ||
                     !preview.kind("TextView")
                 ) {
-                    rowFailures += "ROW_NAME_PREVIEW_STRUCTURE"
                     anonymous = true
                     continue
                 }
@@ -198,7 +190,6 @@ internal class Inbox(
                     timestamp.visibleIn(item.bounds)
                 val fireOk = fire != null && fire.visibleIn(item.bounds)
                 if (n.isBlank() || p.isBlank() || (!timeOk && !fireOk)) {
-                    rowFailures += if (n.isBlank() || p.isBlank()) "ROW_NAME_PREVIEW_EMPTY" else "ROW_TIME_FIRE"
                     anonymous = true
                     continue
                 }
@@ -207,7 +198,6 @@ internal class Inbox(
                     name.visibleIn(item.bounds) &&
                     preview.visibleIn(item.bounds) &&
                     (timeOk || fireOk)
-                if (!full) rowFailures += "ROW_CLIPPED"
                 val state = when {
                     badges.size > 1 -> unknown
                     badges.isEmpty() -> if (full) read else unknown
@@ -253,8 +243,6 @@ internal class Inbox(
             }
             val region = regions.maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
             val inbox = Inbox(page, list, rows.sortedBy { it.bounds.top }, anonymous, region, hasPrivateUnread)
-            if (!inbox.hasFullRow) rejected("INBOX_NO_FULL_ROW:" + rowFailures.ifEmpty { setOf("ROW_NOT_VISIBLE") }
-                .take(3).joinToString("/"))
             return inbox
         }
     }

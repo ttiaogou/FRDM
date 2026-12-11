@@ -204,7 +204,7 @@ class AiRequest(
     val requestId: String,
     val taskId: String,
     messages: List<AiMessage>,
-    val diagnosticScope: String? = null,
+    val diagnosticScope: (() -> String)? = null,
     val isCurrent: () -> Boolean
 ) {
     val messages = java.util.Collections.unmodifiableList(messages.toList())

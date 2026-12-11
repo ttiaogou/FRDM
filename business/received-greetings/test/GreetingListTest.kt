@@ -286,8 +286,9 @@ class GreetingListTest {
         var swipes = 0
         var returns = 0
         private var returnActionId: String? = null
-        private var returnWaitId: String? = null
-        private var completedReturnWaits = 0
+        private val returnWaitFacts = mutableListOf<List<Any?>>()
+        private val returnWaitContexts = mutableListOf<Boolean>()
+        private val returnTimeline = mutableListOf<String>()
         var released: RuntimeRoundOutcome? = null
         val saved get() = data.saved
         val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
@@ -353,31 +354,22 @@ class GreetingListTest {
                     ActionResult.Submitted(request.id)
                 }
                 "reportWaitFact" -> {
-                    check(owns(args[0]) && args[0] === lease && childAuth == null)
-                    check(args[7] == checkNotNull(returnActionId))
-                    when (args[2]) {
-                        RuntimeFactKind.WAIT_STARTED -> {
-                            check(returnWaitId == null)
-                            check(args[3] == "AWAIT_ACTION_RECEIPT")
-                            check(args[4] == "NAVIGATION_RECEIPT" && args[5] == 8000L)
-                            check(args[6] == RuntimeFactOutcome.UNKNOWN)
-                            returnWaitId = args[1] as String
-                        }
-                        RuntimeFactKind.WAIT_ENDED -> {
-                            check(args[1] == checkNotNull(returnWaitId))
-                            check(args[3] == GestureStatus.COMPLETED.name)
-                            check(args[4] == null && args[5] == null)
-                            check(args[6] == RuntimeFactOutcome.SUCCESS)
-                            returnWaitId = null
-                            completedReturnWaits++
-                        }
-                        else -> error("Unexpected navigation wait fact")
-                    }
+                    // Passive recording only. An observation report is not a
+                    // prerequisite for the authoritative navigation result.
+                    returnWaitContexts += owns(args[0]) && args[0] === lease && childAuth == null
+                    @Suppress("UNCHECKED_CAST")
+                    val id = (args[1] as () -> String).invoke()
+                    @Suppress("UNCHECKED_CAST")
+                    val result = (args[3] as () -> Pair<String, RuntimeFactOutcome>).invoke()
+                    val (reason, outcome) = result
+                    returnWaitFacts.add(listOf(args[0], id, args[2], reason, args[4], args[5], outcome, args[6]))
+                    returnTimeline += args[2].toString()
                     Unit
                 }
                 "release" -> {
                     check(owns(args[0]) && arrived && childAuth == null)
-                    check(returnActionId != null && returnWaitId == null)
+                    check(returnActionId != null)
+                    returnTimeline += "RELEASE"
                     released = args[1] as RuntimeRoundOutcome
                     true
                 }
@@ -432,7 +424,25 @@ class GreetingListTest {
             check(business.admissionRejection(page(messagesPage())) != null)
             repeat(80) { if (released == null) business.execute(lease) }
             check(released != null && returns == 1)
-            check(returnActionId != null && returnWaitId == null && completedReturnWaits == 1)
+            val actionId = checkNotNull(returnActionId)
+            // Preserve the exact wait context, identity, duration, terminal
+            // result and pre-release order as independent observation assertions.
+            check(returnWaitContexts == listOf(true, true))
+            check(returnTimeline == listOf(RuntimeFactKind.WAIT_STARTED.name,
+                RuntimeFactKind.WAIT_ENDED.name, "RELEASE"))
+            check(returnWaitFacts.size == 2)
+            val started = returnWaitFacts[0]
+            val ended = returnWaitFacts[1]
+            check(started[0] === lease && ended[0] === lease)
+            check(started[7] == actionId && ended[7] == actionId)
+            check(started[1] is String && started[1] == ended[1])
+            check(started[2] == RuntimeFactKind.WAIT_STARTED && ended[2] == RuntimeFactKind.WAIT_ENDED)
+            check(started[3] == "AWAIT_ACTION_RECEIPT")
+            check(started[4] == "NAVIGATION_RECEIPT" && started[5] == 8000L)
+            check(started[6] == RuntimeFactOutcome.UNKNOWN)
+            check(ended[3] == GestureStatus.COMPLETED.name)
+            check(ended[4] == null && ended[5] == null)
+            check(ended[6] == RuntimeFactOutcome.SUCCESS)
             check(business.roundOutcomeOnHandoff(lease, evidence) { runtime.isPageCurrent(lease, evidence) } == released)
         }
     }

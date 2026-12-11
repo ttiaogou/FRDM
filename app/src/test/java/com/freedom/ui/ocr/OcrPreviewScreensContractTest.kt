@@ -2,17 +2,24 @@ package com.freedom.ui.ocr
 
 import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationExportStatus
+import com.freedom.observation.api.ObservationSubmission
+import com.freedom.observation.api.ObservationRejectReason
 import com.freedom.observation.event.ObservationNature
 import com.freedom.observation.event.ObservationResult
 import com.freedom.ocr.OcrDiagnosticEvent
 import com.freedom.ocr.OcrPluginFailureKind
 import com.freedom.ocr.OcrLineResult
+import com.freedom.ocr.OcrLifecycleState
 import com.freedom.ocr.api.OcrPluginContract
-import com.freedom.ocrObservationRecord
 import com.freedom.ocrObservationRecords
 import com.freedom.ocr.api.OcrPerformanceDiagnostics
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.io.Closeable
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
@@ -325,6 +332,201 @@ class OcrPreviewScreensContractTest {
             root.deleteRecursively()
         }
     }
+
+
+    @Test
+    fun ocrLifecycleAndBindingReleaseDoNotAwaitObservationValidation() {
+        val root = Files.createTempDirectory("ocr-lifecycle-observation").toFile()
+        val observation = isolatedObservation(root)
+        val pipeline = Observation::class.java.getDeclaredField("pipeline")
+            .apply { isAccessible = true }.get(observation)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val first = AtomicBoolean(true)
+        val unbinds = AtomicInteger()
+        val executor = Executors.newSingleThreadExecutor()
+        val accepted = mutableListOf<ObservationSubmission.Accepted>()
+        val states = mutableListOf<OcrLifecycleState>()
+        val outerLock = Any()
+
+        // Actual pure-Kotlin OCR state machine and binding registration, with
+        // a synthetic caller monitor standing in for the Android manager's
+        // outer request lock. No production test hook or fake state transition.
+        val machineType = Class.forName("com.freedom.ocr.OcrLifecycleStateMachine")
+        val clock: () -> Long = { 1000L }
+        val report: (Any) -> Unit = { transition ->
+            val type = transition.javaClass
+            fun value(name: String): Any? = type.getMethod(name).invoke(transition)
+            val current = value("getCurrent") as OcrLifecycleState
+            val previous = value("getPrevious") as OcrLifecycleState
+            val sequence = value("getSequence") as Long
+            val event = event(if (current == OcrLifecycleState.OCR_TIMEOUT) "TIMEOUT" else "INFO",
+                "OCR_STATE_TRANSITION").copy(
+                requestId = value("getRequestId") as String,
+                phase = current.name, elapsedMs = null,
+                previousState = previous, stateSequence = sequence)
+            val record = ocrObservationRecords(event).single()
+            val probe = if (sequence == 1L) {
+                val fields = record.attributes
+                record.copy(attributes = object : Map<String, String> by fields {
+                    override val size: Int
+                        get() {
+                            if (Thread.currentThread().stackTrace.any {
+                                    it.className.endsWith(".ObservationCodec") && it.methodName == "validate"
+                                } && first.compareAndSet(true, false)) {
+                                entered.countDown()
+                                check(release.await(30, TimeUnit.SECONDS))
+                            }
+                            return fields.size
+                        }
+                })
+            } else record
+            accepted += observation.submit(probe, occurredAtNanos = System.nanoTime(),
+                runtimeHandoff = true) as ObservationSubmission.Accepted
+            states += current
+        }
+        val machine = machineType.getDeclaredConstructor(Function0::class.java, Function1::class.java)
+            .apply { isAccessible = true }.newInstance(clock, report)
+        val transition = machineType.declaredMethods.single {
+            it.name.startsWith("transition") && it.parameterCount == 6
+        }.apply { isAccessible = true }
+        fun change(state: OcrLifecycleState, request: String = "ocr-test"): Boolean =
+            transition.invoke(machine, state, request, 1, null, "TEST_TRANSITION", report) as Boolean
+        val registrationType = Class.forName("com.freedom.ocr.OcrBindingRegistration")
+        val unbind: () -> Unit = { unbinds.incrementAndGet() }
+        val registration = registrationType.getDeclaredConstructor(Function0::class.java)
+            .apply { isAccessible = true }.newInstance(unbind) as Closeable
+        val initialize = registrationType.declaredMethods.single {
+            it.name.startsWith("initialize") && it.parameterCount == 2
+        }.apply { isAccessible = true }
+        val closeRegistration: () -> Unit = { registration.close() }
+        val bind: () -> Unit = {}
+        fun association(submission: ObservationSubmission.Accepted): CompletableFuture<*> =
+            submission.javaClass.getDeclaredField("association").apply { isAccessible = true }
+                .get(submission) as CompletableFuture<*>
+        fun rejection(submission: ObservationSubmission.Accepted): Any? {
+            val result = checkNotNull(association(submission).get(5, TimeUnit.SECONDS))
+            return result.javaClass.getDeclaredField("rejection").apply { isAccessible = true }.get(result)
+        }
+        try {
+            initialize.invoke(registration, closeRegistration, bind)
+            val completed = executor.submit {
+                synchronized(outerLock) {
+                    assertTrue(change(OcrLifecycleState.DISCOVERING))
+                    assertTrue(change(OcrLifecycleState.BINDING))
+                    assertTrue(change(OcrLifecycleState.SERVICE_READY))
+                    assertTrue(change(OcrLifecycleState.OCR_RUNNING))
+                    assertTrue(change(OcrLifecycleState.OCR_TIMEOUT))
+                    // The retired request cannot be promoted back to READY.
+                    assertFalse(change(OcrLifecycleState.SERVICE_READY))
+                    assertTrue(change(OcrLifecycleState.IDLE))
+                    registration.close()
+                    registration.close()
+                    assertTrue(change(OcrLifecycleState.DISCOVERING, "ocr-next"))
+                }
+            }
+            assertTrue("Actual full validation did not enter", entered.await(5, TimeUnit.SECONDS))
+            completed.get(5, TimeUnit.SECONDS)
+            assertEquals(1, unbinds.get())
+            assertEquals(listOf(OcrLifecycleState.DISCOVERING, OcrLifecycleState.BINDING,
+                OcrLifecycleState.SERVICE_READY, OcrLifecycleState.OCR_RUNNING,
+                OcrLifecycleState.OCR_TIMEOUT, OcrLifecycleState.IDLE,
+                OcrLifecycleState.DISCOVERING), states)
+            assertFalse("State transitions and release must not wait for the observation writer",
+                association(accepted.first()).isDone)
+            assertTrue(accepted.zipWithNext().all { it.first.sequence < it.second.sequence })
+
+            // Exercise the host's actual accepted performance-field ceiling while
+            // the existing writer is stalled. This synthetic input is a host
+            // protocol boundary, not a claim about native OCR's typical output.
+            val maxSeries = "[" + "1,".repeat(1022) + "10]"
+            assertEquals(2048, maxSeries.length)
+            val performance = OcrPerformanceDiagnostics.fields({ 7L }, { maxSeries }) +
+                ("metricsCarrier" to "RESULT_EXTRAS")
+            assertEquals(24, performance.size)
+            val scope = "private-messages/7/" + "a".repeat(64) + "/" + "b".repeat(64)
+            val maximumGroups = executor.submit<List<Pair<com.freedom.observation.event.ObservationRecord, ObservationSubmission.Accepted>>> {
+                listOf(null, scope).flatMapIndexed { index, diagnosticScope ->
+                    val source = event("INFO", "OCR_CLIENT_PLUGIN_TIMINGS").copy(
+                        requestId = "ocr-max-$index", phase = "REQUEST_PERFORMANCE",
+                        elapsedMs = null, diagnosticScope = diagnosticScope, performanceFields = performance
+                    )
+                    val groups = ocrObservationRecords(source)
+                    val limit = if (diagnosticScope == null) 16 else 11
+                    assertTrue(groups.all { it.attributes.size <= limit })
+                    assertTrue(groups.all { it.correlation.requestId == source.requestId })
+                    assertTrue(groups.all { it.correlation == groups.first().correlation && it.cycle == groups.first().cycle })
+                    val fields = groups.flatMap { it.attributes.entries }.associate { it.key to it.value }
+                    for ((label, _) in OcrPerformanceDiagnostics.numericFields) {
+                        assertEquals("7", fields[com.freedom.observation.event.ObservationRecord.diagnosticKey(label)])
+                    }
+                    for ((label, _) in OcrPerformanceDiagnostics.seriesFields) {
+                        val key = com.freedom.observation.event.ObservationRecord.diagnosticKey(label)
+                        val parts = fields.filterKeys { it.startsWith(key + "_part_") }
+                        assertEquals(19, parts.size)
+                        assertEquals(maxSeries, parts.entries.sortedBy { it.key.substringAfterLast('_').toInt() }
+                            .joinToString("") { it.value })
+                    }
+                    assertEquals("RESULT_EXTRAS", fields["metrics_carrier"])
+                    groups.map { record ->
+                        record to (observation.submit(record, runtimeHandoff = true) as ObservationSubmission.Accepted)
+                    }
+                }
+            }.get(5, TimeUnit.SECONDS)
+            assertTrue(maximumGroups.isNotEmpty())
+            assertTrue(maximumGroups.all { !association(it.second).isDone })
+            assertTrue((accepted + maximumGroups.map { it.second }).zipWithNext().all {
+                it.first.sequence < it.second.sequence
+            })
+
+            release.countDown()
+            accepted.forEach { assertEquals(null, rejection(it)) }
+            maximumGroups.forEach { assertEquals(null, rejection(it.second)) }
+
+            // Preserve the existing metric and grouped payload contract.
+            val timed = ocrObservationRecords(event("INFO", "OCR_CLIENT_PLUGIN_TIMINGS")
+                .copy(performanceFields = (1..24).associate { "metric_$it" to "1" }))
+            val timings = timed.map {
+                observation.submit(it, runtimeHandoff = true) as ObservationSubmission.Accepted
+            }
+            timings.forEach { assertEquals(null, rejection(it)) }
+            val sensitive = timed.first().copy(attributes = timed.first().attributes +
+                ("elapsed_ms" to "123456789"))
+            val rejected = observation.submit(sensitive, runtimeHandoff = true) as ObservationSubmission.Accepted
+            assertEquals(ObservationRejectReason.SENSITIVE_INPUT, rejection(rejected))
+
+            val (events, manifest) = exportPersistedEvents(observation, accepted.size + timings.size + maximumGroups.size)
+            maximumGroups.forEach { (record, submission) ->
+                val line = events.single { it.contains("\"eventId\":\"${submission.eventId}\"") }
+                for ((key, value) in record.attributes) {
+                    assertTrue("Missing maximum OCR field $key", line.contains("\"$key\":\"$value\""))
+                }
+            }
+            accepted.forEachIndexed { index, submission ->
+                val line = events.single { it.contains("\"eventId\":\"${submission.eventId}\"") }
+                assertTrue(line.contains("\"state_sequence\":\"${index + 1}\""))
+                assertTrue(line.contains("\"phase\":\"${states[index].name}\""))
+            }
+            assertTrue(events.any { it.contains("\"name\":\"ocr_reported_duration\"") })
+            assertTrue(events.any { it.contains("\"metric_24\":\"1\"") })
+            assertFalse(events.any { it.contains("\"eventId\":\"${rejected.eventId}\"") })
+            assertEquals("1", invalidInputs(manifest))
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+            registration.close()
+            observation.close()
+            for (workerName in listOf("worker", "nodeWorker")) {
+                val thread = pipeline.javaClass.getDeclaredField(workerName)
+                    .apply { isAccessible = true }.get(pipeline) as? Thread
+                thread?.join(5000)
+            }
+            root.deleteRecursively()
+        }
+    }
+
+    private fun ocrObservationRecord(event: OcrDiagnosticEvent) =
+        ocrObservationRecords(event).first()
 
     /** Test-only isolation: execute the real observation implementation without creating
      * or closing the production process singleton. No new production construction API. */
