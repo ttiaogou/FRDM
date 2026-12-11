@@ -1135,7 +1135,9 @@ class RuntimePageObservationTest {
             await { pages.isNotEmpty() }
             val lease = (runtime.requestAdmission("editor-owner") as Admission.Granted).lease
             val accepted = checkNotNull(runtime.currentPage(lease))
-            assertEquals(EditorOutcome.Text("draft"), runtime.operateEditor(lease, accepted, editor, EditorOperation.Read))
+            val firstRead = runtime.operateEditor(lease, accepted, editor, EditorOperation.Read)
+            assertTrue("Expected editor text, got " + firstRead, firstRead is EditorOutcome.Text)
+            assertEquals("draft", (firstRead as EditorOutcome.Text).value)
             assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.TARGET_LOST),
                 runtime.operateEditor(lease, accepted.copy(), editor, EditorOperation.Read))
             assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.TARGET_LOST),
@@ -1155,7 +1157,9 @@ class RuntimePageObservationTest {
                 runtime.operateEditor(lease, refresh(tree(duplicate = true)), editor, EditorOperation.Read))
             assertEquals(1, calls.get())
             val fresh = refresh(tree())
-            assertEquals(EditorOutcome.Text("draft"), runtime.operateEditor(lease, fresh, editor, EditorOperation.Read))
+            val finalRead = runtime.operateEditor(lease, fresh, editor, EditorOperation.Read)
+            assertTrue("Expected editor text, got " + finalRead, finalRead is EditorOutcome.Text)
+            assertEquals("draft", (finalRead as EditorOutcome.Text).value)
             assertEquals(2, calls.get())
         }
     }
