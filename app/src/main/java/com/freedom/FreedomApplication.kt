@@ -97,13 +97,22 @@ class FreedomApplication : Application() {
                     try {
                         startActivity(intent)
                     } catch (_: android.content.ActivityNotFoundException) {
-                        reportFloating("calibration.return", false, "CALIBRATION_HOST_UNAVAILABLE")
+                        reportCalibrationReturnFailure("CALIBRATION_HOST_UNAVAILABLE")
                     } catch (_: SecurityException) {
-                        reportFloating("calibration.return", false, "CALIBRATION_HOST_LAUNCH_DENIED")
+                        reportCalibrationReturnFailure("CALIBRATION_HOST_LAUNCH_DENIED")
                     }
                 }
             }
         } != null
+
+    private fun reportCalibrationReturnFailure(reason: String) {
+        runCatching {
+            Observation.forProcess(File(filesDir, "observation"))?.submit(
+                ObservationRecord(ObservationLevel.WARN, "app.ui", "calibration.return",
+                    ObservationResult.FAILURE, reason = reason, nonSensitiveContentConfirmed = true)
+            )
+        }
+    }
 
     internal fun floatingRunIndicator() = runtimeImpl.runIndicator()
 
@@ -334,6 +343,7 @@ class FreedomApplication : Application() {
                 fact.kind == RuntimeFactKind.ACTION_SUBMISSION) {
                 fact.gestureKind?.let { attributes["gesture_kind"] = it }
                 fact.gestureDirection?.let { attributes["gesture_direction"] = it }
+                fact.gestureCalibrationBand?.let { attributes["calibration_band"] = it.toString() }
                 fact.gestureBounds?.let { attributes["requested_gesture_bounds"] = with(it) { "$left,$top,$right,$bottom" } }
                 fact.gestureDurationMs?.let { attributes["requested_gesture_duration_ms"] = it.toString() }
             }
@@ -341,6 +351,8 @@ class FreedomApplication : Application() {
             fact.gestureReason?.let { attributes["gesture_reason"] = it }
             fact.generatedGestureStart?.let { attributes["generated_gesture_start_px"] = "${it.first},${it.second}" }
             fact.generatedGestureEnd?.let { attributes["generated_gesture_end_px"] = "${it.first},${it.second}" }
+            fact.generatedGestureRegionWidthPx?.let { attributes["generated_gesture_safe_width_px"] = it.toString() }
+            fact.generatedGestureDurationMs?.let { attributes["generated_gesture_duration_ms"] = it.toString() }
             val generatedStart = fact.generatedGestureStart
             val generatedEnd = fact.generatedGestureEnd
             if (generatedStart != null && generatedEnd != null) {
