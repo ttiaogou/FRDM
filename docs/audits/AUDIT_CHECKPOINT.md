@@ -1,10 +1,26 @@
 # Main 检查点
 
-## C1-03｜输入、UI 与悬浮窗观测语义收敛（候选 CI_PENDING / 设备 NOT_RUN）
+## C1-04｜八项迁移验收与共性旧实现退役（专项候选 CI_PENDING / 设备 NOT_RUN）
+
+- 基线 98e0af563004d52e12ac84d4d099deddeedc72a5，C1-03 CI48777556232 completed/success，架构、全模块登记回归、真实编译边界、双APK构建签名及配对哈希发布通过，CodeQL skipped。Gradle553/Python49，报告artifact16519793463（GitHub清单digest 029a34f643d2151ab094d6f913f9373533f55508f515c82d1e58a083b3af6c60，未下载实际报告，不冒称回读校验）。按已批准V1.0第4节C1-04实际核对；Main仍42a6b3c7，用户明确全部阶段后统一整合冲突。
+- 对比C3-01最终组合 c63a41037f4b07a0d165e84b3065c8c0ffed1d39 至98e0af56共4提交、10个修改文件、生产仅FreedomApplication/MainActivity/ObservationEvent（无生产能力新增，无新文件）。两个宿主原共性直接构造与语义级别结果规则已消失；实际剩余OCR专属构造及三处取证条件分别属于C5/C2，OCR适配相较基线仅复用C1-02字段命名/分组；C3源锁与运行字段、C4事实载体原位保留。ObservationRecord原数据、nature优先级及Codec/Store/Pipeline在C1基线后不变；D02/D05/D06/D09共性旧实现静态无并存，不把OCR或源端必要事实接口列作本批删除。
+- M01：原宿主AI/存储/消息/运行/无障碍分类名单、明确故障到既有ObservationRecord.fromAi/fromStorage/fromMessage/fromRuntime/fromAccessibility，原各1接线；B05五族source*Semantics测试实际CI通过，原非故障/未知/异常/明确故障优先合同保留，旧分类退役（OCR专属C5）。
+- M02：原上述五族及输入、UI、浮窗级别转换归同一现有构造器；原优先级及容量路径未变；五族、sourceInputSemantics及sourceUiAndFloatingSemantics、既有重要/致命容量回归通过；原宿主共性级别表达退役。
+- M03：原五族结果表达同上，运行源四值、合法ABORT/DEFERRED、消息FRAME_EVIDENCE与SEND_UNKNOWN区别及实际身份保持；输入/UI结果由M12/M16接管；B05原语义测试及OcrPreviewScreensContractTest原保护通过；无共性旧结果方法。
+- M07：原宿主inRound迁至ObservationRecord成员，原AI、消息、OCR直接3处及fromInput内部1处调用；B05 sourceRoundIdentityRejectsConflictingAndInvalidScopesWithoutInventingOrigin保护原scope/代次/叶冲突、原trace及无live owner；旧宿主定义退役。
+- M08：原groupedObservationFields迁至ObservationRecord伴生，AI/OCR原2处调用；sourceFieldGroupingPreservesBoundariesIdentityAndSingleFaultMetric保护16/11属性、分组身份、首组fault/metric、字段可重建及隐私；旧实现退役，OCR长序列特有切段留C5。
+- M09：原diagnosticKey迁至同伴生，原AI/OCR2处调用；B05分组及原OCR字段/导出回归保护旧键，旧宿主定义退役。
+- M12：原inputObservationRecord迁至fromInput，原3回调直接使用；sourceInputSemanticsPreserveProgressAndExplicitFault及原TextInputTest保护真实计数、身份、等待起止、故障声明/输入业务；原宿主方法及InputStatus import退役，取证与载体分别留C2/C4。
+- M16：原MainActivity lifecycleEvent/uiEvent及FreedomApplication.reportFloating保留最薄实际接线，各调用fromLifecycle/fromUi/fromFloating；原HomePage/SettingsMenu/UiHost/FloatingWindowService及SAF真实行为未改；sourceUiAndFloatingSemanticsPreserveActualResultsWithoutDeclaringFaults、accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection及原UI回归通过；原宿主记录构造、MainActivity观测级别/结果import退役。
+- 架构：原verify.py唯一入口、观测反向依赖禁令、唯一两宿主、实际运行/无障碍接线负例均未削弱；C1-01由全宿主文字误匹配收紧到真实监听器范围，相关Python A01及真实编译负例CI通过。既有历史v1和退役阈值读取、隐私、OCR导出、AI传输、输入、UI等登记回归在固定98e0af56 CI通过。
+- 独立验收缺口：前九项B05源族/身份/分组用例主要核对实际submit及内存事件，任务书还要求实际ZIP，故仅在原ObservationTest新增 sourceSemanticsSurvivePersistenceRestartAndUnifiedExport：实际source构造、唯一submit、真实writer、重启、唯一导出、按原eventId逐项核对性质/结果/级别/原关联/字段及分组、真实等待metric、正常闭环commit、明确故障与隐私拒绝。原历史读兼容和OCR导出用例全部保留。生产改动0；Gradle553→554、Python49不变，不新增文件/管理层。新测试尚未执行，不能据静态写入宣称C1-04通过。
+- 下一恢复点：核实本次专项CI真实报告及新增B05断言；通过后C1共性范围验收闭合，进入C2-01；失败先定位实际断言/夹具/生产语义差异，保留原契约。C2取证、C3源端同步、C4契约、C5 OCR专属、C6物理反证及真机未完成，不提前核销MAIN-OBS-001。无完整本地Android构建；原T14实现锚点待C6按任务书等效调整，未实际删除模拟；不整合Main。
+
+## C1-03｜输入、UI 与悬浮窗观测语义收敛（CI48777556232 PASS / 设备 NOT_RUN）
 
 - 授权分支 obs/semantic-isolation-20261211，基线 28061556f4ddad92631595c2895f0ead80e85cc9，C1-02 CI48773103842 success（架构、全模块登记回归、真实编译边界、双APK构建签名哈希及发布通过；CodeQL skipped），C1-02本批闭合。已完整实读AGENTS及00/01/09/11/12/13/14/15分片、架构治理与业务回归保护规范；Main并行HEAD已到42a6b3c7，用户明确全部C1–C6阶段完成后再整合冲突，本批不操作Main或PP-DEV。
 - M12原FreedomApplication.inputObservationRecord整体物理迁入既有ObservationRecord.fromInput；三条原回调传原始InputStatus.name、计数、原scope和明确故障声明，保留原开始/进展/结束、UNKNOWN与失败区分、级别、性质、时间/身份及原取证调用，不移动输入实际执行及未确认状态。M16原MainActivity生命周期/UI和FreedomApplication浮窗记录构造迁至同一现有ObservationRecord.fromLifecycle/fromUi/fromFloating；UI传实际成功/取消事实，原事件名、消息/原因、结果及级别等价。HomePage、SettingsMenu、UiHost、FloatingWindowService、输入生产模块和SAF实际控制、权限、资源顺序未改，不保留原宿主转换副本。C2原取证条件留原处，C4载体不提前精简；无新增文件/管理器/队列/线程/补偿或反向依赖。
-- B05现有ObservationTest增加独立输入等待/源端故障和UI/浮窗性质测试各1项，原accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection改走实际迁移构造器、保留其所有真实隐私断言。Gradle551→553，Python49不变，原生产UI与输入测试原样；全部CI尚待实际运行。现有旧物理退役脚本锚点已因C1-01变化需在C6等效调整，未假称T14已通过，不在本批扩范围。无完整本地Android构建，继续授权原远端CI。下一批 C1-04 专项验收，不提前核销C1整体或MAIN-OBS-001。
+- B05现有ObservationTest增加独立输入等待/源端故障和UI/浮窗性质测试各1项，原accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection改走实际迁移构造器、保留其所有真实隐私断言。Gradle551→553，Python49不变，原生产UI与输入测试原样；CI48777556232实际通过。现有旧物理退役脚本锚点已因C1-01变化需在C6等效调整，未假称T14已通过，不在本批扩范围。无完整本地Android构建，继续授权原远端CI。下一批 C1-04 专项验收，不提前核销C1整体或MAIN-OBS-001。
 
 ## C1-02｜身份关联、字段命名及分组收敛（CI48773103842 PASS / 设备 NOT_RUN）
 

@@ -179,6 +179,7 @@
         "sourceSubmissionDoesNotWaitForOccupiedEventAdmission",
         "sourceStopDoesNotWaitForUnrelatedIncidentPreparation",
         "deferredEncodingPreservesExactEventSizeAdmission",
+        "sourceSemanticsSurvivePersistenceRestartAndUnifiedExport",
         "sourceInputSemanticsPreserveProgressAndExplicitFault",
         "sourceUiAndFloatingSemanticsPreserveActualResultsWithoutDeclaringFaults",
         "sourceRoundIdentityRejectsConflictingAndInvalidScopesWithoutInventingOrigin",

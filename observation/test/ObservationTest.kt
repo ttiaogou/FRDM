@@ -51,6 +51,130 @@ class ObservationTest {
 
 
 
+    @Test fun sourceSemanticsSurvivePersistenceRestartAndUnifiedExport() {
+        val dir = Files.createTempDirectory("obs-source-export").toFile()
+        val producer = Observation(dir, FakeClock())
+        var reader: Observation? = null
+        val root = "a".repeat(64)
+        val leaf = "b".repeat(64)
+        val scope = "private-messages/7/$root/$leaf"
+        val owner = ObservationCorrelation(runId = "run-7", generation = 7, taskId = root,
+            transactionId = leaf)
+        val fields = (1..19).map { ObservationRecord.diagnosticKey("sampleMs" + it) to it.toString() }
+        val grouped = ObservationRecord.groupedObservationFields(
+            ObservationRecord.fromAi("REPLY", "OPENAI", 1, "17",
+                ObservationCorrelation(taskId = "ai-task", actionId = "ai-request"), false).inRound(scope),
+            fields
+        )
+        val faultGroups = ObservationRecord.groupedObservationFields(
+            ObservationRecord.fromAi("TIMEOUT", "OPENAI", 1, "19",
+                ObservationCorrelation(taskId = "independent-task", actionId = "independent-request"), true),
+            fields
+        )
+        val inputRequest = "input-export"
+        val inputEnd = ObservationRecord.fromInput(scope, inputRequest, 6, 6, 2, false, "COMPLETE")
+        val facts = listOf(
+            ObservationRecord.fromLifecycle("started"),
+            ObservationRecord.fromUi("export.path", false, "No destination selected", cancelled = true),
+            ObservationRecord.fromFloating("permission.denied", false, "OVERLAY_PERMISSION_REQUIRED"),
+            ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null, owner, emptyMap(),
+                ObservationCycle("private-messages", root, ObservationCyclePhase.START), false, null)
+        ) + grouped + listOf(
+            ObservationRecord.fromInput(scope, inputRequest, 6, 0, 0, false, started = true),
+            ObservationRecord.fromInput(scope, inputRequest, 6, 3, 1, false),
+            inputEnd,
+            ObservationRecord.fromMessage(null, "FRAME_READY",
+                owner.copy(pageIdentity = "page-24", windowIdentity = "window-3"),
+                "BEFORE_INPUT", 1, null, 2).inRound(scope),
+            ObservationRecord.fromMessage("SENT", "SEND_CONFIRMED", owner, null, null, null, null).inRound(scope),
+            ObservationRecord.fromRuntime("OWNERSHIP_RELEASED", "SUCCESS", null, owner, emptyMap(),
+                ObservationCycle("private-messages", root, ObservationCyclePhase.COMPLETE), false, null),
+            ObservationRecord.fromStorage("CAPACITY_REACHED", ObservationCorrelation(taskId = "storage-task"), false),
+            ObservationRecord.fromAccessibility("QUERY_REJECTED", "PLATFORM_ERROR",
+                ObservationCorrelation(generation = 1),
+                mapOf("configuration_generation" to "2", "count" to "1"), false),
+            ObservationRecord.fromRuntime("UNKNOWN_EVENT", "UNKNOWN", "INVALIDATION_ONLY",
+                ObservationCorrelation(runId = "run-8", generation = 8, taskId = "other-task", transactionId = "other-leaf"),
+                mapOf("event_origin" to "UNKNOWN"), null, false, null)
+        ) + faultGroups
+        try {
+            val admitted = facts.map { fact ->
+                val accepted = producer.submit(fact) as ObservationSubmission.Accepted
+                assertNull(accepted.association.get(5, TimeUnit.SECONDS).rejection)
+                accepted.eventId to fact
+            }
+            assertEquals(facts.size, admitted.map { it.first }.distinct().size)
+            assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                (producer.submit(ObservationRecord.fromUi("settings.accessibility.status", true,
+                    "Authorization: Bearer test-credential")) as ObservationSubmission.Rejected).reason)
+            producer.close()
+            assertTrue(producer.awaitTermination())
+            val reopened = Observation(dir, FakeClock())
+            reader = reopened
+            val done = CountDownLatch(1)
+            val result = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            reopened.export { result.set(it); done.countDown() }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            val exported = result.get()
+            assertEquals(ObservationExportStatus.SUCCESS, exported.status)
+            ZipFile(checkNotNull(exported.file)).use { zip ->
+                val lines = archiveLines(zip)
+                assertTrue(lines.none { it.contains("test-credential") })
+                val events = lines.map(ObservationCodec::decode)
+                val byId = events.groupBy { it.eventId }
+                for ((id, fact) in admitted) {
+                    val event = checkNotNull(byId[id]).single()
+                    assertEquals(fact.component, event.component)
+                    assertEquals(fact.eventType, event.eventType)
+                    assertEquals(fact.result, event.result)
+                    assertEquals(fact.level, event.level)
+                    assertEquals(fact.nature, event.nature)
+                    assertEquals(fact.reason, event.reason)
+                    assertEquals(fact.message, event.message)
+                    assertEquals(fact.correlation, event.correlation)
+                    assertEquals(fact.attributes, event.attributes.filterKeys { it in fact.attributes })
+                    fact.cycle?.let { cycle ->
+                        assertEquals(cycle.kind, event.attributes["obs_cycle_kind"])
+                        assertEquals(cycle.id, event.attributes["obs_cycle_id"])
+                        assertEquals(cycle.phase.name, event.attributes["obs_cycle_phase"])
+                    }
+                    if (fact === inputEnd) {
+                        val metric = checkNotNull(event.metric)
+                        assertEquals("observed_operation_duration", metric.name)
+                        assertEquals("ms", metric.unit)
+                        assertTrue(metric.value > 0.0)
+                    } else {
+                        assertEquals(fact.metric, event.metric)
+                    }
+                    if (fact.nature == ObservationNature.FAULT) {
+                        assertEquals(ObservationFailureClass.UNKNOWN, checkNotNull(event.incident).failureClass)
+                    }
+                }
+                val sourceEvents = admitted.map { byId.getValue(it.first).single() }
+                assertEquals(ObservationNature.entries.toSet(), sourceEvents.mapNotNull { it.nature }.toSet())
+                for (group in listOf(grouped, faultGroups)) {
+                    val groupEvents = admitted.filter { (_, fact) -> group.any { it === fact } }
+                        .map { byId.getValue(it.first).single() }
+                    assertEquals(group.size, groupEvents.size)
+                    assertEquals(fields.toMap(), groupEvents.flatMap { it.attributes.entries }
+                        .associate { it.key to it.value }.filterKeys { it.startsWith("sample_ms") })
+                    assertEquals(group.count { it.metric != null }, groupEvents.count { it.metric != null })
+                    assertEquals(group.count { it.nature == ObservationNature.FAULT },
+                        groupEvents.count { it.nature == ObservationNature.FAULT })
+                    assertEquals(group.first().correlation, groupEvents.first().correlation)
+                    assertTrue(groupEvents.all { it.correlation == group.first().correlation })
+                }
+                assertEquals("VALID", sourceEvents.single { it.eventType == "OWNERSHIP_RELEASED" }
+                    .attributes["obs_cycle_commit"])
+            }
+        } finally {
+            producer.close()
+            producer.awaitTermination()
+            reader?.let { it.close(); it.awaitTermination() }
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun sourceInputSemanticsPreserveProgressAndExplicitFault() {
         val dir = Files.createTempDirectory("obs-source-input-semantics").toFile()
         val root = "a".repeat(64)
