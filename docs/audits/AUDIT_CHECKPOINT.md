@@ -1,10 +1,18 @@
 # Main 检查点
 
-## C3-02｜父子/排空组合 CI48801534696 编译失败修复候选（CI_PENDING）
+## C3-02｜D04 条件退役实际候选（CI_PENDING）
+
+- 固定专项基线 d88e531ceec3195eb7482872fd0e834129acb0c4，分支 obs/semantic-isolation-20261211，Main 42a6b3c7。CI48802887638 completed/success，架构、全模块登记回归/真实编译边界、双APK签名及配对发布通过，CodeQL skipped。真实父子/排空/公开ZIP组合通过，原CI48801534696编译故障已修复。重读AGENTS及00/01/02/03/04/09/11/12/13/14/15、持续治理及业务保护规范。
+- D04裁决：固定基线RuntimeFact构造仅在PublicRuntimeImpl.factLocked；核对factLocked/actionFactLocked全部missing传参（含guard位置true、editor纯报告表达式、子returnedToParent表达式），宿主实际fromRuntime不读evidenceMissing，运行源kind/outcome/reason/gestureStatus/明确faultConfirmed/原context与真实身份保留。默认分支索引RuntimeFact、installObservationSink、evidenceMissing、getEvidenceMissing、evidence_missing及固定专项相对Main变更文件、runtime源/测试、实际宿主、事务观测测试、观测实现/测试与架构及退役脚本交叉核查；无已发现的生产字段消费者、构造/copy/反射映射，索引不是全仓逐文件零残留证明，后续CI真实编译及C6全仓删除反证仍必要。
+- 实际删除RuntimeFact.evidenceMissing、factLocked/actionFactLocked两层missing参数及全部传参，无兼容字段或重算；不改变任何faultConfirmed、真实结果、子returnedToParent业务判断、等待、授权、物理排空、编辑器写入/拒绝、现场缺失及隐私/归档规则。原A03 onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff的旧缺失布尔断言等效迁移：保留UNKNOWN、明确故障、原原因/context，并精确核对第二动作的根/叶/动作/页面/代次、原物理释放事实顺序及实际业务回执；此前已绿B05 runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation真实ZIP故障/UNKNOWN/动作及事务终态保护原样保留。Gradle563/Python49不变，生产2、测试1，无新文件、线程、队列、补偿。 
+- D04源码删除候选待真实CI，不提前核销；M05/M06已证实的同源完整校验阻塞、父子/动作排空、满压/等待和现场拒绝组合均有通过记录，仍保留有界同步身份/等待/接纳位及现场派发，不宣称所有同步锁消失。C3-02最终裁决、C3-03/04、C4–C6、三方整合与设备NOT_RUN未完成。无本地Android构建，不操作Main/PP-DEV及另两专项，不核销MAIN-OBS-001。
+
+
+## C3-02｜父子/排空组合 CI48801534696 编译失败修复（CI48802887638 PASS）
 
 - 专项分支 obs/semantic-isolation-20261211，基线 620d2f5407c9dbede41ea6b93d186c1f3ce5b7ed。实际CI48801534696 completed/failure，Group1及主程序/OCR双APK构建通过，Groups2–3 :app:compileDebugUnitTestKotlin 失败，RuntimeObservationContractTest.kt:713–730直接访问observation内部recent/ObservationEvent；新组合测试尚未运行，发布跳过。不是已证实生产故障。
 - 只修既有B05组合用例末段：依据现有OcrPreviewScreensContractTest公开导出范式，原association最终校验后通过唯一公开Observation.export读取实际ZIP各/events.jsonl，按原Accepted事件ID等候实际持久化、唯一定位；保留FAULT、UNKNOWN、原因、gesture_status、非空Incident、原叶/动作、ACTION_ENDED及两级TRANSACTION_ENDED/parent_transaction_id全部断言。前段真实子授权、guard、UNKNOWN回执、排空前拒绝、排空后恢复、旧回执隔离及未等待断言原样。无生产改动、无内部API开放、无跳过检测，Gradle563不变。
-- 原evidenceMissing及旧测试保留；本次CI通过后才继续D04条件退役，C3-02未核销，设备NOT_RUN，无本地Android构建，不操作Main/PP-DEV。
+- 原evidenceMissing及旧测试在该批保留；实际CI48802887638已通过，D04候选见最新检查点，C3-02未核销，设备NOT_RUN，无本地Android构建，不操作Main/PP-DEV。
 
 
 ## C3-02｜父子事务交接与物理排空组合反证候选；D04等效保护前置（CI_PENDING）

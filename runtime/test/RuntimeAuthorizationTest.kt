@@ -959,8 +959,25 @@ class RuntimeAuthorizationTest {
             assertNotEquals(root.token, granted.taskId)
             assertNotEquals(request.id, submitted.actionId)
             assertTrue(facts.any { it.kind == RuntimeFactKind.ACTION_SUBMISSION && it.outcome == RuntimeFactOutcome.FAILURE })
-            assertTrue(facts.any { it.kind == RuntimeFactKind.ACTION_RESULT && it.outcome == RuntimeFactOutcome.UNKNOWN &&
-                it.evidenceMissing && it.faultConfirmed && it.reason == "platform_callback_timeout" && it.faultContext != null })
+            // The source's actual unknown receipt, not a redundant evidence flag,
+            // establishes the fault result without granting physical release.
+            assertEquals(RuntimeFactOutcome.UNKNOWN, unknownReceipt.outcome)
+            assertTrue(unknownReceipt.faultConfirmed)
+            assertEquals("platform_callback_timeout", unknownReceipt.reason)
+            assertNotNull(unknownReceipt.faultContext)
+            val unknownSubmission = facts.last { it.kind == RuntimeFactKind.ACTION_REQUESTED }
+            val unknownDrain = facts.single { it.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED &&
+                it.actionId == unknownSubmission.actionId }
+            assertNotNull(unknownSubmission.actionId)
+            assertEquals(next.rootTaskId, unknownReceipt.taskId)
+            assertEquals(unknownSubmission.transactionId, unknownReceipt.transactionId)
+            assertEquals(unknownSubmission.actionId, unknownReceipt.actionId)
+            assertEquals(unknownVersion, unknownReceipt.pageVersion)
+            assertEquals(next.generation.value, unknownReceipt.generation)
+            assertEquals(unknownReceipt.transactionId, unknownDrain.transactionId)
+            assertTrue(facts.indexOf(unknownReceipt) < facts.indexOf(unknownDrain))
+            assertEquals(GestureStatus.UNKNOWN, nextChild.receipts.single().result.status)
+            assertSame(next, nextChild.receipts.single().authorization)
             runtime.stop()
             assertTrue(facts.any { it.kind == RuntimeFactKind.STOPPED && it.generation == root.generation.value })
         }

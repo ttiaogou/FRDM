@@ -156,7 +156,6 @@ class PublicRuntimeImpl(
         taskId: String? = owner?.rootTaskId ?: lease?.rootTaskId,
         actionId: String? = null,
         run: Long = owner?.generation?.value ?: evidence?.generation?.value ?: generation,
-        missing: Boolean = false,
         roundOutcome: RuntimeRoundOutcome? = null,
         obstruction: WindowObstruction? = null,
         childResultStatus: ChildResult.Status? = null,
@@ -218,7 +217,7 @@ class PublicRuntimeImpl(
                         ?: fallback?.configurationGeneration,
                     evidence?.windowRevision ?: scope?.windowRevision
                         ?: fallback?.windowRevision?.takeIf { it >= 0 },
-                    missing, context, owner?.businessId ?: lease?.takeIf { it.rootTaskId == taskId }?.businessId,
+                    context, owner?.businessId ?: lease?.takeIf { it.rootTaskId == taskId }?.businessId,
                     roundOutcome, obstruction,
                     (owner as? ChildAuthorization)?.parentToken?.takeIf {
                         kind in setOf(RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.CHILD_RESULT_CONSUMED,
@@ -281,7 +280,7 @@ class PublicRuntimeImpl(
                 if (faultConfirmed) RuntimeFactKind.PAGE_FAULT else RuntimeFactKind.PAGE_ISSUE,
                 if (faultConfirmed) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN,
                 reason, evidence = evidence, owner = authorization,
-                missing = faultConfirmed, faultConfirmed = faultConfirmed
+                faultConfirmed = faultConfirmed
             )
         }
     }
@@ -317,14 +316,13 @@ class PublicRuntimeImpl(
         kind: RuntimeFactKind,
         outcome: RuntimeFactOutcome = RuntimeFactOutcome.SUCCESS,
         reason: String? = null,
-        missing: Boolean = false,
         obstruction: WindowObstruction? = null,
         faultConfirmed: Boolean = false,
         waitLimitMs: Long? = null,
         gestureResult: GestureResult? = null
     ) = factLocked(
         kind, outcome, reason, action.page, action.authorization, action.taskId,
-        action.request.id, action.authorization.generation.value, missing,
+        action.request.id, action.authorization.generation.value,
         obstruction = obstruction, faultConfirmed = faultConfirmed, waitLimitMs = waitLimitMs,
         gestureRequest = action.request, gestureResult = gestureResult
     )
@@ -650,7 +648,7 @@ class PublicRuntimeImpl(
                             factLocked(
                                 RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
                                 "BUSINESS_STEP_INTERRUPTED", owner = invocationOwner ?: issued,
-                                missing = true, faultConfirmed = true
+                                faultConfirmed = true
                             )
                             RuntimeFactOutcome.FAILURE
                         }
@@ -660,7 +658,7 @@ class PublicRuntimeImpl(
                         if (currentRun(expected) && lease === issued) {
                             factLocked(
                                 RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
-                                "BUSINESS_STEP_FAILED", owner = issued, missing = true, faultConfirmed = true
+                                "BUSINESS_STEP_FAILED", owner = issued, faultConfirmed = true
                             )
                         }
                     }
@@ -984,7 +982,7 @@ class PublicRuntimeImpl(
                 synchronized(lock) {
                     factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
                         "ADMISSION_CALLBACK_FAILED", evidence = evidence, owner = null, taskId = null,
-                        missing = true, faultConfirmed = true)
+                        faultConfirmed = true)
                 }
             }.let {
                 it.isSuccess && (it.getOrNull() == null || it.getOrNull() == "ADMISSION_IDLE")
@@ -996,7 +994,7 @@ class PublicRuntimeImpl(
                 synchronized(lock) {
                     factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
                         "ROUND_OUTCOME_CALLBACK_FAILED", evidence = evidence, owner = owner,
-                        missing = true, faultConfirmed = true)
+                        faultConfirmed = true)
                 }
             }.getOrNull()
         }
@@ -1082,7 +1080,7 @@ class PublicRuntimeImpl(
                 RuntimeFactKind.PAGE_UNAVAILABLE,
                 if (platformFault) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN,
                 if (queryFault) "QUERY_SLOT_BLOCKED_AFTER_DEADLINE" else reason.name,
-                evidence = null, missing = platformFault, faultConfirmed = platformFault
+                evidence = null, faultConfirmed = platformFault
             )
             if (repeated) return
             observers.toList() to recipientsLocked()
@@ -1122,7 +1120,7 @@ class PublicRuntimeImpl(
                 synchronized(lock) {
                     factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
                         "ADMISSION_CALLBACK_FAILED", evidence = currentPage, owner = null, taskId = null,
-                        missing = true, faultConfirmed = true)
+                        faultConfirmed = true)
                 }
                 return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
             }
@@ -1240,7 +1238,7 @@ class PublicRuntimeImpl(
                     ChildResult.Status.UNKNOWN -> RuntimeFactOutcome.UNKNOWN
                 },
                 reason = if (consumed) result.reason ?: result.status.name else "PARENT_CONSUMER_FAILED",
-                owner = child, missing = !consumed || !result.returnedToParent, childResultStatus = result.status,
+                owner = child, childResultStatus = result.status,
                 faultConfirmed = !consumed
             )
             if (consumed) children.removeAt(children.lastIndex)
@@ -1303,7 +1301,7 @@ class PublicRuntimeImpl(
                        faultConfirmed: Boolean = false) {
                 actionFactLocked(
                     action, RuntimeFactKind.ACTION_GUARD_DENIED,
-                    RuntimeFactOutcome.FAILURE, "${phase}_$reason", true, obstruction, faultConfirmed
+                    RuntimeFactOutcome.FAILURE, "${phase}_$reason", obstruction, faultConfirmed
                 )
             }
             val (reservation, checkedStatus) = synchronized(lock) {
@@ -1465,12 +1463,7 @@ class PublicRuntimeImpl(
                                     is EditorOutcome.Rejected -> result.reason.name
                                     is EditorOutcome.Text -> "EDITOR_UNEXPECTED_RESULT"
                                 },
-                                evidence = evidence, owner = authorization,
-                                missing =
-                                    result == EditorOutcome.Unknown ||
-                                        result is EditorOutcome.Rejected &&
-                                        result.reason in
-                                        setOf(EditorOutcome.Reason.TARGET_LOST, EditorOutcome.Reason.CONTENT_CONFLICT, EditorOutcome.Reason.NOT_WRITTEN)
+                                evidence = evidence, owner = authorization
                             )
                             if ((result == EditorOutcome.Accepted || result == EditorOutcome.Unknown) &&
                                 currentRun(authorization.generation)
@@ -1495,7 +1488,7 @@ class PublicRuntimeImpl(
                     platform?.scope() == checkedStatus.scope() && validLocked(checkedStatus)
                 ) factLocked(RuntimeFactKind.PAGE_FAULT, RuntimeFactOutcome.FAILURE,
                     "EDITOR_QUERY_SLOT_BLOCKED_AFTER_DEADLINE", evidence = evidence,
-                    owner = authorization, missing = true, faultConfirmed = true)
+                    owner = authorization, faultConfirmed = true)
             }
             // Keep the editor's existing business result; the extra fact is diagnostic only.
             return result.copy(queryBlockedScope = null)
@@ -1716,7 +1709,7 @@ class PublicRuntimeImpl(
         synchronized(lock) {
             if (!accepted) actionFactLocked(
                 reservation, RuntimeFactKind.ACTION_SUBMISSION,
-                RuntimeFactOutcome.FAILURE, "ENGINE_REJECTED", missing = true
+                RuntimeFactOutcome.FAILURE, "ENGINE_REJECTED"
             )
             if (!accepted && pendingAction === reservation) {
                 pendingAction = null
@@ -1765,7 +1758,7 @@ class PublicRuntimeImpl(
                     else -> RuntimeFactOutcome.FAILURE
                 },
                 if (confirmed) result.reason else result.status.name,
-                missing = result.status != GestureStatus.COMPLETED, faultConfirmed = confirmed,
+                faultConfirmed = confirmed,
                 gestureResult = result
             )
             if (!action.unknown) pendingAction = null
@@ -1798,7 +1791,7 @@ class PublicRuntimeImpl(
                 .onFailure {
                     synchronized(lock) {
                         actionFactLocked(action, RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
-                            "ACTION_RESULT_CONSUMER", missing = true, faultConfirmed = true)
+                            "ACTION_RESULT_CONSUMER", faultConfirmed = true)
                     }
                 }
     }
@@ -1824,7 +1817,7 @@ class PublicRuntimeImpl(
                 .onFailure {
                     synchronized(lock) {
                         actionFactLocked(action, RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
-                            "ACTION_CHANNEL_RELEASE_CONSUMER", missing = true, faultConfirmed = true)
+                            "ACTION_CHANNEL_RELEASE_CONSUMER", faultConfirmed = true)
                     }
                 }
     }

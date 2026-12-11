@@ -215,7 +215,6 @@ data class RuntimeFact(
     val connectionGeneration: Long?,
     val configurationGeneration: Long?,
     val windowRevision: Long?,
-    val evidenceMissing: Boolean = false,
     /** Optional historical platform facts and trigger time, never capture approval. */
     val faultContext: AccessibilityFaultContext? = null,
     val businessId: String? = null,
