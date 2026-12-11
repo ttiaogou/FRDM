@@ -18,8 +18,15 @@ internal class ProfileSurface(
 )
 
 internal fun profileShell(page: PageSnapshot, requireText: Boolean = true): ProfileSurface? {
-    val tree = PageTree.read(page, requireText) ?: return null
+    val tree = PageTree.read(page, requireText = false) ?: return null
     val v = tree.visible
+    // Identity, labels and scrolling consume visible, non-protected text.
+    // Off-screen text does not participate in these original searches.
+    if (requireText && page.partialReason != null && v.any {
+            !it.node.editable && !it.node.password &&
+                (it.node.textRead != FieldRead.COMPLETE || it.node.contentDescriptionRead != FieldRead.COMPLETE)
+        }
+    ) return null
     if (v.any { it.id in setOf("home_page_layout", "bg_click_intercept_view", "knock_web_mk_container") }) return null
     val bar = v.any { it.id == "appbar_layout" && it.kind == "LinearLayout" }
     val pager = v.singleOrNull { it.id == "pagertabcontent" && it.kind == "ViewPager" }
@@ -180,8 +187,12 @@ internal data class PersonalTab(val count: Int, val bounds: ScreenBounds?, val s
 internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
     val tree = surface.tree
     val tabs = tree.visible.singleOrNull { it.id == "tabs" && it.kind == "HorizontalScrollView" } ?: return null
-    val title = tree.visible.singleOrNull { it.below(tabs) && it.id == "tv_tab_title" &&
-        it.kind == "TextView" && it.label().startsWith("动态") } ?: return null
+    val titles = tree.visible.filter { it.below(tabs) && it.id == "tv_tab_title" && it.kind == "TextView" }
+    if (tree.page.partialReason != null && titles.any {
+            it.node.textRead != FieldRead.COMPLETE || it.node.contentDescriptionRead != FieldRead.COMPLETE
+        }
+    ) return null
+    val title = titles.singleOrNull { it.label().startsWith("动态") } ?: return null
     val value = Regex("""^动态\s*(\d*)$""").matchEntire(title.label())?.groupValues?.get(1) ?: return null
     val count = if (value.isEmpty()) 0 else value.toIntOrNull() ?: return null
     val tab = tree.visible.singleOrNull { it.below(tabs) && title.below(it) &&
@@ -193,8 +204,12 @@ internal fun personalDynamicTab(surface: ProfileSurface): PersonalTab? {
 internal fun profileAboutTab(surface: ProfileSurface): ScreenBounds? {
     val tree = surface.tree
     val tabs = tree.visible.singleOrNull { it.id == "tabs" && it.kind == "HorizontalScrollView" } ?: return null
-    val title = tree.visible.singleOrNull { it.below(tabs) && it.id == "tv_tab_title" &&
-        it.kind == "TextView" && it.label() in setOf("关于他", "关于她", "关于TA") } ?: return null
+    val titles = tree.visible.filter { it.below(tabs) && it.id == "tv_tab_title" && it.kind == "TextView" }
+    if (tree.page.partialReason != null && titles.any {
+            it.node.textRead != FieldRead.COMPLETE || it.node.contentDescriptionRead != FieldRead.COMPLETE
+        }
+    ) return null
+    val title = titles.singleOrNull { it.label() in setOf("关于他", "关于她", "关于TA") } ?: return null
     return tree.visible.singleOrNull { it.below(tabs) && title.below(it) &&
         it.kind.endsWith("Tab") && it.node.clickable && tree.usable(it) &&
         tabs.node.bounds.contains(it.node.bounds) }?.node?.bounds

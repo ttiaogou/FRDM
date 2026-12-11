@@ -157,6 +157,55 @@ class DynamicReadingTest {
     }
 
     /** The real child and shared return consume a controlled runtime capability; no platform actions. */
+    @Test fun fieldLimitedDetailConsumesOwnGeometryAndRejectsMissingRelevantEvidence() {
+        val field = NodeSnapshot.FieldRead.COMPLETE
+        fun sampled(name: String, cut: String?, unknownStructure: Boolean = false): PageSnapshot {
+            val root = fixture(name)
+            fun copy(n: NodeSnapshot, index: Int): NodeSnapshot {
+                val children = n.children.mapIndexed { i, child -> copy(child, i) }.toMutableList()
+                if (index == -1) children += NodeSnapshot("TextView", "unrelated", "prefix", null,
+                    ScreenBounds(0, 0, 1, 1), false, false, emptyList(), true,
+                    originalChildCount = 0, indexInParent = children.size,
+                    classNameRead = field, viewIdRead = if (unknownStructure) NodeSnapshot.FieldRead.UNKNOWN else field,
+                    textRead = NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = field)
+                val protected = n.editable || n.password
+                val omitted = cut != null && n.viewId?.endsWith("/" + cut) == true
+                val textRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED
+                    else if (omitted) NodeSnapshot.FieldRead.TRUNCATED else field
+                return NodeSnapshot(n.className, n.viewId, n.text.takeUnless { protected },
+                    n.contentDescription.takeUnless { protected }, n.bounds, n.visibleToUser,
+                    n.clickable, children, omitted || children.any { it.truncated },
+                    editable = n.editable, enabled = n.enabled, password = n.password,
+                    longClickable = n.longClickable, scrollable = n.scrollable, selected = n.selected,
+                    canScrollForward = n.canScrollForward, canScrollBackward = n.canScrollBackward,
+                    focusable = n.focusable, hasClickAction = n.hasClickAction,
+                    originalChildCount = children.size, indexInParent = index,
+                    classNameRead = field, viewIdRead = field, textRead = textRead,
+                    contentDescriptionRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED else field)
+            }
+            return snapshot(copy(root, -1), partial = ReadRejection.BUDGET_FIELD)
+                .copy(windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
+        }
+        val video = sampled("video", null)
+        check(DynamicReadingPage.read(video)?.close == ScreenBounds(30, 70, 102, 142))
+        val image = checkNotNull(DynamicReadingPage.read(sampled("image-rich", null)))
+        check(image.position?.current == 8 && image.position?.total == 9)
+        check(image.commentCount == 129 && image.commentControl != null)
+        check(DynamicReadingPage.read(sampled("image-rich", "include_feed_tv_index")) == null)
+        check(DynamicReadingPage.read(sampled("video", null, unknownStructure = true)) == null)
+        check(DynamicReadingPage.read(video.copy(windowRevisionAtDeliveryCheck = 2L)) == null)
+
+        // Exercise the actual detail transaction's refresh and return path;
+        // the existing harness binds the exact current observation per action.
+        val h = DetailHarness("video")
+        h.modifyDetail = { video.nodes }
+        h.partialDetail = true
+        h.advance()
+        h.advance()
+        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.requests.size == 2 && h.requests.all { it.intent is GestureIntent.Tap })
+    }
+
     private inner class DetailHarness(private val detail: String, private val captureDelay: Long = 0L) {
         var now = 1_000L
         private var sequence = 0L
@@ -177,6 +226,7 @@ class DynamicReadingTest {
         var foreignPage = false
         var outcome: ChildResult? = null
         var modifyDetail: (NodeSnapshot) -> NodeSnapshot = { it }
+        var partialDetail = false
         val faults = mutableListOf<String>()
         val confirmedFaults = mutableListOf<String>()
         val requests = mutableListOf<GestureIntentRequest>()
@@ -193,11 +243,17 @@ class DynamicReadingTest {
                 "currentPage" -> evidence.takeIf { active && !pendingEntry && args[0] === auth }
                 "refreshPage" -> {
                     val raw = fixture(scene)
+                    val partial = partialDetail && scene != "feed" && !foreignPage
+                    val version = ++sequence
                     val page = snapshot(if (foreignPage) NodeSnapshot("FrameLayout", null, null, null,
                         window, true, false, emptyList(), false)
-                        else if (scene == "feed") raw else modifyDetail(raw), ++sequence, now)
+                        else if (scene == "feed") raw else modifyDetail(raw), version, now,
+                        partial = if (partial) ReadRejection.BUDGET_FIELD else null)
+                        .let { if (partial) it.copy(windowRevisionAfterCapture = version,
+                            windowRevisionAtDeliveryCheck = version) else it }
                     evidence = page
-                    AccessibilityReadResult.Success(page)
+                    if (partial) AccessibilityReadResult.Partial(page, ReadRejection.BUDGET_FIELD)
+                    else AccessibilityReadResult.Success(page)
                 }
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "submitAction" -> {

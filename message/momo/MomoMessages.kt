@@ -1,6 +1,8 @@
 package com.freedom.message.momo
 
 import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.NodeSnapshot.FieldRead
+import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.message.api.*
 import com.freedom.message.separation.ContentSeparation
@@ -76,22 +78,35 @@ internal object MomoMessages {
 
     private fun <T> frozen(v: List<T>): List<T> = Collections.unmodifiableList(ArrayList(v))
 
-    private fun scan(root: NodeSnapshot): Scan {
+    private fun scan(page: PageSnapshot): Scan {
+        val partial = page.partialReason != null
+        if (partial && (page.partialReason != ReadRejection.BUDGET_FIELD ||
+                page.sampledRevisionsUnchanged != true)
+        ) return Scan(emptyList(), false)
         val output = ArrayList<Entry>()
         var complete = true
+        var fieldOmitted = false
 
         fun visit(
             node: NodeSnapshot,
             parents: List<NodeSnapshot>
         ) {
             output += Entry(node, parents)
-            if (node.truncated) complete = false
+            if (!partial && node.truncated) complete = false
+            if (partial) {
+                if (node.directChildrenComplete != true || node.childGaps.isNotEmpty() ||
+                    node.classNameRead != FieldRead.COMPLETE || node.viewIdRead != FieldRead.COMPLETE
+                ) complete = false
+                if (node.textRead == FieldRead.TRUNCATED ||
+                    node.contentDescriptionRead == FieldRead.TRUNCATED
+                ) fieldOmitted = true
+            }
             for (child in node.children) {
                 visit(child, parents + node)
             }
         }
-        visit(root, emptyList())
-        return Scan(output, complete)
+        visit(page.nodes, emptyList())
+        return Scan(output, complete && (!partial || fieldOmitted))
     }
 
     private fun chatCandidate(seen: List<Entry>, anyList: Boolean): Boolean {
@@ -108,9 +123,9 @@ internal object MomoMessages {
 
     fun chatPageStructure(page: PageSnapshot): ChatPageStructure? {
         if (page.window.packageName != "com.immomo.momo" || !page.window.isActive ||
-            !good(page.window.bounds) || page.partialReason != null
+            !good(page.window.bounds)
         ) return null
-        val all = scan(page.nodes)
+        val all = scan(page)
         if (!all.complete) return null
         val seen = all.entries.filter { it.node.visibleToUser && contains(page.window.bounds, it.node.bounds) }
         if (!chatCandidate(seen, all.entries.any { it.id == LIST && it.node.visibleToUser })) return null
@@ -127,7 +142,10 @@ internal object MomoMessages {
         val atLatest = list?.let {
             it.canScrollForward == false && (it.canScrollBackward == true || !it.scrollable)
         } == true
-        val label = title?.let {
+        val label = title?.takeIf {
+            page.partialReason == null ||
+                it.textRead == FieldRead.COMPLETE && it.contentDescriptionRead == FieldRead.COMPLETE
+        }?.let {
             it.text?.trim()?.takeIf { text -> text.isNotBlank() } ?: it.contentDescription?.trim().orEmpty()
         }
         return ChatPageStructure(label, atLatest)
@@ -147,8 +165,8 @@ internal object MomoMessages {
         ) = MessageObservation(observation, candidate, status, bounds, frozen(rows))
         if (page.window.packageName != "com.immomo.momo" || !page.window.isActive || !good(page.window.bounds))
             return result(false, ObservationStatus.NOT_CHAT)
-        val all = scan(page.nodes)
-        if (!all.complete || page.partialReason != null) return result(false, ObservationStatus.TRUNCATED)
+        val all = scan(page)
+        if (!all.complete) return result(false, ObservationStatus.TRUNCATED)
         val seen = all.entries.filter { it.node.visibleToUser && contains(page.window.bounds, it.node.bounds) }
 
         val listEvidence = all.entries.filter { it.id == LIST && it.node.visibleToUser }
@@ -158,6 +176,15 @@ internal object MomoMessages {
         if (lists.size != 1 || listEvidence.size != 1)
             return result(true, ObservationStatus.NO_UNIQUE_LIST)
         val list = lists.single().node
+        // The list supplies the actual ordered row range. A missing or
+        // truncated value in this range must not become a complete message,
+        // alignment baseline or receipt. Text elsewhere is not consumed.
+        if (page.partialReason != null && all.entries.any { entry ->
+                entry.parents.any { it === list } && visible(entry) &&
+                    (entry.node.textRead != FieldRead.COMPLETE ||
+                        entry.node.contentDescriptionRead != FieldRead.COMPLETE)
+            }
+        ) return result(true, ObservationStatus.TRUNCATED, list.bounds)
         val slots = list.children.withIndex().filter { it.value.visibleToUser }
         // Reuse the complete page scan. Only entries belonging to a visible list slot
         // can reach the positive message-structure gate.

@@ -310,6 +310,9 @@ internal class MessageTransactionImpl(
 
     override fun onActionResult(receipt: RuntimeActionReceipt) = nav.receipt(receipt)
 
+    override fun confirmsScopedPage(page: PageSnapshot): Boolean =
+        if (handoff == null) target.matches(page) else target.parentMatches(page)
+
     private class Frame(
         val page: PageSnapshot,
         val latest: LatestObservation,
@@ -400,12 +403,12 @@ internal class MessageTransactionImpl(
             var page: PageSnapshot? = null
             val rejection = run attemptResult@{
                 val read = runtime.refreshPage()
-                val current = (read as? AccessibilityReadResult.Success)?.value
-                    ?: return@attemptResult when (read) {
-                        is AccessibilityReadResult.Rejected -> "FRAME_READ_" + read.reason.name
-                        is AccessibilityReadResult.Partial -> "FRAME_PARTIAL_" + read.reason.name
-                        else -> "FRAME_READ_UNAVAILABLE"
-                    }
+                val current = when (read) {
+                    is AccessibilityReadResult.Success -> read.value
+                    is AccessibilityReadResult.Partial -> read.value.takeIf { runtime.isPageCurrent(auth, it) }
+                        ?: return@attemptResult "FRAME_PARTIAL_" + read.reason.name
+                    is AccessibilityReadResult.Rejected -> return@attemptResult "FRAME_READ_" + read.reason.name
+                }
                 page = current
                 val proof = target.prove(current) ?: return@attemptResult "FRAME_TARGET_UNPROVEN"
                 if (!proof.atLatest) return@attemptResult "FRAME_NOT_LATEST"
@@ -904,7 +907,11 @@ internal class MessageTransactionImpl(
     ): MessageResult {
         if (!active(auth)) return result
         val page = try {
-            (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
+            when (val read = runtime.refreshPage()) {
+                is AccessibilityReadResult.Success -> read.value
+                is AccessibilityReadResult.Partial -> read.value
+                is AccessibilityReadResult.Rejected -> null
+            }
         } catch (_: Exception) {
             null
         } ?: return result

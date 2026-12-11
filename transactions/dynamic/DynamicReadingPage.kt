@@ -1,6 +1,8 @@
 package com.freedom.transactions.dynamic
 
 import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.NodeSnapshot.FieldRead
+import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.reading.ImagePosition
 import com.freedom.runtime.api.PageSnapshot
@@ -47,10 +49,29 @@ internal object DynamicReadingPage {
     private val imageIndex = Regex("""^(\d+)\s*/\s*(\d+)$""")
 
     fun read(page: PageSnapshot): ReadingSurface? {
-        if (page.partialReason != null || !page.window.isActive ||
-            page.window.packageName != "com.immomo.momo") return null
+        if (!page.window.isActive || page.window.packageName != "com.immomo.momo") return null
+        val partial = page.partialReason != null
+        if (partial && (page.partialReason != ReadRejection.BUDGET_FIELD ||
+                page.sampledRevisionsUnchanged != true)
+        ) return null
         val all = page.nodes.walk().toList()
-        if (all.any { it.truncated }) return null
+        if (partial) {
+            // The existing recognizers use raw hierarchy and unique controls.
+            // Missing slots or unknown structural fields cannot prove them.
+            if (all.any {
+                    it.directChildrenComplete != true || it.childGaps.isNotEmpty() ||
+                        it.classNameRead != FieldRead.COMPLETE || it.viewIdRead != FieldRead.COMPLETE
+                } || all.none {
+                    it.textRead == FieldRead.TRUNCATED || it.contentDescriptionRead == FieldRead.TRUNCATED
+                }
+            ) return null
+        } else if (all.any { it.truncated }) return null
+        fun textKnown(node: NodeSnapshot): Boolean =
+            !partial || (node.textRead == FieldRead.COMPLETE || node.textRead == FieldRead.SUPPRESSED &&
+                node.text == null && (node.editable || node.password)) &&
+                (node.contentDescriptionRead == FieldRead.COMPLETE ||
+                    node.contentDescriptionRead == FieldRead.SUPPRESSED &&
+                    node.contentDescription == null && (node.editable || node.password))
         val w = page.window.bounds
         // A selected feed is not a detail. The remaining recognizers use detached
         // structural evidence, without visibility, enabled or geometric predicates.
@@ -77,20 +98,28 @@ internal object DynamicReadingPage {
                     it.children.any { child -> child.kind("ImageView") }
             }) {
             val close = named("include_feed_img_close", "ImageView")?.safe(w)
-            val match = imageIndex.matchEntire(named("include_feed_tv_index")?.label().orEmpty())
+            // Only these image labels supply index/count facts. Other text
+            // does not decide the image identity, close control or viewport.
+            val indexNode = named("include_feed_tv_index")
+            val countNode = named("include_feed_tv_comment")
+            val likeNode = named("include_feed_tv_like")
+            val bodyNode = named("include_feed_text")
+            if (listOfNotNull(indexNode, countNode, likeNode, bodyNode).any { !textKnown(it) }) return null
+            val match = imageIndex.matchEntire(indexNode?.label().orEmpty())
             val current = match?.groupValues?.get(1)?.toIntOrNull()
             val total = match?.groupValues?.get(2)?.toIntOrNull()
             val position = if (current != null && total != null && current in 1..total) ImagePosition(current, total) else null
-            val count = named("include_feed_tv_comment")?.label()?.let {
+            val count = countNode?.label()?.let {
                 if (it == "评论") 0 else it.toIntOrNull()?.takeIf { n -> n >= 0 }
             }
-            val like = named("include_feed_tv_like")?.label()?.toIntOrNull()?.takeIf { it >= 0 }
+            val like = likeNode?.label()?.toIntOrNull()?.takeIf { it >= 0 }
             val info = named("image_info_view")
             // The comment container also exists while collapsed. Its displayed
             // panel state, unlike image identity, is a geometric UI-state fact.
             val overlay = named("comment_layout", "FrameLayout")?.takeIf { it.visible() && it.bounds.intersect(w) != null }
             if (overlay != null) {
                 val list = overlay.walk().singleOrNull { it.id("list_view_feed_comment") && it.kind("RecyclerView") }
+                if (list?.walk()?.any { !textKnown(it) } == true) return null
                 val input = overlay.walk().singleOrNull { it.id("feed_comment_input_layout") && it.visible() }
                 val readingRegion = safeViewport(list?.takeIf { it.visible() }?.bounds?.intersect(w)?.intersect(overlay.bounds),
                     listOfNotNull(input?.bounds))
@@ -123,7 +152,7 @@ internal object DynamicReadingPage {
             val exclusions = listOfNotNull(top, info, functions).filter { it.visible() }.map { it.bounds }
             val viewport = safeViewport(pager.takeIf { it.visible() && it.enabled && it.scrollable }?.bounds?.intersect(w),
                 exclusions)
-            val body = named("include_feed_text")?.let { textSamples(listOf(it), it.bounds.intersect(w)) }.orEmpty()
+            val body = bodyNode?.let { textSamples(listOf(it), it.bounds.intersect(w)) }.orEmpty()
             val comment = named("include_feed_comment_container", "LinearLayout")?.safe(w)
             return ReadingSurface(ReadingKind.IMAGE, close, viewport, position = position, commentControl = comment,
                 body = body, images = total, commentCount = count, likes = like)
@@ -152,6 +181,9 @@ internal object DynamicReadingPage {
             n.children.any { child -> child.children.any { it === list } } } ?: return null
         val outside = screen.children.filter { it !== holder && it.children.none { child -> child === list } }
             .filter { it.visible() && (it.clickable || it.longClickable || it.editable || it.hasClickAction == true) }.map { it.bounds }
+        // End markers, post counts, text and progress consume this list.
+        // The surrounding header's unrelated text is not part of that proof.
+        if (list.walk().any { !textKnown(it) }) return null
         val relevant = list.walk().filter { it.visible() }.toList()
         val terminal = relevant.firstOrNull { it.label() in setOf("没有更多评论了", "暂无评论", "相似动态") }
         val limit = terminal?.bounds?.top ?: list.bounds.bottom

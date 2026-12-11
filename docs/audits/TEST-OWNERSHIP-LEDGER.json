@@ -357,6 +357,7 @@
       "suite": "com.freedom.message.MessageParserTest",
       "cases": [
         "rejectsWrongApplicationDuplicateListAndPartialObservation",
+        "fieldLimitedChatKeepsIdentitySeparateFromMessageRange",
         "screenshotFailureKeepsOriginalReasonAndNeverInventsRecognizedText",
         "usesFourPageStructureCandidatesNotAnActivityName",
         "keepsFormalTextEvenWhenItEqualsAControlLabelAndExcludesAuxiliary",
@@ -734,6 +735,7 @@
         "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime",
         "confirmedPersonalListExpiresWithoutLocalListGeometry",
         "detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers",
+        "fieldLimitedDetailConsumesOwnGeometryAndRejectsMissingRelevantEvidence",
         "imageTransactionKeepsIdentityWhileToolbarTemporarilyUnavailable",
         "captureRejectionIsReportedIndependentlyAndDoesNotPoisonOtherCrops",
         "personalListBudgetIsLogarithmic",

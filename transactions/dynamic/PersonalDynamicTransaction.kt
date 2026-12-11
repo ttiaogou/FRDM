@@ -1,6 +1,7 @@
 package com.freedom.transactions.dynamic
 
 import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.gesture.api.GestureStatus
 import com.freedom.reading.ListReadingAction
@@ -29,10 +30,10 @@ internal class PersonalFeed(
 ) {
     companion object {
         fun matches(page: PageSnapshot): Boolean =
-            profileShell(page)?.let(::personalDynamicTab)?.selected == true
+            profileShell(page, requireText = false)?.let(::personalDynamicTab)?.selected == true
 
         fun read(page: PageSnapshot): PersonalFeed? {
-            val surface = profileShell(page) ?: return null
+            val surface = profileShell(page, requireText = false) ?: return null
             if (personalDynamicTab(surface)?.selected != true) return null
             val tree = surface.tree
             val pager = surface.pager ?: return null
@@ -46,7 +47,7 @@ internal class PersonalFeed(
             // The card parser consumes the original list subtree, including
             // branches excluded from PageTree's structural search.
             if (page.partialReason != null &&
-                (!page.nodes.truncated || list.node.truncated || list.node.subtreeStructureComplete != true)
+                list.node.subtreeStructureComplete != true
             ) return null
             val viewport = list.node.bounds.intersect(pager.node.bounds)?.intersect(tree.window) ?: return null
             val outside = dynamicObstacles(page.nodes, list.node, viewport) ?: return null
@@ -57,6 +58,14 @@ internal class PersonalFeed(
                 }
             }.filter { it.right - it.left > 2 && it.bottom - it.top > 2 }.distinct()
             val descendants = tree.visible.filter { it.below(list) && visible.any { b -> b.intersect(it.node.bounds) != null } }
+            // The existing end markers consume visible TextView labels.
+            // Unknown markers cannot be treated as a proven non-terminal list.
+            if (page.partialReason != null && descendants.any {
+                    it.kind == "TextView" && !it.node.editable && !it.node.password &&
+                        (it.node.textRead != FieldRead.COMPLETE ||
+                            it.node.contentDescriptionRead != FieldRead.COMPLETE)
+                }
+            ) return null
             val end = descendants.any {
                 it.kind == "TextView" && ((it.id == "loading_more_text" && it.label() == "已加载全部") ||
                     it.label() == "双向关注后可查看更多动态")
@@ -249,7 +258,7 @@ internal class PersonalDynamicTransaction(
     private fun finish(auth: ChildAuthorization) {
         val page = nav.returnToComponent(
             auth, back, ::sourceMatches, origin,
-            { profileShell(it)?.let(::profileAboutTab) }
+            { profileShell(it, requireText = false)?.let(::profileAboutTab) }
         ) ?: return
         val reason = failureReason
         val status = if (reason == null) ChildResult.Status.COMPLETED else ChildResult.Status.FAILED
