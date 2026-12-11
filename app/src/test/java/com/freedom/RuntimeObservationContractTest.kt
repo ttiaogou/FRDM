@@ -6,6 +6,8 @@ import com.freedom.core.accessibility.gesture.*
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.observation.api.ObservationFaultBounds
 import com.freedom.observation.api.Observation
+import com.freedom.observation.api.ObservationExportResult
+import com.freedom.observation.api.ObservationExportStatus
 import com.freedom.observation.api.ObservationSubmission
 import com.freedom.observation.event.*
 import com.freedom.runtime.api.*
@@ -22,6 +24,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipFile
 
 /** The app is the existing composition boundary; neither library depends on the other. */
 class RuntimeObservationContractTest {
@@ -709,25 +712,56 @@ class RuntimeObservationContractTest {
                     .get(firstSubmission) as CompletableFuture<*>).isDone)
             release.countDown()
             ordered.forEach { assertValidated(it.second) }
-            val actionId = (action.second as ObservationSubmission.Accepted).eventId
-            val event = observation.recent().single { it.eventId == actionId }
-            assertEquals(ObservationNature.FAULT, event.nature)
-            assertEquals(ObservationResult.UNKNOWN, event.result)
-            assertEquals("platform_callback_timeout", event.reason)
-            assertEquals("UNKNOWN", event.attributes["gesture_status"])
-            assertNotNull(event.incident)
-            assertEquals(action.first.transactionId, event.correlation.transactionId)
-            assertEquals(action.first.actionId, event.correlation.actionId)
-            val drainEvent = observation.recent().single {
-                it.eventId == (drain.second as ObservationSubmission.Accepted).eventId
+            // Association completion is not a persistence barrier. Read the actual
+            // archived facts through the public export contract, keyed by event ID.
+            val expected = (listOf(action, drain) + handoffs).map {
+                (it.second as ObservationSubmission.Accepted).eventId
             }
-            assertEquals("ACTION_ENDED", drainEvent.attributes["fault_boundary"])
-            handoffs.forEach { (fact, submission) ->
-                val consumed = observation.recent().single {
-                    it.eventId == (submission as ObservationSubmission.Accepted).eventId
+            fun matches(line: String, key: String, value: String): Boolean =
+                line.contains("\"$key\":\"$value\"")
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            var events: List<String>
+            do {
+                val done = CountDownLatch(1)
+                val result = AtomicReference<ObservationExportResult>()
+                val handle = observation.export { result.set(it); done.countDown() }
+                if (!done.await(5, TimeUnit.SECONDS)) {
+                    handle.close()
+                    throw AssertionError("Observation export did not finish")
                 }
-                assertEquals("TRANSACTION_ENDED", consumed.attributes["fault_boundary"])
-                assertEquals(fact.parentTransactionId, consumed.attributes["parent_transaction_id"])
+                val exported = checkNotNull(result.get())
+                assertEquals(ObservationExportStatus.SUCCESS, exported.status)
+                val archive = checkNotNull(exported.file)
+                events = try {
+                    ZipFile(archive).use { zip ->
+                        zip.entries().toList().filter { it.name.endsWith("/events.jsonl") }.flatMap { entry ->
+                            zip.getInputStream(entry).bufferedReader().use { it.readLines() }
+                        }
+                    }
+                } finally {
+                    assertTrue(archive.delete())
+                }
+                if (expected.all { id -> events.any { matches(it, "eventId", id) } }) break
+                Thread.sleep(5)
+            } while (System.nanoTime() < deadline)
+            fun persisted(submission: ObservationSubmission): String {
+                val id = (submission as ObservationSubmission.Accepted).eventId
+                return events.single { matches(it, "eventId", id) }
+            }
+            val event = persisted(action.second)
+            assertTrue(matches(event, "nature", ObservationNature.FAULT.name))
+            assertTrue(matches(event, "result", ObservationResult.UNKNOWN.name))
+            assertTrue(matches(event, "reason", "platform_callback_timeout"))
+            assertTrue(matches(event, "gesture_status", "UNKNOWN"))
+            assertTrue(event.contains("\"incident\":{") && Regex("\"incidentId\":\"[^\"]+\"").containsMatchIn(event))
+            assertTrue(matches(event, "transactionId", checkNotNull(action.first.transactionId)))
+            assertTrue(matches(event, "actionId", checkNotNull(action.first.actionId)))
+            val drainEvent = persisted(drain.second)
+            assertTrue(matches(drainEvent, "fault_boundary", "ACTION_ENDED"))
+            handoffs.forEach { (fact, submission) ->
+                val consumed = persisted(submission)
+                assertTrue(matches(consumed, "fault_boundary", "TRANSACTION_ENDED"))
+                assertTrue(matches(consumed, "parent_transaction_id", checkNotNull(fact.parentTransactionId)))
             }
         } finally {
             release.countDown()

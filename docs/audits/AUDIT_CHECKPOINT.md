@@ -1,5 +1,12 @@
 # Main 检查点
 
+## C3-02｜父子/排空组合 CI48801534696 编译失败修复候选（CI_PENDING）
+
+- 专项分支 obs/semantic-isolation-20261211，基线 620d2f5407c9dbede41ea6b93d186c1f3ce5b7ed。实际CI48801534696 completed/failure，Group1及主程序/OCR双APK构建通过，Groups2–3 :app:compileDebugUnitTestKotlin 失败，RuntimeObservationContractTest.kt:713–730直接访问observation内部recent/ObservationEvent；新组合测试尚未运行，发布跳过。不是已证实生产故障。
+- 只修既有B05组合用例末段：依据现有OcrPreviewScreensContractTest公开导出范式，原association最终校验后通过唯一公开Observation.export读取实际ZIP各/events.jsonl，按原Accepted事件ID等候实际持久化、唯一定位；保留FAULT、UNKNOWN、原因、gesture_status、非空Incident、原叶/动作、ACTION_ENDED及两级TRANSACTION_ENDED/parent_transaction_id全部断言。前段真实子授权、guard、UNKNOWN回执、排空前拒绝、排空后恢复、旧回执隔离及未等待断言原样。无生产改动、无内部API开放、无跳过检测，Gradle563不变。
+- 原evidenceMissing及旧测试保留；本次CI通过后才继续D04条件退役，C3-02未核销，设备NOT_RUN，无本地Android构建，不操作Main/PP-DEV。
+
+
 ## C3-02｜父子事务交接与物理排空组合反证候选；D04等效保护前置（CI_PENDING）
 
 - 授权分支 obs/semantic-isolation-20261211，基线 fc24d9f2d7af4427ea20a25c5db48b7d8e596662，Main 42a6b3c7。CI48800252433 completed/success，架构、全模块登记回归、真实编译边界及配对APK发布通过，CodeQL skipped；延期拒绝独立现场组合已通过。已重读AGENTS、00/01/02/03/04/11/12/13/14/15、持续治理及业务保护规范。
