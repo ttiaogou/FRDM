@@ -67,8 +67,17 @@ class RuntimeObservationContractTest {
             Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
             InputStatus::class.java, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
             String::class.java, String::class.java).apply { isAccessible = true }
-        val record = inputRecord.invoke(null, "private-messages/1/task", "request", 2, 0, 0, false,
+        // TextInput.enter supplies OperationAuthorization.diagnosticWaitScope:
+        // business/generation/root SHA-256/leaf SHA-256, not a raw task label.
+        val rootDigest = "a".repeat(64)
+        val leafDigest = "b".repeat(64)
+        val scope = "private-messages/1/$rootDigest/$leafDigest"
+        val record = inputRecord.invoke(null, scope, "request", 2, 0, 0, false,
             InputStatus.READ_UNAVAILABLE, false, false, "BUDGET_TIME", "EDITOR_REFRESH") as ObservationRecord
+        assertEquals("run-1", record.correlation.runId)
+        assertEquals(rootDigest, record.correlation.taskId)
+        assertEquals(leafDigest, record.correlation.transactionId)
+        assertEquals("request", record.correlation.requestId)
         assertEquals("READ_UNAVAILABLE", record.reason)
         assertEquals("BUDGET_TIME", record.attributes["read_reason"])
         assertEquals("EDITOR_REFRESH", record.attributes["query_stage"])
@@ -83,7 +92,9 @@ class RuntimeObservationContractTest {
         val pipeline = Observation::class.java.getDeclaredField("pipeline")
             .apply { isAccessible = true }.get(observation)
         try {
-            val submitted = observation.submit(record) as ObservationSubmission.Accepted
+            val submission = observation.submit(record)
+            assertTrue("Host-generated input fact must be admitted: $submission", submission is ObservationSubmission.Accepted)
+            val submitted = submission as ObservationSubmission.Accepted
             // Use the exact existing pipeline stats method, not a prefix search
             // over compiler-generated internal/synthetic host methods.
             val stats = pipeline.javaClass.getDeclaredMethod("stats").apply { isAccessible = true }
