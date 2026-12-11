@@ -849,8 +849,9 @@ class PublicRuntimeImpl(
                     if (revision != null && previous != null &&
                         previous.connectionGeneration == event.connectionGeneration &&
                         previous.configurationGeneration == event.configurationGeneration &&
-                        previous.windowRevision >= revision
-                    ) return@synchronized // Already covered by a status reconciliation/read.
+                        previous.windowRevision >= revision &&
+                        currentEvidenceLocked()?.windowRevision?.let { it >= revision } == true
+                    ) return@synchronized // The installed page, not just platform status, covers this event.
                     if (revision == null) {
                         // Unstamped sources have no proof of coverage.
                         invalidateLocked()
@@ -887,10 +888,13 @@ class PublicRuntimeImpl(
     }
 
     private fun needsScheduledCaptureLocked(expected: RuntimeGeneration): Boolean {
-        if (!currentRun(expected) || editorInFlight || pendingAction?.reported == false) return false
+        if (!currentRun(expected) || editorInFlight || pendingAction?.reported == false || capturing != null) return false
         val current = currentEvidenceLocked()
-        return if (current == null) executing == null || businesses.size > 1
-        else executing == null && lease == null && businesses.values.any { it.automatic } &&
+        // A missing current observation is an observation need, even while the
+        // sole business is waiting in its driver. The existing capture slot
+        // still shares explicit reads and excludes physical writes.
+        return current == null || executing == null && lease == null &&
+            businesses.values.any { it.automatic } &&
             System.nanoTime() / 1_000_000L - current.capturedAtMillis >= retryDelays.last()
     }
 

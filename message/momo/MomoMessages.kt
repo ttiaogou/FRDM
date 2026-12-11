@@ -213,7 +213,6 @@ internal object MomoMessages {
             val parsed = parseRow(rows.size, node, bySlot[node].orEmpty(), list.bounds, previous)
                 ?: continue
             rows += parsed
-            if (rows.size > 48) return result(true, ObservationStatus.TRUNCATED, list.bounds)
             previous = node.bounds
         }
         val status = when {

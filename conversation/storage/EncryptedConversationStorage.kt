@@ -278,7 +278,7 @@ internal object ConversationCodec {
                     val message = d.nullable();
                     val revision = d.nullable()
                     val baseline = if (version >= 2 && d.readBoolean()) SendBaseline(
-                        List(d.count(48)) {
+                        List(d.count(MAX_MESSAGES)) {
                             BaselineRow(d.readUTF(), d.readUTF())
                         }
                     ) else null
@@ -288,7 +288,7 @@ internal object ConversationCodec {
                     ReplySegment(index, hash, status, dispatch, receipt, message, revision, baseline, original, seed, prefix)
                 }
                 val continuation = if (version >= 4 && d.readBoolean()) SendBaseline(
-                    List(d.count(48)) {
+                    List(d.count(MAX_MESSAGES)) {
                         BaselineRow(d.readUTF(), d.readUTF())
                     }
                 ) else null

@@ -874,6 +874,66 @@ class ConversationDataTest {
         assertTrue(restored.unknownTasks(f.scope).isEmpty())
     }
 
+    @Test fun largeVerifiedBatchAndSendBaselinesSurviveRestartWithoutDroppingRows() {
+        val f = Fixture()
+        val initial = List(50) { i -> f.row(null, "消息" + i, i) }
+        val admitted = f.observe(*initial.toTypedArray(), unreadCount = 1)
+        assertEquals(50, admitted.rows.size)
+        assertEquals(50, admitted.rows.map { it.stableMessageId }.distinct().size)
+        assertEquals(30, admitted.context.size) // Model context limit is independent.
+        assertEquals(admitted.rows.last().stableMessageId, admitted.replyRows.single().stableMessageId)
+        val baseline = SendBaseline(admitted.rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) })
+        val claimed = f.claim(trigger = admitted.rows.last())
+        val claim = checkNotNull(claimed.claimId)
+        val projection = hashText("projection")
+        f.data.prepare(f.scope, "task", claim, listOf("回复", "继续"), baseline, projection)
+        f.data.reserveDispatch(f.scope, "task", claim, 0, "回复", "large-dispatch", baseline)
+
+        val restored = f.restart()
+        val recovered = checkNotNull(restored.unresolvedDispatch(f.scope, "task"))
+        assertEquals(baseline.rows, recovered.baseline!!.rows)
+        assertEquals(baseline.rows, restored.task(f.scope, "task")!!.continuationBaseline!!.rows)
+        assertEquals(baseline.rows.map { it.messageId }, f.saved().map { it.stableMessageId })
+        fails(DataError.INVALID_EVIDENCE) {
+            restored.confirm(recovered, f.receipt(observed = baseline.rows[48].messageId))
+        }
+        assertEquals(TaskState.SEND_UNKNOWN, restored.task(f.scope, "task")!!.state)
+
+        f.time++
+        // A proved suffix can start at a later observation-local index. Index
+        // magnitude is not a row count and does not allocate a sparse list.
+        val nextRows = List(50) { i -> f.row(null, "消息" + i, 600 + i, "batch-2") } +
+            f.row(null, "回复", 650, "batch-2", direction = Direction.OUTGOING)
+        val aligned = checkNotNull(restored.reconcileLatest(f.scope, nextRows))
+        assertEquals(51, aligned.rows.size)
+        assertEquals((600..650).toList(), aligned.rows.map { it.rowIndex })
+        assertEquals(baseline.rows.map { it.messageId }, aligned.rows.dropLast(1).map { it.stableMessageId })
+        val sent = aligned.rows.last()
+        val after = SendBaseline(aligned.rows.map { BaselineRow(checkNotNull(it.stableMessageId), it.contentRevision) })
+        restored.confirm(recovered, f.receipt(observed = checkNotNull(sent.stableMessageId)), after, hashText("after"))
+        val restarted = f.restart()
+        val pending = checkNotNull(restarted.task(f.scope, "task"))
+        assertEquals(after.rows, pending.continuationBaseline!!.rows)
+        assertEquals(hashText("after"), pending.continuationProjection)
+        assertEquals("继续", pending.segments[1].originalText)
+        assertEquals((600..650).toList(), f.saved().map { it.rowIndex })
+
+        // The actual retained history capacity still bounds intake; no data or
+        // unresolved work can be evicted to accept an oversized observation.
+        val saved = checkNotNull(f.disk.encoded).clone()
+        fails(DataError.CAPACITY) {
+            restarted.reconcileLatest(f.scope,
+                List(MAX_MESSAGES + 1) { i -> f.row(null, "超限" + i, i, "overflow") })
+        }
+        assertArrayEquals(saved, f.disk.encoded)
+        try {
+            SendBaseline(List(MAX_MESSAGES + 1) { i -> BaselineRow("message-" + i, hashText("x")) })
+            fail("Expected bounded baseline")
+        } catch (_: IllegalArgumentException) {
+            // The same data-owner capacity applies to the write and decode boundaries.
+        }
+    }
+
     @Test fun versionOneUnknownReservationDoesNotInventABaseline() {
         val bytes = java.io.ByteArrayOutputStream()
         java.io.DataOutputStream(bytes).use { d ->

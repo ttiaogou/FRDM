@@ -5,7 +5,6 @@ import com.freedom.conversation.api.*
 internal const val RETENTION_DAYS = 30
 internal const val RETENTION_MS = RETENTION_DAYS * 86_400_000L
 internal const val MAX_CONVERSATIONS = 512
-internal const val MAX_MESSAGES = 2000
 internal const val MAX_TASKS = 1024
 internal const val MAX_VISITS = 512
 internal const val MAX_IDENTITIES = 8192

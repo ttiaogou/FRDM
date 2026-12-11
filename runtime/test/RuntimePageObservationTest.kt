@@ -633,6 +633,93 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun reconciledStatusDoesNotConsumeNewPageWakeup() {
+        val source = Source()
+        val root = java.util.concurrent.atomic.AtomicReference<OperationLease>()
+        val pages = CopyOnWriteArrayList<PageSnapshot>()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            runtime.register(object : RuntimeBusiness {
+                override val id = "wake-reader"
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
+                override fun execute(lease: OperationLease): Long? {
+                    root.compareAndSet(null, lease)
+                    return 30_000L
+                }
+            })
+            runtime.start()
+            await { root.get() != null && facts.any { it.kind == RuntimeFactKind.EXECUTION_ENDED } }
+            val lease = checkNotNull(root.get())
+            val original = pages.last()
+            source.state = source.state.copy(windowRevision = original.windowRevision + 1)
+            // The business's status check sees the revision before its event is delivered.
+            assertTrue(runtime.isCurrent(lease))
+            assertFalse(runtime.isPageCurrent(lease, original))
+            val reads = source.reads.get()
+            source.event(revision = source.state.windowRevision)
+            await { pages.last().windowRevision == source.state.windowRevision }
+            assertTrue(runtime.isCurrent(lease))
+            assertTrue(runtime.isPageCurrent(lease, pages.last()))
+            assertTrue(source.reads.get() > reads)
+            val recoveredReads = source.reads.get()
+            repeat(3) { source.event(revision = source.state.windowRevision) }
+            Thread.sleep(250)
+            assertEquals(recoveredReads, source.reads.get())
+            assertEquals(1, facts.count { it.kind == RuntimeFactKind.ADMISSION &&
+                it.outcome == RuntimeFactOutcome.SUCCESS })
+        }
+    }
+
+    @Test fun singleBusinessPassiveObservationDoesNotWaitForActiveDriver() {
+        val source = Source()
+        val childOwner = java.util.concurrent.atomic.AtomicReference<ChildAuthorization>()
+        val pages = CopyOnWriteArrayList<PageSnapshot>()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val started = java.util.concurrent.atomic.AtomicBoolean()
+        val child = object : RuntimeTransaction {
+            override val id = "text-child"
+            override val needsPageText = true
+            override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
+        }
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.register(object : RuntimeBusiness {
+                override val id = "only-business"
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? {
+                    if (!started.compareAndSet(false, true)) return 30_000L
+                    val page = checkNotNull(runtime.currentPage(lease))
+                    check(page.nodes.text == null)
+                    childOwner.set(checkNotNull(runtime.authorizeChild(lease, page.version, child) { _, _ -> }))
+                    entered.countDown()
+                    check(release.await(8, TimeUnit.SECONDS))
+                    return 30_000L
+                }
+            })
+            runtime.start()
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                await { pages.isNotEmpty() }
+                val auth = checkNotNull(childOwner.get())
+                assertEquals("label", pages.last().nodes.text)
+                assertSame(pages.last(), runtime.currentPage(auth))
+                assertEquals("Observation must not wait for the driver to finish", 1L, release.count)
+                val reads = source.reads.get()
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                assertTrue(runtime.isCurrent(auth))
+                source.event(revision = source.state.windowRevision)
+                await { pages.last().windowRevision == source.state.windowRevision }
+                assertTrue(source.reads.get() > reads)
+                assertEquals(1L, release.count)
+                assertTrue(runtime.isCurrent(auth))
+            } finally {
+                release.countDown()
+            }
+        }
+    }
+
     @Test fun reconnectionReplacesSubscriptionAndRejectsOldLease() {
         val source = Source()
         PublicRuntimeImpl(source).use { runtime ->

@@ -352,8 +352,8 @@ class ConversationData internal constructor(
         synchronized(lock) {
             val at = now();
             val s = state(at)
-            if (evidence.size > 48 ||
-                evidence.map { it.observationId }.distinct().size > 1 ||
+            if (evidence.size > MAX_MESSAGES) fail(DataError.CAPACITY)
+            if (evidence.map { it.observationId }.distinct().size > 1 ||
                 evidence.map { it.rowIndex }.distinct().size != evidence.size
             ) fail(DataError.INVALID_EVIDENCE)
             if (evidence.any { it.stableMessageId != null || it.direction == Direction.UNKNOWN } ||

@@ -548,7 +548,7 @@ class MessageParserTest {
         assertEquals(clean.rows.map { it.visualIdentity }, result.rows.map { it.visualIdentity })
 
         // A large, clipped, unfamiliar non-message slot (even with a reused media ID)
-        // and more than 48 such slots must not consume the message budget.
+        // and many such slots must not be mistaken for message evidence.
         val complex = node("new_card", ScreenBounds(0, 200, 1000, 910),
             children = List(70) {
                 node("message_image", ScreenBounds(0, 230, 80, 280), "android.widget.ImageView")
@@ -562,6 +562,26 @@ class MessageParserTest {
         assertTrue(noisy.rows.all { it.ocrRegion == null })
         val incomplete = node("new_presentation_2026", ScreenBounds(0, 420, 1000, 490), truncated = true)
         assertFalse(MessageParser.parse(page(listOf(row(), incomplete))).structureComplete)
+    }
+
+    @Test fun completeMessageRangeIsNotTruncatedAtFortyEightRows() {
+        // A larger valid viewport fixture, not overlapping or clipped fake rows.
+        val window = ScreenBounds(0, 0, 1000, 4300)
+        val list = ScreenBounds(0, 100, 1000, 4200)
+        val rows = List(50) { i -> row(120 + i * 80, text = "消息" + i) }
+        val root = node("", window, children = listOf(
+            node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView"),
+            node("message_chat_recycler_view", list, "androidx.recyclerview.widget.RecyclerView", children = rows)
+        ))
+        val sample = PageSnapshot(1, RuntimeGeneration(1), 1, 1,
+            WindowSnapshot(1, "com.immomo.momo", 1, window, true, true), 100L, root, 1)
+        val result = MessageParser.parse(sample)
+        assertEquals(ObservationStatus.COMPLETE, result.status)
+        assertTrue(result.structureComplete)
+        assertEquals((0 until 50).toList(), result.rows.map { it.rowIndex })
+        assertEquals((0 until 50).map { "消息" + it }, result.rows.map { it.textProjection })
+        assertTrue(result.rows.all { it.structureConfirmed && it.direction == MessageDirection.INCOMING })
+        assertEquals(50, result.rows.map { it.visualIdentity }.distinct().size)
     }
 
     @Test fun textBearingUnicodeLabelsRemainTextWithoutChangingRawGraphemes() {

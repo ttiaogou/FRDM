@@ -3,6 +3,9 @@ package com.freedom.conversation.api
 import java.security.MessageDigest
 import java.util.Collections
 
+/** Existing conversation-wide history capacity also bounds a single observation or send baseline. */
+internal const val MAX_MESSAGES = 2000
+
 /** The production direct-chat entry uses the verified peer ID in one local data partition.
  * The existing four-field storage key is retained to read older snapshots without merging
  * unrelated legacy partitions. No active login identity is collected or inferred. */
@@ -145,7 +148,7 @@ class MessageEvidence(
         requireHash(contentRevision)
         stableMessageId?.let(::requireId)
         requireId(directionEvidence)
-        require(rowIndex in 0..511 && observedAtMillis > 0 && (messageAtMillis == null || messageAtMillis > 0))
+        require(rowIndex >= 0 && observedAtMillis > 0 && (messageAtMillis == null || messageAtMillis > 0))
         require(rawText == null || rawText.length <= 4000)
         require(textProjection == null || textProjection.length <= 4000)
         require(projectionConfidence == null || projectionConfidence.isFinite() && projectionConfidence in 0f..1f)
@@ -246,7 +249,7 @@ class SendBaseline(
     val rows = immutable(rows)
 
     init {
-        require(rows.size <= 48 && rows.map { it.messageId }.distinct().size == rows.size)
+        require(rows.size <= MAX_MESSAGES && rows.map { it.messageId }.distinct().size == rows.size)
     }
 }
 
