@@ -1,6 +1,14 @@
 # Main 检查点
 
-## OCR双APK完整调用链｜D12/D13事实桥裁决与无消费者加工退役候选（CI_PENDING）
+## 全仓物理剥离反证｜原T14删除脚本适配当前源码（CI_PENDING；实际删除构建未完成）
+
+- 授权ttiaogou/FRDM、obs/semantic-isolation-20261211，初始83f8c92e，Main 42a6b3c7；第三项CI48841919887通过。实读AGENTS、00/01/02/03/04/11/12/13/14/15及治理/业务保护规则，核销第三项已核对源码/自动化范围，不冒充旧插件、Binder/native或设备验收。
+- 第四项实际脚本缺陷：原verify-retirement.py把导出回调改空但保留UiHost/HomePage/ExportPreview和悬浮导出菜单及资源；原accessibility架构断言锚点过时，遗漏B05 RuntimeObservationContractTest九个观测阻塞组合、B07新增ocrLifecycleAndBindingReleaseDoNotAwaitObservationValidation及helper、A01实际观测迁移负向fixture，原DEX仅扫描主APK。依据当前真实源码和登记清单，原位修正既有脚本，不新增检测体系或修改生产代码/正常测试/正式CI。仅在独立detached worktree内删除专属目录、宿主接线及导出UI/资源/报告回调；保留OCR图片选择、权限、配置、原浮窗停用/拖动/停靠/生命周期与全部非观测业务入口。原B05观测条件组合和观测模块测试仅在被删除的图中移出登记，B07明确按观测专属用例列表处理，混合空结果保留真实UI断言，A01实际观测fixture先在完整树运行后仅在删除树移出；普通模块/业务回归、安全检测和登记结果保留，绝不把删除观测测试等同于业务等效证明。实际执行必须先验证精确锚点及差异。
+- 删除树重新执行所有保留测试（逐task --rerun）、架构、实际登记报告、真实编译器跨模块拒绝、两APK构建；DEX检查两APK的观测实现/导出入口及导出资源；保留既有全部生产源依赖反扫，并逐行输出真实事实/跨进程桥候选残留（OBS_RESIDUE），不把可选OCR v1桥或其他源事实预设为必要或无害。成功标志仅MODULE_REMOVAL_PASS，不表示全仓语义零残留。实际两APK删除构建、残留语义裁决仍待运行。
+- 九项自检：①脚本根因是与当前真实接线/登记不同步，直接原位修正；②删除探针归原专项，生产责任不转移；③不增加业务前置条件；④不改正式依赖或安全边界；⑤只在独立删除树移除观测副作用接线，原业务权威不变；⑥脚本候选未运行，不能核销；⑦复用原探针/检测器/测试登记；⑧无新预留设计；⑨精确锚点防止误删而非补偿，实际删除树回归待验。完整树仍保留所有有效测试。
+- 下一恢复点：核对本提交完整CI；独立临时验证分支仅使用临时CI执行现有脚本，不向正式专项分支带入临时配置，不发布删除版APK；以实际失败或OBS_RESIDUE清单驱动后续治理，再实际复验删除/正反向语义残留、九项综合自检、三专项整合及必要真机证据。MAIN-OBS-001仍开放，Main/PP-DEV不修改。
+
+## OCR双APK完整调用链｜已核对源码与自动化核销（CI48841919887 PASS；设备NOT_RUN）
 
 - 授权仓库ttiaogou/FRDM、分支obs/semantic-isolation-20261211，固定241efa652e032338c06cc02f89dcee55e51a5d60、Main 42a6b3c7；第二项核销记录CI48839401136 completed/success。实读AGENTS、00/01/11/12/13/14/15及架构治理、业务保护与治理四件套；执行用户九项自检，M10/M11已通过的宿主fromOcr迁移不重复。无本地Android构建。
 - 双APK正反链：App FreedomApplication.ocrOwner原唯一可选sink→OcrManager.recognize→OcrPluginHost验证的BoundOcrPlugin/Binder快照及callLease→IOcrPlugin.detect(in imageFd,in OcrOptions)→PluginService.withRequest→decode→engineLock/withEngineRequest→真实模型及EngineHolder/ORT/native deadline、watchdog、cleanup→OcrResult(text/confidence/bounds/quad及首行extras)→原校验、release与业务结果；独立pipe经OcrPluginDiagnosticRelay非阻塞有界Journal、OcrPluginDiagnosticWire→Host OcrPluginDiagnosticChannel/Drain→原request/attempt/correlation/scope绑定→OcrManager可选sink→App薄适配→ObservationRecord.fromOcr→原submit。Relay实际别名消费者PluginService/ModelManager/EngineHolder/ORTSessionManager，原Android Log保留；engineRequest只在原engineLock范围，生命周期管理不借用识别日志；Host签名permission、包/组件、协议v1、代理代次/取消、真实预算、native退出和生命周期资源安全均不改。AIDL三入口、OcrOptions/Result Parcelable布局、双方manifest及Gradle依赖不改（两APK仅共享ocr-plugin-api；不引入observation逆依赖）。
@@ -8,7 +16,7 @@
 - D13最小桥：不删除原签名IPC及事实bridge，不将跨进程通道搬到主APK或观测模块导致反向依赖。原pipe仅有sink才开启，原readerInUse、独立150ms收尾、EOF/terminal/dropped、真实请求身份、cancel/lease.close顺序不变。实际根因：没有sink或结果extras时Manager仍解析23字段并构造无消费map，emitFact/emitDiagnostic无sink仍构造事件/解析字符串，管理扫描重复解码接线；无活动journal时Relay仍做request正则匹配及engineRequest关联。此次原位在现有sink缺席时停止pipe能力查询、无消费者/无extras性能加工及事件构造/文本解析；管理扫描复用原emitDiagnostic，删除重复解包。Relay无journal直接不进行镜像关联，无对应journal不设置engineRequest；本地Log照常、原withRequest/withEngineRequest实际block、实际性能测量/旧v1返回字段、非阻塞pipe及资源所有权保持。未新增接口、状态、线程、队列、补偿；未改识别算法、期限、重试、UI、业务结果或协议。只说明已定位加工被消除，不宣称两APK严格零残留；插件原本地日志和可选跨进程载体仍存在，第四项必须列出实际删除接线及专属桥残留，必要协议兼容保留单独明示，不以模块编译通过冒充严格剥离。
 - 自动化候选：原B07 OcrHostContractTest.diagnosticWireAndPerformanceFactsAreBoundedAndDoNotInventMissingMetrics原断言完整，追加同一23字段源的extras语义映射与实际Wire.encode→Drain.read/finish→forRequest等价校验，验证0/UNAVAILABLE、原请求/attempt/trace/scope、真实相对时间/持续时长、terminal及dropped=0。此为真实纯Kotlin载体编码/解析组件，模拟extras取值和pipe帧，不是实机Bundle/Binder/空结果调用，不冒称直接测量无sink开销；原host lifecycle/旧协议、pipe无终帧、plugin native watchdog/退出及B07完整导出等回归均保持，CI_PENDING。新增用例/文件0，未改测试登记。
 - 九项自检：①根因为无消费者仍加工及重复管理扫描解码，直接切除原位置；②识别/资源/真实测量属OCR，分类/归档属观测；③sink/journal仅决定是否报告，不限制识别/准入；④无新增模块依赖/跨APK编排，原共享协议不改；⑤原状态、绑定、原生安全、结果及存储所有权不转移；⑥已核对正反向实际载体及原释放，CI/设备及物理删除仍待验；⑦复用原emitDiagnostic并退役重复解析、无消费者加工；⑧无预留设计、新载体或配置；⑨保留原安全、错误与异常隔离，未增补偿性判断。D12/D13为有证据的必要保留与源加工退役裁决候选，不在CI前核销。
-- 剩余：本候选CI，第三项综合验收及九项复核（旧插件/真实Binder/FD/native缺口保留）；第四项全仓物理剥离、两APK实际反证及遗留清零/并行专项整合，必要真机验证。MAIN-OBS-001仍开放；只在本授权专项分支操作，不修改Main或PP-DEV。
+- 验收固定83f8c92eca10e0c5c58763c7ceb36eca45680a40，CI48841919887 completed/success，架构、全登记回归、双APK构建及配对发布成功，CodeQL skipped；Gradle报告artifact16552673842、SHA256 8c3d6e38533b98419f5eee607bc7a74775e95d879a22464e66cff80cc17fd965（CI元数据）；第三项D12/D13当前源码及自动化范围核销，原九项自检及必要桥保留结论成立，真实旧插件/Binder/FD/native和设备证据NOT_RUN，严格零残留须在第四项验证。MAIN-OBS-001仍开放。
 
 ## 生产源专属加工与冗余载体｜源码及自动化范围核销（CI48837978660 PASS；设备 NOT_RUN）
 
