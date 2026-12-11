@@ -451,7 +451,9 @@ class RuntimeAuthorizationTest {
             source.rootId = "first-page"
             val mode = java.util.concurrent.atomic.AtomicReference("unknown")
             val reports = CopyOnWriteArrayList<OperationLease>()
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
             PublicRuntimeImpl(source).use { runtime ->
+                runtime.installObservationSink { facts += it }
                 val first = object : Transaction("first"), RuntimeBusiness {
                     override val automatic = false
                     override fun admissionRejection(page: PageSnapshot): String? =
@@ -484,11 +486,16 @@ class RuntimeAuthorizationTest {
                 runtime.register(competitor)
                 runtime.start()
                 await { first.pages.isNotEmpty() && second.pages.isNotEmpty() && competitor.pages.isNotEmpty() }
-                assertEquals(Admission.Rejected(Admission.Reason.BUSINESS_REJECTED),
+                assertEquals(Admission.Rejected(Admission.Reason.EVIDENCE_UNKNOWN),
                     runtime.requestAdmission(first.id))
+                assertTrue(facts.any { it.kind == RuntimeFactKind.ADMISSION &&
+                    it.reason == "EVIDENCE_UNKNOWN" && it.outcome == RuntimeFactOutcome.UNKNOWN &&
+                    !it.faultConfirmed && it.taskId == null })
                 mode.set("failure")
-                assertEquals(Admission.Rejected(Admission.Reason.BUSINESS_REJECTED),
+                assertEquals(Admission.Rejected(Admission.Reason.CALLBACK_FAILED),
                     runtime.requestAdmission(first.id))
+                assertTrue(facts.any { it.kind == RuntimeFactKind.CALLBACK_FAILED &&
+                    it.reason == "ADMISSION_CALLBACK_FAILED" && it.faultConfirmed })
                 mode.set("excluded")
                 val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
                 val original = checkNotNull(runtime.currentPage(root))
@@ -501,7 +508,22 @@ class RuntimeAuthorizationTest {
                 for (unresolved in listOf("unknown", "failure", "idle")) {
                     mode.set(unresolved)
                     source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
-                    assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), runtime.refreshPage())
+                    val reason = when (unresolved) {
+                        "unknown" -> "HANDOFF_ADMISSION_EVIDENCE_UNKNOWN"
+                        "failure" -> "HANDOFF_ADMISSION_CALLBACK_FAILED"
+                        else -> "HANDOFF_ADMISSION_CONFLICT"
+                    }
+                    val factCount = facts.size
+                    assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = reason),
+                        runtime.refreshPage())
+                    assertTrue(facts.drop(factCount).any {
+                        it.reason == reason && if (unresolved == "failure") {
+                            it.kind == RuntimeFactKind.CALLBACK_FAILED && it.faultConfirmed
+                        } else {
+                            it.kind == RuntimeFactKind.ADMISSION && it.outcome == RuntimeFactOutcome.UNKNOWN &&
+                                !it.faultConfirmed && it.taskId == null
+                        }
+                    })
                     assertTrue(runtime.isCurrent(leaf))
                     assertNull(runtime.currentPage(leaf))
                     assertFalse(runtime.isPageCurrent(leaf, original))

@@ -103,7 +103,7 @@ sealed interface Admission {
         val reason: Reason
     ) : Admission
 
-    enum class Reason { NOT_RUNNING, NO_PAGE, CONFLICT, BUSINESS_REJECTED, STALE }
+    enum class Reason { NOT_RUNNING, NO_PAGE, CONFLICT, BUSINESS_REJECTED, EVIDENCE_UNKNOWN, CALLBACK_FAILED, STALE }
 }
 
 /** A capability is valid only as the exact issued instance, in its current slot. */

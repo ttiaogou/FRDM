@@ -1087,8 +1087,7 @@ class PublicRuntimeImpl(
                     synchronized(lock) { validatePartialDeliveryLocked(inFlight, result) }
                 }
                 is AccessibilityReadResult.Success -> {
-                    if (!acceptCompletePage(result.value, nodeScope, capture.first))
-                        return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    acceptCompletePage(result.value, nodeScope, capture.first)?.let { return it }
                     publish(result.value)
                     // A synchronous handoff or notification may outlive the
                     // sampled page. The owner and joiners have the same contract.
@@ -1117,7 +1116,7 @@ class PublicRuntimeImpl(
         evidence: PageSnapshot,
         sampled: AccessibilityStatus,
         epoch: Long
-    ): Boolean {
+    ): AccessibilityReadResult.Rejected? {
         fun candidateCurrentLocked(): Boolean {
             if (!currentRun(evidence.generation)) return false
             val now = accessibility.status()
@@ -1127,11 +1126,11 @@ class PublicRuntimeImpl(
         }
 
         val (owner, alternatives, reporter) = synchronized(lock) {
-            if (!candidateCurrentLocked()) return false
+            if (!candidateCurrentLocked()) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
             val current = lease
             if (current == null || businesses.size < 2) {
                 installCompletePageLocked(evidence)
-                return true
+                return null
             }
             Triple(current, businesses.values.filter { it.id != current.businessId },
                 businesses[current.businessId]?.takeIf {
@@ -1146,7 +1145,7 @@ class PublicRuntimeImpl(
             result.isSuccess && (result.getOrNull() == null || result.getOrNull() == "ADMISSION_IDLE")
         }.map { it.first }
         val callbackFailed = evaluated.any { it.second.isFailure }
-        val unresolved = callbackFailed || evaluated.any {
+        val unresolved = evaluated.any {
             it.second.getOrNull() == RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
         }
 
@@ -1161,21 +1160,28 @@ class PublicRuntimeImpl(
                 !editorInFlight && returning == null && closingNavigation == null
 
         val report = synchronized(lock) {
-            if (!ownershipCurrentLocked()) return false
-            if (unresolved || matched.size > 1) {
+            if (!ownershipCurrentLocked()) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+            if (callbackFailed || unresolved || matched.size > 1) {
                 // A failed or inconclusive competing judgment is not exclusion.
                 // Neither the old owner nor a destination may act on this candidate.
                 page = null
+                val stage = when {
+                    callbackFailed -> "HANDOFF_ADMISSION_CALLBACK_FAILED"
+                    matched.size > 1 -> "HANDOFF_ADMISSION_CONFLICT"
+                    else -> "HANDOFF_ADMISSION_EVIDENCE_UNKNOWN"
+                }
                 if (callbackFailed) {
                     factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
-                        "HANDOFF_ADMISSION_CALLBACK_FAILED", evidence = evidence,
-                        missing = true, faultConfirmed = true)
+                        stage, evidence = evidence, missing = true, faultConfirmed = true)
+                } else {
+                    factLocked(RuntimeFactKind.ADMISSION, RuntimeFactOutcome.UNKNOWN,
+                        stage, evidence = evidence, owner = null, taskId = null)
                 }
-                return false
+                return AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = stage)
             }
             if (matched.isEmpty()) {
                 installCompletePageLocked(evidence)
-                return true
+                return null
             }
             val closing = closingNavigation
             if (closing != null && closing.owner === owner && !closing.expired() &&
@@ -1187,14 +1193,14 @@ class PublicRuntimeImpl(
                     // The original declared continuation alone may use this version.
                     closing.destinationVersion = evidence.version
                     installCompletePageLocked(evidence)
-                    return true
+                    return null
                 }
                 page = null
                 clearOwnershipLocked("CLOSING_NAVIGATION_COMPLETE", RuntimeRoundOutcome.COMPLETE, evidence)
                 installCompletePageLocked(evidence)
                 retry = 0
                 scheduleLocked(0)
-                return true
+                return null
             }
             // Positive different-main-page evidence withdraws the old usable page.
             // The candidate is still local; no new page is exposed under the old lease.
@@ -1215,13 +1221,13 @@ class PublicRuntimeImpl(
         } else null
 
         return synchronized(lock) {
-            if (!ownershipCurrentLocked()) return@synchronized false
+            if (!ownershipCurrentLocked()) return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
             val outcome = reported.takeIf { reportEligibleLocked() }
             clearOwnershipLocked("MAIN_PAGE_CHANGED", outcome, evidence)
             installCompletePageLocked(evidence)
             retry = 0
             scheduleLocked(0)
-            true
+            null
         }
     }
 
@@ -1317,7 +1323,7 @@ class PublicRuntimeImpl(
                         "ADMISSION_CALLBACK_FAILED", evidence = currentPage, owner = null, taskId = null,
                         missing = true, faultConfirmed = true)
                 }
-                return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
+                return rejectAdmission(Admission.Reason.CALLBACK_FAILED, currentPage)
             }
             val matching = evaluated.filter { it.second == null }.map { it.first }
             val matchingPages = evaluated.count { it.second == null || it.second == "ADMISSION_IDLE" }
@@ -1334,7 +1340,7 @@ class PublicRuntimeImpl(
                 if (lease != null || (pendingAction != null || editorInFlight) || matchingPages > 1)
                     return rejectAdmission(Admission.Reason.CONFLICT, currentPage)
                 if (evaluated.any { it.second == RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN })
-                    return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
+                    return rejectAdmission(Admission.Reason.EVIDENCE_UNKNOWN, currentPage)
                 val selected = matching.singleOrNull()
                 if (id == null && selected?.automatic != true) {
                     val rejected = evaluated.filter { it.first.automatic && it.second != null && it.second != "ADMISSION_IDLE" }
