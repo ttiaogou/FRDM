@@ -549,6 +549,46 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun scopedTestRunRestrictsAdmissionAndPreservesCompetingPageRevocation() {
+        val source = RuntimePageObservationTest.Source()
+        source.rootId = "other-page"
+        PublicRuntimeImpl(source).use { runtime ->
+            val selected = Business("selected") { it.nodes.viewId == "selected-page" }
+            val other = Business("other") { it.nodes.viewId == "other-page" }
+            val child = Transaction("child")
+            assertTrue(runtime.register(selected))
+            assertTrue(runtime.register(other))
+            assertNull(runtime.startScoped("missing"))
+            val generation = checkNotNull(runtime.startScoped(selected.id))
+            assertNull(runtime.startScoped(other.id))
+            assertEquals(generation, runtime.start())
+            await { other.pages.lastOrNull()?.nodes?.viewId == "other-page" }
+            assertTrue(runtime.requestAdmission(other.id) is Admission.Rejected)
+            assertTrue(runtime.requestAdmission(selected.id) is Admission.Rejected)
+            source.rootId = "selected-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event()
+            await { selected.pages.lastOrNull()?.nodes?.viewId == "selected-page" }
+            val lease = (runtime.requestAdmission(selected.id) as Admission.Granted).lease
+            assertTrue(lease.scopedRun)
+            val auth = checkNotNull(runtime.authorizeChild(lease, selected.version(), child) { _, _ -> })
+            assertTrue(auth.scopedRun)
+            assertTrue(runtime.isCurrent(auth))
+            source.rootId = "other-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event()
+            await { other.pages.lastOrNull()?.nodes?.viewId == "other-page" && !runtime.isCurrent(auth) }
+            assertFalse(runtime.isCurrent(lease))
+            assertTrue(runtime.requestAdmission(other.id) is Admission.Rejected)
+            runtime.stop()
+            val normal = runtime.start()
+            assertNotEquals(generation, normal)
+            await { other.pages.lastOrNull()?.generation == normal }
+            val normalLease = (runtime.requestAdmission(other.id) as Admission.Granted).lease
+            assertFalse(normalLease.scopedRun)
+        }
+    }
+
     @Test fun differentMainPageRevokesRootAndChildButUnknownPageDoesNot() {
         val source = RuntimePageObservationTest.Source()
         source.rootId = "first-page"
