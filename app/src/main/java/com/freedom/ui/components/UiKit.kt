@@ -177,10 +177,16 @@ internal fun runButtonBackground(context: Context, radius: Float) = StateListDra
     addState(intArrayOf(), context.roundedBackground(context.color(UiColors.darkPanel), radius))
 }
 
-internal fun ImageView.renderRunIndicator(indicator: RunIndicator) {
+internal fun ImageView.renderRunIndicator(
+    indicator: RunIndicator,
+    stoppedColor: Int = UiColors.lime
+) {
     setImageResource(if (indicator == RunIndicator.STOPPED) R.drawable.ic_run_start else R.drawable.ic_run_stop)
-    imageTintList = ColorStateList.valueOf(context.color(
-        if (indicator == RunIndicator.WAITING) UiColors.runWaiting else UiColors.lime))
+    imageTintList = ColorStateList.valueOf(context.color(when (indicator) {
+        RunIndicator.STOPPED -> stoppedColor
+        RunIndicator.WAITING -> UiColors.runWaiting
+        RunIndicator.READY -> UiColors.lime
+    }))
     contentDescription = when (indicator) {
         RunIndicator.STOPPED -> "全局运行已停止"
         RunIndicator.WAITING -> "已开启，等待运行条件"
