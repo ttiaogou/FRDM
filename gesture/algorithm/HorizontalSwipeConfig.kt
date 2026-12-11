@@ -20,7 +20,9 @@ internal data class HorizontalSwipeConfig(
     val minCurveOffset: Float = 18f,
     val maxCurveOffset: Float = 75f,
     val segments: Int = 3,
-    val microJitterPx: Float = 3.5f
+    val microJitterPx: Float = 3.5f,
+    // Temporary calibration only: null preserves the original distance sampling.
+    val maxSwipeDistance: Float? = null
 ) {
     fun isValid(): Boolean =
         listOf(
@@ -35,6 +37,8 @@ internal data class HorizontalSwipeConfig(
             baseY in minY..maxY &&
             minSwipeDistance > 0f &&
             maxX - minX >= minSwipeDistance &&
+            (maxSwipeDistance == null || (maxSwipeDistance.isFinite() &&
+                maxSwipeDistance >= minSwipeDistance && maxSwipeDistance <= maxX - minX)) &&
             verticalJitterRange >= 0f &&
             minSpeedPxPerMs > 0f &&
             maxSpeedPxPerMs >= minSpeedPxPerMs &&
