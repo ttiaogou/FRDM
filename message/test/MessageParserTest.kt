@@ -84,16 +84,16 @@ class MessageParserTest {
         val unrelated = node("decoration", ScreenBounds(0, 910, 1000, 990), "android.widget.TextView", "前缀")
         val original = page(listOf(row()), extra = listOf(title, unrelated))
         val field = NodeSnapshot.FieldRead.COMPLETE
-        fun sample(cut: String, unknownId: Boolean = false): PageSnapshot {
+        fun sample(cut: String, unknownId: Boolean = false, classCut: Boolean = false): PageSnapshot {
             fun copy(n: NodeSnapshot, index: Int): NodeSnapshot {
                 val children = n.children.mapIndexed { i, child -> copy(child, i) }
                 val omitted = n.viewId == "com.immomo.momo:id/" + cut
                 return NodeSnapshot(n.className, n.viewId, n.text, n.contentDescription, n.bounds,
                     n.visibleToUser, n.clickable, children, omitted || children.any { it.truncated },
                     enabled = n.enabled, originalChildCount = children.size, indexInParent = index,
-                    classNameRead = field,
+                    classNameRead = if (omitted && classCut) NodeSnapshot.FieldRead.TRUNCATED else field,
                     viewIdRead = if (omitted && unknownId) NodeSnapshot.FieldRead.UNKNOWN else field,
-                    textRead = if (omitted) NodeSnapshot.FieldRead.TRUNCATED else field,
+                    textRead = if (omitted && !classCut) NodeSnapshot.FieldRead.TRUNCATED else field,
                     contentDescriptionRead = field)
             }
             return original.copy(nodes = copy(original.nodes, -1), partialReason = ReadRejection.BUDGET_FIELD,
@@ -104,6 +104,12 @@ class MessageParserTest {
         val messages = MessageParser.parse(good)
         assertEquals(ObservationStatus.COMPLETE, messages.status)
         assertEquals("你好", messages.rows.single().textProjection)
+        val classLimited = sample("decoration", classCut = true)
+        assertEquals("名称", MessageParser.chatPageStructure(classLimited)?.title)
+        assertEquals("你好", MessageParser.parse(classLimited).rows.single().textProjection)
+        assertNull(MessageParser.chatPageStructure(sample("chat_user_name", classCut = true))?.title)
+        assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(sample("message_tv_layouttextview", classCut = true)).status)
+        assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(sample("message_chat_recycler_view", classCut = true)).status)
         val bodyCut = sample("message_tv_layouttextview")
         assertEquals("名称", MessageParser.chatPageStructure(bodyCut)?.title)
         assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(bodyCut).status)

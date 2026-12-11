@@ -42,8 +42,10 @@ internal class InputExecution<T>(
 
             fun result(
                 status: InputStatus,
-                faultConfirmed: Boolean = status == InputStatus.UNKNOWN && unverified
-            ) = InputResult(status, confirmed, attempted, unverified, faultConfirmed)
+                faultConfirmed: Boolean = status == InputStatus.UNKNOWN && unverified,
+                rejected: EditorOutcome.Rejected? = null
+            ) = InputResult(status, confirmed, attempted, unverified, faultConfirmed,
+                rejected?.readReason, rejected?.queryStage)
 
             fun cancelled() =
                 Thread.currentThread().isInterrupted ||
@@ -64,28 +66,28 @@ internal class InputExecution<T>(
                     else if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN
                 }
 
-            fun verify(value: String): InputStatus? {
-                if (cancelled()) return InputStatus.CANCELLED
+            fun verify(value: String): InputResult? {
+                if (cancelled()) return result(InputStatus.CANCELLED)
                 val observed = try {
                     access(target, EditorOperation.Read)
                 } catch (
                     _: RuntimeException
                 ) {
-                    return if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE
+                    return result(if (unverified) InputStatus.UNKNOWN else InputStatus.READ_UNAVAILABLE)
                 }
-                if (cancelled()) return InputStatus.CANCELLED
+                if (cancelled()) return result(InputStatus.CANCELLED)
                 return when (observed) {
                     is EditorOutcome.Text -> if (observed.value == value) {
                         confirmed = value.length
                         unverified = false
                         null
-                    } else InputStatus.CONTENT_CONFLICT
-                    is EditorOutcome.Rejected -> rejection(observed.reason)
-                    else -> InputStatus.UNKNOWN
+                    } else result(InputStatus.CONTENT_CONFLICT)
+                    is EditorOutcome.Rejected -> result(rejection(observed.reason), rejected = observed)
+                    else -> result(InputStatus.UNKNOWN)
                 }
             }
             runCatching { onStarted() }
-            verify(expected)?.let { return result(it) }
+            verify(expected)?.let { return it }
             for (segment in segments) {
                 if (cancelled()) return result(InputStatus.CANCELLED)
                 val next = expected + segment
@@ -113,7 +115,7 @@ internal class InputExecution<T>(
                     EditorOutcome.Unknown -> return result(InputStatus.UNKNOWN)
                     is EditorOutcome.Rejected -> {
                         unverified = false
-                        return result(rejection(write.reason))
+                        return result(rejection(write.reason), rejected = write)
                     }
                     is EditorOutcome.Text -> return result(InputStatus.UNKNOWN)
                 }
@@ -125,7 +127,7 @@ internal class InputExecution<T>(
                 } catch (_: RuntimeException) {
                     return result(InputStatus.UNKNOWN)
                 }
-                verify(next)?.let { return result(it) }
+                verify(next)?.let { return it }
                 expected = next
                 // Publish the result of the existing readback, never perform an extra read.
                 runCatching { onSegmentConfirmed(confirmed, attempted) }

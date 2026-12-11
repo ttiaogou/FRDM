@@ -198,7 +198,8 @@ class FreedomApplication : Application() {
             onResult = { scope, requestId, expectedLength, result ->
                 val occurredAt = System.nanoTime()
                 val record = inputObservationRecord(scope, requestId, expectedLength, result.confirmedUtf16Length,
-                    result.attemptedSegments, result.lastWriteUnverified, result.status, result.faultConfirmed)
+                    result.attemptedSegments, result.lastWriteUnverified, result.status, result.faultConfirmed,
+                    readReason = result.readReason?.name, queryStage = result.queryStage)
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
                     record, fault = if (record.nature != ObservationNature.NORMAL) ObservationFaultRequest(occurredAt) else null
                 )
@@ -531,7 +532,14 @@ private fun NodeSnapshot.toObservationNode(): ObservationFaultNode = Observation
     columnIndex = columnIndex,
     rowSpan = rowSpan,
     columnSpan = columnSpan,
-    actionIds = actionIds
+    actionIds = actionIds,
+    classNameRead = classNameRead.name,
+    viewIdRead = viewIdRead.name,
+    textRead = textRead.name,
+    contentDescriptionRead = contentDescriptionRead.name,
+    childGaps = childGaps.map {
+        ObservationFaultNode.ChildGap(it.firstIndex, it.endIndexExclusive, it.reason.name)
+    }
 )
 
 private fun AccessibilityFaultNodes.toObservationScene(): ObservationFaultScene {
@@ -628,7 +636,9 @@ private fun inputObservationRecord(
     unverified: Boolean,
     status: InputStatus? = null,
     faultConfirmed: Boolean = false,
-    started: Boolean = false
+    started: Boolean = false,
+    readReason: String? = null,
+    queryStage: String? = null
 ): ObservationRecord {
     val result = when (status) {
         null -> if (started) ObservationResult.UNKNOWN else ObservationResult.SUCCESS
@@ -660,7 +670,10 @@ private fun inputObservationRecord(
                 "wait_reason" to "INPUT_STARTED")
             status == null -> mapOf("wait_phase" to "PROGRESSED", "wait_stage" to "SEGMENT_CONFIRMED")
             else -> mapOf("wait_phase" to "ENDED", "wait_end_reason" to status.name)
-        },
+        } + listOfNotNull(
+            readReason?.let { "read_reason" to it },
+            queryStage?.let { "query_stage" to it }
+        ).toMap(),
         nonSensitiveContentConfirmed = true,
         faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
         nonFaultNature = when (status) {

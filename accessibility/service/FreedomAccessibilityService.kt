@@ -473,22 +473,24 @@ class FreedomAccessibilityService : AccessibilityService() {
                 result.queryStage in setOf(QueryStage.WAIT_DEADLINE.name, QueryStage.WAIT_INTERRUPTED.name)
             ) return if (operation is EditorOperation.Replace) EditorOutcome.Unknown
                 else EditorOutcome.Rejected(if (result.reason == ReadRejection.STALE)
-                    EditorOutcome.Reason.CANCELLED else EditorOutcome.Reason.UNAVAILABLE)
+                    EditorOutcome.Reason.CANCELLED else EditorOutcome.Reason.UNAVAILABLE,
+                    readReason = result.reason, queryStage = result.queryStage)
             // A completed own write can invalidate the revision. Preserve its receipt, never confirm text.
             dispatched?.let { return it }
             return when (result) {
                 is AccessibilityReadResult.Success -> result.value
-                is AccessibilityReadResult.Partial -> EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE)
+                is AccessibilityReadResult.Partial -> EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE,
+                    readReason = result.reason, queryStage = result.queryStage)
                 is AccessibilityReadResult.Rejected -> EditorOutcome.Rejected(
                     when (result.reason) {
                         ReadRejection.BUSY -> EditorOutcome.Reason.BUSY
-                        ReadRejection.STALE, ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW,
-                        ReadRejection.NODE_UNAVAILABLE -> EditorOutcome.Reason.TARGET_LOST
+                        ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW -> EditorOutcome.Reason.TARGET_LOST
                         ReadRejection.NOT_AUTHORIZED, ReadRejection.DISCONNECTED,
                         ReadRejection.AUTHORIZATION_UNKNOWN -> EditorOutcome.Reason.CANCELLED
                         else -> EditorOutcome.Reason.UNAVAILABLE
                     },
-                    queryBlockedScope = result.queryBlockedScope
+                    queryBlockedScope = result.queryBlockedScope,
+                    readReason = result.reason, queryStage = result.queryStage
                 )
             }
         }

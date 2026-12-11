@@ -38,11 +38,13 @@ internal object MomoComposer {
                 return
             }
             if (partial) {
-                // An unrelated text limit is not an unknown component or child slot.
+                // All IDs and child slots must be known to establish uniqueness.
+                // Class is needed only on the actual editor and send candidates.
                 if (node.directChildrenComplete != true || node.childGaps.isNotEmpty() ||
-                    node.viewIdRead != FieldRead.COMPLETE || node.classNameRead != FieldRead.COMPLETE
+                    node.viewIdRead != FieldRead.COMPLETE
                 ) invalid = true
-                if (node.textRead == FieldRead.TRUNCATED ||
+                if (node.classNameRead == FieldRead.TRUNCATED ||
+                    node.textRead == FieldRead.TRUNCATED ||
                     node.contentDescriptionRead == FieldRead.TRUNCATED
                 ) fieldOmitted = true
             }
@@ -72,6 +74,7 @@ internal object MomoComposer {
             !n.editable ||
             n.password ||
             n.className != "android.widget.EditText" ||
+            partial && n.classNameRead != FieldRead.COMPLETE ||
             parent.viewId != LAYOUT ||
             !parent.visibleToUser ||
             !inside(parent.bounds, n.bounds)
@@ -85,6 +88,7 @@ internal object MomoComposer {
                     usable(button) &&
                     button.clickable &&
                     button.className == "android.widget.Button" &&
+                    (!partial || button.classNameRead == FieldRead.COMPLETE) &&
                     !button.editable &&
                     inside(parent.bounds, button.bounds) &&
                     (!partial || button.textRead == FieldRead.COMPLETE &&

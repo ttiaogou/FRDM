@@ -323,7 +323,10 @@ sealed interface EditorOutcome {
 
     data class Rejected(
         val reason: Reason,
-        val queryBlockedScope: AccessibilityStatus? = null
+        val queryBlockedScope: AccessibilityStatus? = null,
+        /** Actual read limitation, independent of the input outcome classification. */
+        val readReason: ReadRejection? = null,
+        val queryStage: String? = null
     ) : EditorOutcome
 
     enum class Reason { TARGET_LOST, CONTENT_CONFLICT, NOT_WRITTEN, CANCELLED, BUSY, UNAVAILABLE }

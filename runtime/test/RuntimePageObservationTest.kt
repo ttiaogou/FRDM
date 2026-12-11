@@ -1092,17 +1092,19 @@ class RuntimePageObservationTest {
         val source = Source()
         val editor = EditorTarget("editor", "android.widget.EditText", ScreenBounds(10, 10, 40, 30))
         val field = NodeSnapshot.FieldRead.COMPLETE
-        fun tree(unknown: Boolean = false, missing: Boolean = false, duplicate: Boolean = false): NodeSnapshot {
+        fun tree(unknown: Boolean = false, missing: Boolean = false, duplicate: Boolean = false,
+                 classCut: Boolean = false, editorClassCut: Boolean = false): NodeSnapshot {
             fun control(index: Int) = NodeSnapshot(editor.className, editor.viewId, null, null,
-                editor.bounds, true, false, emptyList(), false, editable = true, enabled = true,
+                editor.bounds, true, false, emptyList(), editorClassCut, editable = true, enabled = true,
                 originalChildCount = 0, indexInParent = index,
-                classNameRead = field, viewIdRead = field,
+                classNameRead = if (editorClassCut) NodeSnapshot.FieldRead.TRUNCATED else field, viewIdRead = field,
                 textRead = NodeSnapshot.FieldRead.SUPPRESSED, contentDescriptionRead = NodeSnapshot.FieldRead.SUPPRESSED)
             val caption = NodeSnapshot("TextView", "caption", "prefix", null, source.window.bounds,
                 true, false, emptyList(), true,
                 originalChildCount = if (missing) 1 else 0, indexInParent = 1,
-                classNameRead = field, viewIdRead = if (unknown) NodeSnapshot.FieldRead.UNKNOWN else field,
-                textRead = NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = field,
+                classNameRead = if (classCut) NodeSnapshot.FieldRead.TRUNCATED else field,
+                viewIdRead = if (unknown) NodeSnapshot.FieldRead.UNKNOWN else field,
+                textRead = if (classCut) field else NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = field,
                 childGaps = if (missing) listOf(NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE)) else emptyList())
             val children = listOf(control(0), caption) + if (duplicate) listOf(control(2)) else emptyList()
             return NodeSnapshot("root", "root-id", null, null, source.window.bounds, true, false,
@@ -1155,8 +1157,10 @@ class RuntimePageObservationTest {
                 runtime.operateEditor(lease, refresh(tree(missing = true)), editor, EditorOperation.Read))
             assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.TARGET_LOST),
                 runtime.operateEditor(lease, refresh(tree(duplicate = true)), editor, EditorOperation.Read))
+            assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE),
+                runtime.operateEditor(lease, refresh(tree(editorClassCut = true)), editor, EditorOperation.Read))
             assertEquals(1, calls.get())
-            val fresh = refresh(tree())
+            val fresh = refresh(tree(classCut = true))
             val finalRead = runtime.operateEditor(lease, fresh, editor, EditorOperation.Read)
             assertTrue("Expected editor text, got " + finalRead, finalRead is EditorOutcome.Text)
             assertEquals("draft", (finalRead as EditorOutcome.Text).value)

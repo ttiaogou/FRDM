@@ -334,6 +334,7 @@
       "report": "input/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.input.TextInputTest",
       "cases": [
+        "inputRefreshPreservesSourceFailureWithoutInventingTargetLoss",
         "packsOneToThreeGraphemesWithoutWholeMultiCharacterWrite",
         "preservesExtendedGraphemeClusters",
         "confirmsEveryCumulativeWriteAndFinalText",
@@ -819,6 +820,7 @@
       "report": "app/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.RuntimeObservationContractTest",
       "cases": [
+        "hostPreservesReadFailureAndLocalNodeEvidence",
         "runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation"
       ]
     }

@@ -146,8 +146,15 @@ data class ObservationFaultNode(
     val columnIndex: Int? = null,
     val rowSpan: Int? = null,
     val columnSpan: Int? = null,
-    val actionIds: List<Int> = emptyList()
-)
+    val actionIds: List<Int> = emptyList(),
+    val classNameRead: String? = null,
+    val viewIdRead: String? = null,
+    val textRead: String? = null,
+    val contentDescriptionRead: String? = null,
+    val childGaps: List<ChildGap> = emptyList()
+) {
+    data class ChildGap(val firstIndex: Int, val endIndexExclusive: Int, val reason: String)
+}
 
 class ObservationFaultImage(
     val bitmap: Bitmap, val bounds: ObservationFaultBounds, private val release: () -> Unit
@@ -506,6 +513,8 @@ class Observation internal constructor(
         val output = ByteArrayOutputStream()
         val classCode = Regex("[A-Za-z_][A-Za-z0-9_.]{0,127}")
         val resourceCode = Regex("[A-Za-z_][A-Za-z0-9_.]{0,127}:id/[A-Za-z0-9_]{1,96}")
+        val fieldReadCodes = setOf("COMPLETE", "TRUNCATED", "NOT_REQUESTED", "SUPPRESSED", "UNKNOWN")
+        val reasonCode = Regex("[A-Z][A-Z0-9_]{0,47}")
         JsonWriter(OutputStreamWriter(output, Charsets.UTF_8)).use { writer ->
             fun node(n: ObservationFaultNode, sensitiveParent: Boolean = false) {
                 val sensitive = sensitiveParent || n.editable || n.password
@@ -539,6 +548,21 @@ class Observation internal constructor(
                 n.canScrollBackward?.let { writer.value(it) } ?: writer.nullValue()
                 writer.name("selected").value(n.selected)
                 writer.name("truncated").value(n.truncated)
+                writer.name("classNameRead").value(n.classNameRead?.takeIf { it in fieldReadCodes })
+                writer.name("viewIdRead").value(n.viewIdRead?.takeIf { it in fieldReadCodes })
+                writer.name("textRead").value(n.textRead?.takeIf { it in fieldReadCodes })
+                writer.name("contentDescriptionRead").value(n.contentDescriptionRead?.takeIf { it in fieldReadCodes })
+                if (n.childGaps.isNotEmpty()) {
+                    writer.name("childGaps").beginArray()
+                    n.childGaps.forEach { gap ->
+                        writer.beginObject()
+                        writer.name("firstIndex").value(gap.firstIndex.toLong())
+                        writer.name("endIndexExclusive").value(gap.endIndexExclusive.toLong())
+                        writer.name("reason").value(gap.reason.takeIf(reasonCode::matches))
+                        writer.endObject()
+                    }
+                    writer.endArray()
+                }
                 writer.name("originalChildCount")
                 n.originalChildCount?.let { writer.value(it.toLong()) } ?: writer.nullValue()
                 writer.name("indexInParent")

@@ -375,33 +375,42 @@ internal class WindowQuery(
             return reject(EditorOutcome.Reason.NOT_WRITTEN)
         when (val validation = validateActionWindow(window, target.bounds)) {
             is AccessibilityReadResult.Success -> Unit
-            is AccessibilityReadResult.Partial -> return reject(EditorOutcome.Reason.UNAVAILABLE)
-            is AccessibilityReadResult.Rejected -> return reject(
-                if (validation.reason == ReadRejection.BUDGET_EXCEEDED ||
-                    validation.reason == ReadRejection.BUDGET_TIME
-                ) EditorOutcome.Reason.UNAVAILABLE else EditorOutcome.Reason.TARGET_LOST
+            is AccessibilityReadResult.Partial -> return EditorOutcome.Rejected(
+                EditorOutcome.Reason.UNAVAILABLE, readReason = validation.reason, queryStage = validation.queryStage
+            )
+            is AccessibilityReadResult.Rejected -> return EditorOutcome.Rejected(
+                when {
+                    validation.obstruction != null -> EditorOutcome.Reason.UNAVAILABLE
+                    validation.reason in setOf(ReadRejection.NOT_TARGET, ReadRejection.NO_WINDOW) ->
+                        EditorOutcome.Reason.TARGET_LOST
+                    else -> EditorOutcome.Reason.UNAVAILABLE
+                },
+                readReason = validation.reason,
+                queryStage = if (validation.obstruction != null) "EDITOR_WINDOW_OBSTRUCTION"
+                    else validation.queryStage ?: "EDITOR_WINDOW_VALIDATION"
             )
         }
         val budget = ReadBudget()
-        fun targetOrBudgetFailure() = reject(
-            if (budget.reason != null) EditorOutcome.Reason.UNAVAILABLE else EditorOutcome.Reason.TARGET_LOST
-        )
+        fun unavailable(stage: String, reason: ReadRejection? = budget.reason) =
+            EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE, readReason = reason, queryStage = stage)
         return withWindows { windows ->
             if (windows.size > MAX_WINDOWS) return@withWindows reject(EditorOutcome.Reason.UNAVAILABLE)
             val before = windows.map(::stamp)
             val selected = windows.singleOrNull { it.id == window.windowId && it.isActive }
                 ?: return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
-            if (!isCurrent() || snapshot(stamp(selected)) != window)
+            if (!isCurrent()) return@withWindows unavailable("EDITOR_WINDOW_SCOPE", ReadRejection.STALE)
+            if (snapshot(stamp(selected)) != window)
                 return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
-            val root = selected.root ?: return@withWindows reject(EditorOutcome.Reason.UNAVAILABLE)
+            val root = selected.root ?: return@withWindows unavailable("EDITOR_ROOT", ReadRejection.NODE_UNAVAILABLE)
             try {
                 if (!matchesTargetNode(root.packageName?.toString(), root.windowId, targetPackage, window.windowId))
                     return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
                 // Platform lookup returns live objects local to this invocation. Never retain them.
                 val matches = root.findAccessibilityNodeInfosByViewId(target.viewId)
                 try {
-                    if (matches.size != 1 || !budget.timeAvailable() || !isCurrent())
-                        return@withWindows targetOrBudgetFailure()
+                    if (!budget.timeAvailable()) return@withWindows unavailable("EDITOR_LOOKUP")
+                    if (!isCurrent()) return@withWindows unavailable("EDITOR_LOOKUP", ReadRejection.STALE)
+                    if (matches.size != 1) return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
                     val node = matches.single()
 
                     fun valid(): Boolean {
@@ -416,48 +425,45 @@ internal class WindowQuery(
                             !node.isPassword
                     }
 
-                    fun safeAncestors(): Boolean {
+                    fun ancestorFailure(): EditorOutcome.Rejected? {
                         // Reject foreign, password, or nested editable ancestry; fail closed on a broken chain.
                         var parent = node.parent
                         var depth = 0
                         while (parent != null) {
                             val current = parent
                             try {
-                                if (++depth > 32 ||
-                                    !budget.timeAvailable() ||
-                                    !isCurrent() ||
-                                    !matchesTargetNode(
+                                if (++depth > 32) return unavailable("EDITOR_ANCESTRY", ReadRejection.BUDGET_DEPTH)
+                                if (!budget.timeAvailable()) return unavailable("EDITOR_ANCESTRY", ReadRejection.BUDGET_TIME)
+                                if (!isCurrent()) return unavailable("EDITOR_ANCESTRY", ReadRejection.STALE)
+                                if (!matchesTargetNode(
                                         current.packageName?.toString(), current.windowId,
                                         targetPackage, window.windowId
-                                    ) ||
-                                    current.isPassword ||
-                                    current.isEditable
-                                )
-                                    return false
-                                if (current == root) return true
+                                    ) || current.isPassword || current.isEditable
+                                ) return reject(EditorOutcome.Reason.TARGET_LOST)
+                                if (current == root) return null
                                 parent = current.parent
                             } finally {
                                 current.recycle()
                             }
                         }
-                        return node == root
+                        return if (node == root) null else unavailable("EDITOR_ANCESTRY", ReadRejection.NODE_UNAVAILABLE)
                     }
-                    if (!valid() ||
-                        !safeAncestors() ||
-                        !verify(before, windows.size, listOf(window.windowId)) ||
-                        !budget.timeAvailable() ||
-                        !isCurrent()
-                    )
-                        return@withWindows targetOrBudgetFailure()
+                    if (!isCurrent()) return@withWindows unavailable("EDITOR_TARGET_SCOPE", ReadRejection.STALE)
+                    if (!valid()) return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
+                    ancestorFailure()?.let { return@withWindows it }
+                    if (!verify(before, windows.size, listOf(window.windowId)))
+                        return@withWindows unavailable("EDITOR_WINDOW_RECHECK", ReadRejection.STALE)
+                    if (!budget.timeAvailable()) return@withWindows unavailable("EDITOR_TARGET_CHECK")
+                    if (!isCurrent()) return@withWindows unavailable("EDITOR_TARGET_SCOPE", ReadRejection.STALE)
                     // Complete potentially blocking node refresh and ancestry checks before
                     // the final runtime admission. Revalidate the platform scope at dispatch.
-                    if (!isCurrent() ||
-                        !node.refresh() ||
-                        !valid() ||
-                        !safeAncestors() ||
-                        !budget.timeAvailable() ||
-                        !isCurrent()
-                    ) return@withWindows targetOrBudgetFailure()
+                    if (!isCurrent()) return@withWindows unavailable("EDITOR_REFRESH_SCOPE", ReadRejection.STALE)
+                    if (!node.refresh()) return@withWindows unavailable("EDITOR_REFRESH", ReadRejection.NODE_UNAVAILABLE)
+                    if (!isCurrent()) return@withWindows unavailable("EDITOR_REFRESH_SCOPE", ReadRejection.STALE)
+                    if (!valid()) return@withWindows reject(EditorOutcome.Reason.TARGET_LOST)
+                    ancestorFailure()?.let { return@withWindows it }
+                    if (!budget.timeAvailable()) return@withWindows unavailable("EDITOR_REFRESH")
+                    if (!isCurrent()) return@withWindows unavailable("EDITOR_REFRESH_SCOPE", ReadRejection.STALE)
                     val actual = editorActualText(
                         node.isShowingHintText,
                         if (node.isShowingHintText) null else node.text
@@ -465,7 +471,7 @@ internal class WindowQuery(
                     return@withWindows when (operation) {
                         EditorOperation.Read -> guard.execute {
                             if (isCurrent()) EditorOutcome.Text(actual)
-                            else reject(EditorOutcome.Reason.TARGET_LOST)
+                            else unavailable("EDITOR_DISPATCH_SCOPE", ReadRejection.STALE)
                         }
                         is EditorOperation.Replace -> if (actual != operation.expected) {
                             reject(EditorOutcome.Reason.CONTENT_CONFLICT)
@@ -474,7 +480,7 @@ internal class WindowQuery(
                                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, operation.replacement)
                             }
                             guard.execute {
-                                if (!isCurrent()) reject(EditorOutcome.Reason.TARGET_LOST)
+                                if (!isCurrent()) unavailable("EDITOR_DISPATCH_SCOPE", ReadRejection.STALE)
                                 else try {
                                     if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments))
                                         EditorOutcome.Accepted else EditorOutcome.Unknown

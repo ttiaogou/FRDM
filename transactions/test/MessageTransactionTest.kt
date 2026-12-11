@@ -106,11 +106,13 @@ class MessageTransactionTest {
         page: PageSnapshot,
         omittedId: String,
         unknownId: String? = null,
-        missingChildId: String? = null
+        missingChildId: String? = null,
+        classCut: String? = null
     ): PageSnapshot {
         fun sampled(node: NodeSnapshot, index: Int): NodeSnapshot {
             val id = node.viewId?.substringAfterLast('/')
             val clipped = id == omittedId
+            val classOmitted = classCut != null && id == classCut
             val missing = id == missingChildId
             val children = node.children.mapIndexed { childIndex, child -> sampled(child, childIndex) }
             val field = if (node.editable || node.password) NodeSnapshot.FieldRead.SUPPRESSED
@@ -120,12 +122,13 @@ class MessageTransactionTest {
             )) else emptyList()
             return NodeSnapshot(node.className, node.viewId, node.text, node.contentDescription,
                 node.bounds, node.visibleToUser, node.clickable, children,
-                clipped || missing || children.any { it.truncated },
+                clipped || classOmitted || missing || children.any { it.truncated },
                 editable = node.editable, enabled = node.enabled, password = node.password,
                 scrollable = node.scrollable, canScrollForward = node.canScrollForward,
                 canScrollBackward = node.canScrollBackward,
                 originalChildCount = children.size + if (missing) 1 else 0,
-                indexInParent = index, classNameRead = NodeSnapshot.FieldRead.COMPLETE,
+                indexInParent = index, classNameRead = if (classOmitted) NodeSnapshot.FieldRead.TRUNCATED
+                    else NodeSnapshot.FieldRead.COMPLETE,
                 viewIdRead = if (id == unknownId) NodeSnapshot.FieldRead.UNKNOWN else NodeSnapshot.FieldRead.COMPLETE,
                 textRead = if (clipped) NodeSnapshot.FieldRead.TRUNCATED else field,
                 contentDescriptionRead = field, childGaps = gaps)
@@ -335,7 +338,7 @@ class MessageTransactionTest {
                     "android.widget.ImageView")) else emptyList()) +
                 (if (partial) listOf(node("unrelated_caption", ScreenBounds(700, 10, 890, 70),
                     "android.widget.TextView", label = "prefix")) else emptyList()))
-            return if (partial) fieldSample(full, "unrelated_caption") else full
+            return if (partial) fieldSample(full, "unrelated_caption", classCut = "unrelated_caption") else full
         }
         val proof = ConversationProof(scope, true, true)
         val first = restart()
@@ -606,6 +609,11 @@ class MessageTransactionTest {
         val controls = checkNotNull(MomoComposer.resolve(sampled))
         assertEquals(editor, controls.editor.bounds)
         assertEquals(button, controls.send)
+        val classLimited = checkNotNull(MomoComposer.resolve(fieldSample(full, "absent", classCut = "unrelated_caption")))
+        assertEquals(editor, classLimited.editor.bounds)
+        assertEquals(button, classLimited.send)
+        assertNull(MomoComposer.resolve(fieldSample(full, "absent", classCut = "message_ed_msgeditor")))
+        assertNull(checkNotNull(MomoComposer.resolve(fieldSample(full, "absent", classCut = "message_btn_sendtext"))).send)
         val unknownLabel = checkNotNull(MomoComposer.resolve(fieldSample(full, "message_btn_sendtext")))
         assertEquals(editor, unknownLabel.editor.bounds)
         assertNull(unknownLabel.send)

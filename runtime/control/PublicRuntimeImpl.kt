@@ -1788,10 +1788,10 @@ class PublicRuntimeImpl(
             sequence {
                 if (partial) {
                     if (node.directChildrenComplete != true || node.childGaps.isNotEmpty() ||
-                        node.viewIdRead != NodeSnapshot.FieldRead.COMPLETE ||
-                        node.classNameRead != NodeSnapshot.FieldRead.COMPLETE
+                        node.viewIdRead != NodeSnapshot.FieldRead.COMPLETE
                     ) coverage = false
-                    if (node.textRead == NodeSnapshot.FieldRead.TRUNCATED ||
+                    if (node.classNameRead == NodeSnapshot.FieldRead.TRUNCATED ||
+                        node.textRead == NodeSnapshot.FieldRead.TRUNCATED ||
                         node.contentDescriptionRead == NodeSnapshot.FieldRead.TRUNCATED
                     ) fieldOmitted = true
                 }
@@ -1805,6 +1805,8 @@ class PublicRuntimeImpl(
             candidates.singleOrNull()
         } else matches.singleOrNull()
         val (node, sensitiveParent) = selected ?: return reject(EditorOutcome.Reason.TARGET_LOST)
+        if (partial && node.classNameRead != NodeSnapshot.FieldRead.COMPLETE)
+            return reject(EditorOutcome.Reason.UNAVAILABLE)
         if (sensitiveParent ||
             node.className != target.className ||
             node.bounds != target.bounds ||

@@ -31,7 +31,9 @@ data class InputResult(
     val attemptedSegments: Int = 0,
     val lastWriteUnverified: Boolean = false,
     /** Source-confirmed execution fault, independent of the caller's retry decision. */
-    val faultConfirmed: Boolean = false
+    val faultConfirmed: Boolean = false,
+    val readReason: ReadRejection? = null,
+    val queryStage: String? = null
 )
 
 /** Independent text input. Caller supplies current conversation identity and an editor selector;
@@ -100,28 +102,37 @@ class TextInput(
         fun reject(reason: EditorOutcome.Reason) = EditorOutcome.Rejected(reason)
         if (request.cancelled() || !runtime.isCurrent(request.authorization))
             return reject(EditorOutcome.Reason.CANCELLED)
-        val page = when (val fresh = runtime.refreshPage()) {
+        val fresh = runtime.refreshPage()
+        val page = when (fresh) {
             is AccessibilityReadResult.Success -> fresh.value
             is AccessibilityReadResult.Partial -> fresh.value.takeIf {
                 fresh.reason == ReadRejection.BUDGET_FIELD &&
                     it.partialReason == fresh.reason &&
                     it.sampledRevisionsUnchanged == true &&
                     runtime.isPageCurrent(request.authorization, it)
-            } ?: return reject(EditorOutcome.Reason.UNAVAILABLE)
-            is AccessibilityReadResult.Rejected -> return reject(
-                when (fresh.reason) {
-                    ReadRejection.BUSY -> EditorOutcome.Reason.BUSY
-                    ReadRejection.STALE, ReadRejection.NO_WINDOW, ReadRejection.NOT_TARGET -> EditorOutcome.Reason.TARGET_LOST
-                    ReadRejection.NOT_AUTHORIZED, ReadRejection.DISCONNECTED -> EditorOutcome.Reason.CANCELLED
+            } ?: return EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE,
+                readReason = fresh.reason, queryStage = fresh.queryStage)
+            is AccessibilityReadResult.Rejected -> return EditorOutcome.Rejected(
+                when {
+                    !runtime.isCurrent(request.authorization) ||
+                        fresh.queryStage == "WAIT_INTERRUPTED" ||
+                        fresh.reason in setOf(ReadRejection.NOT_AUTHORIZED, ReadRejection.AUTHORIZATION_UNKNOWN,
+                            ReadRejection.DISCONNECTED) -> EditorOutcome.Reason.CANCELLED
+                    fresh.reason == ReadRejection.BUSY -> EditorOutcome.Reason.BUSY
+                    fresh.reason in setOf(ReadRejection.NO_WINDOW, ReadRejection.NOT_TARGET) ->
+                        EditorOutcome.Reason.TARGET_LOST
                     else -> EditorOutcome.Reason.UNAVAILABLE
-                }
+                },
+                readReason = fresh.reason, queryStage = fresh.queryStage
             )
         }
         if (page.generation != request.authorization.generation)
             return reject(EditorOutcome.Reason.TARGET_LOST)
-        val target = request.select(page) ?: return reject(
+        val target = request.select(page) ?: return EditorOutcome.Rejected(
             if (page.partialReason != null) EditorOutcome.Reason.UNAVAILABLE
-            else EditorOutcome.Reason.TARGET_LOST
+            else EditorOutcome.Reason.TARGET_LOST,
+            readReason = page.partialReason,
+            queryStage = (fresh as? AccessibilityReadResult.Partial)?.queryStage
         )
         val binding = Triple(page.window.packageName, page.window.windowId, target.viewId to target.className)
         val original = request.binding

@@ -3,6 +3,12 @@ package com.freedom.input
 import com.freedom.accessibility.api.EditorOperation
 import com.freedom.accessibility.api.EditorOutcome
 import com.freedom.accessibility.api.EditorOutcome.Reason
+import com.freedom.accessibility.api.ReadRejection
+import com.freedom.accessibility.api.AccessibilityReadResult
+import com.freedom.runtime.api.EditorRuntime
+import com.freedom.runtime.api.OperationLease
+import com.freedom.runtime.api.RuntimeGeneration
+import java.lang.reflect.Proxy
 import com.freedom.input.api.*
 import com.freedom.input.execution.InputExecution
 import com.freedom.input.execution.InputSegments
@@ -35,6 +41,43 @@ class TextInputTest {
     private fun input(e: Editor, delay: Long = 700, wait: (Long) -> Unit = {}) =
         InputExecution(e::access, { delay }, wait, { it.last() })
     private fun status(expected: InputStatus, result: InputResult) = assertEquals(expected, result.status)
+
+    @Test fun inputRefreshPreservesSourceFailureWithoutInventingTargetLoss() {
+        val lease = OperationLease::class.java.getDeclaredConstructor(String::class.java,
+            RuntimeGeneration::class.java, String::class.java).newInstance("root", RuntimeGeneration(1), "lease")
+        var failure = AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = "PAGE_DELIVERY_CONTENT_CHANGED")
+        var refreshes = 0
+        val runtime = Proxy.newProxyInstance(EditorRuntime::class.java.classLoader,
+            arrayOf(EditorRuntime::class.java)) { _, method, args ->
+            when (method.name) {
+                "isCurrent" -> args[0] === lease
+                "refreshPage" -> { refreshes++; failure }
+                else -> throw AssertionError("Failed read must not select or operate editor: " + method.name)
+            }
+        } as EditorRuntime
+        val input = TextInput(runtime)
+        val cases = listOf(
+            Triple(ReadRejection.STALE, "PAGE_DELIVERY_CONTENT_CHANGED", InputStatus.READ_UNAVAILABLE),
+            Triple(ReadRejection.NODE_UNAVAILABLE, "ROOT_IDENTITY", InputStatus.READ_UNAVAILABLE),
+            Triple(ReadRejection.BUDGET_TIME, "WAIT_DEADLINE", InputStatus.READ_UNAVAILABLE),
+            Triple(ReadRejection.BUSY, "ADMISSION", InputStatus.BUSY),
+            Triple(ReadRejection.NO_WINDOW, "WINDOW_SELECTION", InputStatus.TARGET_LOST),
+            Triple(ReadRejection.NOT_TARGET, "ROOT_IDENTITY", InputStatus.TARGET_LOST),
+            Triple(ReadRejection.AUTHORIZATION_UNKNOWN, "ADMISSION", InputStatus.CANCELLED),
+            Triple(ReadRejection.STALE, "WAIT_INTERRUPTED", InputStatus.CANCELLED)
+        )
+        for ((reason, stage, expected) in cases) {
+            failure = AccessibilityReadResult.Rejected(reason, queryStage = stage)
+            val result = input.enter(lease, "你好") { throw AssertionError("Must not select on failed read") }
+            assertEquals(expected, result.status)
+            assertEquals(reason, result.readReason)
+            assertEquals(stage, result.queryStage)
+            assertEquals(0, result.attemptedSegments)
+            assertFalse(result.lastWriteUnverified)
+            assertFalse(result.faultConfirmed)
+        }
+        assertEquals(cases.size, refreshes)
+    }
 
     @Test fun packsOneToThreeGraphemesWithoutWholeMultiCharacterWrite() {
         for (length in 1..200) {
@@ -127,7 +170,8 @@ class TextInputTest {
         val e = Editor()
         var unavailable = false
         val input = InputExecution<String>({ target, operation ->
-            if (unavailable && operation is EditorOperation.Read) EditorOutcome.Rejected(Reason.UNAVAILABLE)
+            if (unavailable && operation is EditorOperation.Read) EditorOutcome.Rejected(Reason.UNAVAILABLE,
+                readReason = ReadRejection.BUDGET_TIME, queryStage = "EDITOR_REFRESH")
             else e.access(target, operation)
         }, { 500L }, { unavailable = true }, { it.last() })
         val result = input.enter("editor", "", "你好朋友")
@@ -136,11 +180,15 @@ class TextInputTest {
         assertTrue(result.lastWriteUnverified)
         assertEquals(1, result.attemptedSegments)
         assertEquals(1, e.writes.size)
+        assertEquals(ReadRejection.BUDGET_TIME, result.readReason)
+        assertEquals("EDITOR_REFRESH", result.queryStage)
         val initial = input.enter("editor", "", "你好朋友")
         status(InputStatus.READ_UNAVAILABLE, initial)
         assertFalse(initial.faultConfirmed)
         assertEquals(0, initial.attemptedSegments)
         assertEquals(1, e.writes.size)
+        assertEquals(ReadRejection.BUDGET_TIME, initial.readReason)
+        assertEquals("EDITOR_REFRESH", initial.queryStage)
     }
     @Test fun distinguishesKnownPartialAndSupportsExactExplicitResume() {
         val e = Editor(); val r = input(e) { e.result = EditorOutcome.Rejected(Reason.NOT_WRITTEN) }

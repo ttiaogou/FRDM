@@ -3,6 +3,8 @@ package com.freedom
 import com.freedom.accessibility.api.*
 import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationSubmission
+import com.freedom.observation.api.ObservationFaultNode
+import com.freedom.input.api.InputStatus
 import com.freedom.observation.event.*
 import com.freedom.runtime.api.*
 import com.freedom.runtime.control.PublicRuntimeImpl
@@ -20,6 +22,36 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** The app is the existing composition boundary; neither library depends on the other. */
 class RuntimeObservationContractTest {
+    @Test fun hostPreservesReadFailureAndLocalNodeEvidence() {
+        val host = Class.forName("com.freedom.FreedomApplicationKt")
+        val toNode = host.getDeclaredMethod("toObservationNode", NodeSnapshot::class.java)
+            .apply { isAccessible = true }
+        val bounds = ScreenBounds(0, 0, 100, 100)
+        val field = NodeSnapshot.FieldRead.COMPLETE
+        val source = NodeSnapshot("TextView", "root-id", null, null, bounds, true, false, emptyList(),
+            true, originalChildCount = 3, indexInParent = -1,
+            classNameRead = field, viewIdRead = field,
+            textRead = NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = NodeSnapshot.FieldRead.SUPPRESSED,
+            childGaps = listOf(NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE),
+                NodeSnapshot.ChildGap(1, 3, ReadRejection.BUDGET_NODES)))
+        val node = toNode.invoke(null, source) as ObservationFaultNode
+        assertEquals("COMPLETE", node.classNameRead)
+        assertEquals("COMPLETE", node.viewIdRead)
+        assertEquals("TRUNCATED", node.textRead)
+        assertEquals("SUPPRESSED", node.contentDescriptionRead)
+        assertEquals(listOf(ObservationFaultNode.ChildGap(0, 1, "NODE_UNAVAILABLE"),
+            ObservationFaultNode.ChildGap(1, 3, "BUDGET_NODES")), node.childGaps)
+        val inputRecord = host.declaredMethods.single { it.name == "inputObservationRecord" }
+            .apply { isAccessible = true }
+        val record = inputRecord.invoke(null, "private-messages/1/task", "request", 2, 0, 0, false,
+            InputStatus.READ_UNAVAILABLE, false, false, "BUDGET_TIME", "EDITOR_REFRESH") as ObservationRecord
+        assertEquals("READ_UNAVAILABLE", record.reason)
+        assertEquals("BUDGET_TIME", record.attributes["read_reason"])
+        assertEquals("EDITOR_REFRESH", record.attributes["query_stage"])
+        assertEquals(ObservationResult.UNKNOWN, record.result)
+        assertNull(record.faultClass)
+    }
+
     @Test fun runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation() {
         val root = Files.createTempDirectory("runtime-observation-authority").toFile()
         // Isolated instance of the same production constructor used by forProcess;

@@ -95,9 +95,10 @@ internal object MomoMessages {
             if (!partial && node.truncated) complete = false
             if (partial) {
                 if (node.directChildrenComplete != true || node.childGaps.isNotEmpty() ||
-                    node.classNameRead != FieldRead.COMPLETE || node.viewIdRead != FieldRead.COMPLETE
+                    node.viewIdRead != FieldRead.COMPLETE
                 ) complete = false
-                if (node.textRead == FieldRead.TRUNCATED ||
+                if (node.classNameRead == FieldRead.TRUNCATED ||
+                    node.textRead == FieldRead.TRUNCATED ||
                     node.contentDescriptionRead == FieldRead.TRUNCATED
                 ) fieldOmitted = true
             }
@@ -130,13 +131,15 @@ internal object MomoMessages {
         val seen = all.entries.filter { it.node.visibleToUser && contains(page.window.bounds, it.node.bounds) }
         if (!chatCandidate(seen, all.entries.any { it.id == LIST && it.node.visibleToUser })) return null
         val eligible = all.entries.filter(::visible)
-        val title = eligible.singleOrNull {
-            it.node.viewId == "${PREFIX}chat_user_name" &&
-                it.node.className?.substringAfterLast('.') == "TextView" &&
-                contains(page.window.bounds, it.node.bounds)
-        }?.node
+        val titleCandidates = eligible.filter {
+            it.node.viewId == "${PREFIX}chat_user_name" && contains(page.window.bounds, it.node.bounds)
+        }
+        val title = titleCandidates.takeIf { candidates ->
+            page.partialReason == null || candidates.all { it.node.classNameRead == FieldRead.COMPLETE }
+        }?.singleOrNull { it.node.className?.substringAfterLast('.') == "TextView" }?.node
         val list = eligible.singleOrNull { it.node.viewId == PREFIX + LIST }?.node?.takeIf {
-            it.className == "androidx.recyclerview.widget.RecyclerView" &&
+            (page.partialReason == null || it.classNameRead == FieldRead.COMPLETE) &&
+                it.className == "androidx.recyclerview.widget.RecyclerView" &&
                 contains(page.window.bounds, it.bounds)
         }
         val atLatest = list?.let {
@@ -173,6 +176,8 @@ internal object MomoMessages {
         val lists = seen.filter { it.id == LIST && it.node.className == "androidx.recyclerview.widget.RecyclerView" }
         val candidate = chatCandidate(seen, listEvidence.isNotEmpty())
         if (!candidate) return result(false, ObservationStatus.NOT_CHAT)
+        if (page.partialReason != null && listEvidence.any { it.node.classNameRead != FieldRead.COMPLETE })
+            return result(true, ObservationStatus.TRUNCATED)
         if (lists.size != 1 || listEvidence.size != 1)
             return result(true, ObservationStatus.NO_UNIQUE_LIST)
         val list = lists.single().node
@@ -180,9 +185,10 @@ internal object MomoMessages {
         // truncated value in this range must not become a complete message,
         // alignment baseline or receipt. Text elsewhere is not consumed.
         if (page.partialReason != null && all.entries.any { entry ->
-                entry.parents.any { it === list } && visible(entry) &&
-                    (entry.node.textRead != FieldRead.COMPLETE ||
-                        entry.node.contentDescriptionRead != FieldRead.COMPLETE)
+                entry.parents.any { it === list } &&
+                    (entry.node.classNameRead != FieldRead.COMPLETE ||
+                        visible(entry) && (entry.node.textRead != FieldRead.COMPLETE ||
+                            entry.node.contentDescriptionRead != FieldRead.COMPLETE))
             }
         ) return result(true, ObservationStatus.TRUNCATED, list.bounds)
         val slots = list.children.withIndex().filter { it.value.visibleToUser }

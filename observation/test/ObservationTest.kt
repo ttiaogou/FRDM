@@ -1480,7 +1480,11 @@ class ObservationTest {
                     children = listOf(node.copy(editable = true, text = "draft", indexInParent = 0),
                     node.copy(password = true, text = "secret123"),
                     node.copy(text = "password: abc123"),
-                    node.copy(text = "下一页", truncated = true, originalChildCount = 2, indexInParent = 3)))
+                    node.copy(text = "下一页", truncated = true, originalChildCount = 2, indexInParent = 3,
+                        classNameRead = "COMPLETE", viewIdRead = "COMPLETE", textRead = "TRUNCATED",
+                        contentDescriptionRead = "NOT_REQUESTED", childGaps = listOf(
+                            com.freedom.observation.api.ObservationFaultNode.ChildGap(0, 1, "NODE_UNAVAILABLE"),
+                            com.freedom.observation.api.ObservationFaultNode.ChildGap(1, 2, "BUDGET_NODES")))))
                 val bytes = observation.sceneNodes(root)
                 val json = com.google.gson.JsonParser.parseString(bytes.toString(Charsets.UTF_8)).asJsonObject
                 assertEquals("消息", json.get("text").asString)
@@ -1499,6 +1503,19 @@ class ObservationTest {
                 assertEquals("[REDACTED]", children[2].asJsonObject.get("text").asString)
                 assertEquals("下一页", children[3].asJsonObject.get("text").asString)
                 assertTrue(children[3].asJsonObject.get("truncated").asBoolean)
+                val limited = children[3].asJsonObject
+                assertEquals("COMPLETE", limited.get("classNameRead").asString)
+                assertEquals("COMPLETE", limited.get("viewIdRead").asString)
+                assertEquals("TRUNCATED", limited.get("textRead").asString)
+                assertEquals("NOT_REQUESTED", limited.get("contentDescriptionRead").asString)
+                val gaps = limited.getAsJsonArray("childGaps")
+                assertEquals(2, gaps.size())
+                assertEquals(0, gaps[0].asJsonObject.get("firstIndex").asInt)
+                assertEquals(1, gaps[0].asJsonObject.get("endIndexExclusive").asInt)
+                assertEquals("NODE_UNAVAILABLE", gaps[0].asJsonObject.get("reason").asString)
+                assertEquals(1, gaps[1].asJsonObject.get("firstIndex").asInt)
+                assertEquals(2, gaps[1].asJsonObject.get("endIndexExclusive").asInt)
+                assertEquals("BUDGET_NODES", gaps[1].asJsonObject.get("reason").asString)
                 assertFalse(bytes.toString(Charsets.UTF_8).contains("secret123"))
             }
         } finally {
