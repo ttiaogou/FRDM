@@ -19,6 +19,8 @@ import com.freedom.runtime.api.ChildResult
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.runtime.api.RuntimeActionReceipt
+import com.freedom.runtime.api.RuntimeFactKind
+import com.freedom.runtime.api.RuntimeFactOutcome
 import com.freedom.runtime.api.RuntimeTransaction
 import com.freedom.transactions.navigation.ActionStep
 import com.freedom.transactions.navigation.Navigation
@@ -81,6 +83,119 @@ internal class DynamicReadingTransaction(
     // Test-only manual arrival. The parent issues this child on a verified feed.
     private var calibrationEntryAllowed = true
     private var calibrationWindow: com.freedom.accessibility.api.WindowSnapshot? = null
+    private val calibrationValid = IntArray(5)
+    private val calibrationSuccess = IntArray(5)
+    private val calibrationInvalid = IntArray(5)
+    private var calibrationDirection = HorizontalPagingDirection.LEFT
+    private var calibrationNextAt = 0L
+    private var calibrationWaitUntil = 0L
+    private var calibrationAbort = false
+
+    private fun calibrationSummary(completed: Boolean): String =
+        (if (completed) "CAL_DONE" else "CAL_INCOMPLETE") +
+            calibrationValid.indices.joinToString("") { band ->
+                "_B${band}_${calibrationValid[band]}_${calibrationSuccess[band]}_${calibrationInvalid[band]}"
+            }
+
+    private fun calibrationBand(): Int = calibrationValid.indexOfFirst { it < 20 }
+
+    private fun endCalibrationSample(auth: ChildAuthorization, step: Pending,
+                                     outcome: RuntimeFactOutcome, reason: String) {
+        runtime.reportWaitFact(auth, step.id, RuntimeFactKind.WAIT_ENDED, reason,
+            outcome = outcome, actionId = step.id)
+        pending = null
+        calibrationNextAt = clock() + random.nextLong(600L, 901L)
+    }
+
+    private fun invalidateCalibrationSample(auth: ChildAuthorization, step: Pending, band: Int, reason: String) {
+        calibrationInvalid[band]++
+        endCalibrationSample(auth, step, RuntimeFactOutcome.UNKNOWN,
+            "CAL_B${band}_INVALID_${reason}_V${calibrationValid[band]}_S${calibrationSuccess[band]}_I${calibrationInvalid[band]}")
+        // Do not replay an invalid action or claim a complete experiment.
+        calibrationAbort = true
+    }
+
+    private fun finishCalibration(auth: ChildAuthorization, page: PageSnapshot?): Long? {
+        if (!active(auth)) return null
+        if (calibrationAbort) {
+            return if (runtime.completeChild(auth, page?.version ?: 0L,
+                    ChildResult(ChildResult.Status.FAILED, page?.let(sourceMatches) == true,
+                        calibrationSummary(false)))) 1L else null
+        }
+        val returned = nav.returnToComponent(auth, back,
+            sourceMatches = { calibrationWindow == it.window && DynamicReadingPage.read(it)?.kind == ReadingKind.IMAGE },
+            destination = sourceMatches,
+            control = { DynamicReadingPage.read(it)?.takeIf { surface -> surface.kind == ReadingKind.IMAGE }?.close })
+            ?: return null
+        if (!runtime.isPageCurrent(auth, returned)) return null
+        return if (runtime.completeChild(auth, returned.version,
+                ChildResult(ChildResult.Status.COMPLETED, true, calibrationSummary(true)))) 1L else null
+    }
+
+    private fun executeCalibration(auth: ChildAuthorization, page: PageSnapshot,
+                                   atSource: Boolean, observed: ReadingSurface?): Long? {
+        if (calibrationAbort || calibrationBand() < 0) return finishCalibration(auth, page)
+        val band = calibrationBand()
+        val surface = calibrationSurface(page, atSource, observed)
+        val step = pending
+        if (step != null) {
+            val status = step.status
+            if (status != null && status != GestureStatus.COMPLETED) {
+                invalidateCalibrationSample(auth, step, band, status.name)
+                return finishCalibration(auth, page)
+            }
+            if (clock() >= calibrationWaitUntil) {
+                invalidateCalibrationSample(auth, step, band, "EVIDENCE_TIMEOUT")
+                return finishCalibration(auth, page)
+            }
+            if (status != GestureStatus.COMPLETED || page.version <= step.version) return 250L
+            val before = step.before?.position
+            val after = surface?.position
+            if (atSource || !calibrationEntryAllowed || (before != null && after != null && before.total != after.total)) {
+                invalidateCalibrationSample(auth, step, band, "PAGE_CHANGED")
+                return finishCalibration(auth, page)
+            }
+            if (before == null || after == null) return 250L
+            val progressed = after.current == step.expectedImage
+            if (!progressed && after != before) {
+                invalidateCalibrationSample(auth, step, band, "UNEXPECTED_INDEX")
+                return finishCalibration(auth, page)
+            }
+            if (!progressed && !stable(step, page)) return 250L
+            calibrationValid[band]++
+            if (progressed) calibrationSuccess[band]++
+            endCalibrationSample(auth, step,
+                if (progressed) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.FAILURE,
+                "CAL_B${band}_FROM${before.current}_TO${after.current}_V${calibrationValid[band]}_S${calibrationSuccess[band]}_I${calibrationInvalid[band]}")
+            if (calibrationBand() < 0) return finishCalibration(auth, page)
+            return (calibrationNextAt - clock()).coerceAtLeast(1L)
+        }
+        val position = surface?.position ?: return 500L
+        val viewport = surface.viewport ?: return 500L
+        if (clock() < calibrationNextAt) return calibrationNextAt - clock()
+        if (position.current == position.total) calibrationDirection = HorizontalPagingDirection.RIGHT
+        if (position.current == 1) calibrationDirection = HorizontalPagingDirection.LEFT
+        if (!active(auth) || !runtime.isPageCurrent(auth, page)) return null
+        val coordinates = runtime.gestureCoordinates(auth, page) ?: return null
+        val expected = position.current + if (calibrationDirection == HorizontalPagingDirection.LEFT) 1 else -1
+        val request = GestureIntentRequest(UUID.randomUUID().toString(),
+            GestureIntent.HorizontalPagingSwipe(rect(viewport), calibrationDirection, band),
+            GestureExecutionContext(coordinates), "horizontal-calibration")
+        val next = Pending(auth, page.version, request.id, Kind.HORIZONTAL, surface, expected)
+        pending = next
+        calibrationWaitUntil = clock() + 8_000L
+        runtime.reportWaitFact(auth, next.id, RuntimeFactKind.WAIT_STARTED,
+            "CAL_B${band}_FROM${position.current}_EXPECT${expected}",
+            waitObject = "CALIBRATION_PAGE_RESULT", waitLimitMs = 8_000L,
+            outcome = RuntimeFactOutcome.UNKNOWN, actionId = next.id)
+        return when (val submitted = runtime.submitAction(auth, page.version, request)) {
+            is ActionResult.Submitted -> 250L
+            is ActionResult.Rejected -> {
+                invalidateCalibrationSample(auth, next, band, submitted.reason.name)
+                finishCalibration(auth, page)
+            }
+        }
+    }
 
     override fun onActionResult(receipt: RuntimeActionReceipt) {
         pending?.let {
@@ -134,14 +249,20 @@ internal class DynamicReadingTransaction(
         owner = auth
         val page = ((if (firstInvocation) runtime.currentPage(auth) else null)
             ?: (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value)
-            ?.takeIf { runtime.isPageCurrent(auth, it) } ?: return null
+            ?.takeIf { runtime.isPageCurrent(auth, it) }
+        if (page == null) {
+            if (auth.scopedRun) {
+                val step = pending
+                if (step != null && clock() >= calibrationWaitUntil) {
+                    invalidateCalibrationSample(auth, step, calibrationBand(), "EVIDENCE_TIMEOUT")
+                }
+                if (calibrationAbort) return finishCalibration(auth, null)
+            }
+            return null
+        }
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
-        if (auth.scopedRun) {
-            // H03: confirm the manually selected image surface without submitting any action.
-            calibrationSurface(page, atSource, observed)
-            return 500L
-        }
+        if (auth.scopedRun) return executeCalibration(auth, page, atSource, observed)
         pending?.let { p ->
             val status = p.status ?: return null
             if (page.version <= p.version) return null
