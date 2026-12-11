@@ -33,8 +33,16 @@ data class PageSnapshot(
     val window: WindowSnapshot,
     val capturedAtMillis: Long,
     val nodes: NodeSnapshot,
+    /** Global content revision observed before the node query, not a local node identity. */
     val windowRevision: Long,
-    val partialReason: ReadRejection? = null
+    /** Primary read limitation; temporal and structural limitations may coexist. */
+    val partialReason: ReadRejection? = null,
+    /** Revision observed at the runtime's final capture check, after the window recheck.
+     * Equality with windowRevision does not prove atomic sampling or local completeness. */
+    val windowRevisionAfterCapture: Long? = null,
+    /** Revision at the most recent delivery check for this returned observation.
+     * Null means unrecorded; neither equality nor topology alone grants current-use authority. */
+    val windowRevisionAtDeliveryCheck: Long? = windowRevisionAfterCapture
 )
 
 /** A transaction owns its page interpretation, not the runtime's operation slot. */

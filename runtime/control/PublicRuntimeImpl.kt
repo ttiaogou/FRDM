@@ -943,7 +943,10 @@ class PublicRuntimeImpl(
             now.rejection() == null
         ) {
             return AccessibilityReadResult.Partial(
-                evidence.copy(partialReason = ReadRejection.STALE),
+                evidence.copy(
+                    partialReason = ReadRejection.STALE,
+                    windowRevisionAtDeliveryCheck = now.windowRevision
+                ),
                 ReadRejection.STALE
             )
         }
@@ -962,8 +965,13 @@ class PublicRuntimeImpl(
         now.rejection()?.let { return AccessibilityReadResult.Rejected(it) }
         // Content revision alone does not invalidate a detached partial fact.
         // The sampled platform scope and topology must still match.
-        return if (capture.sampledStatus?.copy(windowRevision = now.windowRevision) == now)
-            result else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        if (capture.sampledStatus?.copy(windowRevision = now.windowRevision) != now)
+            return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+
+        // Preserve the original read limitation and capture interval independently
+        // of a later content revision. No current-use permission follows from this.
+        return if (result.value.windowRevisionAtDeliveryCheck == now.windowRevision) result
+        else result.copy(value = result.value.copy(windowRevisionAtDeliveryCheck = now.windowRevision))
     }
 
     private fun capturePageOnce(
@@ -1060,7 +1068,8 @@ class PublicRuntimeImpl(
                     return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                 val next = PageSnapshot(
                     ++version, expected, before.connectionGeneration, before.configurationGeneration,
-                    window, System.nanoTime() / 1_000_000L, nodes, nodeScope.windowRevision, partial
+                    window, System.nanoTime() / 1_000_000L, nodes, nodeScope.windowRevision, partial,
+                    windowRevisionAfterCapture = after.windowRevision
                 ).also {
                     // Every accepted normal read, including a partial tree, is observed once.
                     // This uses the same immutable evidence returned to the caller.

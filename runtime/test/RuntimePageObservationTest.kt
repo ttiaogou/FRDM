@@ -859,6 +859,9 @@ class RuntimePageObservationTest {
             source.normalPartial = ReadRejection.BUDGET_NODES
             val partial = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
             assertEquals(ReadRejection.BUDGET_NODES, partial.reason)
+            assertEquals(ReadRejection.BUDGET_NODES, partial.value.partialReason)
+            assertEquals(partial.value.windowRevision, checkNotNull(partial.value.windowRevisionAfterCapture))
+            assertEquals(partial.value.windowRevision, checkNotNull(partial.value.windowRevisionAtDeliveryCheck))
             assertFalse(runtime.isPageCurrent(lease, partial.value))
             assertSame(original, runtime.currentPage(lease))
             source.normalPartial = null
@@ -894,6 +897,8 @@ class RuntimePageObservationTest {
             val next = (runtime.refreshPage() as AccessibilityReadResult.Success).value
             assertEquals("new-content", next.nodes.viewId)
             assertEquals(source.state.windowRevision, next.windowRevision)
+            assertEquals(next.windowRevision, checkNotNull(next.windowRevisionAfterCapture))
+            assertEquals(next.windowRevision, checkNotNull(next.windowRevisionAtDeliveryCheck))
             assertEquals(original.window, next.window)
             assertFalse(runtime.isPageCurrent(lease, original))
             assertTrue(runtime.isPageCurrent(lease, next))
@@ -936,6 +941,8 @@ class RuntimePageObservationTest {
             assertSame(sampled.get(), read.value.nodes)
             assertNotSame(original.nodes, read.value.nodes)
             assertEquals(original.windowRevision, read.value.windowRevision)
+            assertTrue(checkNotNull(read.value.windowRevisionAfterCapture) > read.value.windowRevision)
+            assertEquals(source.state.windowRevision, checkNotNull(read.value.windowRevisionAtDeliveryCheck))
             assertFalse(runtime.isPageCurrent(lease, original))
             assertFalse(runtime.isPageCurrent(lease, read.value))
             assertNull(runtime.authorizeChild(lease, read.value.version, object : RuntimeTransaction {
@@ -970,6 +977,8 @@ class RuntimePageObservationTest {
             assertEquals(ReadRejection.STALE, result.reason)
             assertEquals("root-id", result.value.nodes.viewId)
             assertEquals(ReadRejection.STALE, result.value.partialReason)
+            assertTrue(checkNotNull(result.value.windowRevisionAfterCapture) > result.value.windowRevision)
+            assertEquals(source.state.windowRevision, checkNotNull(result.value.windowRevisionAtDeliveryCheck))
             assertFalse(runtime.isPageCurrent(lease, result.value))
             assertFalse(runtime.isPageCurrent(lease, original))
             assertTrue(runtime.isCurrent(lease))
@@ -1140,7 +1149,8 @@ class RuntimePageObservationTest {
     }
 
     @Test fun sharedPartialDeliveryPreservesContentChangesButRejectsRealScopeLoss() {
-        for (scopeLost in listOf(false, true)) {
+        for (change in listOf("duringAndAfter", "afterOnly", "scope")) {
+            val scopeLost = change == "scope"
             val source = Source()
             val armed = java.util.concurrent.atomic.AtomicBoolean(false)
             val entered = CountDownLatch(1)
@@ -1148,11 +1158,21 @@ class RuntimePageObservationTest {
             val first = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
             val second = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
             val gateway = object : AccessibilityClient by source {
+                override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                    val result = source.activeWindow()
+                    // In this case the preceding page is stale, but the new node
+                    // capture itself begins after the earlier content signal.
+                    if (change == "afterOnly" && armed.get())
+                        source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    return result
+                }
+
                 override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
                                           onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> {
                     val result = source.nodeSnapshot(windowId, includeText, purpose, onWindowSelected)
                     if (!armed.compareAndSet(true, false)) return result
-                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    if (change != "afterOnly")
+                        source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
                     return AccessibilityReadResult.Partial((result as AccessibilityReadResult.Success).value,
                         ReadRejection.BUDGET_NODES)
                 }
@@ -1173,6 +1193,7 @@ class RuntimePageObservationTest {
                 var joiner: Thread? = null
                 try {
                     assertTrue(entered.await(3, TimeUnit.SECONDS))
+                    val capturedRevision = source.state.windowRevision
                     val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
                     joiner = joining
                     await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
@@ -1194,8 +1215,17 @@ class RuntimePageObservationTest {
                     } else {
                         val partial = first.get() as AccessibilityReadResult.Partial<PageSnapshot>
                         assertEquals(ReadRejection.BUDGET_NODES, partial.reason)
+                        assertEquals(ReadRejection.BUDGET_NODES, partial.value.partialReason)
                         assertSame(partial, second.get())
+                        assertEquals(capturedRevision, checkNotNull(partial.value.windowRevisionAfterCapture))
+                        assertEquals(source.state.windowRevision, checkNotNull(partial.value.windowRevisionAtDeliveryCheck))
+                        assertTrue(checkNotNull(partial.value.windowRevisionAtDeliveryCheck) > capturedRevision)
+                        if (change == "afterOnly") assertEquals(capturedRevision, partial.value.windowRevision)
+                        else assertTrue(capturedRevision > partial.value.windowRevision)
                         assertFalse(runtime.isPageCurrent(lease, partial.value))
+                        assertNull(runtime.authorizeChild(lease, partial.value.version, object : RuntimeTransaction {
+                            override val id = "unconfirmed"
+                        }) { _, _ -> })
                         assertTrue(runtime.isCurrent(lease))
                     }
                 } finally {
@@ -1336,6 +1366,10 @@ class RuntimePageObservationTest {
                         assertSame(published.nodes, partial.value.nodes)
                         assertEquals(published.version, partial.value.version)
                         assertEquals(published.windowRevision, partial.value.windowRevision)
+                        assertEquals(published.windowRevision, checkNotNull(partial.value.windowRevisionAfterCapture))
+                        assertEquals(published.windowRevisionAfterCapture, partial.value.windowRevisionAfterCapture)
+                        assertEquals(source.state.windowRevision, checkNotNull(partial.value.windowRevisionAtDeliveryCheck))
+                        assertTrue(checkNotNull(partial.value.windowRevisionAtDeliveryCheck) > partial.value.windowRevision)
                         assertEquals(published.capturedAtMillis, partial.value.capturedAtMillis)
                         assertFalse(runtime.isPageCurrent(lease, partial.value))
                         assertNull(runtime.authorizeChild(lease, partial.value.version, object : RuntimeTransaction {
