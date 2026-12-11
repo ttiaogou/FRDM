@@ -76,6 +76,7 @@ class UiHost(
         disposeOcr()
         settingsMenu?.let { removeView(it) }
         settingsMenu = null
+        homePage.translationX = 0f
     }
 
     private fun openMenu(animate: Boolean = true) {
@@ -84,6 +85,10 @@ class UiHost(
         val menu = SettingsMenu(
             context, isFloatingEnabled(), panelWidth,
             onUiEvent = onUiEvent,
+            onRevealProgress = { progress ->
+                val hostWidth = width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
+                homePage.translationX = hostWidth * 0.12f * progress
+            },
             onClosed = { closed ->
                 removeView(closed)
                 if (settingsMenu === closed) settingsMenu = null

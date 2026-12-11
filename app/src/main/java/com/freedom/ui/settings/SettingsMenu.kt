@@ -2,12 +2,15 @@ package com.freedom.ui.settings
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Paint
+import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.View
 import android.widget.FrameLayout
@@ -37,13 +40,41 @@ class SettingsMenu(
     floatingEnabled: Boolean,
     private val panelWidth: Int,
     private val onUiEvent: (String, Boolean, String) -> Unit,
+    private val onRevealProgress: (Float) -> Unit,
     private val onClosed: (SettingsMenu) -> Unit,
     private val onFloatingChanged: (Boolean) -> Unit,
     private val onDestination: (MenuDestination) -> View,
     private val onLeaveDestination: () -> Unit,
     private val readAiKeyLength: () -> Int,
 ) : FrameLayout(context) {
+    private val cornerRadius = context.dp(32)
+    private val travel = (panelWidth + cornerRadius).toFloat()
     private val root = FrameLayout(context)
+    private val panelShape = object : View(context) {
+        private val outline = Path()
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = context.color(UiColors.background)
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            val edge = panelWidth.toFloat()
+            val radius = minOf(cornerRadius.toFloat(), h / 2f)
+            outline.reset()
+            outline.moveTo(0f, 0f)
+            outline.lineTo(edge + radius, 0f)
+            outline.quadTo(edge, 0f, edge, radius)
+            outline.lineTo(edge, h - radius)
+            outline.quadTo(edge, h.toFloat(), edge + radius, h.toFloat())
+            outline.lineTo(0f, h.toFloat())
+            outline.close()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawPath(outline, paint)
+        }
+    }
     private val primary = vertical(context)
     private var secondary: View? = null
     var destination: MenuDestination? = null
@@ -72,11 +103,11 @@ class SettingsMenu(
         scrim.contentDescription = "关闭配置菜单"
         scrim.setOnClickListener { close() }
         addView(scrim, LayoutParams(-1, -1))
+        panelShape.translationX = -travel
+        addView(panelShape, LayoutParams(panelWidth + cornerRadius, -1, Gravity.LEFT or Gravity.TOP))
         root.isClickable = true
-        root.translationX = -panelWidth.toFloat()
-        root.background = panelBackground(context)
-        root.elevation = context.dp(12).toFloat()
-        root.clipToOutline = true
+        root.translationX = -travel
+        root.clipChildren = true
         root.addView(primary, LayoutParams(-1, -1))
         primary.addView(header(context), LinearLayout.LayoutParams(-1, context.dp(72)))
         primary.addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)))
@@ -127,20 +158,38 @@ class SettingsMenu(
         refreshAuthorization()
         refreshAiStatus()
         if (animate) {
-            scrim
-                .animate()
-                .alpha(0.24f)
-                .setDuration(220L)
-                .start()
-            root
-                .animate()
-                .translationX(0f)
-                .setDuration(220L)
-                .start()
+            animateReveal(0f)
         } else {
             root.translationX = 0f
-            scrim.alpha = 0.24f
+            updateReveal()
         }
+    }
+
+    /** The outer panel owns one reveal progress; the home, shape and scrim follow it. */
+    private fun updateReveal() {
+        val progress = (1f + root.translationX / travel).coerceIn(0f, 1f)
+        panelShape.translationX = root.translationX
+        scrim.alpha = 0.24f * progress
+        onRevealProgress(progress)
+    }
+
+    private fun animateReveal(targetX: Float, onFinished: (() -> Unit)? = null) {
+        root.animate().cancel()
+        root.animate()
+            .translationX(targetX)
+            .setDuration(280L)
+            .setInterpolator(AccelerateDecelerateInterpolator())
+            .setUpdateListener { updateReveal() }
+            .withEndAction {
+                updateReveal()
+                onFinished?.invoke()
+            }
+            .start()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        updateReveal()
     }
 
     fun refreshFloatingState(enabled: Boolean) {
@@ -214,20 +263,7 @@ class SettingsMenu(
         destination = null
         primary.animate().cancel()
         secondary?.animate()?.cancel()
-        root.animate().cancel()
-        scrim.animate().cancel()
-        scrim
-            .animate()
-            .alpha(0f)
-            .setDuration(220L)
-            .start()
-        root
-            .animate()
-            .translationX(-panelWidth.toFloat())
-            .setDuration(220L)
-            .withEndAction {
-                onClosed(this)
-            }.start()
+        animateReveal(-travel) { onClosed(this) }
     }
 
     override fun onDetachedFromWindow() {
@@ -237,7 +273,8 @@ class SettingsMenu(
         primary.animate().cancel()
         secondary?.animate()?.cancel()
         root.animate().cancel()
-        scrim.animate().cancel()
+        root.animate().setUpdateListener(null)
+        onRevealProgress(0f)
         super.onDetachedFromWindow()
     }
 
@@ -436,11 +473,4 @@ class SettingsMenu(
         addView(label(context, state, 12f, UiColors.muted, gravity = Gravity.END), LinearLayout.LayoutParams(-2, -1))
     }
 
-    private fun panelBackground(context: Context) =
-        GradientDrawable().apply {
-            setColor(context.color(UiColors.background))
-            val radius = context.dp(22).toFloat()
-            setCornerRadii(floatArrayOf(0f, 0f, radius, radius, radius, radius, 0f, 0f))
-            setStroke(context.dp(1), context.color(UiColors.divider))
-        }
 }
