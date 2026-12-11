@@ -239,12 +239,14 @@ class MessageTransactionTest {
         verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true)
         verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, deferGenerated = true)
         verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true, deferGenerated = true)
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, reportFacts = false)
     }
 
     private fun verifyOriginalDraftRecovery(
         includeHistory: Boolean,
         generateFirst: Boolean = false,
-        deferGenerated: Boolean = false
+        deferGenerated: Boolean = false,
+        reportFacts: Boolean = true
     ) {
         // JVM-only storage substitute for the real data owner. The owner's
         // persistence/codec failure contract remains in ConversationDataTest.
@@ -442,7 +444,8 @@ class MessageTransactionTest {
                         val ctor = AiResult.Decision::class.java.declaredConstructors.single { it.parameterCount == 6 }
                             .apply { isAccessible = true }
                         ctor.newInstance("REPLY", null, "回", AiMetadata(AiProvider.CUSTOM, "fixture"), 1, false) as AiResult.Decision
-                    }, replies, ocr, target) { fact -> facts += fact }
+                    }, replies, ocr, target,
+                    observe = if (reportFacts) ({ fact -> facts += fact }) else null)
                 val current = (runtime.refreshPage() as AccessibilityReadResult.Success).value
                 val auth = checkNotNull(runtime.authorizeChild(parent, current.version, transaction) { owner, result ->
                     consumed += result to checkNotNull(transaction.resultFor(owner))
@@ -463,14 +466,18 @@ class MessageTransactionTest {
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.TASK_CLAIMED })
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.DRAFT_PREPARED })
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.SEND_CONFIRMED })
-                assertEquals(0, facts.count { it.reason.startsWith("OCR_REQUEST_") })
-                val preWrite = facts.filter { it.framePhase in setOf("BEFORE_INPUT", "BEFORE_SEND") }
                 assertTrue(revisionDuringReuse)
-                assertTrue(preWrite.any { it.reason == "FRAME_STALE_AFTER_ALIGN" })
-                assertTrue(preWrite.count { it.reason == "FRAME_MESSAGES_REUSED" } >= 2)
-                assertEquals(0, preWrite.count { it.reason == "FRAME_MESSAGES_ALIGNED" })
                 assertEquals(TaskState.COMPLETED, data.task(scope, visit.taskId)!!.state)
-                assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
+                if (reportFacts) {
+                    assertEquals(0, facts.count { it.reason.startsWith("OCR_REQUEST_") })
+                    val preWrite = facts.filter { it.framePhase in setOf("BEFORE_INPUT", "BEFORE_SEND") }
+                    assertTrue(preWrite.any { it.reason == "FRAME_STALE_AFTER_ALIGN" })
+                    assertTrue(preWrite.count { it.reason == "FRAME_MESSAGES_REUSED" } >= 2)
+                    assertEquals(0, preWrite.count { it.reason == "FRAME_MESSAGES_ALIGNED" })
+                    assertTrue(facts.any { it.framePhase == "AFTER_SEND" && it.receiptSample == 2 && it.reason == "FRAME_READY" })
+                } else {
+                    assertTrue(facts.isEmpty())
+                }
                 assertTrue(data.clearVisit(visit))
                 assertTrue(data.pendingVisits("parent", scope.platform).isEmpty())
                 return

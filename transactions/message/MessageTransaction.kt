@@ -279,7 +279,7 @@ fun createMessageTransaction(
     data: ConversationReplies,
     ocr: OcrRecognition,
     target: MessageTarget,
-    observe: (MessageFact) -> Unit = {}
+    observe: ((MessageFact) -> Unit)? = null
 ): MessageTransaction = MessageTransactionImpl(runtime, capture, input, ai, data, ocr, target, observe)
 
 internal class MessageTransactionImpl(
@@ -290,7 +290,7 @@ internal class MessageTransactionImpl(
     private val data: ConversationReplies,
     private val ocr: OcrRecognition,
     private val target: MessageTarget,
-    private val observe: (MessageFact) -> Unit = {}
+    private val observe: ((MessageFact) -> Unit)? = null
 ) : MessageTransaction {
     override val id = "message-" + UUID.randomUUID()
     override val needsPageText = true
@@ -368,18 +368,22 @@ internal class MessageTransactionImpl(
         previous: Frame? = null,
         receiptSample: Int? = null
     ): Frame? {
-        val taskDigest = messageHash(taskId)
-        val transactionId = messageHash(auth.token)
-        fun fact(reason: String, attempt: Int, page: PageSnapshot?, rowIndex: Int? = null) {
-            runCatching {
-                observe(MessageFact(null, reason, taskDigest, auth.generation.value,
-                    transactionId, auth.diagnosticScope, phase, attempt, receiptSample,
-                    page?.version, page?.window?.windowId, rowIndex))
+        val fact = observe?.let { sink ->
+            val taskDigest = messageHash(taskId)
+            val transactionId = messageHash(auth.token)
+            val diagnosticScope = auth.diagnosticScope
+            fun report(reason: String, attempt: Int, page: PageSnapshot?, rowIndex: Int?) {
+                runCatching {
+                    sink(MessageFact(null, reason, taskDigest, auth.generation.value,
+                        transactionId, diagnosticScope, phase, attempt, receiptSample,
+                        page?.version, page?.window?.windowId, rowIndex))
+                }
             }
+            ::report
         }
         // Reuse the actual frame only while the runtime still owns that exact snapshot.
         if (previous != null && active(auth) && runtime.isPageCurrent(auth, previous.page)) {
-            fact("FRAME_REUSED", 0, previous.page)
+            fact?.invoke("FRAME_REUSED", 0, previous.page, null)
             return previous
         }
         // Detached recognition evidence belongs to this one bounded frame call.
@@ -394,7 +398,7 @@ internal class MessageTransactionImpl(
         repeat(3) { attempt ->
             val number = attempt + 1
             if (!active(auth)) {
-                fact("FRAME_AUTH_NOT_CURRENT", number, null)
+                fact?.invoke("FRAME_AUTH_NOT_CURRENT", number, null, null)
                 return null
             }
             var page: PageSnapshot? = null
@@ -415,7 +419,7 @@ internal class MessageTransactionImpl(
                 val source = recognitionSource
                 val observed = MessageParser.parse(current, capture, auth, ocr, source,
                     admittedPartialRows = admittedPartialRows,
-                    onRecognition = { row, reason -> fact(reason, number, current, row) }) { active(auth) }
+                    onRecognition = fact?.let { report -> { row: Int, reason: String -> report(reason, number, current, row) } }) { active(auth) }
                 if (observed.ocrStatus !in setOf(OcrBatchStatus.STALE, OcrBatchStatus.FAILED) &&
                     observed.status in setOf(ObservationStatus.COMPLETE, ObservationStatus.PARTIAL, ObservationStatus.OCR_REQUIRED)
                 ) {
@@ -452,7 +456,7 @@ internal class MessageTransactionImpl(
                         .mapTo(HashSet()) { it.rowIndex }
                 }
                 if (!replyRequested && receiptSample == null) admitted = evidence
-                fact(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED", number, current)
+                fact?.invoke(if (evidence.reused) "FRAME_MESSAGES_REUSED" else "FRAME_MESSAGES_ALIGNED", number, current, null)
                 if (!runtime.isPageCurrent(auth, current)) return@attemptResult "FRAME_STALE_AFTER_ALIGN"
                 // Wrapped outgoing confirmation is exclusively a receipt concern.
                 // Do not reconstruct or grade outgoing OCR on intake or pre-write frames.
@@ -469,10 +473,10 @@ internal class MessageTransactionImpl(
                         ) null
                         else verifiedWrappedText(row.rawText, row.textProjection, row.ocrEvidence)?.let { row.rowIndex to it }
                     }.toMap() else emptyMap()
-                fact("FRAME_READY", number, current)
+                fact?.invoke("FRAME_READY", number, current, null)
                 return Frame(current, evidence, wrapped, observed)
             }
-            fact(rejection, number, page)
+            fact?.invoke(rejection, number, page, null)
             if (attempt < 2) pause()
         }
         return null
@@ -796,7 +800,12 @@ internal class MessageTransactionImpl(
                 runCatching { runtime.reportPageFact(auth, result.reason, faultConfirmed = false) }
             }
             // Report the actual result before the parent consumes it; handoff is a separate fact.
-            runCatching { observe(MessageFact(result.outcome, result.reason, messageHash(taskId), auth.generation.value, messageHash(auth.token), auth.diagnosticScope)) }
+            observe?.let { sink ->
+                runCatching {
+                    sink(MessageFact(result.outcome, result.reason, messageHash(taskId),
+                        auth.generation.value, messageHash(auth.token), auth.diagnosticScope))
+                }
+            }
             // Only same-page handoff. Navigation to the list belongs to the actual conversation child.
             handoff = Handoff(auth, result)
             val returned = try {

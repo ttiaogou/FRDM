@@ -36,10 +36,10 @@ internal object MessageVisualOcr {
         previous: MessageObservation?,
         admittedPartialRows: Set<Int>,
         callerCurrent: () -> Boolean,
-        onRecognition: (Int, String) -> Unit
+        onRecognition: ((Int, String) -> Unit)?
     ): MessageObservation {
         fun fact(row: Int, reason: String) {
-            runCatching { onRecognition(row, reason) }
+            onRecognition?.let { sink -> runCatching { sink(row, reason) } }
         }
         val candidates = native.rows.filter { it.status == RowStatus.OCR_REQUIRED && it.ocrRegion != null }
         fun current() =
@@ -122,7 +122,7 @@ internal object MessageVisualOcr {
                     val digest = cropDigest(pixels, frame.windowIsolated)
                     fingerprint = digest
                     projectCurrent(native, row, previous, digest, admittedPartialRows,
-                        onFact = { reason -> fact(row.rowIndex, reason) }) {
+                        onFact = onRecognition?.let { { reason: String -> fact(row.rowIndex, reason) } }) {
                         ContentSeparation.project(pixels, recognize(full), ::recognize)
                     }
                 } catch (
@@ -206,12 +206,12 @@ internal object MessageVisualOcr {
         previous: MessageObservation?,
         digest: String,
         admittedPartialRows: Set<Int>,
-        onFact: (String) -> Unit,
+        onFact: ((String) -> Unit)?,
         recognize: () -> Projection
     ): Projection {
         val reused = reusableProjection(native, row, previous, digest, admittedPartialRows, onFact)
         if (reused == null) return recognize()
-        onFact(if (reused.status == ProjectionStatus.PARTIAL) "OCR_REUSED_PARTIAL" else "OCR_REUSED")
+        onFact?.invoke(if (reused.status == ProjectionStatus.PARTIAL) "OCR_REUSED_PARTIAL" else "OCR_REUSED")
         return reused
     }
 
@@ -224,10 +224,10 @@ internal object MessageVisualOcr {
         previous: MessageObservation?,
         digest: String,
         admittedPartialRows: Set<Int> = emptySet(),
-        onRejection: (String) -> Unit = {}
+        onRejection: ((String) -> Unit)? = null
     ): Projection? {
         fun rejected(reason: String): Projection? {
-            onRejection(reason)
+            onRejection?.invoke(reason)
             return null
         }
         if (previous == null) return rejected("OCR_REUSE_NO_PREVIOUS")

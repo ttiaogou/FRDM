@@ -1,5 +1,14 @@
 # Main 检查点
 
+## 生产源专属加工与冗余载体｜D07验收及消息识别事实出口无消费者收敛（CI_PENDING）
+
+- 固定仓库ttiaogou/FRDM、授权分支obs/semantic-isolation-20261211、HEAD 3af0dde151f9abf247af8d6525e7ffd3433fd0fc，Main 42a6b3c7；D07 CI48835234543 completed/success，原B01真实结构/匿名/已读边界及完整回归通过，源码与自动化子项核销。实读AGENTS、00/02/03/04/09/10/11/12/13/14/15及架构治理/业务保护规则；无本地Android环境。用户授权按核心物理剥离目标自主裁决，新增九项自检要求在现有记录执行，不修改AGENTS。
+- D08身份裁决：RuntimeTypes OperationLease.rootTaskId源token摘要、ChildAuthorization继承实际根身份、factIssuer来自实际签发者；PublicRuntimeImpl真实factLocked/授权/排空及历史报告消费，不能删除。三段diagnosticScope为根，四段diagnosticWaitScope为根+真实叶；TextInput、MessageTransaction.generationRequest→AiRequest/AiFact、DynamicText/MessageVisualOcr→OcrManager实际原origin、宿主fromInput/fromAi/fromOcr及inRound分别消费。MessageFact的taskDigest是持久任务独立身份，在inRound转为trace，transactionId是实际叶，generation与scope内代次互校；Runtime.register只拒空ID/重复/容量，非代码格式ID并非必然不可能，inRound无效或冲突时保留原correlation，不能机械删除独立代次或换成四段scope而损失原始身份；实际B01 MessageTransactionTest:208、B05 RuntimeObservationContractTest:1378及ObservationTest:86/500等保护原任务、叶、页面及结果。保留字段及原安全门禁，不增加数据载体或重新读取当前owner。全仓剩余诊断载体/删除后残留的反向复核仍留第四项，不把静态局部核验称为全仓反证。
+- 实际发现MessageTransactionImpl默认空observe仍每次frame生成task/transaction摘要、重复拼接scope及构造MessageFact，最终结果同样无条件构造；MessageParser/MessageVisualOcr的默认空回调仍经过OCR复用链。原位替换现有可选回调默认null，现有frame报告仅在接线时生成一次摘要/原scope并使用原事实出口；终态仅有消费者时构造；原MessageParser→MessageVisualOcr.complete→projectCurrent→reusableProjection直接传播可空回调，保留全部拒绝原因、实际复用/识别及原异常隔离；无消费者不调用虚假sink、不生成该链MessageFact。不新增业务判断、线程、队列、状态、回调接口或补偿；源端真实拒绝/等待/故障及原跨APK scope仍保留，不宣称其他源已零诊断开销。
+- 保护：原B01 generatedDraftSurvivesDecorationChangesWithoutRepeatedModelClaimOrAlignment保留原四个带报告场景及全部原断言，追加不接消息观察者的同一真实生成/数据保存/复用/局部修订/输入/回读/完成/父结果场景，原业务断言不依赖报告；原消息解析completeOcrReuseRequiresExactFreshPixelsAndScope追加无报告时真实复用与像素变化重新识别的等效结果/实际调用次数断言；不新建用例/文件，原登记不变。真机NOT_RUN。
+- 九项源码自检：①根因为无消费者仍加工及重复scope拼接，直接在原报告出口停止，未加层；②事实仍源端，分类/归档在observation；③null仅决定是否报告，不作为业务、识别或准入前置条件；④依赖方向仍源→原可选事实→宿主→观测，无新依赖；⑤实际业务状态、存储和父结果由原责任源触发，回调不参与控制；⑥消息帧、终态、识别及复用正反链已修改，CI未过不得核销，完整全仓剥离仍第四项；⑦复用原sink/源报告位置，旧默认空回调及无消费者加工退役；⑧无预留API或新配置；⑨原安全验证、异常隔离保留，null直接表达未接线，无新增防御分支。D10实际写入次数/未确认状态仍为原真实结果及原观测终态消费，保留（非业务控制依赖观测，不增加计数）。
+- 仍剩：本候选CI、第二项综合裁决（含前次32+6及14原因、D08各身份保留依据与间接链）、第三项OCR双APK D12/D13，第四项全仓物理剥离反证、遗留清零/并行专项整合、必要真机证据。MAIN-OBS-001开放。仅当前授权专项分支，Main/PP-DEV不操作。
+
 ## 生产源专属加工与冗余载体｜完整报告链裁决及D07实际退役候选（CI_PENDING）
 
 - 授权仓库 ttiaogou/FRDM、分支 obs/semantic-isolation-20261211，固定 d1b1ec1b9424f24e273b0143f8b259820043357c；第一项核销文档CI48831068357 completed/success，Main 42a6b3c7；实读AGENTS、00/02/03/04/09/10/11/12/13/14/15、治理及业务保护规则和现有治理条目。用户批准第二项将源报告加工及D07/D08/D10同一施工单位，不另拆批次；无本地Android构建。
