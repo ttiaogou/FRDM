@@ -31,7 +31,6 @@ class MainActivity : Activity() {
 
     @Volatile private var destroyed = false
 
-    @Volatile private var foregroundResumed = false
     private var uiHost: UiHost? = null
     private var awaitingOverlayPermission = false
 
@@ -78,7 +77,6 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        foregroundResumed = true
         lifecycleEvent("resumed")
         (application as FreedomApplication).prepareOcrAtStartup(this)
         if (awaitingOverlayPermission) {
@@ -90,7 +88,6 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        foregroundResumed = false;
         lifecycleEvent("paused");
         super.onPause()
     }
@@ -132,7 +129,6 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         destroyed = true
-        foregroundResumed = false
         lifecycleEvent("destroyed")
         uiHost?.dispose()
         uiHost = null

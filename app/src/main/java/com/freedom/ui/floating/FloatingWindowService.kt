@@ -213,6 +213,7 @@ class FloatingWindowService : Service() {
         if (!clicks.click(now)) return
         if (!(application as FreedomApplication).stopFromFloating()) return
         refreshIndicator()
+        stateChanged?.invoke()
         // Explicit user action only; do not inject a gesture or use the business navigation path.
         try {
             startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)

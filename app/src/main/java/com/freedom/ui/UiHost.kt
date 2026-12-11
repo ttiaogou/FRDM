@@ -42,6 +42,7 @@ class UiHost(
     }
 
     fun refreshFloatingState() {
+        homePage.refreshRunState()
         settingsMenu?.refreshFloatingState(isFloatingEnabled())
     }
 
@@ -126,7 +127,6 @@ class UiHost(
     }
 
     fun onHostResumed() {
-        homePage.refreshRunState()
         refreshFloatingState()
         settingsMenu?.onHostResumed()
         ocrScreens?.onHostResumed()

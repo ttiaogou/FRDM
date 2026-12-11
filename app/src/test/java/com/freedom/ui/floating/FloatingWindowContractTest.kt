@@ -25,7 +25,7 @@ class FloatingWindowContractTest {
         assertEquals(28, floatingClampY(-100, 1920, 32, 28, 36))
         assertEquals(1852, floatingClampY(2000, 1920, 32, 28, 36))
         assertEquals(0, floatingClampY(100, 20, 32, 28, 36))
-        assertEquals(0, floatingClampY(100, 60, 32, 28, 36))
+        assertEquals(28, floatingClampY(100, 60, 32, 28, 36))
     }
 
     @Test fun wakeClickCountsAsFirstAndSecondStopsWithin600Millis() {

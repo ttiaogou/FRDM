@@ -41,7 +41,6 @@ class PublicRuntimeImpl(
     private var generation = 0L
     private var running = false
     // Display-only projection of existing active-window results; never consumed by execution.
-    private var targetForeground = false
     @Volatile private var indicator = RunIndicator.STOPPED
     private var closed = false
     private var page: PageSnapshot? = null
@@ -384,7 +383,6 @@ class PublicRuntimeImpl(
             check(!closed) { "Runtime is closed" }
             if (!running) {
                 running = true
-                targetForeground = false
                 indicator = RunIndicator.WAITING
                 generation++
                 invalidateLocked()
@@ -403,7 +401,6 @@ class PublicRuntimeImpl(
     private fun stopLocked(reason: String) {
         if (running) factLocked(RuntimeFactKind.STOPPED, reason = reason)
         running = false
-        targetForeground = false
         indicator = RunIndicator.STOPPED
         clearOwnershipLocked(reason)
         invalidateLocked()
@@ -419,14 +416,6 @@ class PublicRuntimeImpl(
 
     override fun runIndicator(): RunIndicator = indicator
 
-    private fun updateIndicatorLocked() {
-        indicator = when {
-            !running -> RunIndicator.STOPPED
-            targetForeground && platform?.rejection() == null && platform != null -> RunIndicator.READY
-            else -> RunIndicator.WAITING
-        }
-    }
-
     // Reuse the existing target-window query, independently of node completeness and leases.
     private fun recordIndicatorWindow(
         expected: RuntimeGeneration,
@@ -435,13 +424,13 @@ class PublicRuntimeImpl(
     ) = synchronized(lock) {
         if (!currentRun(expected) || platform?.scope() != checked.scope() ||
             platform?.windowTopologyRevision != checked.windowTopologyRevision) return@synchronized
-        targetForeground = when (result) {
-            is AccessibilityReadResult.Success -> result.value.isActive &&
-                result.value.packageName == checked.target?.packageName
-            is AccessibilityReadResult.Partial -> false
-            is AccessibilityReadResult.Rejected -> result.reason == ReadRejection.BUSY && targetForeground
+        indicator = when (result) {
+            is AccessibilityReadResult.Success -> if (result.value.isActive &&
+                result.value.packageName == checked.target?.packageName) RunIndicator.READY else RunIndicator.WAITING
+            is AccessibilityReadResult.Partial -> RunIndicator.WAITING
+            is AccessibilityReadResult.Rejected ->
+                if (result.reason == ReadRejection.BUSY) indicator else RunIndicator.WAITING
         }
-        updateIndicatorLocked()
     }
 
     fun register(business: RuntimeBusiness): Boolean =
@@ -551,9 +540,9 @@ class PublicRuntimeImpl(
     /** Platform scope changes revoke old evidence/lease, ordinary page changes do not. */
     private fun reconcileLocked(now: AccessibilityStatus) {
         val previous = platform
-        if (previous?.scope() != now.scope() || now.rejection() != null ||
-            previous?.windowTopologyRevision != now.windowTopologyRevision) {
-            targetForeground = false
+        if (running && (previous?.scope() != now.scope() || now.rejection() != null ||
+                previous?.windowTopologyRevision != now.windowTopologyRevision)) {
+            indicator = RunIndicator.WAITING
         }
         if (previous?.scope() != now.scope() || now.rejection() != null) {
             if (previous != now || subscription != null || lease != null) {
@@ -565,7 +554,6 @@ class PublicRuntimeImpl(
             invalidateLocked()
         }
         platform = now
-        updateIndicatorLocked()
         if (closingNavigation?.expired() == true) {
             clearOwnershipLocked("CLOSING_NAVIGATION_EXPIRED", RuntimeRoundOutcome.DEFERRED)
             invalidateLocked()
@@ -621,8 +609,7 @@ class PublicRuntimeImpl(
                 clearOwnershipLocked()
                 unsubscribeLocked()
                 platform = null
-                targetForeground = false
-                updateIndicatorLocked()
+                indicator = RunIndicator.WAITING
             }
             reportUnavailable(expected, ReadRejection.PLATFORM_ERROR)
             ReadRejection.PLATFORM_ERROR
