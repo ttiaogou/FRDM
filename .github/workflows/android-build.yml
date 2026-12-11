@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main, integration/run-page-evidence-20261211]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
