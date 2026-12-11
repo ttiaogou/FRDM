@@ -527,6 +527,7 @@
         "cancellationTokenCannotRetireAnotherCallerOrItsSuccessor",
         "managerConstructionIsRestrictedToItsExistingSharedFactory",
         "diagnosticOutcomesRetainEmptyFailureTimeoutAndCancellationSemantics",
+        "diagnosticNatureIsProducedWithTheOcrFactAndDoesNotPromoteOtherFailures",
         "pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt",
         "emptyResultWirePreservesBoundedStageMetricsWithoutRawContent",
         "trustedInstalledPluginCanBeUninstalledWithoutCompatibleService",
