@@ -128,6 +128,9 @@ data class OperationLease internal constructor(
     override val token: String
 ) : OperationAuthorization {
     override val rootTaskId = requireNotNull(diagnosticId(token))
+    // Test-branch run metadata, not a capability or a substitute for identity checks.
+    var scopedRun: Boolean = false
+        internal set
     // A copied capability never inherits the original issued object's fact provenance.
     internal var factIssuer: Any? = null
 }
@@ -140,6 +143,8 @@ data class ChildAuthorization internal constructor(
     override val token: String,
     override val rootTaskId: String
 ) : OperationAuthorization {
+    var scopedRun: Boolean = false
+        internal set
     internal var factIssuer: Any? = null
 }
 
