@@ -81,6 +81,10 @@ class FreedomApplication : Application() {
     private lateinit var runtimeImpl: PublicRuntimeImpl
     internal val runtime: RuntimeControl get() = runtimeImpl
 
+    /** Temporary test entry, using the existing process-owned runtime and root admission. */
+    internal fun startHorizontalCalibration(): Boolean =
+        runtimeImpl.startScoped("dynamic-browsing") != null
+
     internal fun floatingRunIndicator() = runtimeImpl.runIndicator()
 
     /** The floating user control may stop, but cannot start or acquire business authority. */
