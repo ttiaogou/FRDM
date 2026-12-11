@@ -282,7 +282,7 @@ internal class ProfileTransaction(
                             runtime.reportPageFact(auth, "PROFILE_ENTRY_NO_PROGRESS", faultConfirmed = true)
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
-                        var surface = profileSurface(current) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
+                        val surface = profileSurface(current) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                         profileWindow = current.window.windowId
                         var found = profileId(surface)
                         if (found.value == null && !found.conflict && !scroll.submitted) {
@@ -292,13 +292,13 @@ internal class ProfileTransaction(
                             } else {
                                 if (nav.swipeUp(auth, current, viewport, scroll) == GestureStatus.NOT_DISPATCHED)
                                     return ProfileResult(ProfileOutcome.RETRYABLE)
-                                val fresh = nav.read(auth) {
-                                    profileSurface(it) != null &&
-                                        it.window.windowId == profileWindow &&
-                                        it.version > current.version
+                                // The already confirmed visit may consume identity as a sampled
+                                // fact. Return navigation and further actions still obtain their
+                                // own independently current evidence.
+                                found = nav.readFact(auth) {
+                                    if (it.window.windowId != profileWindow || it.version <= current.version) null
+                                    else profileSurface(it)?.let(::profileId)
                                 } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                                surface = profileSurface(fresh) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
-                                found = profileId(surface)
                             }
                         }
                         readout = when {

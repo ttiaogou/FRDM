@@ -503,8 +503,11 @@ class PublicRuntimeImpl(
         running && !closed && authorization.generation.value == generation &&
             currentAuthorizationLocked() === authorization
 
+    // Currentness checks the exact accepted observation and its live scope.
+    // Installation is the separate ownership/eligibility boundary; only the
+    // existing complete-page acceptance path installs evidence at present.
     private fun freshEvidenceLocked(evidence: PageSnapshot, now: AccessibilityStatus): Boolean =
-        page === evidence && evidence.partialReason == null && now.rejection() == null &&
+        page === evidence && now.rejection() == null &&
             now.connectionGeneration == evidence.connectionGeneration &&
             now.configurationGeneration == evidence.configurationGeneration &&
             now.windowRevision == evidence.windowRevision &&

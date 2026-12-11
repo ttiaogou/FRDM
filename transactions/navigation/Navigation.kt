@@ -228,7 +228,20 @@ internal class Navigation(
     fun read(
         auth: OperationAuthorization,
         accept: (PageSnapshot) -> Boolean
-    ): PageSnapshot? {
+    ): PageSnapshot? = readObservation(auth, false) { it.takeIf(accept) }
+
+    /** Consume a detached fact, not an arrival confirmation or a write capability.
+     * The caller proves the required local scope using its existing parser. */
+    fun <T : Any> readFact(
+        auth: OperationAuthorization,
+        consume: (PageSnapshot) -> T?
+    ): T? = readObservation(auth, true, consume)
+
+    private fun <T : Any> readObservation(
+        auth: OperationAuthorization,
+        allowDetachedFact: Boolean,
+        consume: (PageSnapshot) -> T?
+    ): T? {
         var lastReason = "PAGE_MATCH_UNCONFIRMED"
         fun readFailure(kind: String, reason: ReadRejection, stage: String?): String {
             val code = "PAGE_READ_${kind}_${reason.name}"
@@ -239,12 +252,23 @@ internal class Navigation(
             if (!active(auth)) return null
             lastReason = when (val result = runtime.refreshPage()) {
                 is AccessibilityReadResult.Success -> {
-                    if (!accept(result.value)) "PAGE_MATCH_UNCONFIRMED"
+                    val fact = consume(result.value)
+                    if (fact == null) "PAGE_MATCH_UNCONFIRMED"
                     else if (!runtime.isPageCurrent(auth, result.value)) "PAGE_CURRENT_UNCONFIRMED"
-                    else return result.value
+                    else return fact
                 }
-                is AccessibilityReadResult.Partial ->
+                is AccessibilityReadResult.Partial -> {
+                    if (allowDetachedFact &&
+                        result.value.partialReason == result.reason &&
+                        result.reason.isLocalTreeLimitation() &&
+                        result.value.sampledRevisionsUnchanged == true &&
+                        active(auth)
+                    ) {
+                        val fact = consume(result.value)
+                        if (fact != null && active(auth)) return fact
+                    }
                     readFailure("PARTIAL", result.reason, result.queryStage)
+                }
                 is AccessibilityReadResult.Rejected ->
                     readFailure("REJECTED", result.reason, result.queryStage)
             }

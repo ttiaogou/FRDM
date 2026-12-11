@@ -631,7 +631,8 @@
         "completedReturnWithoutProgressReportsFaultAndRetainsRecovery",
         "inboxWorkspaceIgnoresOnlyProvenExcludedBranchOmissions",
         "navigationReadPreservesLastActualFailureWithoutPromotingPartial",
-        "pageTreePreservesOnlyProvenExcludedDescendantOmissions"
+        "pageTreePreservesOnlyProvenExcludedDescendantOmissions",
+        "navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority"
       ]
     },
     {

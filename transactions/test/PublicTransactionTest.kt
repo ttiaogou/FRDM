@@ -342,6 +342,78 @@ class PublicTransactionTest {
         }
     }
 
+    @Test fun navigationConsumesScopedProfileFactWithoutGrantingPartialAuthority() {
+        fun sampled(id: String, kind: String, index: Int, children: List<NodeSnapshot> = emptyList(),
+                    count: Int = children.size, truncated: Boolean = false, editable: Boolean = false,
+                    text: String? = null, gaps: List<NodeSnapshot.ChildGap> = emptyList()) =
+            NodeSnapshot("android.widget.$kind", "$MOMO:id/$id", text, null, screen, true, false,
+                children, truncated, editable = editable, enabled = true,
+                originalChildCount = count, indexInParent = index,
+                classNameRead = NodeSnapshot.FieldRead.COMPLETE, viewIdRead = NodeSnapshot.FieldRead.COMPLETE,
+                textRead = if (editable) NodeSnapshot.FieldRead.SUPPRESSED else NodeSnapshot.FieldRead.COMPLETE,
+                contentDescriptionRead = if (editable) NodeSnapshot.FieldRead.SUPPRESSED else NodeSnapshot.FieldRead.COMPLETE,
+                childGaps = gaps)
+        val initial = profile()
+        val root = sampled("root", "FrameLayout", -1, children = listOf(
+            sampled("appbar_layout", "LinearLayout", 0),
+            sampled("tabs", "HorizontalScrollView", 1),
+            sampled("iv_back", "ImageView", 2),
+            sampled("tv_user_id", "TextView", 3, text = "12345678"),
+            sampled("editor", "EditText", 4, count = 1, truncated = true, editable = true,
+                gaps = listOf(NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE)))
+        ), truncated = true)
+        val source = object : AccessibilityClient {
+            @Volatile var partial = false
+            override fun status() = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+                AccessibilityTarget(MOMO), 1, 1, true, 1)
+            override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
+                AccessibilityReadResult.Success(AutoCloseable {})
+            override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> = AccessibilityReadResult.Success(initial.window)
+            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
+                if (partial) AccessibilityReadResult.Partial(root, ReadRejection.NODE_UNAVAILABLE,
+                    queryStage = "TREE_TRAVERSAL") else AccessibilityReadResult.Success(initial.nodes)
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
+                error("Read-only fact must not dispatch")
+        }
+        PublicRuntimeImpl(source).use { runtime ->
+            val lease = AtomicReference<OperationLease?>()
+            val business = object : RuntimeBusiness {
+                override val id = "reader"
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(authorization: OperationLease): Long? {
+                    lease.compareAndSet(null, authorization)
+                    return 60_000L
+                }
+            }
+            assertTrue(runtime.register(business))
+            runtime.start()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
+            val auth = checkNotNull(lease.get())
+            val previous = checkNotNull(runtime.currentPage(auth))
+            source.partial = true
+            var observed: PageSnapshot? = null
+            val result = Navigation(runtime).readFact(auth) { sample ->
+                observed = sample
+                if (sample.version <= previous.version || sample.window != previous.window) null
+                else profileSurface(sample)?.let(::profileId)
+            }
+            assertEquals("12345678", checkNotNull(result).value)
+            assertFalse(result.conflict)
+            val sampledPage = checkNotNull(observed)
+            assertSame(root, sampledPage.nodes)
+            assertEquals(ReadRejection.NODE_UNAVAILABLE, sampledPage.partialReason)
+            assertEquals(true, sampledPage.sampledRevisionsUnchanged)
+            assertFalse(runtime.isPageCurrent(auth, sampledPage))
+            assertNull(runtime.authorizeChild(auth, sampledPage.version, object : RuntimeTransaction {
+                override val id = "unconfirmed"
+            }) { _, _ -> })
+            assertTrue(runtime.isCurrent(auth))
+        }
+    }
+
     @Test fun unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl() {
         verifyReturnRecovery(GestureStatus.UNKNOWN)
     }
