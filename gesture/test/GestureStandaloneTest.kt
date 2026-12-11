@@ -74,9 +74,14 @@ class GestureStandaloneTest {
                 val end = (spec.commands.last() as GesturePathCommand.LineTo).point
                 assertEquals(start.x to start.y, receipt.generatedStart)
                 assertEquals(end.x to end.y, receipt.generatedEnd)
+                val region = requireNotNull(visual.shown).validationRegion
+                assertEquals(region.right - region.left, requireNotNull(receipt.generatedRegionWidthPx), 0f)
+                assertEquals(spec.durationMs + spec.additionalStrokes.sumOf { it.durationMs }, receipt.generatedDurationMs)
             } else {
                 assertNull(receipt.generatedStart)
                 assertNull(receipt.generatedEnd)
+                assertNull(receipt.generatedRegionWidthPx)
+                assertNull(receipt.generatedDurationMs)
             }
             return receipt to calls.get()
         } finally { engine.close() }
