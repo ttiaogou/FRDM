@@ -72,9 +72,11 @@ internal fun GestureSpec.trajectoryBounds(): ScreenRect {
     )
 }
 
-/** Visual feedback is mandatory: show() must return false when it cannot display the command. */
+/** Only SHOWN permits physical dispatch. Other results describe the actual visualization outcome. */
+internal enum class GestureVisualizationResult { SHOWN, UNAVAILABLE, CANCELLED, TIMEOUT, FAILED }
+
 internal interface GestureVisualizationPort {
-    fun show(command: GestureCommand): Boolean
+    fun show(command: GestureCommand): GestureVisualizationResult
 
     fun onCompleted(command: GestureCommand)
 

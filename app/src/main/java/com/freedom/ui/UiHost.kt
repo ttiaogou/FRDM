@@ -9,7 +9,6 @@ import com.freedom.ui.personalization.PersonalizationPage
 import com.freedom.ui.home.HomePage
 import com.freedom.ui.ocr.OcrPreviewScreens
 import com.freedom.ui.export.ExportPreview
-import com.freedom.ui.floating.FloatingWindowService
 import com.freedom.ui.settings.MenuDestination
 import com.freedom.ui.settings.SettingsMenu
 
@@ -42,13 +41,8 @@ class UiHost(
         addView(view, LayoutParams(-1, -1))
     }
 
-    fun openFloatingAction(action: String) {
-        if (action != FloatingWindowService.ACTION_EXPORT) return
-        discardSettings()
-        showExport()
-    }
-
     fun refreshFloatingState() {
+        homePage.refreshRunState()
         settingsMenu?.refreshFloatingState(isFloatingEnabled())
     }
 
@@ -133,7 +127,6 @@ class UiHost(
     }
 
     fun onHostResumed() {
-        homePage.refreshRunState()
         refreshFloatingState()
         settingsMenu?.onHostResumed()
         ocrScreens?.onHostResumed()

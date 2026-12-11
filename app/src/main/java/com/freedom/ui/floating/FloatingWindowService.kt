@@ -10,13 +10,12 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -25,17 +24,16 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.Toast
 import com.freedom.FreedomApplication
-import com.freedom.MainActivity
 import com.freedom.R
 import com.freedom.ui.components.dp
-import com.freedom.ui.theme.UiColors
-import com.freedom.ui.theme.color
+import com.freedom.ui.components.runButtonBackground
+import com.freedom.ui.components.renderRunIndicator
+import com.freedom.runtime.api.RunIndicator
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/** Owns only user-enabled floating shortcuts, not page observation or business operation rights. */
+/** User-enabled run presentation and explicit stop; never owns business operation rights. */
 class FloatingWindowService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var windows: WindowManager
@@ -43,24 +41,32 @@ class FloatingWindowService : Service() {
     private var launcher: FrameLayout? = null
     private var image: ImageView? = null
     private var params: WindowManager.LayoutParams? = null
-    private var exportAction: View? = null
+    private var capsule: View? = null
+    private val clicks = FloatingClickPair()
+    private var displayedIndicator: RunIndicator? = null
     private var animation: ValueAnimator? = null
     private var screen = Point()
     private var right = true
     private var tucked = false
     private var pressed = false
     private var dragged = false
-    private var wasTucked = false
     private var downX = 0f
     private var downY = 0f
     private var originX = 0
     private var originY = 0
-    private val size by lazy { dp(54) }
-    private val actionSize by lazy { dp(60) }
-    private val radius by lazy { dp(92) }
+    private val width by lazy { dp(48) }
+    private val height by lazy { dp(32) }
+    private val hiddenWidth by lazy { floatingHiddenWidth(width, dp(28)) }
     private val touchSlop by lazy { ViewConfiguration.get(this).scaledTouchSlop }
     private val idle = Runnable {
-        if (!pressed && exportAction == null && launcher != null) dock(true)
+        if (!pressed && launcher != null) dock(true)
+    }
+    private val refresh = object : Runnable {
+        override fun run() {
+            if (launcher == null) return
+            refreshIndicator()
+            main.postDelayed(this, REFRESH_MS)
+        }
     }
     private val permissionChanged = AppOpsManager.OnOpChangedListener { op, pkg ->
         if (op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW && pkg == packageName) {
@@ -104,6 +110,7 @@ class FloatingWindowService : Service() {
             stateChanged?.invoke()
             report("window.attached", true, "WINDOW_ADDED")
             scheduleIdle()
+            main.post(refresh)
             START_STICKY
         } catch (e: RuntimeException) {
             report("window.failed", false, e.javaClass.simpleName)
@@ -123,7 +130,7 @@ class FloatingWindowService : Service() {
             .Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_freedom)
             .setContentTitle("Freedom 悬浮窗")
-            .setContentText("悬浮快捷按钮正在运行")
+            .setContentText("悬浮运行按钮已开启")
             .setOngoing(true)
             .addAction(Notification.Action.Builder(R.drawable.ic_freedom, "关闭悬浮窗", stop).build())
             .build()
@@ -148,61 +155,76 @@ class FloatingWindowService : Service() {
             this.y = y
         }
 
-    private fun circle(
-        icon: Int,
-        description: String,
-        start: Int,
-        end: Int,
-        diameter: Int,
-        padding: Int
-    ) = ImageView(this).apply {
-        setImageResource(icon)
-        contentDescription = description
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        setPadding(padding, padding, padding, padding)
-        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(color(start), color(end))).apply {
-            shape = GradientDrawable.OVAL
-            setStroke(dp(1), color(UiColors.floatingOutline))
-        }
-    }
-
     private fun attachLauncher() {
         screen = readScreen()
         val holder = FrameLayout(this).apply {
             clipChildren = true
-            contentDescription = "Freedom 悬浮快捷按钮"
             isClickable = true
+            isFocusable = true
         }
-        val icon = circle(
-            R.drawable.ic_floating_launcher, "Freedom 悬浮快捷按钮",
-            UiColors.background, UiColors.floatingSurfaceEnd, size, dp(4)
-        )
-        icon.alpha = RESTING_ALPHA
-        holder.addView(icon, FrameLayout.LayoutParams(size, size, Gravity.LEFT or Gravity.TOP))
+        // Keep the full capsule's rounded ends; clip the part outside the touchable window.
+        val surface = View(this).apply {
+            background = runButtonBackground(this@FloatingWindowService, 16f)
+            isDuplicateParentStateEnabled = true
+        }
+        val icon = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        holder.addView(surface, FrameLayout.LayoutParams(width, height, Gravity.LEFT or Gravity.TOP))
+        holder.addView(icon, FrameLayout.LayoutParams(-1, -1))
         val layout = windowParams(
-            size, size, floatingEdgeX(screen.x, size, 0, true),
+            width, height, floatingEdgeX(screen.x, width, 0, true),
             clampY((screen.y * 0.42f).roundToInt())
         )
         holder.setOnClickListener {
             if (tucked) {
                 tucked = false
                 animation?.cancel()
-                applyPosition(floatingEdgeX(screen.x, size, 0, right), layout.y, size)
-                scheduleIdle()
-            } else if (wasTucked) {
-                wasTucked = false
-                scheduleIdle()
-            } else if (exportAction != null) closeMenu()
-            else openMenu()
+                applyPosition(floatingEdgeX(screen.x, width, 0, right), layout.y, width)
+            }
+            // Waking from the tucked state is the FIRST effective click, not a separate action.
+            onEffectiveClick(SystemClock.uptimeMillis())
+            scheduleIdle()
         }
         holder.setOnTouchListener { view, event -> handleTouch(view, event) }
         windows.addView(holder, layout)
         launcher = holder
+        capsule = surface
         image = icon
         params = layout
+        refreshIndicator()
     }
 
-    private fun clampY(y: Int): Int = floatingClampY(y, screen.y, size, dp(28), dp(36))
+    private fun refreshIndicator() {
+        val state = (application as FreedomApplication).floatingRunIndicator()
+        if (displayedIndicator == state) return
+        displayedIndicator = state
+        if (state == RunIndicator.STOPPED) clicks.reset()
+        image?.renderRunIndicator(state)
+        launcher?.contentDescription = image?.contentDescription
+    }
+
+    private fun onEffectiveClick(now: Long) {
+        if ((application as FreedomApplication).floatingRunIndicator() == RunIndicator.STOPPED) {
+            clicks.reset()
+            return
+        }
+        if (!clicks.click(now)) return
+        if (!(application as FreedomApplication).stopFromFloating()) return
+        refreshIndicator()
+        stateChanged?.invoke()
+        // Explicit user action only; do not inject a gesture or use the business navigation path.
+        try {
+            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            report("run.home_requested", true, "USER_DOUBLE_CLICK_STOP")
+        } catch (e: RuntimeException) {
+            report("run.home_failed", false, e.javaClass.simpleName)
+        }
+    }
+
+    private fun clampY(y: Int): Int = floatingClampY(y, screen.y, height, dp(28), dp(36))
 
     private fun handleTouch(
         view: View,
@@ -215,12 +237,11 @@ class FloatingWindowService : Service() {
                 animation?.cancel()
                 pressed = true
                 dragged = false
-                wasTucked = tucked
                 if (tucked) {
                     tucked = false
-                    applyPosition(floatingEdgeX(screen.x, size, 0, right), p.y, size)
+                    applyPosition(floatingEdgeX(screen.x, width, 0, right), p.y, width)
                 }
-                image?.alpha = 1f
+                view.isPressed = true
                 downX = event.rawX
                 downY = event.rawY
                 originX = p.x
@@ -233,26 +254,28 @@ class FloatingWindowService : Service() {
                 val dy = event.rawY - downY
                 if (!dragged && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
                     dragged = true
-                    closeMenu(false)
+                    clicks.reset()
+                    view.isPressed = false
                 }
                 if (dragged) {
                     applyPosition(
-                        (originX + dx).roundToInt().coerceIn(0, (screen.x - size).coerceAtLeast(0)),
-                        clampY((originY + dy).roundToInt()), size
+                        (originX + dx).roundToInt().coerceIn(0, (screen.x - width).coerceAtLeast(0)),
+                        clampY((originY + dy).roundToInt()), width
                     )
                 }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 pressed = false
+                view.isPressed = false
+                if (event.actionMasked == MotionEvent.ACTION_CANCEL) clicks.reset()
                 if (dragged) {
-                    right = p.x + size / 2 >= screen.x / 2
+                    right = p.x + width / 2 >= screen.x / 2
                     dock(false)
                 } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                     view.performClick()
                 }
                 dragged = false
-                image?.alpha = if (exportAction == null) RESTING_ALPHA else 1f
                 scheduleIdle()
                 return true
             }
@@ -270,7 +293,9 @@ class FloatingWindowService : Service() {
         p.x = x
         p.y = y
         p.width = width
-        image?.translationX = if (right) 0f else (width - size).toFloat()
+        // Only the background follows the off-screen capsule. The icon is always centered
+        // in the actual visible window, without scaling or a fixed offset.
+        capsule?.translationX = if (right) 0f else (width - this.width).toFloat()
         try {
             windows.updateViewLayout(view, p)
         } catch (e: RuntimeException) {
@@ -286,8 +311,8 @@ class FloatingWindowService : Service() {
         tucked = hide
         val startX = p.x
         val startWidth = p.width
-        val endWidth = if (hide) size - floatingHiddenWidth(size) else size
-        val endX = floatingEdgeX(screen.x, size, size - endWidth, right)
+        val endWidth = if (hide) width - hiddenWidth else width
+        val endX = floatingEdgeX(screen.x, width, width - endWidth, right)
         animation = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = SNAP_MS
             addUpdateListener { frame ->
@@ -303,63 +328,7 @@ class FloatingWindowService : Service() {
 
     private fun scheduleIdle() {
         main.removeCallbacks(idle)
-        if (!pressed && !tucked && exportAction == null && launcher != null) main.postDelayed(idle, IDLE_MS)
-    }
-
-    private fun openMenu() {
-        val p = params ?: return
-        main.removeCallbacks(idle)
-        animation?.cancel()
-        tucked = false
-        right = p.x + size / 2 >= screen.x / 2
-        applyPosition(floatingEdgeX(screen.x, size, 0, right), p.y, size)
-        try {
-            addExportAction()
-            image?.alpha = 1f
-        } catch (e: RuntimeException) {
-            closeMenu()
-            report("menu.failed", false, e.javaClass.simpleName)
-        }
-    }
-
-    private fun addExportAction() {
-        val p = requireNotNull(params)
-        val offset = (radius * 0.7071068f).roundToInt()
-        val x = (p.x + size / 2 + if (right) -offset else offset) - actionSize / 2
-        val y = p.y + size / 2 + offset - actionSize / 2
-        val item = circle(
-            R.drawable.ic_floating_export, "采集与导出",
-            UiColors.floatingExportStart, UiColors.floatingExportEnd, actionSize, dp(16)
-        )
-        item.setOnClickListener {
-            closeMenu()
-            try {
-                startActivity(
-                    Intent(this, MainActivity::class.java)
-                        .setAction(ACTION_EXPORT)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                )
-            } catch (e: RuntimeException) {
-                report("menu.failed", false, e.javaClass.simpleName)
-                Toast.makeText(this, "无法打开 Freedom 功能界面", Toast.LENGTH_SHORT).show()
-            }
-        }
-        windows.addView(
-            item,
-            windowParams(
-                actionSize, actionSize,
-                x.coerceIn(0, (screen.x - actionSize).coerceAtLeast(0)),
-                floatingClampY(y, screen.y, actionSize, dp(28), dp(36))
-            )
-        )
-        exportAction = item
-    }
-
-    private fun closeMenu(restartIdle: Boolean = true) {
-        exportAction?.let(::removeWindow)
-        exportAction = null
-        image?.alpha = RESTING_ALPHA
-        if (restartIdle) scheduleIdle()
+        if (!pressed && !tucked && launcher != null) main.postDelayed(idle, IDLE_MS)
     }
 
     private fun removeWindow(view: View) {
@@ -374,21 +343,24 @@ class FloatingWindowService : Service() {
         super.onConfigurationChanged(newConfig)
         val p = params ?: return
         animation?.cancel()
-        closeMenu(false)
+        clicks.reset()
         val fraction = p.y.toFloat() / screen.y.coerceAtLeast(1)
         screen = readScreen()
-        val width = if (tucked) size - floatingHiddenWidth(size) else size
-        applyPosition(floatingEdgeX(screen.x, size, size - width, right), clampY((fraction * screen.y).roundToInt()), width)
+        val visibleWidth = if (tucked) width - hiddenWidth else width
+        applyPosition(floatingEdgeX(screen.x, width, width - visibleWidth, right),
+            clampY((fraction * screen.y).roundToInt()), visibleWidth)
         scheduleIdle()
     }
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         animation?.cancel()
-        closeMenu(false)
+        clicks.reset()
         launcher?.let(::removeWindow)
         launcher = null
         image = null
+        capsule = null
+        displayedIndicator = null
         params = null
         runCatching { appOps.stopWatchingMode(permissionChanged) }
         if (active === this) active = null
@@ -407,13 +379,12 @@ class FloatingWindowService : Service() {
     }
 
     companion object {
-        const val ACTION_EXPORT = "com.freedom.floating.EXPORT"
         private const val ACTION_STOP = "com.freedom.floating.STOP"
         private const val CHANNEL = "freedom-floating"
         private const val NOTIFICATION_ID = 7401
         private const val IDLE_MS = 3_000L
         private const val SNAP_MS = 240L
-        private const val RESTING_ALPHA = 0.34f
+        private const val REFRESH_MS = 250L
         private var active: FloatingWindowService? = null
         internal var stateChanged: (() -> Unit)? = null
 
@@ -422,7 +393,8 @@ class FloatingWindowService : Service() {
 }
 
 /** Only the visible part of the button owns touchable window area. */
-internal fun floatingHiddenWidth(size: Int): Int = (size * 0.25f).toInt()
+internal fun floatingHiddenWidth(width: Int, minimumVisible: Int): Int =
+    (width * 0.375f).toInt().coerceAtMost((width - minimumVisible).coerceAtLeast(0))
 
 internal fun floatingEdgeX(
     screenWidth: Int,
@@ -442,4 +414,22 @@ internal fun floatingClampY(
     val top = topInset.coerceIn(0, last)
     val bottom = (last - bottomInset).coerceIn(top, last)
     return y.coerceIn(top, bottom)
+}
+
+
+/** The same pair survives wake-up; drag/cancel reset it at the actual touch boundary. */
+internal class FloatingClickPair {
+    private var first: Long? = null
+
+    fun click(now: Long): Boolean {
+        val previous = first
+        if (previous != null && now - previous in 0L..600L) {
+            reset()
+            return true
+        }
+        first = now
+        return false
+    }
+
+    fun reset() { first = null }
 }

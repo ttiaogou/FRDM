@@ -36,7 +36,9 @@
         "unknownReceiptKeepsPhysicalSlotUntilLateTerminalDrain",
         "trajectoryBoundsIncludeControlPointsAndEveryStroke",
         "compiledTapAndSwipeStayInsideCallerSafeRectangles",
-        "continuationGuardRejectsSkippedAndDuplicatePhysicalSegments"
+        "continuationGuardRejectsSkippedAndDuplicatePhysicalSegments",
+        "visualizationFailureAndTimeoutAreNotDispatchedFaults",
+        "cancelledVisualizationDoesNotConfirmFaultOrDispatch"
       ]
     },
     {
@@ -47,7 +49,9 @@
       "cases": [
         "idleTuckKeepsOnlyVisibleWidthAtEitherEdge",
         "fullButtonRestoresToTheSameEdge",
-        "verticalPlacementRespectsInsetsAndSmallScreens"
+        "verticalPlacementRespectsInsetsAndSmallScreens",
+        "wakeClickCountsAsFirstAndSecondStopsWithin600Millis",
+        "lateClickStartsNewPairAndDragOrCancelClearsPair"
       ]
     },
     {
@@ -177,7 +181,8 @@
         "sourceStopDoesNotWaitForUnrelatedIncidentPreparation",
         "deferredEncodingPreservesExactEventSizeAdmission",
         "terminalReservationKeepsFollowingSourceIdentityAndCount",
-        "queuedMissingSceneIsNotPublishedBeforeItsAssociation"
+        "queuedMissingSceneIsNotPublishedBeforeItsAssociation",
+        "obs07DeclaredFaultReasonsUseExistingIncidentSceneAndExportContract"
       ]
     },
     {
@@ -269,7 +274,11 @@
         "admittedDriverCanConsumeLocalWorkWithoutFreshPageButCannotAuthorizeFromOldEvidence",
         "contentChangeDuringNodeReadReturnsReadOnlyPartialEvidence",
         "contentChangeBeforeNodeReadDoesNotInvalidateNewlySampledEvidence",
-        "contentChangeAfterNodeReadPreservesDetachedEvidenceWithoutWriteAuthority"
+        "contentChangeAfterNodeReadPreservesDetachedEvidenceWithoutWriteAuthority",
+        "runIndicatorUsesExistingForegroundProofWithoutBusinessAdmission",
+        "capturePreservesRejectedQueryDetailsAtEveryReadBoundary",
+        "finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges",
+        "timedOutSlotFaultRequiresMatchingExistingPageAuthority"
       ]
     },
     {
@@ -307,7 +316,11 @@
         "closingNavigationDoesNotHoldUnrelatedPageOrSurviveStop",
         "blockedEditorDispatchDoesNotHoldRuntimeLockOrAdmitNewAction",
         "interruptedDriverCancelsOnRevocationAndNextBusinessUsesSameWorker",
-        "unexpectedDriverInterruptionIsReportedAndCurrentLeaseCanRetry"
+        "unexpectedDriverInterruptionIsReportedAndCurrentLeaseCanRetry",
+        "timedOutQuerySlotFaultDoesNotChangeGestureOrEditorRejection",
+        "handoffAdmissionExceptionReportsFaultWithoutChangingOtherMatches",
+        "handoffRoundExceptionReportsFaultButNullAndDeferredAreNormal",
+        "actionChannelReleaseExceptionIsReportedAfterPhysicalDrainWithoutRetry"
       ]
     },
     {
@@ -612,7 +625,8 @@
         "chatIdentityIsIndependentOfComposerAndActualLatestEvidence",
         "completeLargePageRetainsNavigationAndComposerEvidence",
         "cachedEntryCannotReplaceAnAlreadyBoundContact",
-        "profileEntryUsesOwnedListAvatarWithoutConversationMessages"
+        "profileEntryUsesOwnedListAvatarWithoutConversationMessages",
+        "completedReturnWithoutProgressReportsFaultAndRetainsRecovery"
       ]
     },
     {
@@ -645,7 +659,8 @@
         "ownedRedPointAndLargeCountAreUnreadWithoutASelectionCapacityGate",
         "returnedSelectionContinuesUpwardWhenVisibleContentChanges",
         "nicknameFastPathDoesNotChooseBetweenVisibleSameNameRows",
-        "listAvatarBelongsToItsOwnCompleteSelectedRow"
+        "listAvatarBelongsToItsOwnCompleteSelectedRow",
+        "drainedScrollNoProgressConfirmsFaultOnlyForCompletedReceipt"
       ]
     },
     {
@@ -723,7 +738,9 @@
         "persistentDetailEntryAbsenceReturnsOnlyConfirmedParent",
         "personalEntryMissingControlRechecksAndReturnsLocalFailure",
         "personalUnexpectedParentReturnsFailureOnlyAfterPhysicalDrain",
-        "personalUnknownOrTransientParentDoesNotEndVisit"
+        "personalUnknownOrTransientParentDoesNotEndVisit",
+        "commentEntryNoProgressRequiresCompletedReceiptAndSameImage",
+        "commentEntryDifferentFirstImageCannotConfirmOriginalImageNoProgress"
       ]
     },
     {

@@ -474,6 +474,21 @@ class PrivateMessagesBusinessTest {
         assertNull(pending.check(inbox(row(200), version = 4, time = 3000, forward = false)))
     }
 
+    @Test fun drainedScrollNoProgressConfirmsFaultOnlyForCompletedReceipt() {
+        val first = inbox(row(200), version = 1, time = 1000)
+        for (status in listOf(GestureStatus.COMPLETED, GestureStatus.UNKNOWN, GestureStatus.CANCELLED, null)) {
+            val pending = PrivateMessagesBusiness.Pending(1, "scroll", first.position, VerticalSwipeDirection.UP)
+            pending.status = status
+            assertTrue(pending.check(inbox(row(200), version = 2, time = 1600)) is Decision.Wait)
+            assertEquals(Decision.Deferred("SCROLL_NO_PROGRESS", faultConfirmed = status == GestureStatus.COMPLETED),
+                pending.check(inbox(row(200), version = 3, time = 2400)))
+        }
+        val completed = PrivateMessagesBusiness.Pending(1, "scroll", first.position, VerticalSwipeDirection.UP)
+        completed.status = GestureStatus.COMPLETED
+        assertNull(completed.check(inbox(row(200), version = 2, time = 1600, forward = false)))
+        assertNull(completed.check(inbox(row(200, "已变化"), version = 3, time = 2400)))
+    }
+
     @Test fun listScrollRegionExcludesLiveFloatingControl() {
         val overlay = node("mf_view", "FrameLayout", ScreenBounds(0, 600, 400, 720))
         val i = checkNotNull(Inbox.read(page(row(200), overlay = overlay)))

@@ -26,6 +26,9 @@ import com.freedom.ui.components.horizontal
 import com.freedom.ui.components.label
 import com.freedom.ui.components.line
 import com.freedom.ui.components.showUiDialog
+import com.freedom.ui.components.runButtonBackground
+import com.freedom.ui.components.renderRunIndicator
+import com.freedom.runtime.api.RunIndicator
 import com.freedom.ui.components.vertical
 import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
@@ -58,6 +61,9 @@ class HomePage(
     private val greetingConfiguration = GreetingConfiguration(context)
     private var greetingSettings = greetingConfiguration.read()
     private var roundCard = false
+    private val pageInset = context.dp(20)
+    private val trailingWidth = context.dp(64)
+    private val metricInset = context.dp(6)
 
     private fun valueText(field: Field): String = field.greeting?.let { greetingSettings?.get(it)?.toString() ?: "—" }
         ?: values.getValue(field).toString()
@@ -69,11 +75,10 @@ class HomePage(
     private var runControl: ImageView? = null
 
     fun refreshRunState() {
-        val running = runtime.isRunning()
-        runControl?.apply {
-            setImageResource(if (running) R.drawable.ic_run_stop else R.drawable.ic_run_start)
-            contentDescription = if (running) "停止任务" else "开始任务"
-        }
+        // Freedom's own home is not the monitored application's foreground.
+        runControl?.renderRunIndicator(
+            if (runtime.runIndicator() == RunIndicator.STOPPED) RunIndicator.STOPPED else RunIndicator.WAITING
+        )
     }
     private var edgeTracking = false
     private var edgeDownX = 0f
@@ -124,11 +129,11 @@ class HomePage(
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
         val body = vertical(context).apply {
-            setPadding(context.dp(20), context.dp(10), context.dp(20), context.dp(8))
+            setPadding(pageInset, context.dp(10), pageInset, context.dp(8))
         }
         scroll.addView(body, FrameLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
         body.addView(targetSection())
-        body.addView(personalizationRow(), marginParams(context.dp(2), context.dp(18), context.dp(2), 0))
+        body.addView(personalizationRow(), marginParams(context.dp(2), context.dp(18), 0, 0))
         body.addView(numericRow(Field.MESSAGE), marginParams(0, context.dp(4), 0, 0))
         body.addView(line(context), LayoutParams(LayoutParams.MATCH_PARENT, context.dp(1)))
         body.addView(numericRow(Field.IMAGE))
@@ -141,7 +146,7 @@ class HomePage(
 
     private fun header(): View =
         horizontal(context).apply {
-            setPadding(context.dp(26), 0, context.dp(16), 0)
+            setPadding(context.dp(26), 0, pageInset, 0)
             val title = horizontal(context).apply {
                 addView(
                     View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
@@ -158,11 +163,12 @@ class HomePage(
                 imageTintList = ColorStateList.valueOf(context.color(UiColors.forest))
                 contentDescription = "采集与导出"
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
-                setPadding(context.dp(12), context.dp(12), context.dp(12), context.dp(12))
+                val horizontalPadding = (trailingWidth - context.dp(24)) / 2
+                setPadding(horizontalPadding, context.dp(12), horizontalPadding, context.dp(12))
                 isClickable = onOpenExport != null
                 onOpenExport?.let { setOnClickListener { it() } }
             }
-            addView(export, LayoutParams(context.dp(48), context.dp(48)))
+            addView(export, LayoutParams(trailingWidth, context.dp(48)))
         }
 
     private fun targetSection(): View =
@@ -171,8 +177,8 @@ class HomePage(
             val row = horizontal(context).apply {
                 addView(label(context, targetName, 26f, UiColors.forest, true), LayoutParams(0, context.dp(54), 1f))
                 addView(
-                    label(context, "⌄", 25f, UiColors.secondary, gravity = Gravity.CENTER),
-                    LayoutParams(context.dp(38), context.dp(54))
+                    homeChevron(down = true),
+                    LayoutParams(trailingWidth, context.dp(54))
                 )
                 setOnClickListener { chooseTarget() }
                 isClickable = true
@@ -183,7 +189,7 @@ class HomePage(
 
     private fun personalizationRow(): View =
         horizontal(context).apply {
-            setPadding(context.dp(2), context.dp(10), context.dp(2), context.dp(10))
+            setPadding(context.dp(2), context.dp(10), 0, context.dp(10))
             addView(
                 View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
                 LayoutParams(context.dp(3), context.dp(34))
@@ -193,11 +199,21 @@ class HomePage(
                 LayoutParams(0, context.dp(34), 1f).apply { marginStart = context.dp(12) }
             )
             addView(
-                label(context, "›", 27f, UiColors.secondary, gravity = Gravity.CENTER),
-                LayoutParams(context.dp(30), context.dp(34))
+                homeChevron(down = false),
+                LayoutParams(trailingWidth, context.dp(34))
             )
             isClickable = onOpenPersonalization != null
             onOpenPersonalization?.let { setOnClickListener { it() } }
+        }
+
+    private fun homeChevron(down: Boolean): View =
+        FrameLayout(context).apply {
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_home_chevron)
+                imageTintList = ColorStateList.valueOf(context.color(UiColors.secondary))
+                rotation = if (down) 90f else 0f
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, FrameLayout.LayoutParams(context.dp(24), context.dp(24), Gravity.CENTER))
         }
 
     private fun numericRow(field: Field): View =
@@ -210,7 +226,7 @@ class HomePage(
             val value = label(context, valueText(field), 20f, UiColors.forest, true, Gravity.CENTER)
             value.contentDescription = "${field.title} ${valueText(field)}"
             value.background = context.roundedBackground(context.color(UiColors.surface), 9f)
-            addView(value, LayoutParams(context.dp(64), context.dp(40)))
+            addView(value, LayoutParams(trailingWidth, context.dp(40)))
             setOnClickListener { editValue(field) }
             isClickable = true
         }
@@ -231,16 +247,8 @@ class HomePage(
                 addView(label(context, "招呼设置", 15f, android.R.color.white, true), marginParams(0, context.dp(4), 0, context.dp(4)))
                 addMetric(Field.ROUND_LIMIT, "人（0为全部合格未读）")
             }
-            private val previous = label(context, "‹", 24f, UiColors.lime, gravity = Gravity.CENTER).apply {
-                contentDescription = "筛选条件"
-                setOnClickListener { settle(false) }
-            }
-            private val next = label(context, "›", 24f, UiColors.lime, gravity = Gravity.CENTER).apply {
-                contentDescription = "招呼设置"
-                setOnClickListener { settle(true) }
-            }
-            private val firstDot = label(context, "●", 12f, UiColors.lime, gravity = Gravity.CENTER)
-            private val secondDot = label(context, "●", 12f, UiColors.panelMuted, gravity = Gravity.CENTER)
+            private val firstDot = View(context)
+            private val secondDot = View(context)
             private var offset = if (roundCard) 1f else 0f
             private var animation: ValueAnimator? = null
             private var downX = 0f
@@ -254,11 +262,10 @@ class HomePage(
                 background = context.roundedBackground(context.color(UiColors.darkPanel), 14f)
                 clipToOutline = true
                 addView(horizontal(context).apply {
-                    addView(Space(context), LayoutParams(0, 1, 1f))
-                    addView(previous, LayoutParams(context.dp(44), context.dp(44)))
-                    addView(firstDot, LayoutParams(context.dp(14), context.dp(44)))
-                    addView(secondDot, LayoutParams(context.dp(14), context.dp(44)))
-                    addView(next, LayoutParams(context.dp(44), context.dp(44)))
+                    gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                    setPadding(0, 0, metricInset, 0)
+                    addView(dotControl(firstDot, false), LayoutParams(context.dp(20), context.dp(44)))
+                    addView(dotControl(secondDot, true), LayoutParams(context.dp(20), context.dp(44)))
                 }, LayoutParams(-1, context.dp(44)))
                 viewport.addView(filterPage, FrameLayout.LayoutParams(-1, -2))
                 viewport.addView(greetingPage, FrameLayout.LayoutParams(-1, -2))
@@ -268,11 +275,22 @@ class HomePage(
                 render(offset)
             }
 
+            private fun dotControl(dot: View, page: Boolean): View =
+                FrameLayout(context).apply {
+                    contentDescription = if (page) "招呼设置" else "筛选条件"
+                    addView(dot, FrameLayout.LayoutParams(context.dp(8), context.dp(8), Gravity.END or Gravity.CENTER_VERTICAL))
+                    setOnClickListener { settle(page) }
+                }
+
             private fun updateIndicator() {
-                previous.visibility = if (roundCard) View.VISIBLE else View.INVISIBLE
-                next.visibility = if (roundCard) View.INVISIBLE else View.VISIBLE
-                firstDot.setTextColor(context.color(if (roundCard) UiColors.panelMuted else UiColors.lime))
-                secondDot.setTextColor(context.color(if (roundCard) UiColors.lime else UiColors.panelMuted))
+                firstDot.background = context.roundedBackground(
+                    context.color(if (roundCard) UiColors.panelMuted else UiColors.lime), 4f
+                )
+                secondDot.background = context.roundedBackground(
+                    context.color(if (roundCard) UiColors.lime else UiColors.panelMuted), 4f
+                )
+                (firstDot.parent as View).isSelected = !roundCard
+                (secondDot.parent as View).isSelected = roundCard
             }
 
             private fun render(position: Float) {
@@ -362,7 +380,7 @@ class HomePage(
         note: String
     ) {
         val row = horizontal(context).apply {
-            setPadding(context.dp(6), context.dp(7), context.dp(6), context.dp(2))
+            setPadding(metricInset, context.dp(7), metricInset, context.dp(2))
             addView(label(context, field.title, 13f, UiColors.panelMuted), LayoutParams(0, context.dp(40), 1f))
             val number = label(context, valueText(field), 34f, UiColors.lime, false, Gravity.END)
             number.contentDescription = "${field.title} ${valueText(field)}"
@@ -373,7 +391,7 @@ class HomePage(
         addView(row, LayoutParams(-1, context.dp(44)))
         addView(
             label(context, note, 10f, UiColors.panelMuted, gravity = Gravity.END),
-            marginParams(0, 0, context.dp(5), context.dp(7))
+            marginParams(0, 0, metricInset, context.dp(7))
         )
         addView(line(context, UiColors.panelDivider), LayoutParams(-1, context.dp(1)))
     }
@@ -409,13 +427,10 @@ class HomePage(
 
     private fun footer(): View =
         horizontal(context).apply {
-            setPadding(context.dp(22), context.dp(8), context.dp(20), context.dp(8))
-            addView(
-                View(context).apply { setBackgroundColor(context.color(UiColors.divider)) },
-                LayoutParams(0, context.dp(1), 1f)
-            )
+            setPadding(pageInset, context.dp(8), pageInset, context.dp(8))
             val control = ImageView(context).apply {
-                scaleType = ImageView.ScaleType.FIT_CENTER
+                background = runButtonBackground(context, 28f)
+                scaleType = ImageView.ScaleType.CENTER
                 setOnClickListener {
                     if (runtime.isRunning()) {
                         runtime.stop()
@@ -427,7 +442,7 @@ class HomePage(
             }
             runControl = control
             refreshRunState()
-            addView(control, LayoutParams(context.dp(68), context.dp(68)).apply { marginStart = context.dp(8) })
+            addView(control, LayoutParams(LayoutParams.MATCH_PARENT, context.dp(56)))
         }
 
     /** Explicit foreground user action only; target page admission stays in the runtime. */
@@ -436,7 +451,6 @@ class HomePage(
         val launch = context.packageManager.getLaunchIntentForPackage(target)
         if (launch == null) {
             onUiEvent("target.launch", false, "TARGET_LAUNCH_ENTRY_UNAVAILABLE")
-            Toast.makeText(context, "目标应用未安装或没有可用启动入口", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -449,12 +463,10 @@ class HomePage(
         } catch (_: ActivityNotFoundException) {
             runtime.stop()
             onUiEvent("target.launch", false, "TARGET_ACTIVITY_UNAVAILABLE")
-            Toast.makeText(context, "目标应用无法启动", Toast.LENGTH_SHORT).show()
             return
         } catch (_: SecurityException) {
             runtime.stop()
             onUiEvent("target.launch", false, "TARGET_LAUNCH_DENIED")
-            Toast.makeText(context, "系统不允许启动目标应用", Toast.LENGTH_SHORT).show()
             return
         }
         // Android accepted the request; actual arrival and admission are not yet proved.

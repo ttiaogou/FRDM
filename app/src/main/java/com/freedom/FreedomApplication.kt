@@ -81,6 +81,15 @@ class FreedomApplication : Application() {
     private lateinit var runtimeImpl: PublicRuntimeImpl
     internal val runtime: RuntimeControl get() = runtimeImpl
 
+    internal fun floatingRunIndicator() = runtimeImpl.runIndicator()
+
+    /** The floating user control may stop, but cannot start or acquire business authority. */
+    internal fun stopFromFloating(): Boolean {
+        if (!runtimeImpl.isRunning()) return false
+        runtimeImpl.stop()
+        return true
+    }
+
     /** Process-owned OCR manager and one diagnostic listener; no Activity lifetime coupling. */
     internal val ocrManager: OcrManagement get() = ocrOwner
 
