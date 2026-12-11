@@ -276,6 +276,24 @@ class DynamicReadingTest {
         }
 
         fun advance() = child.execute(auth)
+
+        fun manualCalibrationScene(next: String) {
+            ChildAuthorization::class.java.getDeclaredField("scopedRun").apply { isAccessible = true }.setBoolean(auth, true)
+            scene = next
+            evidence = null
+        }
+    }
+
+    @Test fun scopedManualCalibrationNeverRunsNormalEntryReadingOrComments() {
+        val h = DetailHarness("image-rich", captureDelay = 100L)
+        for (scene in listOf("feed", "video", "image-rich", "feed", "image-rich", "image-comments")) {
+            h.manualCalibrationScene(scene)
+            check(h.advance() == 500L)
+            check(h.requests.isEmpty() && h.captureCalls == 0 && h.outcome == null)
+        }
+        h.active = false
+        check(h.advance() == null)
+        check(h.requests.isEmpty())
     }
 
     @Test fun videoReturnsWithoutReadingAndExpiredBudgetNeverSubmitsAnotherSwipe() {
