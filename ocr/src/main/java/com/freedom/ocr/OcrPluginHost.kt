@@ -156,13 +156,13 @@ internal class OcrPluginHost(
 
     fun discoverInstalledWithDiagnostics(
         maxAttempts: Int = DEFAULT_DISCOVERY_ATTEMPTS,
-        onDiagnostic: (String) -> Unit = {},
-    ): OcrPluginDiscoveryReport = probePlugin(false, maxAttempts, {}, onDiagnostic).first
+        onDiagnostic: ((String) -> Unit)? = null,
+    ): OcrPluginDiscoveryReport = probePlugin(false, maxAttempts, null, onDiagnostic).first
 
     /** Recognition retains the verified connection; management reads metadata and releases it. */
     internal fun bindPlugin(
-        onEvent: (OcrPluginHostEvent) -> Unit = {},
-        onDiagnostic: (String) -> Unit = {},
+        onEvent: ((OcrPluginHostEvent) -> Unit)? = null,
+        onDiagnostic: ((String) -> Unit)? = null,
         deadlineElapsedMs: Long = SystemClock.elapsedRealtime() + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS,
         checkCurrent: () -> Unit = {},
     ): BoundOcrPlugin {
@@ -178,8 +178,8 @@ internal class OcrPluginHost(
     private fun probePlugin(
         retainConnection: Boolean,
         maxAttempts: Int,
-        onEvent: (OcrPluginHostEvent) -> Unit,
-        onDiagnostic: (String) -> Unit,
+        onEvent: ((OcrPluginHostEvent) -> Unit)?,
+        onDiagnostic: ((String) -> Unit)?,
         deadlineElapsedMs: Long = SystemClock.elapsedRealtime() + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS,
         checkCurrent: () -> Unit = {},
     ): Pair<OcrPluginDiscoveryReport, BoundOcrPlugin?> {
@@ -215,23 +215,23 @@ internal class OcrPluginHost(
             requireCurrent()
             attempts = attempt
             // Tag each existing callback at its source, including asynchronous Binder callbacks.
-            val diagnostic: (String) -> Unit = { message ->
-                onDiagnostic(message.substringBefore(' ') + " attempt=$attempt;" + message.substringAfter(' ', ""))
+            val diagnostic: ((String) -> Unit)? = onDiagnostic?.let { consumer ->
+                { message -> consumer(message.substringBefore(' ') + " attempt=$attempt;" + message.substringAfter(' ', "")) }
             }
-            onEvent(OcrPluginHostEvent(OcrPluginHostStage.DISCOVERY_STARTED, attempt))
+            onEvent?.invoke(OcrPluginHostEvent(OcrPluginHostStage.DISCOVERY_STARTED, attempt))
             var binding: OcrPluginBinding? = null
             var component: String? = null
             try {
                 val candidate = queryOcrService()
                 queryCompleted = true
                 if (candidate != null) candidates = 1
-                onEvent(
+                onEvent?.invoke(
                     OcrPluginHostEvent(
                         OcrPluginHostStage.CANDIDATES_FOUND, attempt,
                         detail = "candidateCount=${if (candidate == null) 0 else 1}"
                     )
                 )
-                diagnostic("OCR_DISCOVERY candidates=${if (candidate == null) 0 else 1}")
+                diagnostic?.invoke("OCR_DISCOVERY candidates=${if (candidate == null) 0 else 1}")
                 val service = candidate?.let { refreshServiceInfo(it, diagnostic) }
                     ?: throw OcrPluginException(
                         "未发现 Freedom OCR 服务",
@@ -242,7 +242,7 @@ internal class OcrPluginHost(
                 component = ComponentName(service.packageName, service.name).flattenToShortString()
                 serviceIneligibility(service)?.let { throw OcrPluginException(it.message, failureKind = it.kind) }
                 eligible = 1
-                onEvent(OcrPluginHostEvent(OcrPluginHostStage.BIND_STARTED, attempt, service.packageName, component))
+                onEvent?.invoke(OcrPluginHostEvent(OcrPluginHostStage.BIND_STARTED, attempt, service.packageName, component))
                 requireCurrent()
                 val connection = OcrPluginBinding(
                     appContext, service,
@@ -251,7 +251,7 @@ internal class OcrPluginHost(
                 )
                 binding = connection
                 requireCurrent()
-                onEvent(OcrPluginHostEvent(OcrPluginHostStage.BIND_CONNECTED, attempt, service.packageName, component))
+                onEvent?.invoke(OcrPluginHostEvent(OcrPluginHostStage.BIND_CONNECTED, attempt, service.packageName, component))
                 val proxy = connection.currentProxy()
                     ?: throw OcrPluginException("OCR Binder 在 PluginInfo 核验前失效", failureKind = OcrPluginFailureKind.BINDER_DIED)
                 val info = proxy.service.getInfo()
@@ -263,7 +263,7 @@ internal class OcrPluginHost(
                     throw OcrPluginException(it.description, failureKind = OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE)
                 }
                 val descriptor = InstalledOcrPlugin(service, info)
-                onEvent(
+                onEvent?.invoke(
                     OcrPluginHostEvent(
                         OcrPluginHostStage.PLUGIN_INFO_VERIFIED, attempt,
                         service.packageName, component, "engine=${info.engine};version=${info.versionName}"
@@ -279,8 +279,8 @@ internal class OcrPluginHost(
                 failureKind = error.toOcrPluginFailureKind()
                 val detail = error.message ?: error.javaClass.simpleName
                 failures += "${failureKind}：$detail"
-                diagnostic("OCR_SERVICE_CANDIDATE_REJECTED kind=$failureKind;component=${component.orEmpty()};type=${error.javaClass.simpleName}")
-                if (component != null) onEvent(
+                diagnostic?.invoke("OCR_SERVICE_CANDIDATE_REJECTED kind=$failureKind;component=${component.orEmpty()};type=${error.javaClass.simpleName}")
+                if (component != null) onEvent?.invoke(
                     OcrPluginHostEvent(
                         OcrPluginHostStage.BIND_REJECTED,
                         attempt, FREEDOM_OCR_PACKAGE, component, "${failureKind}：$detail"
@@ -317,22 +317,22 @@ internal class OcrPluginHost(
         plugin: BoundOcrPlugin,
         previousProxyGeneration: Long,
         timeoutMs: Long,
-        onDiagnostic: (String) -> Unit = {},
+        onDiagnostic: ((String) -> Unit)? = null,
     ): OcrBinderSnapshot? {
         val waitMs = minOf(timeoutMs, TimeUnit.SECONDS.toMillis(DISCOVERY_CONNECT_TIMEOUT_SECONDS))
         if (waitMs <= 0L || !plugin.isRegistrationCurrent()) return null
-        onDiagnostic("OCR_BINDER_RECONNECT_WAIT registrationGeneration=${plugin.registrationGeneration};previousProxyGeneration=$previousProxyGeneration;timeoutMs=$waitMs")
+        onDiagnostic?.invoke("OCR_BINDER_RECONNECT_WAIT registrationGeneration=${plugin.registrationGeneration};previousProxyGeneration=$previousProxyGeneration;timeoutMs=$waitMs")
         val proxy = plugin.awaitAutomaticReconnect(previousProxyGeneration, waitMs)
         if (proxy == null) {
-            onDiagnostic("OCR_BINDER_RECONNECT_END registrationGeneration=${plugin.registrationGeneration};result=TIMEOUT_OR_TERMINAL")
+            onDiagnostic?.invoke("OCR_BINDER_RECONNECT_END registrationGeneration=${plugin.registrationGeneration};result=TIMEOUT_OR_TERMINAL")
             return null
         }
         val failure = verifyCurrentProxy(plugin, proxy, onDiagnostic)
         if (failure != null) {
-            onDiagnostic("OCR_BINDER_RECONNECT_REJECTED registrationGeneration=${plugin.registrationGeneration};proxyGeneration=${proxy.proxyGeneration};failure=${failure.failureKind}")
+            onDiagnostic?.invoke("OCR_BINDER_RECONNECT_REJECTED registrationGeneration=${plugin.registrationGeneration};proxyGeneration=${proxy.proxyGeneration};failure=${failure.failureKind}")
             return null
         }
-        onDiagnostic("OCR_BINDER_RECONNECT_VERIFIED registrationGeneration=${proxy.registrationGeneration};proxyGeneration=${proxy.proxyGeneration}")
+        onDiagnostic?.invoke("OCR_BINDER_RECONNECT_VERIFIED registrationGeneration=${proxy.registrationGeneration};proxyGeneration=${proxy.proxyGeneration}")
         return proxy
     }
 
@@ -340,7 +340,7 @@ internal class OcrPluginHost(
     internal fun verifyCurrentProxy(
         plugin: BoundOcrPlugin,
         proxy: OcrBinderSnapshot,
-        onDiagnostic: (String) -> Unit = {},
+        onDiagnostic: ((String) -> Unit)? = null,
     ): OcrPluginException? {
         if (proxy.registrationGeneration != plugin.registrationGeneration || !plugin.isProxyCurrent(proxy)) {
             return OcrPluginException("OCR Binder 代理代次已退休", failureKind = OcrPluginFailureKind.BINDER_DIED)
@@ -399,7 +399,7 @@ internal class OcrPluginHost(
 
     private fun refreshServiceInfo(
         candidate: ServiceInfo,
-        onDiagnostic: (String) -> Unit = {},
+        onDiagnostic: ((String) -> Unit)? = null,
     ): ServiceInfo? {
         val component = ComponentName(candidate.packageName, candidate.name)
         return try {
@@ -411,7 +411,7 @@ internal class OcrPluginHost(
                 appContext.packageManager.getServiceInfo(component, PackageManager.MATCH_DISABLED_COMPONENTS)
             }
         } catch (error: Exception) {
-            onDiagnostic(
+            onDiagnostic?.invoke(
                 "OCR_SERVICE_INFO_REFRESH_FAILED component=${component.flattenToShortString()};" +
                     "type=${error.javaClass.simpleName};message=${error.message ?: "无异常消息"}"
             )
@@ -462,7 +462,7 @@ internal class OcrPluginHost(
     private fun inspectPluginCompatibility(
         serviceInfo: ServiceInfo,
         info: PluginInfo,
-        onDiagnostic: (String) -> Unit,
+        onDiagnostic: ((String) -> Unit)?,
     ): OcrCompatibilityIssue? {
         val capabilities = info.capabilities
         val metadata = buildMap<String, Any?> {
@@ -471,12 +471,14 @@ internal class OcrPluginHost(
             }
         }
         val issue = evaluateOcrCompatibility(info.engine, hostVersionCode, metadata)
-        val component = ComponentName(serviceInfo.packageName, serviceInfo.name).flattenToShortString()
-        val declared = metadata.containsKey(OcrPluginContract.CAPABILITY_PROTOCOL_VERSION)
-        if (issue != null) {
-            onDiagnostic("OCR_SERVICE_CANDIDATE_REJECTED kind=PROTOCOL_INCOMPATIBLE component=$component;reason=${issue.name};protocolDeclared=$declared;hostVersionCode=$hostVersionCode;pluginVersionCode=${info.versionCode}")
-        } else {
-            onDiagnostic("OCR_PLUGIN_COMPATIBILITY_VERIFIED component=$component;source=DECLARED;hostVersionCode=$hostVersionCode;pluginVersionCode=${info.versionCode}")
+        if (onDiagnostic != null) {
+            val component = ComponentName(serviceInfo.packageName, serviceInfo.name).flattenToShortString()
+            val declared = metadata.containsKey(OcrPluginContract.CAPABILITY_PROTOCOL_VERSION)
+            if (issue != null) {
+                onDiagnostic("OCR_SERVICE_CANDIDATE_REJECTED kind=PROTOCOL_INCOMPATIBLE component=$component;reason=${issue.name};protocolDeclared=$declared;hostVersionCode=$hostVersionCode;pluginVersionCode=${info.versionCode}")
+            } else {
+                onDiagnostic("OCR_PLUGIN_COMPATIBILITY_VERIFIED component=$component;source=DECLARED;hostVersionCode=$hostVersionCode;pluginVersionCode=${info.versionCode}")
+            }
         }
         return issue
     }
@@ -688,7 +690,7 @@ internal class OcrPluginBinding(
     context: Context,
     private val serviceInfo: ServiceInfo,
     private val connectTimeoutSeconds: Long = 8L,
-    private val onDiagnostic: (String) -> Unit = {},
+    private val onDiagnostic: ((String) -> Unit)? = null,
     private val deadlineElapsedMs: Long = Long.MAX_VALUE,
 ) : Closeable {
     private val appContext = context.applicationContext
@@ -726,19 +728,19 @@ internal class OcrPluginBinding(
                 binder: IBinder?
             ) {
                 if (name != component) {
-                    onDiagnostic("OCR_BIND_CALLBACK_REJECTED reason=UNTRUSTED_COMPONENT_OR_SIGNATURE;registrationGeneration=$registrationGeneration")
+                    onDiagnostic?.invoke("OCR_BIND_CALLBACK_REJECTED reason=UNTRUSTED_COMPONENT_OR_SIGNATURE;registrationGeneration=$registrationGeneration")
                     fail(OcrPluginUnavailableException("OCR 服务连接身份已变化", OcrPluginFailureKind.PERMISSION_DENIED))
                     return
                 }
                 if (binder == null) {
-                    onDiagnostic("OCR_BIND_CALLBACK_NULL component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
+                    onDiagnostic?.invoke("OCR_BIND_CALLBACK_NULL component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
                     fail(OcrPluginException("OCR 插件返回空 Binder：$component", failureKind = OcrPluginFailureKind.BINDER_DIED))
                     return
                 }
-                onDiagnostic("OCR_BIND_CALLBACK_CONNECTED component=${component.flattenToShortString()};alive=${binder.isBinderAlive};ping=DEFERRED_TO_BIND_WORKER;registrationGeneration=$registrationGeneration")
+                onDiagnostic?.invoke("OCR_BIND_CALLBACK_CONNECTED component=${component.flattenToShortString()};alive=${binder.isBinderAlive};ping=DEFERRED_TO_BIND_WORKER;registrationGeneration=$registrationGeneration")
                 val proxy = IOcrPlugin.Stub.asInterface(binder)
                 val recipient = IBinder.DeathRecipient {
-                    onDiagnostic("OCR_BINDER_DIED component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
+                    onDiagnostic?.invoke("OCR_BINDER_DIED component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
                     retireProxy(binder, "BINDER_DIED")
                 }
                 try {
@@ -767,7 +769,7 @@ internal class OcrPluginBinding(
                     return
                 }
                 retired.second?.let { runCatching { retired.first?.unlinkToDeath(it, 0) } }
-                onDiagnostic("OCR_BINDER_CONNECTED component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration;proxyGeneration=$proxyGeneration")
+                onDiagnostic?.invoke("OCR_BINDER_CONNECTED component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration;proxyGeneration=$proxyGeneration")
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
@@ -775,17 +777,17 @@ internal class OcrPluginBinding(
                     fail(OcrPluginException("OCR 服务断开回调组件不匹配：$name", failureKind = OcrPluginFailureKind.PERMISSION_DENIED))
                     return
                 }
-                onDiagnostic("OCR_BIND_CALLBACK_DISCONNECTED component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
+                onDiagnostic?.invoke("OCR_BIND_CALLBACK_DISCONNECTED component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
                 retireProxy(null, "SERVICE_DISCONNECTED")
             }
 
             override fun onBindingDied(name: ComponentName?) {
-                onDiagnostic("OCR_BIND_CALLBACK_DIED component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
+                onDiagnostic?.invoke("OCR_BIND_CALLBACK_DIED component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
                 fail(OcrPluginException("OCR 插件绑定失效：$component", failureKind = OcrPluginFailureKind.BINDER_DIED))
             }
 
             override fun onNullBinding(name: ComponentName?) {
-                onDiagnostic("OCR_BIND_CALLBACK_NULL_BINDING component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
+                onDiagnostic?.invoke("OCR_BIND_CALLBACK_NULL_BINDING component=${component.flattenToShortString()};registrationGeneration=$registrationGeneration")
                 fail(OcrPluginException("OCR 插件返回空服务绑定：$component", failureKind = OcrPluginFailureKind.BIND_REJECTED))
             }
         }
@@ -794,11 +796,11 @@ internal class OcrPluginBinding(
             runCatching { appContext.unbindService(connection) }
                 .onSuccess {
                     runCatching {
-                        onDiagnostic("OCR_BIND_UNBIND registrationGeneration=$registrationGeneration;success=true")
+                        onDiagnostic?.invoke("OCR_BIND_UNBIND registrationGeneration=$registrationGeneration;success=true")
                     }
                 }.onFailure { failure ->
                     runCatching {
-                        onDiagnostic("OCR_BIND_UNBIND registrationGeneration=$registrationGeneration;success=false;type=${failure.javaClass.simpleName};message=${failure.message ?: "NONE"}")
+                        onDiagnostic?.invoke("OCR_BIND_UNBIND registrationGeneration=$registrationGeneration;success=false;type=${failure.javaClass.simpleName};message=${failure.message ?: "NONE"}")
                     }
                 }
         }
@@ -807,13 +809,15 @@ internal class OcrPluginBinding(
         // has already identified the service. The action is retained because OcrPluginService.onBind
         // uses it to select the Freedom v1 AIDL Binder.
         val intent = Intent(OcrPluginContract.ACTION_OCR).setComponent(component)
-        val appInfo = serviceInfo.applicationInfo
-        val serviceFacts = "component=${component.flattenToShortString()};exported=${serviceInfo.exported};" +
-            "serviceEnabled=${serviceInfo.enabled};packageEnabled=${appInfo.enabled};" +
-            "permission=${serviceInfo.permission ?: "NONE"};uid=${appInfo.uid};process=${serviceInfo.processName ?: "DEFAULT"};" +
-            "stopped=${appInfo.flags and ApplicationInfo.FLAG_STOPPED != 0};" +
-            "versionCode=${packageRevision.versionCode};lastUpdateTime=${packageRevision.lastUpdateTime};registrationGeneration=$registrationGeneration"
-        onDiagnostic("OCR_BIND_ATTEMPT $serviceFacts")
+        fun serviceFacts(): String {
+            val appInfo = serviceInfo.applicationInfo
+            return "component=${component.flattenToShortString()};exported=${serviceInfo.exported};" +
+                "serviceEnabled=${serviceInfo.enabled};packageEnabled=${appInfo.enabled};" +
+                "permission=${serviceInfo.permission ?: "NONE"};uid=${appInfo.uid};process=${serviceInfo.processName ?: "DEFAULT"};" +
+                "stopped=${appInfo.flags and ApplicationInfo.FLAG_STOPPED != 0};" +
+                "versionCode=${packageRevision.versionCode};lastUpdateTime=${packageRevision.lastUpdateTime};registrationGeneration=$registrationGeneration"
+        }
+        onDiagnostic?.invoke("OCR_BIND_ATTEMPT ${serviceFacts()}")
         registration.initialize(::close) {
             if (SystemClock.elapsedRealtime() >= deadlineElapsedMs) {
                 throw OcrPluginException("OCR 连接请求期限已到", failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
@@ -822,21 +826,21 @@ internal class OcrPluginBinding(
                 appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
             } catch (error: SecurityException) {
                 throw OcrPluginUnavailableException(
-                    "Android 拒绝 OCR Service 绑定（SecurityException）：$serviceFacts；${error.message ?: "无异常消息"}",
+                    "Android 拒绝 OCR Service 绑定（SecurityException）：${serviceFacts()}；${error.message ?: "无异常消息"}",
                     failureKind = OcrPluginFailureKind.PERMISSION_DENIED,
                     cause = error,
                 )
             } catch (error: Exception) {
                 throw OcrPluginException(
-                    "调用 bindService 异常：$serviceFacts；${error.javaClass.simpleName}:${error.message ?: "无异常消息"}",
+                    "调用 bindService 异常：${serviceFacts()}；${error.javaClass.simpleName}:${error.message ?: "无异常消息"}",
                     error,
                     OcrPluginFailureKind.BIND_REJECTED,
                 )
             }
-            onDiagnostic("OCR_BIND_RESULT component=${component.flattenToShortString()};accepted=$accepted;registrationGeneration=$registrationGeneration")
+            onDiagnostic?.invoke("OCR_BIND_RESULT component=${component.flattenToShortString()};accepted=$accepted;registrationGeneration=$registrationGeneration")
             if (!accepted) {
                 throw OcrPluginUnavailableException(
-                    "Android bindService 返回 false；$serviceFacts；检查服务是否仍启用、组件名是否有效及插件 APK 是否刚更新",
+                    "Android bindService 返回 false；${serviceFacts()}；检查服务是否仍启用、组件名是否有效及插件 APK 是否刚更新",
                     failureKind = OcrPluginFailureKind.BIND_REJECTED,
                 )
             }
@@ -846,7 +850,7 @@ internal class OcrPluginBinding(
                 val kind = if (SystemClock.elapsedRealtime() >= deadlineElapsedMs || waitMs == 0L)
                     OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT else OcrPluginFailureKind.BIND_TIMEOUT
                 throw OcrPluginException(
-                    "bindService 已接受，但 onServiceConnected 在 ${waitMs}ms 内未到达；$serviceFacts",
+                    "bindService 已接受，但 onServiceConnected 在 ${waitMs}ms 内未到达；${serviceFacts()}",
                     failureKind = kind,
                 )
             }
@@ -972,7 +976,7 @@ internal class OcrPluginBinding(
             binder to recipient
         }
         retired.second?.let { runCatching { retired.first.unlinkToDeath(it, 0) } }
-        onDiagnostic("OCR_BINDER_PROXY_RETIRED registrationGeneration=$registrationGeneration;proxyGeneration=$proxyGeneration;reason=$reason")
+        onDiagnostic?.invoke("OCR_BINDER_PROXY_RETIRED registrationGeneration=$registrationGeneration;proxyGeneration=$proxyGeneration;reason=$reason")
     }
 
     /** Terminal callback failures retire the registration, not just its Binder proxy. */

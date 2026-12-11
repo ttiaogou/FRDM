@@ -388,13 +388,22 @@ class OcrHostContractTest {
         assertFalse(state.transition(OcrLifecycleState.OCR_SUCCESS, "r2", packageName = "p", reason = "late"))
         assertEquals(OcrLifecycleState.OCR_TIMEOUT, state.current())
 
-        val bindingTimeout = OcrLifecycleStateMachine()
+        var silentClockReads = 0
+        val bindingTimeout = OcrLifecycleStateMachine({ silentClockReads++; 20L })
         assertTrue(bindingTimeout.transition(OcrLifecycleState.DISCOVERING, "r3", reason = "start"))
         assertTrue(bindingTimeout.transition(OcrLifecycleState.BINDING, "r3", reason = "bind"))
         assertTrue(bindingTimeout.transition(OcrLifecycleState.OCR_TIMEOUT, "r3", reason = "deadline"))
         assertFalse(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY, "r3", reason = "late bind"))
         assertTrue(bindingTimeout.transition(OcrLifecycleState.DISCOVERING, "r4", reason = "new request"))
         assertTrue(bindingTimeout.transition(OcrLifecycleState.SERVICE_READY, "r4", reason = "rediscovered"))
+        assertEquals(0, silentClockReads)
+        assertEquals(OcrLifecycleState.SERVICE_READY, bindingTimeout.current())
+        val resumedReports = mutableListOf<OcrLifecycleTransition>()
+        assertTrue(bindingTimeout.transition(OcrLifecycleState.OCR_RUNNING, "r4", reason = "recognize",
+            report = resumedReports::add))
+        assertEquals(1, silentClockReads)
+        assertEquals(6L, resumedReports.single().sequence)
+        assertEquals(OcrLifecycleState.OCR_RUNNING, resumedReports.single().current)
     }
 
     @Test
