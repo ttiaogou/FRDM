@@ -36,11 +36,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        observation = try {
-            Observation.forProcess(File(filesDir, "observation"))
-        } catch (_: Exception) {
-            null
-        }
+        observation = (application as FreedomApplication).observationOwner
         choosingExportPath = savedInstanceState?.getBoolean("choosing_export_path") == true
         awaitingOverlayPermission = savedInstanceState?.getBoolean("awaiting_overlay_permission") == true
         acceptOverlayAction(intent)

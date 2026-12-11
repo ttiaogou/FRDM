@@ -697,7 +697,8 @@ def observation(root):
                  if "com.freedom.observation" in path.read_text(encoding="utf-8")]
     assert set(connected) == {"app/src/main/java/com/freedom/MainActivity.kt", "app/src/main/java/com/freedom/FreedomApplication.kt"}, f"Observation host access spread: {connected}"
     activity = (root / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
-    assert "ACTION_CREATE_DOCUMENT" in activity and "Observation.forProcess(" in activity
+    assert "ACTION_CREATE_DOCUMENT" in activity and "observation = (application as FreedomApplication).observationOwner" in activity
+    assert "Observation.forProcess(" not in activity, "Activity must not initialize an independent observation session"
     assert "setDefaultUncaughtExceptionHandler" in api_text and "previous.uncaughtException(" in api_text
     assert "setDefaultUncaughtExceptionHandler" not in activity and "observation.close()" not in activity, "Observation lifetime must not belong to Activity"
     assert "implementation project(':observation')" in (root / "app/build.gradle").read_text(encoding="utf-8")
@@ -705,6 +706,16 @@ def observation(root):
     # The OCR sink also submits a local variable named record. Check the
     # actual runtime and accessibility listener regions, not a whole-host hit.
     host_code = code_without_comments(host)
+    assert host_code.count("Observation.forProcess(") == 1, "Report callbacks must not recreate the observation owner"
+    for connection in (
+        "OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong(), observationOwner?.let",
+        "AiModelSystem.forProcess(this, observationOwner?.let",
+        "ConversationData.forProcess(this, observationOwner?.let",
+        "if (source == null) TextInput(runtimeImpl)",
+        "target,\n            observationOwner?.let",
+        "val observation = observationOwner ?: return",
+    ):
+        assert connection in host_code, f"Missing optional observation consumer: {connection}"
     runtime_parts = host_code.split("runtimeImpl.installObservationSink {", 1)
     assert len(runtime_parts) == 2, "Missing runtime fact sink"
     diagnostic_parts = runtime_parts[1].split("AccessibilityAccess.installDiagnosticSink {", 1)

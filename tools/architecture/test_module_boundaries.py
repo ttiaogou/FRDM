@@ -734,6 +734,11 @@ class ModuleBoundariesTest(unittest.TestCase):
         host = self.root / verify.RUNTIME_HOST
         original = host.read_text(encoding="utf-8")
         for before, after in (
+            ("AiModelSystem.forProcess(this, observationOwner?.let", "AiModelSystem.forProcess(this, requireNotNull(observationOwner).let"),
+            ("ConversationData.forProcess(this, observationOwner?.let", "ConversationData.forProcess(this, requireNotNull(observationOwner).let"),
+            ("if (source == null) TextInput(runtimeImpl)", "if (source == null) error(\"missing observation\")"),
+            ("target,\n            observationOwner?.let", "target,\n            requireNotNull(observationOwner).let"),
+            ("val observation = observationOwner ?: return", "val observation = requireNotNull(observationOwner)"),
             ("val record = ObservationRecord.fromRuntime(", "val record = removedRuntimeMapping("),
             ("source.submit(record, fact.faultContext", "source.removedSubmit(record, fact.faultContext"),
             ("ObservationRecord.fromAccessibility(", "removedAccessibilityMapping("),
@@ -745,6 +750,14 @@ class ModuleBoundariesTest(unittest.TestCase):
             with self.subTest(removed=before), self.assertRaises(AssertionError):
                 verify.observation(self.root)
         host.write_text(original, encoding="utf-8")
+        activity = self.root / "app/src/main/java/com/freedom/MainActivity.kt"
+        original_activity = activity.read_text(encoding="utf-8")
+        activity.write_text(original_activity.replace(
+            "observation = (application as FreedomApplication).observationOwner",
+            "observation = Observation.forProcess(File(filesDir, \"observation\"))", 1), encoding="utf-8")
+        with self.assertRaises(AssertionError):
+            verify.observation(self.root)
+        activity.write_text(original_activity, encoding="utf-8")
         event = self.root / "observation/event/ObservationEvent.kt"
         event.write_text(event.read_text(encoding="utf-8") +
                          "\nimport com.freedom.runtime.api.RuntimeFact\n", encoding="utf-8")

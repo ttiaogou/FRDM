@@ -16,10 +16,13 @@ import com.freedom.observation.api.ObservationFaultRequest
 import com.freedom.accessibility.api.NodeSnapshot
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.ai.api.AiModelSystem
+import com.freedom.ai.api.AiFact
 import com.freedom.ai.api.AiConfiguration
 import com.freedom.conversation.api.ConversationData
+import com.freedom.conversation.api.DataFact
 import com.freedom.input.api.TextInput
 import com.freedom.transactions.message.MessageTarget
+import com.freedom.transactions.message.MessageFact
 import com.freedom.transactions.message.MessageTransaction
 import com.freedom.transactions.message.createMessageTransaction
 import com.freedom.transactions.message.MessageRequest
@@ -49,13 +52,22 @@ import java.io.File
 
 /** Composition only: starts before either the Activity or the system accessibility service. */
 class FreedomApplication : Application() {
+    /** The process composition uses one actual optional observation instance. */
+    internal val observationOwner: Observation? by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        try {
+            Observation.forProcess(File(filesDir, "observation"))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     internal fun reportFloating(
         event: String,
         success: Boolean,
         reason: String
     ) {
         runCatching {
-            Observation.forProcess(File(filesDir, "observation"))?.submit(
+            observationOwner?.submit(
                 ObservationRecord.fromFloating(event, success, reason), runtimeHandoff = true
             )
         }
@@ -70,8 +82,7 @@ class FreedomApplication : Application() {
     internal fun prepareOcrAtStartup(activity: Activity) = ocrOwner.startBackgroundPreflight(activity)
 
     private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        val observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
-        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong(), observation?.let { source ->
+        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong(), observationOwner?.let { source ->
             { event: OcrDiagnosticEvent ->
                 runCatching {
                     val occurredAt = System.nanoTime()
@@ -88,43 +99,49 @@ class FreedomApplication : Application() {
     internal val aiModel: AiConfiguration get() = aiOwner
 
     private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        AiModelSystem.forProcess(this) { fact ->
-            val observation = Observation.forProcess(File(filesDir, "observation"))
-            val record = ObservationRecord.fromAi(
-                code = fact.code, provider = fact.provider?.name, attempt = fact.attempt,
-                elapsedMs = fact.attributes["elapsedMs"],
-                correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
-                faultConfirmed = fact.faultConfirmed
-            ).inRound(fact.diagnosticScope)
-            if (observation != null) ObservationRecord.groupedObservationFields(record, fact.attributes.entries.map { ObservationRecord.diagnosticKey(it.key) to it.value })
-                .forEach { observation.submit(it, runtimeHandoff = true) }
-        }
+        AiModelSystem.forProcess(this, observationOwner?.let { source ->
+            { fact: AiFact ->
+                val record = ObservationRecord.fromAi(
+                    code = fact.code, provider = fact.provider?.name, attempt = fact.attempt,
+                    elapsedMs = fact.attributes["elapsedMs"],
+                    correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
+                    faultConfirmed = fact.faultConfirmed
+                ).inRound(fact.diagnosticScope)
+                ObservationRecord.groupedObservationFields(record,
+                    fact.attributes.entries.map { ObservationRecord.diagnosticKey(it.key) to it.value })
+                    .forEach { source.submit(it, runtimeHandoff = true) }
+            }
+        })
     }
 
     /** Process-owned conversation storage. Observation consumes facts only. */
     private val conversationData: ConversationData by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        ConversationData.forProcess(this) { fact ->
-            val observation = Observation.forProcess(File(filesDir, "observation"))
-            observation?.submit(
-                ObservationRecord.fromStorage(
-                    kind = fact.kind.name,
-                    correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.dispatchDigest),
-                    faultConfirmed = fact.faultConfirmed
-                ), runtimeHandoff = true
-            )
-        }
+        ConversationData.forProcess(this, observationOwner?.let { source ->
+            { fact: DataFact ->
+                source.submit(
+                    ObservationRecord.fromStorage(
+                        kind = fact.kind.name,
+                        correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.dispatchDigest),
+                        faultConfirmed = fact.faultConfirmed
+                    ), runtimeHandoff = true
+                )
+                Unit
+            }
+        })
     }
 
     private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        TextInput(runtimeImpl,
+        val source = observationOwner
+        if (source == null) TextInput(runtimeImpl)
+        else TextInput(runtimeImpl,
             onStarted = { scope, requestId, expectedLength ->
-                Observation.forProcess(File(filesDir, "observation"))?.submit(
+                source.submit(
                     ObservationRecord.fromInput(scope, requestId, expectedLength, 0, 0, false, started = true),
                     runtimeHandoff = true
                 )
             },
             onSegmentConfirmed = { scope, requestId, expectedLength, confirmedLength, attempted ->
-                Observation.forProcess(File(filesDir, "observation"))?.submit(
+                source.submit(
                     ObservationRecord.fromInput(scope, requestId, expectedLength, confirmedLength, attempted, false),
                     runtimeHandoff = true
                 )
@@ -133,7 +150,7 @@ class FreedomApplication : Application() {
                 val occurredAt = System.nanoTime()
                 val record = ObservationRecord.fromInput(scope, requestId, expectedLength, result.confirmedUtf16Length,
                     result.attemptedSegments, result.lastWriteUnverified, result.status.name, result.faultConfirmed)
-                Observation.forProcess(File(filesDir, "observation"))?.submit(
+                source.submit(
                     record, occurredAtNanos = occurredAt, runtimeHandoff = true
                 )
             })
@@ -141,21 +158,26 @@ class FreedomApplication : Application() {
 
     /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
     private fun messageTransaction(target: MessageTarget): MessageTransaction =
-        createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->
-            val source = Observation.forProcess(File(filesDir, "observation"))
-            source?.submit(
-                ObservationRecord.fromMessage(
-                    outcome = fact.outcome?.name, reason = fact.reason,
-                    correlation = ObservationCorrelation(
-                        runId = "run-" + fact.generation, generation = fact.generation, taskId = fact.taskDigest,
-                        transactionId = fact.transactionId, pageIdentity = fact.pageVersion?.let { "page-" + it },
-                        windowIdentity = fact.windowId?.let { "window-" + it }
-                    ),
-                    framePhase = fact.framePhase, frameAttempt = fact.frameAttempt,
-                    receiptSample = fact.receiptSample, rowIndex = fact.rowIndex
-                ).inRound(fact.diagnosticScope), runtimeHandoff = true
-            )
-        }
+        createMessageTransaction(
+            runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target,
+            observationOwner?.let { source ->
+                { fact: MessageFact ->
+                    source.submit(
+                        ObservationRecord.fromMessage(
+                            outcome = fact.outcome?.name, reason = fact.reason,
+                            correlation = ObservationCorrelation(
+                                runId = "run-" + fact.generation, generation = fact.generation, taskId = fact.taskDigest,
+                                transactionId = fact.transactionId, pageIdentity = fact.pageVersion?.let { "page-" + it },
+                                windowIdentity = fact.windowId?.let { "window-" + it }
+                            ),
+                            framePhase = fact.framePhase, frameAttempt = fact.frameAttempt,
+                            receiptSample = fact.receiptSample, rowIndex = fact.rowIndex
+                        ).inRound(fact.diagnosticScope), runtimeHandoff = true
+                    )
+                    Unit
+                }
+            }
+        )
 
     /** Called only by an admitted main business, never starts a task by itself. */
     private fun conversationTransaction(
@@ -181,11 +203,7 @@ class FreedomApplication : Application() {
             val engine = AndroidGestureSystem.create(service, runtimeImpl.gestureGuard(connectionGeneration))
             runtimeImpl.bindGestureHost(connectionGeneration, engine)
         }
-        val observation = try {
-            Observation.forProcess(File(filesDir, "observation"))
-        } catch (_: Exception) {
-            null
-        } ?: return
+        val observation = observationOwner ?: return
         // Only the process host knows observation. Do not install empty report consumers.
         observation.installSceneSource(nodeReader = { _, _ ->
             platform.readFaultNodes().toObservationScene()

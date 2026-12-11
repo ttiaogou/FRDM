@@ -186,7 +186,7 @@ def retire(root):
 
     activity = "app/src/main/java/com/freedom/MainActivity.kt"
     replace_span(root, activity, "    private var observation:", "    @Volatile private var foregroundResumed")
-    replace_span(root, activity, "        observation = try",
+    replace_span(root, activity, "        observation = (application as FreedomApplication).observationOwner",
                  '        awaitingOverlayPermission = savedInstanceState?.getBoolean("awaiting_overlay_permission") == true')
     edit(root, activity, "            onExport = ::exportObservation,\n", "")
     replace_span(root, activity, "            onUiEvent = { event, success, detail ->",
@@ -234,7 +234,7 @@ def retire(root):
                 lambda line: 'name="freedom_floating_export_' in line)
 
     app = "app/src/main/java/com/freedom/FreedomApplication.kt"
-    replace_span(root, app, "    internal fun reportFloating(", "    private lateinit var runtimeImpl:")
+    replace_span(root, app, "    /** The process composition uses one actual optional observation instance. */", "    private lateinit var runtimeImpl:")
     replace_span(root, app, "    private val ocrOwner: OcrManager", "    /** One process-owned AI boundary;",
                  "    private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {\n"
                  "        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong())\n"
@@ -250,12 +250,12 @@ def retire(root):
     replace_span(root, app, "    private val textInput", "    /** A transaction instance per selected conversation.",
                  "    private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TextInput(runtimeImpl) }\n\n")
     replace_span(root, app,
-                 "        createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->",
+                 "        createMessageTransaction(\n",
                  "    /** Called only by an admitted main business,",
                  "        createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target)\n\n")
     app_path = root / app
     source = app_path.read_text(encoding="utf-8")
-    anchor = "        val observation = try"
+    anchor = "        val observation = observationOwner ?: return"
     assert source.count(anchor) == 1
     app_path.write_text(source[:source.index(anchor)].rstrip() + "\n    }\n}\n", encoding="utf-8")
     strip_lines(root, app, lambda line:
@@ -271,7 +271,9 @@ def retire(root):
                                  "import com.freedom.accessibility.api.ScreenBounds",
                                  "import com.freedom.runtime.api.PageSnapshot",
                                  "import com.freedom.runtime.api.RuntimeFactKind",
-                                 "import com.freedom.ocr.OcrDiagnosticEvent")))
+                                 "import com.freedom.ocr.OcrDiagnosticEvent",
+                                 "import com.freedom.ai.api.AiFact", "import com.freedom.conversation.api.DataFact",
+                                 "import com.freedom.transactions.message.MessageFact")))
 
     edit(root, app, "Process-owned OCR manager and one diagnostic listener", "Process-owned OCR manager")
     edit(root, app, "Process-owned conversation storage. Observation consumes facts only.", "Process-owned conversation storage.")
