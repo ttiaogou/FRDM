@@ -181,6 +181,8 @@ class DynamicReadingTest {
         val requests = mutableListOf<GestureIntentRequest>()
         var swipeStatus = GestureStatus.COMPLETED
         var rejectSwipe = false
+        var invalidateDuringCapture = false
+        var captureCalls = 0
         lateinit var child: DynamicReadingTransaction
         lateinit var auth: ChildAuthorization
         val runtime = Proxy.newProxyInstance(PublicRuntime::class.java.classLoader, arrayOf(PublicRuntime::class.java)) { _, method, args ->
@@ -249,7 +251,9 @@ class DynamicReadingTest {
                     when (method.name) {
                         "isPageCurrent" -> active && args[0] === auth && args[1] === evidence
                         "capturePage" -> {
+                            captureCalls++
                             now += captureDelay
+                            if (invalidateDuringCapture) evidence = null
                             AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                         }
                         else -> error("Unexpected capture call")
@@ -515,6 +519,28 @@ class DynamicReadingTest {
         check(h.now > 60_000L && h.outcome == null && h.requests.size == 1)
         h.now += 60_000L
         h.advance()
+        check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        check(h.requests.size == 2)
+    }
+
+    @Test fun detachedReadingPreparationSurvivesContentInvalidationWithoutAuthorizingOldPage() {
+        val h = DetailHarness("detail-many", captureDelay = 60_001L)
+        h.advance()
+        h.invalidateDuringCapture = true
+        h.advance()
+        check(h.captureCalls > 0 && h.requests.size == 1 && h.outcome == null)
+        val prepared = h.captureCalls
+
+        // An unknown surface cannot use the prepared plan to issue an action.
+        h.foreignPage = true
+        h.advance()
+        check(h.requests.size == 1 && h.captureCalls == prepared && h.outcome == null)
+
+        // A fresh owned detail may use that same visit's existing preparation.
+        h.foreignPage = false
+        h.now += 60_000L
+        h.advance()
+        check(h.captureCalls == prepared)
         check(h.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
         check(h.requests.size == 2)
     }

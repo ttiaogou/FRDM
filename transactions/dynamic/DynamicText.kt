@@ -80,9 +80,8 @@ internal class DynamicText(
                             correlationId = "dynamic-${page.generation.value}-${page.version}",
                             diagnosticScope = auth.diagnosticWaitScope
                         )
-                        if (reader.isPageCurrent(auth, page) && elapsedMs() < deadline) {
-                            if (lines.isNotEmpty()) add(lines.sumOf { line -> characters(line.text) })
-                        }
+                        if (elapsedMs() < deadline && lines.isNotEmpty())
+                            add(lines.sumOf { line -> characters(line.text) })
                     }
                 } catch (failure: Exception) {
                     val reason = when (failure) {

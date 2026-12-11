@@ -1,5 +1,12 @@
 # Main 检查点
 
+## R03-01 关联 R03-04｜动态内容准备与页面动作条件分离（候选子项 / CI_PENDING / 未闭合）
+
+- Main 5e50058895187de3402cc553ba4262ae266146c0；候选基线 91832d1c5403856e343c2e6640a6ba5603951e69 CI48681577347 success；完整保留并行提交的准备阶段证据复用及独立采样保护。源码事实：DynamicText.count 在 capturePage 已成功交付独立像素后，以原页 isPageCurrent 拒绝识别结果；DynamicReadingTransaction.plan 又在内容准备后以原页当前性拒绝计划，导致同一已进入子事务重复准备。原 execute 已先确认当前页、归属结构及 entered，后续 submit 仍重新校验当前页、授权及统一物理执行。
+- Q01 退役只读计算及准备阶段错误前置，不补偿；Q02 已采像素识别由OCR负责，阅读计划由所属事务负责，动作有效性由原执行链负责；Q03 原页变化仅限制依赖该页的后续操作，不撤销已取得事实；Q04 取消识别结果接收及本次计划建立的原页动作有效性前置，保留原预算、有效子授权及下一步当前页确认；Q05 不增依赖、不让公共层解释业务；Q06 计划仍由原子事务所有者写入，撤权后不建立；Q07 原截图失败、OCR失败及时间上限报告和处理不改；Q08 本消费路径有回归，完整局部证据消费仍未闭合；Q09 复用原计划、原授权、原页面校验；Q10 无新增预留能力；Q11 不新增生产缓存、字段、重试、定时器或旁路，移动现有计划后判断至依赖页面的步骤之前，删除识别结果的重复原页限制。
+- B03新增 detachedReadingPreparationSurvivesContentInvalidationWithoutAuthorizingOldPage：现有平台替身模拟内容准备期间原证据失效、未知结构无动作、重新确认所属详情后不重复准备、实际返回闭环；原准备时间不计入批准阅读间隔等测试保留。新增测试使用拒绝截图替身验证原生数据/局部缺失时的准备路径，并未直接验证真机截图成功后的 OCR 异步链。原阅读计划算法、参数、内容采集预算、当前页识别及动作门禁不变。全局版本限制尚存：业务定位与最终派发之间的异步间隔仍缺独立目标复核；不擅自删除，不核销 R03-01 或 R03-04；设备 NOT_RUN，不合入 Main。
+
+
 ## R03-01/R03-03 关联候选｜现有页面结构证明的消费复用（CI_PENDING / 未闭合）
 
 - Main 5e50058895187de3402cc553ba4262ae266146c0；前候选 284dec46cb82e943fd7b048e06b1d316d16e83ca CI48679871708 success。结构识别证据：ConversationTransaction 使用 sourceMatches、locateSelectedRow、PageTree 内节点身份、可用性及触控区域；ProfileTransaction 使用 origin、avatar、profileSurface/profileId；PersonalDynamicTransaction 使用 profileShell/tab；DynamicReadingTransaction 使用 sourceMatches/locateRegions；各自负责目标。物理执行端 GestureIntent 仅持有坐标区域，PublicRuntimeImpl.actionGuardRejectionLocked 与 WindowQuery.validateActionWindow 复核授权、窗口、遮挡及修订，不能证明相同窗口同一坐标仍属于原业务目标。普通内容事件不证明目标变化；但删除全局修订条件而不复核目标亦不能证明目标未变。此项继续登记，不引入第二套业务识别/安全机制，不解除现有写权断言。

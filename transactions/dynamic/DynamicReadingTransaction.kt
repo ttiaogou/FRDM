@@ -235,7 +235,12 @@ internal class DynamicReadingTransaction(
             returnRequested = true
             return finish(auth)
         }
-        if (phase == null && !plan(auth, page, surface)) return null
+        if (phase == null) {
+            if (!plan(auth, page, surface)) return null
+            // Preparation consumes detached facts. Subsequent page-dependent steps
+            // still require a current owned surface, not the pre-OCR page.
+            if (!runtime.isPageCurrent(auth, page)) return null
+        }
         val now = clock()
         if (phase != surface.kind) {
             if (now < deadline) return 250L
@@ -294,7 +299,7 @@ internal class DynamicReadingTransaction(
         val (body, comments) = text.count(auth, page, surface.body, surface.comments) { reason ->
             runtime.reportPageFact(auth, reason, faultConfirmed = false)
         }
-        if (!active(auth) || !runtime.isPageCurrent(auth, page)) return false
+        if (!active(auth)) return false
         // The approved reading interval starts after content preparation, not before OCR.
         val start = clock()
         val richness = ReadingPolicy.assess(ReadingContent(body, comments, surface.images, surface.commentCount, surface.likes))

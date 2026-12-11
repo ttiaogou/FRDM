@@ -682,6 +682,7 @@
         "richImageOpensCommentOnceAndReturnsDirectlyFromOverlay",
         "commentImageMismatchReturnsWithoutReadingOrWaitingForOldIndex",
         "ocrPreparationDoesNotConsumeApprovedReadingInterval",
+        "detachedReadingPreparationSurvivesContentInvalidationWithoutAuthorizingOldPage",
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",
         "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
         "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime",
