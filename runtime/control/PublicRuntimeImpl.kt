@@ -24,6 +24,8 @@ class PublicRuntimeImpl(
     private var observationSink: ((RuntimeFact) -> Unit)? = null
     private val factIssuer = Any()
     private val businesses = LinkedHashMap<String, RuntimeBusiness>()
+    // Temporary, restrictive run selection. All registered page recognizers still participate.
+    private var scopedBusinessId: String? = null
     private val worker = ScheduledThreadPoolExecutor(1).apply {
         removeOnCancelPolicy = true
         setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
@@ -384,23 +386,31 @@ class PublicRuntimeImpl(
             ActionResult.Rejected(reason)
         }
 
-    override fun start(): RuntimeGeneration =
-        synchronized(lock) {
-            check(!closed) { "Runtime is closed" }
-            if (!running) {
-                running = true
-                indicator = RunIndicator.WAITING
-                generation++
-                invalidateLocked()
-                clearOwnershipLocked()
-                platform = null
-                retry = 0
-                lastUnavailable = null
-                factLocked(RuntimeFactKind.STARTED)
-                scheduleLocked(0)
-            }
-            RuntimeGeneration(generation)
+    override fun start(): RuntimeGeneration = synchronized(lock) { startLocked(null) }
+
+    /** Test branch only: explicit host request, never switch the scope of a running generation. */
+    fun startScoped(businessId: String): RuntimeGeneration? = synchronized(lock) {
+        if (closed || running || businessId !in businesses) return@synchronized null
+        startLocked(businessId)
+    }
+
+    private fun startLocked(scope: String?): RuntimeGeneration {
+        check(!closed) { "Runtime is closed" }
+        if (!running) {
+            scopedBusinessId = scope
+            running = true
+            indicator = RunIndicator.WAITING
+            generation++
+            invalidateLocked()
+            clearOwnershipLocked()
+            platform = null
+            retry = 0
+            lastUnavailable = null
+            factLocked(RuntimeFactKind.STARTED, reason = "SCOPED_TEST_RUN".takeIf { scope != null })
+            scheduleLocked(0)
         }
+        return RuntimeGeneration(generation)
+    }
 
     override fun stop() = synchronized(lock) { stopLocked("USER_STOP") }
 
@@ -412,6 +422,7 @@ class PublicRuntimeImpl(
         // alone releases the occupied slot after actual completion.
         capturing?.result?.complete(AccessibilityReadResult.Rejected(ReadRejection.STALE))
         clearOwnershipLocked(reason)
+        scopedBusinessId = null
         invalidateLocked()
         generation++
         platform = null
@@ -1428,10 +1439,12 @@ class PublicRuntimeImpl(
                     }
                     return Admission.Rejected(Admission.Reason.BUSINESS_REJECTED)
                 }
-                if (selected == null || (id != null && selected.id != id))
+                if (selected == null || (id != null && selected.id != id) ||
+                    scopedBusinessId?.let { it != selected.id } == true)
                     return rejectAdmission(Admission.Reason.BUSINESS_REJECTED, currentPage)
                 val next = OperationLease(selected.id, currentPage.generation, UUID.randomUUID().toString()).also {
                     it.factIssuer = factIssuer
+                    it.scopedRun = scopedBusinessId != null
                 }
                 lease = next
                 factLocked(RuntimeFactKind.ADMISSION, owner = next, evidence = currentPage)
@@ -1476,6 +1489,7 @@ class PublicRuntimeImpl(
                 parent.businessId, UUID.randomUUID().toString(), parent.rootTaskId
             )
             authorization.factIssuer = factIssuer
+            authorization.scopedRun = scopedBusinessId != null
             val textBefore = needsPageTextLocked()
             children.add(ChildFrame(authorization, child, onResult))
             factLocked(RuntimeFactKind.CHILD_AUTHORIZED, owner = authorization)
