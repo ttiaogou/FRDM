@@ -44,6 +44,11 @@ import com.freedom.observation.event.ObservationCycle
 import com.freedom.observation.event.ObservationCyclePhase
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeFactKind
+import com.freedom.runtime.api.RuntimeFact
+import com.freedom.ui.floating.FloatingWindowService
+import com.freedom.ui.floating.FloatingRunFeedback
+import com.freedom.ui.floating.FloatingFactScope
+import com.freedom.ui.floating.SourceEventNature
 import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationNature
@@ -81,7 +86,45 @@ class FreedomApplication : Application() {
     private lateinit var runtimeImpl: PublicRuntimeImpl
     internal val runtime: RuntimeControl get() = runtimeImpl
 
-    internal fun floatingConnectionBound(): Boolean = AccessibilityAccess.controls(this).status().bound
+    private val floatingFeedback = FloatingRunFeedback()
+
+    internal fun floatingPresentation() =
+        floatingFeedback.presentation(AccessibilityAccess.controls(this).status().bound)
+
+    private fun publishFloating(
+        scope: FloatingFactScope?,
+        component: String,
+        eventType: String,
+        reason: String?,
+        nature: SourceEventNature,
+        normalEvidence: Boolean = false,
+        series: String? = null,
+        boundary: String? = null
+    ) {
+        if (scope != null && floatingFeedback.consume(scope, component, eventType, reason, nature,
+                normalEvidence, series, boundary)) FloatingWindowService.feedbackChanged()
+    }
+
+    private fun publishRuntimeVisual(fact: RuntimeFact, nature: SourceEventNature) {
+        val changed = when (fact.kind) {
+            RuntimeFactKind.STARTED -> floatingFeedback.start(fact.generation)
+            RuntimeFactKind.STOPPED -> floatingFeedback.stop(fact.generation)
+            else -> {
+                publishFloating(FloatingFactScope(fact.generation, fact.taskId, fact.transactionId,
+                    fact.actionId, fact.waitRequestId, fact.connectionGeneration, fact.configurationGeneration),
+                    "runtime.foundation", fact.kind.name, fact.reason, nature,
+                    normalEvidence = fact.outcome == RuntimeFactOutcome.SUCCESS && fact.kind in setOf(
+                        RuntimeFactKind.PAGE_AVAILABLE, RuntimeFactKind.PAGE_SNAPSHOT,
+                        RuntimeFactKind.ADMISSION, RuntimeFactKind.ACTION_RESULT,
+                        RuntimeFactKind.CHILD_RESULT_CONSUMED),
+                    series = fact.faultSeries,
+                    boundary = if (fact.kind == RuntimeFactKind.OWNERSHIP_RELEASED) "ROUND_ENDED"
+                        else fact.faultBoundary?.takeUnless { it == "SERIES_RECOVERED" && fact.outcome != RuntimeFactOutcome.SUCCESS })
+                false
+            }
+        }
+        if (changed) FloatingWindowService.feedbackChanged()
+    }
 
     internal fun isRunningFromFloating(): Boolean = runtimeImpl.isRunning()
 
@@ -102,21 +145,29 @@ class FreedomApplication : Application() {
 
     private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()
-        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong(), observation?.let { source ->
-            { event: OcrDiagnosticEvent ->
-                runCatching {
-                    val occurredAt = System.nanoTime()
+        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong()) { event: OcrDiagnosticEvent ->
+            runCatching {
+                val occurredAt = System.nanoTime()
+                val nonFaultNature = ocrNonFaultNature(event)
+                val origin = ocrMessageOrigin(event)
+                val scope = parseRoundScope(event.diagnosticScope, origin?.first)?.scope
+                    ?: origin?.let { FloatingFactScope(it.first) }
+                publishFloating(scope?.copy(requestId = event.requestId), "ocr.host", event.code,
+                    event.failureKind?.name, sourceNature(event.faultConfirmed, nonFaultNature),
+                    normalEvidence = event.result in setOf("SUCCESS", "EMPTY", "EMPTY_RESULT") &&
+                        event.code.startsWith("OCR_CLIENT_REQUEST_"))
+                if (observation != null) {
                     ocrObservationRecords(event).forEach { record ->
                         // Only recognition facts with an original transaction scope request page evidence.
                         // Management diagnostics do not acquire the current business identity.
                         val fault = if (record.nature != ObservationNature.NORMAL && record.correlation.transactionId != null)
                             ObservationFaultRequest(occurredAt) else null
-                        source.submit(record, fault)
+                        observation.submit(record, fault)
                     }
                 }
-                Unit
             }
-        })
+            Unit
+        }
     }
 
     /** One process-owned AI boundary; neither UI nor future business constructs another store. */
@@ -124,12 +175,27 @@ class FreedomApplication : Application() {
 
     private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AiModelSystem.forProcess(this) { fact ->
-            val observation = Observation.forProcess(File(filesDir, "observation"))
             val transportStage = fact.code in setOf(
                 "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
                 "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
                 "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ"
             )
+            val nonFaultNature = when (fact.code) {
+                "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
+                "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
+                "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ" -> SourceEventNature.NORMAL
+                "HTTP_401", "HTTP_403", "HTTP_404", "HTTP_408", "HTTP_413", "HTTP_429",
+                "HTTP_5XX", "HTTP_OTHER", "TIMEOUT", "TRANSPORT",
+                "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL" -> SourceEventNature.ANOMALY
+                else -> null
+            }
+            publishFloating(parseRoundScope(fact.diagnosticScope)?.scope?.copy(actionId = fact.requestDigest),
+                "ai.generation", if (transportStage) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT",
+                fact.code, sourceNature(fact.faultConfirmed, nonFaultNature),
+                normalEvidence = fact.code in setOf("REPLY", "LOCAL_FALLBACK", "DO_NOT_REPLY",
+                    "HTTP_OUTPUT_STREAM_READY", "HTTP_REQUEST_BODY_WRITTEN",
+                    "HTTP_RESPONSE_HEADERS_RECEIVED", "HTTP_RESPONSE_BODY_READ"))
+            val observation = Observation.forProcess(File(filesDir, "observation"))
             val record = ObservationRecord(
                     if (transportStage || fact.code in setOf("ATTEMPT", "REPLY", "LOCAL_FALLBACK")) ObservationLevel.INFO else ObservationLevel.WARN,
                     "ai.generation", if (transportStage) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT",
@@ -149,16 +215,7 @@ class FreedomApplication : Application() {
                         put("attempt", fact.attempt.toString())
                     },
                     faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
-                    // The producer has actually reported a transport or response problem, not a normal AI decision.
-                    nonFaultNature = when (fact.code) {
-                        "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
-                        "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
-                        "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ" -> ObservationNature.NORMAL
-                        "HTTP_401", "HTTP_403", "HTTP_404", "HTTP_408", "HTTP_413", "HTTP_429",
-                        "HTTP_5XX", "HTTP_OTHER", "TIMEOUT", "TRANSPORT",
-                        "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL" -> ObservationNature.ANOMALY
-                        else -> null
-                    },
+                    nonFaultNature = nonFaultNature?.toObservationNature(),
                     metric = fact.attributes["elapsedMs"]?.toLongOrNull()?.takeIf { it >= 0L }
                         ?.let { ObservationMetric("ai_attempt_duration", it.toDouble(), "ms") },
                     nonSensitiveContentConfirmed = true
@@ -196,12 +253,18 @@ class FreedomApplication : Application() {
                 )
             },
             onSegmentConfirmed = { scope, requestId, expectedLength, confirmedLength, attempted ->
+                publishFloating(parseRoundScope(scope)?.scope?.copy(requestId = requestId),
+                    "input.execution", "INPUT_SEGMENT_CONFIRMED", null, SourceEventNature.NORMAL, normalEvidence = true)
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
                     inputObservationRecord(scope, requestId, expectedLength, confirmedLength, attempted, false)
                 )
             },
             onResult = { scope, requestId, expectedLength, result ->
                 val occurredAt = System.nanoTime()
+                publishFloating(parseRoundScope(scope)?.scope?.copy(requestId = requestId),
+                    "input.execution", "INPUT_RESULT", result.status.name,
+                    sourceNature(result.faultConfirmed, inputNonFaultNature(result.status)),
+                    normalEvidence = result.status == InputStatus.COMPLETE)
                 val record = inputObservationRecord(scope, requestId, expectedLength, result.confirmedUtf16Length,
                     result.attemptedSegments, result.lastWriteUnverified, result.status, result.faultConfirmed)
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
@@ -213,8 +276,16 @@ class FreedomApplication : Application() {
     /** A transaction instance per selected conversation. Only its direct parent authorizes it. */
     private fun messageTransaction(target: MessageTarget): MessageTransaction =
         createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->
-            val source = Observation.forProcess(File(filesDir, "observation"))
             val outcome = fact.outcome
+            val successfulFrame = fact.reason in setOf("FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED", "FRAME_MESSAGES_ALIGNED",
+                "OCR_REUSED", "OCR_REUSED_PARTIAL")
+            val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)
+            val scope = parseRoundScope(fact.diagnosticScope, fact.generation, fact.transactionId)?.scope
+                ?: FloatingFactScope(fact.generation, fact.taskDigest, fact.transactionId)
+            if (successful || outcome == null && successfulFrame)
+                publishFloating(scope, "message.transaction", outcome?.name ?: "FRAME_EVIDENCE",
+                    fact.reason, SourceEventNature.NORMAL, normalEvidence = true)
+            val source = Observation.forProcess(File(filesDir, "observation"))
             if (outcome == null) {
                 val attributes = mutableMapOf<String, String>()
                 fact.framePhase?.let { attributes["frame_phase"] = it }
@@ -223,9 +294,7 @@ class FreedomApplication : Application() {
                 fact.rowIndex?.let { attributes["row_index"] = it.toString() }
                 source?.submit(ObservationRecord(
                     ObservationLevel.INFO, "message.transaction", "FRAME_EVIDENCE",
-                    if (fact.reason in setOf("FRAME_READY", "FRAME_REUSED", "FRAME_MESSAGES_REUSED", "FRAME_MESSAGES_ALIGNED",
-                        "OCR_REUSED", "OCR_REUSED_PARTIAL"))
-                        ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
+                    if (successfulFrame) ObservationResult.SUCCESS else ObservationResult.UNKNOWN,
                     reason = fact.reason,
                     correlation = ObservationCorrelation(
                         runId = "run-${fact.generation}", generation = fact.generation, taskId = fact.taskDigest,
@@ -237,7 +306,6 @@ class FreedomApplication : Application() {
                 ).inRound(fact.diagnosticScope))
                 return@createMessageTransaction
             }
-            val successful = outcome in setOf(MessageOutcome.SENT, MessageOutcome.ALREADY_COMPLETED)
             source?.submit(ObservationRecord(
                     when {
                         successful -> ObservationLevel.INFO
@@ -301,6 +369,8 @@ class FreedomApplication : Application() {
                 .toObservationScene(null)
         }
         runtimeImpl.installObservationSink { fact ->
+            val nonFaultNature = runtimeNonFaultNature(fact)
+            publishRuntimeVisual(fact, sourceNature(fact.faultConfirmed, nonFaultNature))
             val source = observation ?: return@installObservationSink
             val occurredAt = System.nanoTime()
             val attributes = mutableMapOf<String, String>()
@@ -429,18 +499,7 @@ class FreedomApplication : Application() {
                 nonSensitiveContentConfirmed = true,
                 cycle = cycle,
                 faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
-                nonFaultNature = when {
-                    fact.kind == RuntimeFactKind.PAGE_ISSUE && fact.reason in setOf(
-                        "GREETINGS_ROUND_CAPACITY", "PROFILE_ID_MISSING", "PROFILE_AVATAR_UNAVAILABLE",
-                        "SCROLL_REGION_UNAVAILABLE", "SCROLL_CAPABILITY_UNCONFIRMED",
-                        "SELECTED_ROW_NOT_ACTIONABLE", "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE",
-                        "CONVERSATION_CHANGED", "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE",
-                        "DYNAMIC_OCR_REQUEST_CANCELLED"
-                    ) -> ObservationNature.NORMAL // explicit deferral, safety refusal or cancellation
-                    fact.kind == RuntimeFactKind.ACTION_RESULT &&
-                        fact.gestureStatus == com.freedom.gesture.api.GestureStatus.FAILED -> ObservationNature.ANOMALY
-                    else -> null
-                }
+                nonFaultNature = nonFaultNature?.toObservationNature()
             )
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) {
@@ -461,7 +520,10 @@ class FreedomApplication : Application() {
         AccessibilityAccess.installDiagnosticSink { fact ->
             if (fact.kind == AccessibilityDiagnosticKind.CONNECTED ||
                 fact.kind == AccessibilityDiagnosticKind.DISCONNECTED
-            ) onAccessibilityConnectionChanged?.invoke()
+            ) {
+                FloatingWindowService.feedbackChanged()
+                onAccessibilityConnectionChanged?.invoke()
+            }
             val source = observation ?: return@installDiagnosticSink
             val failure = fact.kind == AccessibilityDiagnosticKind.CONFIGURATION_FAILED ||
                 fact.kind == AccessibilityDiagnosticKind.SCREENSHOT_REJECTED ||
@@ -602,21 +664,60 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
     }
 }
 
-/** Convert only a producer-supplied immutable root identity; no lookup of the currently running task. */
-internal fun ObservationRecord.inRound(scope: String?): ObservationRecord {
-    val parts = scope?.split('/') ?: return this
+private fun SourceEventNature.toObservationNature() = ObservationNature.valueOf(name)
+
+private fun sourceNature(faultConfirmed: Boolean, nonFaultNature: SourceEventNature?): SourceEventNature =
+    if (faultConfirmed) SourceEventNature.FAULT else nonFaultNature ?: SourceEventNature.NORMAL
+
+// The existing source classifications are shared by presentation and observation conversion.
+private fun runtimeNonFaultNature(fact: RuntimeFact): SourceEventNature? =
+    when {
+        fact.kind == RuntimeFactKind.PAGE_ISSUE && fact.reason in setOf(
+            "GREETINGS_ROUND_CAPACITY", "PROFILE_ID_MISSING", "PROFILE_AVATAR_UNAVAILABLE",
+            "SCROLL_REGION_UNAVAILABLE", "SCROLL_CAPABILITY_UNCONFIRMED",
+            "SELECTED_ROW_NOT_ACTIONABLE", "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE",
+            "CONVERSATION_CHANGED", "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE",
+            "DYNAMIC_OCR_REQUEST_CANCELLED"
+        ) -> SourceEventNature.NORMAL // explicit deferral, safety refusal or cancellation
+        fact.kind == RuntimeFactKind.ACTION_RESULT &&
+            fact.gestureStatus == com.freedom.gesture.api.GestureStatus.FAILED -> SourceEventNature.ANOMALY
+        fact.kind == RuntimeFactKind.UNKNOWN_EVENT -> SourceEventNature.UNKNOWN
+        fact.kind == RuntimeFactKind.PAGE_ISSUE -> SourceEventNature.ANOMALY
+        else -> null
+    }
+
+private fun inputNonFaultNature(status: InputStatus?): SourceEventNature? = when (status) {
+    InputStatus.PARTIAL, InputStatus.CONTENT_CONFLICT -> SourceEventNature.ANOMALY
+    else -> null
+}
+
+private data class RoundOrigin(val businessId: String, val scope: FloatingFactScope)
+
+/** Parse the original producer identity once, without a lookup of the currently running task. */
+private fun parseRoundScope(
+    token: String?, expectedGeneration: Long? = null, expectedTransaction: String? = null
+): RoundOrigin? {
+    val parts = token?.split('/') ?: return null
     if (parts.size !in 3..4 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
-        !parts[2].matches(Regex("[a-f0-9]{64}"))) return this
+        !parts[2].matches(Regex("[a-f0-9]{64}"))) return null
     val leaf = parts.getOrNull(3)
     if (leaf != null && (!leaf.matches(Regex("[a-f0-9]{64}")) ||
-            (correlation.transactionId != null && correlation.transactionId != leaf))) return this
-    val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return this
-    if (correlation.generation != null && correlation.generation != generation) return this
+            (expectedTransaction != null && expectedTransaction != leaf))) return null
+    val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+    if (expectedGeneration != null && expectedGeneration != generation) return null
+    return RoundOrigin(parts[0], FloatingFactScope(generation, parts[2], leaf ?: expectedTransaction))
+}
+
+/** Convert only a producer-supplied immutable root identity; no lookup of the currently running task. */
+internal fun ObservationRecord.inRound(scope: String?): ObservationRecord {
+    val origin = parseRoundScope(scope, correlation.generation, correlation.transactionId) ?: return this
+    val identity = origin.scope
+    val task = requireNotNull(identity.taskId)
     return copy(
-        correlation = correlation.copy(runId = "run-$generation", generation = generation,
-            taskId = parts[2], transactionId = leaf ?: correlation.transactionId,
-            traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != parts[2] }),
-        cycle = ObservationCycle(parts[0], parts[2], ObservationCyclePhase.STEP)
+        correlation = correlation.copy(runId = "run-${identity.generation}", generation = identity.generation,
+            taskId = task, transactionId = identity.transactionId,
+            traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != task }),
+        cycle = ObservationCycle(origin.businessId, task, ObservationCyclePhase.STEP)
     )
 }
 
@@ -665,10 +766,7 @@ private fun inputObservationRecord(
         },
         nonSensitiveContentConfirmed = true,
         faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
-        nonFaultNature = when (status) {
-            InputStatus.PARTIAL, InputStatus.CONTENT_CONFLICT -> ObservationNature.ANOMALY
-            else -> null
-        }
+        nonFaultNature = inputNonFaultNature(status)?.toObservationNature()
     ).inRound(scope)
 }
 
@@ -689,6 +787,26 @@ private fun groupedObservationFields(record: ObservationRecord, fields: List<Pai
             nonFaultNature = if (index == 0) record.nonFaultNature else ObservationNature.NORMAL,
             metric = record.metric.takeIf { index == 0 })
     }
+}
+
+private fun ocrNonFaultNature(event: OcrDiagnosticEvent): SourceEventNature? = when {
+    event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
+        event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && (event.droppedRecords ?: 0) > 0 -> SourceEventNature.ANOMALY
+    event.code == "OCR_CLIENT_REQUEST_FINISHED" && event.failureKind in setOf(
+        com.freedom.ocr.OcrPluginFailureKind.BIND_REJECTED,
+        com.freedom.ocr.OcrPluginFailureKind.OCR_CLEANUP_FAILED,
+        com.freedom.ocr.OcrPluginFailureKind.OCR_WATCHDOG_FAILED
+    ) -> SourceEventNature.ANOMALY
+    else -> null
+}
+
+private fun ocrMessageOrigin(event: OcrDiagnosticEvent): Pair<Long, Long>? {
+    // This token is emitted by MessageVisualOcr from the immutable observation ID, not a live page lookup.
+    val parts = event.correlationId?.split('-')
+    val generation = parts?.takeIf { it.size == 4 && it[0] == "message" && it[3].toIntOrNull()?.let { n -> n >= 0 } == true }
+        ?.get(1)?.toLongOrNull()?.takeIf { it >= 0 }
+    val page = if (generation != null) parts?.get(2)?.toLongOrNull()?.takeIf { it > 0 } else null
+    return if (generation != null && page != null) generation to page else null
 }
 
 internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord {
@@ -720,11 +838,9 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
         event.pluginRequestOffsetMs?.let { put("plugin_request_offset_ms", it.toString()) }
         putAll(event.hostFacts)
     }
-    // This token is emitted by MessageVisualOcr from the immutable observation ID, not a live page lookup.
-    val parts = event.correlationId?.split('-')
-    val generation = parts?.takeIf { it.size == 4 && it[0] == "message" && it[3].toIntOrNull()?.let { n -> n >= 0 } == true }
-        ?.get(1)?.toLongOrNull()?.takeIf { it >= 0 }
-    val page = if (generation != null) parts?.get(2)?.toLongOrNull()?.takeIf { it > 0 } else null
+    val origin = ocrMessageOrigin(event)
+    val generation = origin?.first
+    val page = origin?.second
     val record = ObservationRecord(
         level = level,
         component = "ocr.host",
@@ -739,16 +855,7 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
         ),
         stage = event.phase,
         faultClass = ObservationFailureClass.UNKNOWN.takeIf { event.faultConfirmed },
-        nonFaultNature = when {
-            event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
-                event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && (event.droppedRecords ?: 0) > 0 -> ObservationNature.ANOMALY
-            event.code == "OCR_CLIENT_REQUEST_FINISHED" && event.failureKind in setOf(
-                com.freedom.ocr.OcrPluginFailureKind.BIND_REJECTED,
-                com.freedom.ocr.OcrPluginFailureKind.OCR_CLEANUP_FAILED,
-                com.freedom.ocr.OcrPluginFailureKind.OCR_WATCHDOG_FAILED
-            ) -> ObservationNature.ANOMALY
-            else -> null
-        },
+        nonFaultNature = ocrNonFaultNature(event)?.toObservationNature(),
         metric = event.elapsedMs?.takeIf { it >= 0L }
             ?.let { ObservationMetric("ocr_reported_duration", it.toDouble(), "ms") },
         attributes = attributes,

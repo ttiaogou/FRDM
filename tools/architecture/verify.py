@@ -1291,7 +1291,7 @@ def business_capability_boundary(root, paths):
             allowed = {
                 "app/src/main/java/com/freedom/ui/home/HomePage.kt": {"runtime"},
                 "app/src/main/java/com/freedom/ui/UiHost.kt": {"aiModel", "ocrManager"},
-                "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt": {"reportFloating", "floatingConnectionBound", "isRunningFromFloating", "stopFromFloating"},
+                "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt": {"reportFloating", "floatingPresentation", "isRunningFromFloating", "stopFromFloating"},
             }.get(path, set())
             actual = set(re.findall(r"\bFreedomApplication\s*\)\s*\.\s*(\w+)", source))
             assert actual <= allowed, f"UI host capability bypass: {path}: {sorted(actual - allowed)}"

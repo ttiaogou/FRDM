@@ -51,7 +51,11 @@
         "fullButtonRestoresToTheSameEdge",
         "verticalPlacementRespectsInsetsAndSmallScreens",
         "wakeClickCountsAsFirstAndSecondStopsWithin600Millis",
-        "lateClickStartsNewPairAndDragOrCancelClearsPair"
+        "lateClickStartsNewPairAndDragOrCancelClearsPair",
+        "presentationUsesBindingAndOnlyCurrentRunNormalEvidence",
+        "allNonNormalNaturesHoldAttentionUntilTheirOwnScopeEnds",
+        "seriesAndActionClosuresRequireExactSourceAndScope",
+        "unscopedAndOverflowAttentionAreRetainedUntilStop"
       ]
     },
     {

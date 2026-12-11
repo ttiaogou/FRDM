@@ -1,5 +1,6 @@
 package com.freedom.ui.floating
 
+import com.freedom.ui.components.RunVisual
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -49,5 +50,83 @@ class FloatingWindowContractTest {
         assertFalse(clicks.click(2250))
         clicks.reset()
         assertFalse(clicks.click(2300))
+    }
+
+    @Test fun presentationUsesBindingAndOnlyCurrentRunNormalEvidence() {
+        val feedback = FloatingRunFeedback()
+        assertEquals(RunVisual.DISCONNECTED, feedback.presentation(false).visual)
+        assertEquals(RunVisual.CONNECTED, feedback.presentation(true).visual)
+        assertTrue(feedback.start(7))
+        val scope = FloatingFactScope(7, "task", "transaction")
+        assertFalse(feedback.consume(scope, "runtime.foundation", "STARTED", null, SourceEventNature.NORMAL))
+        assertEquals(RunVisual.CONNECTED, feedback.presentation(true).visual)
+        assertTrue(feedback.consume(scope, "runtime.foundation", "PAGE_SNAPSHOT", null,
+            SourceEventNature.NORMAL, normalEvidence = true))
+        assertEquals(RunVisual.NORMAL, feedback.presentation(true).visual)
+        assertEquals(RunVisual.DISCONNECTED, feedback.presentation(false).visual)
+        assertTrue(feedback.stop(7))
+        assertEquals(RunVisual.CONNECTED, feedback.presentation(true).visual)
+        assertTrue(feedback.start(9))
+        assertFalse(feedback.consume(scope, "runtime.foundation", "PAGE_SNAPSHOT", null,
+            SourceEventNature.NORMAL, normalEvidence = true))
+        assertFalse(feedback.stop(7))
+        assertFalse(feedback.start(7))
+        assertEquals(FloatingPresentation(9, RunVisual.CONNECTED), feedback.presentation(true))
+    }
+
+    @Test fun allNonNormalNaturesHoldAttentionUntilTheirOwnScopeEnds() {
+        val feedback = FloatingRunFeedback()
+        feedback.start(1)
+        val a = FloatingFactScope(1, "root", "a")
+        val b = a.copy(transactionId = "b")
+        val c = a.copy(transactionId = "c")
+        assertTrue(feedback.consume(a, "runtime.foundation", "UNKNOWN_EVENT", "unknown", SourceEventNature.UNKNOWN))
+        assertFalse(feedback.consume(b, "ocr.host", "OCR_RESULT", "anomaly", SourceEventNature.ANOMALY))
+        assertFalse(feedback.consume(c, "input.execution", "INPUT_RESULT", "fault", SourceEventNature.FAULT))
+        assertFalse(feedback.consume(a, "runtime.foundation", "PAGE_SNAPSHOT", null,
+            SourceEventNature.NORMAL, normalEvidence = true))
+        assertEquals(RunVisual.ATTENTION, feedback.presentation(false).visual)
+        assertFalse(feedback.consume(a, "runtime.foundation", "CHILD_RESULT_CONSUMED", null,
+            SourceEventNature.NORMAL, boundary = "TRANSACTION_ENDED"))
+        assertFalse(feedback.consume(b, "runtime.foundation", "CHILD_RESULT_CONSUMED", null,
+            SourceEventNature.NORMAL, boundary = "TRANSACTION_ENDED"))
+        assertEquals(RunVisual.ATTENTION, feedback.presentation(true).visual)
+        assertTrue(feedback.consume(c, "runtime.foundation", "CHILD_RESULT_CONSUMED", null,
+            SourceEventNature.NORMAL, boundary = "TRANSACTION_ENDED"))
+        assertEquals(RunVisual.NORMAL, feedback.presentation(true).visual)
+    }
+
+    @Test fun seriesAndActionClosuresRequireExactSourceAndScope() {
+        val feedback = FloatingRunFeedback()
+        feedback.start(3)
+        val scope = FloatingFactScope(3, "root", "leaf", "action", connectionGeneration = 5, configurationGeneration = 8)
+        feedback.consume(scope, "runtime.foundation", "PAGE_UNAVAILABLE", "fault", SourceEventNature.FAULT, series = "PAGE_SUPPLY")
+        feedback.consume(scope, "runtime.foundation", "ACTION_RESULT", "failed", SourceEventNature.ANOMALY)
+        feedback.consume(scope.copy(actionId = "other"), "runtime.foundation", "ACTION_CHANNEL_RELEASED",
+            null, SourceEventNature.NORMAL, boundary = "ACTION_ENDED")
+        feedback.consume(scope.copy(connectionGeneration = 6), "runtime.foundation", "PAGE_AVAILABLE",
+            null, SourceEventNature.NORMAL, normalEvidence = true, series = "PAGE_SUPPLY", boundary = "SERIES_RECOVERED")
+        assertEquals(RunVisual.ATTENTION, feedback.presentation(true).visual)
+        feedback.consume(scope, "runtime.foundation", "ACTION_CHANNEL_RELEASED", null,
+            SourceEventNature.NORMAL, boundary = "ACTION_ENDED")
+        assertEquals(RunVisual.ATTENTION, feedback.presentation(true).visual)
+        feedback.consume(scope, "runtime.foundation", "PAGE_AVAILABLE", null,
+            SourceEventNature.NORMAL, normalEvidence = true, series = "PAGE_SUPPLY", boundary = "SERIES_RECOVERED")
+        assertEquals(RunVisual.NORMAL, feedback.presentation(true).visual)
+    }
+
+    @Test fun unscopedAndOverflowAttentionAreRetainedUntilStop() {
+        val feedback = FloatingRunFeedback()
+        feedback.start(1)
+        feedback.consume(FloatingFactScope(1), "runtime.foundation", "UNKNOWN_EVENT", null, SourceEventNature.UNKNOWN)
+        val root = FloatingFactScope(1, "task", "leaf")
+        repeat(129) { index ->
+            feedback.consume(root.copy(requestId = "request-$index"), "ocr.host", "OCR_RESULT", null, SourceEventNature.FAULT)
+        }
+        feedback.consume(root, "runtime.foundation", "OWNERSHIP_RELEASED", null, SourceEventNature.NORMAL,
+            boundary = "ROUND_ENDED")
+        assertEquals(RunVisual.ATTENTION, feedback.presentation(true).visual)
+        assertTrue(feedback.stop(1))
+        assertEquals(RunVisual.CONNECTED, feedback.presentation(true).visual)
     }
 }
