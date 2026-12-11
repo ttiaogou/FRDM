@@ -749,7 +749,7 @@ class PublicRuntimeImpl(
                         event.invalidationOnly -> "INVALIDATION_ONLY"
                         observed != null && revision != null && revision > observed.windowRevision &&
                             event.sourcePackage == observed.window.packageName && event.windowId >= 0 &&
-                            pendingAction == null && !editorInFlight -> when {
+                            pendingAction == null -> when {
                                 event.windowId != observed.window.windowId -> "TARGET_OTHER_WINDOW_UNATTRIBUTED"
                                 event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ->
                                     "TARGET_WINDOW_STATE_UNATTRIBUTED"
