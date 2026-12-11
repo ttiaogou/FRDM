@@ -263,18 +263,13 @@ def retire(root):
     print("OBS retirement reverse scan PASS", flush=True)
     run(root, sys.executable, "-m", "unittest", "discover", "-s", "tools/architecture", "-p", "test_*.py", "-v")
     run(root, sys.executable, "tools/architecture/verify.py")
-    tasks = sorted({f":{Path(module).name}:{report.split('/')[-1]}"
-                    for entry in data["gradle"]
-                    for module, report in [entry["report"].split("/build/", 1)]})
-    run(root, "gradle", "--no-daemon", "--build-cache",
-        f"-PfreedomOcrCacheDir={Path.home() / '.cache/freedom-ocr'}",
-        *tasks, ":app:assembleDebug", ":ocr-plugin:assembleDebug")
-    run(root, sys.executable, "tools/architecture/verify.py", "--gradle-results")
-    run(root, sys.executable, "tools/architecture/verify.py", "--compile-boundary-probe")
-    import xml.etree.ElementTree as ET
+    # Validate the exact retained UI suite before starting the expensive build.
+    # Other files may register multiple suites instead of a top-level "suite".
+    floating_test_path = "app/src/test/java/com/freedom/ui/floating/FloatingWindowContractTest.kt"
     suite = "com.freedom.ui.floating.FloatingWindowContractTest"
-    floating_tests = [entry for entry in data["gradle"] if entry["suite"] == suite]
+    floating_tests = [entry for entry in data["gradle"] if entry["path"] == floating_test_path]
     assert len(floating_tests) == 1
+    assert floating_tests[0]["suite"] == suite
     registered_visual = set(floating_tests[0]["cases"])
     expected_visual = {
         "presentationUsesBindingAndOnlyCurrentRunNormalEvidence",
@@ -283,13 +278,20 @@ def retire(root):
         "unscopedAndOverflowAttentionAreRetainedUntilStop",
     }
     assert expected_visual <= registered_visual
-    report_path = root / floating_tests[0]["report"] / f"TEST-{suite}.xml"
-    actual_suite = ET.parse(report_path).getroot()
-    cases = {case.attrib["name"]: case for case in actual_suite.findall("testcase")}
-    assert set(cases) == registered_visual
-    assert all(not any(case.find(tag) is not None for tag in ("failure", "error", "skipped"))
-               for case in cases.values())
-    print("OBS T14 floating visual cases PASS:", sorted(cases), flush=True)
+    assert len(registered_visual) == len(floating_tests[0]["cases"])
+    print("OBS T14 retained floating visual registration:", sorted(registered_visual), flush=True)
+    tasks = sorted({f":{Path(module).name}:{report.split('/')[-1]}"
+                    for entry in data["gradle"]
+                    for module, report in [entry["report"].split("/build/", 1)]})
+    run(root, "gradle", "--no-daemon", "--build-cache",
+        f"-PfreedomOcrCacheDir={Path.home() / '.cache/freedom-ocr'}",
+        *tasks, ":app:assembleDebug", ":ocr-plugin:assembleDebug")
+    run(root, sys.executable, "tools/architecture/verify.py", "--gradle-results")
+    run(root, sys.executable, "tools/architecture/verify.py", "--compile-boundary-probe")
+    # The unified evidence gate above checks all registered cases, including
+    # this entire suite: actual execution, exact identity, no duplicates,
+    # failures, errors, skips, or missing cases. Do not parse it a second time.
+    print("OBS T14 floating visual cases PASS:", sorted(registered_visual), flush=True)
     apks = list((root / "app/build/outputs/apk/debug").glob("*.apk"))
     assert len(apks) == 1
     run(root, sys.executable, "tools/architecture/verify.py", "--apk", str(apks[0]))
