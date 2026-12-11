@@ -666,6 +666,8 @@ class DynamicReadingTest {
         var callback: ((ChildAuthorization, ChildResult) -> Unit)? = null
         var detailAuth: ChildAuthorization? = null
         private var version = 0L
+        var reads = 0
+            private set
         private var currentPage: PageSnapshot? = null
         val requests = mutableListOf<GestureIntentRequest>()
         val faults = mutableListOf<String>()
@@ -704,7 +706,10 @@ class DynamicReadingTest {
                 "isCurrent" -> outcome == null && args[0] === (detailAuth ?: auth)
                 "isPageCurrent" -> !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) && args[1] === currentPage
                 "currentPage" -> currentPage.takeIf { !blockCurrent && outcome == null && args[0] === (detailAuth ?: auth) }
-                "refreshPage" -> AccessibilityReadResult.Success(page().also { currentPage = it })
+                "refreshPage" -> {
+                    reads++
+                    AccessibilityReadResult.Success(page().also { currentPage = it })
+                }
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "submitAction" -> {
                     check(args[0] === auth && args[1] == currentPage?.version)
@@ -854,6 +859,8 @@ class DynamicReadingTest {
     @Test fun personalListUsesOnlyAvailableActionWithoutAddingSlots() {
         val swipe = PersonalHarness(ListReadingAction.CLICK)
         swipe.advance()
+        // One source read and two independent arrival samples, without a third arrival read.
+        check(swipe.reads == 3)
         swipe.firstDue()
         swipe.blockContent = true
         swipe.advance()
@@ -861,8 +868,11 @@ class DynamicReadingTest {
         swipe.advance()
         check(swipe.swipes() == 1 && swipe.grants == 0)
         swipe.now = 1000L + swipe.plan.totalMs
+        val beforeReturn = swipe.reads
         swipe.advance()
         check(swipe.swipes() == 1 && swipe.outcome == ChildResult(ChildResult.Status.COMPLETED, true))
+        // Current list sample supplies initial return control; two fresh destination samples remain.
+        check(swipe.reads - beforeReturn == 3)
 
         val click = PersonalHarness(ListReadingAction.SWIPE)
         click.advance()

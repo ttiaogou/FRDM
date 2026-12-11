@@ -356,7 +356,11 @@ internal class Navigation(
     ): PageSnapshot? {
         val destinationOnly: (PageSnapshot) -> Boolean = { destination(it) && !sourceMatches(it) }
         val sourceOnly: (PageSnapshot) -> Boolean = { sourceMatches(it) && !destination(it) }
-        var page = read(auth) { destinationOnly(it) || sourceOnly(it) } ?: return null
+        // Initial source preparation can reuse current evidence; arrival and
+        // reserved-action recovery still require independent observations.
+        val existing = if (!step.submitted && active(auth)) runtime.currentPage(auth)
+            ?.takeIf { sourceOnly(it) && runtime.isPageCurrent(auth, it) } else null
+        var page = existing ?: read(auth) { destinationOnly(it) || sourceOnly(it) } ?: return null
         if (destinationOnly(page)) return confirmed(auth, page, destinationOnly)
         if (step.submitted) {
             // read/confirmed require runtime.isPageCurrent: an unresolved physical action

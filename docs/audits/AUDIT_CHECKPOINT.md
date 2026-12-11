@@ -1,5 +1,13 @@
 # Main 检查点
 
+## S04｜非技术争议部分：现有完整页面证据消费（候选 / CI_PENDING）
+
+- 基线 `21b5dbc8712613a32aec6b6ac5f67692f4071a9c`，S03修复 CI48695601711 success；仅独立分支，Main不动。四主业务首次驱动已有currentPage复用；私聊/招呼父结果、动态父返回、附近结束、消息frame及发送/返回均保留独立结果观测；会话/资料/个人动态入口已复用Navigation.readExistingOrFresh。动态详情内容准备已有脱离页面动作当前性治理。
+- Navigation.returnToComponent 首次未预约返回仅复用仍当前且唯一匹配来源的完整页；目的页确认、已预约/未知结果的两次独立观测及最终tap/坐标/写权均保持。PersonalDynamicTransaction 同次 settledTransition 两次独立到达确认的最终页仍当前则直接消费，否则原refreshPage；后续调用、动作和子结果仍独立刷新。两处退役无独立语义的再次读取；不改变页面规则、动作目标、节律、授权、安全或业务流程。
+- B03 原 personalListUsesOnlyAvailableActionWithoutAddingSlots 增加读取次数断言（首次来源1+到达2，正常返回前列表1+目的2），原动作次数、结果、其他失败/未知保护用例保持；没有新增测试文件/用例、生产字段、线程、接口、补偿。Q01–Q11：原处退役、职责/依赖/所有权不变、局部消费、不增加前置、结果/异常保护不变、原回归增强、复用现有能力、无预留与补偿。
+- D02/D04/D17/D22及其他部分证据、全局版本、目标重确认、期限技术边界仍延期；未宣称全量消费者闭合。S05退役联合验收及真机NOT_RUN；CI_PENDING，不核销。
+
+
 ## S03 CI 修复｜交接回归准备流程（CI_PENDING）
 
 - 基线 17f12fd46597a08c869dc81d340276698fd2ac5c CI48693697794 failure。架构检查及 app/OCR APK 构建通过，runtime 52项测试中1项失败，APK发布跳过。原始报告 artifact 16476594124 的 TEST-com.freedom.runtime.RuntimeAuthorizationTest.xml 证实新增交接用例在第710行初始 await 超时（Expected page delivery），未进入实际结果消费验证。

@@ -123,6 +123,7 @@ internal class PersonalDynamicTransaction(
         }
         if (!nav.active(auth)) return
         if (ending) { finish(auth); return }
+        var confirmedEntry: PageSnapshot? = null
         if (plan == null) {
             if (!entry.submitted) {
                 var page = nav.readExistingOrFresh(auth, origin) ?: return
@@ -158,9 +159,13 @@ internal class PersonalDynamicTransaction(
                 return
             }
             plan = ReadingPolicy.listPlan(personalListReadingTime(count), LIST_SWIPE_MS, LIST_CLICK_MS, random)
+            confirmedEntry = arrived
         }
-        val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
-            ?.takeIf { runtime.isPageCurrent(auth, it) }
+        // The independent entry confirmation already supplied this invocation's page.
+        // Later list observations and post-action/child-result checks remain independent.
+        val page = confirmedEntry?.takeIf { runtime.isPageCurrent(auth, it) }
+            ?: (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
+                ?.takeIf { runtime.isPageCurrent(auth, it) }
         if (page == null || !sourceMatches(page)) {
             time.pause(clock())
             if (page != null && origin(page)) {
