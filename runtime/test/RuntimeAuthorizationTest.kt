@@ -677,6 +677,72 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun childResultConsumptionRetainsObservationDemandAndDefersNewDriverUntilParentResumes() {
+        val source = RuntimePageObservationTest.Source()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val childAuth = java.util.concurrent.atomic.AtomicReference<ChildAuthorization>()
+        val rootAuth = java.util.concurrent.atomic.AtomicReference<OperationLease>()
+        val callbackEntered = java.util.concurrent.CountDownLatch(1)
+        val finishCallback = java.util.concurrent.CountDownLatch(1)
+        val consumed = java.util.concurrent.atomic.AtomicReference<Boolean>()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val child = object : Transaction("returning-child") {
+            override val needsPageText = true
+        }
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            val business = object : Transaction("returning-root"), RuntimeBusiness {
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? {
+                    if (calls.incrementAndGet() == 1) {
+                        rootAuth.set(lease)
+                        val page = checkNotNull(runtime.currentPage(lease))
+                        childAuth.set(checkNotNull(runtime.authorizeChild(lease, page.version, child) { _, _ ->
+                            callbackEntered.countDown()
+                            check(finishCallback.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        }))
+                    }
+                    return 30_000L
+                }
+            }
+            runtime.register(business)
+            runtime.start()
+            await { childAuth.get() != null && child.pages.isNotEmpty() &&
+                facts.any { it.kind == RuntimeFactKind.EXECUTION_ENDED } }
+            val root = checkNotNull(rootAuth.get())
+            val authorization = checkNotNull(childAuth.get())
+            val returner = Thread {
+                consumed.set(runtime.completeChild(authorization, child.version(),
+                    ChildResult(ChildResult.Status.COMPLETED, true)))
+            }.apply { isDaemon = true; start() }
+            try {
+                assertTrue(callbackEntered.await(3, java.util.concurrent.TimeUnit.SECONDS))
+                assertFalse(runtime.isCurrent(root))
+                assertFalse(runtime.isCurrent(authorization))
+                // Result delivery suspends write authority, not the still-owned child's
+                // declared observation demand. Observation may proceed independently.
+                val sample = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+                assertEquals("label", sample.nodes.text)
+                val reads = source.reads.get()
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                source.event(revision = source.state.windowRevision)
+                await { source.reads.get() > reads }
+                Thread.sleep(250)
+                assertEquals(1, calls.get())
+                assertEquals(1, facts.count { it.kind == RuntimeFactKind.EXECUTION_STARTED })
+            } finally {
+                finishCallback.countDown()
+                returner.join(5000)
+            }
+            assertEquals(true, consumed.get())
+            assertTrue(runtime.isCurrent(root))
+            assertFalse(runtime.isCurrent(authorization))
+            await { calls.get() > 1 }
+            assertEquals(1, facts.count { it.kind == RuntimeFactKind.ADMISSION &&
+                it.outcome == RuntimeFactOutcome.SUCCESS })
+        }
+    }
+
     @Test fun onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff() {
         val source = RuntimePageObservationTest.Source()
         var listener: GestureListener? = null

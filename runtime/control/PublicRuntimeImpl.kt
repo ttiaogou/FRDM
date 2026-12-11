@@ -490,7 +490,8 @@ class PublicRuntimeImpl(
         platform?.let { now -> page?.takeIf { freshEvidenceLocked(it, now) } }
 
     private fun needsPageTextLocked(): Boolean =
-        businesses.values.any { it.needsPageText } || recipientsLocked().any { it.needsPageText }
+        businesses.values.any { it.needsPageText } ||
+            children.lastOrNull()?.transaction?.needsPageText == true
 
     private fun invalidateLocked() {
         evidenceEpoch++
@@ -628,7 +629,11 @@ class PublicRuntimeImpl(
                 scheduleLocked(1000)
                 return true
             }
-            if (businesses.values.none { it.automatic } || editorInFlight || pendingAction?.reported == false) return null
+            // A result is being consumed by the direct parent. Neither side owns
+            // a new execution step until that existing handoff finishes.
+            if (returning != null || businesses.values.none { it.automatic } ||
+                editorInFlight || pendingAction?.reported == false
+            ) return null
             // Only admission requires a positive current page here. Every actual UI write
             // still requires current leaf authority, fresh target evidence and the physical guard.
             if (lease == null && (currentEvidenceLocked() == null || readFailure != null)) return false
@@ -636,7 +641,7 @@ class PublicRuntimeImpl(
         }
         val issued = root ?: (admit(null) as? Admission.Granted)?.lease ?: return false
         synchronized(lock) {
-            if (!currentRun(expected) || lease !== issued || executing != null) return false
+            if (!currentRun(expected) || lease !== issued || executing != null || returning != null) return false
             val business = businesses[issued.businessId]?.takeIf { it.automatic } ?: return null
             executing = issued
             deferredRetry = null
@@ -652,7 +657,7 @@ class PublicRuntimeImpl(
                 try {
                     val active = synchronized(lock) {
                         executionThread = Thread.currentThread()
-                        (currentRun(expected) && lease === issued).also { active ->
+                        (currentRun(expected) && lease === issued && returning == null).also { active ->
                             if (active && observationSink != null) {
                                 invocationOwner = currentAuthorizationLocked()
                                 invocationOwner?.let { owner ->
