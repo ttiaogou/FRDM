@@ -1,5 +1,16 @@
 # Main 检查点
 
+## OBS-07｜公共运行层与事务故障确认治理（候选 CI_PASS / 设备 NOT_RUN / Main 未授权）
+
+- 固定基线 `5e50058895187de3402cc553ba4262ae266146c0`，基线 CI48665437697 success。仅操作已授权独立候选 `obs-07/p1-candidate-20261210`；Main 始终未改，最终验证树 `18ac101c4f6dbe37faaf1c11cdbf5b7e8d6e681a` 比基线领先9个提交、无分叉。本轮经 GitHub 授权接口施工，本地完整 Git 工作区/Android 构建环境因 DNS/工具缺口未建立；不以远端接口代替本地状态核验。
+- P1：AB-F01 原查询拒绝及阶段信息保留、AB-F02 末次窗口复核平台异常不降级为正常 STALE、AB-F03 同一已超时查询仍实际持槽且新请求有现成合法性证据时确认故障，普通 BUSY/首次超时/中断/作用域不符不升级；原1500ms等待、物理排空、业务结果及取证槽隔离保留。CI48690112632、48692272682 success。
+- P2：AB-F04 可视化结果区分成功、条件不足、取消、超时与异常；超时/异常走原 GestureResult.faultConfirmed，不绕过强制可视化、不改1000ms原期限及派发规则。CI48693053192 success。
+- P3：AB-F05/F06/F07 在跨业务准入、轮次结果、通道释放原异常消费处补 CALLBACK_FAILED，不改变匹配、未知结果、交接及物理释放；正常拒绝/null/DEFERRED 不升级。CI48693769208 success。
+- P4：C-F01 资料进入完成但原页已稳定确认、C-F02 返回动作完成但原页仍确认、C-F03 私聊稳定无位移故障仅已完成回执、C-F04 评论点击完成但原图未进入评论；原 MISSING/延期/重检/返回/阅读结果不改。CI48694657365 success。C-F05–08 未获准施工，排除。P5反证发现 C-F04 首次观察异图可能误报，已保留原动作窗口与位置、连续观察不符即不确认，不增采样/时间门禁；最终联合 CI48695912248 success。
+- 验证：最终候选相对基线22个修改文件，生产12个（+222/-80，净+142）、测试8个（+606/-11）、登记及临时工作流2个（+16/-2）。无新增生产文件/模块/监控线程/时间阈值/补偿，无观测生产文件修改。Gradle 28文件、Python 3文件，明确登记 Gradle 用例488→502，新增14、删除0。架构测试和 source admission 及收尾步骤 success，任务 status 字段仍显示 in_progress 而 conclusion 与 workflow 均 success，保留接口不一致事实；全模块及实际登记结果、编译边界、双 APK、签名/哈希及发布 success，CodeQL skipped。产物主程序16479746786、配套OCR16479921504、测试报告16478803084，关联 SHA 均为最终验证树。
+- 取证边界：源码核实 RuntimeFact→FreedomApplication→Observation.submit→Incident/独立节点与截图→导出；obs07DeclaredFaultReasonsUseExistingIncidentSceneAndExportContract 为13种原因码的受控真实归档组件回归，并非真机全链路。资料事务完整入口依赖 Android Looper，无直接新增 JVM 执行覆盖。真实平台查询/手势超时、回调异常、业务执行、节点/截图取得及用户导出 NOT_RUN；未证实根因修复，未核销。
+- 待合入候选只在已验证树基础上恢复 Main 原工作流（与基线 blob 一致），并原位更新本检查点及台账；生产、测试、测试登记与通过 CI 的树完全一致，不为纯记录及触发条件恢复制造重复 CI。新交付准备提交本身无独立 CI；取得单独 Main 合入授权后，重新核验最新 Main、无冲突/保留有效变更、正常非强制整合，并核对 Main 实际 CI；真实设备及正式 APK 交付仍按第15节，不提前核销。临时分支在正式验证后清理。
+
 ## P2｜公共列表阅读计划连续主动等待上限15秒（正式合入 / Main CI_PENDING / 设备 NOT_RUN）
 
 - 基线 e4826192104f29f92dd30d3f3c08f3a44805e3c1，Main CI48659108130 success；用户明确授权15秒计划等待上限。实际 ReadingPolicy.listPlan 的动态首页120–300秒与个人动态 10000+8000*ln(count/10) 预算均使用1800/1000ms动作占用；原随机动作数下限1和全局有序随机 slack 允许首段、动作间、末段超长等待。详情 verticalPlan/imagePlan 与附近独立节律不在本次列表计划范围，不改。

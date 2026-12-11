@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main, 'obs-07/p1-candidate-20261210']
+    branches: [main]
   workflow_dispatch:
 
 permissions:
