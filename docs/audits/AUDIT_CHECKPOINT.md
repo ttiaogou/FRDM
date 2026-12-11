@@ -1,9 +1,12 @@
 # Main 检查点
 
-## C3-01｜观测语义剥离共享前置：真实接纳等待反证（CI_PENDING / 未修改生产 / 设备 NOT_RUN）
+## C3-01｜观测语义剥离共享前置：失败反证已复现，真实消费者临界区收敛（候选 CI_PENDING / C3-01 BLOCKED / 设备 NOT_RUN）
 
 - 用户授权独立分支 `obs/semantic-isolation-20261211`，基线 `375b07c8d29fe64fb593ab5ac12ce1b4e8135f0c`、原 CI 48702361443 success；不操作 main 或 PP-DEV。任务书 C1–C6、16迁移/13退役裁决不变。无本地 Android 构建环境，沿用远端原 CI。
 - 本次先建立失败基线：`RuntimeObservationContractTest.runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation` 通过原生产 Observation 构造及真实 Clock 接缝在独立普通事件 elapsedTimeNanos 采样暂停，执行真实 PublicRuntimeImpl.stop/start，释放后先核实原代次 STOPPED/新 STARTED/普通事件均 Accepted，再断言停启在释放前已经返回；不改原测试、不新增生产钩子。现有 Pipeline.admit 的 elapsedTimeNanos 位于事件锁内，预期该独立边界断言在未修复基线失败；CI 未取得前不得写为已复现。原 wallTime/Incident 保护继续。此探针不等于 C3-01 整体完成、真实设备故障复现或所有锁已解决。
+- 实际失败基线 `854d5c594243fc626098423cd47d49cfb3d6d5e6`，CI 48756433262 failure：架构及两个APK构建 success，CodeQL skipped，发布 skipped；Gradle 实际日志仅新增 B05 `RuntimeObservationContractTest.kt:252` 停启必须在释放前返回的最终断言失败，原事实 Accepted、原代次及新代次先行断言均通过。反证成立，但暂停的是原测试 Clock 接缝在真实接纳临界区中的调用，不能据此认定生产 System.nanoTime 耗时或真机故障根因。原失败探针及全部原断言保留。
+- 本次先实施不改变接纳合同的原位收敛：`observation/logging/ObservationPipeline.kt` 原 timelineLocked 唯一入口改为 timeline，锁内仅取得 recent/queue/inFlight/节点在途与待写发布值的同一快照；原去重、序号排序、查询过滤、取最后限定记录及 detached 深拷贝在锁外；resolvePending 同样复用该快照路径并保留 firstSequence 之前的原事实限制。Pending 的已发布 event 使用替换而非修改快照值；无新增状态、文件、入口、锁、线程、队列或补偿。保持原列表优先级、去重顺序、序号、边界及隔离。
+- 仍未解决的实际冲突：若直接把 elapsedTimeNanos 移出原事件锁，独立源采样可能与接纳顺序反转；同一重复记录的 firstElapsedNanos 与最后 elapsedTimeNanos 可能违反现有解码合同（ObservationCodec.kt:377），不能改写时间、改变重复接纳容量或删测试来掩盖。原同步接纳精确编码、等待锁及全部已登记源端锁仍待治理。本候选只缩减真实消费者共享临界区，不宣称新增失败探针已修复或 C3-01 验收通过。候选 CI 仍预期保留该已证实阻塞；先核实原保护及无新增失败，不向依赖该契约的正式施工推进。
 - 临时分支只增加原 CI 的自身 push 触发，原测试、构建、签名门禁不变；正式交付不得带入临时触发配置。下一步核实 CI 的实际失败边界，按任务书原位尝试剥离共享接纳临界区非必要加工，保持原容量、序号、等待、隐私和拒绝合同。未通过等效验证不进入 C1–C6 正式交付，不核销 MAIN-OBS-001。
 
 ## OBS-07｜公共运行层与事务故障确认治理（候选 CI_PASS / 设备 NOT_RUN / Main 未授权）

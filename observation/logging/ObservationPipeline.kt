@@ -385,10 +385,8 @@ internal class ObservationPipeline(
         val source = pending.record
         val original = pending.event
         val firstSequence = original.sequence - pending.unresolvedCount + 1
-        val prior = synchronized(lock) {
-            if (source.nature == ObservationNature.FAULT || source.correlation.parentEventId != null)
-                timelineLocked().filter { it.sequence < firstSequence } else emptyList()
-        }
+        val prior = if (source.nature == ObservationNature.FAULT || source.correlation.parentEventId != null)
+            timeline().filter { it.sequence < firstSequence } else emptyList()
         val identity = incidents.prepare(source)
         val result = synchronized(incidentLock) {
             val prepared = incidents.prepare(source, original.eventId, original.sequence,
@@ -592,22 +590,24 @@ internal class ObservationPipeline(
 
     private fun clearWaitTimingLocked() = synchronized(waitLock) { setLeafLocked(null) }
 
-    /** Same ordered timeline for internal evidence reads and incident context. Caller holds lock. */
-    private fun timelineLocked(): List<ObservationEvent> =
-        (recent.map { it.first } + queue.flatMap { it.timelineEvents() } +
-            inFlight?.timelineEvents().orEmpty() +
-            listOfNotNull(nodeInFlight?.event, nodePending?.event))
-            .distinctBy { it.sequence }
-            .sortedBy { it.sequence }
+    /** Take one consistent snapshot of published event values; ordering and
+     * consumer-side copying do not need to hold the admission monitor. */
+    private fun timeline(): List<ObservationEvent> {
+        val events = synchronized(lock) {
+            recent.map { it.first } + queue.flatMap { it.timelineEvents() } +
+                inFlight?.timelineEvents().orEmpty() +
+                listOfNotNull(nodeInFlight?.event, nodePending?.event)
+        }
+        return events.distinctBy { it.sequence }.sortedBy { it.sequence }
+    }
 
     fun recent(
         afterSequence: Long,
         limit: Int
     ): List<ObservationEvent> {
         if (afterSequence < 0 || limit <= 0) return emptyList()
-        synchronized(lock) {
-            return timelineLocked().filter { it.sequence > afterSequence }.takeLast(limit.coerceAtMost(256)).map { it.detached() }
-        }
+        return timeline().filter { it.sequence > afterSequence }
+            .takeLast(limit.coerceAtMost(256)).map { it.detached() }
     }
 
     // The capture worker can report pressure without acquiring the log/store lock.
