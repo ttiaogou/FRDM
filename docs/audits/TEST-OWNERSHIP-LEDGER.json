@@ -38,7 +38,9 @@
         "compiledTapAndSwipeStayInsideCallerSafeRectangles",
         "continuationGuardRejectsSkippedAndDuplicatePhysicalSegments",
         "visualizationFailureAndTimeoutAreNotDispatchedFaults",
-        "cancelledVisualizationDoesNotConfirmFaultOrDispatch"
+        "cancelledVisualizationDoesNotConfirmFaultOrDispatch",
+        "blockedAuthorizationAllowsCancellationAndDisposalBeforePhysicalDispatch",
+        "displayChangeDuringAuthorizationRejectsOldPhysicalCommand"
       ]
     },
     {

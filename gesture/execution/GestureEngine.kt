@@ -118,28 +118,39 @@ internal class GestureEngine(
         val trajectoryBounds = command.gesture.trajectoryBounds()
         var nextSegment = 0
         val guard = GestureDispatchGuard { segmentIndex, action ->
-            synchronized(lock) {
-                // The adapter advances only after the preceding retained pointer completed.
-                // An independent gesture cannot acquire a continuation authorization.
-                val continuation = segmentIndex == 0 ||
-                    (command.gesture.willContinue &&
-                        command.gesture.additionalStrokes.getOrNull(segmentIndex - 1)?.continuationOfPrevious == true)
-                if (segmentIndex != nextSegment || !continuation ||
-                    !current(entry) || validator.validate(command) != null
-                ) false
-                else {
-                    // The actual platform call is enclosed by the supplied current authorization.
-                    var invoked = false
-                    var accepted = false
-                    authorization.dispatchIfAllowed(entry.request, trajectoryBounds, segmentIndex) {
-                        if (invoked || !current(entry)) false
+            // The adapter advances only after the preceding retained pointer completed.
+            // An independent gesture cannot acquire a continuation authorization.
+            val continuation = segmentIndex == 0 ||
+                (command.gesture.willContinue &&
+                    command.gesture.additionalStrokes.getOrNull(segmentIndex - 1)?.continuationOfPrevious == true)
+            val ready = synchronized(lock) {
+                continuation && segmentIndex == nextSegment && current(entry)
+            }
+            if (!ready) false
+            else {
+                var invoked = false
+                var accepted = false
+                // Platform evidence may take time. Do not hold the engine lock
+                // while the host reads it; cancellation and disposal remain possible.
+                authorization.dispatchIfAllowed(entry.request, trajectoryBounds, segmentIndex) { markAttempted ->
+                    synchronized(lock) {
+                        // The host holds its final authorization boundary here.
+                        // Recheck the exact entry, sequence and display after the read,
+                        // then keep both boundaries through the actual platform call.
+                        if (invoked || segmentIndex != nextSegment || !current(entry) ||
+                            validator.validate(command) != null
+                        ) false
                         else {
                             invoked = true
-                            action().also { accepted = it }
+                            markAttempted()
+                            action().also { result ->
+                                accepted = result
+                                if (result) nextSegment++
+                            }
                         }
                     }
-                    (invoked && accepted).also { if (it) nextSegment++ }
                 }
+                invoked && accepted
             }
         }
         val submission = runCatching {
@@ -227,7 +238,8 @@ internal class GestureEngine(
             val firstResult = !entry.settled
             entry.settled = true
             Triple(firstResult, faultConfirmed && !entry.cancelled,
-                if (faultConfirmed && entry.cancelled) "cancelled_before_dispatch" else reason)
+                if (status == GestureStatus.NOT_DISPATCHED && entry.cancelled && !entry.attempted)
+                    "cancelled_before_dispatch" else reason)
         }
         if (notify) {
             entry.command?.let { command ->

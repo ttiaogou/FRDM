@@ -61,7 +61,7 @@ class GestureStandaloneTest {
                 assertEquals(command.gesture.trajectoryBounds(), bounds)
                 assertTrue(bounds.left >= 300 && bounds.right <= 600)
                 assertTrue(bounds.top >= 400 && bounds.bottom <= 650)
-                authorized && action()
+                authorized && action {}
             },
             DefaultGesturePolicySettingsProvider, Random(3))
         try {
@@ -135,7 +135,7 @@ class GestureStandaloneTest {
             }
         }
         val engine = GestureEngine({ metrics }, port, visual,
-            GestureRequestGuard { _, _, _, action -> action() },
+            GestureRequestGuard { _, _, _, action -> action {} },
             DefaultGesturePolicySettingsProvider, Random(3))
         try {
             assertTrue(engine.submit(request(), object : GestureListener {
@@ -152,6 +152,129 @@ class GestureStandaloneTest {
             assertEquals("tap", drains.poll(5, TimeUnit.SECONDS))
             assertEquals(0, calls.get())
             assertTrue(results.isEmpty())
+        } finally {
+            release.countDown()
+            engine.close()
+        }
+    }
+
+    @Test fun blockedAuthorizationAllowsCancellationAndDisposalBeforePhysicalDispatch() {
+        for (dispose in listOf(false, true)) {
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()
+            val drains = java.util.concurrent.LinkedBlockingQueue<String>()
+            val calls = AtomicInteger()
+            val attempts = AtomicInteger()
+            val port = object : GestureExecutionPort {
+                override fun dispatchGesture(
+                    spec: GestureSpec, listener: GestureResultListener, commandId: String?,
+                    guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit
+                ): GestureSubmission {
+                    val accepted = guard.dispatchIfAllowed(0) {
+                        onPlatformDispatch()
+                        calls.incrementAndGet()
+                        listener.onResult(GestureCompletion.COMPLETED)
+                        true
+                    }
+                    return if (accepted) GestureSubmission.ACCEPTED else GestureSubmission.DEFERRED_NOT_READY
+                }
+            }
+            val engine = GestureEngine(
+                { metrics }, port, Visual(true), GestureRequestGuard { request, _, _, action ->
+                    if (request.id == "tap") {
+                        entered.countDown()
+                        check(release.await(8, TimeUnit.SECONDS))
+                    }
+                    action { attempts.incrementAndGet() }
+                }, DefaultGesturePolicySettingsProvider, Random(3)
+            )
+            fun listener() = object : GestureListener {
+                override fun onResult(result: GestureResult) { results.add(result) }
+                override fun onDrained(id: String) { drains.add(id) }
+            }
+            val stopping = java.util.concurrent.FutureTask<Boolean> {
+                if (dispose) {
+                    engine.close()
+                    true
+                } else engine.cancel("tap")
+            }
+            try {
+                assertTrue(engine.submit(request(), listener()))
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                Thread(stopping).start()
+                // Old implementation holds the engine lock until the external read returns.
+                assertTrue("Cancellation or disposal waited for external authorization",
+                    stopping.get(2, TimeUnit.SECONDS))
+                assertEquals(0, calls.get())
+                assertEquals(0, attempts.get())
+                assertTrue(results.isEmpty())
+                release.countDown()
+                val denied = checkNotNull(results.poll(5, TimeUnit.SECONDS))
+                assertEquals(GestureStatus.NOT_DISPATCHED, denied.status)
+                assertEquals(if (dispose) "closed" else "cancelled_before_dispatch", denied.reason)
+                assertFalse(denied.faultConfirmed)
+                assertEquals("tap", drains.poll(5, TimeUnit.SECONDS))
+                assertEquals(0, calls.get())
+                assertEquals(0, attempts.get())
+                if (!dispose) {
+                    assertTrue(engine.submit(request("next"), listener()))
+                    val next = checkNotNull(results.poll(5, TimeUnit.SECONDS))
+                    assertEquals("next", next.id)
+                    assertEquals(GestureStatus.COMPLETED, next.status)
+                    assertEquals("next", drains.poll(5, TimeUnit.SECONDS))
+                    assertEquals(1, calls.get())
+                    assertEquals(1, attempts.get())
+                } else {
+                    assertFalse(engine.submit(request("next"), listener()))
+                }
+                assertTrue(results.isEmpty())
+                assertTrue(drains.isEmpty())
+            } finally {
+                release.countDown()
+                engine.close()
+            }
+        }
+    }
+
+    @Test fun displayChangeDuringAuthorizationRejectsOldPhysicalCommand() {
+        val display = java.util.concurrent.atomic.AtomicReference(metrics)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val results = java.util.concurrent.LinkedBlockingQueue<GestureResult>()
+        val attempts = AtomicInteger()
+        val calls = AtomicInteger()
+        val port = object : GestureExecutionPort {
+            override fun dispatchGesture(
+                spec: GestureSpec, listener: GestureResultListener, commandId: String?,
+                guard: GestureDispatchGuard, onPlatformDispatch: () -> Unit
+            ): GestureSubmission {
+                val accepted = guard.dispatchIfAllowed(0) {
+                    onPlatformDispatch()
+                    calls.incrementAndGet()
+                    listener.onResult(GestureCompletion.COMPLETED)
+                    true
+                }
+                return if (accepted) GestureSubmission.ACCEPTED else GestureSubmission.DEFERRED_NOT_READY
+            }
+        }
+        val engine = GestureEngine(
+            display::get, port, Visual(true), GestureRequestGuard { _, _, _, action ->
+                entered.countDown()
+                check(release.await(8, TimeUnit.SECONDS))
+                action { attempts.incrementAndGet() }
+            }, DefaultGesturePolicySettingsProvider, Random(3)
+        )
+        try {
+            assertTrue(engine.submit(request()) { results.add(it) })
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            display.set(metrics.copy(rotationDegrees = 90))
+            release.countDown()
+            val result = checkNotNull(results.poll(5, TimeUnit.SECONDS))
+            assertEquals(GestureStatus.NOT_DISPATCHED, result.status)
+            assertFalse(result.faultConfirmed)
+            assertEquals(0, calls.get())
+            assertEquals(0, attempts.get())
         } finally {
             release.countDown()
             engine.close()
@@ -347,7 +470,7 @@ class GestureStandaloneTest {
         val engine = GestureEngine(
             { metrics }, port, visual, GestureRequestGuard { _, _, index, action ->
                 stages += index
-                action()
+                action {}
             }, DefaultGesturePolicySettingsProvider, Random(7)
         )
         try {
@@ -410,7 +533,7 @@ class GestureStandaloneTest {
             }
         }
         val engine: GestureApi = GestureEngine(
-            { metrics }, port, Visual(true), GestureRequestGuard { _, _, _, action -> action() },
+            { metrics }, port, Visual(true), GestureRequestGuard { _, _, _, action -> action {} },
             DefaultGesturePolicySettingsProvider, Random(3))
         fun nextResult() = results.poll(8, TimeUnit.SECONDS) ?: error("Missing terminal receipt")
         fun nextCall() = calls.poll(8, TimeUnit.SECONDS) ?: error("Missing platform submission")
@@ -463,7 +586,7 @@ class GestureStandaloneTest {
             }
         }
         val engine: GestureApi = GestureEngine(
-            { metrics }, port, Visual(true), GestureRequestGuard { _, _, _, action -> action() },
+            { metrics }, port, Visual(true), GestureRequestGuard { _, _, _, action -> action {} },
             DefaultGesturePolicySettingsProvider, Random(3))
         try {
             assertTrue(engine.submit(request("unknown"), object : GestureListener {

@@ -838,7 +838,7 @@ class RuntimeAuthorizationTest {
             }
             assertTrue(runtime.submitClosingNavigation(root, first.version(), double, second.id, locate) is ActionResult.Rejected)
             assertEquals(ActionResult.Submitted(tap.id), runtime.submitClosingNavigation(root, first.version(), tap, second.id, locate))
-            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(tap, a, 0) { true })
+            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(tap, a, 0) { markAttempted -> markAttempted(); true })
             source.rootId = "second-page"
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             source.event()
@@ -851,8 +851,8 @@ class RuntimeAuthorizationTest {
             val wrong = double.copy(id = "wrong-control", intent = GestureIntent.DoubleTap(a, a, 90, 150))
             assertTrue(runtime.submitClosingNavigation(root, first.version(), wrong, second.id, locate) is ActionResult.Rejected)
             assertEquals(ActionResult.Submitted(double.id), runtime.submitClosingNavigation(root, first.version(), double, second.id, locate))
-            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(double, z, 0) { true })
-            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(double, z, 1) { true })
+            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(double, z, 0) { markAttempted -> markAttempted(); true })
+            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(double, z, 1) { markAttempted -> markAttempted(); true })
             listener!!.onResult(GestureResult(double.id, GestureStatus.COMPLETED))
             await { second.pages.last().nodes.viewId == "second-page" && !runtime.isCurrent(root) }
             assertEquals(RuntimeRoundOutcome.COMPLETE, facts.single {
@@ -892,7 +892,7 @@ class RuntimeAuthorizationTest {
                 assertTrue(runtime.submitClosingNavigation(root, first.version(), request, second.id) {
                     ScreenBounds(10, 10, 30, 30)
                 } is ActionResult.Submitted)
-                assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { true })
+                assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { markAttempted -> markAttempted(); true })
                 if (stop) {
                     runtime.stop()
                     listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
@@ -1068,7 +1068,7 @@ class RuntimeAuthorizationTest {
             val success = ChildResult(ChildResult.Status.COMPLETED, true)
             assertFalse(runtime.completeChild(authorization, child.version(), success))
             val before = child.version()
-            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { true })
+            assertTrue(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(request, rect, 0) { markAttempted -> markAttempted(); true })
             listener!!.onReceiptWaitStarted("unrelated-action", 9999L)
             listener!!.onReceiptWaitStarted(request.id, 3100L)
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED,
@@ -1095,7 +1095,7 @@ class RuntimeAuthorizationTest {
             await { nextChild.version() > unknownVersion }
             assertFalse(runtime.completeChild(next, nextChild.version(), success))
             assertFalse(runtime.release(root))
-            assertFalse(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(unknownRequest, rect, 0) { true })
+            assertFalse(runtime.gestureGuard(source.state.connectionGeneration).dispatchIfAllowed(unknownRequest, rect, 0) { markAttempted -> markAttempted(); true })
             listener!!.onDrained(unknownRequest.id)
             await { nextChild.drained.contains(unknownRequest.id) }
             assertTrue(runtime.isCurrent(next))
@@ -1206,7 +1206,7 @@ class RuntimeAuthorizationTest {
             assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("actual path intersects obstruction") })
             assertFalse(guard.dispatchIfAllowed(request, ScreenRect(9, 12, 20, 20), 0) { error("outside authorization") })
             assertFalse(guard.dispatchIfAllowed(request, ScreenRect(20, 20, 20, 21), 0) { error("empty trajectory") })
-            assertTrue(guard.dispatchIfAllowed(request, ScreenRect(15, 15, 20, 20), 0) { true })
+            assertTrue(guard.dispatchIfAllowed(request, ScreenRect(15, 15, 20, 20), 0) { markAttempted -> markAttempted(); true })
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("stale evidence") })
             runtime.stop()
@@ -1254,7 +1254,12 @@ class RuntimeAuthorizationTest {
                 runtime.capturePage(lease, page, ScreenBounds(10, 10, 30, 30)))
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY), runtime.refreshPage())
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
-            assertTrue(guard.dispatchIfAllowed(request, rect, 0) { true })
+            // A late engine-side rejection (cancel, disposal, display change)
+            // never enters the physical call or withdraws an otherwise current fact.
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { false })
+            assertTrue(runtime.isPageCurrent(lease, page))
+            assertSame(page, runtime.currentPage(lease))
+            assertTrue(guard.dispatchIfAllowed(request, rect, 0) { markAttempted -> markAttempted(); true })
             assertFalse(runtime.isPageCurrent(lease, page))
             assertNull(runtime.currentPage(lease))
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
@@ -1349,7 +1354,7 @@ class RuntimeAuthorizationTest {
             assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, originalVersion, request))
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
             assertFalse(guard.dispatchIfAllowed(request, trajectory, 1) { error("unstarted continuation") })
-            assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { true })
+            assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { markAttempted -> markAttempted(); true })
             val reads = source.reads.get()
             source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
             source.event()
@@ -1361,7 +1366,7 @@ class RuntimeAuthorizationTest {
             assertTrue(runtime.isCurrent(root))
             assertFalse(guard.dispatchIfAllowed(request, trajectory, 0) { error("stale first dispatch") })
             assertFalse(guard.dispatchIfAllowed(request.copy(), trajectory, 1) { error("copied reservation") })
-            assertTrue(guard.dispatchIfAllowed(request, trajectory, 1) { true })
+            assertTrue(guard.dispatchIfAllowed(request, trajectory, 1) { markAttempted -> markAttempted(); true })
             listener!!.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
             listener!!.onDrained(request.id)
             await { business.receipts.size == 1 && business.version() > originalVersion }
@@ -1419,7 +1424,7 @@ class RuntimeAuthorizationTest {
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
             assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(auth, original, request))
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
-            assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { true })
+            assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { markAttempted -> markAttempted(); true })
 
             // Same-window content invalidates the evidence without starting a competing read.
             val reads = source.reads.get()
@@ -1431,7 +1436,7 @@ class RuntimeAuthorizationTest {
             assertEquals(original, child.version())
             assertTrue(runtime.isCurrent(auth))
             assertFalse(runtime.isCurrent(root))
-            assertTrue(guard.dispatchIfAllowed(request, trajectory, 1) { true })
+            assertTrue(guard.dispatchIfAllowed(request, trajectory, 1) { markAttempted -> markAttempted(); true })
             assertFalse(runtime.completeChild(auth, child.version(), ChildResult(ChildResult.Status.COMPLETED, true)))
 
             // Real topology changes still stop subsequent physical movement immediately.
@@ -1494,12 +1499,12 @@ class RuntimeAuthorizationTest {
                 GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
             assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, business.version(), request))
             val guard = runtime.gestureGuard(source.state.connectionGeneration)
-            assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { true })
+            assertTrue(guard.dispatchIfAllowed(request, trajectory, 0) { markAttempted -> markAttempted(); true })
             source.actionAreaAllowed = {
                 source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
                 true
             }
-            assertTrue(guard.dispatchIfAllowed(request, trajectory, 1) { true })
+            assertTrue(guard.dispatchIfAllowed(request, trajectory, 1) { markAttempted -> markAttempted(); true })
             source.actionAreaAllowed = {
                 source.state = source.state.copy(
                     windowRevision = source.state.windowRevision + 1,
@@ -1527,7 +1532,7 @@ class RuntimeAuthorizationTest {
                 override fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean {
                     submissions += System.nanoTime()
                     val dispatched = runtime.gestureGuard(source.state.connectionGeneration)
-                        .dispatchIfAllowed(request, trajectory, 0) { true }
+                        .dispatchIfAllowed(request, trajectory, 0) { markAttempted -> markAttempted(); true }
                     listener.onResult(GestureResult(request.id,
                         if (dispatched) GestureStatus.COMPLETED else GestureStatus.NOT_DISPATCHED))
                     listener.onDrained(request.id)
@@ -1579,7 +1584,7 @@ class RuntimeAuthorizationTest {
                     times += System.nanoTime()
                     source.actionWindowAllowed = request.intent == other
                     val dispatched = runtime.gestureGuard(source.state.connectionGeneration)
-                        .dispatchIfAllowed(request, ScreenRect(40, 20, 50, 80), 0) { true }
+                        .dispatchIfAllowed(request, ScreenRect(40, 20, 50, 80), 0) { markAttempted -> markAttempted(); true }
                     listener.onResult(GestureResult(request.id,
                         if (dispatched) GestureStatus.COMPLETED else GestureStatus.NOT_DISPATCHED))
                     listener.onDrained(request.id)

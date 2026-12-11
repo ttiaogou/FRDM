@@ -29,13 +29,15 @@ fun interface GestureListener {
 
 /** Host authorization of the exact queued request, checked at each actual dispatch.
  * Segment zero is the first dispatch; a positive index comes only from the physical
- * adapter after the previous retained pointer's completed receipt. */
+ * adapter after the previous retained pointer's completed receipt.
+ * The host may perform bounded validation before invoking action. Its marker is
+ * called synchronously only when the engine actually enters the platform call. */
 fun interface GestureRequestGuard {
     fun dispatchIfAllowed(
         request: GestureIntentRequest,
         trajectoryBounds: ScreenRect,
         segmentIndex: Int,
-        action: () -> Boolean
+        action: (markAttempted: () -> Unit) -> Boolean
     ): Boolean
 }
 

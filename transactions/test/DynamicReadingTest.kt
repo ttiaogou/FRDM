@@ -871,7 +871,7 @@ class DynamicReadingTest {
                 override fun coordinates() = GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 override fun submit(request: GestureIntentRequest, listener: com.freedom.gesture.api.GestureListener): Boolean {
                     val target = (request.intent as GestureIntent.Tap).targetBounds
-                    if (!runtime.gestureGuard(1).dispatchIfAllowed(request, target, 0) { true }) return false
+                    if (!runtime.gestureGuard(1).dispatchIfAllowed(request, target, 0) { markAttempted -> markAttempted(); true }) return false
                     requests += request
                     listener.onResult(GestureResult(request.id, GestureStatus.COMPLETED))
                     listener.onDrained(request.id)

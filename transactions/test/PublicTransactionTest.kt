@@ -484,7 +484,7 @@ class PublicTransactionTest {
                 override fun coordinates() = GestureCoordinateContext(0, 400, 800, 1f, 0)
                 override fun submit(request: GestureIntentRequest, listener: GestureListener): Boolean {
                     val target = (request.intent as GestureIntent.Tap).targetBounds
-                    if (!runtime.gestureGuard(1).dispatchIfAllowed(request, target, 0) { true }) return false
+                    if (!runtime.gestureGuard(1).dispatchIfAllowed(request, target, 0) { markAttempted -> markAttempted(); true }) return false
                     requests += request
                     if (requests.size == 2) {
                         source.shown = destination.nodes

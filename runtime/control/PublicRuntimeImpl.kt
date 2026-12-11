@@ -1717,8 +1717,7 @@ class PublicRuntimeImpl(
                     denied(reservation, rejection)
                     false
                 } else {
-                    reservation.dispatchAttempted = true
-                    dispatch().also { accepted ->
+                    dispatch { reservation.dispatchAttempted = true }.also { accepted ->
                         if (accepted && segmentIndex == 0) {
                             reservation.dispatchTopologyRevision = checkedStatus.windowTopologyRevision
                             actionFactLocked(reservation, RuntimeFactKind.ACTION_DISPATCHED)
