@@ -1018,6 +1018,198 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun sharedWaitEndsOnStopOrPlatformScopeLossWithoutReleasingCapture() {
+        for (stop in listOf(true, false)) {
+            val source = Source()
+            val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val entered = CountDownLatch(1)
+            val drain = CountDownLatch(1)
+            val first = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+            val second = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+            val gateway = object : AccessibilityClient by source {
+                override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                    if (armed.compareAndSet(true, false)) {
+                        entered.countDown()
+                        check(drain.await(10, TimeUnit.SECONDS))
+                    }
+                    return source.activeWindow()
+                }
+            }
+            PublicRuntimeImpl(gateway).use { runtime ->
+                val consumer = Consumer("reader")
+                runtime.register(consumer)
+                runtime.start()
+                await { consumer.pages.isNotEmpty() }
+                val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+                val prior = consumer.pages.last()
+                val reads = source.reads.get()
+                armed.set(true)
+                val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                var joiner: Thread? = null
+                try {
+                    assertTrue(entered.await(3, TimeUnit.SECONDS))
+                    val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                    joiner = joining
+                    await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
+                    assertTrue(joining.isAlive)
+                    if (stop) {
+                        runtime.stop()
+                    } else {
+                        source.state = source.state.copy(interruptCount = source.state.interruptCount + 1)
+                        assertFalse(runtime.isCurrent(lease)) // reconcile actual scope
+                    }
+                    joining.join(2000)
+                    assertFalse("Logical wait must end without draining physical capture", joining.isAlive)
+                    assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), second.get())
+                    assertTrue(owner.isAlive)
+                    assertFalse(runtime.isCurrent(lease))
+                    if (stop) runtime.start()
+                    val whileDraining = runtime.refreshPage() as AccessibilityReadResult.Rejected
+                    assertEquals(if (stop) ReadRejection.BUSY else ReadRejection.STALE, whileDraining.reason)
+                    assertEquals(reads, source.reads.get())
+                    drain.countDown()
+                    owner.join(3000)
+                    assertFalse(owner.isAlive)
+                    assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), first.get())
+                    await { consumer.pages.last().version > prior.version }
+                    assertNotSame(prior, consumer.pages.last())
+                } finally {
+                    drain.countDown()
+                    owner.join(5000)
+                    joiner?.join(5000)
+                }
+            }
+        }
+    }
+
+    @Test fun sharedWaitDeadlineIsDistinctFromPlatformDeadline() {
+        val source = Source()
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val entered = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val shared = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                if (armed.compareAndSet(true, false)) {
+                    entered.countDown()
+                    check(drain.await(12, TimeUnit.SECONDS))
+                    return AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME,
+                        queryStage = "WAIT_DEADLINE")
+                }
+                return source.activeWindow()
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val previous = consumer.pages.last()
+            val reads = source.reads.get()
+            val first = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+            armed.set(true)
+            val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+            var joiner: Thread? = null
+            try {
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                val joining = Thread { shared.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                joiner = joining
+                await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
+                assertTrue(joining.isAlive)
+                joining.join(7000)
+                assertFalse(joining.isAlive)
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME,
+                    queryStage = "PAGE_CAPTURE_WAIT_DEADLINE"), shared.get())
+                assertTrue(owner.isAlive)
+                assertTrue(runtime.isPageCurrent(lease, previous))
+                assertEquals(reads, source.reads.get())
+                drain.countDown()
+                owner.join(3000)
+                assertFalse(owner.isAlive)
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME,
+                    queryStage = "WAIT_DEADLINE"), first.get())
+                assertTrue(runtime.isPageCurrent(lease, previous))
+            } finally {
+                drain.countDown()
+                owner.join(5000)
+                joiner?.join(5000)
+            }
+        }
+    }
+
+    @Test fun sharedPartialDeliveryPreservesContentChangesButRejectsRealScopeLoss() {
+        for (scopeLost in listOf(false, true)) {
+            val source = Source()
+            val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val entered = CountDownLatch(1)
+            val drain = CountDownLatch(1)
+            val first = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+            val second = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+            val gateway = object : AccessibilityClient by source {
+                override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                          onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> {
+                    val result = source.nodeSnapshot(windowId, includeText, purpose, onWindowSelected)
+                    if (!armed.compareAndSet(true, false)) return result
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    return AccessibilityReadResult.Partial((result as AccessibilityReadResult.Success).value,
+                        ReadRejection.BUDGET_NODES)
+                }
+            }
+            PublicRuntimeImpl(gateway).use { runtime ->
+                val consumer = Consumer("reader")
+                runtime.register(consumer)
+                runtime.subscribe(object : PageObserver {
+                    override fun onPage(snapshot: PageSnapshot) = Unit
+                    override fun onUnavailable(reason: ReadRejection) {
+                        if (reason == ReadRejection.BUDGET_NODES) {
+                            entered.countDown()
+                            check(drain.await(10, TimeUnit.SECONDS))
+                        }
+                    }
+                })
+                runtime.start()
+                await { consumer.pages.isNotEmpty() }
+                val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+                armed.set(true)
+                val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                var joiner: Thread? = null
+                try {
+                    assertTrue(entered.await(3, TimeUnit.SECONDS))
+                    val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                    joiner = joining
+                    await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
+                    assertTrue(joining.isAlive)
+                    // Change after the partial sample is accepted, while the
+                    // original notification still holds result delivery.
+                    source.state = if (scopeLost)
+                        source.state.copy(interruptCount = source.state.interruptCount + 1)
+                    else source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    drain.countDown()
+                    owner.join(3000)
+                    joining.join(3000)
+                    assertFalse(owner.isAlive)
+                    assertFalse(joining.isAlive)
+                    if (scopeLost) {
+                        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), first.get())
+                        assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), second.get())
+                        assertFalse(runtime.isCurrent(lease))
+                    } else {
+                        val partial = first.get() as AccessibilityReadResult.Partial<PageSnapshot>
+                        assertEquals(ReadRejection.BUDGET_NODES, partial.reason)
+                        assertSame(partial, second.get())
+                        assertFalse(runtime.isPageCurrent(lease, partial.value))
+                        assertTrue(runtime.isCurrent(lease))
+                    }
+                } finally {
+                    drain.countDown()
+                    owner.join(5000)
+                    joiner?.join(5000)
+                }
+            }
+        }
+    }
+
     @Test fun joinedRefreshRejectsCaptureInvalidatedByNewRevision() {
         val source = Source()
         val armed = java.util.concurrent.atomic.AtomicBoolean(false)

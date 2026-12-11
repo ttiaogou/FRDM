@@ -35,6 +35,9 @@ class PublicRuntimeImpl(
     private var executing: OperationLease? = null
     private var executionThread: Thread? = null
     private class PageCapture(val generation: RuntimeGeneration, val thread: Thread) {
+        // The immutable platform sample belongs to this capture, not to a new
+        // authority or cache. It is read and written only under the runtime lock.
+        var sampledStatus: AccessibilityStatus? = null
         val result = CompletableFuture<AccessibilityReadResult<PageSnapshot>>()
     }
     private var capturing: PageCapture? = null
@@ -402,6 +405,9 @@ class PublicRuntimeImpl(
     private fun stopLocked(reason: String) {
         if (running) factLocked(RuntimeFactKind.STOPPED, reason = reason)
         running = false
+        // Finish the logical wait, not the physical capture. Its original owner
+        // alone releases the occupied slot after actual completion.
+        capturing?.result?.complete(AccessibilityReadResult.Rejected(ReadRejection.STALE))
         clearOwnershipLocked(reason)
         invalidateLocked()
         generation++
@@ -523,6 +529,13 @@ class PublicRuntimeImpl(
     private fun reconcileLocked(now: AccessibilityStatus) {
         val previous = platform
         if (previous?.scope() != now.scope() || now.rejection() != null) {
+            capturing?.let { capture ->
+                // Do not cancel a new capture before it has sampled its scope.
+                if (capture.sampledStatus?.let { it.scope() != now.scope() } == true) {
+                    capture.result.complete(AccessibilityReadResult.Rejected(
+                        now.rejection() ?: ReadRejection.STALE))
+                }
+            }
             if (previous != now || subscription != null || lease != null) {
                 invalidateLocked()
                 clearOwnershipLocked()
@@ -881,10 +894,15 @@ class PublicRuntimeImpl(
         }
         if (!owner) {
             val result = try {
-                // At most the three existing platform read deadlines. No retry or second capture.
+                // Local bounded wait for the existing shared capture, including
+                // its current completion contract. This is not a platform query deadline.
                 capture.result.get(4500L, TimeUnit.MILLISECONDS)
             } catch (_: TimeoutException) {
-                return AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME)
+                return synchronized(lock) {
+                    if (!currentRun(expected)) AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    else AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME,
+                        queryStage = "PAGE_CAPTURE_WAIT_DEADLINE")
+                }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return AccessibilityReadResult.Rejected(ReadRejection.STALE)
@@ -898,23 +916,44 @@ class PublicRuntimeImpl(
                     reconcileLocked(now)
                     if (!freshEvidenceLocked(result.value, now))
                         return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                } else if (result is AccessibilityReadResult.Partial) {
+                    return@synchronized validatePartialDeliveryLocked(capture, result)
                 }
                 result
             }
         }
         var result: AccessibilityReadResult<PageSnapshot> = AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
         try {
-            result = capturePageOnce(expected)
-            return result
+            result = capturePageOnce(expected, capture)
         } finally {
             synchronized(lock) {
                 capturing = null
+                // A stop or actual scope change may already have ended the wait.
+                // Completion cannot overwrite that terminal result.
                 capture.result.complete(result)
             }
         }
+        return capture.result.getNow(result)
     }
 
-    private fun capturePageOnce(expected: RuntimeGeneration): AccessibilityReadResult<PageSnapshot> {
+    private fun validatePartialDeliveryLocked(
+        capture: PageCapture,
+        result: AccessibilityReadResult.Partial<PageSnapshot>
+    ): AccessibilityReadResult<PageSnapshot> {
+        if (!currentRun(capture.generation)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        val now = accessibility.status()
+        reconcileLocked(now)
+        now.rejection()?.let { return AccessibilityReadResult.Rejected(it) }
+        // Content revision alone does not invalidate a detached partial fact.
+        // The sampled platform scope and topology must still match.
+        return if (capture.sampledStatus?.copy(windowRevision = now.windowRevision) == now)
+            result else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+    }
+
+    private fun capturePageOnce(
+        expected: RuntimeGeneration,
+        inFlight: PageCapture
+    ): AccessibilityReadResult<PageSnapshot> {
         var captureEpoch: Long? = null
         try {
             val (before, capture) = synchronized(lock) {
@@ -929,6 +968,7 @@ class PublicRuntimeImpl(
                 // Starting an observation does not withdraw still-current evidence.
                 // Actual scope changes and failed observations retain their existing invalidation paths.
                 captureEpoch = evidenceEpoch
+                inFlight.sampledStatus = status
                 status to Triple(evidenceEpoch, needsPageTextLocked(), subscription != null)
             }
 
@@ -1026,7 +1066,7 @@ class PublicRuntimeImpl(
                 is AccessibilityReadResult.Rejected -> reject(result)
                 is AccessibilityReadResult.Partial -> {
                     reportUnavailable(expected, result.reason, capture.first)
-                    result
+                    synchronized(lock) { validatePartialDeliveryLocked(inFlight, result) }
                 }
                 is AccessibilityReadResult.Success -> {
                     handoffOnPage(result.value)
