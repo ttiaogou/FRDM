@@ -904,7 +904,7 @@ class PublicRuntimeImpl(
             return synchronized(lock) {
                 if (!currentRun(expected)) return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 if (result is AccessibilityReadResult.Success) {
-                    return@synchronized validateCompleteDeliveryLocked(expected, result)
+                    return@synchronized validateCompleteDeliveryLocked(capture, result)
                 } else if (result is AccessibilityReadResult.Partial) {
                     return@synchronized validatePartialDeliveryLocked(capture, result)
                 }
@@ -926,14 +926,30 @@ class PublicRuntimeImpl(
     }
 
     private fun validateCompleteDeliveryLocked(
-        expected: RuntimeGeneration,
+        capture: PageCapture,
         result: AccessibilityReadResult.Success<PageSnapshot>
     ): AccessibilityReadResult<PageSnapshot> {
-        if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        if (!currentRun(capture.generation)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
         val now = accessibility.status()
         reconcileLocked(now)
-        return if (freshEvidenceLocked(result.value, now)) result
-        else AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        val evidence = result.value
+        if (freshEvidenceLocked(evidence, now)) return result
+
+        // The accepted observation can outlive its current-use proof during
+        // synchronous notification. Preserve the exact sampled nodes only when
+        // a forward content revision is the sole loss of freshness.
+        if (page === evidence && now.windowRevision > evidence.windowRevision &&
+            capture.sampledStatus?.copy(windowRevision = now.windowRevision) == now &&
+            now.rejection() == null
+        ) {
+            return AccessibilityReadResult.Partial(
+                evidence.copy(partialReason = ReadRejection.STALE),
+                ReadRejection.STALE
+            )
+        }
+        // Scope/topology loss, explicit invalidation, replacement, and failed
+        // ownership resolution are not ordinary content changes.
+        return AccessibilityReadResult.Rejected(ReadRejection.STALE)
     }
 
     private fun validatePartialDeliveryLocked(
@@ -1067,7 +1083,7 @@ class PublicRuntimeImpl(
                     publish(result.value)
                     // A synchronous handoff or notification may outlive the
                     // sampled page. The owner and joiners have the same contract.
-                    synchronized(lock) { validateCompleteDeliveryLocked(expected, result) }
+                    synchronized(lock) { validateCompleteDeliveryLocked(inFlight, result) }
                 }
             }
         } catch (_: RuntimeException) {
