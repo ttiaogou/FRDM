@@ -107,14 +107,10 @@ class UiHost(
         val page = PersonalizationPage(
             context,
             (context.applicationContext as com.freedom.FreedomApplication).aiModel,
-            onPresented = {
-                homePage.showPersonalizationLoading(false)
-                homePage.visibility = View.INVISIBLE
-            },
+            onPresented = { homePage.visibility = View.INVISIBLE },
             onBack = ::closePersonalization
         )
         personalizationPage = page
-        homePage.showPersonalizationLoading(true)
         homePage.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         addView(page, LayoutParams(-1, -1))
     }
@@ -123,7 +119,6 @@ class UiHost(
         val page = personalizationPage ?: return
         personalizationPage = null
         removeView(page)
-        homePage.showPersonalizationLoading(false)
         homePage.visibility = View.VISIBLE
         homePage.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     }

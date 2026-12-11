@@ -63,7 +63,6 @@ class HomePage(
     private var roundCard = false
     private val valueLabels = mutableMapOf<Field, TextView>()
     private lateinit var targetLabel: TextView
-    private lateinit var personalizationLabel: TextView
     private val pageInset = context.dp(20)
     private val trailingWidth = context.dp(64)
     private val metricInset = context.dp(6)
@@ -208,9 +207,8 @@ class HomePage(
                 View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
                 LayoutParams(context.dp(3), context.dp(34))
             )
-            personalizationLabel = label(context, "个性化", 16f, UiColors.forest, true)
             addView(
-                personalizationLabel,
+                label(context, "个性化", 16f, UiColors.forest, true),
                 LayoutParams(0, context.dp(34), 1f).apply { marginStart = context.dp(12) }
             )
             addView(
@@ -220,10 +218,6 @@ class HomePage(
             isClickable = onOpenPersonalization != null
             onOpenPersonalization?.let { setOnClickListener { it() } }
         }
-
-    fun showPersonalizationLoading(loading: Boolean) {
-        personalizationLabel.text = if (loading) "个性化 · 正在读取…" else "个性化"
-    }
 
     private fun homeChevron(down: Boolean): View =
         FrameLayout(context).apply {
