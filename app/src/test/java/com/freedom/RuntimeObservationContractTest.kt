@@ -147,4 +147,121 @@ class RuntimeObservationContractTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation() {
+        val root = Files.createTempDirectory("runtime-observation-admission").toFile()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blockOnce = AtomicBoolean(true)
+        val producerName = "observation-admission-test-producer"
+        // Use the existing clock seam in the real pipeline. Unlike the wall-clock
+        // regression, the baseline elapsed-time sampling occurs inside event admission.
+        val clockType = Class.forName("com.freedom.observation.logging.ObservationPipeline\$Clock")
+        val clock = Proxy.newProxyInstance(clockType.classLoader, arrayOf(clockType)) { _, method, _ ->
+            when (method.name) {
+                "wallTimeMillis" -> 1_700_000_000_000L
+                "elapsedTimeNanos" -> {
+                    if (Thread.currentThread().name == producerName && blockOnce.compareAndSet(true, false)) {
+                        entered.countDown()
+                        check(release.await(15, TimeUnit.SECONDS))
+                    }
+                    System.nanoTime()
+                }
+                else -> error("Unexpected clock method: " + method.name)
+            }
+        }
+        val observation = Observation::class.java.getDeclaredConstructor(
+            File::class.java, clockType, Int::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!
+        ).apply { isAccessible = true }.newInstance(root, clock, 512, 128, true)
+        val pipeline = Observation::class.java.getDeclaredField("pipeline")
+            .apply { isAccessible = true }.get(observation)
+        val bounds = ScreenBounds(0, 0, 100, 100)
+        val window = WindowSnapshot(3, "com.example.target", 1, bounds, true, true)
+        val node = NodeSnapshot("root", "root-id", null, null, bounds, true, false, emptyList(), false)
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget(window.packageName), 1, 1, true, 1)
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
+            when (method.name) {
+                "status" -> status
+                "subscribe" -> AccessibilityReadResult.Success(AutoCloseable {})
+                "activeWindow" -> AccessibilityReadResult.Success(window)
+                "nodeSnapshot" -> AccessibilityReadResult.Success(node)
+                else -> error("Unexpected platform method: " + method.name)
+            }
+        } as AccessibilityClient
+        val runtime = PublicRuntimeImpl(platform)
+        val receipts = ConcurrentLinkedQueue<Pair<RuntimeFact, ObservationSubmission>>()
+        runtime.installObservationSink { fact ->
+            if (fact.kind == RuntimeFactKind.STARTED || fact.kind == RuntimeFactKind.STOPPED) {
+                receipts.add(fact to observation.submit(ObservationRecord(
+                    ObservationLevel.INFO, "runtime.foundation", fact.kind.name,
+                    ObservationResult.SUCCESS, reason = fact.reason,
+                    correlation = ObservationCorrelation(runId = "run-" + fact.generation,
+                        generation = fact.generation),
+                    nonSensitiveContentConfirmed = true)))
+            }
+        }
+        val firstReceipt = AtomicReference<ObservationSubmission>()
+        val producer = Thread({
+            firstReceipt.set(observation.submit(ObservationRecord(
+                ObservationLevel.INFO, "app.lifecycle", "started", ObservationResult.SUCCESS,
+                nonSensitiveContentConfirmed = true)))
+        }, producerName)
+        val restartEntered = CountDownLatch(1)
+        val restarted = CountDownLatch(1)
+        val restartGeneration = AtomicLong(-1)
+        val restartError = AtomicReference<Throwable?>()
+        val restart = Thread {
+            restartEntered.countDown()
+            try {
+                runtime.stop()
+                check(!runtime.isRunning())
+                restartGeneration.set(runtime.start().value)
+            } catch (error: Throwable) {
+                restartError.set(error)
+            } finally {
+                restarted.countDown()
+            }
+        }
+        try {
+            val firstGeneration = runtime.start().value
+            producer.start()
+            assertTrue("Ordinary event must reach actual elapsed-time sampling",
+                entered.await(5, TimeUnit.SECONDS))
+            restart.start()
+            assertTrue("Stop/restart caller must begin", restartEntered.await(5, TimeUnit.SECONDS))
+            val returnedBeforeRelease = restarted.await(2, TimeUnit.SECONDS)
+            // Release even on a red baseline, then verify both facts were real and
+            // the failure was waiting, not a bad record or a broken test fixture.
+            release.countDown()
+            producer.join(5000)
+            restart.join(5000)
+            assertFalse(producer.isAlive)
+            assertFalse(restart.isAlive)
+            assertNull(restartError.get())
+            assertTrue(firstReceipt.get() is ObservationSubmission.Accepted)
+            val stop = receipts.single { it.first.kind == RuntimeFactKind.STOPPED }
+            val next = receipts.single { it.first.kind == RuntimeFactKind.STARTED &&
+                it.first.generation == restartGeneration.get() }
+            assertEquals(firstGeneration, stop.first.generation)
+            assertNotEquals(firstGeneration, restartGeneration.get())
+            assertTrue(stop.second is ObservationSubmission.Accepted)
+            assertTrue(next.second is ObservationSubmission.Accepted)
+            assertTrue("User stop and restart must not wait for unrelated admission preparation",
+                returnedBeforeRelease)
+        } finally {
+            release.countDown()
+            producer.join(5000)
+            restart.join(5000)
+            runtime.close()
+            observation.close()
+            for (name in listOf("worker", "nodeWorker")) {
+                val thread = pipeline.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(pipeline) as? Thread
+                thread?.join(5000)
+            }
+            root.deleteRecursively()
+        }
+    }
 }

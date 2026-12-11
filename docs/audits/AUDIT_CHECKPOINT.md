@@ -1,5 +1,11 @@
 # Main 检查点
 
+## C3-01｜观测语义剥离共享前置：真实接纳等待反证（CI_PENDING / 未修改生产 / 设备 NOT_RUN）
+
+- 用户授权独立分支 `obs/semantic-isolation-20261211`，基线 `375b07c8d29fe64fb593ab5ac12ce1b4e8135f0c`、原 CI 48702361443 success；不操作 main 或 PP-DEV。任务书 C1–C6、16迁移/13退役裁决不变。无本地 Android 构建环境，沿用远端原 CI。
+- 本次先建立失败基线：`RuntimeObservationContractTest.runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation` 通过原生产 Observation 构造及真实 Clock 接缝在独立普通事件 elapsedTimeNanos 采样暂停，执行真实 PublicRuntimeImpl.stop/start，释放后先核实原代次 STOPPED/新 STARTED/普通事件均 Accepted，再断言停启在释放前已经返回；不改原测试、不新增生产钩子。现有 Pipeline.admit 的 elapsedTimeNanos 位于事件锁内，预期该独立边界断言在未修复基线失败；CI 未取得前不得写为已复现。原 wallTime/Incident 保护继续。此探针不等于 C3-01 整体完成、真实设备故障复现或所有锁已解决。
+- 临时分支只增加原 CI 的自身 push 触发，原测试、构建、签名门禁不变；正式交付不得带入临时触发配置。下一步核实 CI 的实际失败边界，按任务书原位尝试剥离共享接纳临界区非必要加工，保持原容量、序号、等待、隐私和拒绝合同。未通过等效验证不进入 C1–C6 正式交付，不核销 MAIN-OBS-001。
+
 ## OBS-07｜公共运行层与事务故障确认治理（候选 CI_PASS / 设备 NOT_RUN / Main 未授权）
 
 - 固定基线 `5e50058895187de3402cc553ba4262ae266146c0`，基线 CI48665437697 success。仅操作已授权独立候选 `obs-07/p1-candidate-20261210`；Main 始终未改，最终验证树 `18ac101c4f6dbe37faaf1c11cdbf5b7e8d6e681a` 比基线领先9个提交、无分叉。本轮经 GitHub 授权接口施工，本地完整 Git 工作区/Android 构建环境因 DNS/工具缺口未建立；不以远端接口代替本地状态核验。
