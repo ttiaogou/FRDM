@@ -733,6 +733,8 @@
         "unchangedImageDoesNotInvalidateLaterScheduledTurns",
         "imageReadingKeepsEntryDirectionAndStopsAtLiveBoundary",
         "scopedManualCalibrationNeverRunsNormalEntryReadingOrComments",
+        "scopedCalibrationCountsValidNoProgressAndCompletesFiveBands",
+        "scopedCalibrationCancelledActionIsInvalidAndNeverReplayed",
         "changedTargetReportsFailureWithoutDispatchAndTemporaryAbsenceDoesNotFail",
         "completedEntryWithoutArrivalPreservesActualFailureReason",
         "settledEntryReturnsLocalFailureWhenOldTargetGeometryDisappears",
