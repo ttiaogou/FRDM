@@ -286,8 +286,20 @@ class MessageParserTest {
     @Test fun clippingAndRowBudgetCannotProduceAConfirmedBody() {
         val clipped = MessageParser.parse(page(listOf(row(850))))
         assertEquals(RowStatus.UNRESOLVED, clipped.rows.single().status)
-        val many = List(49) { row() }
-        assertEquals(ObservationStatus.TRUNCATED, MessageParser.parse(page(many)).status)
+        // The retired row-count gate is not a sampling budget. An actual
+        // incomplete node read must still fail closed, even for visible rows.
+        for (reason in listOf(ReadRejection.BUDGET_NODES, ReadRejection.BUDGET_DEPTH,
+            ReadRejection.BUDGET_TIME)) {
+            val incomplete = MessageParser.parse(page(listOf(row()), partial = reason))
+            assertEquals(ObservationStatus.TRUNCATED, incomplete.status)
+            assertFalse(incomplete.structureComplete)
+            assertTrue(incomplete.rows.isEmpty())
+        }
+        val missing = MessageParser.parse(page(listOf(row(),
+            node("message_root", ScreenBounds(0, 220, 1000, 300), truncated = true))))
+        assertEquals(ObservationStatus.TRUNCATED, missing.status)
+        assertFalse(missing.structureComplete)
+        assertTrue(missing.rows.isEmpty())
         val nodes = List(64) { node("", ScreenBounds(0, 120, 50, 180)) }
         val oversized = MessageParser.parse(page(listOf(row(extra = nodes))))
         assertEquals(RowStatus.CONFIRMED, oversized.rows.single().status)
