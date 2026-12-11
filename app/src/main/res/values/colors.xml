@@ -17,10 +17,6 @@
     <color name="freedom_panel_divider">#465149</color>
     <color name="freedom_age_input">#2D3931</color>
     <color name="freedom_age_stroke">#68736A</color>
-    <color name="freedom_floating_export_start">#E1F66A</color>
-    <color name="freedom_floating_export_end">#7DAE25</color>
-    <color name="freedom_floating_surface_end">#EEEFE5</color>
-    <color name="freedom_floating_outline">#B9DF3B</color>
     <color name="freedom_run_waiting">#F4C84C</color>
     <color name="freedom_run_pressed">#35443A</color>
 </resources>

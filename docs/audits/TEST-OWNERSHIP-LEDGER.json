@@ -49,7 +49,9 @@
       "cases": [
         "idleTuckKeepsOnlyVisibleWidthAtEitherEdge",
         "fullButtonRestoresToTheSameEdge",
-        "verticalPlacementRespectsInsetsAndSmallScreens"
+        "verticalPlacementRespectsInsetsAndSmallScreens",
+        "wakeClickCountsAsFirstAndSecondStopsWithin600Millis",
+        "lateClickStartsNewPairAndDragOrCancelClearsPair"
       ]
     },
     {
