@@ -208,7 +208,7 @@ data class ObservationRecord(
             pluginRequestOffsetMs: Long?,
             hostFacts: Map<String, String>,
             diagnosticScope: String?,
-            faultConfirmed: Boolean,
+            nature: ObservationNature,
             waitLimitMs: Long?,
             performanceFields: Map<String, String>,
         ): List<ObservationRecord> {
@@ -258,17 +258,8 @@ data class ObservationRecord(
                     pageIdentity = page?.let { "page-$it" }
                 ),
                 stage = phase,
-                faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
-                nonFaultNature = when {
-                    code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
-                        code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && (droppedRecords ?: 0) > 0 -> ObservationNature.ANOMALY
-                    code == "OCR_CLIENT_REQUEST_FINISHED" && failureKind in setOf(
-                        "BIND_REJECTED",
-                        "OCR_CLEANUP_FAILED",
-                        "OCR_WATCHDOG_FAILED"
-                    ) -> ObservationNature.ANOMALY
-                    else -> null
-                },
+                faultClass = if (nature == ObservationNature.FAULT) ObservationFailureClass.UNKNOWN else null,
+                nonFaultNature = if (nature == ObservationNature.FAULT) null else nature,
                 metric = elapsedMs?.takeIf { it >= 0L }
                     ?.let { ObservationMetric("ocr_reported_duration", it.toDouble(), "ms") },
                 attributes = attributes,

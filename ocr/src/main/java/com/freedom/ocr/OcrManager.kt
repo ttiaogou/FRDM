@@ -108,9 +108,26 @@ data class OcrDiagnosticEvent(
     val pluginRequestOffsetMs: Long? = null,
     val hostFacts: Map<String, String> = emptyMap(),
     val diagnosticScope: String? = null,
-    val faultConfirmed: Boolean = false,
+    val nature: String = "NORMAL",
     val waitLimitMs: Long? = null,
 )
+
+internal fun ocrDiagnosticNature(
+    code: String,
+    failureKind: OcrPluginFailureKind?,
+    droppedRecords: Int?,
+    faultConfirmed: Boolean
+): String = when {
+    faultConfirmed -> "FAULT"
+    code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
+        code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && (droppedRecords ?: 0) > 0 -> "ANOMALY"
+    code == "OCR_CLIENT_REQUEST_FINISHED" && failureKind in setOf(
+        OcrPluginFailureKind.BIND_REJECTED,
+        OcrPluginFailureKind.OCR_CLEANUP_FAILED,
+        OcrPluginFailureKind.OCR_WATCHDOG_FAILED
+    ) -> "ANOMALY"
+    else -> "NORMAL"
+}
 
 internal fun ocrDiagnosticOutcome(outcome: String): String =
     when {
@@ -234,6 +251,7 @@ internal fun ocrDiagnosticEventFromMessage(
         droppedRecords = droppedRecordsOverride ?: dropped,
         performanceFields = performance,
         hostFacts = hostFacts,
+        nature = ocrDiagnosticNature(code, failureKind, droppedRecordsOverride ?: dropped, false),
     )
 }
 
@@ -1310,7 +1328,8 @@ class OcrManager private constructor(
                 code, requestId, attempt, phase, result,
                 failureKind, elapsedMs, origin?.first, level,
                 performanceFields = performanceFields, previousState = previousState,
-                stateSequence = stateSequence, diagnosticScope = origin?.second, faultConfirmed = faultConfirmed,
+                stateSequence = stateSequence, diagnosticScope = origin?.second,
+                nature = ocrDiagnosticNature(code, failureKind, null, faultConfirmed),
                 waitLimitMs = waitLimitMs
             )
         )

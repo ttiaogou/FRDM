@@ -39,11 +39,12 @@ class OcrPreviewScreensContractTest {
         assertEquals(ObservationResult.SUCCESS, ocrObservationRecord(end.copy(droppedRecords = 0)).result)
         assertEquals(ObservationNature.NORMAL, ocrObservationRecord(event("INVALIDATED", "OCR_CLIENT_REQUEST_FINISHED")).nature)
         assertEquals(ObservationNature.NORMAL, ocrObservationRecord(event("INFO", "OCR_CLIENT_REQUEST_STARTED")).nature)
-        assertEquals(ObservationNature.ANOMALY, ocrObservationRecord(end.copy(droppedRecords = 1)).nature)
-        assertEquals(ObservationNature.NORMAL, ocrObservationRecord(end.copy(droppedRecords = 0)).nature)
-        val failed = event("FAILED", "OCR_CLIENT_REQUEST_FINISHED").copy(failureKind = OcrPluginFailureKind.BIND_REJECTED)
+        assertEquals(ObservationNature.ANOMALY, ocrObservationRecord(end.copy(droppedRecords = 1, nature = "ANOMALY")).nature)
+        assertEquals(ObservationNature.NORMAL, ocrObservationRecord(end.copy(droppedRecords = 0, nature = "NORMAL")).nature)
+        val failed = event("FAILED", "OCR_CLIENT_REQUEST_FINISHED").copy(
+            failureKind = OcrPluginFailureKind.BIND_REJECTED, nature = "ANOMALY")
         assertEquals(ObservationNature.ANOMALY, ocrObservationRecord(failed).nature)
-        assertEquals(ObservationNature.FAULT, ocrObservationRecord(failed.copy(faultConfirmed = true)).nature)
+        assertEquals(ObservationNature.FAULT, ocrObservationRecord(failed.copy(nature = "FAULT")).nature)
         val groups = ocrObservationRecords(failed.copy(performanceFields = (1..24).associate { "metric_$it" to "1" }))
         assertTrue(groups.size > 1)
         assertEquals(1, groups.count { it.nature == ObservationNature.ANOMALY })
@@ -574,6 +575,7 @@ class OcrPreviewScreensContractTest {
         result: String,
         code: String,
         failureKind: OcrPluginFailureKind? = null,
+        nature: String = "NORMAL",
     ) = OcrDiagnosticEvent(
         code = code,
         requestId = "ocr-request-7",
@@ -581,6 +583,7 @@ class OcrPreviewScreensContractTest {
         phase = "BIND",
         result = result,
         failureKind = failureKind,
+        nature = nature,
         elapsedMs = 57,
         correlationId = "ocr-ui-run-7",
         level = if (failureKind == null) "INFO" else "ERROR",

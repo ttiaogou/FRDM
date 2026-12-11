@@ -153,12 +153,11 @@ class FreedomApplication : Application() {
         val observation = observationOwner
         OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong()) { event: OcrDiagnosticEvent ->
             runCatching {
-                val nonFaultNature = ocrNonFaultNature(event)
                 val origin = ocrMessageOrigin(event)
                 val scope = parseRoundScope(event.diagnosticScope, origin?.first)?.scope
                     ?: origin?.let { FloatingFactScope(it.first) }
                 publishFloating(scope?.copy(requestId = event.requestId), "ocr.host", event.code,
-                    event.failureKind?.name, sourceNature(event.faultConfirmed, nonFaultNature),
+                    event.failureKind?.name, event.nature.toSourceEventNature(),
                     normalEvidence = event.result in setOf("SUCCESS", "EMPTY", "EMPTY_RESULT") &&
                         event.code.startsWith("OCR_CLIENT_REQUEST_"))
                 if (observation != null) {
@@ -552,17 +551,6 @@ private fun parseRoundScope(
     return RoundOrigin(parts[0], FloatingFactScope(generation, parts[2], leaf ?: expectedTransaction))
 }
 
-private fun ocrNonFaultNature(event: OcrDiagnosticEvent): SourceEventNature? = when {
-    event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE" ||
-        event.code == "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END" && (event.droppedRecords ?: 0) > 0 -> SourceEventNature.ANOMALY
-    event.code == "OCR_CLIENT_REQUEST_FINISHED" && event.failureKind in setOf(
-        com.freedom.ocr.OcrPluginFailureKind.BIND_REJECTED,
-        com.freedom.ocr.OcrPluginFailureKind.OCR_CLEANUP_FAILED,
-        com.freedom.ocr.OcrPluginFailureKind.OCR_WATCHDOG_FAILED
-    ) -> SourceEventNature.ANOMALY
-    else -> null
-}
-
 private fun ocrMessageOrigin(event: OcrDiagnosticEvent): Pair<Long, Long>? {
     // This token is emitted by MessageVisualOcr from the immutable observation ID, not a live page lookup.
     val parts = event.correlationId?.split('-')
@@ -590,7 +578,7 @@ internal fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationR
         pluginRequestOffsetMs = event.pluginRequestOffsetMs,
         hostFacts = event.hostFacts,
         diagnosticScope = event.diagnosticScope,
-        faultConfirmed = event.faultConfirmed,
+        nature = event.nature.toObservationNature(),
         waitLimitMs = event.waitLimitMs,
         performanceFields = event.performanceFields,
     )

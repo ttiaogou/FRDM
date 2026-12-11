@@ -50,6 +50,26 @@ class OcrHostContractTest {
     }
 
     @Test
+    fun diagnosticNatureIsProducedWithTheOcrFactAndDoesNotPromoteOtherFailures() {
+        assertEquals("ANOMALY", ocrDiagnosticEventFromMessage(
+            "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE received=2").nature)
+        assertEquals("ANOMALY", ocrDiagnosticEventFromMessage(
+            "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END status=PLUGIN_END;received=2;dropped=1").nature)
+        assertEquals("NORMAL", ocrDiagnosticEventFromMessage(
+            "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END status=PLUGIN_END;received=2;dropped=0").nature)
+        assertEquals("ANOMALY", ocrDiagnosticEventFromMessage(
+            "OCR_CLIENT_REQUEST_FINISHED failureKind=BIND_REJECTED").nature)
+        assertEquals("ANOMALY", ocrDiagnosticEventFromMessage(
+            "OCR_CLIENT_REQUEST_FINISHED failureKind=OCR_CLEANUP_FAILED").nature)
+        assertEquals("ANOMALY", ocrDiagnosticEventFromMessage(
+            "OCR_CLIENT_REQUEST_FINISHED failureKind=OCR_WATCHDOG_FAILED").nature)
+        assertEquals("NORMAL", ocrDiagnosticEventFromMessage(
+            "OCR_CLIENT_REQUEST_FINISHED failureKind=BIND_TIMEOUT").nature)
+        assertEquals("FAULT", ocrDiagnosticNature("OCR_CLIENT_REQUEST_FINISHED",
+            OcrPluginFailureKind.OCR_WATCHDOG_FAILED, null, faultConfirmed = true))
+    }
+
+    @Test
     fun pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt() {
         val wire = ocrDiagnosticEventFromMessage("OCR_STAGE stage=REQUEST_SUCCESS;requestId=wrong;attempt=9")
         val fact = wire.forRequest("ocr-1", 2, "original")
