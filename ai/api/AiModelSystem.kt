@@ -30,6 +30,23 @@ class AiModelSystem internal constructor(
 
     companion object {
         private var processOwner: AiModelSystem? = null
+        val AI_TRANSPORT_STAGES = setOf(
+            "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
+            "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
+            "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ"
+        )
+        val AI_NORMAL_FACTS = setOf(
+            "ATTEMPT", "REPLY", "LOCAL_FALLBACK", "WAIT", "DO_NOT_REPLY", "CANCELLED",
+            "SAFETY_BLOCKED", "INVALID_CONTEXT", "NOT_CONFIGURED"
+        )
+        val AI_NORMAL_PROGRESS_EVIDENCE = setOf(
+            "REPLY", "LOCAL_FALLBACK", "DO_NOT_REPLY", "HTTP_OUTPUT_STREAM_READY", "HTTP_REQUEST_BODY_WRITTEN",
+            "HTTP_RESPONSE_HEADERS_RECEIVED", "HTTP_RESPONSE_BODY_READ"
+        )
+        val AI_ANOMALY_FACTS = setOf(
+            "HTTP_401", "HTTP_403", "HTTP_404", "HTTP_408", "HTTP_413", "HTTP_429", "HTTP_5XX", "HTTP_OTHER",
+            "TIMEOUT", "TRANSPORT", "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL"
+        )
 
         @Synchronized
         fun forProcess(context: Context, observation: ((AiFact) -> Unit)? = null): AiModelSystem =
@@ -120,7 +137,7 @@ class AiModelSystem internal constructor(
             runCatching {
                 observation?.invoke(AiFact(digest(request.requestId), digest(request.taskId), null, 0,
                     AiError.CONFIG_STORAGE_FAILED.name, diagnosticScope = runCatching { request.diagnosticScope?.invoke() }.getOrNull(),
-                    faultConfirmed = true))
+                    nature = AiFactNature.FAULT))
             }
             return AiResult.Failure(AiError.CONFIG_STORAGE_FAILED)
         }
@@ -150,8 +167,17 @@ class AiModelSystem internal constructor(
             val diagnosticScope = runCatching { request.diagnosticScope?.invoke() }.getOrNull()
             fun emit(attempt: Int, code: String, attributes: Map<String, String>) {
                 runCatching {
+                    val transportStage = code in AI_TRANSPORT_STAGES
+                    val nature = when {
+                        code == AiError.CONFIG_STORAGE_FAILED.name -> AiFactNature.FAULT
+                        transportStage || code in AI_NORMAL_FACTS -> AiFactNature.NORMAL
+                        code in AI_ANOMALY_FACTS -> AiFactNature.ANOMALY
+                        else -> AiFactNature.UNKNOWN
+                    }
                     sink(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code, attributes,
-                        diagnosticScope, faultConfirmed = code == AiError.CONFIG_STORAGE_FAILED.name))
+                        diagnosticScope,
+                        nature = nature, transportStage = transportStage,
+                        normalProgressEvidence = code in AI_NORMAL_PROGRESS_EVIDENCE))
                 }
             }
             ::emit
@@ -290,4 +316,5 @@ class AiModelSystem internal constructor(
         }
         error("UNREACHABLE")
     }
+
 }

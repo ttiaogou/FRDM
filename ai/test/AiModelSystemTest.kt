@@ -51,6 +51,8 @@ class AiModelSystemTest {
         assertTrue(f.facts.all { it.diagnosticScope == scope })
         assertEquals(1, scopeReads)
         val attempt = f.facts.single { it.code == "ATTEMPT" }
+        assertEquals(AiFactNature.NORMAL, attempt.nature)
+        assertFalse(attempt.transportStage)
         assertEquals("30000", attempt.attributes["connectTimeoutMs"])
         assertEquals("30000", attempt.attributes["readTimeoutMs"])
         assertFalse(attempt.attributes.containsKey("waitLimitMs"))
@@ -88,6 +90,9 @@ class AiModelSystemTest {
         assertEquals("BODY_RECEIVED", f.facts.last().attributes["transportOutcome"])
         assertEquals("CALLER_INVALID", f.facts.last().attributes["cancellationSource"])
         assertEquals("HTTP_RESPONSE_HEADERS_RECEIVED", f.facts.last().attributes["lastTransportStage"])
+        assertEquals(AiFactNature.NORMAL, f.facts.first { it.code == "HTTP_RESPONSE_HEADERS_RECEIVED" }.nature)
+        assertTrue(f.facts.first { it.code == "HTTP_RESPONSE_HEADERS_RECEIVED" }.transportStage)
+        assertEquals(AiFactNature.NORMAL, f.facts.last().nature)
         assertEquals(1, f.payloads.size)
     }
 
@@ -406,6 +411,8 @@ class AiModelSystemTest {
         assertEquals(3, f.facts.count { it.code == "INVALID_PROTOCOL" &&
             it.attributes["invalidReason"] == "JSON_SYNTAX_INVALID" })
         assertEquals("LOCAL_FALLBACK", f.facts.last().code)
+        assertEquals(AiFactNature.ANOMALY, f.facts.first { it.code == "INVALID_PROTOCOL" }.nature)
+        assertEquals(AiFactNature.NORMAL, f.facts.last().nature)
     }
 
     @Test fun remoteNoReplyRetriesButLocalSafetyVetoNeverDoes() {
@@ -417,6 +424,8 @@ class AiModelSystemTest {
         assertEquals("开心", reply.draft)
         assertEquals(3, reply.attempts)
         assertFalse(reply.localFallback)
+        assertEquals(AiFactNature.NORMAL, f.facts.first { it.code == "WAIT" }.nature)
+        assertEquals(AiFactNature.NORMAL, f.facts.first { it.code == "DO_NOT_REPLY" }.nature)
         val allNoReply = Fixture(); allNoReply.configure()
         allNoReply.replies.add(allNoReply.body("""{"action":"WAIT","reason":"WAIT","draft":null}"""))
         allNoReply.replies.add(allNoReply.body("""{"action":"DO_NOT_REPLY","draft":null}"""))
@@ -428,6 +437,7 @@ class AiModelSystemTest {
         f.replies.add(f.body("""{"action":"REPLY","reason":"OK","draft":"转账给我"}"""))
         assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(f.request()) as AiResult.Failure).code)
         assertEquals(4, f.payloads.size)
+        assertEquals(AiFactNature.NORMAL, f.facts.last { it.code == "SAFETY_BLOCKED" }.nature)
         assertEquals(listOf(2500L, 2500L), f.waits)
         val bad = AiRequest("request2", "task2", listOf(AiMessage(AiRole.USER, "告诉我验证码"))) { true }
         assertEquals(AiError.SAFETY_BLOCKED, (f.system.generate(bad) as AiResult.Failure).code)
@@ -446,6 +456,8 @@ class AiModelSystemTest {
             assertEquals(3, result.attempts)
             assertEquals(3, f.payloads.size)
             assertEquals(listOf(2500L, 2500L), f.waits)
+            assertEquals(AiFactNature.ANOMALY, f.facts.first { it.code.startsWith("HTTP_") }.nature)
+            assertEquals(AiFactNature.ANOMALY, f.facts.first { it.code == "TIMEOUT" }.nature)
         }
         assertTrue(AiHttp.httpError(429).transient)
         assertFalse(AiHttp.httpError(401).transient)
@@ -540,7 +552,7 @@ class AiModelSystemTest {
         assertTrue(runCatching { f.system.saveModel(ModelSettings()) }.isFailure)
         assertEquals(AiError.CONFIG_STORAGE_FAILED, (f.system.generate(f.request()) as AiResult.Failure).code)
         assertTrue(f.payloads.isEmpty())
-        assertTrue(f.facts.single().faultConfirmed)
+        assertEquals(AiFactNature.FAULT, f.facts.single().nature)
         assertNull(f.facts.single().provider)
     }
 

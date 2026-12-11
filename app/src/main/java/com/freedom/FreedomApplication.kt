@@ -178,32 +178,17 @@ class FreedomApplication : Application() {
     private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val source = observationOwner
         AiModelSystem.forProcess(this) { fact ->
-            val transportStage = fact.code in setOf(
-                "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
-                "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
-                "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ"
-            )
-            val nonFaultNature = when (fact.code) {
-                "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
-                "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
-                "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ" -> SourceEventNature.NORMAL
-                "HTTP_401", "HTTP_403", "HTTP_404", "HTTP_408", "HTTP_413", "HTTP_429",
-                "HTTP_5XX", "HTTP_OTHER", "TIMEOUT", "TRANSPORT",
-                "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL" -> SourceEventNature.ANOMALY
-                else -> null
-            }
             publishFloating(parseRoundScope(fact.diagnosticScope)?.scope?.copy(actionId = fact.requestDigest),
-                "ai.generation", if (transportStage) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT",
-                fact.code, sourceNature(fact.faultConfirmed, nonFaultNature),
-                normalEvidence = fact.code in setOf("REPLY", "LOCAL_FALLBACK", "DO_NOT_REPLY",
-                    "HTTP_OUTPUT_STREAM_READY", "HTTP_REQUEST_BODY_WRITTEN",
-                    "HTTP_RESPONSE_HEADERS_RECEIVED", "HTTP_RESPONSE_BODY_READ"))
+                "ai.generation", if (fact.transportStage) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT",
+                fact.code, fact.nature.toSourceEventNature(),
+                normalEvidence = fact.normalProgressEvidence)
             val observation = source ?: return@forProcess
             val record = ObservationRecord.fromAi(
                 code = fact.code, provider = fact.provider?.name, attempt = fact.attempt,
                 elapsedMs = fact.attributes["elapsedMs"],
                 correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
-                faultConfirmed = fact.faultConfirmed
+                nature = fact.nature.toObservationNature(),
+                transportStage = fact.transportStage
             ).inRound(fact.diagnosticScope)
             ObservationRecord.groupedObservationFields(record,
                 fact.attributes.entries.map { ObservationRecord.diagnosticKey(it.key) to it.value })
@@ -528,6 +513,22 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
 
 private fun sourceNature(faultConfirmed: Boolean, nonFaultNature: SourceEventNature?): SourceEventNature =
     if (faultConfirmed) SourceEventNature.FAULT else nonFaultNature ?: SourceEventNature.NORMAL
+
+private fun String.toSourceEventNature(): SourceEventNature = when (this) {
+    "NORMAL" -> SourceEventNature.NORMAL
+    "UNKNOWN" -> SourceEventNature.UNKNOWN
+    "ANOMALY" -> SourceEventNature.ANOMALY
+    "FAULT" -> SourceEventNature.FAULT
+    else -> SourceEventNature.UNKNOWN
+}
+
+private fun String.toObservationNature(): com.freedom.observation.event.ObservationNature = when (this) {
+    "NORMAL" -> com.freedom.observation.event.ObservationNature.NORMAL
+    "UNKNOWN" -> com.freedom.observation.event.ObservationNature.UNKNOWN
+    "ANOMALY" -> com.freedom.observation.event.ObservationNature.ANOMALY
+    "FAULT" -> com.freedom.observation.event.ObservationNature.FAULT
+    else -> com.freedom.observation.event.ObservationNature.UNKNOWN
+}
 
 private fun inputNonFaultNature(status: InputStatus?): SourceEventNature? = when (status) {
     InputStatus.PARTIAL, InputStatus.CONTENT_CONFLICT -> SourceEventNature.ANOMALY

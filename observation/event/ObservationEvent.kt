@@ -395,13 +395,9 @@ data class ObservationRecord(
             attempt: Int,
             elapsedMs: String?,
             correlation: ObservationCorrelation,
-            faultConfirmed: Boolean
+            nature: ObservationNature = ObservationNature.UNKNOWN,
+            transportStage: Boolean = false
         ): ObservationRecord {
-            val transportStage = code in setOf(
-                "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
-                "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
-                "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ"
-            )
             return ObservationRecord(
                 if (transportStage || code in setOf("ATTEMPT", "REPLY", "LOCAL_FALLBACK"))
                     ObservationLevel.INFO else ObservationLevel.WARN,
@@ -420,16 +416,8 @@ data class ObservationRecord(
                     provider?.let { put("provider", it) }
                     put("attempt", attempt.toString())
                 },
-                faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
-                nonFaultNature = when {
-                    transportStage -> ObservationNature.NORMAL
-                    code in setOf(
-                        "HTTP_401", "HTTP_403", "HTTP_404", "HTTP_408", "HTTP_413", "HTTP_429",
-                        "HTTP_5XX", "HTTP_OTHER", "TIMEOUT", "TRANSPORT",
-                        "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL"
-                    ) -> ObservationNature.ANOMALY
-                    else -> null
-                },
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { nature == ObservationNature.FAULT },
+                nonFaultNature = nature.takeIf { it != ObservationNature.FAULT },
                 metric = elapsedMs?.toLongOrNull()?.takeIf { it >= 0L }
                     ?.let { ObservationMetric("ai_attempt_duration", it.toDouble(), "ms") },
                 nonSensitiveContentConfirmed = true

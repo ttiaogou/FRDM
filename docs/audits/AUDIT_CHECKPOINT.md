@@ -1,5 +1,13 @@
 # Main 检查点
 
+## 五候选整合分支连续施工恢复点（2026-12-11）
+
+- 唯一授权分支 `integration/five-candidates-20261211`；任务基线 `79c78539f39b64ae8d8c4e313fd79d992d9a06ae`。Task1 的回归修复提交 `73b7c26a9703a7b5304309dbdde10d18cf93e7b2`、检查点提交 `be36ceb7af4acaa355f4d0e54c4d46ed0b9246f9` 已推送；完整 CI `48890517715` success（架构、全模块测试与真实编译反证、app/OCR APK 构建签名及交付检查均通过，CodeQL 按工作流配置 skipped）。根因为 UNKNOWN_EVENT 测试夹具默认 ANOMALY 导致真实拒绝，以及测试错误地把已存在 Incident 关联当成本事件 FAULT；只迁移了这两项测试断言，保留 Incident、页面上下文和真实性质合同。
+- Task2（AI 事件性质唯一化）当前施工：`AiModelSystem` 按 AI 实际事实一次确定 NORMAL/UNKNOWN/ANOMALY/FAULT、传输阶段和 UI 正常进展证据；`AiFact` 携带这些只读事实，不再另带重复 `faultConfirmed`；`FreedomApplication` 只消费并映射事实，不重列 HTTP/异常分类；`ObservationRecord.fromAi` 只映射传入性质，不再维护重复阶段及异常原因集合。取消、WAIT/DO_NOT_REPLY、LOCAL_FALLBACK、SAFETY_BLOCKED/INVALID_CONTEXT/NOT_CONFIGURED、HTTP 异常、INVALID_PROTOCOL 与配置存储明确故障均保留各自结果/性质；AI 重试、请求、模型策略及 UI 消费行为不变。修改文件：`ai/api/AiModels.kt`、`ai/api/AiModelSystem.kt`、`ai/test/AiModelSystemTest.kt`、`app/src/main/java/com/freedom/FreedomApplication.kt`、`app/src/test/java/com/freedom/RuntimeObservationContractTest.kt`、`observation/event/ObservationEvent.kt`、`observation/test/ObservationTest.kt`，均为既有文件；无新模块、依赖、线程、队列、状态机或补偿。
+- Task2 当前验证：` :ai:testDebugUnitTest :observation:testDebugUnitTest :app:testDebugUnitTest` 本地通过（离线本地 Maven 缓存）；`python3 tools/architecture/verify.py` 通过；`git diff --check` 通过。此前第一次本地尝试使用不同缓存失败（TLS/缺少插件缓存），后使用已有 Gradle 插件缓存及 `/tmp` 临时本地依赖仓库成功，未改项目仓库配置。Task2 尚未提交、推送及取得远端 CI，不得标记完成。
+- Task2 的11项自检：1根因 PASS（重复性质集合从宿主/归档移至 AI 事实生产，引用上述三处代码）；2职责 PASS（AI 责任源定性质，宿主映射，观测建档）；3隔离 PASS（观测缺席时仍发布 UI 事实，归档不控制执行）；4前置条件 PASS（不增加 AI 请求或重试门禁）；5依赖方向 PASS（架构硬检通过，AI 无观测依赖）；6副作用 PASS（只读事实转递，AI 结果与归档独立）；7异常 PASS（取消/异常/明确配置故障分别保留）；8闭环 PASS（AiModelSystem→AiFact→FreedomApplication→UI/归档及源端测试）；9重复 PASS（两处分类集合退役，行为回归通过）；10预留 PASS（只增事实字段，无新管理设施）；11防御 PASS（不新增重试/降级/补偿，性质未知保持 UNKNOWN）。设备级验证 NOT_RUN（当前任务没有 AI 真机专项条件，不据此判定软件成功）。
+- 当前实际工作恢复点：最新已完整 CI 的 SHA `be36ceb7af4acaa355f4d0e54c4d46ed0b9246f9`；Task2 工作区未提交，待完成差异复核、提交、推送并检查 CI。Task1 禁止重复施工；之后按任务依赖继续 OCR→输入→身份/消息语义（必要时合并不可分事实）→运行/观测同步锁竞争反证与隔离→手势分段诊断→最终树观测剥离→五候选总账闭合和全量验证。不得合入 main。
+
 ## 公共运行及业务事件性质唯一化（候选 CI_PENDING / 设备 NOT_RUN）
 
 - 唯一授权分支 integration/five-candidates-20261211，施工基线 58f3ad8f7415ca30f65f06210a3b26a401dfbd96；实查 CI48880030922 completed/success（架构、全模块测试、真实编译反证、双APK签名构建、发布通过；CodeQL skipped），Main 42a6b3c7a9c598ab0034d257e9952c1b7d592e15 未移动。读取 AGENTS、必读00及01/02/03/04/11/12/13/14/15、治理和业务保护规范。后续按完整调用链/独立技术问题施工，历史批次仅追溯。

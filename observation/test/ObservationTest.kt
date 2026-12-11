@@ -63,12 +63,14 @@ class ObservationTest {
         val fields = (1..19).map { ObservationRecord.diagnosticKey("sampleMs" + it) to it.toString() }
         val grouped = ObservationRecord.groupedObservationFields(
             ObservationRecord.fromAi("REPLY", "OPENAI", 1, "17",
-                ObservationCorrelation(taskId = "ai-task", actionId = "ai-request"), false).inRound(scope),
+                ObservationCorrelation(taskId = "ai-task", actionId = "ai-request"),
+                nature = ObservationNature.NORMAL).inRound(scope),
             fields
         )
         val faultGroups = ObservationRecord.groupedObservationFields(
             ObservationRecord.fromAi("TIMEOUT", "OPENAI", 1, "19",
-                ObservationCorrelation(taskId = "independent-task", actionId = "independent-request"), true),
+                ObservationCorrelation(taskId = "independent-task", actionId = "independent-request"),
+                nature = ObservationNature.FAULT),
             fields
         )
         val inputRequest = "input-export"
@@ -307,7 +309,8 @@ class ObservationTest {
         val root = "a".repeat(64)
         val leaf = "b".repeat(64)
         val original = ObservationRecord.fromAi("ATTEMPT", "OPENAI", 1, null,
-            ObservationCorrelation(taskId = "task-1", actionId = "request-1", pageIdentity = "page-24"), false)
+            ObservationCorrelation(taskId = "task-1", actionId = "request-1", pageIdentity = "page-24"),
+            nature = ObservationNature.NORMAL)
         val scoped = original.inRound("private-messages/7/" + root + "/" + leaf)
         assertEquals(ObservationCorrelation(runId = "run-7", generation = 7, taskId = root,
             transactionId = leaf, actionId = "request-1", pageIdentity = "page-24", traceId = "task-1"),
@@ -337,7 +340,7 @@ class ObservationTest {
         val root = "a".repeat(64)
         val leaf = "b".repeat(64)
         val original = ObservationRecord.fromAi("TIMEOUT", "OPENAI", 1, "17",
-            ObservationCorrelation(taskId = "task-1", actionId = "request-1"), true)
+            ObservationCorrelation(taskId = "task-1", actionId = "request-1"), nature = ObservationNature.FAULT)
         val supplied = (1..25).map { ObservationRecord.diagnosticKey("sampleMs" + it) to it.toString() }
         assertEquals("sample_ms1", supplied.first().first)
         assertEquals("httpstage", ObservationRecord.diagnosticKey("HTTPStage"))
@@ -414,7 +417,8 @@ class ObservationTest {
                     "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL")
                 fun check(code: String, result: ObservationResult, level: ObservationLevel,
                     nature: ObservationNature, transport: Boolean = false, fault: Boolean = false) {
-                    val record = ObservationRecord.fromAi(code, "OPENAI", 2, "17", scope, fault)
+                    val record = ObservationRecord.fromAi(code, "OPENAI", 2, "17", scope,
+                        nature = nature, transportStage = transport)
                     val receipt = observation.submit(record) as ObservationSubmission.Accepted
                     val event = observation.recent().single { it.eventId == receipt.eventId }
                     assertEquals(if (transport) "MODEL_TRANSPORT_STAGE" else "MODEL_ATTEMPT", event.eventType)
@@ -435,7 +439,7 @@ class ObservationTest {
                 check("CANCELLED", ObservationResult.CANCELLED, ObservationLevel.WARN, ObservationNature.NORMAL)
                 anomalies.forEach { check(it, ObservationResult.FAILURE, ObservationLevel.WARN, ObservationNature.ANOMALY) }
                 check("TIMEOUT", ObservationResult.FAILURE, ObservationLevel.WARN, ObservationNature.FAULT, fault = true)
-                val missing = ObservationRecord.fromAi("WAIT", null, 0, "-1", scope, false)
+                val missing = ObservationRecord.fromAi("WAIT", null, 0, "-1", scope, nature = ObservationNature.NORMAL)
                 assertNull(missing.metric)
                 assertEquals(mapOf("attempt" to "0"), missing.attributes)
             }
@@ -1783,7 +1787,8 @@ class ObservationTest {
         val access = ObservationRecord.fromAccessibility("QUERY_REJECTED", "PLATFORM_ERROR",
             ObservationCorrelation(generation = 1), mapOf("configuration_generation" to "2", "count" to "1"), false)
         val ai = ObservationRecord.fromAi("REPLY", "OPENAI", 1, "17",
-            ObservationCorrelation(taskId = "ai-task", actionId = "ai-request"), false).inRound(scope)
+            ObservationCorrelation(taskId = "ai-task", actionId = "ai-request"),
+            nature = ObservationNature.NORMAL).inRound(scope)
         val inputStart = ObservationRecord.fromInput(scope, "input-test", 6, 0, 0, false, started = true)
         val inputProgress = ObservationRecord.fromInput(scope, "input-test", 6, 3, 1, false)
         val inputEnd = ObservationRecord.fromInput(scope, "input-test", 6, 6, 2, false, "COMPLETE")

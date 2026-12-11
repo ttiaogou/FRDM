@@ -1290,7 +1290,14 @@ class RuntimeObservationContractTest {
                 facts.add(fact)
                 val record = ObservationRecord.fromAi(fact.code, fact.provider?.name, fact.attempt,
                     fact.attributes["elapsedMs"], ObservationCorrelation(taskId = fact.taskDigest,
-                        actionId = fact.requestDigest), fact.faultConfirmed).inRound(fact.diagnosticScope)
+                        actionId = fact.requestDigest),
+                    nature = when (fact.nature) {
+                        "NORMAL" -> ObservationNature.NORMAL
+                        "UNKNOWN" -> ObservationNature.UNKNOWN
+                        "ANOMALY" -> ObservationNature.ANOMALY
+                        "FAULT" -> ObservationNature.FAULT
+                        else -> ObservationNature.UNKNOWN
+                    }, transportStage = fact.transportStage).inRound(fact.diagnosticScope)
                 ObservationRecord.groupedObservationFields(record, fact.attributes.entries.map {
                     ObservationRecord.diagnosticKey(it.key) to it.value
                 }).forEach { probe.submit(it, pause = fact.code == "ATTEMPT") }
