@@ -102,7 +102,12 @@ class TextInput(
             return reject(EditorOutcome.Reason.CANCELLED)
         val page = when (val fresh = runtime.refreshPage()) {
             is AccessibilityReadResult.Success -> fresh.value
-            is AccessibilityReadResult.Partial -> return reject(EditorOutcome.Reason.TARGET_LOST)
+            is AccessibilityReadResult.Partial -> fresh.value.takeIf {
+                fresh.reason == ReadRejection.BUDGET_FIELD &&
+                    it.partialReason == fresh.reason &&
+                    it.sampledRevisionsUnchanged == true &&
+                    runtime.isPageCurrent(request.authorization, it)
+            } ?: return reject(EditorOutcome.Reason.UNAVAILABLE)
             is AccessibilityReadResult.Rejected -> return reject(
                 when (fresh.reason) {
                     ReadRejection.BUSY -> EditorOutcome.Reason.BUSY
@@ -112,9 +117,12 @@ class TextInput(
                 }
             )
         }
-        if (page.generation != request.authorization.generation || page.partialReason != null)
+        if (page.generation != request.authorization.generation)
             return reject(EditorOutcome.Reason.TARGET_LOST)
-        val target = request.select(page) ?: return reject(EditorOutcome.Reason.TARGET_LOST)
+        val target = request.select(page) ?: return reject(
+            if (page.partialReason != null) EditorOutcome.Reason.UNAVAILABLE
+            else EditorOutcome.Reason.TARGET_LOST
+        )
         val binding = Triple(page.window.packageName, page.window.windowId, target.viewId to target.className)
         val original = request.binding
         if (original != null && original != binding) return reject(EditorOutcome.Reason.TARGET_LOST)

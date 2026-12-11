@@ -282,7 +282,8 @@
         "timedOutSlotFaultRequiresMatchingExistingPageAuthority",
         "stableLocalTargetOmissionDoesNotWithdrawAcceptedPageOrGrantPartialAuthority",
         "partialEntranceUsesActualRequiredIdCoverageWithoutPromotingUnknown",
-        "partialChildPageUsesLeafProofAndRejectsUnresolvedCompetingEntrance"
+        "partialChildPageUsesLeafProofAndRejectsUnresolvedCompetingEntrance",
+        "installedPartialEditorRetainsExactAuthorityAndRawCandidateCoverage"
       ]
     },
     {
@@ -611,7 +612,9 @@
         "originalDraftResumesThroughActualWorkerAndParentReceiptAfterRestart",
         "generatedDraftSurvivesDecorationChangesWithoutRepeatedModelClaimOrAlignment",
         "numberlessUnreadUsesOnlyTheVerifiedLatestIncomingPreview",
-        "directionUncertaintyCutsOffOnlyUnprovenPrefix"
+        "directionUncertaintyCutsOffOnlyUnprovenPrefix",
+        "composerUsesOnlyProvenFieldOmissionsAndRequiresActualSendLabel",
+        "actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt"
       ]
     },
     {

@@ -2,6 +2,8 @@ package com.freedom.transactions.message
 
 import com.freedom.accessibility.api.EditorTarget
 import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.NodeSnapshot.FieldRead
+import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.runtime.api.PageSnapshot
 
@@ -17,25 +19,40 @@ internal object MomoComposer {
     )
 
     fun resolve(page: PageSnapshot): Controls? {
-        if (page.partialReason != null || page.window.packageName != "com.immomo.momo" || !page.window.isActive) return null
+        if (page.window.packageName != "com.immomo.momo" || !page.window.isActive) return null
+        val partial = page.partialReason != null
+        if (partial && (page.partialReason != ReadRejection.BUDGET_FIELD ||
+                page.sampledRevisionsUnchanged != true)
+        ) return null
         val nodes = ArrayList<Pair<NodeSnapshot, NodeSnapshot?>>()
         var invalid = false
+        var fieldOmitted = false
 
         fun scan(
             node: NodeSnapshot,
             parent: NodeSnapshot?,
             sensitive: Boolean
         ) {
-            if (node.truncated) {
-                invalid = true;
+            if (!partial && node.truncated) {
+                invalid = true
                 return
             }
-            if (sensitive || node.password) return
-            nodes += node to parent
-            node.children.forEach { scan(it, node, sensitive || node.editable) }
+            if (partial) {
+                // An unrelated text limit is not an unknown component or child slot.
+                if (node.directChildrenComplete != true || node.childGaps.isNotEmpty() ||
+                    node.viewIdRead != FieldRead.COMPLETE || node.classNameRead != FieldRead.COMPLETE
+                ) invalid = true
+                if (node.textRead == FieldRead.TRUNCATED ||
+                    node.contentDescriptionRead == FieldRead.TRUNCATED
+                ) fieldOmitted = true
+            }
+            val excluded = sensitive || node.password
+            if (!excluded) nodes += node to parent
+            if (!partial && excluded) return
+            node.children.forEach { scan(it, node, excluded || node.editable) }
         }
         scan(page.nodes, null, false)
-        if (invalid) return null
+        if (invalid || partial && !fieldOmitted) return null
 
         fun inside(
             a: ScreenBounds,
@@ -70,6 +87,8 @@ internal object MomoComposer {
                     button.className == "android.widget.Button" &&
                     !button.editable &&
                     inside(parent.bounds, button.bounds) &&
+                    (!partial || button.textRead == FieldRead.COMPLETE &&
+                        button.contentDescriptionRead == FieldRead.COMPLETE) &&
                     (label.isBlank() || label.contains("发送") || label.contains("send", ignoreCase = true)) &&
                     (
                         n.bounds.right <= button.bounds.left ||

@@ -1768,23 +1768,43 @@ class PublicRuntimeImpl(
                 return reject(EditorOutcome.Reason.CANCELLED)
             reconcileLocked(now)
             if (!validLocked(now)) return reject(EditorOutcome.Reason.TARGET_LOST)
-            // Editor-specific evidence has not yet migrated to local coverage.
-            if (evidence.partialReason != null) return reject(EditorOutcome.Reason.UNAVAILABLE)
+            if (evidence.partialReason != null &&
+                (evidence.partialReason != ReadRejection.BUDGET_FIELD ||
+                    evidence.sampledRevisionsUnchanged != true)
+            ) return reject(EditorOutcome.Reason.UNAVAILABLE)
             if ((pendingAction != null || editorInFlight)) return reject(EditorOutcome.Reason.BUSY)
             now
         }
 
-        // Only traverse an authentic complete page, never a caller-created tree.
+        // Only traverse the authentic installed page. A partial text field
+        // cannot hide another editor if every raw child slot and ID is known.
+        val partial = evidence.partialReason != null
+        var coverage = true
+        var fieldOmitted = false
         fun matching(
             node: NodeSnapshot,
             sensitiveParent: Boolean = false
         ): Sequence<Pair<NodeSnapshot, Boolean>> =
             sequence {
+                if (partial) {
+                    if (node.directChildrenComplete != true || node.childGaps.isNotEmpty() ||
+                        node.viewIdRead != NodeSnapshot.FieldRead.COMPLETE ||
+                        node.classNameRead != NodeSnapshot.FieldRead.COMPLETE
+                    ) coverage = false
+                    if (node.textRead == NodeSnapshot.FieldRead.TRUNCATED ||
+                        node.contentDescriptionRead == NodeSnapshot.FieldRead.TRUNCATED
+                    ) fieldOmitted = true
+                }
                 if (node.viewId == target.viewId) yield(node to sensitiveParent)
                 for (child in node.children) yieldAll(matching(child, sensitiveParent || node.password || node.editable))
             }
-        val (node, sensitiveParent) = matching(evidence.nodes).singleOrNull()
-            ?: return reject(EditorOutcome.Reason.TARGET_LOST)
+        val matches = matching(evidence.nodes)
+        val selected = if (partial) {
+            val candidates = matches.toList()
+            if (!coverage || !fieldOmitted) return reject(EditorOutcome.Reason.UNAVAILABLE)
+            candidates.singleOrNull()
+        } else matches.singleOrNull()
+        val (node, sensitiveParent) = selected ?: return reject(EditorOutcome.Reason.TARGET_LOST)
         if (sensitiveParent ||
             node.className != target.className ||
             node.bounds != target.bounds ||
@@ -1792,7 +1812,7 @@ class PublicRuntimeImpl(
             !node.enabled ||
             !node.editable ||
             node.password ||
-            node.truncated
+            !partial && node.truncated
         )
             return reject(EditorOutcome.Reason.TARGET_LOST)
         val result = accessibility.accessEditor(

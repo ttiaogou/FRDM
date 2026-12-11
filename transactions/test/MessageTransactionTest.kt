@@ -101,6 +101,39 @@ class MessageTransactionTest {
     private fun send(label: String? = null, enabled: Boolean = true, bounds: ScreenBounds = button) =
         node("message_btn_sendtext", bounds, "android.widget.Button", label = label, clickable = true, enabled = enabled)
 
+    // Record actual child indices and field coverage as the platform snapshot does.
+    private fun fieldSample(
+        page: PageSnapshot,
+        omittedId: String,
+        unknownId: String? = null,
+        missingChildId: String? = null
+    ): PageSnapshot {
+        fun sampled(node: NodeSnapshot, index: Int): NodeSnapshot {
+            val id = node.viewId?.substringAfterLast('/')
+            val clipped = id == omittedId
+            val missing = id == missingChildId
+            val children = node.children.mapIndexed { childIndex, child -> sampled(child, childIndex) }
+            val field = if (node.editable || node.password) NodeSnapshot.FieldRead.SUPPRESSED
+                else NodeSnapshot.FieldRead.COMPLETE
+            val gaps = if (missing) listOf(NodeSnapshot.ChildGap(
+                children.size, children.size + 1, ReadRejection.NODE_UNAVAILABLE
+            )) else emptyList()
+            return NodeSnapshot(node.className, node.viewId, node.text, node.contentDescription,
+                node.bounds, node.visibleToUser, node.clickable, children,
+                clipped || missing || children.any { it.truncated },
+                editable = node.editable, enabled = node.enabled, password = node.password,
+                scrollable = node.scrollable, canScrollForward = node.canScrollForward,
+                canScrollBackward = node.canScrollBackward,
+                originalChildCount = children.size + if (missing) 1 else 0,
+                indexInParent = index, classNameRead = NodeSnapshot.FieldRead.COMPLETE,
+                viewIdRead = if (id == unknownId) NodeSnapshot.FieldRead.UNKNOWN else NodeSnapshot.FieldRead.COMPLETE,
+                textRead = if (clipped) NodeSnapshot.FieldRead.TRUNCATED else field,
+                contentDescriptionRead = field, childGaps = gaps)
+        }
+        return page.copy(nodes = sampled(page.nodes, -1), partialReason = ReadRejection.BUDGET_FIELD,
+            windowRevisionAfterCapture = page.windowRevision, windowRevisionAtDeliveryCheck = page.windowRevision)
+    }
+
     @Test fun generationUsesCurrentAuthorizationNotCurrentConversationPage() {
         val initial = page(listOf(composer(listOf(input(), send()))))
         val source = object : AccessibilityClient {
@@ -241,10 +274,15 @@ class MessageTransactionTest {
         verifyOriginalDraftRecovery(includeHistory = false, generateFirst = true, deferGenerated = true)
     }
 
+    @Test fun actualMessageWorkerUsesStablePartialComposerThroughInputAndIndependentReceipt() {
+        verifyOriginalDraftRecovery(includeHistory = true, generateFirst = true, partialFields = true)
+    }
+
     private fun verifyOriginalDraftRecovery(
         includeHistory: Boolean,
         generateFirst: Boolean = false,
-        deferGenerated: Boolean = false
+        deferGenerated: Boolean = false,
+        partialFields: Boolean = false
     ) {
         // JVM-only storage substitute for the real data owner. The owner's
         // persistence/codec failure contract remains in ConversationDataTest.
@@ -284,16 +322,20 @@ class MessageTransactionTest {
                 ScreenBounds(10, y + 5, 70, y + 65), "android.widget.RelativeLayout")
             return node("message_root", box, "android.widget.RelativeLayout", listOf(content, avatar))
         }
-        fun chat(hasEditor: Boolean, sent: Boolean = false, decorated: Boolean = false): PageSnapshot {
+        fun chat(hasEditor: Boolean, sent: Boolean = false, decorated: Boolean = false,
+                 partial: Boolean = partialFields): PageSnapshot {
             val rows = listOf(message(120, "来信", true)) +
                 if (sent) listOf(message(220, "回", false)) else emptyList()
             val list = node("message_chat_recycler_view", ScreenBounds(0, 100, 1000, 900),
                 "androidx.recyclerview.widget.RecyclerView", rows)
             val toolbar = node("chat_toolbar_avatar", ScreenBounds(0, 0, 60, 80), "android.widget.ImageView")
-            return page(listOf(toolbar, list) +
+            val full = page(listOf(toolbar, list) +
                 (if (hasEditor) listOf(composer(listOf(input(), send()))) else emptyList()) +
                 (if (decorated) listOf(node("easteregg_view", ScreenBounds(900, 10, 980, 70),
-                    "android.widget.ImageView")) else emptyList()))
+                    "android.widget.ImageView")) else emptyList()) +
+                (if (partial) listOf(node("unrelated_caption", ScreenBounds(700, 10, 890, 70),
+                    "android.widget.TextView", label = "prefix")) else emptyList()))
+            return if (partial) fieldSample(full, "unrelated_caption") else full
         }
         val proof = ConversationProof(scope, true, true)
         val first = restart()
@@ -312,11 +354,15 @@ class MessageTransactionTest {
             if (generateFirst) "original" else "visit",
             messageHash("peer"), messageHash("row"), 1)), scope.contactId)
 
-        val initial = chat(generateFirst, decorated = generateFirst)
+        val initial = chat(generateFirst, decorated = generateFirst, partial = false)
         val source = object : AccessibilityClient {
             @Volatile var state = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
                 AccessibilityTarget(initial.window.packageName), 1, 1, true, 1)
-            @Volatile var shown = initial.nodes
+            @Volatile var shown = initial
+            var editorAccess: ((EditorOperation, EditorDispatchGuard) -> EditorOutcome)? = null
+            override fun accessEditor(window: WindowSnapshot, target: EditorTarget, operation: EditorOperation,
+                                      guard: EditorDispatchGuard): EditorOutcome =
+                checkNotNull(editorAccess).invoke(operation, guard)
             override fun status() = state
             override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
                 AccessibilityReadResult.Success(AutoCloseable {})
@@ -324,12 +370,16 @@ class MessageTransactionTest {
             override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
                 AccessibilityReadResult.Success(initial.window)
             override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
-                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
-                AccessibilityReadResult.Success(shown)
+                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> {
+                val snapshot = shown
+                return snapshot.partialReason?.let {
+                    AccessibilityReadResult.Partial(snapshot.nodes, it, queryStage = "TREE_TRAVERSAL")
+                } ?: AccessibilityReadResult.Success(snapshot.nodes)
+            }
             override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
                 error("physical dispatch is not used in JVM test")
             fun display(snapshot: PageSnapshot) {
-                shown = snapshot.nodes
+                shown = snapshot
                 state = state.copy(windowRevision = state.windowRevision + 1)
             }
         }
@@ -385,6 +435,21 @@ class MessageTransactionTest {
                     }
                 }
             }
+            var actualEditorCalls = 0
+            source.editorAccess = { operation, guard ->
+                actualEditorCalls++
+                guard.execute {
+                    when (operation) {
+                        EditorOperation.Read -> EditorOutcome.Text(typed)
+                        is EditorOperation.Replace -> {
+                            check(typed == operation.expected)
+                            typed = operation.replacement
+                            writes += typed
+                            EditorOutcome.Accepted
+                        }
+                    }
+                }
+            }
             val target = object : MessageTarget {
                 override val scope = proof.scope
                 override fun matches(page: PageSnapshot) = page.window.windowId == initial.window.windowId
@@ -396,7 +461,8 @@ class MessageTransactionTest {
                 it.name == "executeWorker" && it.parameterCount == 2
             }.apply { isAccessible = true }
             fun invoke(data: ConversationData, taskId: String, resumeOnly: Boolean): Pair<ChildAuthorization, MessageResult> {
-                transaction = MessageTransactionImpl(actions, runtime, TextInput(editorRuntime),
+                transaction = MessageTransactionImpl(actions, runtime,
+                    TextInput(if (partialFields) runtime else editorRuntime),
                     AiReplyGenerator { request ->
                         modelCalls++
                         check(generateFirst && modelCalls == 1) { "saved draft must not regenerate" }
@@ -439,6 +505,10 @@ class MessageTransactionTest {
                 assertEquals(1, modelCalls)
                 assertEquals(1, sends)
                 assertEquals(listOf("回"), writes)
+                if (partialFields) {
+                    assertTrue(actualEditorCalls > 0)
+                    assertEquals(ReadRejection.BUDGET_FIELD, source.shown.partialReason)
+                }
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.TASK_CLAIMED })
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.DRAFT_PREPARED })
                 assertEquals(1, dataFacts.count { it.kind == DataFactKind.SEND_CONFIRMED })
@@ -526,6 +596,24 @@ class MessageTransactionTest {
         assertNull(MomoComposer.resolve(page(listOf(composer(listOf(input(), send("删除"))))))!!.send)
         assertNull(MomoComposer.resolve(page(listOf(composer(listOf(input(), send(enabled = false))))))!!.send)
         assertNull(MomoComposer.resolve(page(listOf(composer(listOf(input(), send(bounds = editor))))))!!.send)
+    }
+
+    @Test fun composerUsesOnlyProvenFieldOmissionsAndRequiresActualSendLabel() {
+        val other = node("unrelated_caption", ScreenBounds(700, 10, 890, 70),
+            "android.widget.TextView", label = "prefix")
+        val full = page(listOf(composer(listOf(input(), send("发送"))), other))
+        val sampled = fieldSample(full, "unrelated_caption")
+        val controls = checkNotNull(MomoComposer.resolve(sampled))
+        assertEquals(editor, controls.editor.bounds)
+        assertEquals(button, controls.send)
+        val unknownLabel = checkNotNull(MomoComposer.resolve(fieldSample(full, "message_btn_sendtext")))
+        assertEquals(editor, unknownLabel.editor.bounds)
+        assertNull(unknownLabel.send)
+        assertNull(MomoComposer.resolve(fieldSample(full, "unrelated_caption", unknownId = "unrelated_caption")))
+        assertNull(MomoComposer.resolve(fieldSample(full, "unrelated_caption", missingChildId = "unrelated_caption")))
+        assertNull(MomoComposer.resolve(sampled.copy(windowRevisionAtDeliveryCheck = sampled.windowRevision + 1)))
+        assertNull(MomoComposer.resolve(fieldSample(
+            page(listOf(composer(listOf(input(), input(), send())), other)), "unrelated_caption")))
     }
 
     @Test fun passwordOrMultipleEditorsAndWrongWindowNeverQualify() {

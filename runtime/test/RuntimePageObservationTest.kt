@@ -1088,6 +1088,78 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun installedPartialEditorRetainsExactAuthorityAndRawCandidateCoverage() {
+        val source = Source()
+        val editor = EditorTarget("editor", "android.widget.EditText", ScreenBounds(10, 10, 40, 30))
+        val field = NodeSnapshot.FieldRead.COMPLETE
+        fun tree(unknown: Boolean = false, missing: Boolean = false, duplicate: Boolean = false): NodeSnapshot {
+            fun control(index: Int) = NodeSnapshot(editor.className, editor.viewId, null, null,
+                editor.bounds, true, false, emptyList(), false, editable = true, enabled = true,
+                originalChildCount = 0, indexInParent = index,
+                classNameRead = field, viewIdRead = field,
+                textRead = NodeSnapshot.FieldRead.SUPPRESSED, contentDescriptionRead = NodeSnapshot.FieldRead.SUPPRESSED)
+            val caption = NodeSnapshot("TextView", "caption", "prefix", null, source.window.bounds,
+                true, false, emptyList(), true,
+                originalChildCount = if (missing) 1 else 0, indexInParent = 1,
+                classNameRead = field, viewIdRead = if (unknown) NodeSnapshot.FieldRead.UNKNOWN else field,
+                textRead = NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = field,
+                childGaps = if (missing) listOf(NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE)) else emptyList())
+            val children = listOf(control(0), caption) + if (duplicate) listOf(control(2)) else emptyList()
+            return NodeSnapshot("root", "root-id", null, null, source.window.bounds, true, false,
+                children, true, originalChildCount = children.size,
+                classNameRead = field, viewIdRead = field, textRead = field, contentDescriptionRead = field)
+        }
+        val sampled = java.util.concurrent.atomic.AtomicReference(tree())
+        val gateway = object : AccessibilityClient by source {
+            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
+                AccessibilityReadResult.Partial(sampled.get(), ReadRejection.BUDGET_FIELD, queryStage = "TREE_TRAVERSAL")
+        }
+        val calls = AtomicInteger()
+        source.editorCall = { operation, guard ->
+            calls.incrementAndGet()
+            assertEquals(EditorOperation.Read, operation)
+            guard.execute { EditorOutcome.Text("draft") }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val pages = CopyOnWriteArrayList<PageSnapshot>()
+            runtime.register(object : RuntimeBusiness {
+                override val id = "editor-owner"
+                override val automatic = false
+                override fun execute(lease: OperationLease): Long? = null
+                override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.nodes.viewIdPresence("root-id") == true) null else RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+            })
+            runtime.start()
+            await { pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission("editor-owner") as Admission.Granted).lease
+            val accepted = checkNotNull(runtime.currentPage(lease))
+            assertEquals(EditorOutcome.Text("draft"), runtime.operateEditor(lease, accepted, editor, EditorOperation.Read))
+            assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.TARGET_LOST),
+                runtime.operateEditor(lease, accepted.copy(), editor, EditorOperation.Read))
+            assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.TARGET_LOST),
+                runtime.operateEditor(lease, accepted, editor.copy(bounds = source.window.bounds), EditorOperation.Read))
+            fun refresh(tree: NodeSnapshot): PageSnapshot {
+                sampled.set(tree)
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                val current = (runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>).value
+                assertTrue(runtime.isPageCurrent(lease, current))
+                return current
+            }
+            assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE),
+                runtime.operateEditor(lease, refresh(tree(unknown = true)), editor, EditorOperation.Read))
+            assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.UNAVAILABLE),
+                runtime.operateEditor(lease, refresh(tree(missing = true)), editor, EditorOperation.Read))
+            assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.TARGET_LOST),
+                runtime.operateEditor(lease, refresh(tree(duplicate = true)), editor, EditorOperation.Read))
+            assertEquals(1, calls.get())
+            val fresh = refresh(tree())
+            assertEquals(EditorOutcome.Text("draft"), runtime.operateEditor(lease, fresh, editor, EditorOperation.Read))
+            assertEquals(2, calls.get())
+        }
+    }
+
     @Test fun partialChildPageUsesLeafProofAndRejectsUnresolvedCompetingEntrance() {
         val source = Source()
         val sampled = java.util.concurrent.atomic.AtomicReference<NodeSnapshot?>()
