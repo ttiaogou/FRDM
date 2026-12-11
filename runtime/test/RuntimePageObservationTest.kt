@@ -89,14 +89,19 @@ class RuntimePageObservationTest {
         }
     }
 
-    private class Consumer(override val id: String, override val needsPageText: Boolean = false,
-                           private val eligible: Boolean = true) : RuntimeBusiness {
+    private class Consumer(
+        override val id: String,
+        override val needsPageText: Boolean = false,
+        private val eligible: Boolean = true,
+        private val unavailable: (ReadRejection) -> Unit = {}
+    ) : RuntimeBusiness {
         val pages = CopyOnWriteArrayList<PageSnapshot>()
         override val automatic = false
         override fun execute(lease: OperationLease): Long? = null
         override fun admissionRejection(page: PageSnapshot): String? =
             if (eligible && page.nodes.viewId == "root-id") null else "BUSINESS_REJECTED"
         override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
+        override fun onPageUnavailable(reason: ReadRejection) = unavailable(reason)
     }
 
     private fun await(condition: () -> Boolean) {
@@ -273,15 +278,11 @@ class RuntimePageObservationTest {
     @Test fun failedReadInvalidatesOldPageAndRecoversFromEvent() {
         val source = Source()
         PublicRuntimeImpl(source).use { runtime ->
-            val consumer = Consumer("reader")
             val reasons = CopyOnWriteArrayList<ReadRejection>()
+            val consumer = Consumer("reader", unavailable = { reasons += it })
             val facts = CopyOnWriteArrayList<RuntimeFact>()
             runtime.installObservationSink { facts += it }
             runtime.register(consumer)
-            runtime.subscribe(object : PageObserver {
-                override fun onPage(snapshot: PageSnapshot) = Unit
-                override fun onUnavailable(reason: ReadRejection) { reasons += reason }
-            })
             runtime.start()
             await { consumer.pages.isNotEmpty() }
             val first = consumer.pages.last()
@@ -1157,17 +1158,13 @@ class RuntimePageObservationTest {
                 }
             }
             PublicRuntimeImpl(gateway).use { runtime ->
-                val consumer = Consumer("reader")
-                runtime.register(consumer)
-                runtime.subscribe(object : PageObserver {
-                    override fun onPage(snapshot: PageSnapshot) = Unit
-                    override fun onUnavailable(reason: ReadRejection) {
-                        if (reason == ReadRejection.BUDGET_NODES) {
-                            entered.countDown()
-                            check(drain.await(10, TimeUnit.SECONDS))
-                        }
+                val consumer = Consumer("reader", unavailable = { reason ->
+                    if (reason == ReadRejection.BUDGET_NODES) {
+                        entered.countDown()
+                        check(drain.await(10, TimeUnit.SECONDS))
                     }
                 })
+                runtime.register(consumer)
                 runtime.start()
                 await { consumer.pages.isNotEmpty() }
                 val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease

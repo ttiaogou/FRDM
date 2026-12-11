@@ -37,12 +37,6 @@ data class PageSnapshot(
     val partialReason: ReadRejection? = null
 )
 
-internal fun interface PageObserver {
-    fun onPage(snapshot: PageSnapshot)
-
-    fun onUnavailable(reason: ReadRejection) = Unit
-}
-
 /** A transaction owns its page interpretation, not the runtime's operation slot. */
 interface RuntimeTransaction {
     val id: String

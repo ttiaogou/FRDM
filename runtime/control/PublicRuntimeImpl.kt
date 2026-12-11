@@ -24,7 +24,6 @@ class PublicRuntimeImpl(
     private var observationSink: ((RuntimeFact) -> Unit)? = null
     private val factIssuer = Any()
     private val businesses = LinkedHashMap<String, RuntimeBusiness>()
-    private val observers = LinkedHashSet<PageObserver>()
     private val worker = ScheduledThreadPoolExecutor(1).apply {
         removeOnCancelPolicy = true
         setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
@@ -440,15 +439,6 @@ class PublicRuntimeImpl(
                 scheduleLocked(0)
             }
             removed
-        }
-
-    internal fun subscribe(observer: PageObserver): AutoCloseable =
-        synchronized(lock) {
-            check(!closed && (observer in observers || observers.size < 32)) { "Page observer unavailable" }
-            observers += observer
-            invalidateLocked()
-            scheduleLocked(0)
-            AutoCloseable { synchronized(lock) { observers.remove(observer) } }
         }
 
     private fun clearOwnershipLocked(
@@ -1148,12 +1138,8 @@ class PublicRuntimeImpl(
     }
 
     private fun publish(next: PageSnapshot) {
-        val recipients = synchronized(lock) { observers.toList() to recipientsLocked() }
-        recipients.first.forEach { observer ->
-            if (synchronized(lock) { currentEvidenceLocked() === next && observer in observers })
-                runCatching { observer.onPage(next) }
-        }
-        recipients.second.forEach { deliverPage(it, next) }
+        val recipients = synchronized(lock) { recipientsLocked() }
+        recipients.forEach { deliverPage(it, next) }
     }
 
     private fun ReadRejection.isReadBudgetLimit() = this in setOf(
@@ -1193,15 +1179,11 @@ class PublicRuntimeImpl(
                 evidence = null, missing = platformFault, faultConfirmed = platformFault
             )
             if (repeated) return
-            observers.toList() to recipientsLocked()
+            recipientsLocked()
         }
-        recipients.first.forEach { observer ->
-            if (synchronized(lock) { currentRun(expected) && currentEvidenceLocked() == null && observer in observers })
-                runCatching { observer.onUnavailable(reason) }
-        }
-        recipients.second.forEach { business ->
-            if (synchronized(lock) { currentRun(expected) && currentEvidenceLocked() == null && isRecipientLocked(business) })
-                runCatching { business.onPageUnavailable(reason) }
+        recipients.forEach { transaction ->
+            if (synchronized(lock) { currentRun(expected) && currentEvidenceLocked() == null && isRecipientLocked(transaction) })
+                runCatching { transaction.onPageUnavailable(reason) }
         }
     }
 
@@ -1943,7 +1925,6 @@ class PublicRuntimeImpl(
             if (closed) return
             stopLocked("RUNTIME_CLOSED")
             closed = true
-            observers.clear()
             businesses.clear()
             worker.shutdownNow()
             execution.shutdownNow()

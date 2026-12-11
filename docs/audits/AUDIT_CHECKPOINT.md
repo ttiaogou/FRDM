@@ -1,5 +1,12 @@
 # Main 检查点
 
+## T01-C3｜独立普通页面订阅退役候选（CI_PENDING）
+
+- 基线 454bb0b98ee9337a6a8034bb17b36f4e9e4e26eb，CI48705290377 success；Main 375b07c8d29fe64fb593ab5ac12ce1b4e8135f0c。固定SHA递归Git树438项、未截断；runtime模块全部5文件与树blob一致，build.gradle.kts明确main api/control、test test目录。PageObserver及其subscribe为internal，实际仅RuntimePageObservationTest两处订阅且onPage均Unit，分别记录NO_WINDOW和阻塞BUDGET_NODES交付回归；RuntimeAuthorizationTest无订阅。另固定SHA核对四主业务及公共事务20文件、App生产15文件和输入2文件均未发现独立订阅或普通回调覆写；宿主实际观测接线为installObservationSink。默认分支搜索仅辅助，超出模块的全仓源码扫描工具调用上限，未声称全仓零遗漏；模块编译与CI仍为实际反证。
+- 原位删除内部PageObserver类型、observers集合、subscribe入口及注册触发的失效/调度、成功与失败双分发中的独立分支、close清理；保留RuntimeTransaction.onPage/onPageUnavailable、recipientsLocked/deliverPage、主子接收顺序及真实当前证据/接收者判定、AccessibilityObserver平台事件订阅、RuntimeFact、回执和父子结果。两处A04测试改用原Consumer接收失败通知，保留原测试名称、全部275条assert/check行及阻塞、同证据/作用域、失败恢复等断言；26项台账逐名匹配，无新增/删减测试用例、检测/台账无需修改。
+- Q01–Q11：删除无生产用途的平行通知链与独立注册副作用，职责归原runtime单一分发；不改变业务授权、状态所有者、依赖、失败处理及实际排空，不增线程、缓存、恢复、补偿、额外时限或接口。此退役不代表普通事务回调与共享结果已经彻底解耦；为保护原有共享输入回读、父子分发和现有有效断言，保留事务通知同步顺序，必要业务交接及招呼持久化仍同步，C4另审。4500ms及50/1500ms不调，C1/C2原终态保护保留；其他T项不扩展。CI_PENDING，设备NOT_RUN，不核销。
+
+
 ## T01-C1/C2｜共享等待生命周期与交付作用域（CI_PENDING）
 
 - 基线 c7011886085e8578eddc4552dd0002af6bc5e67e，CI48702836342 success；Main 375b07c8d29fe64fb593ab5ac12ce1b4e8135f0c。用户仅批准C1/C2。PublicRuntimeImpl原PageCapture Future在停止或已采样真实平台作用域变化时提前完成拒绝，实际采集槽不清空、不取消平台调用，仍由原所有者finally释放；所有者消费同一不可覆盖的终态。单一采集的原不可变平台样本仅附于原PageCapture、在原锁内读写，不另建权威状态。正常主业务交接、普通内容修订及未采样的新采集不取消共享Future。
