@@ -77,7 +77,8 @@ class HomePage(
     fun refreshRunState() {
         // Freedom's own home is not the monitored application's foreground.
         runControl?.renderRunIndicator(
-            if (runtime.runIndicator() == RunIndicator.STOPPED) RunIndicator.STOPPED else RunIndicator.WAITING
+            if (runtime.runIndicator() == RunIndicator.STOPPED) RunIndicator.STOPPED else RunIndicator.WAITING,
+            stoppedColor = UiColors.panelMuted
         )
     }
     private var edgeTracking = false

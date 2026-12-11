@@ -7,18 +7,19 @@ import org.junit.Test
 
 class FloatingWindowContractTest {
     @Test fun idleTuckKeepsOnlyVisibleWidthAtEitherEdge() {
-        val size = 48
+        val size = 56
         val hidden = floatingHiddenWidth(size, 28)
-        assertEquals(18, hidden)
-        assertEquals(30, size - hidden)
+        assertEquals(28, hidden)
+        assertEquals(28, size - hidden)
+        assertEquals(20, floatingHiddenWidth(48, 28))
         assertEquals(0, floatingHiddenWidth(24, 28))
         assertEquals(0, floatingEdgeX(1080, size, hidden, false))
         assertEquals(1080, floatingEdgeX(1080, size, hidden, true) + size - hidden)
     }
 
     @Test fun fullButtonRestoresToTheSameEdge() {
-        assertEquals(0, floatingEdgeX(1080, 48, 0, false))
-        assertEquals(1032, floatingEdgeX(1080, 48, 0, true))
+        assertEquals(0, floatingEdgeX(1080, 56, 0, false))
+        assertEquals(1024, floatingEdgeX(1080, 56, 0, true))
     }
 
     @Test fun verticalPlacementRespectsInsetsAndSmallScreens() {

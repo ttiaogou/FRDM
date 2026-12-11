@@ -54,7 +54,7 @@ class FloatingWindowService : Service() {
     private var downY = 0f
     private var originX = 0
     private var originY = 0
-    private val width by lazy { dp(48) }
+    private val width by lazy { dp(56) }
     private val height by lazy { dp(32) }
     private val hiddenWidth by lazy { floatingHiddenWidth(width, dp(28)) }
     private val touchSlop by lazy { ViewConfiguration.get(this).scaledTouchSlop }
@@ -165,6 +165,7 @@ class FloatingWindowService : Service() {
         // Keep the full capsule's rounded ends; clip the part outside the touchable window.
         val surface = View(this).apply {
             background = runButtonBackground(this@FloatingWindowService, 16f)
+            alpha = EXPANDED_BACKGROUND_ALPHA
             isDuplicateParentStateEnabled = true
         }
         val icon = ImageView(this).apply {
@@ -178,11 +179,7 @@ class FloatingWindowService : Service() {
             clampY((screen.y * 0.42f).roundToInt())
         )
         holder.setOnClickListener {
-            if (tucked) {
-                tucked = false
-                animation?.cancel()
-                applyPosition(floatingEdgeX(screen.x, width, 0, right), layout.y, width)
-            }
+            if (tucked) dock(false)
             // Waking from the tucked state is the FIRST effective click, not a separate action.
             onEffectiveClick(SystemClock.uptimeMillis())
             scheduleIdle()
@@ -237,14 +234,13 @@ class FloatingWindowService : Service() {
                 animation?.cancel()
                 pressed = true
                 dragged = false
-                if (tucked) {
-                    tucked = false
-                    applyPosition(floatingEdgeX(screen.x, width, 0, right), p.y, width)
-                }
+                val waking = tucked || p.width != width ||
+                    capsule?.alpha != EXPANDED_BACKGROUND_ALPHA
+                if (waking) dock(false)
                 view.isPressed = true
                 downX = event.rawX
                 downY = event.rawY
-                originX = p.x
+                originX = if (waking) floatingEdgeX(screen.x, width, 0, right) else p.x
                 originY = p.y
                 return true
             }
@@ -254,6 +250,8 @@ class FloatingWindowService : Service() {
                 val dy = event.rawY - downY
                 if (!dragged && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
                     dragged = true
+                    animation?.cancel()
+                    capsule?.alpha = EXPANDED_BACKGROUND_ALPHA
                     clicks.reset()
                     view.isPressed = false
                 }
@@ -311,6 +309,8 @@ class FloatingWindowService : Service() {
         tucked = hide
         val startX = p.x
         val startWidth = p.width
+        val startAlpha = capsule?.alpha ?: EXPANDED_BACKGROUND_ALPHA
+        val endAlpha = if (hide) TUCKED_BACKGROUND_ALPHA else EXPANDED_BACKGROUND_ALPHA
         val endWidth = if (hide) width - hiddenWidth else width
         val endX = floatingEdgeX(screen.x, width, width - endWidth, right)
         animation = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -321,6 +321,7 @@ class FloatingWindowService : Service() {
                     (startX + (endX - startX) * f).roundToInt(), p.y,
                     (startWidth + (endWidth - startWidth) * f).roundToInt()
                 )
+                capsule?.alpha = startAlpha + (endAlpha - startAlpha) * f
             }
             start()
         }
@@ -347,6 +348,7 @@ class FloatingWindowService : Service() {
         val fraction = p.y.toFloat() / screen.y.coerceAtLeast(1)
         screen = readScreen()
         val visibleWidth = if (tucked) width - hiddenWidth else width
+        capsule?.alpha = if (tucked) TUCKED_BACKGROUND_ALPHA else EXPANDED_BACKGROUND_ALPHA
         applyPosition(floatingEdgeX(screen.x, width, width - visibleWidth, right),
             clampY((fraction * screen.y).roundToInt()), visibleWidth)
         scheduleIdle()
@@ -384,6 +386,8 @@ class FloatingWindowService : Service() {
         private const val NOTIFICATION_ID = 7401
         private const val IDLE_MS = 3_000L
         private const val SNAP_MS = 240L
+        private const val TUCKED_BACKGROUND_ALPHA = 0.08f
+        private const val EXPANDED_BACKGROUND_ALPHA = 0.30f
         private const val REFRESH_MS = 250L
         private var active: FloatingWindowService? = null
         internal var stateChanged: (() -> Unit)? = null
@@ -394,7 +398,7 @@ class FloatingWindowService : Service() {
 
 /** Only the visible part of the button owns touchable window area. */
 internal fun floatingHiddenWidth(width: Int, minimumVisible: Int): Int =
-    (width * 0.375f).toInt().coerceAtMost((width - minimumVisible).coerceAtLeast(0))
+    (width * 0.5f).toInt().coerceAtMost((width - minimumVisible).coerceAtLeast(0))
 
 internal fun floatingEdgeX(
     screenWidth: Int,
