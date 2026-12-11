@@ -1,6 +1,6 @@
 # Main 检查点
 
-## C3-01｜方案 A：原位收敛接纳加工（候选 CI_PENDING / C3-01 待验 / 设备 NOT_RUN）
+## C3-01｜方案 A：原位收敛 CI_PASS，剩余专项验收（候选 CI_PENDING / 设备 NOT_RUN）
 
 - 用户授权独立分支 `obs/semantic-isolation-20261211`，基线 `375b07c8d29fe64fb593ab5ac12ce1b4e8135f0c`、原 CI 48702361443 success；不操作 main 或 PP-DEV。任务书 C1–C6、16迁移/13退役裁决不变。无本地 Android 构建环境，沿用远端原 CI。
 - 本次先建立失败基线：`RuntimeObservationContractTest.runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation` 通过原生产 Observation 构造及真实 Clock 接缝在独立普通事件 elapsedTimeNanos 采样暂停，执行真实 PublicRuntimeImpl.stop/start，释放后先核实原代次 STOPPED/新 STARTED/普通事件均 Accepted，再断言停启在释放前已经返回；不改原测试、不新增生产钩子。现有 Pipeline.admit 的 elapsedTimeNanos 位于事件锁内，预期该独立边界断言在未修复基线失败；CI 未取得前不得写为已复现。原 wallTime/Incident 保护继续。此探针不等于 C3-01 整体完成、真实设备故障复现或所有锁已解决。
@@ -11,6 +11,9 @@
 - 依据用户批准调整同一B05测试接缝：使用真实二进制附件及原Map读取，在源校验后第二次entries遍历暂停实际载荷复制准备；其余真实运行停启、旧/新代次、三个Accepted及释放前返回断言不变。保留原 Incident/wallTime 用例和所有既有安全断言，不新增用例或生产钩子。当前只改测试夹具，生产仍为上一候选，预期真实复制在锁内阻塞；须核实本次实际红基线，未运行不得宣称复现。随后按A施工，不等待该分支以外的改动。
 - 真实附件复制探针固定提交 `811e71b1eb6c3c27100fb33dd9dee774d6fb4d0b`（实际CI结果另核）。本候选保留同一测试源码、全部原回归与原登记数量。C3-01 A生产候选：ObservationPipeline 原验证及合法等待事实消费先行，独立源载荷copy、UUID生成、事件基础字段准备移出事件锁；原共享payloadBytes、真实容量/优先级/拒收、重复合并、终态保留、顺序及实际单调采样在原原子段内保留。ObservationCodec 复用唯一eventFields、Gson标量编码和同一JSON长度遍历，源字符串实际UTF-8编码长度在锁外以一次提交的局部Map准备，最终实际生成字段（受限的ID、时间、序号、等待、周期、重复、载荷状态等）按同一结构计算精确长度；不生产完整JSON行、不持久化尺寸Map、不增加容量/队列/线程/补偿。原16KiB边界及即时INVALID_INPUT不变，原writer仍负责实际JSON及最终Incident关联尺寸校验。B05既有deferredEncodingPreservesExactEventSizeAdmission保留原全部断言，追加固定/生成字段、Unicode、重复/指标/附件等与实际编码字节逐一对照。
 - UNKNOWN_EVENT 等待上下文在既有waitLock消费源事实时同时固定，取真实当时叶身份、等待成员及单调时间，不再持事件锁套入waitLock；日志拒收不回滚真实等待生命周期。此处从原较晚接纳时间改为源端观察时刻，避免晚来的无关结束覆盖原事件上下文；保留原WAIT及UNKNOWN回归，需继续增加并发因果、满队列生命周期及精确临界值验证。事件本身单调时间仍在原接纳序号原子段采样，不伪造、不重排。原必要短waitLock及事件原子段并非wait-free。复制提前后单次仍受原源输入6MiB限制，待接纳的瞬时并发拷贝峰值及生产者自身同步成本尚需实测；不增加队列或长期预算。C3-01未核销，C3-02源端运行锁及其他责任源同步治理未开始，不能宣称完整生产非阻塞。
+- 原真实载荷反证 811e71b1 CI48760530588 failure，日志唯一失败 RuntimeObservationContractTest.kt:254，即释放前停启返回断言，原三个Accepted和旧/新代次先行断言通过；方案A生产候选 2d702466dd5cdeef7d63eeee8ce62fec684b3ae3 CI48760885937 success，真实原探针源码blob一致，架构、全模块登记回归、实际结果检查、真实编译边界、双APK构建签名哈希发布通过，CodeQL按配置skipped。此为真实修复前后对照，非设备故障复现。
+- 本次剩余验收仅在原B05 ObservationTest新增4项独立失败边界，原生产不改、原断言不删、文件数不变，登记Gradle 540→544。exactAdmissionPreservesByteLimitIncludingOneByteOver：实际Gson编码的16383/16384/16385字节源记录真实提交及拒绝，精确字节、实际序号、不占无效序号；delayedUnknownAdmissionKeepsObservedWaitBeforeChildHandoff：真实生产pipeline在UNKNOWN源等待观察之后阻塞独立准备，同时完成WAIT_ENDED和父子交接，核验原等待1250ms、原父身份、后续子等待与过期父上下文隔离；rejectedWaitEndAndStopStillRetireSourceWaitContext：普通容量满后分别拒绝真实WAIT_ENDED及STOPPED，保留重要预留并核验下一UNKNOWN不携带虚假等待、真实损失及序号；concurrentPayloadPressurePreservesBudgetReceiptsAndDetachedBytes：暂停真实Incident writer，8并发2MiB源缓冲提交，检查3接受/5真实预算拒绝、6MiB已接纳载荷预算、非阻塞、脱离源缓冲的持久化字节及释放后的预算清零；记录JVM堆使用采样用于观测，不设新性能阈值。CI_PENDING，尚未运行不得宣称结果。
+- 当前内存边界明确：方案A在事件锁前复制载荷，单次源载荷上限6MiB、已接纳及在途写入共享预算6MiB，接纳前多生产者临时副本不计入该预算；8生产者固定负载堆采样只能给该次运行证据，不能证明真实设备峰值、所有并发度下全局临时内存上限或无OOM。不得把已接纳预算当成进程总内存。若要让接纳前副本也共享同一6MiB预算，提前预留可能改变原竞争下的接纳/拒绝顺序，须先技术裁决；本次不擅改合同或加队列。C3-01最终核销及后续C3-02源端锁施工须区分，设备NOT_RUN。
 - 临时分支只增加原 CI 的自身 push 触发，原测试、构建、签名门禁不变；正式交付不得带入临时触发配置。下一步核实 CI 的实际失败边界，按任务书原位尝试剥离共享接纳临界区非必要加工，保持原容量、序号、等待、隐私和拒绝合同。未通过等效验证不进入 C1–C6 正式交付，不核销 MAIN-OBS-001。
 
 ## OBS-07｜公共运行层与事务故障确认治理（候选 CI_PASS / 设备 NOT_RUN / Main 未授权）

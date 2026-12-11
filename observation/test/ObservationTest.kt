@@ -2056,6 +2056,85 @@ class ObservationTest {
         }
     }
 
+
+    @Test fun delayedUnknownAdmissionKeepsObservedWaitBeforeChildHandoff() {
+        val root = Files.createTempDirectory("obs-unknown-wait-causal-order").toFile()
+        val elapsed = AtomicLong(0)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val clock = object : ObservationPipeline.Clock {
+            override fun wallTimeMillis(): Long {
+                if (Thread.currentThread().name == "obs-delayed-unknown") {
+                    entered.countDown()
+                    check(release.await(15, TimeUnit.SECONDS))
+                }
+                return 1_700_000_000_000L
+            }
+            override fun elapsedTimeNanos() = elapsed.get()
+        }
+        val pipeline = ObservationPipeline(root, clock, 32, 8, true)
+        val parent = ObservationCorrelation(runId = "run-1", generation = 1,
+            taskId = "root-1", transactionId = "parent-1")
+        val child = parent.copy(transactionId = "child-1")
+        fun fact(type: String, owner: ObservationCorrelation, fields: Map<String, String> = emptyMap(),
+            result: ObservationResult = ObservationResult.SUCCESS) = ObservationRecord(
+            ObservationLevel.INFO, "runtime.foundation", type, result, correlation = owner,
+            attributes = fields, nonSensitiveContentConfirmed = true)
+        fun start(owner: ObservationCorrelation, objectCode: String) = fact("WAIT_STARTED", owner,
+            mapOf("wait_phase" to "STARTED", "wait_object" to objectCode, "wait_reason" to "WAITING"))
+        fun unknown(owner: ObservationCorrelation) = fact("UNKNOWN_EVENT", owner,
+            mapOf("event_origin" to "UNKNOWN"), ObservationResult.UNKNOWN)
+        val result = AtomicReference<ObservationSubmission>()
+        val producer = Thread({ result.set(pipeline.submit(unknown(parent))) }, "obs-delayed-unknown")
+        try {
+            assertTrue(pipeline.submit(fact("ADMISSION", parent)).isAccepted())
+            val request = parent.copy(requestId = "parent-wait")
+            assertTrue(pipeline.submit(start(request, "AI_GENERATION")).isAccepted())
+            elapsed.set(TimeUnit.MILLISECONDS.toNanos(1250))
+            producer.start()
+            assertTrue("Unknown fact must pass source wait observation before delayed preparation",
+                entered.await(5, TimeUnit.SECONDS))
+            elapsed.set(TimeUnit.MILLISECONDS.toNanos(2000))
+            val ended = pipeline.submit(fact("WAIT_ENDED", request,
+                mapOf("wait_phase" to "ENDED", "wait_end_reason" to "RESULT_RECEIVED"))) as ObservationSubmission.Accepted
+            assertTrue(pipeline.submit(fact("CHILD_AUTHORIZED", child,
+                mapOf("parent_transaction_id" to "parent-1"))).isAccepted())
+            assertTrue(pipeline.submit(start(child.copy(requestId = "child-wait"), "OCR_RECOGNITION")).isAccepted())
+            elapsed.set(TimeUnit.MILLISECONDS.toNanos(3000))
+            release.countDown()
+            producer.join(5000)
+            assertFalse(producer.isAlive)
+            val delayed = result.get() as ObservationSubmission.Accepted
+            assertNull(delayed.association.get(5, TimeUnit.SECONDS).rejection)
+            val childUnknown = pipeline.submit(unknown(child)) as ObservationSubmission.Accepted
+            val staleUnknown = pipeline.submit(unknown(parent)) as ObservationSubmission.Accepted
+            val facts = pipeline.recent(0, 256)
+            assertEquals(ObservationMetric("observed_operation_duration", 2000.0, "ms"),
+                facts.single { it.eventId == ended.eventId }.metric)
+            val original = facts.single { it.eventId == delayed.eventId }
+            assertTrue(delayed.sequence > ended.sequence)
+            assertEquals(parent, original.correlation)
+            assertEquals("AI_GENERATION", original.attributes["observed_object"])
+            assertEquals("1250", original.attributes["observed_elapsed_ms"])
+            val current = facts.single { it.eventId == childUnknown.eventId }
+            assertEquals("OCR_RECOGNITION", current.attributes["observed_object"])
+            assertEquals("1000", current.attributes["observed_elapsed_ms"])
+            val stale = facts.single { it.eventId == staleUnknown.eventId }
+            assertNull(stale.attributes["observed_object"])
+            assertNull(stale.attributes["observed_elapsed_ms"])
+            assertTrue(listOf(original, current, stale).all {
+                it.nature == ObservationNature.UNKNOWN && it.incident == null
+            })
+            assertEquals(0L, pipeline.stats().queueDrops)
+        } finally {
+            release.countDown()
+            producer.join(5000)
+            pipeline.close()
+            assertTrue(pipeline.awaitTermination(5000))
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun pageAnomalyUsesSharedCaptureWithoutRequiringMatchingEvidence() {
         val root = Files.createTempDirectory("obs-page-anomaly").toFile()
         val observation = Observation(root, ObservationPipeline.SystemClock)
@@ -2616,6 +2695,59 @@ class ObservationTest {
         }
     }
 
+
+    @Test fun exactAdmissionPreservesByteLimitIncludingOneByteOver() {
+        val root = Files.createTempDirectory("obs-exact-byte-limit").toFile()
+        val clock = object : ObservationPipeline.Clock {
+            override fun wallTimeMillis() = 1_700_000_000_000L
+            override fun elapsedTimeNanos() = 0L
+        }
+        try {
+            Observation(root, clock, startWorker = false).use { observation ->
+                val emptyFields = (0 until 16).associate { "field_$it" to "" }
+                val source = record("").copy(attributes = emptyFields)
+                assertTrue(observation.submit(source).isAccepted())
+                val template = observation.recent().single().copy(message = "\u2028".repeat(2048))
+                for (target in (ObservationCodec.MAX_EVENT_BYTES - 1)..(ObservationCodec.MAX_EVENT_BYTES + 1)) {
+                    // Independent actual encoder constructs the byte-exact fixture.
+                    // Generated IDs have constant width and sequences stay one digit.
+                    val nextSequence = observation.stats().accepted + 1
+                    val base = template.copy(sequence = nextSequence)
+                    var remaining = target - (ObservationCodec.encodeLine(base).size - 1)
+                    assertTrue(remaining >= 0)
+                    val fields = emptyFields.mapValues {
+                        val escaped = minOf(remaining / 6, 128)
+                        remaining -= escaped * 6
+                        val ascii = minOf(remaining, 128 - escaped)
+                        remaining -= ascii
+                        "\u2028".repeat(escaped) + "a".repeat(ascii)
+                    }
+                    assertEquals(0, remaining)
+                    val event = base.copy(attributes = fields)
+                    assertEquals(target, ObservationCodec.encodeLine(event).size - 1)
+                    assertEquals(target.toLong(), ObservationCodec.exactEncodedSize(event,
+                        ObservationCodec.prepareAdmissionTextSizes(event)))
+                    val result = observation.submit(source.copy(message = event.message, attributes = fields))
+                    if (target <= ObservationCodec.MAX_EVENT_BYTES) {
+                        val accepted = result as ObservationSubmission.Accepted
+                        assertEquals(nextSequence, accepted.sequence)
+                        assertNull(accepted.association.join().rejection)
+                        val actual = observation.recent().single { it.eventId == accepted.eventId }
+                        assertEquals(target, ObservationCodec.encodeLine(actual).size - 1)
+                        assertEquals(actual, ObservationCodec.decode(ObservationCodec.encode(actual)))
+                    } else {
+                        assertEquals(ObservationRejectReason.INVALID_INPUT,
+                            (result as ObservationSubmission.Rejected).reason)
+                    }
+                }
+                assertEquals(3L, observation.stats().accepted)
+                assertEquals(listOf(1L, 2L, 3L), observation.recent().map { it.sequence })
+                val next = observation.submit(record("after rejection")) as ObservationSubmission.Accepted
+                assertEquals(4L, next.sequence)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun codecRejectsUnknownFieldsOversizeRecordsAndUnsafeAttachmentNames() {
         val dir = Files.createTempDirectory("obs-contract").toFile()
         Observation(dir, FakeClock(), startWorker = false).use { observation ->
@@ -2673,6 +2805,47 @@ class ObservationTest {
             assertEquals(3, observation.stats().queueDrops)
         }
         dir.deleteRecursively()
+    }
+
+
+    @Test fun rejectedWaitEndAndStopStillRetireSourceWaitContext() {
+        for (terminal in listOf("WAIT_ENDED", "STOPPED")) {
+            val root = Files.createTempDirectory("obs-rejected-source-terminal").toFile()
+            try {
+                ObservationPipeline(root, FakeClock(), 2, 1, false).use { pipeline ->
+                    val leaf = ObservationCorrelation(runId = "run-1", generation = 1,
+                        taskId = "root-1", transactionId = "leaf-1")
+                    val request = leaf.copy(requestId = "wait-1")
+                    fun fact(type: String, owner: ObservationCorrelation, fields: Map<String, String> = emptyMap(),
+                        result: ObservationResult = ObservationResult.SUCCESS) = ObservationRecord(
+                        ObservationLevel.INFO, "runtime.foundation", type, result, correlation = owner,
+                        attributes = fields, nonSensitiveContentConfirmed = true)
+                    assertTrue(pipeline.submit(fact("ADMISSION", leaf)).isAccepted())
+                    assertTrue(pipeline.submit(fact("WAIT_STARTED", request, mapOf(
+                        "wait_phase" to "STARTED", "wait_object" to "AI_GENERATION",
+                        "wait_reason" to "WAITING"))).isAccepted())
+                    val end = if (terminal == "WAIT_ENDED") fact(terminal, request,
+                        mapOf("wait_phase" to "ENDED", "wait_end_reason" to "RESULT_RECEIVED"))
+                    else fact(terminal, leaf)
+                    assertEquals(ObservationRejectReason.QUEUE_FULL,
+                        (pipeline.submit(end) as ObservationSubmission.Rejected).reason)
+                    // The important-event reserve is still free. No false wait
+                    // context may be attached to the next admitted unknown fact.
+                    val unknown = pipeline.submit(fact("UNKNOWN_EVENT", leaf,
+                        mapOf("event_origin" to "UNKNOWN"), ObservationResult.UNKNOWN)) as ObservationSubmission.Accepted
+                    val facts = pipeline.recent(0, 256)
+                    val observed = facts.single { it.eventId == unknown.eventId }
+                    assertEquals(3L, unknown.sequence)
+                    assertEquals(3L, pipeline.stats().accepted)
+                    assertEquals(1L, pipeline.stats().queueDrops)
+                    assertNull(observed.attributes["observed_object"])
+                    assertNull(observed.attributes["observed_elapsed_ms"])
+                    assertEquals(ObservationNature.UNKNOWN, observed.nature)
+                    assertNull(observed.incident)
+                    assertTrue(facts.none { it.eventType == terminal })
+                }
+            } finally { root.deleteRecursively() }
+        }
     }
 
     @Test fun fatalFactRetainsReservedAdmissionWhenAllNormalAndImportantSlotsAreFull() {
@@ -2801,6 +2974,104 @@ class ObservationTest {
         observation.close()
         assertTrue("observation writer did not terminate", observation.awaitTermination())
         dir.deleteRecursively()
+    }
+
+
+    @Test fun concurrentPayloadPressurePreservesBudgetReceiptsAndDetachedBytes() {
+        val root = Files.createTempDirectory("obs-concurrent-payload-budget").toFile()
+        val observation = Observation(root, FakeClock(), queueCapacity = 16, reservedCapacity = 8)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val start = CountDownLatch(1)
+        val ready = CountDownLatch(8)
+        val done = CountDownLatch(8)
+        val blockOnce = java.util.concurrent.atomic.AtomicBoolean(true)
+        val pipeline = Observation::class.java.getDeclaredField("pipeline").apply { isAccessible = true }.get(observation)
+        val incidents = pipeline.javaClass.getDeclaredField("incidents").apply { isAccessible = true }.get(pipeline)
+        val active = object : LinkedHashMap<String, Any>() {
+            override fun get(key: String): Any? {
+                if (blockOnce.compareAndSet(true, false)) {
+                    entered.countDown()
+                    check(release.await(15, TimeUnit.SECONDS))
+                }
+                return super.get(key)
+            }
+        }
+        incidents.javaClass.getDeclaredField("active").apply { isAccessible = true }.set(incidents, active)
+        val bytes = ByteArray(2 * 1024 * 1024) { 7 }
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val attachment = ObservationAttachment("sample", "sample.bin", "application/octet-stream",
+            bytes.size.toLong(), hash, AttachmentAvailability.AVAILABLE)
+        val results = java.util.concurrent.atomic.AtomicReferenceArray<ObservationSubmission>(8)
+        val threads = (0 until 8).map { index -> Thread {
+            ready.countDown()
+            try {
+                check(start.await(5, TimeUnit.SECONDS))
+                results.set(index, observation.submit(record("payload-$index").copy(
+                    attachments = listOf(attachment), attachmentContents = mapOf("sample" to bytes))))
+            } finally { done.countDown() }
+        } }
+        val vm = java.lang.Runtime.getRuntime()
+        fun heapUsed() = vm.totalMemory() - vm.freeMemory()
+        try {
+            val first = observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_FAULT", ObservationResult.FAILURE, faultClass = ObservationFailureClass.UNKNOWN,
+                correlation = ObservationCorrelation(runId = "run-1", generation = 1,
+                    taskId = "root-1", transactionId = "leaf-1"),
+                attributes = mapOf("fault_series" to "PAGE_SUPPLY"),
+                nonSensitiveContentConfirmed = true)) as ObservationSubmission.Accepted
+            assertTrue("Must pause actual writer association", entered.await(5, TimeUnit.SECONDS))
+            assertFalse(first.association.isDone)
+            threads.forEach(Thread::start)
+            assertTrue(ready.await(5, TimeUnit.SECONDS))
+            val before = heapUsed()
+            var peak = before
+            start.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (done.count != 0L && System.nanoTime() < deadline) {
+                peak = maxOf(peak, heapUsed())
+                Thread.sleep(1)
+            }
+            assertTrue("All concurrent submissions must return while the writer remains stalled",
+                done.await(0, TimeUnit.MILLISECONDS))
+            peak = maxOf(peak, heapUsed())
+            threads.forEach { it.join(5000) }
+            val receipts = (0 until 8).map { checkNotNull(results.get(it)) }
+            val accepted = receipts.filterIsInstance<ObservationSubmission.Accepted>()
+            val rejected = receipts.filterIsInstance<ObservationSubmission.Rejected>()
+            assertEquals(3, accepted.size)
+            assertEquals(5, rejected.size)
+            assertTrue(rejected.all { it.reason == ObservationRejectReason.QUEUE_FULL })
+            assertEquals(3, accepted.map { it.sequence }.distinct().size)
+            assertEquals(Observation.MAX_ATTACHMENT_BYTES, observation.stats().queuedAttachmentBytes)
+            assertEquals(5L, observation.stats().queueDrops)
+            assertFalse(first.association.isDone)
+            println("C3-01 concurrent payload pressure: producers=8, sourceBytes=" + bytes.size +
+                ", heapBefore=" + before + ", sampledHeapPeak=" + peak + ", heapAfter=" + heapUsed() +
+                ", queuedAttachmentBytes=" + observation.stats().queuedAttachmentBytes)
+            // Mutation after acceptance must not affect detached evidence.
+            bytes.fill(9)
+            release.countDown()
+            accepted.forEach { assertNull(it.association.get(5, TimeUnit.SECONDS).rejection) }
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            assertEquals(0L, observation.stats().queuedAttachmentBytes)
+            val store = ObservationStore(root)
+            for (receipt in accepted) {
+                val event = observation.recent().single { it.eventId == receipt.eventId }
+                assertEquals(AttachmentAvailability.AVAILABLE, event.attachments.single().availability)
+                val saved = checkNotNull(store.readAttachment(event, "sample"))
+                assertEquals(bytes.size, saved.size)
+                assertTrue(saved.all { it == 7.toByte() })
+            }
+        } finally {
+            start.countDown()
+            release.countDown()
+            threads.forEach { it.join(5000) }
+            observation.close()
+            observation.awaitTermination()
+            root.deleteRecursively()
+        }
     }
 
     @Test fun wallClockJumpsDoNotReorderSessionSequenceOrMonotonicElapsedTime() {

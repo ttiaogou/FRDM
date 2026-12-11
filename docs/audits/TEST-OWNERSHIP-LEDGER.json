@@ -179,6 +179,10 @@
         "sourceSubmissionDoesNotWaitForOccupiedEventAdmission",
         "sourceStopDoesNotWaitForUnrelatedIncidentPreparation",
         "deferredEncodingPreservesExactEventSizeAdmission",
+        "exactAdmissionPreservesByteLimitIncludingOneByteOver",
+        "delayedUnknownAdmissionKeepsObservedWaitBeforeChildHandoff",
+        "rejectedWaitEndAndStopStillRetireSourceWaitContext",
+        "concurrentPayloadPressurePreservesBudgetReceiptsAndDetachedBytes",
         "terminalReservationKeepsFollowingSourceIdentityAndCount",
         "queuedMissingSceneIsNotPublishedBeforeItsAssociation"
       ]
