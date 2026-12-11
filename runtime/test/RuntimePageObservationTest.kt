@@ -1207,6 +1207,127 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun invalidatedHandoffCandidateDoesNotStartRoundClosureOrDeliverSuccess() {
+        val source = Source()
+        val entered = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val reported = AtomicInteger()
+        val first = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+        val second = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+        PublicRuntimeImpl(source).use { runtime ->
+            val pages = CopyOnWriteArrayList<PageSnapshot>()
+            val original = object : RuntimeBusiness {
+                override val id = "first"
+                override val automatic = false
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.nodes.viewId == "root-id") null else "OTHER_PAGE"
+                override fun execute(lease: OperationLease): Long? = null
+                override fun onPage(snapshot: PageSnapshot) { pages += snapshot }
+                override fun roundOutcomeOnHandoff(lease: OperationLease, destination: PageSnapshot): RuntimeRoundOutcome? {
+                    reported.incrementAndGet()
+                    return RuntimeRoundOutcome.COMPLETE
+                }
+            }
+            val destination = object : RuntimeBusiness {
+                override val id = "second"
+                override val automatic = false
+                override fun admissionRejection(page: PageSnapshot): String? {
+                    if (page.nodes.viewId != "destination") return "OTHER_PAGE"
+                    entered.countDown()
+                    check(drain.await(10, TimeUnit.SECONDS))
+                    return null
+                }
+                override fun execute(lease: OperationLease): Long? = null
+            }
+            runtime.register(original)
+            runtime.register(destination)
+            runtime.start()
+            await { pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(original.id) as Admission.Granted).lease
+            source.rootId = "destination"
+            val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+            var joiner: Thread? = null
+            try {
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                joiner = joining
+                await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
+                assertTrue(joining.isAlive)
+                source.rootId = "root-id"
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                drain.countDown()
+                owner.join(3000)
+                joining.join(3000)
+                assertFalse(owner.isAlive)
+                assertFalse(joining.isAlive)
+                assertEquals(0, reported.get())
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), first.get())
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), second.get())
+                assertTrue(runtime.isCurrent(lease))
+            } finally {
+                drain.countDown()
+                owner.join(5000)
+                joiner?.join(5000)
+            }
+        }
+    }
+
+    @Test fun ownerAndJoinerRejectCompletePageInvalidatedDuringNotification() {
+        val source = Source()
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val entered = CountDownLatch(1)
+        val drain = CountDownLatch(1)
+        val first = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+        val second = java.util.concurrent.atomic.AtomicReference<AccessibilityReadResult<PageSnapshot>>()
+        PublicRuntimeImpl(source).use { runtime ->
+            val pages = CopyOnWriteArrayList<PageSnapshot>()
+            val consumer = object : RuntimeBusiness {
+                override val id = "reader"
+                override val automatic = false
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(lease: OperationLease): Long? = null
+                override fun onPage(snapshot: PageSnapshot) {
+                    pages += snapshot
+                    if (armed.compareAndSet(true, false)) {
+                        entered.countDown()
+                        check(drain.await(10, TimeUnit.SECONDS))
+                    }
+                }
+            }
+            runtime.register(consumer)
+            runtime.start()
+            await { pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val before = pages.last()
+            armed.set(true)
+            val owner = Thread { first.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+            var joiner: Thread? = null
+            try {
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                val published = pages.last()
+                assertNotSame(before, published)
+                val joining = Thread { second.set(runtime.refreshPage()) }.apply { isDaemon = true; start() }
+                joiner = joining
+                await { joining.state == Thread.State.TIMED_WAITING || !joining.isAlive }
+                assertTrue(joining.isAlive)
+                source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                drain.countDown()
+                owner.join(3000)
+                joining.join(3000)
+                assertFalse(owner.isAlive)
+                assertFalse(joining.isAlive)
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), first.get())
+                assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), second.get())
+                assertFalse(runtime.isPageCurrent(lease, published))
+                assertTrue(runtime.isCurrent(lease))
+            } finally {
+                drain.countDown()
+                owner.join(5000)
+                joiner?.join(5000)
+            }
+        }
+    }
+
     @Test fun joinedRefreshRejectsCaptureInvalidatedByNewRevision() {
         val source = Source()
         val armed = java.util.concurrent.atomic.AtomicBoolean(false)

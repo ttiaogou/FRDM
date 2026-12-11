@@ -251,6 +251,8 @@
         "sharedWaitEndsOnStopOrPlatformScopeLossWithoutReleasingCapture",
         "sharedWaitDeadlineIsDistinctFromPlatformDeadline",
         "sharedPartialDeliveryPreservesContentChangesButRejectsRealScopeLoss",
+        "invalidatedHandoffCandidateDoesNotStartRoundClosureOrDeliverSuccess",
+        "ownerAndJoinerRejectCompletePageInvalidatedDuringNotification",
         "joinedRefreshRejectsCaptureInvalidatedByNewRevision",
         "refreshKeepsCurrentEvidenceUntilSuccessfulReplacement",
         "finalWindowMismatchWithdrawsEarlierObservationEvenWithoutContentEvent",

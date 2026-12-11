@@ -1,5 +1,12 @@
 # Main 检查点
 
+## T01-C4｜交接回调前有效性与统一完成结果裁决（CI_PENDING）
+
+- 基线 5245e9abc00707166c6ac5e7b21ce199a54aa770，C3 CI48706802943 success；Main 375b07c8d29fe64fb593ab5ac12ce1b4e8135f0c。handoffOnPage替代业务指纹判断在锁外运行，原实现判断结束即调用可能持久化的roundOutcomeOnHandoff，之后才复核原证据、租约和注册关系；本批实际调用前复用原状态/授权事实，真实范围、候选页、原租约或注册关系失效退出旧交接；已有子授权/未决写入/返回/收尾导航则不调用旧轮次报告，原真实主业务切换及后置复核保留。正常回调和锁外持久化不改，不增状态、线程、重试、期限或模块。
+- 原完整结果仅共享等待者交付时复核；采集所有者在同步交接和通知后直接返回Success。本批复用原完整证据交付核验，所有者于同步交接/通知结束后核验，等待者于取回时核验；C1/C2终态、部分结果及物理槽保护保留。A04增加2项latch回归：指纹评估后目的页失效不启动旧轮次报告且双方拒绝失效完整页；普通通知中实际修订变化双方拒绝且原租约连续。台账28项一致，原断言不改。
+- 未闭合：动态及招呼roundOutcomeOnHandoff依赖runtime.isPageCurrent(旧租约,目的页)，招呼同步commitRound→persist→storage.save；不能机械提前撤权、提前完成Future或在锁内存储。新页写入page后、归属裁决前旧租约同时有效的区间未消除，存储阻塞和事务通知同步依赖未解除。彻底分离需独立只读交接证据及持久化完成/撤权契约裁决；不新增临时全局写门禁、回调特权或补偿。50/1500/4500ms不变，其他T项不扩展。Q01–Q11依原位修正时序、既有状态所有权及业务安全保护；CI_PENDING、设备NOT_RUN，不核销。
+
+
 ## T01-C3｜独立普通页面订阅退役候选（CI_PENDING）
 
 - 基线 454bb0b98ee9337a6a8034bb17b36f4e9e4e26eb，CI48705290377 success；Main 375b07c8d29fe64fb593ab5ac12ce1b4e8135f0c。固定SHA递归Git树438项、未截断；runtime模块全部5文件与树blob一致，build.gradle.kts明确main api/control、test test目录。PageObserver及其subscribe为internal，实际仅RuntimePageObservationTest两处订阅且onPage均Unit，分别记录NO_WINDOW和阻塞BUDGET_NODES交付回归；RuntimeAuthorizationTest无订阅。另固定SHA核对四主业务及公共事务20文件、App生产15文件和输入2文件均未发现独立订阅或普通回调覆写；宿主实际观测接线为installObservationSink。默认分支搜索仅辅助，超出模块的全仓源码扫描工具调用上限，未声称全仓零遗漏；模块编译与CI仍为实际反证。

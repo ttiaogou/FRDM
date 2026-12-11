@@ -902,10 +902,7 @@ class PublicRuntimeImpl(
             return synchronized(lock) {
                 if (!currentRun(expected)) return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 if (result is AccessibilityReadResult.Success) {
-                    val now = accessibility.status()
-                    reconcileLocked(now)
-                    if (!freshEvidenceLocked(result.value, now))
-                        return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
+                    return@synchronized validateCompleteDeliveryLocked(expected, result)
                 } else if (result is AccessibilityReadResult.Partial) {
                     return@synchronized validatePartialDeliveryLocked(capture, result)
                 }
@@ -924,6 +921,17 @@ class PublicRuntimeImpl(
             }
         }
         return capture.result.getNow(result)
+    }
+
+    private fun validateCompleteDeliveryLocked(
+        expected: RuntimeGeneration,
+        result: AccessibilityReadResult.Success<PageSnapshot>
+    ): AccessibilityReadResult<PageSnapshot> {
+        if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
+        val now = accessibility.status()
+        reconcileLocked(now)
+        return if (freshEvidenceLocked(result.value, now)) result
+        else AccessibilityReadResult.Rejected(ReadRejection.STALE)
     }
 
     private fun validatePartialDeliveryLocked(
@@ -1061,7 +1069,9 @@ class PublicRuntimeImpl(
                 is AccessibilityReadResult.Success -> {
                     handoffOnPage(result.value)
                     publish(result.value)
-                    result
+                    // A synchronous handoff or notification may outlive the
+                    // sampled page. The owner and joiners have the same contract.
+                    synchronized(lock) { validateCompleteDeliveryLocked(expected, result) }
                 }
             }
         } catch (_: RuntimeException) {
@@ -1087,7 +1097,23 @@ class PublicRuntimeImpl(
             }
         }
         if (matched.isEmpty()) return
-        val reported = reporter?.let { runCatching { it.roundOutcomeOnHandoff(owner, evidence) }.getOrNull() }
+        val reported = reporter?.let {
+            // Alternative matching runs outside the lock. A real scope change,
+            // revoked owner or new child/write interval must not start an old
+            // business's potentially persistent round closure.
+            val eligible = synchronized(lock) {
+                if (!currentRun(evidence.generation)) return
+                val status = accessibility.status()
+                reconcileLocked(status)
+                if (!freshEvidenceLocked(evidence, status) || lease !== owner ||
+                    alternatives.any { businesses[it.id] !== it }) return
+                businesses[owner.businessId] === it && ownsLocked(owner) &&
+                    children.isEmpty() && pendingAction == null && !editorInFlight &&
+                    returning == null && closingNavigation == null
+            }
+            if (eligible) runCatching { it.roundOutcomeOnHandoff(owner, evidence) }.getOrNull()
+            else null
+        }
         synchronized(lock) {
             if (!currentRun(evidence.generation)) return
             val status = accessibility.status()
