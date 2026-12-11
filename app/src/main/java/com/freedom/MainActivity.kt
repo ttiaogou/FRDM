@@ -34,7 +34,6 @@ class MainActivity : Activity() {
     @Volatile private var foregroundResumed = false
     private var uiHost: UiHost? = null
     private var awaitingOverlayPermission = false
-    private var overlayAction: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,7 +44,6 @@ class MainActivity : Activity() {
         }
         choosingExportPath = savedInstanceState?.getBoolean("choosing_export_path") == true
         awaitingOverlayPermission = savedInstanceState?.getBoolean("awaiting_overlay_permission") == true
-        acceptOverlayAction(intent)
         lifecycleEvent("created")
         window.statusBarColor = getColor(UiColors.background)
         window.navigationBarColor = getColor(UiColors.background)
@@ -89,10 +87,6 @@ class MainActivity : Activity() {
             else uiEvent("floating.permission", ObservationResult.CANCELLED, "Overlay permission not granted")
         }
         uiHost?.onHostResumed()
-        overlayAction?.let { action ->
-            overlayAction = null
-            uiHost?.openFloatingAction(action)
-        }
     }
 
     override fun onPause() {
@@ -105,24 +99,6 @@ class MainActivity : Activity() {
         FloatingWindowService.stateChanged = null
         lifecycleEvent("stopped")
         super.onStop()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        acceptOverlayAction(intent)
-        setIntent(intent)
-        if (foregroundResumed) overlayAction?.let { action ->
-            overlayAction = null
-            uiHost?.openFloatingAction(action)
-        }
-    }
-
-    private fun acceptOverlayAction(intent: Intent?) {
-        val action = intent?.action
-        if (action == FloatingWindowService.ACTION_EXPORT) {
-            overlayAction = action
-            intent?.action = null
-        }
     }
 
     private fun setFloatingEnabled(enabled: Boolean) {
