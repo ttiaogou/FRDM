@@ -1,6 +1,15 @@
 # Main 检查点
 
-## C3-03｜会话数据同步报告链原位交接候选（CI_PENDING）
+## C3-03｜OCR 同步报告链原位交接候选（CI_PENDING）
+
+- 专项分支 obs/semantic-isolation-20261211，固定基线 875e4e27c8019f577959f8cc57e075be446cbf99，Main 42a6b3c7；会话数据CI48810163019 completed/success，第一批源码及自动化PASS，设备NOT_RUN。按AGENTS及00/01/11/12/13/14/15、治理/业务保护及原V1.0 C3-03施工。
+- 已定位真实链：OcrManager.startBackgroundPreflight在lock内发事实；preflight/recognize持operationLock；getOrBindPlugin onEvent在activeRequestLock→lock内transition，实际结果接纳与cancelRequest持activeRequestLock，stateMachine.transition自身释锁后仍在调用者外层锁；cancel先递增代次及detach，随后实际close。OcrPluginBinding.onServiceConnected拒绝/空/连接及DeathRecipient、onServiceDisconnected/onBindingDied/onNullBinding在原fail/retireProxy前同步报告；retireProxy及retire先在stateLock真实注销/递增/唤醒，锁外unlink/unbind/报告；真实注册在途IPC lease保护不变。onEvent是真实状态驱动，不整体移作日志，不移动源报告时序。
+- 原宿主OCR单监听仍通过ocrObservationRecords映射到唯一submit；仅该接线复用既有runtimeHandoff=true，Codec最小边界允许有界ocr.host固定code消息和原ocr_reported_duration/ms有限非负metric，保留原源身份、等待字段、cycle、容量及完整writer校验/精确字节/最终拒绝。其他普通调用原即时拒绝不变；不修改OCR状态机、Manager、Binder、原超时/取消/实际识别/资源释放、跨APK协议或分组映射，不新增线程/队列/补偿。OCR组装及跨APK加工尚在原路径，C5另治，仍有原有界同步接纳，不宣称所有锁消失。
+- 现有B07 App OCR组合新增ocrLifecycleAndBindingReleaseDoNotAwaitObservationValidation：实际纯Kotlin OcrLifecycleStateMachine与OcrBindingRegistration，测试外层monitor模拟Manager锁（非真实Android Manager/Binder），实际原writer完整校验暂停，验证真实状态推进、超时拒绝旧READY、IDLE及新请求、原unbind回调只一次、原序号和最终关联、实际ZIP状态序列/原metric与分组、敏感字段最终拒绝且未归档。原B07/A05等既有测试全保留。Gradle564→565/Python49；不冒称真机/真实Binder故障复现，真实Android调用链需设备验证，C3-03仍未核销。
+- 下一恢复点核实新CI，检查真实等待/分组、OCR独立报告结果，继续C3-03无障碍、AI、输入、消息和UI已定位同步链；C3-04、C4–C6、三方整合与设备NOT_RUN未完成。MAIN-OBS-001开放，无本地Android构建，不操作Main/PP-DEV及另两专项。
+
+
+## C3-03｜会话数据同步报告链原位交接（CI48810163019 PASS）
 
 - 专项分支 obs/semantic-isolation-20261211，固定基线 ad1335cc662fe415404ae84438c140472b85b302，Main 42a6b3c7；CI48808240959 completed/success，架构、全量登记回归/真实编译边界、双APK签名及配对发布通过，CodeQL skipped。重读AGENTS及00/01/10/11/12/13/14/15、持续治理与业务保护；按原V1.0第6节C3-03顺序进入ConversationData。
 - C3-02阶段核销：D03 CI48786182945，M13/M14/M15 CI48788243406，同源原红48790538119→修复48796511117、满压与真实等待/拒绝现场48800252433、父子/物理排空实际公开导出48802887638、D04实际删除/等效A03与全量48808240959均通过。保留factIssuer、实际权威行为、真实源故障声明/上下文及排空、序号与最终拒绝；仅对已证明完整校验阻塞的路径裁决通过，不称理论wait-free。D03/D04退役及C3-02源码/自动化子项PASS，设备NOT_RUN，MAIN-OBS-001仍开放，不单建核销编号。

@@ -222,12 +222,20 @@ internal object ObservationCodec {
      * the complete schema and precise bytes are checked by the existing writer. */
     internal fun validateRuntimeHandoff(record: ObservationRecord): ObservationRejectReason? {
         val storage = record.component == "conversation.storage"
+        val ocr = record.component == "ocr.host"
+        // The host projects OCR codes as the message and only its reported duration
+        // as a metric. No general message or metric payload enters the deferred path.
+        if (ocr && (record.message != record.eventType ||
+                record.metric?.let { it.name != "ocr_reported_duration" || it.unit != "ms" ||
+                    !it.value.isFinite() || it.value < 0 } == true))
+            return ObservationRejectReason.INVALID_INPUT
         if (storage && (record.attributes.isNotEmpty() || record.cycle != null ||
                 record.correlation != ObservationCorrelation(taskId = record.correlation.taskId,
                     actionId = record.correlation.actionId)))
             return ObservationRejectReason.INVALID_INPUT
-        if ((!storage && record.component != "runtime.foundation") || record.message.isNotEmpty() ||
-            record.exception != null || record.incident != null || record.metric != null ||
+        if ((!storage && !ocr && record.component != "runtime.foundation") ||
+            (!ocr && (record.message.isNotEmpty() || record.metric != null)) ||
+            record.exception != null || record.incident != null ||
             record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty() ||
             record.incidentEndId != null || record.incidentEndReason != null ||
             record.correlation.parentEventId != null ||

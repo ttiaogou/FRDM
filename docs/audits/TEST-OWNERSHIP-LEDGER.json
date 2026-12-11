@@ -499,7 +499,8 @@
         "installedBindFailureIsNotDescribedAsSignatureOrProtocolMismatch",
         "managementBindFactsAreAcceptedByExistingObservation",
         "restoredBindingFactsSurviveExistingScopedObservationAndExport",
-        "ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy"
+        "ocrRelativeTimingAndStateSequencePassWithoutRelaxingPrivacy",
+        "ocrLifecycleAndBindingReleaseDoNotAwaitObservationValidation"
       ]
     },
     {

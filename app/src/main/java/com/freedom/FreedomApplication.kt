@@ -81,7 +81,7 @@ class FreedomApplication : Application() {
                 runCatching {
                     val occurredAt = System.nanoTime()
                     ocrObservationRecords(event).forEach { record ->
-                        source.submit(record, occurredAtNanos = occurredAt)
+                        source.submit(record, occurredAtNanos = occurredAt, runtimeHandoff = true)
                     }
                 }
                 Unit
