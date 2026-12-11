@@ -2,6 +2,7 @@ package com.freedom.accessibility.query
 
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.accessibility.api.ReadRejection
+import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.QueryStage
 import com.freedom.accessibility.api.QueryOperation
 import com.freedom.accessibility.api.CapturePurpose
@@ -141,10 +142,13 @@ internal class ReadBudget(
         mark(if (detailed) reason else ReadRejection.BUDGET_EXCEEDED)
     }
 
-    fun field(value: CharSequence?): String? {
-        if (value == null) return null
-        if (value.length > MAX_FIELD_CHARS) exceed(ReadRejection.BUDGET_FIELD)
-        return value.subSequence(0, minOf(value.length, MAX_FIELD_CHARS)).toString()
+    fun field(omission: FieldRead? = null, read: () -> CharSequence?): Pair<String?, FieldRead> {
+        if (omission != null) return null to omission
+        val value = read() ?: return null to FieldRead.COMPLETE
+        val truncated = value.length > MAX_FIELD_CHARS
+        if (truncated) exceed(ReadRejection.BUDGET_FIELD)
+        val captured = value.subSequence(0, minOf(value.length, MAX_FIELD_CHARS)).toString()
+        return captured to if (truncated) FieldRead.TRUNCATED else FieldRead.COMPLETE
     }
 
     fun timeAvailable(): Boolean {

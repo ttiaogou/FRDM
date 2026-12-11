@@ -123,8 +123,17 @@ class NodeSnapshot(
     val columnIndex: Int? = null,
     val rowSpan: Int? = null,
     val columnSpan: Int? = null,
-    actionIds: List<Int> = emptyList()
+    actionIds: List<Int> = emptyList(),
+    val classNameRead: FieldRead = FieldRead.UNKNOWN,
+    val viewIdRead: FieldRead = FieldRead.UNKNOWN,
+    val textRead: FieldRead = FieldRead.UNKNOWN,
+    val contentDescriptionRead: FieldRead = FieldRead.UNKNOWN
 ) {
+    /** Completeness of an individual platform field, not page freshness or subtree coverage.
+     * COMPLETE includes a platform-returned null or empty value; it does not prove UI absence.
+     * UNKNOWN means no field-level read evidence was supplied. */
+    enum class FieldRead { COMPLETE, TRUNCATED, NOT_REQUESTED, SUPPRESSED, UNKNOWN }
+
     val children: List<NodeSnapshot> = Collections.unmodifiableList(ArrayList(children))
     val actionIds: List<Int> = Collections.unmodifiableList(ArrayList(actionIds))
 }

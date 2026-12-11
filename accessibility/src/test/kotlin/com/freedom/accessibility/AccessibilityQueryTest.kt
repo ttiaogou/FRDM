@@ -60,15 +60,66 @@ class AccessibilityQueryTest {
         assertEquals(ReadRejection.BUDGET_TIME, time.reason)
 
         val field = ReadBudget.fullTree { now }
-        assertEquals(4096, field.field("字".repeat(4096))!!.length)
+        val exact = field.field { "字".repeat(4096) }
+        assertEquals(4096, exact.first!!.length)
+        assertEquals(NodeSnapshot.FieldRead.COMPLETE, exact.second)
         assertNull(field.reason)
-        assertEquals(4096, field.field("字".repeat(4097))!!.length)
+        val clipped = field.field { "字".repeat(4097) }
+        assertEquals(4096, clipped.first!!.length)
+        assertEquals(NodeSnapshot.FieldRead.TRUNCATED, clipped.second)
         assertEquals(ReadRejection.BUDGET_FIELD, field.reason)
 
         val lightweight = ReadBudget(clock = { now })
         now += 50_000_000L
         assertFalse(lightweight.timeAvailable())
         assertEquals(ReadRejection.BUDGET_EXCEEDED, lightweight.reason)
+    }
+
+    @Test fun individualFieldReadPreservesLimitsAndDistinguishesOmissionFromNull() {
+        val budget = ReadBudget.fullTree { 0L }
+        val state = NodeSnapshot.FieldRead.COMPLETE
+        val (name, nameRead) = budget.field { "class".repeat(1000) }
+        assertEquals(4096, name!!.length)
+        assertEquals(NodeSnapshot.FieldRead.TRUNCATED, nameRead)
+        assertEquals(ReadRejection.BUDGET_FIELD, budget.reason)
+        val issues = budget.issueCount
+
+        // An earlier field limit must not mark later independent fields incomplete.
+        val (id, idRead) = budget.field { "actual-id" }
+        assertEquals("actual-id", id)
+        assertEquals(state, idRead)
+        assertEquals((null as String?) to state, budget.field { null })
+        assertEquals("" to state, budget.field { "" })
+        val (text, textRead) = budget.field(NodeSnapshot.FieldRead.NOT_REQUESTED) {
+            error("Unrequested text must not be read")
+        }
+        val (description, descriptionRead) = budget.field(NodeSnapshot.FieldRead.SUPPRESSED) {
+            error("Suppressed text must not be read")
+        }
+        assertNull(text)
+        assertNull(description)
+        assertEquals(NodeSnapshot.FieldRead.NOT_REQUESTED, textRead)
+        assertEquals(NodeSnapshot.FieldRead.SUPPRESSED, descriptionRead)
+        assertEquals(issues, budget.issueCount)
+
+        val bounds = ScreenBounds(0, 0, 10, 10)
+        val snapshot = NodeSnapshot(name, id, text, description, bounds, true, false,
+            emptyList(), true, classNameRead = nameRead, viewIdRead = idRead,
+            textRead = textRead, contentDescriptionRead = descriptionRead)
+        assertTrue(snapshot.truncated)
+        assertEquals(NodeSnapshot.FieldRead.TRUNCATED, snapshot.classNameRead)
+        assertEquals(state, snapshot.viewIdRead)
+        assertEquals(NodeSnapshot.FieldRead.NOT_REQUESTED, snapshot.textRead)
+        assertEquals(NodeSnapshot.FieldRead.SUPPRESSED, snapshot.contentDescriptionRead)
+        assertEquals(AccessibilityReadResult.Partial(snapshot, ReadRejection.BUDGET_FIELD),
+            budget.result(snapshot))
+
+        val unrecorded = NodeSnapshot(null, null, null, null, bounds, true, false,
+            emptyList(), false)
+        assertEquals(NodeSnapshot.FieldRead.UNKNOWN, unrecorded.classNameRead)
+        assertEquals(NodeSnapshot.FieldRead.UNKNOWN, unrecorded.viewIdRead)
+        assertEquals(NodeSnapshot.FieldRead.UNKNOWN, unrecorded.textRead)
+        assertEquals(NodeSnapshot.FieldRead.UNKNOWN, unrecorded.contentDescriptionRead)
     }
 
     @Test fun businessTreeUsesEnclosingDeadlineAndRetainsStructuralBudget() {

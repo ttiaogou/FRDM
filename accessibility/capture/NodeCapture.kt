@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.NodeSnapshot.FieldRead
 import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.accessibility.query.ReadBudget
@@ -34,13 +35,18 @@ internal fun captureNodeTree(
         val issuesBefore = budget.issueCount
         val password = node.isPassword
         val editable = node.isEditable
-        val name = budget.field(node.className)
+        val (name, nameRead) = budget.field { node.className }
         val actionIds = node.actionList.map { it.id }
         val textAllowed = nodeTextAllowed(textRequested, password, editable, name,
             AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT.id in actionIds)
-        val viewId = budget.field(node.viewIdResourceName)
-        val text = if (textAllowed) budget.field(node.text) else null
-        val description = if (textAllowed) budget.field(node.contentDescription) else null
+        val textOmission = when {
+            !includeText -> FieldRead.NOT_REQUESTED
+            !textAllowed -> FieldRead.SUPPRESSED
+            else -> null
+        }
+        val (viewId, viewIdRead) = budget.field { node.viewIdResourceName }
+        val (text, textRead) = budget.field(textOmission) { node.text }
+        val (description, descriptionRead) = budget.field(textOmission) { node.contentDescription }
         val screenBounds = bounds(Rect().also { node.getBoundsInScreen(it) })
         val parentBounds = bounds(Rect().also { node.getBoundsInParent(it) })
         val visible = node.isVisibleToUser
@@ -124,7 +130,11 @@ internal fun captureNodeTree(
             columnIndex = item?.columnIndex,
             rowSpan = item?.rowSpan,
             columnSpan = item?.columnSpan,
-            actionIds = actionIds
+            actionIds = actionIds,
+            classNameRead = nameRead,
+            viewIdRead = viewIdRead,
+            textRead = textRead,
+            contentDescriptionRead = descriptionRead
         )
     }
     return read(root, includeText, 0, -1)

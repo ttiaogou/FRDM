@@ -209,6 +209,7 @@
         "nodeTextRequiresExplicitRequestAndExcludesSensitiveInputs",
         "editorHintIsNotDraftAndUnavailableTextIsNotInvented",
         "fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit",
+        "individualFieldReadPreservesLimitsAndDistinguishesOmissionFromNull",
         "onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard",
         "captureRetainsPurposeSpecificTargetRevisionContract",
         "faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization",
