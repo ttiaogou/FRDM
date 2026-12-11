@@ -192,15 +192,37 @@ class RuntimeObservationContractTest {
         val runtime = PublicRuntimeImpl(platform)
         val receipts = ConcurrentLinkedQueue<Pair<RuntimeFact, ObservationSubmission>>()
         runtime.installObservationSink { fact ->
-            if (fact.kind == RuntimeFactKind.STARTED || fact.kind == RuntimeFactKind.STOPPED) {
+            if (fact.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.STOPPED,
+                    RuntimeFactKind.ADMISSION, RuntimeFactKind.OWNERSHIP_RELEASED,
+                    RuntimeFactKind.EXECUTION_STARTED)) {
+                val result = when (fact.outcome) {
+                    RuntimeFactOutcome.SUCCESS -> ObservationResult.SUCCESS
+                    RuntimeFactOutcome.FAILURE -> ObservationResult.FAILURE
+                    RuntimeFactOutcome.CANCELLED -> ObservationResult.CANCELLED
+                    RuntimeFactOutcome.UNKNOWN -> ObservationResult.UNKNOWN
+                }
                 receipts.add(fact to observation.submit(ObservationRecord(
                     ObservationLevel.INFO, "runtime.foundation", fact.kind.name,
-                    ObservationResult.SUCCESS, reason = fact.reason,
+                    result, reason = fact.reason,
                     correlation = ObservationCorrelation(runId = "run-" + fact.generation,
-                        generation = fact.generation),
+                        generation = fact.generation, taskId = fact.taskId, transactionId = fact.transactionId),
                     nonSensitiveContentConfirmed = true)))
             }
         }
+        val oldLease = AtomicReference<OperationLease>()
+        val newLease = AtomicReference<OperationLease>()
+        val oldExecuted = CountDownLatch(1)
+        val newExecuted = CountDownLatch(1)
+        assertTrue(runtime.register(object : RuntimeBusiness {
+            override val id = "admission-isolation-test"
+            override fun admissionRejection(page: PageSnapshot): String? = null
+            override fun execute(lease: OperationLease): Long? {
+                if (oldLease.compareAndSet(null, lease)) oldExecuted.countDown()
+                else if (oldLease.get().generation != lease.generation &&
+                    newLease.compareAndSet(null, lease)) newExecuted.countDown()
+                return 30_000L
+            }
+        }))
         val firstReceipt = AtomicReference<ObservationSubmission>()
         val producer = Thread({
             firstReceipt.set(observation.submit(ObservationRecord(
@@ -220,6 +242,7 @@ class RuntimeObservationContractTest {
             try {
                 runtime.stop()
                 check(!runtime.isRunning())
+                check(!runtime.isCurrent(checkNotNull(oldLease.get())))
                 restartGeneration.set(runtime.start().value)
             } catch (error: Throwable) {
                 restartError.set(error)
@@ -229,12 +252,17 @@ class RuntimeObservationContractTest {
         }
         try {
             val firstGeneration = runtime.start().value
+            assertTrue("Original authorized business must execute", oldExecuted.await(5, TimeUnit.SECONDS))
+            val original = checkNotNull(oldLease.get())
+            assertEquals(firstGeneration, original.generation.value)
+            assertTrue(runtime.isCurrent(original))
             producer.start()
             assertTrue("Ordinary event must reach actual attachment-copy preparation",
                 entered.await(5, TimeUnit.SECONDS))
             restart.start()
             assertTrue("Stop/restart caller must begin", restartEntered.await(5, TimeUnit.SECONDS))
             val returnedBeforeRelease = restarted.await(2, TimeUnit.SECONDS)
+            val executedBeforeRelease = returnedBeforeRelease && newExecuted.await(5, TimeUnit.SECONDS)
             // Release even on a red baseline, then verify both facts were real and
             // the failure was waiting, not a bad record or a broken test fixture.
             release.countDown()
@@ -253,6 +281,27 @@ class RuntimeObservationContractTest {
             assertTrue(next.second is ObservationSubmission.Accepted)
             assertTrue("User stop and restart must not wait for unrelated admission preparation",
                 returnedBeforeRelease)
+            assertTrue("New authorized business must execute while payload preparation remains paused",
+                executedBeforeRelease)
+            val replacement = checkNotNull(newLease.get())
+            assertEquals(restartGeneration.get(), replacement.generation.value)
+            assertNotEquals(original.rootTaskId, replacement.rootTaskId)
+            assertFalse(runtime.isCurrent(original))
+            assertTrue(runtime.isCurrent(replacement))
+            val withdrawn = receipts.single { it.first.kind == RuntimeFactKind.OWNERSHIP_RELEASED &&
+                it.first.taskId == original.rootTaskId }
+            val admission = receipts.single { it.first.kind == RuntimeFactKind.ADMISSION &&
+                it.first.taskId == replacement.rootTaskId && it.first.outcome == RuntimeFactOutcome.SUCCESS }
+            val execution = receipts.first { it.first.kind == RuntimeFactKind.EXECUTION_STARTED &&
+                it.first.taskId == replacement.rootTaskId }
+            assertEquals(firstGeneration, withdrawn.first.generation)
+            assertEquals(replacement.generation.value, admission.first.generation)
+            assertEquals(admission.first.transactionId, execution.first.transactionId)
+            assertTrue(listOf(withdrawn, admission, execution).all { it.second is ObservationSubmission.Accepted })
+            assertTrue((withdrawn.second as ObservationSubmission.Accepted).sequence <
+                (admission.second as ObservationSubmission.Accepted).sequence)
+            assertTrue((admission.second as ObservationSubmission.Accepted).sequence <
+                (execution.second as ObservationSubmission.Accepted).sequence)
         } finally {
             release.countDown()
             producer.join(5000)
