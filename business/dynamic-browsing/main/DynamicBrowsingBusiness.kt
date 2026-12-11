@@ -220,7 +220,16 @@ internal class DynamicBrowsingBusiness(
     private fun executeCalibration(lease: OperationLease): Long? {
         val active = flight
         if (active?.root === lease) {
-            return if (active.result == null) active.child.execute(active.owner) else null
+            val result = active.result ?: return active.child.execute(active.owner)
+            if (!runtime.isCurrent(lease)) return null
+            val completed = result.status == ChildResult.Status.COMPLETED && result.returnedToParent
+            if (completed) {
+                val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return null
+                if (!runtime.isPageCurrent(lease, page) || !DynamicFeed.matches(page)) return null
+            }
+            if (runtime.release(lease, if (completed) RuntimeRoundOutcome.COMPLETE else RuntimeRoundOutcome.DEFERRED))
+                flight = null
+            return null
         }
         if (!runtime.isCurrent(lease)) return null
         flight = null
