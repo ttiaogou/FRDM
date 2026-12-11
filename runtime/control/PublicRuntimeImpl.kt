@@ -15,6 +15,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
 
 /** One runtime page supply, independent of business identity. */
 class PublicRuntimeImpl(
@@ -31,6 +32,9 @@ class PublicRuntimeImpl(
     // Only the tick worker schedules work. Blocking transaction calls must not occupy
     // that worker, which also reconciles service changes and cancels physical actions.
     private val execution = Executors.newSingleThreadExecutor()
+    // A parent invocation and its child-result consumer share one execution boundary.
+    // Reentrant calls are required because child transactions may complete inline.
+    private val driverGate = ReentrantLock()
     private var executing: OperationLease? = null
     private var executionThread: Thread? = null
     private class PageCapture(val generation: RuntimeGeneration, val thread: Thread) {
@@ -686,8 +690,18 @@ class PublicRuntimeImpl(
                         }
                     }
                     if (active) {
-                        nextDelay = business.execute(issued)
-                        invocationReturned = true
+                        driverGate.lock()
+                        try {
+                            val stillActive = synchronized(lock) {
+                                currentRun(expected) && lease === issued && returning == null
+                            }
+                            if (stillActive) {
+                                nextDelay = business.execute(issued)
+                                invocationReturned = true
+                            }
+                        } finally {
+                            driverGate.unlock()
+                        }
                     }
                 } catch (_: InterruptedException) {
                     synchronized(lock) {
@@ -1565,7 +1579,12 @@ class PublicRuntimeImpl(
         }
         // No execution is allowed during result consumption. Callback failure is explicit:
         // the child remains the owner, and the parent is not prematurely resumed.
-        val consumed = runCatching { frame.onResult(child, result) }.isSuccess
+        driverGate.lock()
+        val consumed = try {
+            runCatching { frame.onResult(child, result) }.isSuccess
+        } finally {
+            driverGate.unlock()
+        }
         val delivery = synchronized(lock) {
             if (!running || generation != child.generation.value) return false
             reconcileLocked(accessibility.status())
