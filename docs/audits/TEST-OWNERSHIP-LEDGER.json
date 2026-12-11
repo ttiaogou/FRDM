@@ -179,6 +179,8 @@
         "sourceSubmissionDoesNotWaitForOccupiedEventAdmission",
         "sourceStopDoesNotWaitForUnrelatedIncidentPreparation",
         "deferredEncodingPreservesExactEventSizeAdmission",
+        "sourceRoundIdentityRejectsConflictingAndInvalidScopesWithoutInventingOrigin",
+        "sourceFieldGroupingPreservesBoundariesIdentityAndSingleFaultMetric",
         "sourceAiSemanticsPreserveTransportDecisionAndFaultSeparation",
         "sourceStorageSemanticsKeepCapacityAndTaskFailureDistinctFromConfirmedFault",
         "sourceMessageSemanticsKeepFrameEvidenceAndTransactionOutcomeSeparate",

@@ -49,6 +49,104 @@ class ObservationTest {
         ObservationRecord(level, "app.lifecycle", "started", ObservationResult.SUCCESS, message = message, nonSensitiveContentConfirmed = true)
 
 
+
+    @Test fun sourceRoundIdentityRejectsConflictingAndInvalidScopesWithoutInventingOrigin() {
+        val root = "a".repeat(64)
+        val leaf = "b".repeat(64)
+        val original = ObservationRecord.fromAi("ATTEMPT", "OPENAI", 1, null,
+            ObservationCorrelation(taskId = "task-1", actionId = "request-1", pageIdentity = "page-24"), false)
+        val scoped = original.inRound("private-messages/7/" + root + "/" + leaf)
+        assertEquals(ObservationCorrelation(runId = "run-7", generation = 7, taskId = root,
+            transactionId = leaf, actionId = "request-1", pageIdentity = "page-24", traceId = "task-1"),
+            scoped.correlation)
+        assertEquals(ObservationCycle("private-messages", root, ObservationCyclePhase.STEP), scoped.cycle)
+        assertEquals(original.copy(correlation = scoped.correlation, cycle = scoped.cycle), scoped)
+        assertEquals(scoped, scoped.inRound("private-messages/7/" + root + "/" + leaf))
+        val rootOnly = original.inRound("private-messages/7/" + root)
+        assertNull(rootOnly.correlation.transactionId)
+        assertEquals(root, rootOnly.correlation.taskId)
+        val existingTrace = original.copy(correlation = original.correlation.copy(traceId = "original-trace"))
+        assertEquals("original-trace", existingTrace.inRound("private-messages/7/" + root).correlation.traceId)
+        assertEquals(leaf, scoped.inRound("private-messages/7/" + root).correlation.transactionId)
+        for (invalid in listOf(null, "", "private-messages/7", "bad scope/7/" + root,
+            "private-messages/-1/" + root, "private-messages/no/" + root,
+            "private-messages/7/" + root.uppercase(), "private-messages/7/" + root + "/invalid",
+            "private-messages/7/" + root + "/" + leaf + "/extra")) {
+            assertSame(original, original.inRound(invalid))
+        }
+        assertSame(scoped, scoped.inRound("private-messages/8/" + root + "/" + leaf))
+        assertSame(scoped, scoped.inRound("private-messages/7/" + root + "/" + "c".repeat(64)))
+    }
+
+
+    @Test fun sourceFieldGroupingPreservesBoundariesIdentityAndSingleFaultMetric() {
+        val directory = Files.createTempDirectory("obs-source-field-groups").toFile()
+        val root = "a".repeat(64)
+        val leaf = "b".repeat(64)
+        val original = ObservationRecord.fromAi("TIMEOUT", "OPENAI", 1, "17",
+            ObservationCorrelation(taskId = "task-1", actionId = "request-1"), true)
+        val supplied = (1..25).map { ObservationRecord.diagnosticKey("sampleMs" + it) to it.toString() }
+        assertEquals("sample_ms1", supplied.first().first)
+        assertEquals("httpstage", ObservationRecord.diagnosticKey("HTTPStage"))
+        assertEquals("decode_ms", ObservationRecord.diagnosticKey("decodeMs"))
+        try {
+            Observation(directory, FakeClock(), startWorker = false).use { observation ->
+                for ((record, limit) in listOf(original to 16,
+                    original.inRound("private-messages/7/" + root + "/" + leaf) to 11)) {
+                    val within = supplied.take(limit - record.attributes.size)
+                    val single = ObservationRecord.groupedObservationFields(record, within).single()
+                    assertEquals(record.copy(attributes = record.attributes + within.toMap()), single)
+                    val firstOverflow = ObservationRecord.groupedObservationFields(record,
+                        supplied.take(within.size + 1))
+                    assertTrue(firstOverflow.size > 1)
+                    val groups = ObservationRecord.groupedObservationFields(record, supplied)
+                    assertTrue(groups.size > 1)
+                    assertEquals(supplied.toMap(), groups.flatMap { it.attributes.entries }
+                        .associate { it.key to it.value }.filterKeys { it.startsWith("sample_ms") })
+                    assertEquals(1, groups.count { it.faultClass != null })
+                    assertEquals(1, groups.count { it.metric != null })
+                    assertEquals(ObservationNature.FAULT, groups.first().nature)
+                    assertEquals(record.metric, groups.first().metric)
+                    for ((index, group) in groups.withIndex()) {
+                        assertEquals(record.correlation, group.correlation)
+                        assertEquals(record.cycle, group.cycle)
+                        assertEquals(record.level, group.level)
+                        assertEquals(record.result, group.result)
+                        assertEquals(record.reason, group.reason)
+                        assertTrue(group.attributes.size <= limit)
+                        assertEquals((index + 1).toString(), group.attributes["metric_group"])
+                        assertEquals("OPENAI", group.attributes["provider"])
+                        assertEquals("1", group.attributes["attempt"])
+                        if (index > 0) {
+                            assertEquals(ObservationNature.NORMAL, group.nature)
+                            assertNull(group.faultClass)
+                            assertNull(group.metric)
+                        }
+                        val accepted = observation.submit(group) as ObservationSubmission.Accepted
+                        assertNull(accepted.association.join().rejection)
+                        val event = observation.recent().single { it.eventId == accepted.eventId }
+                        assertEquals(group.nature, event.nature)
+                        assertEquals(group.correlation, event.correlation)
+                        assertEquals(group.metric, event.metric)
+                    }
+                }
+                // A nearly full base must not silently discard the fields that
+                // were moved out of the repeated base.
+                val wideBase = original.copy(attributes = original.attributes +
+                    (1..13).associate { "base_" + it to it.toString() })
+                val wideGroups = ObservationRecord.groupedObservationFields(wideBase, supplied)
+                assertTrue(wideGroups.all { it.attributes.size <= 16 })
+                assertEquals(wideBase.attributes + supplied.toMap(),
+                    wideGroups.flatMap { it.attributes.entries }.associate { it.key to it.value }
+                        .filterKeys { it != "metric_group" })
+                // Existing privacy checks remain authoritative after conversion.
+                val sensitive = ObservationRecord.groupedObservationFields(original, listOf("password" to "unsafe")).single()
+                assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                    (observation.submit(sensitive) as ObservationSubmission.Rejected).reason)
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun sourceAiSemanticsPreserveTransportDecisionAndFaultSeparation() {
         val root = Files.createTempDirectory("obs-ai-source-semantics").toFile()
         val scope = ObservationCorrelation(taskId = "task-1", actionId = "request-1")

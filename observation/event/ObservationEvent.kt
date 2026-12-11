@@ -150,7 +150,45 @@ data class ObservationRecord(
             eventType == "PAGE_ISSUE" -> ObservationNature.ANOMALY
             else -> ObservationNature.NORMAL
         }
+
+    /** Convert only a producer-supplied immutable root identity; no lookup of the currently running task. */
+    fun inRound(scope: String?): ObservationRecord {
+        val parts = scope?.split('/') ?: return this
+        if (parts.size !in 3..4 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
+            !parts[2].matches(Regex("[a-f0-9]{64}"))) return this
+        val leaf = parts.getOrNull(3)
+        if (leaf != null && (!leaf.matches(Regex("[a-f0-9]{64}")) ||
+                (correlation.transactionId != null && correlation.transactionId != leaf))) return this
+        val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return this
+        if (correlation.generation != null && correlation.generation != generation) return this
+        return copy(
+            correlation = correlation.copy(runId = "run-$generation", generation = generation,
+                taskId = parts[2], transactionId = leaf ?: correlation.transactionId,
+                traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != parts[2] }),
+            cycle = ObservationCycle(parts[0], parts[2], ObservationCyclePhase.STEP)
+        )
+    }
+
     companion object {
+        fun diagnosticKey(label: String) =
+            label.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase(java.util.Locale.ROOT)
+
+        /** Split only at the existing event attribute boundary; every group retains the same origin. */
+        fun groupedObservationFields(record: ObservationRecord, fields: List<Pair<String, String>>): List<ObservationRecord> {
+            val limit = if (record.cycle == null) 16 else 11
+            if (record.attributes.size + fields.size <= limit)
+                return listOf(record.copy(attributes = record.attributes + fields.toMap()))
+            val base = if (record.attributes.size <= limit - 2) record.attributes else
+                record.attributes.filterKeys { it in setOf("provider", "attempt", "ocr_result", "phase", "failure_kind") }
+            val remaining = (record.attributes - base.keys).toList() + fields
+            return remaining.chunked(minOf(8, limit - base.size - 1)).mapIndexed { index, group ->
+                record.copy(attributes = base + ("metric_group" to (index + 1).toString()) + group.toMap(),
+                    faultClass = record.faultClass.takeIf { index == 0 },
+                    nonFaultNature = if (index == 0) record.nonFaultNature else ObservationNature.NORMAL,
+                    metric = record.metric.takeIf { index == 0 })
+            }
+        }
+
         /** Convert source-reported facts; this is record construction, never a second write entry. */
         fun fromAi(
             code: String,

@@ -1,6 +1,12 @@
 # Main 检查点
 
-## C1-01｜共性语义收敛验收返工（候选 CI_PENDING / 设备 NOT_RUN）
+## C1-02｜身份关联、字段命名及分组收敛（候选 CI_PENDING / 设备 NOT_RUN）
+
+- C1-01验收基线 f1b120d383d103f81c57917d171f13e7bf01a956 CI48770487495 success，实际架构、全模块登记回归、双APK构建、签名/哈希及产物发布均通过，CodeQL skipped。两项验收返工闭合，原五组分类/结果/级别迁移通过；M01/M02/M03及D02/D05/D09共性部分完成本批，其他批次不提前核销。
+- C1-02（M07/M08/M09）：原宿主inRound、diagnosticKey、groupedObservationFields三个方法的实现从FreedomApplication.kt整体迁至现有ObservationEvent.kt的ObservationRecord成员/伴生方法；原AI/消息/输入/OCR四组inRound调用及AI/OCR两组字段命名和分组接线保持原路径，直接复用，不保留宿主兼容方法。原身份解析、原代次/叶冲突拒绝、trace原值、根闭环STEP、16/11字段限额、分组顺序、首组故障和指标、原字段值及源身份完整保留；原OCR长系列拆段留C5，不新增规则或新状态。
+- B05原ObservationTest新增2项独立边界：合法/冲突/非法源scope与原trace，原字段上限、分组顺序及全量字段、唯一故障与指标、真实submit及隐私拒绝。Gradle549→551，Python49不变；原OCR组合测试全部保留，CI_PENDING。Main仍b32d76c668058a8ff4e7c9356e881538306cc28e，独立施工基线保持，整合前须差异审计及完整验证；无本地Android构建，继续授权远端CI。
+
+### C1-01 已验证摘要
 
 - 首候选 1a0f2346c187775f4ef53c36c2549a30503e38c9 CI48769454497 failure，真实失败2项：A01新增反证删除运行层submit但整宿主仍命中OCR的同名record提交；B05新增存储语义测试113行 expected false but true，原报告artifact16514762215 SHA256 a59fadefd3e55a9b612255847d7320587c72d81e6852dd65ef8e758569b59735 回读一致，ObservationTest109项1失败。原Incident契约（ObservationIncidents.kt:174–220）允许同一操作正常后续事实关联已有Incident且不增加故障次数，性质仍NORMAL；并非迁移新增故障。纠正本批新测试的错误预期，保留原类别/级别/结果/身份断言，改为检查同身份关联原Incident ID及原次数、不同身份的容量与任务失败无Incident。不得为了测试改变生产归档。A01将原检测锚点限定在真实运行sink区间，并新增无障碍submit删除负例，原负例全保留。本次不改生产代码、不增测试数量、不删安全检测。Main已移动至b32d76c668058a8ff4e7c9356e881538306cc28e，独立施工分支继续原基线，整合前须差异审计和重新验证；本次未操作Main。
 

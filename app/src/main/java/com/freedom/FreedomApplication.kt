@@ -114,7 +114,7 @@ class FreedomApplication : Application() {
                 correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.requestDigest),
                 faultConfirmed = fact.faultConfirmed
             ).inRound(fact.diagnosticScope)
-            if (observation != null) groupedObservationFields(record, fact.attributes.entries.map { diagnosticKey(it.key) to it.value })
+            if (observation != null) ObservationRecord.groupedObservationFields(record, fact.attributes.entries.map { ObservationRecord.diagnosticKey(it.key) to it.value })
                 .forEach { observation.submit(it) }
         }
     }
@@ -462,24 +462,6 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
     }
 }
 
-/** Convert only a producer-supplied immutable root identity; no lookup of the currently running task. */
-internal fun ObservationRecord.inRound(scope: String?): ObservationRecord {
-    val parts = scope?.split('/') ?: return this
-    if (parts.size !in 3..4 || !parts[0].matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")) ||
-        !parts[2].matches(Regex("[a-f0-9]{64}"))) return this
-    val leaf = parts.getOrNull(3)
-    if (leaf != null && (!leaf.matches(Regex("[a-f0-9]{64}")) ||
-            (correlation.transactionId != null && correlation.transactionId != leaf))) return this
-    val generation = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return this
-    if (correlation.generation != null && correlation.generation != generation) return this
-    return copy(
-        correlation = correlation.copy(runId = "run-$generation", generation = generation,
-            taskId = parts[2], transactionId = leaf ?: correlation.transactionId,
-            traceId = correlation.traceId ?: correlation.taskId?.takeIf { it != parts[2] }),
-        cycle = ObservationCycle(parts[0], parts[2], ObservationCyclePhase.STEP)
-    )
-}
-
 /** The input owner reports only counts and its real verification result, never editor text. */
 private fun inputObservationRecord(
     scope: String,
@@ -530,25 +512,6 @@ private fun inputObservationRecord(
             else -> null
         }
     ).inRound(scope)
-}
-
-private fun diagnosticKey(label: String) =
-    label.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase(java.util.Locale.ROOT)
-
-/** Split only at the existing event attribute boundary; every group retains the same origin. */
-private fun groupedObservationFields(record: ObservationRecord, fields: List<Pair<String, String>>): List<ObservationRecord> {
-    val limit = if (record.cycle == null) 16 else 11
-    if (record.attributes.size + fields.size <= limit)
-        return listOf(record.copy(attributes = record.attributes + fields.toMap()))
-    val base = if (record.attributes.size <= limit - 2) record.attributes else
-        record.attributes.filterKeys { it in setOf("provider", "attempt", "ocr_result", "phase", "failure_kind") }
-    val remaining = (record.attributes - base.keys).toList() + fields
-    return remaining.chunked(minOf(8, limit - base.size - 1)).mapIndexed { index, group ->
-        record.copy(attributes = base + ("metric_group" to (index + 1).toString()) + group.toMap(),
-            faultClass = record.faultClass.takeIf { index == 0 },
-            nonFaultNature = if (index == 0) record.nonFaultNature else ObservationNature.NORMAL,
-            metric = record.metric.takeIf { index == 0 })
-    }
 }
 
 internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord {
@@ -643,10 +606,10 @@ internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord 
 internal fun ocrObservationRecords(event: OcrDiagnosticEvent): List<ObservationRecord> {
     val record = ocrObservationRecord(event)
     val fields = event.performanceFields.flatMap { (label, value) ->
-        val key = diagnosticKey(label)
+        val key = ObservationRecord.diagnosticKey(label)
         val parts = value.chunked(112)
         if (parts.size <= 1) listOf(key to value)
         else parts.mapIndexed { index, part -> "${key}_part_${index + 1}" to part }
     }
-    return groupedObservationFields(record, fields)
+    return ObservationRecord.groupedObservationFields(record, fields)
 }
