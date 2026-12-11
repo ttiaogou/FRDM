@@ -65,7 +65,7 @@ internal class DynamicBrowsingBusiness(
     private var selection: ListStep.Selected? = null
 
     private class Flight(val root: OperationLease, val owner: ChildAuthorization,
-                         val chosen: ListStep.Selected, val child: DynamicDetailTransaction) {
+                         val chosen: ListStep.Selected?, val child: DynamicDetailTransaction) {
         @Volatile var result: ChildResult? = null
     }
     private var flight: Flight? = null
@@ -213,8 +213,34 @@ internal class DynamicBrowsingBusiness(
         return null
     }
 
+    /**
+     * Test-only visit: the explicit user chooses any multi-image card from the
+     * admitted dynamic feed. No normal list action or automatic entry tap.
+     */
+    private fun executeCalibration(lease: OperationLease): Long? {
+        val active = flight
+        if (active?.root === lease) {
+            return if (active.result == null) active.child.execute(active.owner) else null
+        }
+        if (!runtime.isCurrent(lease)) return null
+        flight = null
+        val page = runtime.currentPage(lease)
+            ?: (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return null
+        if (!DynamicFeed.matches(page) || !runtime.isPageCurrent(lease, page)) return null
+        val child = createDetail(DynamicFeed::matches) { emptyList() }
+        var holder: Flight? = null
+        val auth = runtime.authorizeChild(lease, page.version, child) { owner, result ->
+            val current = checkNotNull(holder)
+            check(owner === current.owner)
+            current.result = result
+        } ?: return null
+        flight = Flight(lease, auth, null, child).also { holder = it }
+        return child.execute(auth)
+    }
+
     override fun execute(lease: OperationLease): Long? {
         if (lease.businessId != id || Thread.currentThread().isInterrupted) return null
+        if (lease.scopedRun) return executeCalibration(lease)
         val active = flight
         if (active != null && active.root !== lease) {
             if (!runtime.isCurrent(lease)) return null
@@ -224,7 +250,7 @@ internal class DynamicBrowsingBusiness(
             val result = active.result ?: return null
             val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value ?: return null
             if (!result.returnedToParent || !runtime.isPageCurrent(lease, page) || !DynamicFeed.matches(page)) return null
-            if (!acceptReturned(lease, active.chosen, result, page)) return null
+            if (!acceptReturned(lease, checkNotNull(active.chosen), result, page)) return null
             flight = null
             return nextWake(lease) ?: 1L
         }
