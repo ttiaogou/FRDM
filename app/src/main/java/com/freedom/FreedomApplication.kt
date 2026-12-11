@@ -83,7 +83,27 @@ class FreedomApplication : Application() {
 
     /** Temporary test entry, using the existing process-owned runtime and root admission. */
     internal fun startHorizontalCalibration(): Boolean =
-        runtimeImpl.startScoped("dynamic-browsing") != null
+        runtimeImpl.startScoped("dynamic-browsing") { finished, completed ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (runtimeImpl.canReturnFromScopedRun(finished)) {
+                    val intent = android.content.Intent(this, MainActivity::class.java).apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                            android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        putExtra("horizontal_calibration_completed", completed)
+                    }
+                    // Android decides whether a background activity launch is allowed.
+                    // A submitted intent is not proof the activity actually resumed.
+                    try {
+                        startActivity(intent)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        reportFloating("calibration.return", false, "CALIBRATION_HOST_UNAVAILABLE")
+                    } catch (_: SecurityException) {
+                        reportFloating("calibration.return", false, "CALIBRATION_HOST_LAUNCH_DENIED")
+                    }
+                }
+            }
+        } != null
 
     internal fun floatingRunIndicator() = runtimeImpl.runIndicator()
 
