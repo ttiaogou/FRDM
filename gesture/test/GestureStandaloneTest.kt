@@ -274,6 +274,38 @@ class GestureStandaloneTest {
             is GestureCommandCompilationResult.Rejected)
     }
 
+    @Test fun horizontalCalibrationCompilerKeepsBandAndExistingSafety() {
+        val viewport = ScreenRect(0, 100, 1080, 1700)
+        val coordinates = GestureExecutionContext(metrics.toGestureCoordinateContext())
+        val validator = GesturePolicyValidator { metrics }
+        val groups = listOf(.75f to .80f, .80f to .85f, .85f to .90f, .90f to .95f, .95f to .98f)
+        for ((band, limits) in groups.withIndex()) {
+            for (direction in HorizontalPagingDirection.entries) {
+                repeat(64) { seed ->
+                    val request = GestureIntentRequest("calibration", GestureIntent.HorizontalPagingSwipe(
+                        viewport, direction, band), coordinates)
+                    val validated = validator.validateRequest(request) as GestureRequestValidationResult.Accepted
+                    val decision = requireNotNull(GesturePolicyManager(DefaultGesturePolicySettingsProvider, Random(seed)).select(request))
+                    val result = GestureCommandCompiler({ metrics }, Random(seed)).compile(validated.request, decision)
+                    val command = (result as GestureCommandCompilationResult.Compiled).command
+                    val region = command.validationRegion
+                    assertEquals(96f, region.left, 0f)
+                    assertEquals(983f, region.right, 0f)
+                    val start = (command.gesture.commands.first() as GesturePathCommand.MoveTo).point
+                    val end = (command.gesture.additionalStrokes.last().commands.last() as GesturePathCommand.CubicTo).end
+                    val distance = if (direction == HorizontalPagingDirection.LEFT) start.x - end.x else end.x - start.x
+                    assertTrue(distance in (887f * limits.first)..(887f * limits.second))
+                    assertTrue(start.x in region.left..region.right && end.x in region.left..region.right)
+                }
+            }
+        }
+        for (invalid in listOf(-1, 5)) {
+            val request = GestureIntentRequest("invalid", GestureIntent.HorizontalPagingSwipe(
+                viewport, HorizontalPagingDirection.LEFT, invalid), coordinates)
+            assertFalse(validator.validateRequest(request) is GestureRequestValidationResult.Accepted)
+        }
+    }
+
     @Test fun deviceCalibrationProducesBoundedNumericResult() {
         val samples = List(3) { List(8) { index -> index * 20L } }
         val result = GestureCalibration.evaluateSamples(samples)
