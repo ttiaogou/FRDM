@@ -195,16 +195,16 @@ class OcrPreviewScreens(
             setPadding(context.dp(2), context.dp(8), context.dp(2), context.dp(8))
             val text = vertical(context)
             text.addView(
-                label(context, title.take(96), 14f, UiColors.forest, true),
+                label(context, title.take(96), 14f, UiColors.background, true),
                 LinearLayout.LayoutParams(-1, context.dp(26))
             )
             text.addView(
-                label(context, detail.take(240), 11f, UiColors.muted),
+                label(context, detail.take(240), 11f, UiColors.panelMuted),
                 LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
             )
             addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(
-                label(context, "›", 25f, UiColors.secondary, gravity = Gravity.CENTER),
+                label(context, "›", 25f, UiColors.panelMuted, gravity = Gravity.CENTER),
                 LinearLayout.LayoutParams(context.dp(28), context.dp(42))
             )
             setOnClickListener {
@@ -214,7 +214,7 @@ class OcrPreviewScreens(
             isClickable = true
         }
         rows.addView(row, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
-        rows.addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)))
+        rows.addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)))
     }
 
     fun managerContent(): View {
@@ -225,17 +225,17 @@ class OcrPreviewScreens(
         val body = vertical(context).apply {
             val card = vertical(context).apply {
                 setPadding(context.dp(14), context.dp(11), context.dp(14), context.dp(11))
-                background = context.roundedBackground(context.color(UiColors.surface), 12f)
+                background = context.roundedBackground(context.color(UiColors.ageInput), 12f)
                 addView(
-                    label(context, "OCR 原图与识别结果人工核验", 14f, UiColors.forest, true),
+                    label(context, "OCR 原图与识别结果人工核验", 14f, UiColors.background, true),
                     LinearLayout.LayoutParams(-1, context.dp(26))
                 )
                 addView(
-                    label(context, "样本数量未接入；本阶段只预览列表页面。", 11f, UiColors.muted),
+                    label(context, "样本数量未接入；本阶段只预览列表页面。", 11f, UiColors.panelMuted),
                     LinearLayout.LayoutParams(-1, context.dp(28))
                 )
                 addView(
-                    label(context, "合成示例仅用于布局预览，不会保存图片或识别样本。", 11f, UiColors.muted),
+                    label(context, "合成示例仅用于布局预览，不会保存图片或识别样本。", 11f, UiColors.panelMuted),
                     LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
                 )
                 setOnClickListener {
@@ -244,8 +244,8 @@ class OcrPreviewScreens(
                 isClickable = true
             }
             addView(card, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
-            addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)).apply { topMargin = context.dp(10) })
-            managerStatus = label(context, "正在读取本机插件状态…", 12f, UiColors.muted)
+            addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)).apply { topMargin = context.dp(10) })
+            managerStatus = label(context, "正在读取本机插件状态…", 12f, UiColors.panelMuted)
             addView(managerStatus, LinearLayout.LayoutParams(-1, context.dp(42)))
             pluginRows = vertical(context)
             addView(pluginRows, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -257,10 +257,10 @@ class OcrPreviewScreens(
             horizontal(context).apply {
                 val test = actionButton("测试 OCR", pale = true) {
                     showTest()
-                }
+                }.apply { setTextColor(context.color(UiColors.forest)) }
                 val refresh = actionButton("刷新", pale = true) {
                     refreshManager(loadCatalog = true)
-                }
+                }.apply { setTextColor(context.color(UiColors.forest)) }
                 addView(test, LinearLayout.LayoutParams(0, context.dp(44), 1f))
                 addView(refresh, LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) })
             },

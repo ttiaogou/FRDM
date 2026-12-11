@@ -60,12 +60,7 @@ class SettingsMenu(
         private val outline = Path()
         private val seam = Path()
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = context.color(UiColors.background)
-        }
-        private val divider = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = context.color(UiColors.divider)
-            style = Paint.Style.STROKE
-            strokeWidth = context.dp(1).toFloat()
+            color = context.color(UiColors.darkPanel)
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -88,7 +83,6 @@ class SettingsMenu(
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             canvas.drawPath(outline, fill)
-            canvas.drawPath(seam, divider)
         }
     }
     private val primary = vertical(context)
@@ -101,7 +95,7 @@ class SettingsMenu(
         private set
     private val accessibility = AccessibilityAccess.controls(context)
     private val accessibilityToggle = menuSwitch(context, false)
-    private val aiStatus = label(context, "", 11f, UiColors.muted)
+    private val aiStatus = label(context, "", 11f, UiColors.panelMuted)
     private val main = Handler(Looper.getMainLooper())
     private var aiRead: Thread? = null
     private var aiRefreshPending = false
@@ -125,7 +119,7 @@ class SettingsMenu(
         root.clipChildren = true
         root.addView(primary, LayoutParams(-1, -1))
         primary.addView(header(context), LinearLayout.LayoutParams(-1, context.dp(72)))
-        primary.addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)))
+        primary.addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)))
         val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false }
         val body = vertical(context).apply {
             setPadding(context.dp(22), context.dp(14), context.dp(22), context.dp(28))
@@ -133,35 +127,35 @@ class SettingsMenu(
         body.addView(groupTitle(context, "配置"))
         val toggleRow = horizontal(context).apply {
             minimumHeight = context.dp(60)
-            addView(label(context, "悬浮按钮", 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
+            addView(label(context, "悬浮按钮", 14f, UiColors.background), LinearLayout.LayoutParams(0, -1, 1f))
             addView(floatingToggle)
         }
         body.addView(toggleRow, LinearLayout.LayoutParams(-1, context.dp(60)))
-        body.addView(line(context))
+        body.addView(line(context, UiColors.panelDivider))
         body.addView(
             actionRow(context, "AI 模型配置", aiStatus, "管理  ›") {
                 openDestination(MenuDestination.AI_MODEL)
             }
         )
-        body.addView(line(context))
+        body.addView(line(context, UiColors.panelDivider))
         body.addView(
-            actionRow(context, "自动采样路径偏移频率", label(context, "未采样说明使用保守估算", 11f, UiColors.muted), "采样  ›") {
+            actionRow(context, "自动采样路径偏移频率", label(context, "未采样说明使用保守估算", 11f, UiColors.panelMuted), "采样  ›") {
                 openDestination(MenuDestination.CALIBRATION)
             }
         )
-        body.addView(line(context))
+        body.addView(line(context, UiColors.panelDivider))
         body.addView(
-            actionRow(context, "OCR插件", label(context, "管理已安装及可获取的 OCR 插件", 11f, UiColors.muted), "管理  ›") {
+            actionRow(context, "OCR插件", label(context, "管理已安装及可获取的 OCR 插件", 11f, UiColors.panelMuted), "管理  ›") {
                 openDestination(MenuDestination.OCR)
             }
         )
         body.addView(groupTitle(context, "权限", context.dp(24)))
         body.addView(statusRow(context, "Root授权", "暂未接入"))
-        body.addView(line(context))
+        body.addView(line(context, UiColors.panelDivider))
         body.addView(accessibilityPermissionRow(context))
-        body.addView(line(context))
+        body.addView(line(context, UiColors.panelDivider))
         body.addView(permissionRow(context, "忽略电池优化"))
-        body.addView(line(context))
+        body.addView(line(context, UiColors.panelDivider))
         body.addView(permissionRow(context, "通知发布"))
         scroll.addView(body, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
         primary.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -225,7 +219,7 @@ class SettingsMenu(
         if (isClosing || switching || secondary != null) return
         val page = vertical(context).apply {
             addView(header(context, next), LinearLayout.LayoutParams(-1, context.dp(72)))
-            addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)))
+            addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)))
             addView(onDestination(next), LinearLayout.LayoutParams(-1, 0, 1f))
         }
         destination = next
@@ -315,10 +309,10 @@ class SettingsMenu(
                 }
                 result.onSuccess { length ->
                     aiStatus.text = if (length > 0) "已配置" else "未配置"
-                    aiStatus.setTextColor(context.color(if (length > 0) UiColors.accentDark else UiColors.muted))
+                    aiStatus.setTextColor(context.color(if (length > 0) UiColors.lime else UiColors.panelMuted))
                 }.onFailure {
                     aiStatus.text = "读取失败"
-                    aiStatus.setTextColor(context.color(UiColors.error))
+                    aiStatus.setTextColor(context.color(UiColors.panelError))
                 }
             }
         }
@@ -346,12 +340,12 @@ class SettingsMenu(
             val title = horizontal(context).apply {
                 if (destination == null) {
                     addView(
-                        View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
+                        View(context).apply { setBackgroundColor(context.color(UiColors.lime)) },
                         LinearLayout.LayoutParams(context.dp(3), context.dp(30))
                     )
                 } else {
                     addView(
-                        label(context, "‹", 30f, UiColors.forest, gravity = Gravity.CENTER).apply {
+                        label(context, "‹", 30f, UiColors.background, gravity = Gravity.CENTER).apply {
                             contentDescription = "返回配置菜单"
                             setOnClickListener { back() }
                         },
@@ -359,12 +353,12 @@ class SettingsMenu(
                     )
                 }
                 addView(
-                    label(context, destination?.title ?: "配置菜单", if (destination == null) 21f else 18f, UiColors.forest, true),
+                    label(context, destination?.title ?: "配置菜单", if (destination == null) 21f else 18f, UiColors.background, true),
                     LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = context.dp(if (destination == null) 12 else 8) }
                 )
             }
             addView(title, FrameLayout.LayoutParams(-1, -1).apply { marginEnd = context.dp(44) })
-            val close = label(context, "×", 30f, UiColors.forest, gravity = Gravity.CENTER)
+            val close = label(context, "×", 30f, UiColors.background, gravity = Gravity.CENTER)
             addView(close, FrameLayout.LayoutParams(context.dp(42), context.dp(42), Gravity.END or Gravity.CENTER_VERTICAL))
             close.contentDescription = "关闭配置菜单"
             close.setOnClickListener { this@SettingsMenu.close() }
@@ -379,11 +373,11 @@ class SettingsMenu(
         .apply {
             if (top > 0) setPadding(0, top, 0, 0)
             addView(
-                View(context).apply { setBackgroundColor(context.color(UiColors.limeDark)) },
+                View(context).apply { setBackgroundColor(context.color(UiColors.lime)) },
                 LinearLayout.LayoutParams(context.dp(3), context.dp(21))
             )
             addView(
-                label(context, text, 15f, UiColors.accentDark, true),
+                label(context, text, 15f, UiColors.lime, true),
                 LinearLayout.LayoutParams(-1, context.dp(34)).apply { marginStart = context.dp(10) }
             )
         }.also { it.minimumHeight = context.dp(34) }
@@ -399,8 +393,8 @@ class SettingsMenu(
             setPadding(0, context.dp(8), 0, context.dp(8))
             addView(
                 horizontal(context).apply {
-                    addView(label(context, title, 14f, UiColors.forest, true), LinearLayout.LayoutParams(0, -1, 1f))
-                    addView(label(context, trailing, 13f, UiColors.accentDark), LinearLayout.LayoutParams(-2, -1))
+                    addView(label(context, title, 14f, UiColors.background, true), LinearLayout.LayoutParams(0, -1, 1f))
+                    addView(label(context, trailing, 13f, UiColors.lime), LinearLayout.LayoutParams(-2, -1))
                 },
                 LinearLayout.LayoutParams(-1, context.dp(30))
             )
@@ -420,11 +414,11 @@ class SettingsMenu(
         showText = false
         thumbTintList = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(context.color(UiColors.forest), Color.WHITE)
+            intArrayOf(context.color(UiColors.darkPanel), Color.WHITE)
         )
         trackTintList = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(context.color(UiColors.lime), context.color(UiColors.switchTrackOff))
+            intArrayOf(context.color(UiColors.lime), context.color(UiColors.ageStroke))
         )
         if (onChanged != null) setOnCheckedChangeListener { _, value -> onChanged(value) }
         else {
@@ -438,7 +432,7 @@ class SettingsMenu(
     private fun accessibilityPermissionRow(context: Context) =
         horizontal(context).apply {
             minimumHeight = context.dp(58)
-            addView(label(context, "无障碍服务", 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
+            addView(label(context, "无障碍服务", 14f, UiColors.background), LinearLayout.LayoutParams(0, -1, 1f))
 
             fun openSettings() {
                 // A switch click must display the actual authorization, not its tentative checked state.
@@ -467,7 +461,7 @@ class SettingsMenu(
         title: String
     ) = horizontal(context).apply {
         minimumHeight = context.dp(58)
-        addView(label(context, title, 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
+        addView(label(context, title, 14f, UiColors.background), LinearLayout.LayoutParams(0, -1, 1f))
         addView(
             menuSwitch(context, false).apply {
                 contentDescription = "$title：状态未接入，开关仅为界面示意"
@@ -485,8 +479,8 @@ class SettingsMenu(
         state: String
     ) = horizontal(context).apply {
         minimumHeight = context.dp(56)
-        addView(label(context, title, 14f, UiColors.forest), LinearLayout.LayoutParams(0, -1, 1f))
-        addView(label(context, state, 12f, UiColors.muted, gravity = Gravity.END), LinearLayout.LayoutParams(-2, -1))
+        addView(label(context, title, 14f, UiColors.background), LinearLayout.LayoutParams(0, -1, 1f))
+        addView(label(context, state, 12f, UiColors.panelMuted, gravity = Gravity.END), LinearLayout.LayoutParams(-2, -1))
     }
 
 }

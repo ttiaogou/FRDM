@@ -24,33 +24,33 @@ object CalibrationPreview {
                 label(
                     context,
                     "用于展示自动采样校准界面。校准采样不会在本阶段执行，也不会读取系统权限。",
-                    12f, UiColors.secondary
+                    12f, UiColors.panelMuted
                 ),
                 LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
             )
             addView(
-                label(context, "校准区域", 13f, UiColors.forest, true),
+                label(context, "校准区域", 13f, UiColors.background, true),
                 LinearLayout.LayoutParams(-1, context.dp(34)).apply { topMargin = context.dp(10) }
             )
             addView(
-                label(context, "自动校准区域\n采样时请勿触摸", 14f, UiColors.secondary, gravity = Gravity.CENTER).apply {
+                label(context, "自动校准区域\n采样时请勿触摸", 14f, UiColors.forest, gravity = Gravity.CENTER).apply {
                     background = context.roundedBackground(context.color(UiColors.limeWash), 12f)
                 },
                 LinearLayout.LayoutParams(-1, context.dp(190))
             )
             addView(
-                label(context, "当前状态：尚未采样（界面预览）", 12f, UiColors.muted),
+                label(context, "当前状态：尚未采样（界面预览）", 12f, UiColors.panelMuted),
                 LinearLayout.LayoutParams(-1, context.dp(38)).apply { topMargin = context.dp(8) }
             )
             addView(
-                label(context, "保持本页面前台，不触摸校准区域或切换应用。", 12f, UiColors.muted),
+                label(context, "保持本页面前台，不触摸校准区域或切换应用。", 12f, UiColors.panelMuted),
                 LinearLayout.LayoutParams(-1, context.dp(42))
             )
         }
         scroll.addView(content, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val actions = horizontal(context).apply {
-            val start = label(context, "开始自动采样", 13f, UiColors.accentDark, true, Gravity.CENTER).apply {
+            val start = label(context, "开始自动采样", 13f, UiColors.forest, true, Gravity.CENTER).apply {
                 background = context.roundedBackground(context.color(UiColors.limeWash), 12f)
                 setOnClickListener {
                     Toast.makeText(context, "本阶段仅展示校准界面，没有执行采样", Toast.LENGTH_SHORT).show()

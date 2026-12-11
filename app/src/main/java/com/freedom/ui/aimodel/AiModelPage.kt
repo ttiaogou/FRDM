@@ -44,7 +44,7 @@ class AiModelPage(
 
     init {
         orientation = VERTICAL
-        replaceContent(label(context, "正在读取配置…", 13f, UiColors.secondary))
+        replaceContent(label(context, "正在读取配置…", 13f, UiColors.panelMuted))
     }
 
     override fun onAttachedToWindow() {
@@ -69,7 +69,7 @@ class AiModelPage(
     ) {
         if (busy) return
         busy = true
-        replaceContent(label(context, if (saved) "正在保存…" else "正在读取配置…", 13f, UiColors.secondary))
+        replaceContent(label(context, if (saved) "正在保存…" else "正在读取配置…", 13f, UiColors.panelMuted))
         Thread {
             val result = runCatching(operation)
             main.post {
@@ -82,7 +82,7 @@ class AiModelPage(
                             if (saved) Toast.makeText(context, "配置已保存", Toast.LENGTH_SHORT).show()
                         }.onFailure {
                             replaceContent(
-                                label(context, "配置读取或保存失败，点击重新读取", 13f, UiColors.secondary).apply {
+                                label(context, "配置读取或保存失败，点击重新读取", 13f, UiColors.panelMuted).apply {
                                     setOnClickListener { change(ai::settings) }
                                 }
                             )
@@ -100,7 +100,7 @@ class AiModelPage(
             val column = vertical(context).apply { setPadding(context.dp(20), context.dp(16), context.dp(20), context.dp(20)) }
 
             fun caption(value: String) {
-                column.addView(label(context, value, 12f, UiColors.secondary), LinearLayout.LayoutParams(-1, context.dp(34)))
+                column.addView(label(context, value, 12f, UiColors.panelMuted), LinearLayout.LayoutParams(-1, context.dp(34)))
             }
 
             fun field(
@@ -121,7 +121,7 @@ class AiModelPage(
                 change({ ai.saveModel(ModelSettings(model.provider, address, name, model.timeoutMillis), key) }, true)
             }
 
-            column.addView(label(context, "模型服务", 14f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(30)))
+            column.addView(label(context, "模型服务", 14f, UiColors.background, true), LinearLayout.LayoutParams(-1, context.dp(30)))
             caption("选择模型服务商")
             val providers = AiProvider.entries
             val service = spinner(providers.map { it.label }, providers.indexOf(model.provider))
@@ -173,7 +173,7 @@ class AiModelPage(
                 editText("模型名称", model.model, InputType.TYPE_CLASS_TEXT, 256) { save(name = it) }
             }
             column.addView(
-                label(context, "API Key", 14f, UiColors.forest, true),
+                label(context, "API Key", 14f, UiColors.background, true),
                 LinearLayout.LayoutParams(-1, context.dp(34)).apply { topMargin = context.dp(12) }
             )
             field("*".repeat(settings.keyLength)) {

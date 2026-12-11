@@ -1,6 +1,12 @@
 package com.freedom.ui
 
+import android.animation.ArgbEvaluator
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.os.Build
+import android.view.WindowInsets
 import android.net.Uri
 import android.widget.FrameLayout
 import com.freedom.ui.aimodel.AiModelPage
@@ -22,13 +28,36 @@ class UiHost(
     private val onFloatingChanged: (Boolean) -> Unit,
     private val onUiEvent: (String, Boolean, String) -> Unit,
     private val onOcrImagePicker: () -> Boolean,
+    private val onSystemBarsDark: (Boolean) -> Unit,
 ) : FrameLayout(context) {
     private lateinit var homePage: HomePage
     private var ocrScreens: OcrPreviewScreens? = null
     private var settingsMenu: SettingsMenu? = null
+    private val homeColor = context.color(UiColors.background)
+    private val menuColor = context.color(UiColors.darkPanel)
+    private val barEvaluator = ArgbEvaluator()
+    private val barPaint = Paint().apply { color = homeColor }
 
     init {
-        setBackgroundColor(context.color(UiColors.background))
+        setBackgroundColor(homeColor)
+        setWillNotDraw(false)
+        setOnApplyWindowInsetsListener { _, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                val ime = insets.getInsets(WindowInsets.Type.ime())
+                setPadding(safe.left, safe.top, safe.right, maxOf(safe.bottom, ime.bottom))
+                WindowInsets.CONSUMED
+            } else {
+                val cutout = if (Build.VERSION.SDK_INT >= 28) insets.displayCutout else null
+                setPadding(
+                    maxOf(insets.systemWindowInsetLeft, cutout?.safeInsetLeft ?: 0),
+                    maxOf(insets.systemWindowInsetTop, cutout?.safeInsetTop ?: 0),
+                    maxOf(insets.systemWindowInsetRight, cutout?.safeInsetRight ?: 0),
+                    maxOf(insets.systemWindowInsetBottom, cutout?.safeInsetBottom ?: 0)
+                )
+                insets.consumeSystemWindowInsets()
+            }
+        }
         homePage = HomePage(
             context,
             onOpenMenu = { openMenu() },
@@ -37,6 +66,28 @@ class UiHost(
             onUiEvent = onUiEvent
         )
         display(homePage)
+    }
+
+    // System bars are transparent; only the safe content area contains interactive pages.
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val right = width.toFloat()
+        val bottom = height.toFloat()
+        canvas.drawRect(0f, 0f, right, paddingTop.toFloat(), barPaint)
+        canvas.drawRect(0f, bottom - paddingBottom, right, bottom, barPaint)
+        canvas.drawRect(0f, 0f, paddingLeft.toFloat(), bottom, barPaint)
+        canvas.drawRect(right - paddingRight, 0f, right, bottom, barPaint)
+    }
+
+    private fun updateSystemBars(progress: Float) {
+        val color = barEvaluator.evaluate(progress.coerceIn(0f, 1f), homeColor, menuColor) as Int
+        if (barPaint.color != color) {
+            val wasDark = Color.luminance(barPaint.color) < 0.179f
+            val dark = Color.luminance(color) < 0.179f
+            barPaint.color = color
+            if (wasDark != dark) onSystemBarsDark(dark)
+            invalidate()
+        }
     }
 
     private fun display(view: android.view.View) {
@@ -80,15 +131,20 @@ class UiHost(
         settingsMenu?.let { removeView(it) }
         settingsMenu = null
         homePage.translationX = 0f
+        updateSystemBars(0f)
     }
 
     private fun openMenu(animate: Boolean = true) {
         if (settingsMenu != null) return
-        val panelWidth = ((width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels) * 0.86f).toInt()
+        val hostWidth = width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
+        val panelWidth = ((hostWidth - paddingLeft - paddingRight).coerceAtLeast(1) * 0.86f).toInt().coerceAtLeast(1)
         val menu = SettingsMenu(
             context, isFloatingEnabled(), panelWidth,
             onUiEvent = onUiEvent,
-            onHomeOffset = { offset -> homePage.translationX = offset },
+            onHomeOffset = { offset ->
+                homePage.translationX = offset
+                updateSystemBars(offset / panelWidth)
+            },
             onClosed = { closed ->
                 removeView(closed)
                 if (settingsMenu === closed) settingsMenu = null
