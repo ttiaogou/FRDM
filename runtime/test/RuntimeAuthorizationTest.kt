@@ -701,6 +701,12 @@ class RuntimeAuthorizationTest {
                             callbackEntered.countDown()
                             check(finishCallback.await(5, java.util.concurrent.TimeUnit.SECONDS))
                         }))
+                        // The new leaf changes text demand and invalidates the original
+                        // sample. As in the production child path, explicitly obtain
+                        // the leaf's own fresh page before waiting for its result.
+                        val childPage = (runtime.refreshPage() as AccessibilityReadResult.Success).value
+                        assertEquals("label", childPage.nodes.text)
+                        assertSame(childPage, runtime.currentPage(checkNotNull(childAuth.get())))
                     }
                     return 30_000L
                 }
