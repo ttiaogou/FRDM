@@ -211,6 +211,7 @@
         "fullTreeBudgetAllowsLargerPagesAndReportsSpecificExceededLimit",
         "individualFieldReadPreservesLimitsAndDistinguishesOmissionFromNull",
         "directChildCoverageIsIndependentOfDescendantAndFieldLimits",
+        "scopeProofDistinguishesExistenceAbsenceUniquenessAndUnknownReasons",
         "onlyVerifiedOwnNoninteractiveOverlayMayPassWindowGuard",
         "captureRetainsPurposeSpecificTargetRevisionContract",
         "faultReadScopeIgnoresContentAndTopologyRevisionButNotActualAuthorization",

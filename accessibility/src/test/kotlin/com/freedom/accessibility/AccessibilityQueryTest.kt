@@ -248,6 +248,56 @@ class AccessibilityQueryTest {
         assertEquals(false, unavailable.subtreeStructureComplete)
     }
 
+    @Test fun scopeProofDistinguishesExistenceAbsenceUniquenessAndUnknownReasons() {
+        val bounds = ScreenBounds(0, 0, 10, 10)
+        val match = NodeSnapshot("node", "target", null, null, bounds, true, false,
+            emptyList(), false, originalChildCount = 0, indexInParent = 0,
+            viewIdRead = NodeSnapshot.FieldRead.COMPLETE)
+        val relevant = NodeSnapshot("container", null, null, null, bounds, true, false,
+            listOf(match), false, originalChildCount = 1, indexInParent = 0)
+        val unrelated = NodeSnapshot("unrelated", null, null, null, bounds, true, false,
+            emptyList(), true, originalChildCount = 1, indexInParent = 1)
+        val root = NodeSnapshot("root", null, null, null, bounds, true, false,
+            listOf(relevant, unrelated), true, originalChildCount = 2)
+        assertEquals(false, root.subtreeStructureComplete)
+        val local = NodeSnapshot.ScopeProof(1, relevant.subtreeStructureComplete, emptySet())
+        assertEquals(true, local.exists)
+        assertEquals(true, local.unique)
+        assertTrue(local.exhaustive)
+
+        for (coverage in listOf(false, null)) {
+            val positive = NodeSnapshot.ScopeProof(1, coverage, emptySet())
+            assertEquals(true, positive.exists)
+            assertNull(positive.unique)
+            assertFalse(positive.exhaustive)
+            assertEquals(coverage, positive.structureCoverage)
+
+            val missing = NodeSnapshot.ScopeProof(0, coverage, emptySet())
+            assertNull(missing.exists)
+            assertNull(missing.unique)
+            val multiple = NodeSnapshot.ScopeProof(2, coverage, emptySet())
+            assertEquals(true, multiple.exists)
+            assertEquals(false, multiple.unique)
+        }
+        val absent = NodeSnapshot.ScopeProof(0, true, emptySet())
+        assertTrue(absent.exhaustive)
+        assertEquals(false, absent.exists)
+        assertEquals(false, absent.unique)
+
+        val reasons = linkedSetOf("TEXT_TRUNCATED", "VIEW_ID_NOT_REQUESTED")
+        val unresolved = NodeSnapshot.ScopeProof(0, true, reasons)
+        reasons.clear()
+        assertFalse(unresolved.exhaustive)
+        assertNull(unresolved.exists)
+        assertNull(unresolved.unique)
+        assertEquals(setOf("TEXT_TRUNCATED", "VIEW_ID_NOT_REQUESTED"), unresolved.unresolvedReasons)
+        assertTrue(runCatching { (unresolved.unresolvedReasons as MutableSet<String>).clear() }.isFailure)
+        val positiveWithGap = NodeSnapshot.ScopeProof(1, true, unresolved.unresolvedReasons)
+        assertEquals(true, positiveWithGap.exists)
+        assertNull(positiveWithGap.unique)
+        assertFalse(positiveWithGap.exhaustive)
+    }
+
     @Test fun concurrentQueryIsRejectedWithoutWaitingAndPermitIsReleasedOnFailure() {
         val admission = QueryAdmission()
         val entered = CountDownLatch(1)

@@ -134,6 +134,43 @@ class NodeSnapshot(
      * UNKNOWN means no field-level read evidence was supplied. */
     enum class FieldRead { COMPLETE, TRUNCATED, NOT_REQUESTED, SUPPRESSED, UNKNOWN }
 
+    /** Evidence from the consumer's existing search of its actual relevant scope.
+     * Count distinct confirmed matches, not repeated references to a node.
+     * Structure coverage concerns that scope only; null means unproven coverage.
+     * Keep each unresolved candidate's actual fixed reason code (no page content).
+     * An unresolved candidate must contribute a reason, even when its cause is unknown.
+     * This describes the sampled evidence, never its currentness or operation authority. */
+    class ScopeProof(
+        val matchCount: Int,
+        val structureCoverage: Boolean?,
+        unresolvedReasons: Set<String>
+    ) {
+        init {
+            require(matchCount >= 0)
+        }
+
+        val unresolvedReasons: Set<String> =
+            Collections.unmodifiableSet(LinkedHashSet(unresolvedReasons))
+
+        /** All relevant slots and candidate judgments are accounted for. */
+        val exhaustive: Boolean
+            get() = structureCoverage == true && unresolvedReasons.isEmpty()
+
+        val exists: Boolean?
+            get() = when {
+                matchCount > 0 -> true
+                exhaustive -> false
+                else -> null
+            }
+
+        val unique: Boolean?
+            get() = when {
+                matchCount > 1 -> false
+                exhaustive -> matchCount == 1
+                else -> null
+            }
+    }
+
     val children: List<NodeSnapshot> = Collections.unmodifiableList(ArrayList(children))
     val actionIds: List<Int> = Collections.unmodifiableList(ArrayList(actionIds))
 
