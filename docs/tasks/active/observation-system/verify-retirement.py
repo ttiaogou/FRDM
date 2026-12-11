@@ -41,6 +41,142 @@ def replace_span(root, name, start, end, replacement=""):
     path.write_text(source[:a] + replacement + source[b:], encoding="utf-8")
 
 
+def retire_specialized_bridges(root, ledger):
+    """Remove specialized evidence channels in the detached tree, not production."""
+    # These are exact old/new source anchors, never a broad regex deletion.
+    steps = [
+        ["edit","accessibility/api/AccessibilityTypes.kt","enum class CapturePurpose { BUSINESS, FAULT_EVIDENCE }","enum class CapturePurpose { BUSINESS }"],
+        ["cut","accessibility/api/AccessibilityTypes.kt","data class AccessibilityFaultScreenshot(","/** Fault reads need the actual platform permission",""],
+        ["cut","accessibility/api/AccessibilityTypes.kt","/** Fault reads need the actual platform permission","/** Obtain the single platform contract","/** The remaining business capture requires the exact detached platform scope. */\ninternal fun AccessibilityStatus.sameCaptureScope(expected: AccessibilityStatus, purpose: CapturePurpose): Boolean =\n    this == expected\n\n"],
+        ["edit","accessibility/api/AccessibilityTypes.kt","    /** Business reads specify a window. Fault reads select the live authorized target\n     * inside the same bounded traversal, without a preceding business query. */","    /** Business reads specify the current detached window. */"],
+        ["edit","accessibility/api/AccessibilityTypes.kt","    /** One bounded platform image request. A business request supplies its exact\n     * window and region. Fault evidence selects the current configured target inside\n     * the same capture operation; the optional callback reports the selected window. */","    /** One bounded business image request with an exact window and region. */"],
+        ["edit","accessibility/query/ReadBudget.kt","    private val faultScreenshot = AtomicBoolean(false)\n    private val faultNodes = AtomicBoolean(false)\n",""],
+        ["cut","accessibility/query/ReadBudget.kt","        // Fault reads already run on the independent bounded evidence workers.","        if (slot != null) {","        val slot = if (screenshotRequest) screenshot else null\n"],
+        ["edit","accessibility/query/ReadBudget.kt"," * business screenshots, fault screenshots and fault trees have independent single-in-flight slots."," * business screenshots have independent single-in-flight slots."],
+        ["edit","accessibility/service/FreedomAccessibilityService.kt","            // Fault tree failures are reported with the actual scene part; avoid\n            // submitting a duplicate ordinary query diagnostic before evidence handoff.\n            if (screenshotRequest || purpose == CapturePurpose.FAULT_EVIDENCE) return result","            if (screenshotRequest) return result"],
+        ["edit","accessibility/service/FreedomAccessibilityService.kt","                        (purpose == CapturePurpose.FAULT_EVIDENCE ||\n                            connection.snapshot().interruptCount == scope.interruptCount &&\n                                revisionSource.get() == revision)","                        connection.snapshot().interruptCount == scope.interruptCount &&\n                        revisionSource.get() == revision"],
+        ["edit","accessibility/service/FreedomAccessibilityService.kt","            // A topology notification alone does not establish loss of fault target scope.\n            // Verify real target identity and geometry, not overlap. Business scope remains exact.\n",""],
+        ["edit","accessibility/query/WindowQuery.kt","private fun packageOf(window: AccessibilityWindowInfo, requireWindowIdentity: Boolean = false): String?","private fun packageOf(window: AccessibilityWindowInfo): String?"],
+        ["edit","accessibility/query/WindowQuery.kt","            // The fault path replaces its redundant second lookup with proof of\n            // root identity in the first lookup. Do not accept a mismatched root.\n            if (requireWindowIdentity && root.windowId != window.id) null\n            else root.packageName?.toString()","            root.packageName?.toString()"],
+        ["edit","accessibility/query/WindowQuery.kt","    fun activeWindow(recheck: Boolean = true): AccessibilityReadResult<WindowSnapshot> {\n        val budget = if (recheck) ReadBudget()\n            else ReadBudget(maxNanos = 1_500_000_000L, detailed = true)","    fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {\n        val budget = ReadBudget()"],
+        ["edit","accessibility/query/WindowQuery.kt","val pkg = packageOf(window, requireWindowIdentity = !recheck)","val pkg = packageOf(window)"],
+        ["edit","accessibility/query/WindowQuery.kt","            // A standalone business read must verify its detached snapshot. For a\n            // current fault screenshot, selection is already the pre-capture proof.\n            if (recheck && !verifyReadWindow(value))","            if (!verifyReadWindow(value))"],
+        ["edit","accessibility/query/WindowQuery.kt","        allowVisualization: Boolean,\n        faultEvidence: Boolean = false\n    ): AccessibilityReadResult<Unit> {\n        // Fault screenshot validation reads a bounded window list, not a lightweight\n        // business action query. Preserve the latter's original budget unchanged.\n        val budget = if (faultEvidence) ReadBudget(maxNanos = 1_500_000_000L, detailed = true)\n            else ReadBudget()","        allowVisualization: Boolean\n    ): AccessibilityReadResult<Unit> {\n        val budget = ReadBudget()"],
+        ["cut","accessibility/query/WindowQuery.kt","            val before = if (faultEvidence) emptyList() else list.map(::stamp)","            if (!matches(current) || !contains(current.bounds, area))","            val before = list.map(::stamp)\n            val target = list.firstOrNull { it.id == expected.windowId && it.isActive }\n                ?: return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)\n            val current = stamp(target)\n            fun matches(value: WindowStamp) = snapshot(value) == expected\n            if (!isCurrent()) return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)\n            val actualPackage = packageOf(target)\n            if (actualPackage != targetPackage || expected.packageName != targetPackage)\n                return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)\n"],
+        ["edit","accessibility/query/WindowQuery.kt","                    return@withWindows AccessibilityReadResult.Rejected(\n                        if (faultEvidence) checkNotNull(budget.reason) else ReadRejection.STALE)","                    return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE)"],
+        ["edit","accessibility/query/WindowQuery.kt","            val verified = if (!faultEvidence) verify(before, list.size, listOf(expected.windowId))\n            else isCurrent()","            val verified = verify(before, list.size, listOf(expected.windowId))"],
+        ["cut","accessibility/query/WindowQuery.kt","    /** Select the current fault target within the existing screenshot operation.","    fun nodeSnapshot(","    /** Business capture retains the exact detached-window and region contract. */\n    fun captureWindow(\n        expected: WindowSnapshot?,\n        region: ScreenBounds?,\n        purpose: CapturePurpose,\n        onWindowSelected: (WindowSnapshot) -> Unit,\n        stillOwned: () -> Boolean\n    ): AccessibilityReadResult<WindowImage> {\n        if (expected == null || region == null)\n            return AccessibilityReadResult.Rejected(ReadRejection.STALE, captureStage = CaptureStage.READ_ADMISSION)\n        onWindowSelected(expected)\n        return captureScreenshot(service, expected, region, { isCurrent() && stillOwned() }) {\n            validateWindow(expected, region, checkObstructions = false, allowVisualization = false)\n        }\n    }\n\n"],
+        ["edit","accessibility/query/WindowQuery.kt","        val faultEvidence = purpose == CapturePurpose.FAULT_EVIDENCE\n        if (faultEvidence != (windowId == null))","        if (windowId == null)"],
+        ["edit","accessibility/query/WindowQuery.kt","val window = prefix.firstOrNull { if (faultEvidence) it.isActive else it.id == windowId }","val window = prefix.firstOrNull { it.id == windowId }"],
+        ["edit","accessibility/query/WindowQuery.kt","                // Do not turn a safely read subset into a complete current tree.\n                // The service still rejects loss of the actual authorized scope.\n                if (faultEvidence && isCurrent())\n                    return@withWindows AccessibilityReadResult.Partial(value, ReadRejection.STALE)\n",""],
+        ["edit","accessibility/screenshot/ScreenshotCapture.kt","    validateBefore: Boolean,\n",""],
+        ["edit","accessibility/screenshot/ScreenshotCapture.kt","    if (validateBefore) {\n        val validation = validate()\n        if (validation !is AccessibilityReadResult.Success)\n            return when (validation) {\n                is AccessibilityReadResult.Rejected -> validation.copy(captureStage = CaptureStage.PRE_CAPTURE)\n                is AccessibilityReadResult.Partial -> fail(validation.reason, CaptureStage.PRE_CAPTURE)\n                is AccessibilityReadResult.Success -> error(\"unreachable\")\n            }\n    }","    val preValidation = validate()\n    if (preValidation !is AccessibilityReadResult.Success)\n        return when (preValidation) {\n            is AccessibilityReadResult.Rejected -> preValidation.copy(captureStage = CaptureStage.PRE_CAPTURE)\n            is AccessibilityReadResult.Partial -> fail(preValidation.reason, CaptureStage.PRE_CAPTURE)\n            is AccessibilityReadResult.Success -> error(\"unreachable\")\n        }"],
+        ["edit","runtime/test/RuntimePageObservationTest.kt","        val faultWindowSelections = AtomicInteger()\n",""],
+        ["cut","runtime/test/RuntimePageObservationTest.kt","            val selected = if (purpose == CapturePurpose.FAULT_EVIDENCE) {","            onWindowSelected?.invoke(selected)","            assertNotNull(region)\n            val selected = requireNotNull(expected)\n"],
+        ["cut","runtime/test/RuntimePageObservationTest.kt","            if (purpose == CapturePurpose.FAULT_EVIDENCE) {","            val node = NodeSnapshot(","            assertEquals(window.windowId, windowId)\n"],
+        ["cut","runtime/test/RuntimePageObservationTest.kt","            val readsBeforeFault = source.reads.get()","    @Test fun failedReadInvalidatesOldPageAndRecoversFromEvent()","            assertTrue(source.capturePurposes.isEmpty())\n            assertTrue(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultConfirmed)\n            runtime.capturePage(lease, consumer.pages.last(), source.window.bounds)\n            assertEquals(listOf(CapturePurpose.BUSINESS), source.capturePurposes)\n        }\n    }\n\n"],
+        ["edit","runtime/test/RuntimeAuthorizationTest.kt","import com.freedom.accessibility.api.readFaultScreenshot\n",""],
+        ["edit","runtime/test/RuntimeAuthorizationTest.kt","            assertEquals(source.window, source.readFaultScreenshot(requireNotNull(fault.faultContext)).window)\n            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)\n            val later = source.readFaultScreenshot(requireNotNull(fault.faultContext))\n            assertNotNull(later.window)\n            assertNull(later.pageVersion)","            assertNotNull(fault.faultContext)"],
+        ["cut","runtime/test/RuntimeAuthorizationTest.kt","            val scene = source.readFaultScreenshot(requireNotNull(fact.faultContext))","            val count = facts.count { it.kind == RuntimeFactKind.PAGE_FAULT }","            assertNotNull(fact.faultContext)\n            assertNotNull(fact.pageSnapshot)\n            assertEquals(0, called)\n            runtime.reportPageFact(lease, \"RETURN_CONTROL_UNAVAILABLE\", faultConfirmed = true)\n            assertNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext)\n            runtime.stop()\n            assertEquals(0, called)\n"],
+        ["edit","runtime/test/RuntimeAuthorizationTest.kt","            assertEquals(source.window, source.readFaultScreenshot(requireNotNull(late.faultContext)).window)\n",""],
+        ["edit","accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt","            // Business reads and business screenshots cannot block fault screenshots.\n            // Each purpose remains bounded; no second platform implementation.","            // Business queries and screenshots retain independent bounded admission."],
+        ["cut","accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt","                    assertEquals(AccessibilityReadResult.Success(4),\n                        admission.run(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE)","                    AccessibilityReadResult.Success(5)\n                })",""],
+        ["cut","accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt","        assertTrue(runCatching {\n            admission.run<Int>(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE)","    @Test fun foreignUnknownAndWrongWindowNodesCannotEnterTargetSnapshot()","    }\n\n"],
+        ["cut","accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt","        assertTrue(later.sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))","    @Test fun captureRetainsPurposeSpecificTargetRevisionContract()","        assertFalse(later.sameCaptureScope(expected, CapturePurpose.BUSINESS))\n        assertFalse(expected.copy(authorization = AccessibilityAuthorization.NOT_GRANTED)\n            .sameCaptureScope(expected, CapturePurpose.BUSINESS))\n        assertFalse(expected.copy(target = AccessibilityTarget(\"com.example.other\"))\n            .sameCaptureScope(expected, CapturePurpose.BUSINESS))\n        assertFalse(expected.copy(connectionGeneration = 2)\n            .sameCaptureScope(expected, CapturePurpose.BUSINESS))\n    }\n\n"],
+        ["edit","accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt","        // Fault read scope ignores topology notifications, but business scope does not.\n",""],
+        ["edit","accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt","        assertTrue(expected.copy(windowTopologyRevision = 8).sameCaptureScope(expected, CapturePurpose.FAULT_EVIDENCE))\n",""],
+        ["cut","accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityQueryTest.kt","            assertEquals(AccessibilityReadResult.Success(4),\n                admission.run(purpose = CapturePurpose.FAULT_EVIDENCE)","        } finally {\n            drain.countDown()",""],
+        ["cut","accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityDiagnosticsTest.kt","        val noTarget = AccessibilityReadResult.Rejected(ReadRejection.NO_WINDOW, captureStage = CaptureStage.TARGET_WINDOW)","        diagnostics.install { error(\"observer unavailable\") }",""],
+        ["edit","accessibility/src/test/kotlin/com/freedom/accessibility/AccessibilityDiagnosticsTest.kt","diagnostics.captureRejected(scope, CapturePurpose.FAULT_EVIDENCE, 9, rejection)","diagnostics.captureRejected(scope, CapturePurpose.BUSINESS, 9, rejection)"],
+        ["cut","tools/architecture/verify.py","    node_reader = api.split(\"fun AccessibilityClient.readFaultNodes(\", 1)","    runtime = code_without_comments((root / RUNTIME_IMPL).read_text(encoding=\"utf-8\"))","    assert not re.search(r\"\\b(?:readFaultNodes|readFaultScreenshot|FAULT_EVIDENCE)\\b\", api), \"Retired capture capability survived\"\n    query = code_without_comments((root / ACC_QUERY).read_text(encoding=\"utf-8\"))\n    capture = query.split(\"fun captureWindow(\", 1)[1].split(\"fun nodeSnapshot(\", 1)[0]\n    assert capture.count(\"captureScreenshot(\") == 1 and \"checkObstructions = false\" in capture\n    assert \"validateWindow(expected, region\" in capture, \"Business screenshot target proof must remain\"\n    assert query.count(\"captureNodeTree(\") == 1, \"Duplicate node traversal entry\"\n    budget = code_without_comments((root / \"accessibility/query/ReadBudget.kt\").read_text(encoding=\"utf-8\"))\n    assert not re.search(r\"\\b(?:faultNodes|faultScreenshot|FAULT_EVIDENCE)\\b\", budget)\n"],
+        ["cut","tools/architecture/test_module_boundaries.py","        api = (root / \"accessibility/api/AccessibilityTypes.kt\").read_text(encoding=\"utf-8\")\n        fault = api.split(\"fun AccessibilityClient.readFaultScreenshot(\", 1)[1]","        host = (root / \"app/src/main/java/com/freedom/FreedomApplication.kt\").read_text(encoding=\"utf-8\")","        api = (root / \"accessibility/api/AccessibilityTypes.kt\").read_text(encoding=\"utf-8\")\n        for retired in (\"readFaultScreenshot(\", \"readFaultNodes(\", \"FAULT_EVIDENCE\"):\n            self.assertNotIn(retired, api)\n        self.assertEqual(1, capture.count(\"captureScreenshot(\"))\n        self.assertIn(\"validateWindow(expected, region\", capture)\n        self.assertEqual(1, query.count(\"captureNodeTree(\"))\n        budget = (root / \"accessibility/query/ReadBudget.kt\").read_text(encoding=\"utf-8\")\n        for retired in (\"faultScreenshot\", \"faultNodes\", \"FAULT_EVIDENCE\"):\n            self.assertNotIn(retired, budget)\n"],
+        ["cut","ocr/src/main/java/com/freedom/ocr/OcrManager.kt","/** The pipe is owned by the host request, not by identity strings supplied by its peer. */","/** Decode the existing bounded textual diagnostic wire/host callbacks only at their boundary. */",""],
+        ["edit","ocr/src/main/java/com/freedom/ocr/OcrManager.kt","/** Decode the existing bounded textual diagnostic wire/host callbacks only at their boundary. */","/** Decode existing bounded host callbacks only at their boundary. */"],
+        ["cut","ocr/src/main/java/com/freedom/ocr/OcrManager.kt","    // The stable plugin wire also carries performance for empty results, which have no extras.","    return OcrDiagnosticEvent(",""],
+        ["edit","ocr/src/main/java/com/freedom/ocr/OcrManager.kt","        performanceFields = performance,\n",""],
+        ["edit","ocr/src/main/java/com/freedom/ocr/OcrManager.kt","    val pluginRequestOffsetMs: Long? = null,\n",""],
+        ["cut","ocr/src/main/java/com/freedom/ocr/OcrManager.kt","                        val diagnosticChannel = if (binderCallStartedAt == null) null else runCatching {","                        val result = try {",""],
+        ["cut","ocr/src/main/java/com/freedom/ocr/OcrManager.kt","                            diagnosticChannel?.let {","                            // The call uses exactly the leased, verified proxy.",""],
+        ["edit","ocr/src/main/java/com/freedom/ocr/OcrManager.kt","                            runCatching { options.extras?.remove(OcrPluginContract.EXTRA_DIAGNOSTIC_WRITE_FD) }\n                            runCatching { diagnosticChannel?.finishAsync(idleHandler) }\n",""],
+        ["edit","ocr/src/main/java/com/freedom/ocr/OcrManager.kt","                                // Result extras and the pipe carry independent transport evidence.","                                // Preserve v1 result extras independently of the retired transport."],
+        ["edit","ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginContract.kt","    const val CAPABILITY_DIAGNOSTIC_PIPE = \"com.freedom.ocr.capability.DIAGNOSTIC_PIPE\"\n    const val EXTRA_DIAGNOSTIC_WRITE_FD = \"com.freedom.ocr.extra.DIAGNOSTIC_WRITE_FD\"\n",""],
+        ["edit","ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt","import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log","import android.util.Log"],
+        ["edit","ocr-plugin/src/main/java/com/freedom/ocr/plugin/model/OcrModelManager.kt","import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log","import android.util.Log"],
+        ["edit","ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt","import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log","import android.util.Log"],
+        ["edit","ocr-plugin/src/main/java/com/paddle/ocr/engine/ORTSessionManager.kt","import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log","import android.util.Log"],
+        ["edit","ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt","                putBoolean(OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE, true)\n",""],
+        ["edit","ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt","import com.freedom.ocr.api.OcrPluginDiagnosticWire\n",""],
+        ["cut","ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt","        assertTrue(OcrPluginDiagnosticWire.encode(\"INFO\", 5, \"OCR_ENGINE_STARTED\") != null)","        val decodeKey = OcrPerformanceDiagnostics.numericFields.first",""],
+        ["cut","ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt","        // The v1 extras carrier and the optional pipe carry the same source measurements.","        val numbers = OcrPerformanceDiagnostics.numericFields.mapIndexed","        // Retain the v1 result extras contract independently of the retired pipe.\n"],
+        ["cut","ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt","        val events = mutableListOf<OcrDiagnosticEvent>()\n        val drain = OcrPluginDiagnosticDrain(100L)","        // No timer runs beside recognition;","        assertEquals(\"0\", extrasFields[\"decodeMs\"])\n        assertEquals(\"UNAVAILABLE\", extrasFields[\"recognitionMs\"])\n\n"],
+        ["edit","tools/architecture/verify.py","        \"ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginDiagnosticWire.kt\": {\"OcrPluginDiagnosticWire\"},\n",""],
+    ]
+    for operation, name, *args in steps:
+        if operation == "edit":
+            edit(root, name, *args)
+        else:
+            start, end, replacement = args
+            path = root / name
+            source = path.read_text(encoding="utf-8")
+            assert source.count(start) == 1, (name, start)
+            a = source.index(start)
+            b = source.index(end, a + len(start))
+            path.write_text(source[:a] + replacement + source[b:], encoding="utf-8")
+
+    # Remove the two relay scopes while leaving their actual synchronized OCR work intact.
+    name = "ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt"
+    path = root / name
+    source = path.read_text(encoding="utf-8")
+    for start, end, close, old_return, new_return in [
+        ("                Log.withRequest(requestId, options.extras) {\n",
+         "                }\n            }\n    }\n\n    override fun onBind(",
+         "                }\n", "return@withRequest results", "return@synchronized results"),
+        ("            return Log.withEngineRequest(requestId) {\n",
+         "            }\n        }\n    }\n\n    /** Called under engineLock,",
+         "            }\n", "return@withEngineRequest traceStage", "return traceStage"),
+    ]:
+        assert source.count(start) == 1, (name, start)
+        a = source.index(start)
+        b = source.index(end, a + len(start))
+        body = source[a + len(start):b]
+        assert body.count(old_return) == 1
+        body = "".join(line[4:] if line.startswith("    ") else line
+                       for line in body.splitlines(keepends=True)).replace(old_return, new_return)
+        source = source[:a] + body + source[b + len(close):]
+    path.write_text(source, encoding="utf-8")
+
+    # Delete only pure pipe tests; the mixed metrics test retains the actual v1 extras checks.
+    name = "ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt"
+    for case in ["pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt","emptyResultWirePreservesBoundedStageMetricsWithoutRawContent","diagnosticDrainKeepsElapsedTimeAndStopsAtTerminalFrame","diagnosticDrainReportsMissingTerminalAndRejectedFrames"]:
+        path = root / name
+        source = path.read_text(encoding="utf-8")
+        start = "    @Test\n    fun " + case + "("
+        assert source.count(start) == 1, (name, case)
+        a = source.index(start)
+        b = source.index("\n    }\n", a) + len("\n    }\n")
+        path.write_text(source[:a] + source[b:], encoding="utf-8")
+
+    for name in ["ocr/src/main/java/com/freedom/ocr/OcrPluginDiagnosticChannel.kt","ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt","ocr-plugin-api/src/main/java/com/freedom/ocr/api/OcrPluginDiagnosticWire.kt"]:
+        (root / name).unlink()
+    for name, cases in {"runtime/test/RuntimePageObservationTest.kt":["faultCaptureReusesBoundaryStatusWithoutRepeatingPlatformGuard","faultScreenshotUsesCurrentAuthorizedWindowWithoutBusinessPageOrRetry","activeFaultTreeUsesLiveTargetWithoutBusinessWindowOrNodeCache"],"ocr/src/test/java/com/freedom/ocr/OcrHostContractTest.kt":["pluginPipeIdentityCannotOverrideOriginalHostRequestOrAttempt","emptyResultWirePreservesBoundedStageMetricsWithoutRawContent","diagnosticDrainKeepsElapsedTimeAndStopsAtTerminalFrame","diagnosticDrainReportsMissingTerminalAndRejectedFrames"]}.items():
+        entry, = [entry for entry in ledger["gradle"] if entry["path"] == name]
+        assert set(cases) <= set(entry["cases"]), (name, cases)
+        entry["cases"] = [case for case in entry["cases"] if case not in cases]
+        print("OBS detached-only retired bridge cases:", name, cases, flush=True)
+    print("OBS detached-only mixed tests retain business, extras and safety assertions", flush=True)
+
+
+def assert_specialized_bridges_absent(root):
+    retired = re.compile("\\b(?:readFaultNodes|readFaultScreenshot|AccessibilityFaultScreenshot|AccessibilityFaultNodes|FAULT_EVIDENCE|faultNodes|faultScreenshot|OcrPluginDiagnosticRelay|OcrPluginDiagnosticChannel|OcrPluginDiagnosticDrain|OcrPluginDiagnosticWire|CAPABILITY_DIAGNOSTIC_PIPE|EXTRA_DIAGNOSTIC_WRITE_FD|pluginRequestOffsetMs|DIAGNOSTIC_PIPE)\\b")
+    for name in verify.tracked_paths(root):
+        if name.startswith(("docs/", "tools/architecture/")):
+            continue
+        path = root / name
+        if path.is_file() and path.suffix in {".kt", ".java", ".aidl", ".xml"}:
+            assert not retired.search(path.read_text(encoding="utf-8")), f"OBS specialized bridge residue: {name}"
+    print("OBS specialized bridge source/test reverse scan PASS", flush=True)
+
+
 def retire(root):
     # Worktree only: remove the module and real composition/diagnostic call sites.
     # Keep every non-observation owner, UI lifecycle, permission and OCR entry.
@@ -232,6 +368,7 @@ def retire(root):
     entries[0]["cases"] = [case for case in registered if case not in observation_cases]
     assert "successfulEmptyOcrResultRemainsDistinctFromFailure" in entries[0]["cases"]
     assert len(entries[0]["cases"]) == len(registered) - len(observation_cases)
+    retire_specialized_bridges(root, data)
     ledger.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     workflow = root / ".github/workflows/android-build.yml"
@@ -257,6 +394,7 @@ def retire(root):
             assert not re.search(r"com\.freedom\.observation\b|:observation\b", file.read_text(encoding="utf-8")), \
                 f"OBS dependency residue: {name}"
     print("OBS retirement integration reverse scan PASS", flush=True)
+    assert_specialized_bridges_absent(root)
     # Inventory source fact/transport residues across all remaining tracked
     # production sources, including both APKs; do not equate them with module
     # dependencies or silently classify them as necessary.
@@ -298,13 +436,19 @@ def retire(root):
             for name in dex:
                 content = archive.read(name)
                 for symbol in (b"Lcom/freedom/observation/", b"Lcom/freedom/ui/export/",
-                               b"ocrObservationRecords", b"exportObservation", b"com.freedom.floating.EXPORT"):
+                               b"ocrObservationRecords", b"exportObservation", b"com.freedom.floating.EXPORT",
+                               b"AccessibilityFaultScreenshot", b"AccessibilityFaultNodes",
+                               b"readFaultScreenshot", b"readFaultNodes", b"FAULT_EVIDENCE",
+                               b"OcrPluginDiagnosticRelay", b"OcrPluginDiagnosticChannel",
+                               b"OcrPluginDiagnosticDrain", b"OcrPluginDiagnosticWire",
+                               b"com.freedom.ocr.capability.DIAGNOSTIC_PIPE",
+                               b"com.freedom.ocr.extra.DIAGNOSTIC_WRITE_FD"):
                     assert symbol not in content, f"Observation integration residue: {apk}: {symbol!r}"
             assert not any("ic_floating_export" in name for name in archive.namelist()), apk
         print("OBS APK integration scan PASS:", apk, flush=True)
-    # The optional OCR v1 compatibility bridge and producer fact boundaries
-    # still require a distinct semantic residue verdict.
+    # The v1 result extras, Android local logs and source facts remain separate residue verdicts.
     print("OBS_T14_MODULE_REMOVAL_PASS: module/integration removal, retained regression, two APKs", flush=True)
+    print("OBS_T14_SPECIALIZED_BRIDGES_REMOVAL_PASS: fault wrappers/slots and OCR diagnostic pipe; not all source residues", flush=True)
 
 
 if __name__ == "__main__":

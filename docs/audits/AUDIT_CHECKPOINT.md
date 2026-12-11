@@ -17,6 +17,8 @@
 
 - 本轮固定832284a8a148ef49024fe1b0d34d9fae6fdf1dbd，CI48856135648 success（原94a33282 CI48853404551仅GreetingListTest Kotlin解构注解编译失败，832284a8仅修测试，原断言保留）。原T14日志OCR 10文件59处重新定位：API4（性能字段映射、两个pipe能力/FD键、wire编码）、插件17（Service8，ModelManager1，EngineHolder1，Relay6，ORTSessionManager1）、宿主38（Manager27、Channel11）。共享API及Relay/Channel/Drain是明确的可选跨APK观测载体，必要原生安全、识别结果quad、请求ID实际取消与代次、平台权限/签名、实际期限及资源释放不可删；旧v1非空结果extras与空结果pipe各有真实消费，原本地日志含原生故障事实，不能机械删或改协议。本轮原处停止无消费者的host/binding诊断字符串及attempt标签构造、管理scan无消费event、来源正则与Pair、生命周期报告DTO/时钟、识别报告起止时钟及部分字符串加工；状态机原真实转移、拒绝与序号保留，host失败返回仍含实际serviceFacts，接入时原字段/次序及pipe/FD不变。原B07生命周期测试追加无消费者真实转移/拒绝、零诊断时钟读取及后续报告序号连续断言；不新增测试文件/登记、无本地Android/Binder/native验证，CI_PENDING。59处形成当前源码语义分类，物理退役仍待实际删除探针，尤其双APK诊断bridge、旧v1协议兼容/本地性能日志及无障碍故障专属槽；不称全仓零残留或MAIN-OBS-001核销。
 
+- 本轮固定2204e1c0c73f6b15d00df6ed4da0b9b561513cb4、CI48858702987 completed/success，前133处源码语义裁决全部完成（非物理清零）。在既有T14删除探针增加第二层候选实际退役：仅detached worktree删除AccessibilityFaultScreenshot/Nodes及readFault*包装、FAULT_EVIDENCE独立树/截图槽及专属目标选择/范围放宽/截图前校验旁路；保留原业务读取、窗口/区域、代次/授权、动作安全、截图前后验证、业务查询deadline与物理排空。OCR删除可选pipe的共享wire、插件Relay、宿主Channel/Drain及两键、FD/reader、原pipe解码和关联；四处插件原地直接Android Log，原识别/签名/AIDL/Parcelable/原生期限、恢复、资源释放、请求ID/代次、quad/旧v1性能extras及本地日志保留。删除树仅移除七项纯专属测试，混合用例保留业务授权、事实、失败、读写边界及extras断言；调整删除树专属检测而不修改正式门禁/测试，新增全生产/测试源严格符号扫描及双APK DEX排除，原完整树架构回归、原删除树登记Gradle、真实编译边界、manifest和双APK要求保持。候选探针CI_PENDING，待真实日志及报告，不宣称已删除成功；v1 extras、本地日志及源事实接口/接线其余残留仍须逐项判定、最终反证与整合，设备NOT_RUN。
+
 ## OCR双APK完整调用链｜已核对源码与自动化核销（CI48841919887 PASS；设备NOT_RUN）
 
 - 授权仓库ttiaogou/FRDM、分支obs/semantic-isolation-20261211，固定241efa652e032338c06cc02f89dcee55e51a5d60、Main 42a6b3c7；第二项核销记录CI48839401136 completed/success。实读AGENTS、00/01/11/12/13/14/15及架构治理、业务保护与治理四件套；执行用户九项自检，M10/M11已通过的宿主fromOcr迁移不重复。无本地Android构建。
