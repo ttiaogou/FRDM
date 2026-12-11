@@ -1,11 +1,20 @@
 # Main 检查点
 
-## C3-02｜D04 条件退役实际候选（CI_PENDING）
+## C3-03｜会话数据同步报告链原位交接候选（CI_PENDING）
+
+- 专项分支 obs/semantic-isolation-20261211，固定基线 ad1335cc662fe415404ae84438c140472b85b302，Main 42a6b3c7；CI48808240959 completed/success，架构、全量登记回归/真实编译边界、双APK签名及配对发布通过，CodeQL skipped。重读AGENTS及00/01/10/11/12/13/14/15、持续治理与业务保护；按原V1.0第6节C3-03顺序进入ConversationData。
+- C3-02阶段核销：D03 CI48786182945，M13/M14/M15 CI48788243406，同源原红48790538119→修复48796511117、满压与真实等待/拒绝现场48800252433、父子/物理排空实际公开导出48802887638、D04实际删除/等效A03与全量48808240959均通过。保留factIssuer、实际权威行为、真实源故障声明/上下文及排空、序号与最终拒绝；仅对已证明完整校验阻塞的路径裁决通过，不称理论wait-free。D03/D04退役及C3-02源码/自动化子项PASS，设备NOT_RUN，MAIN-OBS-001仍开放，不单建核销编号。
+- C3-03第一步：ConversationData.fact在原数据锁内实际save/loaded更新后报告DRAFT_PREPARED、DISPATCH_RESERVED、SEND_CONFIRMED等，persist失败先清loaded并报告真实错误；宿主原fromStorage→submit仍同步完整校验。原位复用C3-02已有接纳/原writer路径，宿主仅storage调用选择runtimeHandoff=true；原Codec最小交接边界增加conversation.storage的空属性、无cycle、仅原task/action身份范围，不开放其他来源或改变其原即时拒绝合同。完整校验/精确字节仍由原writer、最终拒绝仍原association；不改ConversationData、save/load、持久化原子性、真实错误、业务状态、原报告先后、线程/队列/容量；runtimeHandoff现有参数名暂保留避免多批无关改名，语义文档明确两类源。
+- B05现有App组合新增storageCommitAndReceiptDoNotAwaitObservationValidation：通过实际ConversationData构造及原storage接口夹具，阻塞真实codec完整校验，验证已实际保存草稿先于报告、锁内调用返回、SEND_UNKNOWN持久化及真实确认、重建数据owner读回已完成、失败保存无成功事实、源身份/序号/最终关联；不接真实Android加密文件，不冒充真机或原路径独立红CI（本次首个候选）。Gradle563→564/Python49，现有测试不删。
+- 下一恢复点核实本次真实CI；若通过再进入OCR manager/lifecycle/plugin host外层锁核查，随后无障碍、AI、输入、消息、UI已定位链；C3-03/04、C4–C6及三方整合未完成。无本地Android构建/真机，原Main/PP-DEV及另两专项不操作，不核销MAIN-OBS-001。
+
+
+## C3-02｜D04 条件退役（CI48808240959 PASS）
 
 - 固定专项基线 d88e531ceec3195eb7482872fd0e834129acb0c4，分支 obs/semantic-isolation-20261211，Main 42a6b3c7。CI48802887638 completed/success，架构、全模块登记回归/真实编译边界、双APK签名及配对发布通过，CodeQL skipped。真实父子/排空/公开ZIP组合通过，原CI48801534696编译故障已修复。重读AGENTS及00/01/02/03/04/09/11/12/13/14/15、持续治理及业务保护规范。
 - D04裁决：固定基线RuntimeFact构造仅在PublicRuntimeImpl.factLocked；核对factLocked/actionFactLocked全部missing传参（含guard位置true、editor纯报告表达式、子returnedToParent表达式），宿主实际fromRuntime不读evidenceMissing，运行源kind/outcome/reason/gestureStatus/明确faultConfirmed/原context与真实身份保留。默认分支索引RuntimeFact、installObservationSink、evidenceMissing、getEvidenceMissing、evidence_missing及固定专项相对Main变更文件、runtime源/测试、实际宿主、事务观测测试、观测实现/测试与架构及退役脚本交叉核查；无已发现的生产字段消费者、构造/copy/反射映射，索引不是全仓逐文件零残留证明，后续CI真实编译及C6全仓删除反证仍必要。
 - 实际删除RuntimeFact.evidenceMissing、factLocked/actionFactLocked两层missing参数及全部传参，无兼容字段或重算；不改变任何faultConfirmed、真实结果、子returnedToParent业务判断、等待、授权、物理排空、编辑器写入/拒绝、现场缺失及隐私/归档规则。原A03 onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff的旧缺失布尔断言等效迁移：保留UNKNOWN、明确故障、原原因/context，并精确核对第二动作的根/叶/动作/页面/代次、原物理释放事实顺序及实际业务回执；此前已绿B05 runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation真实ZIP故障/UNKNOWN/动作及事务终态保护原样保留。Gradle563/Python49不变，生产2、测试1，无新文件、线程、队列、补偿。 
-- D04源码删除候选待真实CI，不提前核销；M05/M06已证实的同源完整校验阻塞、父子/动作排空、满压/等待和现场拒绝组合均有通过记录，仍保留有界同步身份/等待/接纳位及现场派发，不宣称所有同步锁消失。C3-02最终裁决、C3-03/04、C4–C6、三方整合与设备NOT_RUN未完成。无本地Android构建，不操作Main/PP-DEV及另两专项，不核销MAIN-OBS-001。
+- D04源码删除实际CI48808240959通过，子项核销；M05/M06已证实的同源完整校验阻塞、父子/动作排空、满压/等待和现场拒绝组合均有通过记录，仍保留有界同步身份/等待/接纳位及现场派发，不宣称所有同步锁消失。C3-02最终裁决、C3-03/04、C4–C6、三方整合与设备NOT_RUN未完成。无本地Android构建，不操作Main/PP-DEV及另两专项，不核销MAIN-OBS-001。
 
 
 ## C3-02｜父子/排空组合 CI48801534696 编译失败修复（CI48802887638 PASS）

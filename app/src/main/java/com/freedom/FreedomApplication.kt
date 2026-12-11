@@ -115,7 +115,7 @@ class FreedomApplication : Application() {
                     kind = fact.kind.name,
                     correlation = ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.dispatchDigest),
                     faultConfirmed = fact.faultConfirmed
-                )
+                ), runtimeHandoff = true
             )
         }
     }

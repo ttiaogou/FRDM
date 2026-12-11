@@ -1,6 +1,7 @@
 package com.freedom
 
 import com.freedom.accessibility.api.*
+import com.freedom.conversation.api.*
 import com.freedom.gesture.api.*
 import com.freedom.core.accessibility.gesture.*
 import com.freedom.core.accessibility.api.ScreenRect
@@ -20,6 +21,7 @@ import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -766,6 +768,136 @@ class RuntimeObservationContractTest {
         } finally {
             release.countDown()
             runtime.close()
+            observation.close()
+            for (workerName in listOf("worker", "nodeWorker")) {
+                val thread = pipeline.javaClass.getDeclaredField(workerName)
+                    .apply { isAccessible = true }.get(pipeline) as? Thread
+                thread?.join(5000)
+            }
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun storageCommitAndReceiptDoNotAwaitObservationValidation() {
+        val root = Files.createTempDirectory("storage-observation-authority").toFile()
+        val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
+            .apply { isAccessible = true }.newInstance(root)
+        val pipeline = Observation::class.java.getDeclaredField("pipeline")
+            .apply { isAccessible = true }.get(observation)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blockOnce = AtomicBoolean(true)
+        val failSave = AtomicBoolean(false)
+        val saves = AtomicLong()
+        val records = ConcurrentLinkedQueue<Pair<DataFact, ObservationSubmission>>()
+        // Use the actual data owner and its existing storage boundary. The fixture
+        // supplies only load/save, not a parallel task state machine or receipt policy.
+        val storageType = Class.forName("com.freedom.conversation.storage.ConversationStorage")
+        val stateType = Class.forName("com.freedom.conversation.storage.State")
+        val saved = AtomicReference(stateType.getDeclaredConstructor()
+            .apply { isAccessible = true }.newInstance())
+        val storage = Proxy.newProxyInstance(storageType.classLoader, arrayOf(storageType)) { _, method, args ->
+            when (method.name) {
+                "load" -> saved.get()
+                "save" -> {
+                    check(!failSave.get())
+                    saved.set(checkNotNull(args)[0])
+                    saves.incrementAndGet()
+                    null
+                }
+                else -> error("Unexpected storage method: " + method.name)
+            }
+        }
+        val constructor = ConversationData::class.java.getDeclaredConstructor(
+            storageType, Function0::class.java, Function1::class.java).apply { isAccessible = true }
+        val clock: () -> Long = { 1000L }
+        val sink: (DataFact) -> Unit = { fact ->
+            val record = ObservationRecord.fromStorage(fact.kind.name,
+                ObservationCorrelation(taskId = fact.taskDigest, actionId = fact.dispatchDigest),
+                fact.faultConfirmed)
+            val reported = if (fact.kind == DataFactKind.DRAFT_PREPARED) {
+                // Pause only the actual full codec validation, including its
+                // comparison of the original source and detached empty fields.
+                val fields = record.attributes
+                record.copy(attributes = object : Map<String, String> by fields {
+                    override val size: Int
+                        get() {
+                            if (Thread.currentThread().stackTrace.any {
+                                    it.className.endsWith(".ObservationCodec") && it.methodName == "validate"
+                                } && blockOnce.compareAndSet(true, false)) {
+                                entered.countDown()
+                                check(release.await(30, TimeUnit.SECONDS))
+                            }
+                            return fields.size
+                        }
+                })
+            } else record
+            records.add(fact to observation.submit(reported, runtimeHandoff = true))
+        }
+        val data = constructor.newInstance(storage, clock, sink) as ConversationData
+        val executor = Executors.newSingleThreadExecutor()
+        val scope = ConversationScope("momo", "account", "contact", "conversation")
+        try {
+            data.enqueue(ReplyRequest(scope, "storage-test", null, null))
+            val claim = data.claim(scope, "storage-test").task
+            val claimId = checkNotNull(claim.claimId)
+            val before = saves.get()
+            val prepared = executor.submit<ReplyTask> {
+                data.prepare(scope, "storage-test", claimId, listOf("synthetic-reply"))
+            }
+            assertTrue("Actual draft report must reach full validation", entered.await(5, TimeUnit.SECONDS))
+            assertEquals(before + 1, saves.get())
+            val draft = prepared.get(5, TimeUnit.SECONDS)
+            assertEquals(TaskState.EXECUTING, draft.state)
+            assertEquals(1, data.task(scope, "storage-test")?.segments?.size)
+            val ticket = data.reserveDispatch(scope, "storage-test", claimId, 0,
+                "synthetic-reply", "dispatch-test")
+            assertEquals(TaskState.SEND_UNKNOWN, data.task(scope, "storage-test")?.state)
+            val completed = data.confirm(ticket, SendReceipt("receipt-test", "observed-test",
+                ticket.textHash, "synthetic-reply"))
+            assertEquals(TaskState.COMPLETED, completed.state)
+            val silent: (DataFact) -> Unit = {}
+            val restored = constructor.newInstance(storage, clock, silent) as ConversationData
+            assertEquals(TaskState.COMPLETED, restored.task(scope, "storage-test")?.state)
+            assertEquals(before + 3, saves.get())
+            val successful = records.filter { it.first.kind in setOf(DataFactKind.DRAFT_PREPARED,
+                DataFactKind.DISPATCH_RESERVED, DataFactKind.SEND_CONFIRMED, DataFactKind.TASK_COMPLETED) }
+            assertEquals(listOf(DataFactKind.DRAFT_PREPARED, DataFactKind.DISPATCH_RESERVED,
+                DataFactKind.SEND_CONFIRMED, DataFactKind.TASK_COMPLETED), successful.map { it.first.kind })
+            assertTrue(successful.all { it.first.taskDigest == successful.first().first.taskDigest &&
+                it.second is ObservationSubmission.Accepted })
+            assertEquals(successful[1].first.dispatchDigest, successful[2].first.dispatchDigest)
+            assertNotNull(successful[1].first.dispatchDigest)
+            val sequences = successful.map { (it.second as ObservationSubmission.Accepted).sequence }
+            assertTrue(sequences.zipWithNext().all { it.first < it.second })
+
+            data.enqueue(ReplyRequest(scope, "failed-storage", null, null))
+            val failing = data.claim(scope, "failed-storage").task
+            failSave.set(true)
+            val beforeFailure = saves.get()
+            try {
+                data.prepare(scope, "failed-storage", checkNotNull(failing.claimId), listOf("not-saved"))
+                fail("Failed save must not return a prepared draft")
+            } catch (e: ConversationDataException) {
+                assertEquals(DataError.STORAGE_FAILED, e.code)
+            } finally {
+                failSave.set(false)
+            }
+            assertEquals(beforeFailure, saves.get())
+            assertEquals(1, records.count { it.first.kind == DataFactKind.DRAFT_PREPARED })
+            val failed = records.single { it.first.kind == DataFactKind.STORAGE_FAILED }
+            assertTrue(failed.first.faultConfirmed)
+            assertNotEquals(successful.first().first.taskDigest, failed.first.taskDigest)
+            val first = successful.first().second as ObservationSubmission.Accepted
+            val association = first.javaClass.getDeclaredField("association").apply { isAccessible = true }
+                .get(first) as CompletableFuture<*>
+            assertFalse("Storage must complete while the observation writer remains blocked", association.isDone)
+            release.countDown()
+            successful.forEach { assertValidated(it.second) }
+            assertValidated(failed.second)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
             observation.close()
             for (workerName in listOf("worker", "nodeWorker")) {
                 val thread = pipeline.javaClass.getDeclaredField(workerName)

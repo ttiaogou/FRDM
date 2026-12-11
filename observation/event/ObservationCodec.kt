@@ -221,7 +221,12 @@ internal object ObservationCodec {
      * lifecycle are needed during a runtime authority transition. Free-text privacy,
      * the complete schema and precise bytes are checked by the existing writer. */
     internal fun validateRuntimeHandoff(record: ObservationRecord): ObservationRejectReason? {
-        if (record.component != "runtime.foundation" || record.message.isNotEmpty() ||
+        val storage = record.component == "conversation.storage"
+        if (storage && (record.attributes.isNotEmpty() || record.cycle != null ||
+                record.correlation != ObservationCorrelation(taskId = record.correlation.taskId,
+                    actionId = record.correlation.actionId)))
+            return ObservationRejectReason.INVALID_INPUT
+        if ((!storage && record.component != "runtime.foundation") || record.message.isNotEmpty() ||
             record.exception != null || record.incident != null || record.metric != null ||
             record.attachments.isNotEmpty() || record.attachmentContents.isNotEmpty() ||
             record.incidentEndId != null || record.incidentEndReason != null ||

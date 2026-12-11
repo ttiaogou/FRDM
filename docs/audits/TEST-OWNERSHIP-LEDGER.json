@@ -795,7 +795,8 @@
         "runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation",
         "runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation",
         "runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart",
-        "runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation"
+        "runtimeChildReturnAndPhysicalDrainDoNotAwaitObservationValidation",
+        "storageCommitAndReceiptDoNotAwaitObservationValidation"
       ]
     }
   ],
