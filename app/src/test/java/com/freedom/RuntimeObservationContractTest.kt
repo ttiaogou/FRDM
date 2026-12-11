@@ -80,7 +80,8 @@ class RuntimeObservationContractTest {
         val leafDigest = "b".repeat(64)
         val scope = "private-messages/1/$rootDigest/$leafDigest"
         val record = ObservationRecord.fromInput(scope, "request", 2, 0, 0, false,
-            "READ_UNAVAILABLE", false, false, "BUDGET_TIME", "EDITOR_REFRESH")
+            "READ_UNAVAILABLE", started = false, readReason = "BUDGET_TIME", queryStage = "EDITOR_REFRESH",
+            nature = com.freedom.observation.event.ObservationNature.NORMAL)
         assertEquals("run-1", record.correlation.runId)
         assertEquals(rootDigest, record.correlation.taskId)
         assertEquals(leafDigest, record.correlation.transactionId)
@@ -89,6 +90,7 @@ class RuntimeObservationContractTest {
         assertEquals("BUDGET_TIME", record.attributes["read_reason"])
         assertEquals("EDITOR_REFRESH", record.attributes["query_stage"])
         assertEquals(ObservationResult.UNKNOWN, record.result)
+        assertEquals(ObservationNature.NORMAL, record.nature)
         assertNull(record.faultClass)
 
         // Pass the actual host-created record through the installed persistence
@@ -1129,7 +1131,7 @@ class RuntimeObservationContractTest {
                     .also { result ->
                         report(ObservationRecord.fromInput(scope, requestId, text.length,
                             result.confirmedUtf16Length, result.attemptedSegments, result.lastWriteUnverified,
-                            result.status.name, result.faultConfirmed))
+                            result.status.name, nature = ObservationNature.valueOf(result.nature)))
                     }
             }
             assertTrue("Actual input-start full validation must be reached", entered.await(5, TimeUnit.SECONDS))

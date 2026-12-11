@@ -3,6 +3,7 @@ package com.freedom.input.execution
 import com.freedom.accessibility.api.EditorOperation
 import com.freedom.accessibility.api.EditorOutcome
 import com.freedom.input.api.InputResult
+import com.freedom.input.api.InputFactNature
 import com.freedom.input.api.InputStatus
 import java.text.BreakIterator
 import java.util.Locale
@@ -28,13 +29,13 @@ internal class InputExecution<T>(
         onSegmentConfirmed: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false }
     ): InputResult {
-        if (!busy.compareAndSet(false, true)) return InputResult(InputStatus.BUSY)
+        if (!busy.compareAndSet(false, true)) return InputResult(InputStatus.BUSY, nature = InputFactNature.NORMAL)
         try {
             val segments = (
                 if (seed == null) InputSegments.remaining(text, expectedPrefix, chooseChunk)
                 else InputSegments.seededRemaining(text, expectedPrefix, seed)
             )
-                ?: return InputResult(InputStatus.INVALID_REQUEST)
+                ?: return InputResult(InputStatus.INVALID_REQUEST, nature = InputFactNature.NORMAL)
             var confirmed = 0
             var attempted = 0
             var unverified = false
@@ -42,10 +43,17 @@ internal class InputExecution<T>(
 
             fun result(
                 status: InputStatus,
-                faultConfirmed: Boolean = status == InputStatus.UNKNOWN && unverified,
+                explicitFault: Boolean = status == InputStatus.UNKNOWN && unverified,
                 rejected: EditorOutcome.Rejected? = null
-            ) = InputResult(status, confirmed, attempted, unverified, faultConfirmed,
-                rejected?.readReason, rejected?.queryStage)
+            ): InputResult {
+                val nature = when {
+                    explicitFault -> InputFactNature.FAULT
+                    status == InputStatus.PARTIAL || status == InputStatus.CONTENT_CONFLICT -> InputFactNature.ANOMALY
+                    else -> InputFactNature.NORMAL
+                }
+                return InputResult(status, confirmed, attempted, unverified, nature,
+                    rejected?.readReason, rejected?.queryStage)
+            }
 
             fun cancelled() =
                 Thread.currentThread().isInterrupted ||
@@ -95,11 +103,11 @@ internal class InputExecution<T>(
                     dwellMillis()
                 } catch (_: RuntimeException) {
                     return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN,
-                        faultConfirmed = true)
+                        explicitFault = true)
                 }
                 if (delay !in 500L..900L)
                     return result(if (confirmed > 0) InputStatus.PARTIAL else InputStatus.NOT_WRITTEN,
-                        faultConfirmed = true)
+                        explicitFault = true)
                 if (cancelled()) return result(InputStatus.CANCELLED)
                 attempted++
                 unverified = true

@@ -24,14 +24,20 @@ enum class InputStatus {
     READ_UNAVAILABLE
 }
 
+internal object InputFactNature {
+    const val NORMAL = "NORMAL"
+    const val ANOMALY = "ANOMALY"
+    const val FAULT = "FAULT"
+}
+
 /** Last verified prefix length is historical evidence, not proof that it is still visible. */
 data class InputResult(
     val status: InputStatus,
     val confirmedUtf16Length: Int = 0,
     val attemptedSegments: Int = 0,
     val lastWriteUnverified: Boolean = false,
-    /** Source-confirmed execution fault, independent of the caller's retry decision. */
-    val faultConfirmed: Boolean = false,
+    /** Nature is assigned by the input operation that owns the result. */
+    val nature: String = InputFactNature.NORMAL,
     val readReason: ReadRejection? = null,
     val queryStage: String? = null
 )

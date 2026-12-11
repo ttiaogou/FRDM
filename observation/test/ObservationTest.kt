@@ -236,16 +236,20 @@ class ObservationTest {
                 )
                 for ((status, result) in results) {
                     val id = "input-" + status.lowercase()
-                    val event = check(ObservationRecord.fromInput(scope, id, 6, 3, 2, true, status),
+                    val nature = when (status) {
+                        "PARTIAL", "CONTENT_CONFLICT" -> ObservationNature.ANOMALY
+                        else -> ObservationNature.NORMAL
+                    }
+                    val event = check(ObservationRecord.fromInput(scope, id, 6, 3, 2, true, status,
+                        nature = nature),
                         id, "INPUT_RESULT", result,
-                        if (status == "PARTIAL" || status == "CONTENT_CONFLICT") ObservationNature.ANOMALY
-                        else ObservationNature.NORMAL, counts(3, 2, true),
+                        nature, counts(3, 2, true),
                         mapOf("wait_phase" to "ENDED", "wait_end_reason" to status), status)
                     assertNull(event.incident)
                     assertNull(event.metric)
                 }
                 val fault = check(ObservationRecord.fromInput(scope, "input-fault", 6, 3, 2, true,
-                    "UNKNOWN", faultConfirmed = true), "input-fault", "INPUT_RESULT", ObservationResult.UNKNOWN,
+                    "UNKNOWN", nature = ObservationNature.FAULT), "input-fault", "INPUT_RESULT", ObservationResult.UNKNOWN,
                     ObservationNature.FAULT, counts(3, 2, true),
                     mapOf("wait_phase" to "ENDED", "wait_end_reason" to "UNKNOWN"), "UNKNOWN")
                 assertEquals(ObservationFailureClass.UNKNOWN, checkNotNull(fault.incident).failureClass)
@@ -1379,9 +1383,15 @@ class ObservationTest {
             taskId = "task-1", transactionId = "leaf-1", pageIdentity = "page-3")
         val empty = ObservationCorrelation()
         val at = System.nanoTime()
-        fun input(status: String, fault: Boolean = false) =
-            ObservationRecord.fromInput("private-messages/7/" + "a".repeat(64) + "/" + "b".repeat(64),
-                "input-1", 6, 3, 2, true, status, fault)
+        fun input(status: String, fault: Boolean = false): ObservationRecord {
+            val nature = when {
+                fault -> ObservationNature.FAULT
+                status == "PARTIAL" || status == "CONTENT_CONFLICT" -> ObservationNature.ANOMALY
+                else -> ObservationNature.NORMAL
+            }
+            return ObservationRecord.fromInput("private-messages/7/" + "a".repeat(64) + "/" + "b".repeat(64),
+                "input-1", 6, 3, 2, true, status, nature = nature)
+        }
         fun runtime(kind: String, owner: ObservationCorrelation, reason: String? = "SOURCE_ISSUE",
                     nature: ObservationNature = ObservationNature.ANOMALY, gestureStatus: String? = null) =
             ObservationRecord.fromRuntime(kind, "UNKNOWN", reason, owner, emptyMap(), nature, gestureStatus)

@@ -303,10 +303,10 @@ data class ObservationRecord(
             attempted: Int,
             unverified: Boolean,
             status: String? = null,
-            faultConfirmed: Boolean = false,
             started: Boolean = false,
             readReason: String? = null,
-            queryStage: String? = null
+            queryStage: String? = null,
+            nature: ObservationNature = ObservationNature.NORMAL
         ): ObservationRecord {
             val result = when (status) {
                 null -> if (started) ObservationResult.UNKNOWN else ObservationResult.SUCCESS
@@ -343,11 +343,8 @@ data class ObservationRecord(
                     queryStage?.let { "query_stage" to it }
                 ).toMap(),
                 nonSensitiveContentConfirmed = true,
-                faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
-                nonFaultNature = when (status) {
-                    "PARTIAL", "CONTENT_CONFLICT" -> ObservationNature.ANOMALY
-                    else -> null
-                }
+                faultClass = if (nature == ObservationNature.FAULT) ObservationFailureClass.UNKNOWN else null,
+                nonFaultNature = nature.takeIf { it != ObservationNature.FAULT }
             ).inRound(scope)
         }
 

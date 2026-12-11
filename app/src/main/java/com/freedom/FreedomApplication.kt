@@ -234,13 +234,14 @@ class FreedomApplication : Application() {
             onResult = result@{ scope, requestId, expectedLength, result ->
                 publishFloating(parseRoundScope(scope)?.scope?.copy(requestId = requestId),
                     "input.execution", "INPUT_RESULT", result.status.name,
-                    sourceNature(result.faultConfirmed, inputNonFaultNature(result.status)),
+                    result.nature.toSourceEventNature(),
                     normalEvidence = result.status == InputStatus.COMPLETE)
                 val observation = source ?: return@result
                 val occurredAt = System.nanoTime()
                 val record = ObservationRecord.fromInput(scope, requestId, expectedLength, result.confirmedUtf16Length,
-                    result.attemptedSegments, result.lastWriteUnverified, result.status.name, result.faultConfirmed,
-                    readReason = result.readReason?.name, queryStage = result.queryStage)
+                    result.attemptedSegments, result.lastWriteUnverified, result.status.name,
+                    readReason = result.readReason?.name, queryStage = result.queryStage,
+                    nature = result.nature.toObservationNature())
                 observation.submit(
                     record, occurredAtNanos = occurredAt, runtimeHandoff = true
                 )
@@ -510,9 +511,6 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
     }
 }
 
-private fun sourceNature(faultConfirmed: Boolean, nonFaultNature: SourceEventNature?): SourceEventNature =
-    if (faultConfirmed) SourceEventNature.FAULT else nonFaultNature ?: SourceEventNature.NORMAL
-
 private fun String.toSourceEventNature(): SourceEventNature = when (this) {
     "NORMAL" -> SourceEventNature.NORMAL
     "UNKNOWN" -> SourceEventNature.UNKNOWN
@@ -527,11 +525,6 @@ private fun String.toObservationNature(): com.freedom.observation.event.Observat
     "ANOMALY" -> com.freedom.observation.event.ObservationNature.ANOMALY
     "FAULT" -> com.freedom.observation.event.ObservationNature.FAULT
     else -> com.freedom.observation.event.ObservationNature.UNKNOWN
-}
-
-private fun inputNonFaultNature(status: InputStatus?): SourceEventNature? = when (status) {
-    InputStatus.PARTIAL, InputStatus.CONTENT_CONFLICT -> SourceEventNature.ANOMALY
-    else -> null
 }
 
 private data class RoundOrigin(val businessId: String, val scope: FloatingFactScope)
