@@ -192,6 +192,9 @@ internal class DynamicReadingTransaction(
                     }
                     observed?.kind == ReadingKind.IMAGE -> {
                         if (status != GestureStatus.NOT_DISPATCHED && !stable(p, page)) return 500L
+                        if (status == GestureStatus.COMPLETED && p.before?.position != null &&
+                            observed.position == p.before.position
+                        ) runtime.reportPageFact(auth, "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS", faultConfirmed = true)
                         pending = null
                         returnRequested = true
                     }

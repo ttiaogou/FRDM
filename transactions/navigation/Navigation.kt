@@ -350,10 +350,14 @@ internal class Navigation(
             // read/confirmed require runtime.isPageCurrent: an unresolved physical action
             // cannot open another dispatch. Reconfirm source and current control before retry.
             page = confirmed(auth, page, sourceOnly) ?: return null
-            synchronized(this) {
+            val completedWithoutReturn = synchronized(this) {
+                val completed = step.status == GestureStatus.COMPLETED
                 if (pending?.step === step) pending = null
                 step.reopenConfirmedReturn()
+                completed
             }
+            if (completedWithoutReturn)
+                runtime.reportPageFact(auth, "RETURN_NO_PROGRESS", faultConfirmed = true)
         }
         if (PageTree.read(page) == null) {
             runtime.reportPageFact(auth, "RETURN_TREE_UNAVAILABLE", faultConfirmed = false)
