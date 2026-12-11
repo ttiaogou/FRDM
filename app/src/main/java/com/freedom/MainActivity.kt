@@ -86,6 +86,18 @@ class MainActivity : Activity() {
             else uiEvent("floating.permission", ObservationResult.CANCELLED, "Overlay permission not granted")
         }
         uiHost?.onHostResumed()
+        if (intent.hasExtra("horizontal_calibration_completed")) {
+            val completed = intent.getBooleanExtra("horizontal_calibration_completed", false)
+            intent.removeExtra("horizontal_calibration_completed")
+            uiEvent("calibration.return", ObservationResult.SUCCESS, "Calibration host resumed")
+            Toast.makeText(this, if (completed) "横向翻页测试已完成，请导出诊断包"
+                else "横向翻页测试未完成，已有样本已保留，请导出诊断包", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 
     override fun onPause() {
