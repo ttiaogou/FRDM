@@ -30,20 +30,20 @@ class AiModelSystem internal constructor(
 
     companion object {
         private var processOwner: AiModelSystem? = null
-        val AI_TRANSPORT_STAGES = setOf(
+        private val AI_TRANSPORT_STAGES = setOf(
             "HTTP_CALL_STARTED", "HTTP_OUTPUT_STREAM_REQUESTED", "HTTP_OUTPUT_STREAM_READY",
             "HTTP_REQUEST_BODY_WRITTEN", "HTTP_RESPONSE_HEADERS_REQUESTED", "HTTP_RESPONSE_HEADERS_RECEIVED",
             "HTTP_RESPONSE_BODY_READING", "HTTP_RESPONSE_BODY_READ"
         )
-        val AI_NORMAL_FACTS = setOf(
+        private val AI_NORMAL_FACTS = setOf(
             "ATTEMPT", "REPLY", "LOCAL_FALLBACK", "WAIT", "DO_NOT_REPLY", "CANCELLED",
             "SAFETY_BLOCKED", "INVALID_CONTEXT", "NOT_CONFIGURED"
         )
-        val AI_NORMAL_PROGRESS_EVIDENCE = setOf(
+        private val AI_NORMAL_PROGRESS_EVIDENCE = setOf(
             "REPLY", "LOCAL_FALLBACK", "DO_NOT_REPLY", "HTTP_OUTPUT_STREAM_READY", "HTTP_REQUEST_BODY_WRITTEN",
             "HTTP_RESPONSE_HEADERS_RECEIVED", "HTTP_RESPONSE_BODY_READ"
         )
-        val AI_ANOMALY_FACTS = setOf(
+        private val AI_ANOMALY_FACTS = setOf(
             "HTTP_401", "HTTP_403", "HTTP_404", "HTTP_408", "HTTP_413", "HTTP_429", "HTTP_5XX", "HTTP_OTHER",
             "TIMEOUT", "TRANSPORT", "RESPONSE_TOO_LARGE", "EMPTY_OUTPUT", "INVALID_PROTOCOL"
         )

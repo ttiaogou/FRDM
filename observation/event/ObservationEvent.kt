@@ -416,7 +416,7 @@ data class ObservationRecord(
                     provider?.let { put("provider", it) }
                     put("attempt", attempt.toString())
                 },
-                faultClass = ObservationFailureClass.UNKNOWN.takeIf { nature == ObservationNature.FAULT },
+                faultClass = if (nature == ObservationNature.FAULT) ObservationFailureClass.UNKNOWN else null,
                 nonFaultNature = nature.takeIf { it != ObservationNature.FAULT },
                 metric = elapsedMs?.toLongOrNull()?.takeIf { it >= 0L }
                     ?.let { ObservationMetric("ai_attempt_duration", it.toDouble(), "ms") },
