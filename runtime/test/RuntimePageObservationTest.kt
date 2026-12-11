@@ -372,8 +372,16 @@ class RuntimePageObservationTest {
                 // accepted page, and the original source rejection still reaches the caller.
                 val local = rejection.reason in setOf(ReadRejection.BUDGET_TIME, ReadRejection.BUSY)
                 assertEquals(if (local) 0 else 1, failures.size)
-                if (!local) assertEquals(rejection.reason == ReadRejection.PLATFORM_ERROR,
-                    failures.single().faultConfirmed)
+                if (!local) {
+                    val fact = failures.single()
+                    assertEquals(rejection.reason == ReadRejection.PLATFORM_ERROR, fact.faultConfirmed)
+                    assertEquals(rejection.queryStage, fact.queryStage)
+                    assertEquals(when (boundary) {
+                        1 -> "INITIAL_WINDOW"
+                        2 -> "NODE_SNAPSHOT"
+                        else -> "FINAL_PAGE_CHECK"
+                    }, fact.pageReadBoundary)
+                }
             }
         }
     }
@@ -446,6 +454,8 @@ class RuntimePageObservationTest {
                 assertEquals(if (expectedFault) 1 else 0, faults.size)
                 if (expectedFault) {
                     assertEquals("QUERY_SLOT_BLOCKED_AFTER_DEADLINE", faults.single().reason)
+                    assertEquals("TIMED_OUT_SLOT_OCCUPIED", faults.single().queryStage)
+                    assertEquals("INITIAL_WINDOW", faults.single().pageReadBoundary)
                     assertNotNull(faults.single().faultContext)
                 }
                 rejection = null
@@ -1096,10 +1106,13 @@ class RuntimePageObservationTest {
                 if (!armed.compareAndSet(true, false)) return result
                 source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
                 source.event(revision = source.state.windowRevision)
-                return AccessibilityReadResult.Partial((result as AccessibilityReadResult.Success).value, ReadRejection.STALE)
+                return AccessibilityReadResult.Partial((result as AccessibilityReadResult.Success).value, ReadRejection.STALE,
+                    queryStage = "POST_READ_CONTENT")
             }
         }
         PublicRuntimeImpl(gateway).use { runtime ->
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts += it }
             val consumer = Consumer("reader")
             runtime.register(consumer)
             runtime.start()
@@ -1109,6 +1122,11 @@ class RuntimePageObservationTest {
             armed.set(true)
             val result = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
             assertEquals(ReadRejection.STALE, result.reason)
+            assertEquals("POST_READ_CONTENT", result.queryStage)
+            val snapshotFact = facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT &&
+                it.pageVersion == result.value.version }
+            assertEquals(result.queryStage, snapshotFact.queryStage)
+            assertEquals("NODE_SNAPSHOT", snapshotFact.pageReadBoundary)
             assertEquals("root-id", result.value.nodes.viewId)
             assertEquals(ReadRejection.STALE, result.value.partialReason)
             assertTrue(checkNotNull(result.value.windowRevisionAfterCapture) > result.value.windowRevision)

@@ -302,6 +302,7 @@ class FreedomApplication : Application() {
             fact.connectionGeneration?.let { attributes["connection_generation"] = it.toString() }
             fact.configurationGeneration?.let { attributes["configuration_generation"] = it.toString() }
             fact.windowRevision?.let { attributes["window_revision"] = it.toString() }
+            fact.pageReadBoundary?.let { attributes["page_read_boundary"] = it }
             fact.parentTransactionId?.let { attributes["parent_transaction_id"] = it }
             // Intent belongs to the request (or a submission rejected before reservation).
             // Later facts share the original action ID; do not repeat intent at the expense of
@@ -412,6 +413,7 @@ class FreedomApplication : Application() {
                     }
                 },
                 reason = fact.reason,
+                stage = fact.queryStage,
                 correlation = ObservationCorrelation(
                     runId = "run-${fact.generation}", generation = fact.generation,
                     taskId = fact.taskId, transactionId = fact.transactionId, actionId = fact.actionId,
@@ -550,7 +552,11 @@ private fun AccessibilityFaultNodes.toObservationScene(): ObservationFaultScene 
         capturedRevision = capturedRevision, finishedRevision = finishedRevision,
         nodeCapturedElapsedMillis = capturedAtMillis.takeIf { root != null },
         nodeCapturedLive = true,
-        nodeStage = (nodes as? AccessibilityReadResult.Rejected)?.queryStage
+        nodeStage = when (val result = nodes) {
+            is AccessibilityReadResult.Rejected -> result.queryStage
+            is AccessibilityReadResult.Partial -> result.queryStage
+            is AccessibilityReadResult.Success -> null
+        }
     )
 }
 

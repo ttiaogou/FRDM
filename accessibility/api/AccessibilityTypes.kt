@@ -228,7 +228,9 @@ sealed interface AccessibilityReadResult<out T> {
 
     data class Partial<T>(
         val value: T,
-        val reason: ReadRejection
+        val reason: ReadRejection,
+        /** Stage where the actual read limitation was established, if known. */
+        val queryStage: String? = null
     ) : AccessibilityReadResult<T>
 
     data class Rejected(
@@ -245,7 +247,7 @@ sealed interface AccessibilityReadResult<out T> {
 
 /** Fixed diagnostic codes, never business admission or permission. */
 internal enum class QueryOperation { ACTIVE_WINDOW, NODE_SNAPSHOT, ACTION_WINDOW, EDITOR }
-internal enum class QueryStage { ADMISSION, PRE_READ_SCOPE, WINDOW_SELECTION, ROOT_IDENTITY, TREE_TRAVERSAL, WINDOW_RECHECK, POST_READ_SCOPE, PLATFORM_CALL, QUERY, WAIT_DEADLINE, WAIT_INTERRUPTED, TIMED_OUT_SLOT_OCCUPIED }
+internal enum class QueryStage { ADMISSION, PRE_READ_SCOPE, WINDOW_SELECTION, ROOT_IDENTITY, TREE_TRAVERSAL, WINDOW_RECHECK, POST_READ_SCOPE, POST_READ_CONTENT, PLATFORM_CALL, QUERY, WAIT_DEADLINE, WAIT_INTERRUPTED, TIMED_OUT_SLOT_OCCUPIED }
 
 /** Read-only fault evidence is distinct from the existing business image contract. */
 enum class CapturePurpose { BUSINESS, FAULT_EVIDENCE }
@@ -476,7 +478,8 @@ fun AccessibilityClient.readFaultNodes(): AccessibilityFaultNodes {
         !finished.sameCaptureScope(started, CapturePurpose.FAULT_EVIDENCE) ->
             AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.POST_READ_SCOPE.name)
         read is AccessibilityReadResult.Success && started.windowRevision != finished.windowRevision ->
-            AccessibilityReadResult.Partial(read.value, ReadRejection.STALE)
+            AccessibilityReadResult.Partial(read.value, ReadRejection.STALE,
+                queryStage = QueryStage.POST_READ_CONTENT.name)
         else -> read
     }
     return AccessibilityFaultNodes(window, result, System.nanoTime() / 1_000_000L,

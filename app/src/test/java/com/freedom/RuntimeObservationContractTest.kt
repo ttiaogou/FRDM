@@ -57,7 +57,7 @@ class RuntimeObservationContractTest {
                 "status" -> status
                 "subscribe" -> AccessibilityReadResult.Success(AutoCloseable {})
                 "activeWindow" -> if (firstWindow.compareAndSet(true, false))
-                    AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR)
+                    AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR, queryStage = "PLATFORM_CALL")
                 else AccessibilityReadResult.Success(window)
                 "nodeSnapshot" -> AccessibilityReadResult.Success(node)
                 else -> error("Unexpected platform method: ${method.name}")
@@ -78,6 +78,7 @@ class RuntimeObservationContractTest {
                 val attrs = buildMap<String, String> {
                     fact.faultSeries?.let { put("fault_series", it) }
                     fact.faultBoundary?.let { put("fault_boundary", it) }
+                    fact.pageReadBoundary?.let { put("page_read_boundary", it) }
                 }
                 val result = when (fact.outcome) {
                     RuntimeFactOutcome.SUCCESS -> ObservationResult.SUCCESS
@@ -88,6 +89,7 @@ class RuntimeObservationContractTest {
                 receipts.add(fact to observation.submit(ObservationRecord(
                     if (fact.faultConfirmed) ObservationLevel.WARN else ObservationLevel.INFO,
                     "runtime.foundation", fact.kind.name, result, reason = fact.reason,
+                    stage = fact.queryStage,
                     correlation = ObservationCorrelation(runId = "run-${fact.generation}",
                         generation = fact.generation, taskId = fact.taskId, transactionId = fact.transactionId),
                     attributes = attrs, faultClass = ObservationFailureClass.UNKNOWN.takeIf { fact.faultConfirmed },
@@ -133,6 +135,8 @@ class RuntimeObservationContractTest {
             val stop = receipts.single { it.first.kind == RuntimeFactKind.STOPPED }
             val next = receipts.single { it.first.kind == RuntimeFactKind.STARTED && it.first.generation == restartGeneration.get() }
             assertEquals(firstGeneration, oldFault.first.generation)
+            assertEquals("PLATFORM_CALL", oldFault.first.queryStage)
+            assertEquals("INITIAL_WINDOW", oldFault.first.pageReadBoundary)
             assertEquals(firstGeneration, stop.first.generation)
             assertTrue(listOf(oldFault, stop, next).all { it.second is ObservationSubmission.Accepted })
         } finally {

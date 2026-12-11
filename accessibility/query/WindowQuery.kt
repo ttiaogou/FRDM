@@ -345,10 +345,13 @@ internal class WindowQuery(
                 // Do not turn a safely read subset into a complete current tree.
                 // The service still rejects loss of the actual authorized scope.
                 if (faultEvidence && isCurrent())
-                    return@withWindows AccessibilityReadResult.Partial(value, ReadRejection.STALE)
+                    return@withWindows AccessibilityReadResult.Partial(value, ReadRejection.STALE,
+                        queryStage = QueryStage.WINDOW_RECHECK.name)
                 return@withWindows AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.WINDOW_RECHECK.name)
             }
-            budget.result(value)
+            // An earlier tree limitation is known. A newly detected total-budget
+            // expiry here does not identify which part of the read consumed time.
+            budget.result(value, if (budget.reason != null) QueryStage.TREE_TRAVERSAL else QueryStage.QUERY)
         }
     }
 

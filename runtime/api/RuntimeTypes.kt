@@ -259,7 +259,10 @@ data class RuntimeFact(
     val gestureStatus: com.freedom.gesture.api.GestureStatus? = null,
     val gestureReason: String? = null,
     val generatedGestureStart: Pair<Float, Float>? = null,
-    val generatedGestureEnd: Pair<Float, Float>? = null
+    val generatedGestureEnd: Pair<Float, Float>? = null,
+    /** Actual read limitation stage and its runtime read boundary, not inferred causes. */
+    val queryStage: String? = null,
+    val pageReadBoundary: String? = null
 )
 
 /** Presentation only; READY does not grant business admission or action authority. */

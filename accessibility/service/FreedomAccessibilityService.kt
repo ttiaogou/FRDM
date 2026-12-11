@@ -309,7 +309,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                         scope.configurationGeneration, reason = result.reason,
                         queryOperation = queryOperation?.name,
                         queryStage = queryOperation?.let {
-                            (if (it == QueryOperation.NODE_SNAPSHOT) QueryStage.TREE_TRAVERSAL else QueryStage.QUERY).name
+                            result.queryStage ?: QueryStage.QUERY.name
                         }
                     )
                 )
@@ -362,7 +362,8 @@ class FreedomAccessibilityService : AccessibilityService() {
                     if (topologyOnly && queryOperation == QueryOperation.NODE_SNAPSHOT &&
                         purpose == CapturePurpose.BUSINESS && service.windowRevision.get() != contentRevision
                     ) when (result) {
-                        is AccessibilityReadResult.Success -> AccessibilityReadResult.Partial(result.value, ReadRejection.STALE)
+                        is AccessibilityReadResult.Success -> AccessibilityReadResult.Partial(result.value, ReadRejection.STALE,
+                            queryStage = QueryStage.POST_READ_CONTENT.name)
                         is AccessibilityReadResult.Partial -> result
                         is AccessibilityReadResult.Rejected -> result
                     } else result

@@ -46,6 +46,8 @@ class AccessibilityQueryTest {
         assertEquals(AccessibilityReadResult.Success(5000), nodes.result(5000))
         assertEquals(ReadRejection.BUDGET_NODES, nodes.visit(0))
         assertEquals(AccessibilityReadResult.Partial(5000, ReadRejection.BUDGET_NODES), nodes.result(5000))
+        assertEquals(AccessibilityReadResult.Partial(5000, ReadRejection.BUDGET_NODES,
+            queryStage = "TREE_TRAVERSAL"), nodes.result(5000, QueryStage.TREE_TRAVERSAL))
 
         val depth = ReadBudget.fullTree { now }
         assertNull(depth.visit(63))

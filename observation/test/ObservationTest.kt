@@ -4107,7 +4107,14 @@ class ObservationTest {
                 assertNull(busy.association.get(5, TimeUnit.SECONDS).incidentId)
                 assertEquals(0L, nodes.get())
                 assertEquals(0L, screenshots.get())
+                val stage = when (reason) {
+                    "PLATFORM_ERROR" -> "PLATFORM_CALL".takeIf { kind == "PAGE_UNAVAILABLE" }
+                    "QUERY_SLOT_BLOCKED_AFTER_DEADLINE" -> "TIMED_OUT_SLOT_OCCUPIED"
+                    else -> null
+                }
+                val readBoundary = "INITIAL_WINDOW".takeIf { stage != null }
                 val actual = observation.submit(ordinary.copy(eventType = kind, reason = reason,
+                    stage = stage, attributes = readBoundary?.let { mapOf("page_read_boundary" to it) }.orEmpty(),
                     result = ObservationResult.FAILURE, faultClass = ObservationFailureClass.UNKNOWN),
                     ObservationFaultRequest(System.nanoTime()) {
                         screenshots.incrementAndGet()
@@ -4141,6 +4148,8 @@ class ObservationTest {
                         val events = archiveLines(zip).map(ObservationCodec::decode)
                         val fault = events.single { it.eventId == actual.eventId }
                         assertEquals(reason, fault.reason)
+                        assertEquals(stage, fault.stage)
+                        assertEquals(readBoundary, fault.attributes["page_read_boundary"])
                         assertEquals(ObservationNature.FAULT, fault.nature)
                         assertEquals(incident, fault.incident?.incidentId)
                         assertEquals(2, events.count { it.eventType == "PAGE_FAULT_SCENE" &&

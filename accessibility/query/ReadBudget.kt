@@ -184,9 +184,10 @@ internal class ReadBudget(
         return null
     }
 
-    fun <T> result(value: T): AccessibilityReadResult<T> {
+    fun <T> result(value: T, partialStage: QueryStage? = null): AccessibilityReadResult<T> {
         timeAvailable()
-        return reason?.let { AccessibilityReadResult.Partial(value, it) } ?: AccessibilityReadResult.Success(value)
+        return reason?.let { AccessibilityReadResult.Partial(value, it, queryStage = partialStage?.name) }
+            ?: AccessibilityReadResult.Success(value)
     }
 
     companion object {

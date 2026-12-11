@@ -174,7 +174,9 @@ class PublicRuntimeImpl(
         waitLimitMs: Long? = null,
         unknownEvent: NormalizedAccessibilityEvent? = null,
         gestureRequest: GestureIntentRequest? = null,
-        gestureResult: GestureResult? = null
+        gestureResult: GestureResult? = null,
+        queryStage: String? = null,
+        pageReadBoundary: String? = null
     ) {
         val sink = observationSink ?: return
         runCatching {
@@ -276,7 +278,8 @@ class PublicRuntimeImpl(
                     gestureStatus = gestureResult?.status,
                     gestureReason = gestureResult?.reason?.takeIf { it.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,95}")) },
                     generatedGestureStart = gestureResult?.generatedStart,
-                    generatedGestureEnd = gestureResult?.generatedEnd
+                    generatedGestureEnd = gestureResult?.generatedEnd,
+                    queryStage = queryStage, pageReadBoundary = pageReadBoundary
                 )
             )
         }
@@ -981,7 +984,7 @@ class PublicRuntimeImpl(
                     partialReason = ReadRejection.STALE,
                     windowRevisionAtDeliveryCheck = now.windowRevision
                 ),
-                ReadRejection.STALE
+                ReadRejection.STALE, queryStage = "PAGE_DELIVERY_CONTENT_CHANGED"
             )
         }
         // Scope/topology loss, explicit invalidation, replacement, and failed
@@ -1030,23 +1033,26 @@ class PublicRuntimeImpl(
                 status to Triple(evidenceEpoch, needsPageTextLocked(), subscription != null)
             }
 
-            fun reject(failure: AccessibilityReadResult.Rejected): AccessibilityReadResult.Rejected {
+            fun reject(failure: AccessibilityReadResult.Rejected, boundary: String): AccessibilityReadResult.Rejected {
                 reportUnavailable(expected, failure.reason, capture.first,
-                    failure.queryBlockedScope?.takeIf { queryBlockedInScope(it, before) })
+                    failure.queryBlockedScope?.takeIf { queryBlockedInScope(it, before) },
+                    queryStage = failure.queryStage, pageReadBoundary = boundary)
                 return failure
             }
-            fun reject(reason: ReadRejection) = reject(AccessibilityReadResult.Rejected(reason))
-            before.rejection()?.let { return reject(it) }
-            if (!capture.third) return reject(ReadRejection.BUSY)
+            fun reject(reason: ReadRejection, boundary: String) =
+                reject(AccessibilityReadResult.Rejected(reason), boundary)
+            before.rejection()?.let { return reject(it, "CAPTURE_ADMISSION") }
+            if (!capture.third) return reject(ReadRejection.BUSY, "CAPTURE_ADMISSION")
             val windowRead = accessibility.activeWindow()
             recordIndicatorWindow(expected, before, windowRead)
             val window = when (val read = windowRead) {
                 is AccessibilityReadResult.Success -> read.value
-                is AccessibilityReadResult.Partial -> return reject(read.reason)
-                is AccessibilityReadResult.Rejected -> return reject(read)
+                is AccessibilityReadResult.Partial -> return reject(
+                    AccessibilityReadResult.Rejected(read.reason, queryStage = read.queryStage), "INITIAL_WINDOW")
+                is AccessibilityReadResult.Rejected -> return reject(read, "INITIAL_WINDOW")
             }
             if (window.packageName != before.target?.packageName || !window.isActive)
-                return reject(ReadRejection.NOT_TARGET)
+                return reject(ReadRejection.NOT_TARGET, "INITIAL_WINDOW")
             // An actual different window is positive invalidation evidence, even if its
             // notification has not arrived. A local read failure must not preserve that old page.
             val nodeScope = synchronized(lock) {
@@ -1065,7 +1071,7 @@ class PublicRuntimeImpl(
             val nodes = when (nodeRead) {
                 is AccessibilityReadResult.Success -> nodeRead.value
                 is AccessibilityReadResult.Partial -> nodeRead.value
-                is AccessibilityReadResult.Rejected -> return reject(nodeRead)
+                is AccessibilityReadResult.Rejected -> return reject(nodeRead, "NODE_SNAPSHOT")
             }
             val nodePartial = (nodeRead as? AccessibilityReadResult.Partial)?.reason
                 ?: ReadRejection.BUDGET_EXCEEDED.takeIf { nodes.truncated }
@@ -1087,7 +1093,8 @@ class PublicRuntimeImpl(
                             page = null
                             return@synchronized AccessibilityReadResult.Rejected(ReadRejection.STALE)
                         }
-                        return@synchronized AccessibilityReadResult.Rejected(afterWindow.reason)
+                        return@synchronized AccessibilityReadResult.Rejected(afterWindow.reason,
+                            queryStage = afterWindow.queryStage)
                     }
                     is AccessibilityReadResult.Success -> if (afterWindow.value != window) {
                         page = null
@@ -1100,6 +1107,11 @@ class PublicRuntimeImpl(
                 val partial = nodePartial ?: ReadRejection.STALE.takeIf {
                     after.windowRevision != nodeScope.windowRevision
                 }
+                val partialStage = if (nodePartial != null)
+                    (nodeRead as? AccessibilityReadResult.Partial)?.queryStage
+                else "PAGE_CAPTURE_CONTENT_CHANGED".takeIf { partial != null }
+                val partialBoundary = if (nodePartial != null) "NODE_SNAPSHOT"
+                    else "FINAL_PAGE_CHECK".takeIf { partial != null }
                 // An operation may have acquired the existing evidence while this read was in flight.
                 // Do not publish a page sampled across an unresolved physical write interval.
                 if (editorInFlight || pendingAction?.reported == false)
@@ -1113,15 +1125,18 @@ class PublicRuntimeImpl(
                     // This uses the same immutable evidence returned to the caller.
                     factLocked(RuntimeFactKind.PAGE_SNAPSHOT,
                         if (partial == null) RuntimeFactOutcome.SUCCESS else RuntimeFactOutcome.UNKNOWN,
-                        reason = partial?.name, evidence = it)
+                        reason = partial?.name, evidence = it,
+                        queryStage = partialStage, pageReadBoundary = partialBoundary)
                 }
                 if (partial == null) AccessibilityReadResult.Success(next)
-                else AccessibilityReadResult.Partial(next, partial)
+                else AccessibilityReadResult.Partial(next, partial, queryStage = partialStage)
             }
             return when (result) {
-                is AccessibilityReadResult.Rejected -> reject(result)
+                is AccessibilityReadResult.Rejected -> reject(result, "FINAL_PAGE_CHECK")
                 is AccessibilityReadResult.Partial -> {
-                    reportUnavailable(expected, result.reason, capture.first)
+                    reportUnavailable(expected, result.reason, capture.first,
+                        queryStage = result.queryStage,
+                        pageReadBoundary = if (nodePartial != null) "NODE_SNAPSHOT" else "FINAL_PAGE_CHECK")
                     synchronized(lock) { validatePartialDeliveryLocked(inFlight, result) }
                 }
                 is AccessibilityReadResult.Success -> {
@@ -1173,7 +1188,7 @@ class PublicRuntimeImpl(
                         partialReason = ReadRejection.STALE,
                         windowRevisionAtDeliveryCheck = now.windowRevision
                     ),
-                    ReadRejection.STALE
+                    ReadRejection.STALE, queryStage = "PAGE_CANDIDATE_CONTENT_CHANGED"
                 )
             }
             return AccessibilityReadResult.Rejected(ReadRejection.STALE)
@@ -1326,7 +1341,9 @@ class PublicRuntimeImpl(
         expected: RuntimeGeneration,
         reason: ReadRejection,
         epoch: Long? = null,
-        queryBlockedScope: AccessibilityStatus? = null
+        queryBlockedScope: AccessibilityStatus? = null,
+        queryStage: String? = null,
+        pageReadBoundary: String? = null
     ) {
         val recipients = synchronized(lock) {
             if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
@@ -1361,7 +1378,8 @@ class PublicRuntimeImpl(
                 RuntimeFactKind.PAGE_UNAVAILABLE,
                 if (platformFault) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN,
                 if (queryFault) "QUERY_SLOT_BLOCKED_AFTER_DEADLINE" else reason.name,
-                evidence = null, missing = platformFault, faultConfirmed = platformFault
+                evidence = null, missing = platformFault, faultConfirmed = platformFault,
+                queryStage = queryStage, pageReadBoundary = pageReadBoundary
             )
             if (repeated) return
             recipientsLocked()
