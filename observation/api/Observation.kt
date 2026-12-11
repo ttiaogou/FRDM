@@ -170,7 +170,31 @@ data class ObservationFaultScene(
     val priorNodes: (() -> ObservationFaultNode)? = null,
     val nodeCapturedLive: Boolean = false,
     val nodeStage: String? = null
-)
+) {
+    /** Select historical evidence for a screenshot using only the actual platform
+     * proof and the producer's immutable prior snapshot. Never query a new tree
+     * or use revision agreement as a capture or persistence gate. */
+    fun withPriorSnapshot(
+        sourceEventType: String?,
+        priorWindowId: Int?,
+        priorPageVersion: Long?,
+        priorRevision: Long?,
+        priorCapturedAtMillis: Long?,
+        priorPartialReason: String?,
+        prior: (() -> ObservationFaultNode)?
+    ): ObservationFaultScene {
+        val exact = prior != null && pageVersion == priorPageVersion &&
+            windowId == priorWindowId && capturedRevision == priorRevision &&
+            finishedRevision == priorRevision
+        return copy(
+            nodes = prior.takeIf { exact },
+            nodeReason = if (exact) priorPartialReason else "NO_EXACT_PRIOR_NODE",
+            nodePartial = exact && priorPartialReason != null,
+            nodeCapturedElapsedMillis = priorCapturedAtMillis.takeIf { exact },
+            priorNodes = prior.takeIf { !exact && sourceEventType == "UNKNOWN_EVENT" }
+        )
+    }
+}
 
 /** The trigger carries its actual time and, when needed, the exact screenshot context.
  * Current nodes always use the installed independent reader. */

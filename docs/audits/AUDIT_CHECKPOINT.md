@@ -1,11 +1,19 @@
 # Main 检查点
 
-## C2-01｜三组现场取证触发条件收归观测（候选 CI_PENDING / 设备 NOT_RUN）
+## C2-02｜权威平台能力、历史与实时证据边界（候选 CI_PENDING / 设备 NOT_RUN）
+
+- 授权分支 obs/semantic-isolation-20261211，基线 be66baa473afd0c7938657e72e46a05852c6cb70，C2-01 CI48780866638 completed/success，架构、全模块登记回归、真实编译边界、双APK构建及配对发布通过，CodeQL skipped。Gradle555/Python49，C2-01三组原触发条件迁移验证闭合。Main仍42a6b3c7，全部阶段后统一整合冲突；AGENTS及00/01/02/03/11/12/13/14/15、架构治理与业务保护规则已实读。
+- 实际正反链：FreedomApplication.installSceneSource及原context闭包→accessibility/api/AccessibilityTypes.kt readFaultScreenshot/readFaultNodes→唯一WindowQuery/ScreenshotCapture及原独立故障槽。平台授权/连接/初始化/配置及目标选择、真实前后scope、唯一实际截图回调/硬件buffer/bitmap裁剪和释放、节点唯一遍历/不可变快照均属原平台，未发现需在本批重建的能力。故障读取不要求业务写权或历史窗口准入，不因页面版本变化拒绝有效当前目标；节点部分成功保留真实已核实子树，实际授权失效仍拒绝。原RuntimePageObservationTest四项平台读取及AccessiblityQueryTest scope/purpose回归实际CI通过。平台源码、权限、线程/槽、业务动作均未修改。
+- App两个toObservationScene保留实际类型适配及资源移交：原节点Success/Partial/Rejected原因、节点partial/live及实际时刻；截图原成功图像交给ObservationFaultImage并绑定原close，转换异常关闭成功图像、partial原值关闭（真实ScreenshotCapture只产Success/Rejected），原失败原因/阶段/错误码/时间/窗口来源不变。宿主唯一残余观测专属判断（exact prior及retainPrior）迁至现有ObservationFaultScene.withPriorSnapshot：只消费平台已证明pageVersion、实际window/revision及原不可变prior事实；精确匹配仅供既有脱敏、partial标记保留，不匹配时UNKNOWN保留独立priorNodes，否则不附加；无新查询、无双证据一致性门禁、无新增状态或写入口。不把旧树标成实时，不改变原事件身份。原captureScene中的独立读/加工/拒收/关联/图像finally关闭、忙时原释放均保持不变。
+- B05仅在现有ObservationTest新增 priorSnapshotSelectionPreservesExactMaskAndSeparateHistoricalEvidence，验证精确历史、部分树、窗口/页面/起止revision不匹配、无历史、非UNKNOWN不附加历史、真实截图字段不变及懒转换，原unknownEventPreservesPriorNodesIndependentlyOfWaitAndFault改走实际迁移方法且原所有断言保留，真实submit及历史/实时附件关联路径继续保护。Gradle555→556，Python49不变。旧宿主exact/retainPrior条件物理删除，无新生产文件/管理器/线程/队列/重试/补偿；C2-01策略及原普通PAGE_SNAPSHOT路径未改。
+- 无完整本地Android构建，继续授权远端CI。真实Android位图/硬件buffer生命周期未在当前设备复验，现有源码审计和自动化不能冒充真机；C2-03需汇总实际CI及原独立取证/部分成功/忙时/拒收/历史真实性回归后核销D01。MAIN-OBS-001保持未核销，C3—C6及最终物理反证未完成。
+
+## C2-01｜三组现场取证触发条件收归观测（CI48780866638 PASS / 设备 NOT_RUN）
 
 - 授权分支 obs/semantic-isolation-20261211，基线 3e3a1043e2c76b2520d17d0ff24c1fcb799d03e8，C1-04 CI48779459657 completed/success，架构、全模块登记回归、真实编译边界、双APK构建及配对发布通过，CodeQL skipped。Gradle554/Python49，C1共性八项迁移验收闭合；OCR专属、C2取证、C3源锁与字段、C4载体、C5/C6保持原批次，未核销MAIN-OBS-001。Main仍42a6b3c7，用户明确全部阶段后统一整合冲突。AGENTS及00/01/02/03/11/12/13/14/15、架构治理与业务保护规则已实读。
 - M04/C2-01：FreedomApplication原OCR、输入终态、运行异常三处record.nature/事务/页面/事件种类触发条件全部删除。既有唯一Observation.submit增加可选源发生时刻参数（原事实、非取证命令），在原nodes独立分支后，按原性质判定，优先使用原明确ObservationFaultRequest上下文，否则仅在已有源时刻时由观测判断原三类范围：input.execution INPUT_RESULT非NORMAL；ocr.host非NORMAL且原transactionId非空；runtime.foundation ANOMALY且PAGE_ISSUE/ACTION_RESULT并有原transactionId/taskId/pageIdentity。Runtime fromRuntime的pageIdentity与原pageVersion空值等价，明确故障无上下文不擅自新增默认采集；其他事实、未带源时刻的原调用保持原行为。宿主仅传原时刻及原平台只读适配，明确context时刻/截图闭包优先，原历史树/普通PAGE_SNAPSHOT路径保持原样，D01三处旧条件物理移除候选。
 - 原observeScene及双独立实时无等待队列、captureScene先发起再普通事件接纳、Incident后关联、隐私与无伪造父事件、原容量/缺失/忙时合同均未改；不新增入口/模块/管理器/线程/队列/重试或业务准入。C2-02专门核对平台读取、历史树/截图身份与资源关闭等边界；C2-03全量专项验收后才核销D01，不提前宣称设备或物理删除通过。
-- B05仅在现有ObservationTest新增 sourceScenePolicyPreservesOriginalScopeAndExactContext，覆盖原输入/有无事务OCR/运行异常范围、正常/无关/无源上下文排除、原身份原时刻、两实际读取、明确截图上下文优先与真实关联；原declaredPageFaultUsesInstalledSceneSourceWithoutSecondCallerReader及两个sourceAnomaly组合改走迁移后的自动触发入口，原断言保留；原explicitAndUnknownCaptureAttemptsSurviveFullLogQueue保留明确故障与未知两场景，再增加迁移后自动异常满队列仍读场景。原源业务及全部门禁不删不弱化。Gradle554→555，Python49不变，CI_PENDING；无完整本地Android构建，继续授权原远端CI。下一批 C2-02，先核实本次CI。
+- B05仅在现有ObservationTest新增 sourceScenePolicyPreservesOriginalScopeAndExactContext，覆盖原输入/有无事务OCR/运行异常范围、正常/无关/无源上下文排除、原身份原时刻、两实际读取、明确截图上下文优先与真实关联；原declaredPageFaultUsesInstalledSceneSourceWithoutSecondCallerReader及两个sourceAnomaly组合改走迁移后的自动触发入口，原断言保留；原explicitAndUnknownCaptureAttemptsSurviveFullLogQueue保留明确故障与未知两场景，再增加迁移后自动异常满队列仍读场景。原源业务及全部门禁不删不弱化。Gradle554→555，Python49不变，CI48780866638实际通过；无完整本地Android构建，继续授权原远端CI。下一批 C2-02，先核实本次CI。
 
 ## C1-04｜八项迁移验收与共性旧实现退役（CI48779459657 PASS / 设备 NOT_RUN）
 

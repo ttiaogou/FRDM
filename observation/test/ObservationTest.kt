@@ -2673,6 +2673,67 @@ class ObservationTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun priorSnapshotSelectionPreservesExactMaskAndSeparateHistoricalEvidence() {
+        val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10)
+        val node = com.freedom.observation.api.ObservationFaultNode("android.view.View", null, bounds,
+            true, false, emptyList(), false, false, true, false, false, false, false,
+            null, null, null, null, text = "prior snapshot")
+        val reads = AtomicLong(0)
+        val prior = { reads.incrementAndGet(); node }
+        val screenshot = ObservationFaultScene(windowId = 3, windowBounds = bounds, pageVersion = 4,
+            screenshotReason = "PLATFORM_ERROR", captureDelayMillis = 2,
+            capturedRevision = 5, finishedRevision = 5)
+        fun select(scene: ObservationFaultScene, event: String = "UNKNOWN_EVENT",
+                   partial: String? = null) =
+            scene.withPriorSnapshot(event, 3, 4L, 5L, 17L, partial, prior)
+        val exact = select(screenshot)
+        assertSame(prior, exact.nodes)
+        assertNull(exact.priorNodes)
+        assertNull(exact.nodeReason)
+        assertFalse(exact.nodePartial)
+        assertFalse(exact.nodeCapturedLive)
+        assertEquals(17L, exact.nodeCapturedElapsedMillis)
+        val partial = select(screenshot, partial = "BUDGET_NODES")
+        assertSame(prior, partial.nodes)
+        assertNull(partial.priorNodes)
+        assertTrue(partial.nodePartial)
+        assertEquals("BUDGET_NODES", partial.nodeReason)
+        for (different in listOf(
+            screenshot.copy(windowId = 8),
+            screenshot.copy(pageVersion = 9),
+            screenshot.copy(pageVersion = null),
+            screenshot.copy(capturedRevision = 6),
+            screenshot.copy(finishedRevision = 6),
+            screenshot.copy(capturedRevision = null),
+            screenshot.copy(finishedRevision = null)
+        )) {
+            val historical = select(different, partial = "BUDGET_NODES")
+            assertNull(historical.nodes)
+            assertSame(prior, historical.priorNodes)
+            assertEquals("NO_EXACT_PRIOR_NODE", historical.nodeReason)
+            assertFalse(historical.nodePartial)
+            assertFalse(historical.nodeCapturedLive)
+            assertNull(historical.nodeCapturedElapsedMillis)
+            // The original screenshot is not rejected or relabelled to match
+            // the prior tree. All actual platform metadata is unchanged.
+            assertEquals(different, historical.copy(priorNodes = null, nodeReason = different.nodeReason))
+            for (event in listOf("PAGE_ISSUE", "PAGE_FAULT", "ACTION_RESULT")) {
+                val unrelated = select(different, event)
+                assertNull(unrelated.nodes)
+                assertNull(unrelated.priorNodes)
+                assertEquals("NO_EXACT_PRIOR_NODE", unrelated.nodeReason)
+            }
+        }
+        val absent = screenshot.withPriorSnapshot("UNKNOWN_EVENT", null, null, null, null, null, null)
+        assertNull(absent.nodes)
+        assertNull(absent.priorNodes)
+        assertEquals("NO_EXACT_PRIOR_NODE", absent.nodeReason)
+        assertEquals(0L, reads.get())
+        assertSame(node, exact.nodes!!.invoke())
+        assertSame(node, select(screenshot.copy(pageVersion = null)).priorNodes!!.invoke())
+        assertEquals(2L, reads.get())
+    }
+
     @Test fun unknownEventPreservesPriorNodesIndependentlyOfWaitAndFault() {
         val root = Files.createTempDirectory("obs-unknown-scene").toFile()
         val observation = Observation(root, ObservationPipeline.SystemClock)
@@ -2702,8 +2763,8 @@ class ObservationTest {
             val accepted = observation.submit(event, ObservationFaultRequest(System.nanoTime()) {
                 captures.incrementAndGet()
                 ObservationFaultScene(windowId = 3, windowBounds = bounds, pageVersion = null,
-                    nodeReason = "NO_EXACT_PRIOR_NODE", screenshotReason = "PLATFORM_ERROR",
-                    capturedRevision = 6, finishedRevision = 6, priorNodes = { prior })
+                    screenshotReason = "PLATFORM_ERROR", capturedRevision = 6, finishedRevision = 6)
+                    .withPriorSnapshot(event.eventType, 3, 4L, 5L, 1L, null) { prior }
             }) as ObservationSubmission.Accepted
             assertNull(accepted.association.join().incidentId)
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)

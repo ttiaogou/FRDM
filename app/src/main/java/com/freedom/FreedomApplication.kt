@@ -318,8 +318,7 @@ class FreedomApplication : Application() {
             source.submit(record, fact.faultContext?.let { context ->
                 ObservationFaultRequest(context.occurredAtNanos) {
                     platform.readFaultScreenshot(context)
-                        .toObservationScene(fact.pageSnapshot,
-                            retainPrior = fact.kind == RuntimeFactKind.UNKNOWN_EVENT)
+                        .toObservationScene(fact.pageSnapshot, fact.kind.name)
                 }
             },
                 occurredAtNanos = occurredAt,
@@ -412,24 +411,16 @@ private fun AccessibilityFaultNodes.toObservationScene(): ObservationFaultScene 
 }
 
 private fun AccessibilityFaultScreenshot.toObservationScene(
-    prior: PageSnapshot?, retainPrior: Boolean = false
+    prior: PageSnapshot?, sourceEventType: String? = null
 ): ObservationFaultScene {
     val imageResult = screenshot
     val image = (imageResult as? AccessibilityReadResult.Success)?.value
     val partial = (imageResult as? AccessibilityReadResult.Partial)?.value
     try {
-        // Only an already observed tree from the exact proven screenshot revision
-        // may contribute field masking. Never substitute a newer or unrelated query.
-        val exact = prior?.takeIf {
-            pageVersion == it.version && window?.windowId == it.window.windowId &&
-                capturedRevision == it.windowRevision && finishedRevision == it.windowRevision
-        }
         val rejected = imageResult as? AccessibilityReadResult.Rejected
         return ObservationFaultScene(
             windowId = window?.windowId, windowBounds = window?.bounds?.toObservationBounds(),
-            pageVersion = pageVersion, nodes = exact?.let { snapshot -> { snapshot.nodes.toObservationNode() } },
-            nodeReason = exact?.partialReason?.name ?: if (exact == null) "NO_EXACT_PRIOR_NODE" else null,
-            nodePartial = exact?.partialReason != null,
+            pageVersion = pageVersion,
             image = image?.let { ObservationFaultImage(it.bitmap, it.bounds.toObservationBounds(), it::close) },
             screenshotReason = rejected?.reason?.name
                 ?: (imageResult as? AccessibilityReadResult.Partial)?.reason?.name,
@@ -439,9 +430,15 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
             capturedRevision = capturedRevision,
             finishedRevision = finishedRevision,
             screenshotWindowIsolated = image?.windowIsolated,
-            nodeCapturedElapsedMillis = exact?.capturedAtMillis,
-            screenshotUptimeMillis = image?.frameUptimeMillis,
-            priorNodes = prior?.takeIf { retainPrior && exact == null }?.let { snapshot -> { snapshot.nodes.toObservationNode() } }
+            screenshotUptimeMillis = image?.frameUptimeMillis
+        ).withPriorSnapshot(
+            sourceEventType = sourceEventType,
+            priorWindowId = prior?.window?.windowId,
+            priorPageVersion = prior?.version,
+            priorRevision = prior?.windowRevision,
+            priorCapturedAtMillis = prior?.capturedAtMillis,
+            priorPartialReason = prior?.partialReason?.name,
+            prior = prior?.let { snapshot -> { snapshot.nodes.toObservationNode() } }
         )
     } catch (failure: Throwable) {
         image?.close()
