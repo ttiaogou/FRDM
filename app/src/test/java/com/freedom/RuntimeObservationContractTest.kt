@@ -11,6 +11,7 @@ import org.junit.Test
 import java.io.File
 import java.lang.reflect.Proxy
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -20,6 +21,15 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** The app is the existing composition boundary; neither library depends on the other. */
 class RuntimeObservationContractTest {
+    private fun assertValidated(submission: ObservationSubmission) {
+        val accepted = submission as ObservationSubmission.Accepted
+        // The association completion is observer-internal, not a business API.
+        val field = accepted.javaClass.getDeclaredField("association").apply { isAccessible = true }
+        val completion = (field.get(accepted) as CompletableFuture<*>).get(5, TimeUnit.SECONDS)
+        val rejection = checkNotNull(completion).javaClass.getDeclaredField("rejection").apply { isAccessible = true }
+        assertNull(rejection.get(completion))
+    }
+
     @Test fun runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation() {
         val root = Files.createTempDirectory("runtime-observation-authority").toFile()
         // Isolated instance of the same production constructor used by forProcess;
@@ -83,7 +93,7 @@ class RuntimeObservationContractTest {
                         generation = fact.generation, taskId = fact.taskId, transactionId = fact.transactionId),
                     emptyMap(), fact.faultConfirmed, fact.gestureStatus?.name)
                 mapped.add(record)
-                receipts.add(fact to observation.submit(record))
+                receipts.add(fact to observation.submit(record, runtimeHandoff = true))
             }
         }
         runtime.register(object : RuntimeBusiness {
@@ -127,6 +137,7 @@ class RuntimeObservationContractTest {
             assertEquals(firstGeneration, oldFault.first.generation)
             assertEquals(firstGeneration, stop.first.generation)
             assertTrue(listOf(oldFault, stop, next).all { it.second is ObservationSubmission.Accepted })
+            listOf(oldFault, stop, next).forEach { assertValidated(it.second) }
             val failedRecord = mapped.single {
                 it.eventType == "PAGE_UNAVAILABLE" && it.faultClass != null &&
                     it.correlation.generation == firstGeneration
@@ -220,7 +231,7 @@ class RuntimeObservationContractTest {
                     result, reason = fact.reason,
                     correlation = ObservationCorrelation(runId = "run-" + fact.generation,
                         generation = fact.generation, taskId = fact.taskId, transactionId = fact.transactionId),
-                    nonSensitiveContentConfirmed = true)))
+                    nonSensitiveContentConfirmed = true), runtimeHandoff = true))
             }
         }
         val oldLease = AtomicReference<OperationLease>()
@@ -312,6 +323,7 @@ class RuntimeObservationContractTest {
             assertEquals(replacement.generation.value, admission.first.generation)
             assertEquals(admission.first.transactionId, execution.first.transactionId)
             assertTrue(listOf(withdrawn, admission, execution).all { it.second is ObservationSubmission.Accepted })
+            listOf(stop, next, withdrawn, admission, execution).forEach { assertValidated(it.second) }
             assertTrue((withdrawn.second as ObservationSubmission.Accepted).sequence <
                 (admission.second as ObservationSubmission.Accepted).sequence)
             assertTrue((admission.second as ObservationSubmission.Accepted).sequence <
@@ -396,7 +408,8 @@ class RuntimeObservationContractTest {
                             }
                     })
                 } else record
-                receipts.add(fact to observation.submit(reported, occurredAtNanos = System.nanoTime()))
+                receipts.add(fact to observation.submit(reported, occurredAtNanos = System.nanoTime(),
+                    runtimeHandoff = true))
             }
         }
         assertTrue(runtime.register(object : RuntimeBusiness {
@@ -471,6 +484,7 @@ class RuntimeObservationContractTest {
             assertEquals(admission.first.transactionId, execution.first.transactionId)
             val ordered = listOf(report, stop, withdrawn, next, admission, execution)
             assertTrue(ordered.all { it.second is ObservationSubmission.Accepted })
+            ordered.forEach { assertValidated(it.second) }
             val sequences = ordered.map { (it.second as ObservationSubmission.Accepted).sequence }
             assertTrue("Original source causality must remain ordered", sequences.zipWithNext().all { it.first < it.second })
             assertTrue("Stop/restart must not await the runtime's own observation validation",

@@ -257,7 +257,7 @@ class FreedomApplication : Application() {
                 // The snapshot is immutable. Conversion and privacy encoding run on the
                 // independent node writer, not under the runtime authority lock.
                 { snapshot.nodes.toObservationNode() }
-            })
+            }, runtimeHandoff = true)
         }
         AccessibilityAccess.installDiagnosticSink { fact ->
             val source = observation ?: return@installDiagnosticSink

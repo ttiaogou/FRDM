@@ -1748,6 +1748,131 @@ class ObservationTest {
     }
 
     /** Regression target: a source's stop fact must not wait for another event's admission work. */
+    @Test fun runtimeHandoffRetainsOriginalCapacityAndWaitLifecycleDuringValidation() {
+        val root = Files.createTempDirectory("obs-runtime-handoff").toFile()
+        val pipeline = ObservationPipeline(root, FakeClock(), 2, 1, true)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val once = java.util.concurrent.atomic.AtomicBoolean(true)
+        val leaf = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
+            transactionId = "leaf-1")
+        val request = leaf.copy(requestId = "wait-1")
+        fun fact(kind: String, owner: ObservationCorrelation, outcome: String = "SUCCESS",
+                 reason: String? = null, fields: Map<String, String> = emptyMap(),
+                 waitObject: String? = null) = ObservationRecord.fromRuntime(
+            kind, outcome, reason, owner, fields, false, null, waitObject = waitObject)
+        fun handoff(record: ObservationRecord) = pipeline.submit(record, runtimeHandoff = true)
+        fun validated(receipt: ObservationSubmission.Accepted) {
+            assertNull(receipt.association.get(5, TimeUnit.SECONDS).rejection)
+        }
+        try {
+            val admitted = handoff(fact("ADMISSION", leaf)) as ObservationSubmission.Accepted
+            validated(admitted)
+            val wait = fact("WAIT_STARTED", request, "UNKNOWN", "WAITING", waitObject = "AI_GENERATION")
+            val attributes = wait.attributes
+            val stalled = wait.copy(attributes = object : Map<String, String> by attributes {
+                override val entries: Set<Map.Entry<String, String>>
+                    get() {
+                        if (Thread.currentThread().stackTrace.any {
+                                it.className.endsWith(".ObservationCodec") && it.methodName == "validate"
+                            } && once.compareAndSet(true, false)) {
+                            entered.countDown()
+                            check(release.await(15, TimeUnit.SECONDS))
+                        }
+                        return attributes.entries
+                    }
+            })
+            val waiting = handoff(stalled) as ObservationSubmission.Accepted
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(waiting.association.isDone)
+            assertTrue(pipeline.recent(0, 256).none { it.eventId == waiting.eventId })
+            val first = handoff(fact("EXECUTION_STARTED", leaf.copy(requestId = "step-1"),
+                "UNKNOWN", "DRIVER_INVOCATION_STARTED")) as ObservationSubmission.Accepted
+            val second = handoff(fact("EXECUTION_STARTED", leaf.copy(requestId = "step-2"),
+                "UNKNOWN", "DRIVER_INVOCATION_STARTED")) as ObservationSubmission.Accepted
+            val ended = handoff(fact("WAIT_ENDED", request, reason = "RESULT_RECEIVED"))
+            assertEquals(ObservationRejectReason.QUEUE_FULL, (ended as ObservationSubmission.Rejected).reason)
+            val unknown = handoff(fact("UNKNOWN_EVENT", leaf, "UNKNOWN", "INVALIDATION_ONLY",
+                mapOf("event_origin" to "UNKNOWN"))) as ObservationSubmission.Accepted
+            assertEquals(3, pipeline.stats().queueDepth)
+            assertEquals(1L, pipeline.stats().queueDrops)
+            assertEquals(4, pipeline.stats().eventQueueCapacity)
+            assertTrue(listOf(admitted, waiting, first, second, unknown).map { it.sequence }
+                .zipWithNext().all { it.first < it.second })
+            release.countDown()
+            listOf(waiting, first, second, unknown).forEach(::validated)
+            val actual = pipeline.recent(0, 256).single { it.eventId == unknown.eventId }
+            assertNull(actual.attributes["observed_object"])
+            assertNull(actual.attributes["observed_elapsed_ms"])
+            assertEquals(ObservationNature.UNKNOWN, actual.nature)
+            assertNull(actual.incident)
+            val unsafeWait = handoff(fact("WAIT_STARTED", leaf.copy(requestId = "unsafe-wait"),
+                "UNKNOWN", "WAITING", waitObject = "4155550123"))
+            assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                (unsafeWait as ObservationSubmission.Rejected).reason)
+            val noUnsafeContext = handoff(fact("UNKNOWN_EVENT", leaf, "UNKNOWN", "INVALIDATION_ONLY",
+                mapOf("event_origin" to "UNKNOWN"))) as ObservationSubmission.Accepted
+            validated(noUnsafeContext)
+            assertNull(pipeline.recent(0, 256).single { it.eventId == noUnsafeContext.eventId }
+                .attributes["observed_object"])
+            val rejected = handoff(fact("PAGE_ISSUE", leaf, "UNKNOWN", "BEFORE_INPUT_UNAVAILABLE",
+                mapOf("message_body" to "synthetic-private-value"))) as ObservationSubmission.Accepted
+            assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                rejected.association.get(5, TimeUnit.SECONDS).rejection)
+            assertTrue(pipeline.recent(0, 256).none { it.eventId == rejected.eventId })
+            assertEquals(2L, pipeline.stats().invalidInputs)
+            val next = handoff(fact("STOPPED", leaf, reason = "USER_STOP")) as ObservationSubmission.Accepted
+            validated(next)
+            assertTrue(next.sequence > rejected.sequence)
+        } finally {
+            release.countDown()
+            pipeline.close()
+            assertTrue(pipeline.awaitTermination(5000))
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun runtimeHandoffRejectsUnvalidatedNodeBeforeEncoding() {
+        val root = Files.createTempDirectory("obs-runtime-node-handoff").toFile()
+        val observation = Observation(root, FakeClock())
+        val reads = AtomicLong()
+        val scope = ObservationCorrelation(runId = "run-1", generation = 1,
+            pageIdentity = "page-1", windowIdentity = "window-3")
+        val valid = ObservationRecord.fromRuntime("PAGE_SNAPSHOT", "SUCCESS", null, scope,
+            mapOf("window_revision" to "1"), false, null)
+        fun node(): com.freedom.observation.api.ObservationFaultNode {
+            reads.incrementAndGet()
+            return com.freedom.observation.api.ObservationFaultNode(
+                "android.view.View", null, com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10),
+                true, false, emptyList(), false, false, true, false, false, false, false,
+                null, null, null, null, text = "valid node")
+        }
+        try {
+            val invalid = observation.submit(valid.copy(attributes = mapOf(
+                "message_body" to "synthetic-private-value")), nodes = ::node,
+                runtimeHandoff = true) as ObservationSubmission.Accepted
+            assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                invalid.association.get(5, TimeUnit.SECONDS).rejection)
+            assertEquals(0L, reads.get())
+            assertTrue(observation.recent().none { it.eventId == invalid.eventId })
+            val accepted = observation.submit(valid, nodes = ::node, runtimeHandoff = true)
+                as ObservationSubmission.Accepted
+            assertNull(accepted.association.get(5, TimeUnit.SECONDS).rejection)
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            val event = observation.recent().single { it.eventId == accepted.eventId }
+            assertEquals(scope, event.correlation)
+            assertEquals(1L, reads.get())
+            assertEquals(AttachmentAvailability.AVAILABLE, event.attachments.single().availability)
+            assertEquals(1L, observation.stats().invalidInputs)
+            assertTrue(observation.recent().none { it.eventId == invalid.eventId })
+        } finally {
+            observation.close()
+            observation.awaitTermination()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun sourceSubmissionDoesNotWaitForOccupiedEventAdmission() {
         val root = Files.createTempDirectory("obs-source-admission-isolation").toFile()
         val blockNext = AtomicLong(0L)

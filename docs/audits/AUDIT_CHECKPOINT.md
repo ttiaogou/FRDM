@@ -1,6 +1,14 @@
 # Main 检查点
 
-## C3-02｜M05/M06 同源事实接纳阻塞专项反证候选（CI_PENDING；不得当作修复）
+## C3-02｜M05/M06 经用户批准的既有接纳位交接改造（候选 CI_PENDING / 设备 NOT_RUN）
+
+- 专项分支 obs/semantic-isolation-20261211，基线 4b914f699d6cf78384b30be94e6ee5d783835606，Main仍42a6b3c7。CI48790538119 completed/failure，Group1及双APK构建通过，Groups2–3真实红在RuntimeObservationContractTest:476，原PAGE_ISSUE、停启、撤权、新执行与原序号在释放阻塞后均实际通过，非等待断言失败；未交付APK，用户确认“我批准施工”。本批重新实读AGENTS、00/01/02/03/04/11/12/13/14/15、架构/业务保护、V1.0第6节及治理四件套/台账。
+- 实际修复候选：原唯一Observation.submit增加显式runtimeHandoff参数，仅原宿主RuntimeFact接线选择；不改变运行层factLocked及原权威动作/调度/物理排空/源时刻/身份。现有ObservationPipeline.admit对运行事实只作有界固定形状、身份及真实等待生命周期校验，复用原waitLock并先于日志容量处置，原正常/重要/致命预留、去重、序号、终态预留、普通节点单最新及在途槽、现场原发生点两独立无积压通道不变。原完整ObservationCodec.validate/精确字节检查迁至已有事件resolvePending/节点writer，原字段拷贝冻结、原唯一队列和同一Pending/PendingNode承载，不新增线程、队列、容量、重试、补偿或外部模块依赖。
+- 经批准的契约差异：runtimeHandoff的Accepted表示原接纳位和序号已经真实取得而非最终通过完整校验；原association最终明确SENSITIVE_INPUT/INVALID_INPUT/INTERNAL_FAILURE，普通节点被原最新覆盖时真实SUPERSEDED，不误报队列满。延迟拒绝已占用接纳序号，accepted统计含已取得位置但随后拒绝的交接；invalidInputs等原有计数如实记录，未通过校验的pending不对timeline/Incident/归档发布；拒绝的闭环前缀仍由原退役逻辑保护，取证仍在源点发起并依据真实最终关联保留或独立留存。所有非runtimeHandoff源保留原同步精确拒绝、无效输入不占号的契约；测试无writer模式保持原立即校验，仅实际worker执行延迟路径。生产源记录由fromRuntime构建不可变字段，原队列事件值另外脱离；原writer在同一validate内比较原源字段与脱离快照，且对实际脱离值执行完整校验，避免改变源值后误校验他物。会生成后续等待/叶上下文的原wait及parent属性仍在真实源点经原隐私规则验证，普通校验未通过不暴露或生成敏感上下文。原16KiB有效性与敏感边界不放宽。
+- 保留已真实失败的同源测试及其原实际codec暂停、停启、新代、租约、顺序断言，三条app组合回归接入实际runtimeHandoff并增加原association最终无拒绝断言。B05新增runtimeHandoffRetainsOriginalCapacityAndWaitLifecycleDuringValidation、runtimeHandoffRejectsUnvalidatedNodeBeforeEncoding实际worker下正常容量/重要预留/WAIT_ENDED拒收仍清除等待、暂停期间未验证不可见、实际敏感字段最终拒绝不发布、危险等待对象在源点拒绝且不生成后续上下文及普通节点拒绝前不转换、有效节点实际保存；Gradle559→561/Python49。既有即时精确16KiB、原队列、取证、归档回归不降级。
+- 限制：本候选迁出已证实阻塞的完整校验及精确字节工作，运行权威点仍执行有界同步字段投影、源等待状态和真实队列位置分配/现场派发。不得宣称理论wait-free或所有锁耦合已消除；须待真实CI（包括原红测试）及后续同源满压、父子/动作排空、现场独立和拒绝终态证据完成再裁决M05/M06。D04原evidenceMissing及961断言保留待条件反证；C3-03/04、C4–C6和Main整合/最终物理反证未完成。无完整本地Android构建/真机，远端CI是实际候选门禁。
+
+## C3-02｜M05/M06 同源事实接纳阻塞专项反证（CI48790538119 FAIL；根因反证成立）
 
 - 专项分支 obs/semantic-isolation-20261211，固定基线 3849e60c514f8c809df2496710b35b8cfc4353b2，C3-02第二子步 CI48788243406 completed/success，M13/M14/M15已通过；Main仍42a6b3c7，所有阶段后统一整合。重新实读AGENTS、00/01/02/03/04/11/12/13/14/15、架构治理、业务回归保护、V1.0第6节及治理四件套/台账。
 - M05/M06实际源码：PublicRuntimeImpl:150 factLocked→:211 sink在原authority monitor内同步执行；reportPageFact:265–283持有同一锁调用factLocked，stop:384–397先等该锁且STOPPED事实先于running=false/clearOwnershipLocked。宿主实际fromRuntime→Observation.submit→ObservationPipeline.admit→ObservationCodec.validate、waitLock、源wall clock、字段detach、prepareAdmissionTextSizes、事件锁内序号/容量/重复/精确字节/终态预留。已通过的C3-01无关载荷复制与Incident阻塞不是同源事实仍占authority lock的证明。原同步接纳仍有可复现结构风险，未声称已证实设备故障或死锁。
