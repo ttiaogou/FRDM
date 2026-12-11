@@ -764,7 +764,12 @@ class RuntimePageObservationTest {
             runtime.installObservationSink { facts += it }
             runtime.register(object : RuntimeBusiness {
                 override val id = "local-work"
-                override fun admissionRejection(page: PageSnapshot): String? = null
+                // This fixture has no proof for a partial entrance. A missing
+                // page must exercise the admitted driver's non-page work path,
+                // not the newly supported positive partial-entrance path.
+                override fun admissionRejection(page: PageSnapshot): String? =
+                    if (page.partialReason != null) RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN
+                    else null
                 override fun execute(lease: OperationLease): Long? {
                     val original = first.get()
                     if (original == null) {
