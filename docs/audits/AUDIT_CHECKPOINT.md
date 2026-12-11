@@ -91,6 +91,8 @@
 
 - 2026-12-11 用户授权阶段性整合，暂停T02-A4-02后续。候选6ee4043d6a0d717c77441e19a3023681b93669fc CI48771087421 success，Main b32d76c668058a8ff4e7c9356e881538306cc28e CI48768627393 success，共同基线5e50058895187de3402cc553ba4262ae266146c0，候选领先39/落后18，双方21文件重叠。仅独立整合分支integration/run-page-evidence-20261211施工；原专项及Main不改。整合第1批实际冲突修复：合并原QueryAdmission观察/动作两通道与Main超时占用归因，在各既有lane以原BusinessQuery生命周期原位替换布尔占用，原生产端完成时限、物理占用释放、正常/中断/期限占用区分、截图/故障独立槽及节点字段/预算不变；AccessibilityReadResult/EditorOutcome保留Main queryBlockedScope，服务保留作用域校验及原内容变化只读部分结果，两边实际断言合并。测试登记无变化。仅阶段性保存，尚未完整整合运行层消费、UI/业务/导航等其他Main差异、架构规则、治理与测试登记，暂不执行完整CI或合入；非最终候选，真机NOT_RUN。A4-02剩余任务保持暂停。
 
+- 阶段性整合第2批运行层冲突（基线d964960b47585790a9ea5b186cdacd64d9f160db）：保留Main只读RunIndicator投影及原activeWindow复用、作用域失效等待、原启动停止反馈；与本专项完整/部分候选、共享交付、归属核查分离。原运行层接入queryBlockedScope的既有结构校验，保留页面/手势/输入超时占用故障分类、业务拒绝及物理安全；局部BUSY且已有当前页时不撤销原页，只有已证明的超时占用仍记录故障。原交接竞争未知或回调失败不能冒充排除或授权交接，故Main旧允许异常后仍交接的实现断言以更强安全契约替换，故障真实语义及无任务误关联保留；原结算回调失败/动作通道释放回调失败事实保留。Main旧内容修订等同真实作用域损失的测试改用真实拓扑变化，不否定本专项的只读事实/源端拒绝保留；原局部预算/普通BUSY不撤销仍当前页及源端失败返回均保留。Main新增8个运行层用例移入原A03/A04文件，尚需合并登记与全量CI，其他Main源码及测试尚待整合；本阶段仅保存，不合入Main。
+
 ## T01-C5｜联合回归及退役核查候选（CI_PENDING）
 
 - 基线 e832a18a3cf3e88cdb5bacab223f28686851273d，C4-03 CI48711898131 success：架构边界/测试源准入、全模块Gradle测试、实际测试登记结果、非法跨模块访问编译反证、app/OCR debug APK构建签名及上传全部通过；CodeQL skipped，设备NOT_RUN。Main 375b07c8d29fe64fb593ab5ac12ce1b4e8135f0c未改。与S05 aeac5c03相比T01累计7提交16个修改文件，无新增文件/模块/线程；回读ReadBudget/WindowQuery/Client、PageCapture/交付/acceptCompletePage及两业务、原测试/台账。生产旧PageObserver、handoffOnPage及旧业务目的页isPageCurrent依赖未在相关固定SHA源码发现；业务整树第二计时、等待者迟到重判已退役，轻量50ms、外层1500ms、故障树1500ms与共享4500ms保留。候选全仓反向扫描仍受工具上限限制，不冒充零遗漏。

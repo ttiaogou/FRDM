@@ -262,11 +262,15 @@ data class RuntimeFact(
     val generatedGestureEnd: Pair<Float, Float>? = null
 )
 
-/** User-facing run intent only. No business registration or action authority. */
+/** Presentation only; READY does not grant business admission or action authority. */
+enum class RunIndicator { STOPPED, WAITING, READY }
+
+/** User-facing run intent and read-only presentation. No business registration or action authority. */
 interface RuntimeControl {
     fun start(): RuntimeGeneration
     fun stop()
     fun isRunning(): Boolean
+    fun runIndicator(): RunIndicator
 }
 
 /** Current evidence for the authorized consumer, not action-channel availability.

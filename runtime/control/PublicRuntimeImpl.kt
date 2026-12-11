@@ -42,6 +42,8 @@ class PublicRuntimeImpl(
     private var capturing: PageCapture? = null
     private var generation = 0L
     private var running = false
+    // Display-only projection of existing active-window results; never consumed by execution.
+    @Volatile private var indicator = RunIndicator.STOPPED
     private var closed = false
     // Last accepted immutable observation. Current-use proof is evaluated separately.
     private var page: PageSnapshot? = null
@@ -387,6 +389,7 @@ class PublicRuntimeImpl(
             check(!closed) { "Runtime is closed" }
             if (!running) {
                 running = true
+                indicator = RunIndicator.WAITING
                 generation++
                 invalidateLocked()
                 clearOwnershipLocked()
@@ -404,6 +407,7 @@ class PublicRuntimeImpl(
     private fun stopLocked(reason: String) {
         if (running) factLocked(RuntimeFactKind.STOPPED, reason = reason)
         running = false
+        indicator = RunIndicator.STOPPED
         // Finish the logical wait, not the physical capture. Its original owner
         // alone releases the occupied slot after actual completion.
         capturing?.result?.complete(AccessibilityReadResult.Rejected(ReadRejection.STALE))
@@ -418,6 +422,25 @@ class PublicRuntimeImpl(
     }
 
     override fun isRunning() = synchronized(lock) { running }
+
+    override fun runIndicator(): RunIndicator = indicator
+
+    // Reuse the existing target-window query, independently of node completeness and leases.
+    private fun recordIndicatorWindow(
+        expected: RuntimeGeneration,
+        checked: AccessibilityStatus,
+        result: AccessibilityReadResult<WindowSnapshot>
+    ) = synchronized(lock) {
+        if (!currentRun(expected) || platform?.scope() != checked.scope() ||
+            platform?.windowTopologyRevision != checked.windowTopologyRevision) return@synchronized
+        indicator = when (result) {
+            is AccessibilityReadResult.Success -> if (result.value.isActive &&
+                result.value.packageName == checked.target?.packageName) RunIndicator.READY else RunIndicator.WAITING
+            is AccessibilityReadResult.Partial -> RunIndicator.WAITING
+            is AccessibilityReadResult.Rejected ->
+                if (result.reason == ReadRejection.BUSY) indicator else RunIndicator.WAITING
+        }
+    }
 
     fun register(business: RuntimeBusiness): Boolean =
         synchronized(lock) {
@@ -517,9 +540,19 @@ class PublicRuntimeImpl(
 
     private fun AccessibilityStatus.scope() = copy(windowRevision = 0L, windowTopologyRevision = 0L)
 
+    /** Match the query owner's detached structural fact to an existing authorization check.
+     * No platform read or new operation gate is performed to classify a busy result. */
+    private fun queryBlockedInScope(blocked: AccessibilityStatus?, checked: AccessibilityStatus): Boolean =
+        blocked != null && checked.rejection() == null &&
+            blocked == checked.scope().copy(authorization = AccessibilityAuthorization.UNKNOWN)
+
     /** Platform scope changes revoke old evidence/lease, ordinary page changes do not. */
     private fun reconcileLocked(now: AccessibilityStatus) {
         val previous = platform
+        if (running && (previous?.scope() != now.scope() || now.rejection() != null ||
+                previous?.windowTopologyRevision != now.windowTopologyRevision)) {
+            indicator = RunIndicator.WAITING
+        }
         if (previous?.scope() != now.scope() || now.rejection() != null) {
             capturing?.let { capture ->
                 // Do not cancel a new capture before it has sampled its scope.
@@ -599,6 +632,7 @@ class PublicRuntimeImpl(
                 clearOwnershipLocked()
                 unsubscribeLocked()
                 platform = null
+                indicator = RunIndicator.WAITING
             }
             reportUnavailable(expected, ReadRejection.PLATFORM_ERROR)
             ReadRejection.PLATFORM_ERROR
@@ -997,13 +1031,16 @@ class PublicRuntimeImpl(
             }
 
             fun reject(failure: AccessibilityReadResult.Rejected): AccessibilityReadResult.Rejected {
-                reportUnavailable(expected, failure.reason, capture.first)
+                reportUnavailable(expected, failure.reason, capture.first,
+                    failure.queryBlockedScope?.takeIf { queryBlockedInScope(it, before) })
                 return failure
             }
             fun reject(reason: ReadRejection) = reject(AccessibilityReadResult.Rejected(reason))
             before.rejection()?.let { return reject(it) }
             if (!capture.third) return reject(ReadRejection.BUSY)
-            val window = when (val read = accessibility.activeWindow()) {
+            val windowRead = accessibility.activeWindow()
+            recordIndicatorWindow(expected, before, windowRead)
+            val window = when (val read = windowRead) {
                 is AccessibilityReadResult.Success -> read.value
                 is AccessibilityReadResult.Partial -> return reject(read.reason)
                 is AccessibilityReadResult.Rejected -> return reject(read)
@@ -1033,6 +1070,7 @@ class PublicRuntimeImpl(
             val nodePartial = (nodeRead as? AccessibilityReadResult.Partial)?.reason
                 ?: ReadRejection.BUDGET_EXCEEDED.takeIf { nodes.truncated }
             val afterWindow = accessibility.activeWindow()
+            recordIndicatorWindow(expected, nodeScope, afterWindow)
             val result: AccessibilityReadResult<PageSnapshot> = synchronized(lock) {
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 val after = accessibility.status()
@@ -1193,7 +1231,8 @@ class PublicRuntimeImpl(
                 }
                 if (callbackFailed) {
                     factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
-                        stage, evidence = evidence, missing = true, faultConfirmed = true)
+                        stage, evidence = evidence, owner = null, taskId = null,
+                        missing = true, faultConfirmed = true)
                 } else {
                     factLocked(RuntimeFactKind.ADMISSION, RuntimeFactOutcome.UNKNOWN,
                         stage, evidence = evidence, owner = null, taskId = null)
@@ -1238,6 +1277,12 @@ class PublicRuntimeImpl(
                         ownershipFailureLocked() == null && reportEligibleLocked() && page == null
                     }
                 }
+            }.onFailure {
+                synchronized(lock) {
+                    factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                        "ROUND_OUTCOME_CALLBACK_FAILED", evidence = evidence, owner = owner,
+                        missing = true, faultConfirmed = true)
+                }
             }.getOrNull()
         } else null
 
@@ -1280,7 +1325,8 @@ class PublicRuntimeImpl(
     private fun reportUnavailable(
         expected: RuntimeGeneration,
         reason: ReadRejection,
-        epoch: Long? = null
+        epoch: Long? = null,
+        queryBlockedScope: AccessibilityStatus? = null
     ) {
         val recipients = synchronized(lock) {
             if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
@@ -1291,7 +1337,13 @@ class PublicRuntimeImpl(
             if (page != null) {
                 if (budgetFault || reason == ReadRejection.BUSY || reason == ReadRejection.NODE_UNAVAILABLE) {
                     reconcileLocked(accessibility.status())
-                    if (currentEvidenceLocked() != null) return
+                    if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
+                    // A proven held timed-out slot is a diagnostic fault even if
+                    // the earlier accepted page is still current. Do not withdraw it.
+                    if (currentEvidenceLocked() != null &&
+                        !(reason == ReadRejection.BUSY &&
+                            platform?.let { queryBlockedInScope(queryBlockedScope, it) } == true)
+                    ) return
                 } else if (reason != ReadRejection.STALE || currentEvidenceLocked() != null) {
                     // Positive window loss or a contradiction of still-current evidence.
                     invalidateLocked()
@@ -1299,13 +1351,16 @@ class PublicRuntimeImpl(
             }
             // Budget exhaustion and unavailable nodes are bounded query results, not
             // proof of a failed runtime capability, even with a valid lease.
-            val platformFault = reason == ReadRejection.PLATFORM_ERROR
+            val queryFault = reason == ReadRejection.BUSY &&
+                platform?.let { queryBlockedInScope(queryBlockedScope, it) } == true
+            val platformFault = reason == ReadRejection.PLATFORM_ERROR || queryFault
             val recordRepeated = platformFault || lease != null && (budgetFault || reason == ReadRejection.NODE_UNAVAILABLE)
             if (repeated && !recordRepeated) return
             lastUnavailable = reason
             factLocked(
                 RuntimeFactKind.PAGE_UNAVAILABLE,
-                if (platformFault) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN, reason.name,
+                if (platformFault) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN,
+                if (queryFault) "QUERY_SLOT_BLOCKED_AFTER_DEADLINE" else reason.name,
                 evidence = null, missing = platformFault, faultConfirmed = platformFault
             )
             if (repeated) return
@@ -1528,13 +1583,14 @@ class PublicRuntimeImpl(
     fun gestureGuard(connectionGeneration: Long): GestureRequestGuard =
         GestureRequestGuard { request, trajectoryBounds, segmentIndex, dispatch ->
             val phase = if (segmentIndex == 0) "FIRST" else "CONTINUATION_$segmentIndex"
-            fun denied(action: PendingAction, reason: String, obstruction: WindowObstruction? = null) {
+            fun denied(action: PendingAction, reason: String, obstruction: WindowObstruction? = null,
+                       faultConfirmed: Boolean = false) {
                 actionFactLocked(
                     action, RuntimeFactKind.ACTION_GUARD_DENIED,
-                    RuntimeFactOutcome.FAILURE, "${phase}_$reason", true, obstruction
+                    RuntimeFactOutcome.FAILURE, "${phase}_$reason", true, obstruction, faultConfirmed
                 )
             }
-            val (reservation, checkedTopology) = synchronized(lock) {
+            val (reservation, checkedStatus) = synchronized(lock) {
                 val action = pendingAction
                 if (action == null || action.request !== request || action.host.connection != connectionGeneration) null
                 else {
@@ -1543,7 +1599,7 @@ class PublicRuntimeImpl(
                     if (rejection != null) {
                         denied(action, rejection)
                         null
-                    } else action to now.windowTopologyRevision
+                    } else action to now
                 }
             } ?: return@GestureRequestGuard false
             val actual = ScreenBounds(
@@ -1560,18 +1616,23 @@ class PublicRuntimeImpl(
             val validation = accessibility.validateActionWindow(reservation.page.window, actual)
             if (validation !is AccessibilityReadResult.Success) {
                 synchronized(lock) {
-                    denied(reservation, when (validation) {
+                    val rejected = validation as? AccessibilityReadResult.Rejected
+                    val queryFault = rejected?.reason == ReadRejection.BUSY &&
+                        queryBlockedInScope(rejected.queryBlockedScope, checkedStatus) &&
+                        platform?.scope() == checkedStatus.scope() &&
+                        actionGuardRejectionLocked(reservation, checkedStatus, segmentIndex) == null
+                    denied(reservation, if (queryFault) "QUERY_SLOT_BLOCKED_AFTER_DEADLINE" else when (validation) {
                         is AccessibilityReadResult.Partial -> validation.reason.name
                         is AccessibilityReadResult.Rejected -> validation.reason.name
                         else -> "WINDOW_CHECK_FAILED"
-                    }, (validation as? AccessibilityReadResult.Rejected)?.obstruction)
+                    }, rejected?.obstruction, faultConfirmed = queryFault)
                 }
                 return@GestureRequestGuard false
             }
             synchronized(lock) {
                 val now = accessibility.status()
                 val rejection = actionGuardRejectionLocked(reservation, now, segmentIndex)
-                    ?: "WINDOW_TOPOLOGY_CHANGED".takeIf { now.windowTopologyRevision != checkedTopology }
+                    ?: "WINDOW_TOPOLOGY_CHANGED".takeIf { now.windowTopologyRevision != checkedStatus.windowTopologyRevision }
                 if (rejection != null) {
                     denied(reservation, rejection)
                     false
@@ -1579,7 +1640,7 @@ class PublicRuntimeImpl(
                     reservation.dispatchAttempted = true
                     dispatch().also { accepted ->
                         if (accepted && segmentIndex == 0) {
-                            reservation.dispatchTopologyRevision = checkedTopology
+                            reservation.dispatchTopologyRevision = checkedStatus.windowTopologyRevision
                             actionFactLocked(reservation, RuntimeFactKind.ACTION_DISPATCHED)
                         }
                     }
@@ -1630,13 +1691,14 @@ class PublicRuntimeImpl(
 
         fun validLocked(now: AccessibilityStatus): Boolean =
             ownsLocked(authorization) && freshEvidenceLocked(evidence, now)
-        synchronized(lock) {
+        val checkedStatus = synchronized(lock) {
             val now = accessibility.status()
             if (!running || currentAuthorizationLocked() !== authorization)
                 return reject(EditorOutcome.Reason.CANCELLED)
             reconcileLocked(now)
             if (!validLocked(now)) return reject(EditorOutcome.Reason.TARGET_LOST)
             if ((pendingAction != null || editorInFlight)) return reject(EditorOutcome.Reason.BUSY)
+            now
         }
 
         // Only traverse an authentic complete page, never a caller-created tree.
@@ -1660,7 +1722,7 @@ class PublicRuntimeImpl(
             node.truncated
         )
             return reject(EditorOutcome.Reason.TARGET_LOST)
-        return accessibility.accessEditor(
+        val result = accessibility.accessEditor(
             evidence.window, target, operation,
             EditorDispatchGuard { dispatch ->
                 synchronized(lock) {
@@ -1713,6 +1775,19 @@ class PublicRuntimeImpl(
                 }
             }
         )
+        if (result is EditorOutcome.Rejected && result.queryBlockedScope != null) {
+            synchronized(lock) {
+                if (result.reason == EditorOutcome.Reason.BUSY &&
+                    queryBlockedInScope(result.queryBlockedScope, checkedStatus) &&
+                    platform?.scope() == checkedStatus.scope() && validLocked(checkedStatus)
+                ) factLocked(RuntimeFactKind.PAGE_FAULT, RuntimeFactOutcome.FAILURE,
+                    "EDITOR_QUERY_SLOT_BLOCKED_AFTER_DEADLINE", evidence = evidence,
+                    owner = authorization, missing = true, faultConfirmed = true)
+            }
+            // Keep the editor's existing business result; the extra fact is diagnostic only.
+            return result.copy(queryBlockedScope = null)
+        }
+        return result
     }
 
     private fun currentPageStatus(
@@ -2050,6 +2125,12 @@ class PublicRuntimeImpl(
         }
         if (deliver && isCurrent(action.authorization))
             runCatching { action.transaction.onActionChannelReleased(id) }
+                .onFailure {
+                    synchronized(lock) {
+                        actionFactLocked(action, RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
+                            "ACTION_CHANNEL_RELEASE_CONSUMER", missing = true, faultConfirmed = true)
+                    }
+                }
     }
 
     override fun close() {

@@ -631,6 +631,178 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun handoffAdmissionExceptionReportsFaultWithoutChangingOtherMatches() {
+        val source = RuntimePageObservationTest.Source()
+        source.rootId = "first-page"
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            val first = Business("first") { it.nodes.viewId == "first-page" }
+            val failing = object : Transaction("failing"), RuntimeBusiness {
+                override val automatic = false
+                override fun execute(lease: OperationLease): Long? = null
+                override fun admissionRejection(page: PageSnapshot): String? {
+                    if (page.nodes.viewId != "second-page") return "BUSINESS_REJECTED"
+                    calls.incrementAndGet()
+                    error("Unexpected admission callback failure")
+                }
+            }
+            val second = Business("second") { it.nodes.viewId == "second-page" }
+            runtime.register(first)
+            runtime.register(failing)
+            runtime.register(second)
+            runtime.start()
+            await { first.pages.isNotEmpty() && second.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+            source.rootId = "unknown-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            assertTrue(runtime.refreshPage() is AccessibilityReadResult.Success)
+            assertTrue(runtime.isCurrent(root))
+            assertFalse(facts.any { it.kind == RuntimeFactKind.CALLBACK_FAILED })
+            source.rootId = "second-page"
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE,
+                queryStage = "HANDOFF_ADMISSION_CALLBACK_FAILED"), runtime.refreshPage())
+            val fault = facts.single { it.kind == RuntimeFactKind.CALLBACK_FAILED &&
+                it.reason == "HANDOFF_ADMISSION_CALLBACK_FAILED" }
+            assertEquals(1, calls.get())
+            assertTrue(fault.faultConfirmed)
+            assertNotNull(fault.faultContext)
+            assertNull(fault.taskId)
+            assertNull(fault.transactionId)
+            assertNull(fault.businessId)
+            assertTrue(runtime.isCurrent(root))
+            assertNull(runtime.currentPage(root))
+            assertTrue(runtime.isRunning())
+            assertTrue(facts.none { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED })
+            assertFalse(second.pages.any { it.nodes.viewId == "second-page" })
+            // Removing the throwing candidate lets the original confirmed handoff grant the destination.
+            assertTrue(runtime.unregister(failing.id))
+            assertTrue(runtime.refreshPage() is AccessibilityReadResult.Success)
+            await { second.pages.lastOrNull()?.nodes?.viewId == "second-page" }
+            val deadline = System.nanoTime() + 5_000_000_000L
+            var next: Admission
+            do {
+                next = runtime.requestAdmission(second.id)
+                if (next !is Admission.Granted) Thread.sleep(10)
+            } while (next !is Admission.Granted && System.nanoTime() < deadline)
+            assertTrue(next is Admission.Granted)
+            assertFalse(runtime.isCurrent(root))
+            assertEquals("MAIN_PAGE_CHANGED", facts.single {
+                it.kind == RuntimeFactKind.OWNERSHIP_RELEASED
+            }.reason)
+        }
+    }
+
+    @Test fun handoffRoundExceptionReportsFaultButNullAndDeferredAreNormal() {
+        for (throwing in listOf(false, true)) {
+            for (normal in if (throwing) listOf(null) else listOf(null, RuntimeRoundOutcome.DEFERRED)) {
+                val source = RuntimePageObservationTest.Source()
+                source.rootId = "first-page"
+                val facts = CopyOnWriteArrayList<RuntimeFact>()
+                PublicRuntimeImpl(source).use { runtime ->
+                    runtime.installObservationSink { facts += it }
+                    val first = object : Transaction("first"), RuntimeBusiness {
+                        override val automatic = false
+                        override fun execute(lease: OperationLease): Long? = null
+                        override fun admissionRejection(page: PageSnapshot): String? =
+                            if (page.nodes.viewId == "first-page") null else "BUSINESS_REJECTED"
+                        override fun roundOutcomeOnHandoff(
+                            lease: OperationLease, destination: PageSnapshot, isDestinationCurrent: () -> Boolean
+                        ): RuntimeRoundOutcome? {
+                            check(isDestinationCurrent())
+                            if (throwing) error("Unexpected round callback failure")
+                            return normal
+                        }
+                    }
+                    val second = Business("second") { it.nodes.viewId == "second-page" }
+                    runtime.register(first)
+                    runtime.register(second)
+                    runtime.start()
+                    await { first.pages.isNotEmpty() && second.pages.isNotEmpty() }
+                    val root = (runtime.requestAdmission(first.id) as Admission.Granted).lease
+                    source.rootId = "second-page"
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    source.event()
+                    await { second.pages.lastOrNull()?.nodes?.viewId == "second-page" }
+                    val release = facts.single { it.kind == RuntimeFactKind.OWNERSHIP_RELEASED &&
+                        it.reason == "MAIN_PAGE_CHANGED" }
+                    assertEquals(normal, release.roundOutcome)
+                    val failures = facts.filter { it.kind == RuntimeFactKind.CALLBACK_FAILED }
+                    assertEquals(if (throwing) 1 else 0, failures.size)
+                    if (throwing) {
+                        val fault = failures.single()
+                        assertEquals("ROUND_OUTCOME_CALLBACK_FAILED", fault.reason)
+                        assertTrue(fault.faultConfirmed)
+                        assertNotNull(fault.faultContext)
+                        assertEquals(root.rootTaskId, fault.taskId)
+                        assertEquals(root.businessId, fault.businessId)
+                        assertTrue(facts.indexOf(fault) < facts.indexOf(release))
+                    }
+                    assertFalse(runtime.isCurrent(root))
+                    val next = (runtime.requestAdmission(second.id) as Admission.Granted).lease
+                    assertTrue(runtime.isCurrent(next))
+                }
+            }
+        }
+    }
+
+    @Test fun actionChannelReleaseExceptionIsReportedAfterPhysicalDrainWithoutRetry() {
+        val source = RuntimePageObservationTest.Source()
+        val facts = CopyOnWriteArrayList<RuntimeFact>()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        var listener: GestureListener? = null
+        PublicRuntimeImpl(source).use { runtime ->
+            runtime.installObservationSink { facts += it }
+            runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                override fun submit(request: GestureIntentRequest, callback: GestureListener): Boolean {
+                    listener = callback
+                    return true
+                }
+                override fun cancel(id: String) = true
+                override fun close() = Unit
+            })
+            val business = object : Transaction("root"), RuntimeBusiness {
+                override val automatic = false
+                override fun execute(lease: OperationLease): Long? = null
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun onActionChannelReleased(actionId: String) {
+                    calls.incrementAndGet()
+                    error("Unexpected release consumer failure")
+                }
+            }
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val rect = ScreenRect(10, 10, 30, 30)
+            val request = GestureIntentRequest("drain-fault", GestureIntent.Tap(rect, rect, 100),
+                GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+            val initial = business.version()
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, initial, request))
+            val callback = checkNotNull(listener)
+            callback.onResult(GestureResult(request.id, GestureStatus.UNKNOWN, "test_unknown"))
+            assertFalse(runtime.release(root))
+            assertEquals(0, calls.get())
+            callback.onDrained(request.id)
+            callback.onDrained(request.id)
+            assertEquals(1, calls.get())
+            val fault = facts.single { it.kind == RuntimeFactKind.CALLBACK_FAILED &&
+                it.reason == "ACTION_CHANNEL_RELEASE_CONSUMER" }
+            val drained = facts.single { it.kind == RuntimeFactKind.ACTION_CHANNEL_RELEASED }
+            assertTrue(fault.faultConfirmed)
+            assertNotNull(fault.faultContext)
+            assertEquals(drained.actionId, fault.actionId)
+            assertEquals(drained.transactionId, fault.transactionId)
+            assertEquals(root.rootTaskId, fault.taskId)
+            assertTrue(facts.indexOf(drained) < facts.indexOf(fault))
+            assertEquals(GestureStatus.UNKNOWN, business.receipts.single().result.status)
+            assertTrue(runtime.isCurrent(root))
+            assertTrue(runtime.release(root))
+        }
+    }
+
     @Test fun closingNavigationRetainsOnlyDeclaredContinuationAndCompletesOnFreshDestination() {
         val source = RuntimePageObservationTest.Source()
         source.rootId = "first-page"
@@ -1089,6 +1261,65 @@ class RuntimeAuthorizationTest {
             listener!!.onDrained(request.id)
             await { business.version() > page.version }
             assertTrue(runtime.isPageCurrent(lease, business.pages.last()))
+        }
+    }
+
+    @Test fun timedOutQuerySlotFaultDoesNotChangeGestureOrEditorRejection() {
+        val source = RuntimePageObservationTest.Source()
+        val scope = source.state.copy(authorization = com.freedom.accessibility.api.AccessibilityAuthorization.UNKNOWN,
+            windowRevision = 0, windowTopologyRevision = 0)
+        val target = EditorTarget("com.example.target:id/editor", "android.widget.EditText", ScreenBounds(10, 10, 40, 30))
+        source.editorNode = NodeSnapshot(target.className, target.viewId, null, null, target.bounds,
+            true, false, emptyList(), false, editable = true, enabled = true)
+        var blocked = scope.copy(connectionGeneration = scope.connectionGeneration + 1)
+        val gateway = object : com.freedom.accessibility.api.AccessibilityClient by source {
+            override fun validateActionWindow(expected: com.freedom.accessibility.api.WindowSnapshot,
+                area: ScreenBounds): AccessibilityReadResult<Unit> =
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "TIMED_OUT_SLOT_OCCUPIED",
+                    queryBlockedScope = blocked)
+        }
+        source.editorCall = { _, _ -> EditorOutcome.Rejected(EditorOutcome.Reason.BUSY, blocked) }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts += it }
+            runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                override fun submit(request: GestureIntentRequest, callback: GestureListener) = true
+                override fun cancel(id: String) = true
+                override fun close() = Unit
+            })
+            val business = Business("root")
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val page = business.pages.last()
+            val op = EditorOperation.Read
+            assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.BUSY),
+                runtime.operateEditor(root, page, target, op))
+            assertFalse(facts.any { it.faultConfirmed })
+            blocked = scope
+            assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.BUSY),
+                runtime.operateEditor(root, page, target, op))
+            assertEquals(1, facts.count { it.faultConfirmed &&
+                it.reason == "EDITOR_QUERY_SLOT_BLOCKED_AFTER_DEADLINE" })
+            val rect = ScreenRect(10, 10, 30, 30)
+            val request = GestureIntentRequest("blocked-query-guard", GestureIntent.Tap(rect, rect, 100),
+                GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, page.version, request))
+            val guard = runtime.gestureGuard(source.state.connectionGeneration)
+            blocked = scope.copy(configurationGeneration = scope.configurationGeneration + 1)
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Blocked query must not dispatch") })
+            assertEquals(0, facts.count { it.kind == RuntimeFactKind.ACTION_GUARD_DENIED && it.faultConfirmed })
+            blocked = scope
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Blocked query must not dispatch") })
+            val fault = facts.single { it.kind == RuntimeFactKind.ACTION_GUARD_DENIED && it.faultConfirmed }
+            assertEquals("FIRST_QUERY_SLOT_BLOCKED_AFTER_DEADLINE", fault.reason)
+            assertNotNull(fault.actionId)
+            assertNotNull(fault.faultContext)
+            assertFalse(facts.any { it.kind == RuntimeFactKind.ACTION_DISPATCHED })
+            runtime.stop()
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Revoked request must not dispatch") })
+            assertEquals(1, facts.count { it.kind == RuntimeFactKind.ACTION_GUARD_DENIED && it.faultConfirmed })
         }
     }
 

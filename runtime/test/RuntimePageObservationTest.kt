@@ -320,6 +320,140 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun capturePreservesRejectedQueryDetailsAtEveryReadBoundary() {
+        val cases = listOf(
+            1 to AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
+            2 to AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "TREE_TRAVERSAL"),
+            3 to AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "ADMISSION"),
+            1 to AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR, queryStage = "PLATFORM_CALL"),
+            2 to AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR, queryStage = "PLATFORM_CALL"),
+            3 to AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR, queryStage = "PLATFORM_CALL"),
+            3 to AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = "POST_READ_SCOPE"),
+            2 to AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET,
+                obstruction = WindowObstruction(9, 1, 2, ScreenBounds(0, 0, 100, 100),
+                    ScreenBounds(10, 10, 20, 20), WindowObstruction.Owner.OTHER, false, false, false),
+                queryStage = "WINDOW_SELECTION")
+        )
+        for ((boundary, rejection) in cases) {
+            val source = Source()
+            val caller = Thread.currentThread()
+            var armed = false
+            var windows = 0
+            val gateway = object : AccessibilityClient by source {
+                override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                    if (Thread.currentThread() === caller && armed) {
+                        windows++
+                        if (boundary == 1 && windows == 1 || boundary == 3 && windows == 2)
+                            return rejection
+                    }
+                    return source.activeWindow()
+                }
+                override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                          onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> {
+                    if (Thread.currentThread() === caller && armed && boundary == 2) return rejection
+                    return source.nodeSnapshot(windowId, includeText, purpose, onWindowSelected)
+                }
+            }
+            PublicRuntimeImpl(gateway).use { runtime ->
+                val facts = CopyOnWriteArrayList<RuntimeFact>()
+                runtime.installObservationSink { facts += it }
+                val consumer = Consumer("reader")
+                runtime.register(consumer)
+                runtime.start()
+                await { consumer.pages.isNotEmpty() }
+                runtime.requestAdmission(consumer.id) as Admission.Granted
+                armed = true
+                val result = runtime.refreshPage()
+                armed = false
+                assertEquals(rejection, result)
+                val failures = facts.filter { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
+                    it.reason == rejection.reason.name }
+                // A local bounded failure does not invalidate the earlier still-current
+                // accepted page, and the original source rejection still reaches the caller.
+                val local = rejection.reason in setOf(ReadRejection.BUDGET_TIME, ReadRejection.BUSY)
+                assertEquals(if (local) 0 else 1, failures.size)
+                if (!local) assertEquals(rejection.reason == ReadRejection.PLATFORM_ERROR,
+                    failures.single().faultConfirmed)
+            }
+        }
+    }
+
+    @Test fun finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges() {
+        val source = Source()
+        val caller = Thread.currentThread()
+        var armed = false
+        var windows = 0
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                if (Thread.currentThread() === caller && armed && ++windows == 2) {
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1,
+                        windowTopologyRevision = source.state.windowTopologyRevision + 1)
+                    return AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR, queryStage = "PLATFORM_CALL")
+                }
+                return source.activeWindow()
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts += it }
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val original = consumer.pages.last()
+            armed = true
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), runtime.refreshPage())
+            armed = false
+            assertFalse(runtime.isPageCurrent(lease, original))
+            assertFalse(facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
+                it.reason == ReadRejection.PLATFORM_ERROR.name && it.faultConfirmed })
+        }
+    }
+
+    @Test fun timedOutSlotFaultRequiresMatchingExistingPageAuthority() {
+        val source = Source()
+        val caller = Thread.currentThread()
+        var rejection: AccessibilityReadResult.Rejected? = null
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
+                if (Thread.currentThread() === caller && rejection != null) checkNotNull(rejection)
+                else source.activeWindow()
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { if (Thread.currentThread() === caller) facts += it }
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val scope = source.state.copy(authorization = AccessibilityAuthorization.UNKNOWN,
+                windowRevision = 0, windowTopologyRevision = 0)
+            val cases = listOf(
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY) to false,
+                AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE") to false,
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "TIMED_OUT_SLOT_OCCUPIED") to false,
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "TIMED_OUT_SLOT_OCCUPIED",
+                    queryBlockedScope = scope.copy(connectionGeneration = scope.connectionGeneration + 1)) to false,
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "TIMED_OUT_SLOT_OCCUPIED",
+                    queryBlockedScope = scope) to true
+            )
+            for ((value, expectedFault) in cases) {
+                rejection = value
+                facts.clear()
+                assertEquals(value, runtime.refreshPage())
+                val faults = facts.filter { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE && it.faultConfirmed }
+                assertEquals(if (expectedFault) 1 else 0, faults.size)
+                if (expectedFault) {
+                    assertEquals("QUERY_SLOT_BLOCKED_AFTER_DEADLINE", faults.single().reason)
+                    assertNotNull(faults.single().faultContext)
+                }
+                rejection = null
+                assertTrue(runtime.refreshPage() is AccessibilityReadResult.Success)
+            }
+        }
+    }
+
     @Test fun unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery() {
         val source = Source()
         val facts = CopyOnWriteArrayList<RuntimeFact>()
@@ -1649,6 +1783,39 @@ class RuntimePageObservationTest {
                 owner.join(5000)
                 joiner?.join(5000)
             }
+        }
+    }
+
+    @Test fun runIndicatorUsesExistingForegroundProofWithoutBusinessAdmission() {
+        val source = Source()
+        source.state = source.state.copy(bound = false)
+        PublicRuntimeImpl(source).use { runtime ->
+            assertEquals(RunIndicator.STOPPED, runtime.runIndicator())
+            val before = source.activeWindowQueries.get()
+            repeat(100) { assertEquals(RunIndicator.STOPPED, runtime.runIndicator()) }
+            assertEquals(before, source.activeWindowQueries.get())
+            runtime.start()
+            assertEquals(RunIndicator.WAITING, runtime.runIndicator())
+            source.normalPartial = ReadRejection.BUDGET_NODES
+            source.state = source.state.copy(bound = true, connectionGeneration = 2)
+            await { runtime.runIndicator() == RunIndicator.READY }
+            assertEquals(Admission.Rejected(Admission.Reason.NO_PAGE), runtime.requestAdmission("none"))
+            assertEquals(RunIndicator.READY, runtime.runIndicator())
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event(revision = source.state.windowRevision)
+            assertEquals(RunIndicator.READY, runtime.runIndicator())
+            source.failure = ReadRejection.NOT_TARGET
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1,
+                windowTopologyRevision = source.state.windowTopologyRevision + 1)
+            source.event(revision = source.state.windowRevision)
+            await { runtime.runIndicator() == RunIndicator.WAITING }
+            source.failure = null
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1,
+                windowTopologyRevision = source.state.windowTopologyRevision + 1)
+            source.event(revision = source.state.windowRevision)
+            await { runtime.runIndicator() == RunIndicator.READY }
+            runtime.stop()
+            assertEquals(RunIndicator.STOPPED, runtime.runIndicator())
         }
     }
 
