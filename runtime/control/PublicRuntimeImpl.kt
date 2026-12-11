@@ -899,16 +899,18 @@ class PublicRuntimeImpl(
                 status to Triple(evidenceEpoch, businesses.values.any { it.needsPageText } || recipientsLocked().any { it.needsPageText }, subscription != null)
             }
 
-            fun reject(reason: ReadRejection): AccessibilityReadResult.Rejected {
-                reportUnavailable(expected, reason, capture.first)
-                return AccessibilityReadResult.Rejected(reason)
+            fun reject(result: AccessibilityReadResult.Rejected): AccessibilityReadResult.Rejected {
+                reportUnavailable(expected, result.reason, capture.first)
+                return result
             }
+            fun reject(reason: ReadRejection): AccessibilityReadResult.Rejected =
+                reject(AccessibilityReadResult.Rejected(reason))
             before.rejection()?.let { return reject(it) }
             if (!capture.third) return reject(ReadRejection.BUSY)
             val window = when (val read = accessibility.activeWindow()) {
                 is AccessibilityReadResult.Success -> read.value
                 is AccessibilityReadResult.Partial -> return reject(read.reason)
-                is AccessibilityReadResult.Rejected -> return reject(read.reason)
+                is AccessibilityReadResult.Rejected -> return reject(read)
             }
             if (window.packageName != before.target?.packageName || !window.isActive)
                 return reject(ReadRejection.NOT_TARGET)
@@ -916,18 +918,30 @@ class PublicRuntimeImpl(
             val nodes = when (nodeRead) {
                 is AccessibilityReadResult.Success -> nodeRead.value
                 is AccessibilityReadResult.Partial -> nodeRead.value
-                is AccessibilityReadResult.Rejected -> return reject(nodeRead.reason)
+                is AccessibilityReadResult.Rejected -> return reject(nodeRead)
             }
             val partial = (nodeRead as? AccessibilityReadResult.Partial)?.reason
                 ?: ReadRejection.BUDGET_EXCEEDED.takeIf { nodes.truncated }
             val afterWindow = accessibility.activeWindow()
+            var recheckFailure: AccessibilityReadResult.Rejected? = null
             val next = synchronized(lock) {
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
                 val after = accessibility.status()
                 reconcileLocked(after)
-                if (after != before || afterWindow !is AccessibilityReadResult.Success ||
-                    afterWindow.value != window || evidenceEpoch != capture.first || platform != before
-                ) return@synchronized null
+                if (after != before || evidenceEpoch != capture.first || platform != before)
+                    return@synchronized null
+                when (afterWindow) {
+                    is AccessibilityReadResult.Rejected -> {
+                        recheckFailure = afterWindow
+                        return@synchronized null
+                    }
+                    is AccessibilityReadResult.Partial -> {
+                        recheckFailure = AccessibilityReadResult.Rejected(afterWindow.reason)
+                        return@synchronized null
+                    }
+                    is AccessibilityReadResult.Success ->
+                        if (afterWindow.value != window) return@synchronized null
+                }
                 PageSnapshot(
                     ++version, expected, before.connectionGeneration, before.configurationGeneration,
                     window, System.nanoTime() / 1_000_000L, nodes, before.windowRevision, partial
@@ -945,7 +959,7 @@ class PublicRuntimeImpl(
                         if (recovered || it.version == 1L) factLocked(RuntimeFactKind.PAGE_AVAILABLE, evidence = it)
                     }
                 }
-            } ?: return reject(ReadRejection.STALE)
+            } ?: return reject(recheckFailure ?: AccessibilityReadResult.Rejected(ReadRejection.STALE))
             if (partial != null) {
                 reportUnavailable(expected, partial, capture.first)
                 return AccessibilityReadResult.Partial(next, partial)
