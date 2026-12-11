@@ -264,7 +264,10 @@ data class RuntimeFact(
     val gestureStatus: com.freedom.gesture.api.GestureStatus? = null,
     val gestureReason: String? = null,
     val generatedGestureStart: Pair<Float, Float>? = null,
-    val generatedGestureEnd: Pair<Float, Float>? = null
+    val generatedGestureEnd: Pair<Float, Float>? = null,
+    val generatedGestureRegionWidthPx: Float? = null,
+    val generatedGestureDurationMs: Long? = null,
+    val gestureCalibrationBand: Int? = null
 )
 
 /** Presentation only; READY does not grant business admission or action authority. */
