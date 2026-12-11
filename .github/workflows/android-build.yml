@@ -2,7 +2,7 @@ name: Freedom CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'ui/home-visual-alignment-20261210']
   workflow_dispatch:
 
 permissions:
