@@ -42,19 +42,23 @@ enum class MenuDestination(val title: String) {
 class SettingsMenu(
     context: Context,
     floatingEnabled: Boolean,
-    private val panelWidth: Int,
+    panelWidth: Int,
     private val onUiEvent: (String, Boolean, String) -> Unit,
-    private val onHomeOffset: (Float) -> Unit,
+    private val onHomeOffset: (Float, Float) -> Unit,
     private val onClosed: (SettingsMenu) -> Unit,
     private val onFloatingChanged: (Boolean) -> Unit,
     private val onDestination: (MenuDestination) -> View,
-    private val onLeaveDestination: () -> Unit,
+    private val onLeaveDestination: () -> Boolean,
     private val readAiKeyLength: () -> Int,
 ) : FrameLayout(context) {
-    private val cornerRadius = minOf(context.dp(32), panelWidth / 4)
-    private val contentWidth = panelWidth - cornerRadius
-    private val travel = panelWidth.toFloat()
+    private var panelWidth = panelWidth
+    private val cornerRadius get() = minOf(context.dp(32), panelWidth / 4)
+    private val contentWidth get() = panelWidth - cornerRadius
+    private val travel get() = panelWidth.toFloat()
+    private var revealProgress = 0f
     private var revealAnimator: ValueAnimator? = null
+    private var destinationProgress = 0f
+    private var destinationAnimator: ValueAnimator? = null
     private val root = FrameLayout(context)
     private val panelShape = object : View(context) {
         private val outline = Path()
@@ -87,7 +91,7 @@ class SettingsMenu(
     private var secondary: View? = null
     var destination: MenuDestination? = null
         private set
-    private var switching = false
+    private val switching get() = destinationAnimator != null
     private val closeArea = View(context)
     var isClosing = false
         private set
@@ -161,21 +165,39 @@ class SettingsMenu(
         addView(root, LayoutParams(contentWidth, -1, Gravity.LEFT or Gravity.TOP))
     }
 
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val available = View.MeasureSpec.getSize(widthMeasureSpec)
+        val nextWidth = (available * 0.86f).toInt().coerceAtLeast(1)
+        val resized = available > 0 && nextWidth != panelWidth
+        if (resized) {
+            panelWidth = nextWidth
+            panelShape.layoutParams.width = panelWidth
+            root.layoutParams.width = contentWidth
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (resized) {
+            applyReveal(revealProgress)
+            applyDestination(destinationProgress)
+        }
+    }
+
     fun open(animate: Boolean) {
         refreshAuthorization()
         refreshAiStatus()
         if (animate) {
-            animateReveal(0f)
+            animateReveal(1f)
         } else {
-            applyReveal(0f)
+            applyReveal(1f)
         }
     }
 
     /** One horizontal translation keeps the menu's right edge at the home's left edge. */
-    private fun applyReveal(panelX: Float) {
+    private fun applyReveal(progress: Float) {
+        revealProgress = progress
+        val panelX = (progress - 1f) * travel
         root.translationX = panelX
         panelShape.translationX = panelX
-        onHomeOffset(panelX + travel)
+        onHomeOffset(progress * travel, progress)
     }
 
     private fun cancelReveal() {
@@ -184,16 +206,16 @@ class SettingsMenu(
         revealAnimator = null
     }
 
-    private fun animateReveal(targetX: Float, onFinished: (() -> Unit)? = null) {
+    private fun animateReveal(target: Float, onFinished: (() -> Unit)? = null) {
         cancelReveal()
-        revealAnimator = ValueAnimator.ofFloat(root.translationX, targetX).apply {
+        revealAnimator = ValueAnimator.ofFloat(revealProgress, target).apply {
             duration = 280L
             interpolator = AccelerateDecelerateInterpolator()
             addUpdateListener { applyReveal(it.animatedValue as Float) }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     revealAnimator = null
-                    applyReveal(targetX)
+                    applyReveal(target)
                     onFinished?.invoke()
                 }
             })
@@ -212,9 +234,38 @@ class SettingsMenu(
         }
     }
 
+    private fun applyDestination(progress: Float) {
+        destinationProgress = progress
+        primary.translationX = -contentWidth * progress
+        secondary?.translationX = contentWidth * (1f - progress)
+    }
+
+    private fun cancelDestination() {
+        destinationAnimator?.removeAllListeners()
+        destinationAnimator?.cancel()
+        destinationAnimator = null
+    }
+
+    private fun animateDestination(target: Float, onFinished: () -> Unit) {
+        cancelDestination()
+        destinationAnimator = ValueAnimator.ofFloat(destinationProgress, target).apply {
+            duration = 220L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { applyDestination(it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    destinationAnimator = null
+                    applyDestination(target)
+                    onFinished()
+                }
+            })
+        }
+        destinationAnimator?.start()
+    }
+
     /** Only the content moves; the outer panel and home stay in place. */
     fun openDestination(next: MenuDestination, animate: Boolean = true) {
-        if (isClosing || switching || secondary != null) return
+        if (isClosing || switching || secondary != null || revealAnimator != null) return
         val page = vertical(context).apply {
             addView(header(context, next), LinearLayout.LayoutParams(-1, context.dp(72)))
             addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)))
@@ -222,19 +273,12 @@ class SettingsMenu(
         }
         destination = next
         secondary = page
-        switching = animate
-        page.translationX = if (animate) contentWidth.toFloat() else 0f
         root.addView(page, LayoutParams(-1, -1))
+        applyDestination(0f)
         if (animate) {
-            primary.animate().translationX(-contentWidth.toFloat()).setDuration(220L)
-                .setInterpolator(DecelerateInterpolator()).start()
-            page.animate().translationX(0f).setDuration(220L)
-                .setInterpolator(DecelerateInterpolator()).withEndAction {
-                    primary.visibility = View.INVISIBLE
-                    switching = false
-                }.start()
+            animateDestination(1f) { primary.visibility = View.INVISIBLE }
         } else {
-            primary.translationX = -contentWidth.toFloat()
+            applyDestination(1f)
             primary.visibility = View.INVISIBLE
         }
     }
@@ -246,43 +290,36 @@ class SettingsMenu(
             close()
             return
         }
-        switching = true
+        if (!onLeaveDestination()) return
         destination = null
-        onLeaveDestination()
         primary.visibility = View.VISIBLE
-        primary.animate().translationX(0f).setDuration(220L)
-            .setInterpolator(DecelerateInterpolator()).start()
-        page.animate().translationX(contentWidth.toFloat()).setDuration(220L)
-            .setInterpolator(DecelerateInterpolator()).withEndAction {
-                root.removeView(page)
-                secondary = null
-                switching = false
-                refreshAuthorization()
-                refreshAiStatus()
-            }.start()
+        animateDestination(0f) {
+            root.removeView(page)
+            secondary = null
+            refreshAuthorization()
+            refreshAiStatus()
+        }
     }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
-        switching || isClosing || super.onInterceptTouchEvent(event)
+        switching || isClosing || revealAnimator != null || super.onInterceptTouchEvent(event)
 
     fun close() {
         if (isClosing) return
+        if (destination != null && !onLeaveDestination()) return
         isClosing = true
-        if (destination != null) onLeaveDestination()
         destination = null
-        primary.animate().cancel()
-        secondary?.animate()?.cancel()
-        animateReveal(-travel) { onClosed(this) }
+        cancelDestination()
+        animateReveal(0f) { onClosed(this) }
     }
 
     override fun onDetachedFromWindow() {
         aiRefreshPending = false
         aiRead?.interrupt()
         aiRead = null
-        primary.animate().cancel()
-        secondary?.animate()?.cancel()
+        cancelDestination()
         cancelReveal()
-        onHomeOffset(0f)
+        onHomeOffset(0f, 0f)
         super.onDetachedFromWindow()
     }
 

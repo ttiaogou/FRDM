@@ -14,6 +14,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
+import android.widget.Toast
 import com.freedom.ui.components.dp
 import com.freedom.ui.components.label
 import com.freedom.ui.components.line
@@ -31,6 +32,7 @@ class PersonalizationPage(
     private val selected = PersonalizationCatalog.groups.map { it.defaultIndex }.toMutableList()
     private val spinners = mutableListOf<Spinner>()
     private var busy = false
+    private var readThread: Thread? = null
     private val main = Handler(Looper.getMainLooper())
     private val failure = label(context, "", 13f, UiColors.secondary).apply {
         visibility = View.GONE
@@ -45,9 +47,14 @@ class PersonalizationPage(
         if (busy) return
         busy = true
         spinners.forEach { it.isEnabled = false }
-        Thread {
+        val worker = Thread {
             val result = runCatching(operation)
+            val completed = Thread.currentThread()
             main.post {
+                if (!saved) {
+                    if (readThread !== completed) return@post
+                    readThread = null
+                }
                 if (isAttachedToWindow) {
                     val firstPresentation = childCount == 0
                     if (firstPresentation) {
@@ -78,7 +85,16 @@ class PersonalizationPage(
                 }
                 busy = false
             }
-        }.start()
+        }
+        if (!saved) readThread = worker
+        worker.start()
+    }
+
+    private fun cancelRead() {
+        val worker = readThread ?: return
+        readThread = null
+        worker.interrupt()
+        busy = false
     }
 
     private fun restoreSelections() {
@@ -94,6 +110,19 @@ class PersonalizationPage(
         loadOrSave(ai::settings)
     }
 
+    override fun onDetachedFromWindow() {
+        cancelRead()
+        super.onDetachedFromWindow()
+    }
+
+    fun requestBack() {
+        if (busy && readThread == null) {
+            Toast.makeText(context, "正在保存配置，请稍候", Toast.LENGTH_SHORT).show()
+            return
+        }
+        onBack()
+    }
+
     init {
         orientation = VERTICAL
         // Until the first read completes, keep the home visible behind this touch-blocking page.
@@ -104,7 +133,7 @@ class PersonalizationPage(
         FrameLayout(context).apply {
             val back = label(context, "‹", 34f, UiColors.forest, gravity = Gravity.CENTER)
             addView(back, FrameLayout.LayoutParams(context.dp(48), context.dp(54), Gravity.START or Gravity.TOP))
-            back.setOnClickListener { if (!busy) onBack() }
+            back.setOnClickListener { requestBack() }
             addView(
                 label(context, "个性化", 19f, UiColors.forest, true, Gravity.CENTER),
                 FrameLayout.LayoutParams(-1, context.dp(54))

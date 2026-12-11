@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.os.Build
 import android.view.WindowInsets
+import android.view.View
 import android.net.Uri
 import android.widget.FrameLayout
 import com.freedom.ui.aimodel.AiModelPage
@@ -32,6 +33,8 @@ class UiHost(
     private lateinit var homePage: HomePage
     private var ocrScreens: OcrPreviewScreens? = null
     private var settingsMenu: SettingsMenu? = null
+    private var personalizationPage: PersonalizationPage? = null
+    private var aiPage: AiModelPage? = null
     private val homeColor = context.color(UiColors.background)
     private val menuColor = context.color(UiColors.darkPanel)
     private val barEvaluator = ArgbEvaluator()
@@ -64,7 +67,7 @@ class UiHost(
             onOpenExport = onExport,
             onUiEvent = onUiEvent
         )
-        display(homePage)
+        addView(homePage, LayoutParams(-1, -1))
     }
 
     // System bars are transparent; only the safe content area contains interactive pages.
@@ -94,26 +97,38 @@ class UiHost(
         if (hasWindowFocus) onSystemBarsDark(Color.luminance(barPaint.color) < 0.179f)
     }
 
-    private fun display(view: android.view.View) {
-        removeAllViews()
-        addView(view, LayoutParams(-1, -1))
-    }
-
     fun refreshFloatingState() {
         homePage.refreshRunState()
         settingsMenu?.refreshFloatingState(isFloatingEnabled())
     }
 
-    private fun openPersonalization() {
-        if (childCount != 1 || getChildAt(0) !== homePage) return
+    fun openPersonalization() {
+        if (personalizationPage != null || settingsMenu != null) return
         val page = PersonalizationPage(
             context,
             (context.applicationContext as com.freedom.FreedomApplication).aiModel,
-            onPresented = { removeView(homePage) },
-            onBack = { display(homePage) }
+            onPresented = {
+                homePage.showPersonalizationLoading(false)
+                homePage.visibility = View.INVISIBLE
+            },
+            onBack = ::closePersonalization
         )
+        personalizationPage = page
+        homePage.showPersonalizationLoading(true)
+        homePage.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         addView(page, LayoutParams(-1, -1))
     }
+
+    private fun closePersonalization() {
+        val page = personalizationPage ?: return
+        personalizationPage = null
+        removeView(page)
+        homePage.showPersonalizationLoading(false)
+        homePage.visibility = View.VISIBLE
+        homePage.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
+
+    val isPersonalizationOpen: Boolean get() = personalizationPage != null
 
     val isSettingsOpen: Boolean get() = settingsMenu?.isClosing == false
 
@@ -127,6 +142,10 @@ class UiHost(
     }
 
     fun back(): Boolean {
+        personalizationPage?.let {
+            it.requestBack()
+            return true
+        }
         val menu = settingsMenu ?: return false
         menu.back()
         return true
@@ -137,7 +156,15 @@ class UiHost(
         ocrScreens = null
     }
 
+    private fun leaveDestination(): Boolean {
+        if (aiPage?.requestLeave() == false) return false
+        aiPage = null
+        disposeOcr()
+        return true
+    }
+
     private fun discardSettings() {
+        aiPage = null
         disposeOcr()
         settingsMenu?.let { removeView(it) }
         settingsMenu = null
@@ -146,15 +173,15 @@ class UiHost(
     }
 
     private fun openMenu(animate: Boolean = true) {
-        if (settingsMenu != null) return
+        if (settingsMenu != null || personalizationPage != null) return
         val hostWidth = width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
         val panelWidth = ((hostWidth - paddingLeft - paddingRight).coerceAtLeast(1) * 0.86f).toInt().coerceAtLeast(1)
         val menu = SettingsMenu(
             context, isFloatingEnabled(), panelWidth,
             onUiEvent = onUiEvent,
-            onHomeOffset = { offset ->
+            onHomeOffset = { offset, progress ->
                 homePage.translationX = offset
-                updateSystemBars(offset / panelWidth)
+                updateSystemBars(progress)
             },
             onClosed = { closed ->
                 removeView(closed)
@@ -167,7 +194,7 @@ class UiHost(
                         context,
                         (context.applicationContext as com.freedom.FreedomApplication).aiModel,
                         onSaveFinished = { settingsMenu?.refreshAiStatus() }
-                    )
+                    ).also { aiPage = it }
                     MenuDestination.CALIBRATION -> CalibrationPreview.content(context)
                     MenuDestination.OCR -> {
                         disposeOcr()
@@ -182,7 +209,7 @@ class UiHost(
                     }
                 }
             },
-            onLeaveDestination = ::disposeOcr,
+            onLeaveDestination = ::leaveDestination,
             readAiKeyLength = { (context.applicationContext as com.freedom.FreedomApplication).aiModel.settings().keyLength },
         )
         settingsMenu = menu
@@ -201,6 +228,7 @@ class UiHost(
     }
 
     fun dispose() {
+        closePersonalization()
         discardSettings()
     }
 }

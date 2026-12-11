@@ -40,6 +40,7 @@ class AiModelPage(
 ) : LinearLayout(context) {
     private val main = Handler(Looper.getMainLooper())
     private var busy = false
+    private var readThread: Thread? = null
     private var dialog: android.app.Dialog? = null
     private var confirmed: AiSettings? = null
     private var renderFields: ((AiSettings) -> Unit)? = null
@@ -60,9 +61,21 @@ class AiModelPage(
     }
 
     override fun onDetachedFromWindow() {
+        cancelRead()
         dialog?.dismiss()
         dialog = null
         super.onDetachedFromWindow()
+    }
+
+    fun requestLeave(): Boolean {
+        if (busy && readThread == null) {
+            Toast.makeText(context, "正在保存配置，请稍候", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        cancelRead()
+        dialog?.dismiss()
+        dialog = null
+        return true
     }
 
     private fun canEdit() = !busy && status.visibility == View.GONE
@@ -74,11 +87,16 @@ class AiModelPage(
         if (busy) return
         busy = true
         selectors.forEach { it.isEnabled = false }
-        Thread {
+        val worker = Thread {
             val result = runCatching(operation)
+            val completed = Thread.currentThread()
             main.post {
-                if (saved) onSaveFinished()
+                if (!saved) {
+                    if (readThread !== completed) return@post
+                    readThread = null
+                }
                 if (isAttachedToWindow) {
+                    if (saved) onSaveFinished()
                     result.onSuccess { value ->
                         confirmed = value
                         if (renderFields == null) {
@@ -98,7 +116,16 @@ class AiModelPage(
                 }
                 busy = false
             }
-        }.start()
+        }
+        if (!saved) readThread = worker
+        worker.start()
+    }
+
+    private fun cancelRead() {
+        val worker = readThread ?: return
+        readThread = null
+        worker.interrupt()
+        busy = false
     }
 
     private fun fields(settings: AiSettings): View =

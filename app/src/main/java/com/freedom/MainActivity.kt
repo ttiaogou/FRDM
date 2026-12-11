@@ -65,6 +65,8 @@ class MainActivity : Activity() {
         setSystemBarIcons(false)
         if (savedInstanceState?.getBoolean("settings_open") == true) {
             uiHost?.restoreSettings(savedInstanceState.getString("settings_destination"))
+        } else if (savedInstanceState?.getBoolean("personalization_open") == true) {
+            uiHost?.openPersonalization()
         }
     }
 
@@ -186,6 +188,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("choosing_export_path", choosingExportPath)
         outState.putBoolean("settings_open", uiHost?.isSettingsOpen == true)
+        outState.putBoolean("personalization_open", uiHost?.isPersonalizationOpen == true)
         outState.putString("settings_destination", uiHost?.settingsDestination)
         outState.putBoolean("awaiting_overlay_permission", awaitingOverlayPermission)
         super.onSaveInstanceState(outState)
