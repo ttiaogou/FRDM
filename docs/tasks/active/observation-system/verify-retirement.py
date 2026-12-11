@@ -209,7 +209,21 @@ def retire(root):
     print("OBS T14 removed adapter-only test cases:", sorted(observation_cases), flush=True)
     ledger = root / "docs/audits/TEST-OWNERSHIP-LEDGER.json"
     data = json.loads(ledger.read_text(encoding="utf-8"))
-    data["gradle"] = [entry for entry in data["gradle"] if not entry["path"].startswith("observation/")]
+    # The real Incident-lock integration case requires the physically deleted
+    # Observation implementation. It already passed in the full baseline CI.
+    # Do not substitute a fake Incident, or remove unrelated runtime tests.
+    incident_test = "app/src/test/java/com/freedom/RuntimeObservationContractTest.kt"
+    incident_case = "runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation"
+    incident_entries = [entry for entry in data["gradle"] if entry["path"] == incident_test]
+    assert len(incident_entries) == 1
+    assert incident_entries[0]["owner"] == "B05" and incident_entries[0]["cases"] == [incident_case]
+    incident_source = (root / incident_test).read_text(encoding="utf-8")
+    assert re.findall(r"@Test\s+fun\s+(\w+)\s*\(", incident_source) == [incident_case]
+    assert "import com.freedom.observation.api.Observation" in incident_source
+    (root / incident_test).unlink()
+    print("OBS T14 removed Incident integration case requiring deleted implementation:", incident_case, flush=True)
+    data["gradle"] = [entry for entry in data["gradle"]
+                      if not entry["path"].startswith("observation/") and entry["path"] != incident_test]
     entries = [entry for entry in data["gradle"] if entry["path"] == ocr_test]
     assert len(entries) == 1
     registered = entries[0]["cases"]
@@ -231,10 +245,15 @@ def retire(root):
     residual = re.compile(r"com\.freedom\.observation\b|Observation\.forProcess\s*\(|ObservationRecord\s*\(|"
                           r"\b(?:readFaultScreenshot|readFaultNodes|reportFloating)\s*\(")
     for name in verify.tracked_paths(root):
-        if name.startswith(("docs/", "tools/architecture/")) or verify.test_source(name):
+        if name.startswith(("docs/", "tools/architecture/")):
             continue
         file = root / name
         if not file.is_file():
+            continue
+        if verify.test_source(name):
+            if file.suffix in {".kt", ".java"}:
+                assert not re.search(r"com\.freedom\.observation\b|\b(?:ocrObservationRecord|ocrObservationRecords)\s*\(", file.read_text(encoding="utf-8")), \
+                    f"OBS retained test dependency residue: {name}"
             continue
         if name.startswith("app/src/main/") and file.suffix in {".kt", ".java"}:
             assert not residual.search(file.read_text(encoding="utf-8")), f"OBS host residue: {name}"
