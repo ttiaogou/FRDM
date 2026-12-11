@@ -279,7 +279,10 @@ class PublicRuntimeImpl(
                     gestureStatus = gestureResult?.status,
                     gestureReason = gestureResult?.reason?.takeIf { it.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,95}")) },
                     generatedGestureStart = gestureResult?.generatedStart,
-                    generatedGestureEnd = gestureResult?.generatedEnd
+                    generatedGestureEnd = gestureResult?.generatedEnd,
+                    generatedGestureRegionWidthPx = gestureResult?.generatedRegionWidthPx,
+                    generatedGestureDurationMs = gestureResult?.generatedDurationMs,
+                    gestureCalibrationBand = (intent as? GestureIntent.HorizontalPagingSwipe)?.calibrationBand
                 )
             )
         }
