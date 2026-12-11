@@ -109,7 +109,6 @@ class OcrPreviewScreens(
         val token = ++managerGeneration
         managerScanGeneration = token
         val cached = managerSnapshot
-        managerStatus?.text = "正在读取已安装插件和发行目录…"
         worker.submit {
             val report = runCatching {
                 manager.discoverInstalledPluginsWithDiagnostics(correlationId = newOcrUiCorrelation())
@@ -169,7 +168,11 @@ class OcrPreviewScreens(
             if (!installer.catalogConfigured && snapshot.catalog.isEmpty()) add("未配置在线发行目录；本机已安装状态仍可独立使用。")
             if (installer.catalogConfigured && snapshot.catalog.isEmpty() && snapshot.catalogError == null) add("发行目录当前没有可安装的 OCR 插件。")
         }
-        managerStatus?.text = listOf(status, *notes.toTypedArray()).joinToString("\n")
+        val summary = listOf(status, *notes.toTypedArray()).joinToString("\n")
+        managerStatus?.let {
+            if (it.text.toString() != summary) it.text = summary
+            it.visibility = View.VISIBLE
+        }
         val installedByPackage = report.plugins.associateBy { it.packageName }
         report.plugins.forEach { installed ->
             val entry = snapshot.catalog.firstOrNull { it.packageName == installed.packageName }
@@ -282,7 +285,10 @@ class OcrPreviewScreens(
             }
             addView(card, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)).apply { topMargin = context.dp(10) })
-            managerStatus = label(context, "正在读取本机插件状态…", 12f, UiColors.panelMuted).apply { minHeight = context.dp(42) }
+            managerStatus = label(context, "", 12f, UiColors.panelMuted).apply {
+                visibility = View.GONE
+                minHeight = context.dp(42)
+            }
             addView(managerStatus, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             displayedPlugins.clear()
             pluginRows = vertical(context)

@@ -183,12 +183,13 @@ class UiHost(
                 if (settingsMenu === closed) settingsMenu = null
             },
             onFloatingChanged = onFloatingChanged,
-            onDestination = { destination ->
+            onDestination = { destination, onPresented ->
                 when (destination) {
                     MenuDestination.AI_MODEL -> AiModelPage(
                         context,
                         (context.applicationContext as com.freedom.FreedomApplication).aiModel,
-                        onSaveFinished = { settingsMenu?.refreshAiStatus() }
+                        onSaveFinished = { settingsMenu?.refreshAiStatus() },
+                        onPresented = onPresented
                     ).also { aiPage = it }
                     MenuDestination.CALIBRATION -> CalibrationPreview.content(context)
                     MenuDestination.OCR -> {

@@ -48,7 +48,7 @@ class SettingsMenu(
     private val onHomeOffset: (Float, Float) -> Unit,
     private val onClosed: (SettingsMenu) -> Unit,
     private val onFloatingChanged: (Boolean) -> Unit,
-    private val onDestination: (MenuDestination) -> View,
+    private val onDestination: (MenuDestination, () -> Unit) -> View,
     private val onLeaveDestination: () -> Boolean,
     private val readAiKeyLength: () -> Int,
 ) : FrameLayout(context) {
@@ -98,7 +98,7 @@ class SettingsMenu(
         private set
     private val accessibility = AccessibilityAccess.controls(context)
     private val accessibilityToggle = menuSwitch(context, false)
-    private val aiStatus = label(context, "正在读取配置…", 11f, UiColors.panelMuted)
+    private val aiStatus = label(context, "", 11f, UiColors.panelMuted)
     private val main = Handler(Looper.getMainLooper())
     private var aiRead: Thread? = null
     private var aiRefreshPending = false
@@ -268,20 +268,28 @@ class SettingsMenu(
     fun openDestination(next: MenuDestination, animate: Boolean = true) {
         if (isClosing || switching || secondary != null || revealAnimator != null) return
         val page = vertical(context).apply {
+            visibility = View.INVISIBLE
             addView(header(context, next), LinearLayout.LayoutParams(-1, context.dp(72)))
             addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)))
-            addView(onDestination(next), LinearLayout.LayoutParams(-1, 0, 1f))
         }
+        fun present() {
+            if (isClosing || secondary !== page || page.visibility != View.INVISIBLE) return
+            page.visibility = View.VISIBLE
+            if (animate) {
+                animateDestination(1f) { primary.visibility = View.INVISIBLE }
+            } else {
+                applyDestination(1f)
+                primary.visibility = View.INVISIBLE
+            }
+        }
+        page.addView(onDestination(next, ::present), LinearLayout.LayoutParams(-1, 0, 1f))
         destination = next
         secondary = page
-        root.addView(page, LayoutParams(-1, -1))
         applyDestination(0f)
-        if (animate) {
-            animateDestination(1f) { primary.visibility = View.INVISIBLE }
-        } else {
-            applyDestination(1f)
-            primary.visibility = View.INVISIBLE
-        }
+        root.addView(page, LayoutParams(-1, -1))
+        // Local AI configuration is presented only after its initial read has returned.
+        // OCR management may perform external scans, so its static controls remain accessible.
+        if (next != MenuDestination.AI_MODEL) present()
     }
 
     fun back() {
@@ -294,6 +302,11 @@ class SettingsMenu(
         if (!onLeaveDestination()) return
         destination = null
         primary.visibility = View.VISIBLE
+        if (page.visibility == View.INVISIBLE) {
+            root.removeView(page)
+            secondary = null
+            return
+        }
         animateDestination(0f) {
             root.removeView(page)
             secondary = null
@@ -342,13 +355,17 @@ class SettingsMenu(
                     refreshAiStatus()
                     return@post
                 }
-                result.onSuccess { length ->
-                    aiStatus.text = if (length > 0) "已配置" else "未配置"
-                    aiStatus.setTextColor(context.color(if (length > 0) UiColors.lime else UiColors.panelMuted))
-                }.onFailure {
-                    aiStatus.text = "读取失败"
-                    aiStatus.setTextColor(context.color(UiColors.panelError))
-                }
+                val status = result.fold(
+                    onSuccess = { length -> if (length > 0) "已配置" else "未配置" },
+                    onFailure = { "读取失败" }
+                )
+                val color = result.fold(
+                    onSuccess = { length -> if (length > 0) UiColors.lime else UiColors.panelMuted },
+                    onFailure = { UiColors.panelError }
+                )
+                if (aiStatus.text.toString() != status) aiStatus.text = status
+                val textColor = context.color(color)
+                if (aiStatus.currentTextColor != textColor) aiStatus.setTextColor(textColor)
             }
         }
         aiRead = worker

@@ -35,6 +35,7 @@ class AiModelPage(
     context: Context,
     private val ai: AiConfiguration,
     private val onSaveFinished: () -> Unit,
+    private val onPresented: () -> Unit,
 ) : LinearLayout(context) {
     private val main = Handler(Looper.getMainLooper())
     private var busy = false
@@ -43,7 +44,8 @@ class AiModelPage(
     private var confirmed: AiSettings? = null
     private var renderFields: ((AiSettings) -> Unit)? = null
     private val selectors = mutableListOf<Spinner>()
-    private val status = label(context, "正在读取配置…", 13f, UiColors.panelMuted).apply {
+    private val status = label(context, "", 13f, UiColors.panelError).apply {
+        visibility = View.GONE
         setPadding(context.dp(20), context.dp(12), context.dp(20), context.dp(12))
         setOnClickListener { change(ai::settings) }
     }
@@ -111,6 +113,7 @@ class AiModelPage(
                         status.visibility = View.VISIBLE
                         if (saved) Toast.makeText(context, "未确认保存成功，请重新读取配置", Toast.LENGTH_SHORT).show()
                     }
+                    onPresented()
                 }
                 busy = false
             }
