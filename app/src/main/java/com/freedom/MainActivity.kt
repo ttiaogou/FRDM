@@ -13,9 +13,7 @@ import android.widget.Toast
 import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationExportResult
 import com.freedom.observation.api.ObservationExportStatus
-import com.freedom.observation.event.ObservationLevel
 import com.freedom.observation.event.ObservationRecord
-import com.freedom.observation.event.ObservationResult
 import com.freedom.ui.UiHost
 import com.freedom.ui.theme.UiColors
 import java.io.File
@@ -62,7 +60,7 @@ class MainActivity : Activity() {
             isFloatingEnabled = { FloatingWindowService.isShowing(this) },
             onFloatingChanged = ::setFloatingEnabled,
             onUiEvent = { event, success, detail ->
-                uiEvent(event, if (success) ObservationResult.SUCCESS else ObservationResult.FAILURE, detail)
+                uiEvent(event, success, detail)
             },
             onOcrImagePicker = ::launchOcrImagePicker,
         )
@@ -86,7 +84,7 @@ class MainActivity : Activity() {
         if (awaitingOverlayPermission) {
             awaitingOverlayPermission = false
             if (Settings.canDrawOverlays(this)) setFloatingEnabled(true)
-            else uiEvent("floating.permission", ObservationResult.CANCELLED, "Overlay permission not granted")
+            else uiEvent("floating.permission", false, "Overlay permission not granted", cancelled = true)
         }
         uiHost?.onHostResumed()
         overlayAction?.let { action ->
@@ -137,17 +135,17 @@ class MainActivity : Activity() {
             awaitingOverlayPermission = true
             try {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                uiEvent("floating.permission", ObservationResult.SUCCESS, "Overlay permission settings launched")
+                uiEvent("floating.permission", true, "Overlay permission settings launched")
             } catch (_: Exception) {
                 awaitingOverlayPermission = false
-                uiEvent("floating.permission", ObservationResult.FAILURE, "Overlay permission settings unavailable")
+                uiEvent("floating.permission", false, "Overlay permission settings unavailable")
                 Toast.makeText(this, "无法打开悬浮窗授权设置", Toast.LENGTH_SHORT).show()
             }
         } else {
             try {
                 startForegroundService(Intent(this, FloatingWindowService::class.java))
             } catch (_: Exception) {
-                uiEvent("floating.start", ObservationResult.FAILURE, "Floating window service start rejected")
+                uiEvent("floating.start", false, "Floating window service start rejected")
                 Toast.makeText(this, "无法启动悬浮窗", Toast.LENGTH_SHORT).show()
             }
         }
@@ -169,12 +167,7 @@ class MainActivity : Activity() {
     }
 
     private fun lifecycleEvent(name: String) {
-        observation?.submit(
-            ObservationRecord(
-                ObservationLevel.INFO, "app.lifecycle", name,
-                ObservationResult.SUCCESS, message = "Main host lifecycle: $name", nonSensitiveContentConfirmed = true
-            )
-        )
+        observation?.submit(ObservationRecord.fromLifecycle(name))
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -192,21 +185,17 @@ class MainActivity : Activity() {
 
     private fun uiEvent(
         event: String,
-        result: ObservationResult,
-        detail: String
+        success: Boolean,
+        detail: String,
+        cancelled: Boolean = false
     ) {
-        observation?.submit(
-            ObservationRecord(
-                if (result == ObservationResult.FAILURE) ObservationLevel.WARN else ObservationLevel.INFO,
-                "app.ui", event, result, message = detail, nonSensitiveContentConfirmed = true
-            )
-        )
+        observation?.submit(ObservationRecord.fromUi(event, success, detail, cancelled))
     }
 
     private fun exportObservation() {
-        uiEvent("export.clicked", ObservationResult.SUCCESS, "Comprehensive export requested")
+        uiEvent("export.clicked", true, "Comprehensive export requested")
         if (choosingExportPath || exportHandle != null || exportDestination != null || saving) {
-            uiEvent("export.picker", ObservationResult.FAILURE, "Export already in progress")
+            uiEvent("export.picker", false, "Export already in progress")
             Toast.makeText(this, "导出正在进行，请稍后重试", Toast.LENGTH_SHORT).show()
             return
         }
@@ -220,10 +209,10 @@ class MainActivity : Activity() {
                 },
                 EXPORT_REQUEST
             )
-            uiEvent("export.picker", ObservationResult.SUCCESS, "System save picker launched")
+            uiEvent("export.picker", true, "System save picker launched")
         } catch (_: Exception) {
             choosingExportPath = false
-            uiEvent("export.picker", ObservationResult.FAILURE, "System save picker unavailable")
+            uiEvent("export.picker", false, "System save picker unavailable")
             Toast.makeText(this, "无法打开系统保存位置选择器", Toast.LENGTH_LONG).show()
         }
     }
@@ -233,17 +222,17 @@ class MainActivity : Activity() {
         val source = observation
         if (source == null) {
             exportDestination = null
-            failExport(uri, null, ObservationResult.FAILURE, "Observation unavailable")
+            failExport(uri, null, false, "Observation unavailable")
             return
         }
-        uiEvent("export.generate", ObservationResult.SUCCESS, "Archive generation requested")
+        uiEvent("export.generate", true, "Archive generation requested")
         try {
             exportHandle = source.export { result ->
                 android.os.Handler(android.os.Looper.getMainLooper()).post { onExportReady(result) }
             }
         } catch (_: Exception) {
             exportDestination = null
-            failExport(uri, null, ObservationResult.FAILURE, "Archive generation could not start")
+            failExport(uri, null, false, "Archive generation could not start")
         }
     }
 
@@ -257,7 +246,7 @@ class MainActivity : Activity() {
     private fun deleteIncompleteDestination(uri: Uri): Boolean {
         val cleaned = runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false)
         uiEvent(
-            "export.cleanup", if (cleaned) ObservationResult.SUCCESS else ObservationResult.FAILURE,
+            "export.cleanup", cleaned,
             if (cleaned) "Incomplete destination removed" else "Incomplete destination may remain"
         )
         return cleaned
@@ -279,12 +268,12 @@ class MainActivity : Activity() {
         }
         val archive = result.file
         if (result.status == ObservationExportStatus.SUCCESS && archive != null) {
-            uiEvent("export.generated", ObservationResult.SUCCESS, "Verified archive generated")
+            uiEvent("export.generated", true, "Verified archive generated")
             saveExport(result, archive, uri)
         } else {
             failExport(
                 uri, archive,
-                if (result.status == ObservationExportStatus.CANCELLED) ObservationResult.CANCELLED else ObservationResult.FAILURE,
+                result.status == ObservationExportStatus.CANCELLED,
                 "Archive generation result: ${result.status.name}"
             )
         }
@@ -293,10 +282,10 @@ class MainActivity : Activity() {
     private fun failExport(
         uri: Uri,
         archive: File?,
-        result: ObservationResult,
+        cancelled: Boolean,
         detail: String
     ) {
-        uiEvent("export.generated", result, detail)
+        uiEvent("export.generated", false, detail, cancelled)
         saving = true
         Thread({
             archive?.delete()
@@ -332,11 +321,11 @@ class MainActivity : Activity() {
         choosingExportPath = false
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) {
-            uiEvent("export.path", ObservationResult.CANCELLED, "No destination selected")
+            uiEvent("export.path", false, "No destination selected", cancelled = true)
             Toast.makeText(this, "导出已取消，原始观测数据已保留", Toast.LENGTH_SHORT).show()
             return
         }
-        uiEvent("export.path", ObservationResult.SUCCESS, "Destination selected")
+        uiEvent("export.path", true, "Destination selected")
         generateExport(uri)
     }
 
@@ -353,7 +342,7 @@ class MainActivity : Activity() {
             val cleaned = succeeded || deleteIncompleteDestination(uri)
             val temporaryRemoved = archive.delete() || !archive.exists()
             uiEvent(
-                "export.saved", if (succeeded) ObservationResult.SUCCESS else ObservationResult.FAILURE,
+                "export.saved", succeeded,
                 when {
                     succeeded && purged && temporaryRemoved -> "ZIP saved, verified and exported source records cleared"
                     succeeded -> "ZIP saved and verified; source cleanup incomplete"

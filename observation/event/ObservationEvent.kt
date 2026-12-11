@@ -189,6 +189,86 @@ data class ObservationRecord(
             }
         }
 
+        /** The input owner reports only counts and its real verification result, never editor text. */
+        fun fromInput(
+            scope: String,
+            requestId: String,
+            expectedLength: Int,
+            confirmedLength: Int,
+            attempted: Int,
+            unverified: Boolean,
+            status: String? = null,
+            faultConfirmed: Boolean = false,
+            started: Boolean = false
+        ): ObservationRecord {
+            val result = when (status) {
+                null -> if (started) ObservationResult.UNKNOWN else ObservationResult.SUCCESS
+                "COMPLETE" -> ObservationResult.SUCCESS
+                "CANCELLED" -> ObservationResult.CANCELLED
+                "UNKNOWN", "READ_UNAVAILABLE", "TARGET_LOST", "BUSY" ->
+                    ObservationResult.UNKNOWN
+                else -> ObservationResult.FAILURE
+            }
+            return ObservationRecord(
+                if (result == ObservationResult.SUCCESS || result == ObservationResult.CANCELLED)
+                    ObservationLevel.INFO else ObservationLevel.WARN,
+                "input.execution",
+                when {
+                    started -> "INPUT_STARTED"
+                    status == null -> "INPUT_SEGMENT_CONFIRMED"
+                    else -> "INPUT_RESULT"
+                },
+                result,
+                reason = status,
+                correlation = ObservationCorrelation(requestId = requestId),
+                attributes = mapOf(
+                    "expected_utf16_length" to expectedLength.toString(),
+                    "confirmed_utf16_length" to confirmedLength.toString(),
+                    "attempted_segments" to attempted.toString(),
+                    "last_write_unverified" to unverified.toString()
+                ) + when {
+                    started -> mapOf("wait_phase" to "STARTED", "wait_object" to "INPUT_PROGRESS",
+                        "wait_reason" to "INPUT_STARTED")
+                    status == null -> mapOf("wait_phase" to "PROGRESSED", "wait_stage" to "SEGMENT_CONFIRMED")
+                    else -> mapOf("wait_phase" to "ENDED", "wait_end_reason" to status)
+                },
+                nonSensitiveContentConfirmed = true,
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
+                nonFaultNature = when (status) {
+                    "PARTIAL", "CONTENT_CONFLICT" -> ObservationNature.ANOMALY
+                    else -> null
+                }
+            ).inRound(scope)
+        }
+
+        fun fromLifecycle(name: String): ObservationRecord = ObservationRecord(
+            ObservationLevel.INFO, "app.lifecycle", name, ObservationResult.SUCCESS,
+            message = "Main host lifecycle: $name", nonSensitiveContentConfirmed = true
+        )
+
+        fun fromUi(
+            event: String,
+            success: Boolean,
+            detail: String,
+            cancelled: Boolean = false
+        ): ObservationRecord {
+            val result = when {
+                cancelled -> ObservationResult.CANCELLED
+                success -> ObservationResult.SUCCESS
+                else -> ObservationResult.FAILURE
+            }
+            return ObservationRecord(
+                if (result == ObservationResult.FAILURE) ObservationLevel.WARN else ObservationLevel.INFO,
+                "app.ui", event, result, message = detail, nonSensitiveContentConfirmed = true
+            )
+        }
+
+        fun fromFloating(event: String, success: Boolean, reason: String): ObservationRecord = ObservationRecord(
+            if (success) ObservationLevel.INFO else ObservationLevel.WARN,
+            "app.floating", event, if (success) ObservationResult.SUCCESS else ObservationResult.FAILURE,
+            reason = reason, nonSensitiveContentConfirmed = true
+        )
+
         /** Convert source-reported facts; this is record construction, never a second write entry. */
         fun fromAi(
             code: String,

@@ -19,7 +19,6 @@ import com.freedom.ai.api.AiModelSystem
 import com.freedom.ai.api.AiConfiguration
 import com.freedom.conversation.api.ConversationData
 import com.freedom.input.api.TextInput
-import com.freedom.input.api.InputStatus
 import com.freedom.transactions.message.MessageTarget
 import com.freedom.transactions.message.MessageTransaction
 import com.freedom.transactions.message.createMessageTransaction
@@ -66,11 +65,7 @@ class FreedomApplication : Application() {
     ) {
         runCatching {
             Observation.forProcess(File(filesDir, "observation"))?.submit(
-                ObservationRecord(
-                    if (success) ObservationLevel.INFO else ObservationLevel.WARN,
-                    "app.floating", event, if (success) ObservationResult.SUCCESS else ObservationResult.FAILURE,
-                    reason = reason, nonSensitiveContentConfirmed = true
-                )
+                ObservationRecord.fromFloating(event, success, reason)
             )
         }
     }
@@ -137,18 +132,18 @@ class FreedomApplication : Application() {
         TextInput(runtimeImpl,
             onStarted = { scope, requestId, expectedLength ->
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
-                    inputObservationRecord(scope, requestId, expectedLength, 0, 0, false, started = true)
+                    ObservationRecord.fromInput(scope, requestId, expectedLength, 0, 0, false, started = true)
                 )
             },
             onSegmentConfirmed = { scope, requestId, expectedLength, confirmedLength, attempted ->
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
-                    inputObservationRecord(scope, requestId, expectedLength, confirmedLength, attempted, false)
+                    ObservationRecord.fromInput(scope, requestId, expectedLength, confirmedLength, attempted, false)
                 )
             },
             onResult = { scope, requestId, expectedLength, result ->
                 val occurredAt = System.nanoTime()
-                val record = inputObservationRecord(scope, requestId, expectedLength, result.confirmedUtf16Length,
-                    result.attemptedSegments, result.lastWriteUnverified, result.status, result.faultConfirmed)
+                val record = ObservationRecord.fromInput(scope, requestId, expectedLength, result.confirmedUtf16Length,
+                    result.attemptedSegments, result.lastWriteUnverified, result.status.name, result.faultConfirmed)
                 Observation.forProcess(File(filesDir, "observation"))?.submit(
                     record, fault = if (record.nature != ObservationNature.NORMAL) ObservationFaultRequest(occurredAt) else null
                 )
@@ -460,58 +455,6 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
     } finally {
         partial?.close()
     }
-}
-
-/** The input owner reports only counts and its real verification result, never editor text. */
-private fun inputObservationRecord(
-    scope: String,
-    requestId: String,
-    expectedLength: Int,
-    confirmedLength: Int,
-    attempted: Int,
-    unverified: Boolean,
-    status: InputStatus? = null,
-    faultConfirmed: Boolean = false,
-    started: Boolean = false
-): ObservationRecord {
-    val result = when (status) {
-        null -> if (started) ObservationResult.UNKNOWN else ObservationResult.SUCCESS
-        InputStatus.COMPLETE -> ObservationResult.SUCCESS
-        InputStatus.CANCELLED -> ObservationResult.CANCELLED
-        InputStatus.UNKNOWN, InputStatus.READ_UNAVAILABLE, InputStatus.TARGET_LOST, InputStatus.BUSY ->
-            ObservationResult.UNKNOWN
-        else -> ObservationResult.FAILURE
-    }
-    return ObservationRecord(
-        if (result == ObservationResult.SUCCESS || result == ObservationResult.CANCELLED)
-            ObservationLevel.INFO else ObservationLevel.WARN,
-        "input.execution",
-        when {
-            started -> "INPUT_STARTED"
-            status == null -> "INPUT_SEGMENT_CONFIRMED"
-            else -> "INPUT_RESULT"
-        },
-        result,
-        reason = status?.name,
-        correlation = ObservationCorrelation(requestId = requestId),
-        attributes = mapOf(
-            "expected_utf16_length" to expectedLength.toString(),
-            "confirmed_utf16_length" to confirmedLength.toString(),
-            "attempted_segments" to attempted.toString(),
-            "last_write_unverified" to unverified.toString()
-        ) + when {
-            started -> mapOf("wait_phase" to "STARTED", "wait_object" to "INPUT_PROGRESS",
-                "wait_reason" to "INPUT_STARTED")
-            status == null -> mapOf("wait_phase" to "PROGRESSED", "wait_stage" to "SEGMENT_CONFIRMED")
-            else -> mapOf("wait_phase" to "ENDED", "wait_end_reason" to status.name)
-        },
-        nonSensitiveContentConfirmed = true,
-        faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
-        nonFaultNature = when (status) {
-            InputStatus.PARTIAL, InputStatus.CONTENT_CONFLICT -> ObservationNature.ANOMALY
-            else -> null
-        }
-    ).inRound(scope)
 }
 
 internal fun ocrObservationRecord(event: OcrDiagnosticEvent): ObservationRecord {

@@ -1,6 +1,12 @@
 # Main 检查点
 
-## C1-02｜身份关联、字段命名及分组收敛（候选 CI_PENDING / 设备 NOT_RUN）
+## C1-03｜输入、UI 与悬浮窗观测语义收敛（候选 CI_PENDING / 设备 NOT_RUN）
+
+- 授权分支 obs/semantic-isolation-20261211，基线 28061556f4ddad92631595c2895f0ead80e85cc9，C1-02 CI48773103842 success（架构、全模块登记回归、真实编译边界、双APK构建签名哈希及发布通过；CodeQL skipped），C1-02本批闭合。已完整实读AGENTS及00/01/09/11/12/13/14/15分片、架构治理与业务回归保护规范；Main并行HEAD已到42a6b3c7，用户明确全部C1–C6阶段完成后再整合冲突，本批不操作Main或PP-DEV。
+- M12原FreedomApplication.inputObservationRecord整体物理迁入既有ObservationRecord.fromInput；三条原回调传原始InputStatus.name、计数、原scope和明确故障声明，保留原开始/进展/结束、UNKNOWN与失败区分、级别、性质、时间/身份及原取证调用，不移动输入实际执行及未确认状态。M16原MainActivity生命周期/UI和FreedomApplication浮窗记录构造迁至同一现有ObservationRecord.fromLifecycle/fromUi/fromFloating；UI传实际成功/取消事实，原事件名、消息/原因、结果及级别等价。HomePage、SettingsMenu、UiHost、FloatingWindowService、输入生产模块和SAF实际控制、权限、资源顺序未改，不保留原宿主转换副本。C2原取证条件留原处，C4载体不提前精简；无新增文件/管理器/队列/线程/补偿或反向依赖。
+- B05现有ObservationTest增加独立输入等待/源端故障和UI/浮窗性质测试各1项，原accessibilityStateFactsAreAcceptedWithoutWeakeningCredentialProtection改走实际迁移构造器、保留其所有真实隐私断言。Gradle551→553，Python49不变，原生产UI与输入测试原样；全部CI尚待实际运行。现有旧物理退役脚本锚点已因C1-01变化需在C6等效调整，未假称T14已通过，不在本批扩范围。无完整本地Android构建，继续授权原远端CI。下一批 C1-04 专项验收，不提前核销C1整体或MAIN-OBS-001。
+
+## C1-02｜身份关联、字段命名及分组收敛（CI48773103842 PASS / 设备 NOT_RUN）
 
 - C1-01验收基线 f1b120d383d103f81c57917d171f13e7bf01a956 CI48770487495 success，实际架构、全模块登记回归、双APK构建、签名/哈希及产物发布均通过，CodeQL skipped。两项验收返工闭合，原五组分类/结果/级别迁移通过；M01/M02/M03及D02/D05/D09共性部分完成本批，其他批次不提前核销。
 - C1-02（M07/M08/M09）：原宿主inRound、diagnosticKey、groupedObservationFields三个方法的实现从FreedomApplication.kt整体迁至现有ObservationEvent.kt的ObservationRecord成员/伴生方法；原AI/消息/输入/OCR四组inRound调用及AI/OCR两组字段命名和分组接线保持原路径，直接复用，不保留宿主兼容方法。原身份解析、原代次/叶冲突拒绝、trace原值、根闭环STEP、16/11字段限额、分组顺序、首组故障和指标、原字段值及源身份完整保留；原OCR长系列拆段留C5，不新增规则或新状态。
