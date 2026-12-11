@@ -14,7 +14,6 @@ import com.freedom.ui.calibration.CalibrationPreview
 import com.freedom.ui.personalization.PersonalizationPage
 import com.freedom.ui.home.HomePage
 import com.freedom.ui.ocr.OcrPreviewScreens
-import com.freedom.ui.export.ExportPreview
 import com.freedom.ui.settings.MenuDestination
 import com.freedom.ui.settings.SettingsMenu
 import com.freedom.ui.theme.UiColors
@@ -23,7 +22,7 @@ import com.freedom.ui.theme.color
 /** Minimal UI mount point; page composition and navigation live here, not in the Activity. */
 class UiHost(
     context: Context,
-    private val onExport: () -> Unit,
+    onExport: () -> Unit,
     private val isFloatingEnabled: () -> Boolean,
     private val onFloatingChanged: (Boolean) -> Unit,
     private val onUiEvent: (String, Boolean, String) -> Unit,
@@ -62,7 +61,7 @@ class UiHost(
             context,
             onOpenMenu = { openMenu() },
             onOpenPersonalization = { openPersonalization() },
-            onOpenExport = { showExport() },
+            onOpenExport = onExport,
             onUiEvent = onUiEvent
         )
         display(homePage)
@@ -182,10 +181,6 @@ class UiHost(
         settingsMenu = menu
         addView(menu, LayoutParams(-1, -1))
         menu.open(animate)
-    }
-
-    private fun showExport() {
-        ExportPreview(context, onExport = onExport).show()
     }
 
     fun onOcrImageSelected(uri: Uri?) {

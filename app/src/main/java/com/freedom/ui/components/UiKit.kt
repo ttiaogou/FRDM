@@ -85,18 +85,6 @@ fun showUiDialog(
     return dialog
 }
 
-fun gradientBackground(
-    context: Context,
-    startColor: Int,
-    endColor: Int,
-    radiusDp: Float
-) = android.graphics.drawable
-    .GradientDrawable(
-        android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-        intArrayOf(context.color(startColor), context.color(endColor))
-    ).apply { cornerRadius = context.dp(radiusDp).toFloat() }
-
-
 /** One shared visual contract for both user run controls. */
 internal fun runButtonBackground(context: Context, radius: Float) = StateListDrawable().apply {
     addState(intArrayOf(android.R.attr.state_pressed),

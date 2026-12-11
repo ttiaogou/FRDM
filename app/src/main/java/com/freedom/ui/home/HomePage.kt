@@ -161,7 +161,7 @@ class HomePage(
             val export = ImageView(context).apply {
                 setImageResource(R.drawable.ic_floating_export)
                 imageTintList = ColorStateList.valueOf(context.color(UiColors.forest))
-                contentDescription = "采集与导出"
+                contentDescription = "综合导出 ZIP，选择保存路径"
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 val horizontalPadding = (trailingWidth - context.dp(24)) / 2
                 setPadding(horizontalPadding, context.dp(12), horizontalPadding, context.dp(12))
