@@ -302,7 +302,11 @@ class GreetingListTest {
                     // Passive recording only. An observation report is not a
                     // prerequisite for the authoritative navigation result.
                     returnWaitContexts += owns(args[0]) && args[0] === lease && childAuth == null
-                    returnWaitFacts.add(args.toList())
+                    @Suppress("UNCHECKED_CAST")
+                    val id = (args[1] as () -> String).invoke()
+                    @Suppress("UNCHECKED_CAST")
+                    val (reason, outcome) = (args[3] as () -> Pair<String, RuntimeFactOutcome>).invoke()
+                    returnWaitFacts.add(listOf(args[0], id, args[2], reason, args[4], args[5], outcome, args[6]))
                     returnTimeline += args[2].toString()
                     Unit
                 }

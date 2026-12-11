@@ -110,7 +110,7 @@ internal object MessageVisualOcr {
                             fact(row.rowIndex, if (rect == full) "OCR_REQUEST_FULL" else "OCR_REQUEST_REGION")
                             return ocr.recognize(
                                 image, correlationId = correlation,
-                                requestDeadlineElapsedMs = deadline, diagnosticScope = authorization.diagnosticWaitScope
+                                requestDeadlineElapsedMs = deadline, diagnosticScope = { authorization.diagnosticWaitScope }
                             )
                         } finally {
                             if (image !== crop) image.recycle()

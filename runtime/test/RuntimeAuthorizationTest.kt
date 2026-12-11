@@ -123,10 +123,13 @@ class RuntimeAuthorizationTest {
             runtime.reportPageFact(lease, "PAGE_MATCH_UNCONFIRMED", faultConfirmed = false)
             val ordinary = facts.last { it.kind == RuntimeFactKind.PAGE_ISSUE }
             assertFalse(ordinary.faultConfirmed)
-            runtime.reportWaitFact(lease, "test-unbounded-ai", RuntimeFactKind.WAIT_STARTED,
-                "AI_GENERATION_REQUESTED", waitObject = "AI_GENERATION")
-            runtime.reportWaitFact(lease, "test-unbounded-ai", RuntimeFactKind.WAIT_ENDED,
-                "REPLY", outcome = RuntimeFactOutcome.SUCCESS)
+            var waitFactsRead = 0
+            val waitId = { "test-unbounded-ai" }
+            runtime.reportWaitFact(lease, waitId, RuntimeFactKind.WAIT_STARTED,
+                { waitFactsRead++; "AI_GENERATION_REQUESTED" to RuntimeFactOutcome.UNKNOWN }, waitObject = "AI_GENERATION")
+            runtime.reportWaitFact(lease, waitId, RuntimeFactKind.WAIT_ENDED,
+                { waitFactsRead++; "REPLY" to RuntimeFactOutcome.SUCCESS })
+            assertEquals(2, waitFactsRead)
             val waitStart = facts.single { it.kind == RuntimeFactKind.WAIT_STARTED }
             val waitEnd = facts.single { it.kind == RuntimeFactKind.WAIT_ENDED }
             assertNotNull(waitStart.waitRequestId)
@@ -826,8 +829,13 @@ class RuntimeAuthorizationTest {
             // Reporting is optional and cannot change the real leaf or parent result.
             runtime.reportPageFact(second, "PAGE_MATCH_UNCONFIRMED", false)
             runtime.reportPageFact(second.copy(), "PAGE_MATCH_UNCONFIRMED", true)
-            runtime.reportWaitFact(second, "nested-wait", RuntimeFactKind.WAIT_STARTED, "WAIT_STARTED")
-            runtime.reportWaitFact(second, "nested-wait", RuntimeFactKind.WAIT_ENDED, "WAIT_ENDED")
+            var waitFactsRead = 0
+            val waitId = { waitFactsRead++; "nested-wait" }
+            runtime.reportWaitFact(second, waitId, RuntimeFactKind.WAIT_STARTED,
+                { waitFactsRead++; "WAIT_STARTED" to RuntimeFactOutcome.UNKNOWN })
+            runtime.reportWaitFact(second, waitId, RuntimeFactKind.WAIT_ENDED,
+                { waitFactsRead++; "WAIT_ENDED" to RuntimeFactOutcome.SUCCESS })
+            assertEquals(0, waitFactsRead)
             assertTrue(runtime.isCurrent(second))
             assertFalse(runtime.isCurrent(first))
             val success = ChildResult(ChildResult.Status.COMPLETED, true)

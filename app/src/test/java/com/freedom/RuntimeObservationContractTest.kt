@@ -1198,7 +1198,7 @@ class RuntimeObservationContractTest {
                 ObservationCorrelation(runId = "run-7", generation = 7, taskId = rootId, transactionId = leaf),
                 emptyMap(), false, null, businessId = "private-messages"), runtimeHandoff = true))
             fun request(id: String) = AiRequest(id, "task-$id", listOf(AiMessage(AiRole.USER, "今天开心吗")),
-                diagnosticScope = scope) { active.get() }
+                diagnosticScope = { scope }) { active.get() }
             val generated = probe.executor.submit<AiResult> { model.generate(request("success")) }
             probe.awaitBlocked()
             val result = generated.get(5, TimeUnit.SECONDS) as AiResult.Decision

@@ -178,6 +178,8 @@ class RuntimePageObservationTest {
         val result = source.readFaultScreenshot(context)
         assertEquals(2, source.statusReads.get())
         assertEquals(7L, result.pageVersion)
+        assertTrue(requireNotNull(result.captureStartedAtNanos) >= context.occurredAtNanos)
+        assertTrue(result.captureStartedAtNanos!! <= System.nanoTime())
         assertEquals(failure, result.screenshot)
         assertEquals(1, source.captureTargets.size)
 

@@ -171,7 +171,7 @@ class MessageTransactionTest {
             val request = transaction.generationRequest(auth, "task", listOf(AiMessage(AiRole.USER, "stored text")))
             assertTrue(request.isCurrent())
             assertEquals("stored text", request.messages.single().text)
-            assertEquals(auth.diagnosticWaitScope, request.diagnosticScope)
+            assertEquals(auth.diagnosticWaitScope, request.diagnosticScope?.invoke())
 
             // A changed page or a temporarily absent target invalidates UI evidence,
             // not the still-owned generation request.

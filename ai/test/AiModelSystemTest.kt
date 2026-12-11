@@ -43,10 +43,13 @@ class AiModelSystemTest {
     @Test fun modelFactsRetainTheExplicitOriginWithoutChangingGeneration() {
         val f = Fixture(); f.configure(); f.replies += f.reply()
         val scope = "private-messages/1/" + "a".repeat(64)
-        val request = AiRequest("request-scoped", "task-scoped", listOf(AiMessage(AiRole.USER, "你好")), diagnosticScope = scope) { true }
+        var scopeReads = 0
+        val request = AiRequest("request-scoped", "task-scoped", listOf(AiMessage(AiRole.USER, "你好")),
+            diagnosticScope = { scopeReads++; scope }) { true }
         assertTrue(f.system.generate(request) is AiResult.Decision)
         assertTrue(f.facts.isNotEmpty())
         assertTrue(f.facts.all { it.diagnosticScope == scope })
+        assertEquals(1, scopeReads)
         val attempt = f.facts.single { it.code == "ATTEMPT" }
         assertEquals("30000", attempt.attributes["connectTimeoutMs"])
         assertEquals("30000", attempt.attributes["readTimeoutMs"])
@@ -61,6 +64,7 @@ class AiModelSystemTest {
         assertEquals(1, decision.attempts)
         assertEquals(f.payloads.single().toString(), without.payloads.single().toString())
         assertTrue(without.facts.isEmpty())
+        assertEquals(1, scopeReads)
     }
 
     @Test fun transportFactsAndResponseMetadataSurviveCallerCancellation() {

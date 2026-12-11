@@ -1255,7 +1255,7 @@ class ObservationTest {
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
                 ObservationFaultScene(windowId = 3, windowBounds = bounds, pageVersion = 3,
-                    nodes = { node.copy(text = "page 3") }, captureDelayMillis = 4,
+                    nodes = { node.copy(text = "page 3") }, captureStartedAtNanos = occurrence + 4_000_000L,
                     capturedRevision = 3, finishedRevision = 3, nodeCapturedElapsedMillis = 3)
             }) { _, _ -> ObservationFaultScene(screenshotReason = "PLATFORM_ERROR") }
             val fault = observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
@@ -2465,6 +2465,7 @@ class ObservationTest {
                 attributes = if (formal) emptyMap() else mapOf("event_origin" to "UNKNOWN"),
                 nonSensitiveContentConfirmed = true)
             val entered = CountDownLatch(1)
+            val occurrence = System.nanoTime()
             nodeRead.set {
                 captureThread.set(Thread.currentThread())
                 captures.incrementAndGet()
@@ -2477,10 +2478,10 @@ class ObservationTest {
                             check(releaseProcessing.await(10, TimeUnit.SECONDS))
                         }
                         node
-                    }, screenshotReason = "PLATFORM_ERROR", captureDelayMillis = 4,
+                    }, screenshotReason = "PLATFORM_ERROR", captureStartedAtNanos = occurrence + 4_000_000L,
                     capturedRevision = 1, finishedRevision = 1, nodeCapturedElapsedMillis = 3)
             }
-            val accepted = observation.submit(trigger, ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
+            val accepted = observation.submit(trigger, ObservationFaultRequest(occurrence)) as ObservationSubmission.Accepted
             assertTrue("capture $index must start independently", entered.await(3, TimeUnit.SECONDS))
             val sceneState = observation.recent().single { it.eventId == accepted.eventId }
                 .attributes["scene_state"].orEmpty()
@@ -3093,7 +3094,7 @@ class ObservationTest {
         val reads = AtomicLong(0)
         val prior = { reads.incrementAndGet(); node }
         val screenshot = ObservationFaultScene(windowId = 3, windowBounds = bounds, pageVersion = 4,
-            screenshotReason = "PLATFORM_ERROR", captureDelayMillis = 2,
+            screenshotReason = "PLATFORM_ERROR", captureStartedAtNanos = 2_000_000L,
             capturedRevision = 5, finishedRevision = 5)
         fun select(scene: ObservationFaultScene, event: String = "UNKNOWN_EVENT",
                    partial: String? = null) =

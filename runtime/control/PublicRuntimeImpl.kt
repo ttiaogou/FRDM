@@ -21,7 +21,7 @@ class PublicRuntimeImpl(
     private val accessibility: AccessibilityClient
 ) : RuntimeControl, PublicRuntime, EditorRuntime, CaptureRuntime, AutoCloseable {
     private val lock = Any()
-    private var observationSink: ((RuntimeFact) -> Unit)? = null
+    @Volatile private var observationSink: ((RuntimeFact) -> Unit)? = null
     private val factIssuer = Any()
     private val businesses = LinkedHashMap<String, RuntimeBusiness>()
     private val observers = LinkedHashSet<PageObserver>()
@@ -266,9 +266,8 @@ class PublicRuntimeImpl(
         reason: String,
         faultConfirmed: Boolean
     ) {
-        if (!reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
+        if (observationSink == null || !reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
         synchronized(lock) {
-            if (observationSink == null) return
             val issuer = when (authorization) {
                 is OperationLease -> authorization.factIssuer
                 is ChildAuthorization -> authorization.factIssuer
@@ -288,18 +287,19 @@ class PublicRuntimeImpl(
 
     override fun reportWaitFact(
         authorization: OperationAuthorization,
-        waitId: String,
+        waitId: () -> String,
         kind: RuntimeFactKind,
-        reason: String,
+        result: () -> Pair<String, RuntimeFactOutcome>,
         waitObject: String?,
         waitLimitMs: Long?,
-        outcome: RuntimeFactOutcome,
         actionId: String?
     ) {
+        if (observationSink == null) return
         if (kind != RuntimeFactKind.WAIT_STARTED && kind != RuntimeFactKind.WAIT_ENDED) return
-        if (waitId.isBlank() || !reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
+        val id = runCatching(waitId).getOrNull() ?: return
+        val (reason, outcome) = runCatching(result).getOrNull() ?: return
+        if (id.isBlank() || !reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
         synchronized(lock) {
-            if (observationSink == null) return
             val issuer = when (authorization) {
                 is OperationLease -> authorization.factIssuer
                 is ChildAuthorization -> authorization.factIssuer
@@ -309,7 +309,7 @@ class PublicRuntimeImpl(
             factLocked(kind, outcome, reason,
                 evidence = page?.takeIf { currentAuthorizationLocked() === authorization },
                 owner = authorization, actionId = actionId,
-                waitRequestId = diagnosticId(waitId), waitObject = waitObject, waitLimitMs = waitLimitMs)
+                waitRequestId = diagnosticId(id), waitObject = waitObject, waitLimitMs = waitLimitMs)
         }
     }
 

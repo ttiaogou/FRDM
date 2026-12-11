@@ -322,15 +322,15 @@ interface PublicRuntime : PageAccess {
         faultConfirmed: Boolean
     )
 
-    /** Source-owned waiting facts only; never grants or changes operation authority. */
+    /** Source-owned waiting facts only. Suppliers describe already obtained facts,
+     * without reading or changing operation authority or performing I/O. */
     fun reportWaitFact(
         authorization: OperationAuthorization,
-        waitId: String,
+        waitId: () -> String,
         kind: RuntimeFactKind,
-        reason: String,
+        result: () -> Pair<String, RuntimeFactOutcome>,
         waitObject: String? = null,
         waitLimitMs: Long? = null,
-        outcome: RuntimeFactOutcome = RuntimeFactOutcome.UNKNOWN,
         actionId: String? = null
     )
 

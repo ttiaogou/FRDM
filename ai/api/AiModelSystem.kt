@@ -119,7 +119,7 @@ class AiModelSystem internal constructor(
             // fault without guessing a provider or recording configuration contents.
             runCatching {
                 observation?.invoke(AiFact(digest(request.requestId), digest(request.taskId), null, 0,
-                    AiError.CONFIG_STORAGE_FAILED.name, diagnosticScope = request.diagnosticScope,
+                    AiError.CONFIG_STORAGE_FAILED.name, diagnosticScope = runCatching { request.diagnosticScope?.invoke() }.getOrNull(),
                     faultConfirmed = true))
             }
             return AiResult.Failure(AiError.CONFIG_STORAGE_FAILED)
@@ -147,10 +147,11 @@ class AiModelSystem internal constructor(
         val report = observation?.let { sink ->
             val requestDigest = digest(request.requestId)
             val taskDigest = digest(request.taskId)
+            val diagnosticScope = runCatching { request.diagnosticScope?.invoke() }.getOrNull()
             fun emit(attempt: Int, code: String, attributes: Map<String, String>) {
                 runCatching {
                     sink(AiFact(requestDigest, taskDigest, snapshot.model.provider, attempt, code, attributes,
-                        request.diagnosticScope, faultConfirmed = code == AiError.CONFIG_STORAGE_FAILED.name))
+                        diagnosticScope, faultConfirmed = code == AiError.CONFIG_STORAGE_FAILED.name))
                 }
             }
             ::emit

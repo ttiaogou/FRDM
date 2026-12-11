@@ -355,7 +355,7 @@ interface OcrRecognition {
         correlationId: String? = null,
         requestDeadlineElapsedMs: Long? = null,
         cancellation: OcrRequestCancellation? = null,
-        diagnosticScope: String? = null,
+        diagnosticScope: (() -> String)? = null,
     ): List<OcrLineResult>
 }
 
@@ -521,11 +521,13 @@ class OcrManager private constructor(
         correlationId: String?,
         requestDeadlineElapsedMs: Long?,
         cancellation: OcrRequestCancellation?,
-        diagnosticScope: String?,
+        diagnosticScope: (() -> String)?,
     ): List<OcrLineResult> {
         val receivedAt = SystemClock.elapsedRealtime()
         val requestId = "ocr-${requestSequence.incrementAndGet()}"
-        val origin = safeOrigin(correlationId, diagnosticScope)
+        val origin = safeOrigin(correlationId, if (diagnosticSink != null) {
+            runCatching { diagnosticScope?.invoke() }.getOrNull()
+        } else null)
         emitFact(origin, "OCR_CLIENT_REQUEST_STARTED", requestId)
         return operationLock.withLock {
             val requestStartedAt = SystemClock.elapsedRealtime()

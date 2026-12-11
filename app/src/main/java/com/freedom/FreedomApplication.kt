@@ -354,7 +354,7 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
                 ?: (imageResult as? AccessibilityReadResult.Partial)?.reason?.name,
             screenshotStage = rejected?.captureStage?.name,
             screenshotErrorCode = rejected?.screenshotErrorCode,
-            captureDelayMillis = captureDelayMillis,
+            captureStartedAtNanos = captureStartedAtNanos,
             capturedRevision = capturedRevision,
             finishedRevision = finishedRevision,
             screenshotWindowIsolated = image?.windowIsolated,

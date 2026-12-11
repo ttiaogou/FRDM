@@ -354,7 +354,7 @@ internal class MessageTransactionImpl(
         messages: List<AiMessage>
     ): AiRequest = AiRequest(
         UUID.randomUUID().toString(), taskId, messages,
-        diagnosticScope = auth.diagnosticWaitScope,
+        diagnosticScope = { auth.diagnosticWaitScope },
         isCurrent = { active(auth) }
     )
 
@@ -636,26 +636,28 @@ internal class MessageTransactionImpl(
                                 }
                             )
                             // Observe the caller's actual generation wait, with no invented total deadline.
-                            runtime.reportWaitFact(auth, aiRequest.requestId, RuntimeFactKind.WAIT_STARTED,
-                                "AI_GENERATION_REQUESTED", waitObject = "AI_GENERATION")
+                            val waitId = { aiRequest.requestId }
+                            runtime.reportWaitFact(auth, waitId, RuntimeFactKind.WAIT_STARTED,
+                                { "AI_GENERATION_REQUESTED" to RuntimeFactOutcome.UNKNOWN }, waitObject = "AI_GENERATION")
                             var actual: AiResult? = null
                             val decision = try {
                                 ai.generate(aiRequest).also { actual = it }
                             } finally {
-                                val result = actual
-                                val outcome = when (result) {
-                                    is AiResult.Decision -> RuntimeFactOutcome.SUCCESS
-                                    is AiResult.Failure -> if (result.code == AiError.CANCELLED)
-                                        RuntimeFactOutcome.CANCELLED else RuntimeFactOutcome.FAILURE
-                                    null -> RuntimeFactOutcome.UNKNOWN
-                                }
-                                val reason = when (result) {
-                                    is AiResult.Decision -> if (result.localFallback) "LOCAL_FALLBACK" else "REPLY"
-                                    is AiResult.Failure -> result.code.name
-                                    null -> "GENERATION_RESULT_UNCONFIRMED"
-                                }
-                                runtime.reportWaitFact(auth, aiRequest.requestId, RuntimeFactKind.WAIT_ENDED,
-                                    reason, outcome = outcome)
+                                runtime.reportWaitFact(auth, waitId, RuntimeFactKind.WAIT_ENDED, {
+                                    val result = actual
+                                    val outcome = when (result) {
+                                        is AiResult.Decision -> RuntimeFactOutcome.SUCCESS
+                                        is AiResult.Failure -> if (result.code == AiError.CANCELLED)
+                                            RuntimeFactOutcome.CANCELLED else RuntimeFactOutcome.FAILURE
+                                        null -> RuntimeFactOutcome.UNKNOWN
+                                    }
+                                    val reason = when (result) {
+                                        is AiResult.Decision -> if (result.localFallback) "LOCAL_FALLBACK" else "REPLY"
+                                        is AiResult.Failure -> result.code.name
+                                        null -> "GENERATION_RESULT_UNCONFIRMED"
+                                    }
+                                    reason to outcome
+                                })
                             }
                             if (decision is AiResult.Failure)
                                 return@execution failKnown("AI_" + decision.code.name, MessageOutcome.FAILED)

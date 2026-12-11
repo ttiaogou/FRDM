@@ -164,7 +164,7 @@ data class ObservationFaultScene(
     val nodeReason: String? = null, val nodePartial: Boolean = false,
     val image: ObservationFaultImage? = null, val screenshotReason: String? = null,
     val screenshotStage: String? = null, val screenshotErrorCode: Int? = null,
-    val captureDelayMillis: Long? = null, val capturedRevision: Long? = null,
+    val captureStartedAtNanos: Long? = null, val capturedRevision: Long? = null,
     val finishedRevision: Long? = null,
     val screenshotWindowIsolated: Boolean? = null,
     val nodeCapturedElapsedMillis: Long? = null,
@@ -409,7 +409,7 @@ class Observation internal constructor(
             scene?.windowId?.let { attributes["captured_window"] = it.toString() }
             scene?.capturedRevision?.let { attributes["capture_start_revision"] = it.toString() }
             scene?.finishedRevision?.let { attributes["capture_end_revision"] = it.toString() }
-            val delay = scene?.captureDelayMillis ?: ((startedAt - request.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
+            val delay = (((scene?.captureStartedAtNanos ?: startedAt) - request.occurredAtNanos) / 1_000_000L).coerceAtLeast(0)
             attributes["capture_delay_ms"] = delay.toString()
             attributes["capture_read_ms"] = readMillis.toString()
             attributes["scene_relation"] = when {
