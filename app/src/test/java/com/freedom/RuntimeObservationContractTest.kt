@@ -972,9 +972,13 @@ class RuntimeObservationContractTest {
         val input = inputType.getDeclaredConstructor(Function2::class.java, Function0::class.java,
             Function1::class.java, Function1::class.java).apply { isAccessible = true }
             .newInstance(access, dwell, pause, choose)
-        val enter = inputType.declaredMethods.single {
-            it.name.startsWith("enter") && it.parameterCount == 7
-        }.apply { isAccessible = true }
+        // Select the actual instance entry by its JVM signature. Compiler-generated
+        // static helpers for enter's local functions can share its prefix and arity.
+        val enter = inputType.getDeclaredMethod(
+            "enter", Any::class.java, String::class.java, String::class.java,
+            Long::class.javaObjectType, Function0::class.java, Function2::class.java,
+            Function0::class.java
+        ).apply { isAccessible = true }
         val cancelled: () -> Boolean = { false }
         val started: () -> Unit = {
             report(ObservationRecord.fromInput(scope, requestId, text.length, 0, 0, false,
@@ -997,11 +1001,12 @@ class RuntimeObservationContractTest {
                     fact.requestedWindowId?.let { put("requested_window", "window-$it") }
                 }, fact.faultConfirmed), runtimeHandoff = true)
         }
-        diagnosticType.declaredMethods.single { it.name.startsWith("install") && it.parameterCount == 1 }
+        diagnosticType.getDeclaredMethod("install", Function1::class.java)
             .apply { isAccessible = true }.invoke(diagnostics, sink)
-        val captureRejected = diagnosticType.declaredMethods.single {
-            it.name.startsWith("captureRejected") && it.parameterCount == 4
-        }.apply { isAccessible = true }
+        val captureRejected = diagnosticType.getDeclaredMethod(
+            "captureRejected", AccessibilityStatus::class.java, CapturePurpose::class.java,
+            Int::class.javaObjectType, AccessibilityReadResult.Rejected::class.java
+        ).apply { isAccessible = true }
         try {
             assertValidated(observation.submit(ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null,
                 ObservationCorrelation(runId = "run-7", generation = 7, taskId = rootId, transactionId = leaf),
