@@ -1,12 +1,34 @@
 # Main 检查点
 
-## C3-03｜OCR 同步报告链原位交接候选（CI_PENDING）
+## 观测专项｜按独立技术问题与完整调用链组织剩余工程（用户已批准调整施工组织）
+
+- 授权仓库 ttiaogou/FRDM、分支 obs/semantic-isolation-20261211，固定验收基线 58c153fe5b26748daea48088562a69358cd98f73，Main 42a6b3c7；CI48811708162 completed/success，架构、全量登记回归/真实编译边界、双APK及配对发布通过，CodeQL skipped；Gradle565/Python49，设备NOT_RUN。原V1.0《FRDM-观测语义职责剥离-正式施工任务书》已重新实读全文，16项M、13项D、外部耦合、31个原测试文件清册及七项自检全部有效；用户本次批准调整原2.2、13、14节的固定C批次施工组织方式，不修改AGENTS/规范、冻结业务、安全、协议或扩大专项范围。本次只更新原治理记录，不改生产、测试、脚本、其他分支。
+- 原C1共性语义M01/02/03/07/08/09/12/16及D02/05/06/09共性部分、C2 M04/D01、C3-01、C3-02 M05/06/13/14/15与D03/D04、C3-03会话数据CI48810163019、OCR宿主接纳CI48811708162的源码/自动化成果继承；OCR状态机/注册组合用外层模拟锁，不是完整真实Android Binder链，OCR专属M10/11及D05/06/09专属旧位置未退役；无障碍/AI/输入/消息/UI及全源综合未闭合。C1—C6和子编号仅作成果映射，不再作独立技术问题完成或强制施工顺序依据，不另建平行编号、台账或工程层。
+- 技术问题施工单位＝同一根因/待证明技术契约＋全部实际正反调用链＋唯一解决方案＋旧实现退役或保留证据＋独立失败边界及全链路回归。可按实际依赖分提交，每个提交记录真实CI，不以单文件、模块、批次或提交通过代替问题核销。相同公共接口的所有同类调用者先共同裁决再修改；依赖其他问题的必要修改同步处理并交叉映射、只实现一次，不重复施工。未证实的锁路径不宣称死锁，不重做全仓审计；仅针对冻结清单和当前差异闭合。
+
+### 剩余技术问题与依赖（名称为施工单位，不另立工程编号）
+
+| 技术问题/主责 | 完整调用链与剩余施工 | 独立关闭条件 | 原索引 |
+|---|---|---|---|
+| 生产源同步观测加工阻塞 | 全部已定位源：RuntimeFact、ConversationData、AccessibilityDiagnostics/FreedomAccessibilityService、AiModelSystem、InputExecution/TextInput、MessageTransaction.frame/业务及UI、OcrManager/生命周期/PluginHost→原App接线及转换→Observation.submit→最小有效接纳/身份/等待/容量/序号/现场发起→原event/node writer完整校验/精确字节→Incident/Store/导出。先读剩余实际消费者及锁、回执依赖、重复实现，统一裁决现有runtimeHandoff三源分支及未接入源的最终适用边界（不机械全开、不为名称新建入口）；必要的OCR宿主专属转换M10/11同步与下项协调，若仍在源锁内有实质观测加工则与该链同提交或作为本问题核销前置。保留已通过运行、存储、OCR接纳成果，不重复改写。 | 所有实际源边界/真实调用和不等待下游反证；真实权威运行、保存、取消、释放、输入/消息、UI结果保持；原即时/延期拒绝差异、等待状态、16KiB、320并发/重复1000+1000、满压及终态、同源顺序/身份/旧代、独立现场及最终拒绝/不发布通过。保留必要有界同步最小交接，不以wait-free为目标。MessageTransactionTest原afterDraft/FRAME_MESSAGES_REUSED和GreetingListTest夹具按实际权威结果等效迁移，原断言不删。 | C3-01/02/03/04；C1/C2既有保护；C4-01接线、C5-01必要依赖 |
+| 宿主/生产源专属观测语义和报告加工残留 | 原9文件32直接调用＋DynamicText六回调及MessageTransaction/MessageParser/MessageVisualOcr间接链→源端事实声明→App薄适配→现有ObservationRecord/submit→归档/导出；逐项区分真实动作、真实责任源声明、纯观测加工；同一链内迁移并删旧，保留13原因额外报告与MessageFact不同证据，不机械去重。OCR宿主ocrObservationRecord(s) M10/11专属解释与性能序列迁至现有观测所有者，复用C1分组/分类、C3等待；与上项共享宿主接口改动一次，实际旧函数同步退役。 | 32+6及间接链逐项保留/迁移/退役/条件保留证据；源真实业务、故障声明、身份/时刻、16/11属性、指标首组及序列、空结果/取消/未知/失败、隐私、历史可读、真实导出与原测试。D05/06/09 OCR专属旧位置清退；D11两个源端派生故障getter明确保留。 | C4-01/04、C5-01/03；C1/C3成果复用 |
+| 私聊Inbox专属报告字符串冗余（D07） | Inbox.rowFailures及INBOX_NO_FULL_ROW→实际返回/PrivateMessagesBusiness消费及原三类ROW_*测试→观测；核查真实拒绝与成功路径，不改遍历/已读边界/历史记忆。 | 无生产消费者且原三类拒绝/结构/匿名覆盖/不可行动及证据等效才删除；否则最小保留及理由。 | C4-02/04 |
+| 重复身份载体（D08） | 根/叶/代次/动作身份及诊断scope的源→实际构造/传递→宿主转换→观测关联/归档及全部生产/测试消费者。 | 仅退役证明重复的拼接/传递；rootTaskId、factIssuer、真实scope/hash、图像身份、隐私和原时刻保留，不重新读取当前owner、不加一套传递。条件不成立保留。 | C4-03/04 |
+| 输入返回载体（D10） | InputExecution实际写入/回读→InputResult及TextInput→消息事务、观测与原测试→原回执/归档。 | attemptedSegments/lastWriteUnverified仅在原4+10次有效断言、真实次数/未知写入/确认/取消/故障完全等效且无需新增回调、类型、读写或计数状态时删除；否则保留。内部unverified实际安全判断不删。 | C4-03/04 |
+| OCR双APK观测专属载体与必要事实桥（D12/D13） | OCR引擎/模型/native→PluginService/Relay/Channel→实际AIDL/Parcelable/Bundle、RESULT_EXTRAS/pipe→Host/Manager→已收敛宿主/观测→真实导出；区分原用户可见诊断、权限签名、真实IPC/预算/取消与专属加工。 | 23字段20数字+3序列、0/UNAVAILABLE、空结果、缺pipe/旧插件、配对及原native退出/清理/迟到/150ms诊断收尾保护；两个APK实际构建及旧插件/设备兼容证据。D12默认保留双载体，D13默认保留必要桥；证据不足明确最小保留和严格零残留限制，提交用户裁决，不机械删或搬进主APK。 | C5-02/03，复用C5-01 |
+| 物理剥离与整体交付反证（最终门禁，不新增业务任务） | 正常版完整验证→以实际候选在detached worktree复用原verify-retirement.py（修正遗漏B05及混合测试、导出专属UI/资源/no-op、18模块实际sourceSets反向语义、双APK全部DEX/资源/生成/协议检查、真实脚本执行）→删observation及必要接线→剩余生产真实编译、测试、compiler probe、签名/哈希→反向残留→清理副本；三方整合后以实际最终候选复验。 | 正常和剥离两版本均实际通过、原业务/安全测试不弱化、两APK/生成与资源完整、无专属死分支/空壳；真实设备、旧插件未取证登记NOT_RUN且必需验收阻断最终核销/正式交付。必要OCR桥若保留由用户裁决，不冒称严格零残留。 | C6-01/02/03；C1–C5全成果反证 |
+
+- 执行顺序以技术依赖而非旧编号：先完成第一条所有已定位源及共享入口的统一设计/实际施工、反证；同步完成同调用链必需的第二条纯加工退役（OCR M10/11尤其不得留下重复宿主实现），第二条其余调用点与三个独立条件退役依实际消费者依赖开展；最后OCR双APK专属桥裁决及整体反证。D07/08/10若与前项共享符号须在同一次方案裁决，避免后续推翻已改接口；但不预设必须删除。C6脚本已知修正可与相互独立的源问题按真实依赖推进，实际最终验证在正常候选及三方整合候选上复验。无共同接口/状态冲突才并行。
+- 下一恢复点：从58c153fe5b26748daea48088562a69358cd98f73已通过基线起，先统一核实第一条尚未闭合的无障碍、AI、输入、消息/UI与OCR专属加工接线及同类消费者，形成一次完整最小交接裁决后再实际施工，不再按原第三/四/五模块批次逐个扩展开关。当前未实施该重组后的生产改动；MAIN-OBS-001保持开放，设备NOT_RUN，未合Main，三方专项完成后独立整合审计/验证并经用户批准合入。
+
+
+## C3-03｜OCR 同步报告链原位交接（CI48811708162 PASS）
 
 - 专项分支 obs/semantic-isolation-20261211，固定基线 875e4e27c8019f577959f8cc57e075be446cbf99，Main 42a6b3c7；会话数据CI48810163019 completed/success，第一批源码及自动化PASS，设备NOT_RUN。按AGENTS及00/01/11/12/13/14/15、治理/业务保护及原V1.0 C3-03施工。
 - 已定位真实链：OcrManager.startBackgroundPreflight在lock内发事实；preflight/recognize持operationLock；getOrBindPlugin onEvent在activeRequestLock→lock内transition，实际结果接纳与cancelRequest持activeRequestLock，stateMachine.transition自身释锁后仍在调用者外层锁；cancel先递增代次及detach，随后实际close。OcrPluginBinding.onServiceConnected拒绝/空/连接及DeathRecipient、onServiceDisconnected/onBindingDied/onNullBinding在原fail/retireProxy前同步报告；retireProxy及retire先在stateLock真实注销/递增/唤醒，锁外unlink/unbind/报告；真实注册在途IPC lease保护不变。onEvent是真实状态驱动，不整体移作日志，不移动源报告时序。
 - 原宿主OCR单监听仍通过ocrObservationRecords映射到唯一submit；仅该接线复用既有runtimeHandoff=true，Codec最小边界允许有界ocr.host固定code消息和原ocr_reported_duration/ms有限非负metric，保留原源身份、等待字段、cycle、容量及完整writer校验/精确字节/最终拒绝。其他普通调用原即时拒绝不变；不修改OCR状态机、Manager、Binder、原超时/取消/实际识别/资源释放、跨APK协议或分组映射，不新增线程/队列/补偿。OCR组装及跨APK加工尚在原路径，C5另治，仍有原有界同步接纳，不宣称所有锁消失。
 - 现有B07 App OCR组合新增ocrLifecycleAndBindingReleaseDoNotAwaitObservationValidation：实际纯Kotlin OcrLifecycleStateMachine与OcrBindingRegistration，测试外层monitor模拟Manager锁（非真实Android Manager/Binder），实际原writer完整校验暂停，验证真实状态推进、超时拒绝旧READY、IDLE及新请求、原unbind回调只一次、原序号和最终关联、实际ZIP状态序列/原metric与分组、敏感字段最终拒绝且未归档。原B07/A05等既有测试全保留。Gradle564→565/Python49；不冒称真机/真实Binder故障复现，真实Android调用链需设备验证，C3-03仍未核销。
-- 下一恢复点核实新CI，检查真实等待/分组、OCR独立报告结果，继续C3-03无障碍、AI、输入、消息和UI已定位同步链；C3-04、C4–C6、三方整合与设备NOT_RUN未完成。MAIN-OBS-001开放，无本地Android构建，不操作Main/PP-DEV及另两专项。
+- 本批CI48811708162实际通过；后续按最新独立技术问题/完整调用链组织，不按旧模块顺序施工；C3-04、C4–C6、三方整合与设备NOT_RUN未完成。MAIN-OBS-001开放，无本地Android构建，不操作Main/PP-DEV及另两专项。
 
 
 ## C3-03｜会话数据同步报告链原位交接（CI48810163019 PASS）
