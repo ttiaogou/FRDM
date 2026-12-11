@@ -1832,6 +1832,92 @@ class ObservationTest {
         }
     }
 
+    @Test fun runtimeHandoffPreservesIndependentSceneAfterDeferredTriggerRejection() {
+        val root = Files.createTempDirectory("obs-runtime-rejected-scene").toFile()
+        val observation = Observation(root, FakeClock())
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val once = java.util.concurrent.atomic.AtomicBoolean(true)
+        val screenshotRead = CountDownLatch(1)
+        val nodeRead = CountDownLatch(1)
+        val scope = ObservationCorrelation(runId = "run-1", generation = 1, taskId = "root-1",
+            transactionId = "leaf-1", pageIdentity = "page-1", windowIdentity = "window-3")
+        val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 10, 10)
+        val node = com.freedom.observation.api.ObservationFaultNode("android.view.View", null, bounds,
+            true, false, emptyList(), false, false, true, false, false, false, false,
+            null, null, null, null, text = "live target")
+        val ordinary = ObservationRecord.fromRuntime("EXECUTION_STARTED", "UNKNOWN",
+            "DRIVER_INVOCATION_STARTED", scope, mapOf("window_revision" to "1"), false, null)
+        val fields = ordinary.attributes
+        val stalled = ordinary.copy(attributes = object : Map<String, String> by fields {
+            override val entries: Set<Map.Entry<String, String>>
+                get() {
+                    if (Thread.currentThread().stackTrace.any {
+                            it.className.endsWith(".ObservationCodec") && it.methodName == "validate"
+                        } && once.compareAndSet(true, false)) {
+                        entered.countDown()
+                        check(release.await(15, TimeUnit.SECONDS))
+                    }
+                    return fields.entries
+                }
+        })
+        try {
+            observation.installSceneSource(nodeReader = { _, _ ->
+                nodeRead.countDown()
+                ObservationFaultScene(windowId = 3, windowBounds = bounds, nodes = { node },
+                    nodeCapturedLive = true, capturedRevision = 1, finishedRevision = 1)
+            }) { _, _ ->
+                screenshotRead.countDown()
+                ObservationFaultScene(windowId = 3, screenshotReason = "PLATFORM_ERROR")
+            }
+            val waiting = observation.submit(stalled, runtimeHandoff = true) as ObservationSubmission.Accepted
+            assertTrue("Existing writer must reach actual validation", entered.await(5, TimeUnit.SECONDS))
+            val trigger = ObservationRecord.fromRuntime("PAGE_ISSUE", "UNKNOWN", "SCROLL_NO_PROGRESS",
+                scope, mapOf("message_body" to "synthetic-private-value"), false, null)
+            assertEquals(ObservationNature.ANOMALY, trigger.nature)
+            val parent = observation.submit(trigger, occurredAtNanos = System.nanoTime(),
+                runtimeHandoff = true) as ObservationSubmission.Accepted
+            assertTrue(parent.sequence > waiting.sequence)
+            assertTrue("Screenshot read must begin before final trigger validation",
+                screenshotRead.await(2, TimeUnit.SECONDS))
+            assertTrue("Independent node read must begin before final trigger validation",
+                nodeRead.await(2, TimeUnit.SECONDS))
+            assertFalse(parent.association.isDone)
+            assertTrue(observation.recent().none { it.eventId == parent.eventId })
+            release.countDown()
+            assertNull(waiting.association.get(5, TimeUnit.SECONDS).rejection)
+            assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
+                parent.association.get(5, TimeUnit.SECONDS).rejection)
+            fun scenes() = observation.recent().filter {
+                it.eventType == "PAGE_PREPRESERVED_SCENE" &&
+                    it.attributes["trigger_type"] == "PAGE_ISSUE" &&
+                    it.attachments.none { attachment -> attachment.missingReason == "PENDING_PERSISTENCE" }
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (scenes().size < 2 && System.nanoTime() < deadline) Thread.sleep(5)
+            val parts = scenes()
+            assertEquals(setOf("NODES", "SCREENSHOT"), parts.map { it.attributes["scene_part"] }.toSet())
+            assertEquals(2, parts.size)
+            assertTrue(parts.all {
+                it.attributes["trigger_rejection"] == "SENSITIVE_INPUT" &&
+                    it.correlation.parentEventId == null && it.incident == null &&
+                    it.correlation.generation == scope.generation &&
+                    it.correlation.transactionId == scope.transactionId
+            })
+            val screenshot = parts.single { it.attributes["scene_part"] == "SCREENSHOT" }
+            assertEquals("PLATFORM_ERROR", screenshot.attachments.single().missingReason)
+            val nodes = parts.single { it.attributes["scene_part"] == "NODES" }
+            assertEquals(AttachmentAvailability.AVAILABLE, nodes.attachments.single().availability)
+            assertNotNull(nodes.attachments.single().sha256)
+            assertTrue(observation.recent().none { it.eventId == parent.eventId })
+        } finally {
+            release.countDown()
+            observation.close()
+            observation.awaitTermination()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun runtimeHandoffRejectsUnvalidatedNodeBeforeEncoding() {
         val root = Files.createTempDirectory("obs-runtime-node-handoff").toFile()
         val observation = Observation(root, FakeClock())

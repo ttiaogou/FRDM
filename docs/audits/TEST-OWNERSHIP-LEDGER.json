@@ -179,6 +179,7 @@
         "persistedCycleLossCannotReplacePriorSampleEvenWithCleanAdmission",
         "bothBusyCaptureLanesReportOnOriginalTriggerWithoutSecondAdmission",
         "runtimeHandoffRetainsOriginalCapacityAndWaitLifecycleDuringValidation",
+        "runtimeHandoffPreservesIndependentSceneAfterDeferredTriggerRejection",
         "runtimeHandoffRejectsUnvalidatedNodeBeforeEncoding",
         "sourceSubmissionDoesNotWaitForOccupiedEventAdmission",
         "sourceStopDoesNotWaitForUnrelatedIncidentPreparation",

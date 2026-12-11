@@ -1,5 +1,12 @@
 # Main 检查点
 
+## C3-02｜运行事实交接 CI48796511117 PASS；延期拒绝现场组合补验候选（CI_PENDING）
+
+- 授权分支 obs/semantic-isolation-20261211，固定基线 d790f97b730ad2d49b21fe669f5c05e86a4dd081；Main 42a6b3c7a9c598ab0034d257e9952c1b7d592e15。实际查询基线CI48796511117 completed/success，架构、全模块登记结果、真实编译边界负例、双APK签名及配对哈希发布均通过，CodeQL skipped。已重读AGENTS及00/01/02/03/04/11/12/13/14/15、架构治理和业务保护规则。
+- 本批仅现有B05 ObservationTest 新增 runtimeHandoffPreservesIndependentSceneAfterDeferredTriggerRejection，使用实际writer及既有runtimeHandoff接入，暂停独立普通运行事实实际codec校验，提交有原页面/事务身份且后续真实敏感属性拒绝的PAGE_ISSUE。两独立现场读必须在最终校验前真实发起；释放后原Accepted位置最终SENSITIVE_INPUT、原触发不发布；两部分按真实独立证据保留，节点实际有效载荷、截图真实缺失、原代次/叶身份、真实拒绝原因、无虚构父事件或Incident。原即时拒绝测试和所有保护不改。Gradle561→562；生产文件0、无新文件/线程/队列/补偿。
+- 尚待本次真实CI，不宣称补验已通过。M05/M06剩余父子与动作物理排空组合、D04条件退役、C3-03/04、C4–C6、最终整合及设备NOT_RUN仍未完成。无本地Android构建；本批不操作Main/PP-DEV，不核销MAIN-OBS-001。
+
+
 ## C3-02｜M05/M06 经用户批准的既有接纳位交接改造（候选 CI_PENDING / 设备 NOT_RUN）
 
 - 专项分支 obs/semantic-isolation-20261211，基线 4b914f699d6cf78384b30be94e6ee5d783835606，Main仍42a6b3c7。CI48790538119 completed/failure，Group1及双APK构建通过，Groups2–3真实红在RuntimeObservationContractTest:476，原PAGE_ISSUE、停启、撤权、新执行与原序号在释放阻塞后均实际通过，非等待断言失败；未交付APK，用户确认“我批准施工”。本批重新实读AGENTS、00/01/02/03/04/11/12/13/14/15、架构/业务保护、V1.0第6节及治理四件套/台账。
