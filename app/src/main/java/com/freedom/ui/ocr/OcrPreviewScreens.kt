@@ -842,12 +842,6 @@ class OcrPreviewScreens(
             }
         )
         addView(label(context, title, 19f, UiColors.forest, true), LinearLayout.LayoutParams(0, -1, 1f))
-        addView(
-            label(context, "×", 28f, UiColors.forest, gravity = Gravity.CENTER).apply {
-                minWidth = context.dp(36);
-                setOnClickListener { onBack() }
-            }
-        )
     }
 
     private fun actionButton(

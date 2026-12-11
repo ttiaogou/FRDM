@@ -58,7 +58,6 @@ class SettingsMenu(
     private val root = FrameLayout(context)
     private val panelShape = object : View(context) {
         private val outline = Path()
-        private val seam = Path()
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = context.color(UiColors.darkPanel)
         }
@@ -69,12 +68,11 @@ class SettingsMenu(
             val edge = w - radius
             val bottom = h.toFloat()
             // The two mirrored arcs remain inside the panel's width budget.
-            seam.reset()
-            seam.moveTo(w.toFloat(), 0f)
-            seam.arcTo(RectF(edge, 0f, edge + 2f * radius, 2f * radius), -90f, -90f, false)
-            seam.lineTo(edge, bottom - radius)
-            seam.arcTo(RectF(edge, bottom - 2f * radius, edge + 2f * radius, bottom), 180f, -90f, false)
-            outline.set(seam)
+            outline.reset()
+            outline.moveTo(w.toFloat(), 0f)
+            outline.arcTo(RectF(edge, 0f, edge + 2f * radius, 2f * radius), -90f, -90f, false)
+            outline.lineTo(edge, bottom - radius)
+            outline.arcTo(RectF(edge, bottom - 2f * radius, edge + 2f * radius, bottom), 180f, -90f, false)
             outline.lineTo(0f, bottom)
             outline.lineTo(0f, 0f)
             outline.close()
@@ -336,28 +334,25 @@ class SettingsMenu(
     }
 
     private fun header(context: Context, destination: MenuDestination? = null): View =
-        FrameLayout(context).apply {
-            val title = horizontal(context).apply {
-                if (destination == null) {
-                    addView(
-                        View(context).apply { setBackgroundColor(context.color(UiColors.lime)) },
-                        LinearLayout.LayoutParams(context.dp(3), context.dp(30))
-                    )
-                } else {
-                    addView(
-                        label(context, "‹", 30f, UiColors.background, gravity = Gravity.CENTER).apply {
-                            contentDescription = "返回配置菜单"
-                            setOnClickListener { back() }
-                        },
-                        LinearLayout.LayoutParams(context.dp(36), context.dp(48))
-                    )
-                }
+        horizontal(context).apply {
+            if (destination == null) {
                 addView(
-                    label(context, destination?.title ?: "配置菜单", if (destination == null) 21f else 18f, UiColors.background, true),
-                    LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = context.dp(if (destination == null) 12 else 8) }
+                    View(context).apply { setBackgroundColor(context.color(UiColors.lime)) },
+                    LinearLayout.LayoutParams(context.dp(3), context.dp(30))
+                )
+            } else {
+                addView(
+                    label(context, "‹", 30f, UiColors.background, gravity = Gravity.CENTER).apply {
+                        contentDescription = "返回配置菜单"
+                        setOnClickListener { back() }
+                    },
+                    LinearLayout.LayoutParams(context.dp(36), context.dp(48))
                 )
             }
-            addView(title, FrameLayout.LayoutParams(-1, -1))
+            addView(
+                label(context, destination?.title ?: "配置菜单", if (destination == null) 21f else 18f, UiColors.background, true),
+                LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = context.dp(if (destination == null) 12 else 8) }
+            )
             setPadding(context.dp(22), 0, context.dp(18), 0)
         }
 
@@ -402,8 +397,7 @@ class SettingsMenu(
 
     private fun menuSwitch(
         context: Context,
-        checked: Boolean,
-        onChanged: ((Boolean) -> Unit)? = null
+        checked: Boolean
     ) = Switch(context).apply {
         isChecked = checked
         minWidth = context.dp(52)
@@ -416,13 +410,10 @@ class SettingsMenu(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(context.color(UiColors.panelSwitchTrackOn), context.color(UiColors.ageStroke))
         )
-        if (onChanged != null) setOnCheckedChangeListener { _, value -> onChanged(value) }
-        else {
-            isEnabled = false
-            isClickable = false
-            isFocusable = false
-            isLongClickable = false
-        }
+        isEnabled = false
+        isClickable = false
+        isFocusable = false
+        isLongClickable = false
     }
 
     private fun accessibilityPermissionRow(context: Context) =
