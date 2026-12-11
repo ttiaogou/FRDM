@@ -1,0 +1,65 @@
+name: Observation visual retirement proof
+
+on:
+  push:
+    branches: [audit/observation-visual-retirement-20261211]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  observation-visual-retirement:
+    if: github.ref == 'refs/heads/audit/observation-visual-retirement-20261211'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Restore fixed PaddleOCR source and model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/freedom-ocr
+          key: ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-${{ hashFiles('ocr-plugin/build.gradle.kts', 'ocr-plugin/src/main/assets/ocr-model-catalog.json') }}
+          restore-keys: |
+            ocr-paddle-dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf-
+      - name: Verify frozen production baseline before removal
+        run: |
+          git diff --exit-code 38623eaa1528c98e59fe3f5f01a828504fb02e10 HEAD -- app accessibility runtime observation ai conversation input message transactions business gesture reading ocr ocr-plugin ocr-plugin-api settings.gradle.kts app/build.gradle tools/architecture docs/audits/TEST-OWNERSHIP-LEDGER.json .github/workflows/android-build.yml
+          python3 -m unittest discover -s tools/architecture -p 'test_*.py' -v
+          python3 tools/architecture/verify.py
+      - name: Physically remove observation in isolated worktree and verify retained code
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 docs/tasks/active/observation-system/verify-retirement.py 2>&1 | tee observation-visual-retirement.log
+          grep -F 'OBS_T14_VISUAL_PASS:' observation-visual-retirement.log
+      - name: Check original worktree remains intact
+        if: always()
+        run: |
+          test -d observation
+          git diff --exit-code HEAD -- .
+      - name: Upload proof log (not a release APK)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: observation-visual-retirement-proof
+          path: observation-visual-retirement.log
+          if-no-files-found: warn
+          retention-days: 14

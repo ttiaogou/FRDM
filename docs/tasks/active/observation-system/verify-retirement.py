@@ -49,10 +49,17 @@ def retire(root):
     edit(root, "app/build.gradle", "    implementation project(':observation')\n", "")
 
     activity = "app/src/main/java/com/freedom/MainActivity.kt"
-    replace_span(root, activity, "    private var observation:", "    @Volatile private var foregroundResumed")
+    replace_span(root, activity, "    private var observation:", "    private var uiHost:")
     replace_span(root, activity, "        observation = try",
                  '        awaitingOverlayPermission = savedInstanceState?.getBoolean("awaiting_overlay_permission") == true')
-    edit(root, activity, "            onExport = ::exportObservation,", "            onExport = {},")
+    edit(root, activity, "            onExport = ::exportObservation,\n", "")
+    host = "app/src/main/java/com/freedom/ui/UiHost.kt"
+    edit(root, host, "    onExport: () -> Unit,\n", "")
+    edit(root, host, "            onOpenExport = onExport,\n", "")
+    home = "app/src/main/java/com/freedom/ui/home/HomePage.kt"
+    edit(root, home, "    private val onOpenExport: (() -> Unit)? = null,\n", "")
+    replace_span(root, home, "            val export = ImageView(context).apply {",
+                 "    private fun targetSection(): View =", "        }\n\n")
     replace_span(root, activity, "            onUiEvent = { event, success, detail ->",
                  "            onOcrImagePicker =", "            onUiEvent = { _, _, _ -> },\n")
     replace_span(root, activity, "        // Activity recreation is not a process exit;",
@@ -71,30 +78,42 @@ def retire(root):
                                          "private const val EXPORT_REQUEST", "private val EXPORT_NAME")))
 
     app = "app/src/main/java/com/freedom/FreedomApplication.kt"
+    app_path = root / app
+    original_app = app_path.read_text(encoding="utf-8")
+    # These exact source callbacks now have a non-observation consumer. Delete only
+    # recording/encoding/scene setup after their existing UI projection.
     replace_span(root, app, "    internal fun reportFloating(", "    private lateinit var runtimeImpl:")
-    replace_span(root, app, "    private val ocrOwner: OcrManager", "    /** One process-owned AI boundary;",
-                 "    private val ocrOwner: OcrManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {\n"
-                 "        OcrManager.shared(this, BuildConfig.VERSION_CODE.toLong())\n"
-                 "    }\n\n")
-    replace_span(root, app, "    private val aiOwner: AiModelSystem", "    /** Process-owned conversation storage.",
-                 "    private val aiOwner: AiModelSystem by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {\n"
-                 "        AiModelSystem.forProcess(this)\n"
-                 "    }\n\n")
+    edit(root, app, '        val observation = runCatching { Observation.forProcess(File(filesDir, "observation")) }.getOrNull()\n', "")
+    edit(root, app, "                val occurredAt = System.nanoTime()\n                val nonFaultNature = ocrNonFaultNature(event)",
+         "                val nonFaultNature = ocrNonFaultNature(event)")
+    replace_span(root, app, "                if (observation != null) {\n                    ocrObservationRecords(event)",
+                 "            }\n            Unit\n        }\n    }\n\n    /** One process-owned AI boundary;")
+    replace_span(root, app, '            val observation = Observation.forProcess(File(filesDir, "observation"))\n            val record = ObservationRecord(',
+                 "\n        }\n    }\n\n    /** Process-owned conversation storage.")
     replace_span(root, app, "    private val conversationData: ConversationData", "    private val textInput",
                  "    private val conversationData: ConversationData by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {\n"
-                 "        ConversationData.forProcess(this)\n"
-                 "    }\n\n")
-    replace_span(root, app, "    private val textInput", "    /** A transaction instance per selected conversation.",
-                 "    private val textInput by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { TextInput(runtimeImpl) }\n\n")
-    replace_span(root, app,
-                 "        createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target) { fact ->",
-                 "    /** Called only by an admitted main business,",
-                 "        createMessageTransaction(runtimeImpl, runtimeImpl, textInput, aiOwner, conversationData, ocrOwner, target)\n\n")
-    app_path = root / app
+                 "        ConversationData.forProcess(this)\n    }\n\n")
+    replace_span(root, app, "            onStarted = { scope, requestId, expectedLength ->",
+                 "            onSegmentConfirmed = {")
+    edit(root, app, '                Observation.forProcess(File(filesDir, "observation"))?.submit(\n'
+         '                    inputObservationRecord(scope, requestId, expectedLength, confirmedLength, attempted, false)\n                )\n', "")
+    edit(root, app, "                val occurredAt = System.nanoTime()\n                publishFloating(parseRoundScope(scope)",
+         "                publishFloating(parseRoundScope(scope)")
+    replace_span(root, app, "                val record = inputObservationRecord(scope, requestId, expectedLength, result.confirmedUtf16Length,",
+                 "            })\n    }")
+    replace_span(root, app, '            val source = Observation.forProcess(File(filesDir, "observation"))\n            if (outcome == null)',
+                 "    /** Called only by an admitted main business,", "        }\n\n")
+    replace_span(root, app, "        val observation = try", "        runtimeImpl.installObservationSink { fact ->")
+    replace_span(root, app, "            val source = observation ?: return@installObservationSink",
+                 "        AccessibilityAccess.installDiagnosticSink { fact ->", "        }\n")
+    replace_span(root, app, "            val source = observation ?: return@installDiagnosticSink",
+                 "private fun ScreenBounds.toObservationBounds()", "        }\n    }\n}\n\n")
+    replace_span(root, app, "private fun ScreenBounds.toObservationBounds()", "private fun sourceNature(")
+    replace_span(root, app, "internal fun ObservationRecord.inRound(", "private fun ocrNonFaultNature(")
     source = app_path.read_text(encoding="utf-8")
-    anchor = "        val observation = try"
+    anchor = "internal fun ocrObservationRecord(event:"
     assert source.count(anchor) == 1
-    app_path.write_text(source[:source.index(anchor)].rstrip() + "\n    }\n}\n", encoding="utf-8")
+    app_path.write_text(source[:source.index(anchor)].rstrip() + "\n", encoding="utf-8")
     strip_lines(root, app, lambda line:
                 line.startswith("import com.freedom.observation.") or
                 line.startswith(("import java.io.File", "import com.freedom.accessibility.api.AccessibilityFaultScreenshot",
@@ -102,12 +121,44 @@ def retire(root):
                                  "import com.freedom.accessibility.api.readFaultScreenshot",
                                  "import com.freedom.accessibility.api.AccessibilityFaultNodes",
                                  "import com.freedom.accessibility.api.readFaultNodes",
-                                 "import com.freedom.accessibility.api.AccessibilityDiagnosticKind")))
+                                 "import com.freedom.accessibility.api.AccessibilityReadResult",
+                                 "import com.freedom.accessibility.api.NodeSnapshot",
+                                 "import com.freedom.accessibility.api.ScreenBounds",
+                                 "import com.freedom.runtime.api.PageSnapshot",
+                                 "import com.freedom.runtime.api.RuntimeRoundOutcome",
+                                 "import com.freedom.conversation.api.DataFactKind")))
+    detached_app = app_path.read_text(encoding="utf-8")
+    # All original visual dispatches and runtime lifecycle wiring survive verbatim.
+    # Do not invent an alternative producer, observation shim, or test-only UI.
+    for start, end in (
+        ("    private val floatingFeedback = FloatingRunFeedback()", "    internal fun isRunningFromFloating()"),
+        ("private fun sourceNature(", "internal fun ObservationRecord.inRound("),
+    ):
+        original = original_app[original_app.index(start):original_app.index(end)]
+        assert original in detached_app, f"Visual projection changed during removal: {start}"
+    for line in original_app.splitlines():
+        if any(marker in line for marker in (
+            "publishFloating(", "publishRuntimeVisual(", "FloatingWindowService.feedbackChanged()",
+            "onAccessibilityConnectionChanged?.invoke()", "runtimeImpl.installObservationSink { fact ->",
+            "AccessibilityAccess.installDiagnosticSink { fact ->",
+        )):
+            assert original_app.count(line) == detached_app.count(line), f"Lost source fact route: {line}"
+    assert "runtimeImpl.installObservationSink { fact ->" in detached_app
+    assert "AccessibilityAccess.installDiagnosticSink { fact ->" in detached_app
 
     floating = "app/src/main/java/com/freedom/ui/floating/FloatingWindowService.kt"
+    floating_path = root / floating
+    original_floating = floating_path.read_text(encoding="utf-8")
     replace_span(root, floating, "    private fun report(", "    companion object")
-    strip_lines(root, floating, lambda line:
-                line.strip().startswith('report("') or line == "import com.freedom.FreedomApplication\n")
+    strip_lines(root, floating, lambda line: line.strip().startswith('report("'))
+    retained_floating = floating_path.read_text(encoding="utf-8")
+    projection_anchor = "internal class FloatingRunFeedback {"
+    assert original_floating.split(projection_anchor)[1] == retained_floating.split(projection_anchor)[1]
+    assert "REFRESH_MS" not in retained_floating
+    assert "FloatingWindowService.feedbackChanged()" in detached_app
+    assert "floatingPresentation()" in retained_floating and "stopFromFloating()" in retained_floating
+    assert "import com.freedom.FreedomApplication" in retained_floating
+    print("OBS T14 original UI source-fact dispatch and presentation retained", flush=True)
 
     # In the detached copy only, remove the assertion requiring the removed module
     # and its installation. Keep all other gates, including negative observation
@@ -116,7 +167,7 @@ def retire(root):
     edit(root, gate, "    observation(root)\n", "")
     edit(root, gate,
          'assert "AccessibilityAccess.installDiagnosticSink" in host and "Observation.forProcess(" in host and ".submit(ObservationRecord(" in host',
-         'assert "AccessibilityAccess.client(" in host and "PublicRuntimeImpl(" in host')
+         'assert "AccessibilityAccess.installDiagnosticSink" in host and "runtimeImpl.installObservationSink" in host and "publishRuntimeVisual(" in host')
     # Only in the detached copy, remove tests of the deleted observation adapter.
     # The mixed OCR empty-result test retains its real UI assertion. Production
     # test sources and the ordinary full-CI ledger are never changed.
@@ -178,7 +229,7 @@ def retire(root):
     strip_lines(root, "docs/audits/AUDIT_REGISTER.md", lambda line: line.startswith("| MAIN-OBS-001 |"))
     run(root, "git", "add", "-A")
     residual = re.compile(r"com\.freedom\.observation\b|Observation\.forProcess\s*\(|ObservationRecord\s*\(|"
-                          r"\b(?:installObservationSink|installDiagnosticSink|readFaultScreenshot|readFaultNodes|reportFloating)\s*\(")
+                          r"\b(?:readFaultScreenshot|readFaultNodes|reportFloating)\s*\(")
     for name in verify.tracked_paths(root):
         if name.startswith(("docs/", "tools/architecture/")) or verify.test_source(name):
             continue
@@ -200,6 +251,26 @@ def retire(root):
         f"-PfreedomOcrCacheDir={Path.home() / '.cache/freedom-ocr'}",
         *tasks, ":app:assembleDebug", ":ocr-plugin:assembleDebug")
     run(root, sys.executable, "tools/architecture/verify.py", "--gradle-results")
+    run(root, sys.executable, "tools/architecture/verify.py", "--compile-boundary-probe")
+    import xml.etree.ElementTree as ET
+    suite = "com.freedom.ui.floating.FloatingWindowContractTest"
+    floating_tests = [entry for entry in data["gradle"] if entry["suite"] == suite]
+    assert len(floating_tests) == 1
+    registered_visual = set(floating_tests[0]["cases"])
+    expected_visual = {
+        "presentationUsesBindingAndOnlyCurrentRunNormalEvidence",
+        "allNonNormalNaturesHoldAttentionUntilTheirOwnScopeEnds",
+        "seriesAndActionClosuresRequireExactSourceAndScope",
+        "unscopedAndOverflowAttentionAreRetainedUntilStop",
+    }
+    assert expected_visual <= registered_visual
+    report_path = root / floating_tests[0]["report"] / f"TEST-{suite}.xml"
+    actual_suite = ET.parse(report_path).getroot()
+    cases = {case.attrib["name"]: case for case in actual_suite.findall("testcase")}
+    assert set(cases) == registered_visual
+    assert all(not any(case.find(tag) is not None for tag in ("failure", "error", "skipped"))
+               for case in cases.values())
+    print("OBS T14 floating visual cases PASS:", sorted(cases), flush=True)
     apks = list((root / "app/build/outputs/apk/debug").glob("*.apk"))
     assert len(apks) == 1
     run(root, sys.executable, "tools/architecture/verify.py", "--apk", str(apks[0]))
@@ -209,7 +280,7 @@ def retire(root):
         assert dex, "No DEX evidence"
         for name in dex:
             assert b"Lcom/freedom/observation/" not in archive.read(name), "Observation remains in APK"
-    print("OBS_T14_PASS: isolated retirement, retained regression, APK and reverse scan", flush=True)
+    print("OBS_T14_VISUAL_PASS: physical deletion, unchanged source dispatch, retained UI regressions, APK DEX and reverse scan", flush=True)
 
 
 if __name__ == "__main__":
