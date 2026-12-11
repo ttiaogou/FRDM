@@ -332,7 +332,7 @@ class FreedomAccessibilityService : AccessibilityService() {
                 return reject(ReadRejection.CALLER_THREAD, QueryStage.ADMISSION)
             val service = scope.owner ?: return reject(ReadRejection.DISCONNECTED, QueryStage.ADMISSION)
             val target = scope.target ?: return reject(ReadRejection.NOT_CONFIGURED, QueryStage.ADMISSION)
-            return queryAdmission.run(screenshotRequest, purpose) { withinDeadline ->
+            val result = queryAdmission.run(screenshotRequest, purpose) { withinDeadline ->
                 scope.rejection(authorization(context))?.let { return@run reject(it, QueryStage.ADMISSION) }
                 // The actual WindowQuery still checks topology, package and obstruction.
                 val revisionSource = if (topologyOnly) service.windowTopologyRevision else service.windowRevision
@@ -356,6 +356,14 @@ class FreedomAccessibilityService : AccessibilityService() {
                     captureStage = CaptureStage.POST_CAPTURE.takeIf { screenshotRequest },
                     queryStage = QueryStage.POST_READ_SCOPE.name.takeIf { queryOperation != null })
             }
+            // A busy caller did not enter the platform block. Report only its actual
+            // connection structure, never invent an authorization read or result.
+            if (result is AccessibilityReadResult.Rejected &&
+                result.queryStage == QueryStage.TIMED_OUT_SLOT_OCCUPIED.name &&
+                connection.isCurrent(scope, AccessibilityAuthorization.GRANTED) &&
+                connection.snapshot().interruptCount == scope.interruptCount
+            ) return result.copy(queryBlockedScope = scope.status(AccessibilityAuthorization.UNKNOWN))
+            return result
         }
 
         override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
@@ -463,7 +471,8 @@ class FreedomAccessibilityService : AccessibilityService() {
                         ReadRejection.NOT_AUTHORIZED, ReadRejection.DISCONNECTED,
                         ReadRejection.AUTHORIZATION_UNKNOWN -> EditorOutcome.Reason.CANCELLED
                         else -> EditorOutcome.Reason.UNAVAILABLE
-                    }
+                    },
+                    queryBlockedScope = result.queryBlockedScope
                 )
             }
         }

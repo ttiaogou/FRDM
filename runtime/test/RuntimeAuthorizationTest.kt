@@ -864,6 +864,65 @@ class RuntimeAuthorizationTest {
         }
     }
 
+    @Test fun timedOutQuerySlotFaultDoesNotChangeGestureOrEditorRejection() {
+        val source = RuntimePageObservationTest.Source()
+        val scope = source.state.copy(authorization = com.freedom.accessibility.api.AccessibilityAuthorization.UNKNOWN,
+            windowRevision = 0, windowTopologyRevision = 0)
+        val target = EditorTarget("com.example.target:id/editor", "android.widget.EditText", ScreenBounds(10, 10, 40, 30))
+        source.editorNode = NodeSnapshot(target.className, target.viewId, null, null, target.bounds,
+            true, false, emptyList(), false, editable = true, enabled = true)
+        var blocked = scope.copy(connectionGeneration = scope.connectionGeneration + 1)
+        val gateway = object : com.freedom.accessibility.api.AccessibilityClient by source {
+            override fun validateActionWindow(expected: com.freedom.accessibility.api.WindowSnapshot,
+                area: ScreenBounds): AccessibilityReadResult<Unit> =
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "TIMED_OUT_SLOT_OCCUPIED",
+                    queryBlockedScope = blocked)
+        }
+        source.editorCall = { _, _ -> EditorOutcome.Rejected(EditorOutcome.Reason.BUSY, blocked) }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts += it }
+            runtime.bindGestureHost(source.state.connectionGeneration, object : GestureApi {
+                override fun submit(request: GestureIntentRequest, callback: GestureListener) = true
+                override fun cancel(id: String) = true
+                override fun close() = Unit
+            })
+            val business = Business("root")
+            runtime.register(business)
+            runtime.start()
+            await { business.pages.isNotEmpty() }
+            val root = (runtime.requestAdmission(business.id) as Admission.Granted).lease
+            val page = business.pages.last()
+            val op = EditorOperation.Read
+            assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.BUSY),
+                runtime.operateEditor(root, page, target, op))
+            assertFalse(facts.any { it.faultConfirmed })
+            blocked = scope
+            assertEquals(EditorOutcome.Rejected(EditorOutcome.Reason.BUSY),
+                runtime.operateEditor(root, page, target, op))
+            assertEquals(1, facts.count { it.faultConfirmed &&
+                it.reason == "EDITOR_QUERY_SLOT_BLOCKED_AFTER_DEADLINE" })
+            val rect = ScreenRect(10, 10, 30, 30)
+            val request = GestureIntentRequest("blocked-query-guard", GestureIntent.Tap(rect, rect, 100),
+                GestureExecutionContext(GestureCoordinateContext(0, 100, 100, 1f, 0)))
+            assertEquals(ActionResult.Submitted(request.id), runtime.submitAction(root, page.version, request))
+            val guard = runtime.gestureGuard(source.state.connectionGeneration)
+            blocked = scope.copy(configurationGeneration = scope.configurationGeneration + 1)
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Blocked query must not dispatch") })
+            assertEquals(0, facts.count { it.kind == RuntimeFactKind.ACTION_GUARD_DENIED && it.faultConfirmed })
+            blocked = scope
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Blocked query must not dispatch") })
+            val fault = facts.single { it.kind == RuntimeFactKind.ACTION_GUARD_DENIED && it.faultConfirmed }
+            assertEquals("FIRST_QUERY_SLOT_BLOCKED_AFTER_DEADLINE", fault.reason)
+            assertNotNull(fault.actionId)
+            assertNotNull(fault.faultContext)
+            assertFalse(facts.any { it.kind == RuntimeFactKind.ACTION_DISPATCHED })
+            runtime.stop()
+            assertFalse(guard.dispatchIfAllowed(request, rect, 0) { error("Revoked request must not dispatch") })
+            assertEquals(1, facts.count { it.kind == RuntimeFactKind.ACTION_GUARD_DENIED && it.faultConfirmed })
+        }
+    }
+
     @Test fun continuousDispatchDefersPageReadsUntilResult() {
         val source = RuntimePageObservationTest.Source()
         var listener: GestureListener? = null

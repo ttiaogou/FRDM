@@ -11,12 +11,17 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Process-wide bounded admission, including reconnects. Business reads/editor queries,
  * business screenshots, fault screenshots and fault trees have independent single-in-flight slots.
  * A caller deadline never releases an unfinished physical query or permits a retry queue. */
 internal class QueryAdmission(private val waitMillis: Long = 1500L) {
-    private val business = AtomicBoolean(false)
+    private enum class WaitState { WAITING, TIMED_OUT, ABANDONED }
+    private class BusinessQuery {
+        val waitState = AtomicReference(WaitState.WAITING)
+    }
+    private val business = AtomicReference<BusinessQuery?>(null)
     private val screenshot = AtomicBoolean(false)
     private val faultScreenshot = AtomicBoolean(false)
     private val faultNodes = AtomicBoolean(false)
@@ -40,44 +45,54 @@ internal class QueryAdmission(private val waitMillis: Long = 1500L) {
         // Never send them through the business deadline worker.
         val slot = when {
             !screenshotRequest && purpose == CapturePurpose.FAULT_EVIDENCE -> faultNodes
-            !screenshotRequest -> business
+            !screenshotRequest -> null
             purpose == CapturePurpose.FAULT_EVIDENCE -> faultScreenshot
             else -> screenshot
         }
-        if (!slot.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
-        if (slot !== business) {
+        if (slot != null) {
+            if (!slot.compareAndSet(false, true)) return AccessibilityReadResult.Rejected(ReadRejection.BUSY)
             return try {
                 block { true }
             } finally {
                 slot.set(false)
             }
         }
+        val invocation = BusinessQuery()
+        val occupied = business.getAndUpdate { it ?: invocation }
+        if (occupied != null) {
+            val expiredOwner = occupied.waitState.get() == WaitState.TIMED_OUT && business.get() === occupied
+            return AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+                queryStage = QueryStage.TIMED_OUT_SLOT_OCCUPIED.name.takeIf { expiredOwner })
+        }
         val start = System.nanoTime()
         val limit = TimeUnit.MILLISECONDS.toNanos(waitMillis)
-        val abandoned = AtomicBoolean(false)
         fun remaining() = limit - (System.nanoTime() - start)
-        fun current() = !abandoned.get() && remaining() > 0L
+        fun current() = invocation.waitState.get() == WaitState.WAITING && remaining() > 0L
         fun expired() = AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME,
             queryStage = QueryStage.WAIT_DEADLINE.name)
+        fun callerExpired(): AccessibilityReadResult.Rejected {
+            invocation.waitState.set(WaitState.TIMED_OUT)
+            return expired()
+        }
         val task = FutureTask<AccessibilityReadResult<T>> {
             try {
                 if (current()) block(::current) else expired()
             } finally {
                 // Only this physical invocation can release the process-wide slot.
-                business.set(false)
+                business.compareAndSet(invocation, null)
             }
         }
         try {
             worker.execute(task)
         } catch (failure: RuntimeException) {
-            business.set(false)
+            business.compareAndSet(invocation, null)
             throw failure
         }
         return try {
             val result = task.get(remaining().coerceAtLeast(0L), TimeUnit.NANOSECONDS)
-            if (current()) result else expired()
+            if (current()) result else callerExpired()
         } catch (_: TimeoutException) {
-            expired()
+            callerExpired()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = QueryStage.WAIT_INTERRUPTED.name)
@@ -85,7 +100,7 @@ internal class QueryAdmission(private val waitMillis: Long = 1500L) {
             throw (failure.cause ?: failure)
         } finally {
             // Do not cancel the FutureTask: its actual platform cleanup owns the slot.
-            abandoned.set(true)
+            invocation.waitState.compareAndSet(WaitState.WAITING, WaitState.ABANDONED)
         }
     }
 }

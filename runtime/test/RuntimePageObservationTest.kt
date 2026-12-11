@@ -405,6 +405,49 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun timedOutSlotFaultRequiresMatchingExistingPageAuthority() {
+        val source = Source()
+        val caller = Thread.currentThread()
+        var rejection: AccessibilityReadResult.Rejected? = null
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> =
+                if (Thread.currentThread() === caller && rejection != null) checkNotNull(rejection)
+                else source.activeWindow()
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { if (Thread.currentThread() === caller) facts += it }
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val scope = source.state.copy(authorization = AccessibilityAuthorization.UNKNOWN,
+                windowRevision = 0, windowTopologyRevision = 0)
+            val cases = listOf(
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY) to false,
+                AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE") to false,
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "TIMED_OUT_SLOT_OCCUPIED") to false,
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "TIMED_OUT_SLOT_OCCUPIED",
+                    queryBlockedScope = scope.copy(connectionGeneration = scope.connectionGeneration + 1)) to false,
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "TIMED_OUT_SLOT_OCCUPIED",
+                    queryBlockedScope = scope) to true
+            )
+            for ((value, expectedFault) in cases) {
+                rejection = value
+                facts.clear()
+                assertEquals(value, runtime.refreshPage())
+                val faults = facts.filter { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE && it.faultConfirmed }
+                assertEquals(if (expectedFault) 1 else 0, faults.size)
+                if (expectedFault) {
+                    assertEquals("QUERY_SLOT_BLOCKED_AFTER_DEADLINE", faults.single().reason)
+                    assertNotNull(faults.single().faultContext)
+                }
+                rejection = null
+                assertTrue(runtime.refreshPage() is AccessibilityReadResult.Success)
+            }
+        }
+    }
+
     @Test fun unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery() {
         val source = Source()
         val facts = CopyOnWriteArrayList<RuntimeFact>()

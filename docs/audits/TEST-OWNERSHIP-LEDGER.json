@@ -247,7 +247,8 @@
         "activeBusinessMustStillObserveOtherMainPageBeforeBlockedStepReturns",
         "joinedRefreshRejectsCaptureInvalidatedByNewRevision",
         "capturePreservesRejectedQueryDetailsAtEveryReadBoundary",
-        "finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges"
+        "finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges",
+        "timedOutSlotFaultRequiresMatchingExistingPageAuthority"
       ]
     },
     {
@@ -261,6 +262,7 @@
         "onlyCurrentAuthorizationMaySubmitAndPendingActionBlocksHandoff",
         "roundCompletionIsExplicitAndOnlyReportedForCurrentLease",
         "finalDispatchRejectsRevocationAndStaleWindowAndIgnoresLateReceipt",
+        "timedOutQuerySlotFaultDoesNotChangeGestureOrEditorRejection",
         "stoppedOrRevokedChildrenCannotReturnOrReacquire",
         "editorUsesCurrentOwnerAndExactPageAndRechecksAtFinalDispatch",
         "screenshotRequiresAuthenticCurrentPageAndRevocationInvalidatesCapture",
