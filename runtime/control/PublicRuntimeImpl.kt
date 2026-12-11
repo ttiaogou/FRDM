@@ -26,6 +26,7 @@ class PublicRuntimeImpl(
     private val businesses = LinkedHashMap<String, RuntimeBusiness>()
     // Temporary, restrictive run selection. All registered page recognizers still participate.
     private var scopedBusinessId: String? = null
+    private var scopedCompletion: ((RuntimeGeneration, Boolean) -> Unit)? = null
     private val worker = ScheduledThreadPoolExecutor(1).apply {
         removeOnCancelPolicy = true
         setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
@@ -389,10 +390,16 @@ class PublicRuntimeImpl(
     override fun start(): RuntimeGeneration = synchronized(lock) { startLocked(null) }
 
     /** Test branch only: explicit host request, never switch the scope of a running generation. */
-    fun startScoped(businessId: String): RuntimeGeneration? = synchronized(lock) {
-        if (closed || running || businessId !in businesses) return@synchronized null
-        startLocked(businessId)
-    }
+    fun startScoped(businessId: String, onFinished: ((RuntimeGeneration, Boolean) -> Unit)? = null): RuntimeGeneration? =
+        synchronized(lock) {
+            if (closed || running || businessId !in businesses) return@synchronized null
+            scopedCompletion = onFinished
+            startLocked(businessId)
+        }
+
+    /** Host presentation only: a delayed return must not interfere with a newer run. */
+    fun canReturnFromScopedRun(finished: RuntimeGeneration): Boolean =
+        synchronized(lock) { !running && generation == finished.value + 1L }
 
     private fun startLocked(scope: String?): RuntimeGeneration {
         check(!closed) { "Runtime is closed" }
@@ -423,6 +430,7 @@ class PublicRuntimeImpl(
         capturing?.result?.complete(AccessibilityReadResult.Rejected(ReadRejection.STALE))
         clearOwnershipLocked(reason)
         scopedBusinessId = null
+        scopedCompletion = null
         invalidateLocked()
         generation++
         platform = null
@@ -1551,16 +1559,29 @@ class PublicRuntimeImpl(
     }
 
     override fun release(lease: OperationLease, roundOutcome: RuntimeRoundOutcome?): Boolean {
-        return synchronized(lock) {
+        var notify: (() -> Unit)? = null
+        val released = synchronized(lock) {
             val now = accessibility.status()
             if (!running) return false
             reconcileLocked(now)
             if (!ownsLocked(lease) || (pendingAction != null || editorInFlight)) return false
+            val scoped = scopedBusinessId == lease.businessId && roundOutcome != null
+            val callback = scopedCompletion
+            val finished = lease.generation
             clearOwnershipLocked("BUSINESS_RELEASED", roundOutcome)
-            lastUnavailable = null
-            scheduleLocked(0)
+            if (scoped) {
+                val completed = roundOutcome == RuntimeRoundOutcome.COMPLETE
+                stopLocked(if (completed) "SCOPED_TEST_COMPLETE" else "SCOPED_TEST_INCOMPLETE")
+                notify = callback?.let { receiver -> { receiver(finished, completed) } }
+            } else {
+                lastUnavailable = null
+                scheduleLocked(0)
+            }
             true
         }
+        // The host is notified only after stop and outside the authority lock.
+        notify?.invoke()
+        return released
     }
 
     /** Process composition only. PublicRuntime never exposes the physical engine. */
