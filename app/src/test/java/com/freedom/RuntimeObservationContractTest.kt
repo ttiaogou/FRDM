@@ -329,4 +329,165 @@ class RuntimeObservationContractTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart() {
+        val root = Files.createTempDirectory("runtime-own-fact-admission").toFile()
+        val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
+            .apply { isAccessible = true }.newInstance(root)
+        val pipeline = Observation::class.java.getDeclaredField("pipeline")
+            .apply { isAccessible = true }.get(observation)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blockOnce = AtomicBoolean(true)
+        val bounds = ScreenBounds(0, 0, 100, 100)
+        val window = WindowSnapshot(3, "com.example.target", 1, bounds, true, true)
+        val node = NodeSnapshot("root", "root-id", null, null, bounds, true, false, emptyList(), false)
+        val status = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+            AccessibilityTarget(window.packageName), 1, 1, true, 1)
+        val platform = Proxy.newProxyInstance(AccessibilityClient::class.java.classLoader,
+            arrayOf(AccessibilityClient::class.java)) { _, method, _ ->
+            when (method.name) {
+                "status" -> status
+                "subscribe" -> AccessibilityReadResult.Success(AutoCloseable {})
+                "activeWindow" -> AccessibilityReadResult.Success(window)
+                "nodeSnapshot" -> AccessibilityReadResult.Success(node)
+                else -> error("Unexpected platform method: " + method.name)
+            }
+        } as AccessibilityClient
+        val runtime = PublicRuntimeImpl(platform)
+        val oldLease = AtomicReference<OperationLease>()
+        val newLease = AtomicReference<OperationLease>()
+        val oldExecuted = CountDownLatch(1)
+        val newExecuted = CountDownLatch(1)
+        val receipts = ConcurrentLinkedQueue<Pair<RuntimeFact, ObservationSubmission>>()
+        runtime.installObservationSink { fact ->
+            if (fact.kind in setOf(RuntimeFactKind.STARTED, RuntimeFactKind.STOPPED,
+                    RuntimeFactKind.ADMISSION, RuntimeFactKind.OWNERSHIP_RELEASED,
+                    RuntimeFactKind.EXECUTION_STARTED, RuntimeFactKind.PAGE_ISSUE)) {
+                val attributes = buildMap {
+                    fact.connectionGeneration?.let { put("connection_generation", it.toString()) }
+                    fact.configurationGeneration?.let { put("configuration_generation", it.toString()) }
+                    fact.windowRevision?.let { put("window_revision", it.toString()) }
+                }
+                val record = ObservationRecord.fromRuntime(
+                    fact.kind.name, fact.outcome.name, fact.reason,
+                    ObservationCorrelation(runId = "run-${fact.generation}", generation = fact.generation,
+                        taskId = fact.taskId, transactionId = fact.transactionId, requestId = fact.waitRequestId,
+                        pageIdentity = fact.pageVersion?.let { "page-$it" },
+                        windowIdentity = fact.windowId?.let { "window-$it" }),
+                    attributes, fact.faultConfirmed, fact.gestureStatus?.name,
+                    businessId = fact.businessId, roundOutcome = fact.roundOutcome?.name)
+                val reported = if (fact.kind == RuntimeFactKind.PAGE_ISSUE &&
+                    fact.reason == "BEFORE_INPUT_UNAVAILABLE") {
+                    // Keep every actual mapped value. Pause only when the production
+                    // admission validator traverses these values, not before submit,
+                    // not a fake sink, and not an unrelated attachment producer.
+                    val fields = record.attributes
+                    record.copy(attributes = object : Map<String, String> by fields {
+                        override val entries: Set<Map.Entry<String, String>>
+                            get() {
+                                if (Thread.currentThread().stackTrace.any {
+                                        it.className.endsWith(".ObservationCodec") && it.methodName == "validate"
+                                    } && blockOnce.compareAndSet(true, false)) {
+                                    entered.countDown()
+                                    check(release.await(15, TimeUnit.SECONDS))
+                                }
+                                return fields.entries
+                            }
+                    })
+                } else record
+                receipts.add(fact to observation.submit(reported, occurredAtNanos = System.nanoTime()))
+            }
+        }
+        assertTrue(runtime.register(object : RuntimeBusiness {
+            override val id = "own-fact-authority-test"
+            override fun admissionRejection(page: PageSnapshot): String? = null
+            override fun execute(lease: OperationLease): Long? {
+                if (oldLease.compareAndSet(null, lease)) oldExecuted.countDown()
+                else if (oldLease.get().generation != lease.generation &&
+                    newLease.compareAndSet(null, lease)) newExecuted.countDown()
+                return 30_000L
+            }
+        }))
+        val reporter = Thread {
+            runtime.reportPageFact(checkNotNull(oldLease.get()), "BEFORE_INPUT_UNAVAILABLE", false)
+        }
+        val restartEntered = CountDownLatch(1)
+        val restarted = CountDownLatch(1)
+        val restartGeneration = AtomicLong(-1)
+        val restartError = AtomicReference<Throwable?>()
+        val restart = Thread {
+            restartEntered.countDown()
+            try {
+                runtime.stop()
+                check(!runtime.isRunning())
+                check(!runtime.isCurrent(checkNotNull(oldLease.get())))
+                restartGeneration.set(runtime.start().value)
+            } catch (error: Throwable) {
+                restartError.set(error)
+            } finally {
+                restarted.countDown()
+            }
+        }
+        try {
+            val firstGeneration = runtime.start().value
+            assertTrue("Original authorized business must execute", oldExecuted.await(5, TimeUnit.SECONDS))
+            val original = checkNotNull(oldLease.get())
+            assertTrue(runtime.isCurrent(original))
+            reporter.start()
+            assertTrue("Own source fact must reach actual codec validation", entered.await(5, TimeUnit.SECONDS))
+            restart.start()
+            assertTrue(restartEntered.await(5, TimeUnit.SECONDS))
+            val returnedBeforeRelease = restarted.await(2, TimeUnit.SECONDS)
+            val executedBeforeRelease = returnedBeforeRelease && newExecuted.await(5, TimeUnit.SECONDS)
+            // On a red baseline finish the actual submissions before checking the
+            // non-waiting contract, so an invalid record cannot masquerade as coupling.
+            release.countDown()
+            reporter.join(5000)
+            restart.join(5000)
+            assertFalse(reporter.isAlive)
+            assertFalse(restart.isAlive)
+            assertNull(restartError.get())
+            assertTrue("Replacement business must eventually execute", newExecuted.await(5, TimeUnit.SECONDS))
+            val replacement = checkNotNull(newLease.get())
+            assertEquals(firstGeneration, original.generation.value)
+            assertNotEquals(firstGeneration, replacement.generation.value)
+            assertFalse(runtime.isCurrent(original))
+            assertTrue(runtime.isCurrent(replacement))
+            val report = receipts.single { it.first.kind == RuntimeFactKind.PAGE_ISSUE &&
+                it.first.reason == "BEFORE_INPUT_UNAVAILABLE" }
+            val stop = receipts.single { it.first.kind == RuntimeFactKind.STOPPED &&
+                it.first.generation == firstGeneration }
+            val withdrawn = receipts.single { it.first.kind == RuntimeFactKind.OWNERSHIP_RELEASED &&
+                it.first.taskId == original.rootTaskId }
+            val next = receipts.single { it.first.kind == RuntimeFactKind.STARTED &&
+                it.first.generation == restartGeneration.get() }
+            val admission = receipts.single { it.first.kind == RuntimeFactKind.ADMISSION &&
+                it.first.taskId == replacement.rootTaskId && it.first.outcome == RuntimeFactOutcome.SUCCESS }
+            val execution = receipts.first { it.first.kind == RuntimeFactKind.EXECUTION_STARTED &&
+                it.first.taskId == replacement.rootTaskId }
+            assertEquals(firstGeneration, report.first.generation)
+            assertEquals(original.rootTaskId, report.first.taskId)
+            assertEquals(admission.first.transactionId, execution.first.transactionId)
+            val ordered = listOf(report, stop, withdrawn, next, admission, execution)
+            assertTrue(ordered.all { it.second is ObservationSubmission.Accepted })
+            val sequences = ordered.map { (it.second as ObservationSubmission.Accepted).sequence }
+            assertTrue("Original source causality must remain ordered", sequences.zipWithNext().all { it.first < it.second })
+            assertTrue("Stop/restart must not await the runtime's own observation validation",
+                returnedBeforeRelease)
+            assertTrue("New authorized execution must not await the old observation validation",
+                executedBeforeRelease)
+        } finally {
+            release.countDown()
+            reporter.join(5000)
+            restart.join(5000)
+            runtime.close()
+            observation.close()
+            for (name in listOf("worker", "nodeWorker")) {
+                val thread = pipeline.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(pipeline) as? Thread
+                thread?.join(5000)
+            }
+            root.deleteRecursively()
+        }
+    }
 }

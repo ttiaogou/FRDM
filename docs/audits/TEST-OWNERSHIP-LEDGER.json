@@ -790,7 +790,8 @@
       "suite": "com.freedom.RuntimeObservationContractTest",
       "cases": [
         "runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation",
-        "runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation"
+        "runtimeStopRestartDoesNotAwaitUnrelatedAdmissionPreparation",
+        "runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart"
       ]
     }
   ],

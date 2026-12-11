@@ -1,6 +1,13 @@
 # Main 检查点
 
-## C3-02｜第二子步 M13/M14/M15 等待、手势与闭环语义迁移（候选 CI_PENDING / 设备 NOT_RUN）
+## C3-02｜M05/M06 同源事实接纳阻塞专项反证候选（CI_PENDING；不得当作修复）
+
+- 专项分支 obs/semantic-isolation-20261211，固定基线 3849e60c514f8c809df2496710b35b8cfc4353b2，C3-02第二子步 CI48788243406 completed/success，M13/M14/M15已通过；Main仍42a6b3c7，所有阶段后统一整合。重新实读AGENTS、00/01/02/03/04/11/12/13/14/15、架构治理、业务回归保护、V1.0第6节及治理四件套/台账。
+- M05/M06实际源码：PublicRuntimeImpl:150 factLocked→:211 sink在原authority monitor内同步执行；reportPageFact:265–283持有同一锁调用factLocked，stop:384–397先等该锁且STOPPED事实先于running=false/clearOwnershipLocked。宿主实际fromRuntime→Observation.submit→ObservationPipeline.admit→ObservationCodec.validate、waitLock、源wall clock、字段detach、prepareAdmissionTextSizes、事件锁内序号/容量/重复/精确字节/终态预留。已通过的C3-01无关载荷复制与Incident阻塞不是同源事实仍占authority lock的证明。原同步接纳仍有可复现结构风险，未声称已证实设备故障或死锁。
+- 在现有RuntimeObservationContractTest新增runtimeOwnFactPreparationMustNotHoldAuthorityThroughStopAndRestart：取得真实旧授权并执行，原reportPageFact经真实factIssuer、真实fromRuntime及唯一submit进入实际ObservationCodec.validate属性遍历，仅在该真实校验路径暂停原值Map.entries（不更改任何值，无生产钩子、不锁定内部monitor名称、不在调用submit之前模拟阻塞、无无关载荷或时钟注入）；并发stop/撤权/start及新代执行，先记是否在释放前完成，再释放并验证原PAGE_ISSUE、STOPPED、OWNERSHIP_RELEASED、新STARTED/ADMISSION/EXECUTION_STARTED均接纳且原身份与sequence因果正确，最后要求未等待。与原两个真实组合测试不同失败边界，原用例不改。Gradle558→559/Python49。**按当前源码预计失败，但尚无实际CI结果；若失败保持真实红证据，不改成通过或跳过。**
+- 技术裁决待真实结果：单纯移动sink到锁外会破坏同源顺序/当时身份/等待与现场时机；整体异步submit、新队列、tryLock丢事实、虚构满队列、只缩短时间均被V1.0禁止。原即时报送要求真实接纳、精确16KiB、容量/去重/序号及终态，若需在既有队列内原位改变源接纳合同（先最小事实交接，再原writer完成语义/精确校验），必须明确容量、拒绝、时序与取证影响并取得用户裁决，不能擅自施工。此次仅建立真实失败边界，不修改任何生产逻辑，M05/M06保持未验收；D04保留原evidenceMissing/961断言。无本地完整Android构建/真机，远端CI待核实，下一恢复点读取新CI真实失败或通过原因再决定最小实际治理方案。C3-03/04、C4—C6、Main整合、删除反证未开始。
+
+## C3-02｜第二子步 M13/M14/M15 等待、手势与闭环语义迁移（CI48788243406 PASS / 设备 NOT_RUN）
 
 - 专项分支 obs/semantic-isolation-20261211，基线 15c0fc0ab5470db8121a8a70dd7d2647505a6692，D03实际CI48786182945 completed/success，架构、全模块登记回归、真实编译边界、双APK构建及配对发布通过，CodeQL skipped，Gradle557/Python49。D03源码退役与自动化核销，不移除MAIN-OBS-001。Main仍42a6b3c7，所有阶段后统一整合。已实读AGENTS及00/01/02/03/04/05/06/07/11/12/13/14/15、架构治理、业务回归保护、V1.0第6节、治理四件套/台账。
 - M13：宿主原ACTION_REQUESTED/DISPATCHED/RECEIPT_WAIT_STARTED/RESULT、WAIT_STARTED/ENDED、ENGINE_REJECTED的阶段/对象/原因/真实期限属性及原action/request+leaf条件物理删除，归现有ObservationRecord.fromRuntime。仅传原waitObject/waitLimitMs、真实kind/outcome/reason及原correlation；不新增期限、计时、超时或恢复状态；原输入及其他源等待语义不改。
