@@ -78,6 +78,9 @@ internal class DynamicReadingTransaction(
     private var commentAttempted = false
     private var returnRequested = false
     private var failureReason: String? = null
+    // Test-only manual arrival. The parent issues this child on a verified feed.
+    private var calibrationEntryAllowed = true
+    private var calibrationWindow: com.freedom.accessibility.api.WindowSnapshot? = null
 
     override fun onActionResult(receipt: RuntimeActionReceipt) {
         pending?.let {
@@ -97,6 +100,34 @@ internal class DynamicReadingTransaction(
             else -> surface.kind == entered
         }
 
+    private fun calibrationSurface(
+        page: PageSnapshot,
+        atSource: Boolean,
+        observed: ReadingSurface?
+    ): ReadingSurface? {
+        if (atSource) {
+            calibrationEntryAllowed = true
+            calibrationWindow = null
+            return null
+        }
+        if (!calibrationEntryAllowed) return null
+        if (observed != null && observed.kind != ReadingKind.IMAGE) {
+            // Wrong destination: wait for a confirmed return to the feed.
+            calibrationEntryAllowed = false
+            calibrationWindow = null
+            return null
+        }
+        val surface = observed ?: return null
+        if (calibrationWindow?.let { it != page.window } == true) {
+            calibrationEntryAllowed = false
+            calibrationWindow = null
+            return null
+        }
+        if ((surface.position?.total ?: 0) < 2 || surface.viewport == null) return null
+        calibrationWindow = page.window
+        return surface
+    }
+
     override fun execute(auth: ChildAuthorization): Long? {
         if (!active(auth) || (owner != null && owner !== auth)) return null
         val firstInvocation = owner == null
@@ -106,6 +137,11 @@ internal class DynamicReadingTransaction(
             ?.takeIf { runtime.isPageCurrent(auth, it) } ?: return null
         val atSource = sourceMatches(page)
         val observed = if (atSource) null else DynamicReadingPage.read(page)
+        if (auth.scopedRun) {
+            // H03: confirm the manually selected image surface without submitting any action.
+            calibrationSurface(page, atSource, observed)
+            return 500L
+        }
         pending?.let { p ->
             val status = p.status ?: return null
             if (page.version <= p.version) return null
