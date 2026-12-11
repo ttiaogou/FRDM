@@ -682,6 +682,61 @@ class DynamicReadingTest {
         }
     }
 
+    @Test fun personalListSeparatesFilteredIdentityFromRawGeometryCoverage() {
+        val omission = NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE)
+        val obstacleBounds = ScreenBounds(0, 200, 720, 260)
+        fun excluded(index: Int, visible: Boolean) = NodeSnapshot(
+            "android.widget.EditText", null, null, null, obstacleBounds, visible, false,
+            emptyList(), true, editable = true, enabled = true,
+            originalChildCount = 1, indexInParent = index,
+            classNameRead = NodeSnapshot.FieldRead.COMPLETE, viewIdRead = NodeSnapshot.FieldRead.COMPLETE,
+            textRead = NodeSnapshot.FieldRead.SUPPRESSED, contentDescriptionRead = NodeSnapshot.FieldRead.SUPPRESSED,
+            childGaps = listOf(omission))
+
+        fun sampled(insideList: Boolean, visible: Boolean): PageSnapshot {
+            val original = profileSnapshot("动态18", true)
+            fun copy(node: NodeSnapshot, index: Int): NodeSnapshot {
+                val children = node.children.mapIndexed { i, child -> copy(child, i) }.toMutableList()
+                if ((insideList && node.isList()) || (!insideList && index == -1))
+                    children += excluded(children.size, visible)
+                val protected = node.editable || node.password
+                val textRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED else NodeSnapshot.FieldRead.COMPLETE
+                return NodeSnapshot(node.className, node.viewId, node.text.takeUnless { protected },
+                    node.contentDescription.takeUnless { protected }, node.bounds, node.visibleToUser,
+                    node.clickable, children, children.any { it.truncated },
+                    editable = node.editable, enabled = node.enabled, password = node.password,
+                    longClickable = node.longClickable, scrollable = node.scrollable, selected = node.selected,
+                    canScrollForward = node.canScrollForward, canScrollBackward = node.canScrollBackward,
+                    focusable = node.focusable, hasClickAction = node.hasClickAction,
+                    originalChildCount = children.size, indexInParent = index,
+                    classNameRead = NodeSnapshot.FieldRead.COMPLETE, viewIdRead = NodeSnapshot.FieldRead.COMPLETE,
+                    textRead = textRead, contentDescriptionRead = textRead)
+            }
+            return original.copy(nodes = copy(original.nodes, -1), partialReason = ReadRejection.NODE_UNAVAILABLE,
+                windowRevisionAfterCapture = original.windowRevision, windowRevisionAtDeliveryCheck = original.windowRevision)
+        }
+
+        val cut = sampled(insideList = false, visible = true)
+        check(PersonalFeed.matches(cut))
+        val safe = checkNotNull(PersonalFeed.read(cut))
+        check(safe.regions.isNotEmpty())
+        val scroll = checkNotNull(safe.scroll)
+        check(safe.regions.none { it.intersect(obstacleBounds) != null })
+        check(scroll.intersect(obstacleBounds) == null)
+
+        // The original raw walker cannot terminate at a hidden control, so a
+        // missing descendant there cannot prove the absence of an obstacle.
+        val unknownOutside = sampled(insideList = false, visible = false)
+        check(PersonalFeed.matches(unknownOutside))
+        check(PersonalFeed.read(unknownOutside) == null)
+
+        // Even a visible excluded branch inside the actual list belongs to the
+        // raw row/region search. Identity does not make this geometry complete.
+        val unknownInside = sampled(insideList = true, visible = true)
+        check(PersonalFeed.matches(unknownInside))
+        check(PersonalFeed.read(unknownInside) == null)
+    }
+
     private inner class PersonalHarness(firstAction: ListReadingAction) {
         private val seed = (0..1000).first {
             ReadingPolicy.listPlan(personalListReadingTime(18), 1800L, 1000L, Random(it)).actions.firstOrNull()?.action == firstAction

@@ -42,8 +42,14 @@ internal class PersonalFeed(
                         it.className?.substringAfterLast('.') == "RecyclerView"
                     } && pager.node.bounds.intersect(entry.node.bounds) != null
             } ?: return null
+            // Filtered page identity does not prove raw card or obstacle coverage.
+            // The card parser consumes the original list subtree, including
+            // branches excluded from PageTree's structural search.
+            if (page.partialReason != null &&
+                (!page.nodes.truncated || list.node.truncated || list.node.subtreeStructureComplete != true)
+            ) return null
             val viewport = list.node.bounds.intersect(pager.node.bounds)?.intersect(tree.window) ?: return null
-            val outside = dynamicObstacles(page.nodes, list.node, viewport)
+            val outside = dynamicObstacles(page.nodes, list.node, viewport) ?: return null
             val visible = outside.fold(listOf(viewport)) { regions, cut -> regions.flatMap { it.subtract(cut) } }
             val regions = list.node.children.filter { it.visibleToUser && it.enabled }.flatMap { row ->
                 dynamicContentRegions(row).flatMap { region ->

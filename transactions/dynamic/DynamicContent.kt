@@ -48,17 +48,20 @@ private fun interactions(n: NodeSnapshot): Boolean = n.kind("ViewGroup") && n.ch
             action.nodes().none { it.kind("TextView") } }
 }
 
-/** Exclude only actual overlapping independent controls, not a list of button names. */
-fun dynamicObstacles(root: NodeSnapshot, list: NodeSnapshot, viewport: ScreenBounds): List<ScreenBounds> {
+/** Exclude only actual overlapping independent controls, not a list of button names.
+ * Null means the raw obstacle search requires missing child evidence. A proven
+ * independent control is already a terminal branch of this search. */
+fun dynamicObstacles(root: NodeSnapshot, list: NodeSnapshot, viewport: ScreenBounds): List<ScreenBounds>? {
     val outside = mutableListOf<ScreenBounds>()
-    fun visit(node: NodeSnapshot) {
-        if (node === list) return
+    fun visit(node: NodeSnapshot): Boolean {
+        if (node === list) return true
         if (node.visibleRegion() && node.control() && node.nodes().none { it === list }) {
             node.bounds.intersect(viewport)?.let(outside::add)
-            return
+            return true
         }
-        node.children.forEach(::visit)
+        if (root.truncated && (node.directChildrenComplete != true || node.childGaps.isNotEmpty()))
+            return false
+        return node.children.all(::visit)
     }
-    visit(root)
-    return outside
+    return outside.takeIf { visit(root) }
 }

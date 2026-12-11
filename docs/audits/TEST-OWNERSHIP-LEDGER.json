@@ -724,6 +724,7 @@
         "detachedReadingPreparationSurvivesContentInvalidationWithoutAuthorizingOldPage",
         "nativeTextUsesNoCaptureOrOcrAndUnknownDoesNotBecomeZero",
         "personalTabCountAndTerminalMarkersAreScopedToTheActualList",
+        "personalListSeparatesFilteredIdentityFromRawGeometryCoverage",
         "personalListTimeDoesNotConsumeDetailOrUnconfirmedPageTime",
         "confirmedPersonalListExpiresWithoutLocalListGeometry",
         "detailIdentitySurvivesUnavailableControlsAndRejectsBareContainers",

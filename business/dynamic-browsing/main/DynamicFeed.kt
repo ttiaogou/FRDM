@@ -90,7 +90,8 @@ internal data class DynamicFeed(
             } ?: return null
             val region = tab.bounds.intersect(tabs.bounds)?.intersect(page.window.bounds) ?: return null
             if (region != tab.bounds) return null
-            return dynamicObstacles(page.nodes, tab, region).fold(listOf(region)) { areas, cut ->
+            val obstacles = dynamicObstacles(page.nodes, tab, region) ?: return null
+            return obstacles.fold(listOf(region)) { areas, cut ->
                 areas.flatMap { it.subtract(cut) }
             }.filter { it.right - it.left > 2 && it.bottom - it.top > 2 }
                 .maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
@@ -115,7 +116,7 @@ internal data class DynamicFeed(
             val list = outerLists(pager).filter { it.visibleRegion() && it.bounds.intersect(listSpace) != null }
                 .singleOrNull() ?: return null
             val viewport = list.bounds.intersect(listSpace) ?: return null
-            val outside = dynamicObstacles(root, list, viewport)
+            val outside = dynamicObstacles(root, list, viewport) ?: return null
             fun uncovered(rect: ScreenBounds): List<ScreenBounds> = outside.fold(listOf(rect)) { regions, cut ->
                 regions.flatMap { it.subtract(cut) }
             }
