@@ -107,12 +107,15 @@ internal class DynamicReadingTransaction(
         calibrationNextAt = clock() + random.nextLong(600L, 901L)
     }
 
-    private fun invalidateCalibrationSample(auth: ChildAuthorization, step: Pending, band: Int, reason: String) {
+    private fun invalidateCalibrationSample(auth: ChildAuthorization, step: Pending, band: Int,
+                                            reason: String, notDispatched: Boolean = false) {
         calibrationInvalid[band]++
         endCalibrationSample(auth, step, RuntimeFactOutcome.UNKNOWN,
             "CAL_B${band}_INVALID_${reason}_V${calibrationValid[band]}_S${calibrationSuccess[band]}_I${calibrationInvalid[band]}")
-        // Do not replay an invalid action or claim a complete experiment.
-        calibrationAbort = true
+        // A proven non-dispatch consumes no valid sample. The next invocation
+        // recognizes the live browser and submits a new trial via the normal runtime.
+        // Other uncertain physical outcomes remain terminal; bound invalid attempts per band.
+        calibrationAbort = !notDispatched || calibrationInvalid[band] >= 20
     }
 
     private fun finishCalibration(auth: ChildAuthorization, page: PageSnapshot?): Long? {
@@ -141,8 +144,9 @@ internal class DynamicReadingTransaction(
         if (step != null) {
             val status = step.status
             if (status != null && status != GestureStatus.COMPLETED) {
-                invalidateCalibrationSample(auth, step, band, status.name)
-                return finishCalibration(auth, page)
+                invalidateCalibrationSample(auth, step, band, status.name,
+                    notDispatched = status == GestureStatus.NOT_DISPATCHED)
+                return if (calibrationAbort) finishCalibration(auth, page) else null
             }
             if (clock() >= calibrationWaitUntil) {
                 invalidateCalibrationSample(auth, step, band, "EVIDENCE_TIMEOUT")
@@ -191,8 +195,11 @@ internal class DynamicReadingTransaction(
         return when (val submitted = runtime.submitAction(auth, page.version, request)) {
             is ActionResult.Submitted -> 250L
             is ActionResult.Rejected -> {
-                invalidateCalibrationSample(auth, next, band, submitted.reason.name)
-                finishCalibration(auth, page)
+                val transient = submitted.reason in setOf(ActionResult.Reason.STALE_PAGE,
+                    ActionResult.Reason.NOT_AVAILABLE, ActionResult.Reason.ACTION_PENDING)
+                invalidateCalibrationSample(auth, next, band, submitted.reason.name,
+                    notDispatched = transient)
+                if (calibrationAbort) finishCalibration(auth, page) else null
             }
         }
     }
@@ -233,7 +240,12 @@ internal class DynamicReadingTransaction(
             return null
         }
         val surface = observed ?: return null
-        if (calibrationWindow?.let { it != page.window } == true) {
+        // Layout expansion within the same active image-browser window does not
+        // change the selected window identity. Each command still binds fresh bounds.
+        if (calibrationWindow?.let {
+                it.windowId != page.window.windowId ||
+                    it.packageName != page.window.packageName || it.type != page.window.type
+            } == true) {
             calibrationEntryAllowed = false
             calibrationWindow = null
             return null
@@ -253,7 +265,10 @@ internal class DynamicReadingTransaction(
         if (page == null) {
             if (auth.scopedRun) {
                 val step = pending
-                if (step != null && clock() >= calibrationWaitUntil) {
+                if (step?.status == GestureStatus.NOT_DISPATCHED) {
+                    invalidateCalibrationSample(auth, step, calibrationBand(), "NOT_DISPATCHED",
+                        notDispatched = true)
+                } else if (step != null && clock() >= calibrationWaitUntil) {
                     invalidateCalibrationSample(auth, step, calibrationBand(), "EVIDENCE_TIMEOUT")
                 }
                 if (calibrationAbort) return finishCalibration(auth, null)
