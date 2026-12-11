@@ -1,6 +1,8 @@
 package com.freedom.transactions.navigation
 
 import com.freedom.accessibility.api.NodeSnapshot
+import com.freedom.accessibility.api.NodeSnapshot.FieldRead
+import com.freedom.accessibility.api.ReadRejection
 import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.runtime.api.PageSnapshot
 
@@ -39,16 +41,40 @@ fun messageInboxWorkspace(
     }
     val w = page.window
     if (w.packageName != MOMO || !w.isActive || !w.bounds.valid()) return reject("INBOX_WINDOW_MISMATCH")
-    if (page.partialReason != null) return reject("INBOX_PARTIAL_TREE")
+    // A partial sample may prove this workspace only if the missing evidence is
+    // confined to a branch already excluded by this parser. Arbitrary off-screen
+    // or other-layout gaps cannot establish uniqueness or exclude greetings.
+    val partial = page.partialReason != null
+    if (partial && (page.sampledRevisionsUnchanged != true ||
+            page.partialReason !in setOf(ReadRejection.BUDGET_EXCEEDED, ReadRejection.BUDGET_NODES,
+                ReadRejection.BUDGET_DEPTH, ReadRejection.BUDGET_FIELD, ReadRejection.BUDGET_TIME,
+                ReadRejection.NODE_UNAVAILABLE, ReadRejection.NOT_TARGET))
+    ) return reject("INBOX_PARTIAL_TREE")
     val entries = ArrayList<Pair<NodeSnapshot, List<NodeSnapshot>>>()
+    var excludedOmission = false
 
     fun walk(n: NodeSnapshot, parents: List<NodeSnapshot>): Boolean {
-        if (n.truncated) return false
-        if (n.password || n.editable) return true
+        if (!partial && n.truncated) return false
+        if (n.password || n.editable) {
+            if (partial && n.truncated) {
+                // Rows use the original list children as well as these entries.
+                // Do not exempt missing descendants inside any candidate list.
+                if (parents.any { it.id("recyclerview") && it.kind("RecyclerView") }) return false
+                if (n.subtreeStructureComplete == false ||
+                    n.classNameRead == FieldRead.TRUNCATED || n.viewIdRead == FieldRead.TRUNCATED
+                ) excludedOmission = true
+            }
+            return true
+        }
+        if (partial && (n.directChildrenComplete != true || n.childGaps.isNotEmpty() ||
+                n.classNameRead != FieldRead.COMPLETE || n.viewIdRead != FieldRead.COMPLETE ||
+                n.textRead != FieldRead.COMPLETE || n.contentDescriptionRead != FieldRead.COMPLETE)
+        ) return false
         entries += n to parents
         return n.children.all { walk(it, parents + n) }
     }
-    if (!walk(page.nodes, emptyList())) return reject("INBOX_TRUNCATED_TREE")
+    if (!walk(page.nodes, emptyList()) || partial && !excludedOmission)
+        return reject(if (partial) "INBOX_PARTIAL_TREE" else "INBOX_TRUNCATED_TREE")
 
     val visible = entries.filter { it.first.visibleIn(w.bounds) }
     fun under(p: Pair<NodeSnapshot, List<NodeSnapshot>>, id: String) =
@@ -58,6 +84,10 @@ fun messageInboxWorkspace(
         p.first.id("recyclerview") && p.first.kind("RecyclerView") &&
             under(p, "pagertabcontent") && !under(p, "active_rv")
     }?.first ?: return reject("INBOX_LIST_STRUCTURE")
+    // This function also returns the original list for row consumers. Its raw
+    // subtree must be complete, not only the filtered workspace entries.
+    if (partial && (list.truncated || list.subtreeStructureComplete != true))
+        return reject("INBOX_PARTIAL_TREE")
 
     // PP-DEV's three independent routes, using the actual Main snapshot hierarchy.
     // Rows and their actionability are deliberately not page-identity evidence.

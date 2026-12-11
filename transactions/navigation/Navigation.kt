@@ -196,13 +196,28 @@ internal class Navigation(
         auth: OperationAuthorization,
         accept: (PageSnapshot) -> Boolean
     ): PageSnapshot? {
+        var lastReason = "PAGE_MATCH_UNCONFIRMED"
+        fun readFailure(kind: String, reason: ReadRejection, stage: String?): String {
+            val code = "PAGE_READ_${kind}_${reason.name}"
+            return stage?.takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{0,47}")) }
+                ?.let { "${code}_$it" } ?: code
+        }
         repeat(5) { index ->
             if (!active(auth)) return null
-            val page = (runtime.refreshPage() as? AccessibilityReadResult.Success)?.value
-            if (page != null && accept(page) && runtime.isPageCurrent(auth, page)) return page
+            lastReason = when (val result = runtime.refreshPage()) {
+                is AccessibilityReadResult.Success -> {
+                    if (!accept(result.value)) "PAGE_MATCH_UNCONFIRMED"
+                    else if (!runtime.isPageCurrent(auth, result.value)) "PAGE_CURRENT_UNCONFIRMED"
+                    else return result.value
+                }
+                is AccessibilityReadResult.Partial ->
+                    readFailure("PARTIAL", result.reason, result.queryStage)
+                is AccessibilityReadResult.Rejected ->
+                    readFailure("REJECTED", result.reason, result.queryStage)
+            }
             if (index < 4) Thread.sleep(Random.nextLong(500, 701))
         }
-        if (active(auth)) runtime.reportPageFact(auth, "PAGE_MATCH_UNCONFIRMED", faultConfirmed = false)
+        if (active(auth)) runtime.reportPageFact(auth, lastReason, faultConfirmed = false)
         return null
     }
 

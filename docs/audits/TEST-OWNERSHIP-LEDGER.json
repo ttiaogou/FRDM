@@ -628,7 +628,9 @@
         "completeLargePageRetainsNavigationAndComposerEvidence",
         "cachedEntryCannotReplaceAnAlreadyBoundContact",
         "profileEntryUsesOwnedListAvatarWithoutConversationMessages",
-        "completedReturnWithoutProgressReportsFaultAndRetainsRecovery"
+        "completedReturnWithoutProgressReportsFaultAndRetainsRecovery",
+        "inboxWorkspaceIgnoresOnlyProvenExcludedBranchOmissions",
+        "navigationReadPreservesLastActualFailureWithoutPromotingPartial"
       ]
     },
     {

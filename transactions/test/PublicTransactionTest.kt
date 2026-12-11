@@ -157,6 +157,48 @@ class PublicTransactionTest {
         assertNull(com.freedom.transactions.message.MomoComposer.resolve(partial))
     }
 
+    @Test fun inboxWorkspaceIgnoresOnlyProvenExcludedBranchOmissions() {
+        fun sampled(id: String, kind: String, index: Int, children: List<NodeSnapshot> = emptyList(),
+                    count: Int = children.size, truncated: Boolean = false, editable: Boolean = false,
+                    gaps: List<NodeSnapshot.ChildGap> = emptyList(), text: String? = null,
+                    selected: Boolean = false, click: Boolean = false): NodeSnapshot =
+            NodeSnapshot("android.widget.$kind", "$MOMO:id/$id", text, null, screen, true,
+                click, children, truncated, editable = editable, enabled = true, selected = selected,
+                originalChildCount = count, indexInParent = index,
+                classNameRead = NodeSnapshot.FieldRead.COMPLETE, viewIdRead = NodeSnapshot.FieldRead.COMPLETE,
+                textRead = if (editable) NodeSnapshot.FieldRead.SUPPRESSED else NodeSnapshot.FieldRead.COMPLETE,
+                contentDescriptionRead = if (editable) NodeSnapshot.FieldRead.SUPPRESSED else NodeSnapshot.FieldRead.COMPLETE,
+                childGaps = gaps)
+        val list = sampled("recyclerview", "RecyclerView", 0)
+        val pager = sampled("pagertabcontent", "ViewPager", 0, listOf(list))
+        val bottom = sampled("maintab_layout_chat", "FrameLayout", 1, selected = true, click = true)
+        val gap = listOf(NodeSnapshot.ChildGap(0, 1, ReadRejection.NODE_UNAVAILABLE))
+        val excluded = sampled("editor", "EditText", 2, count = 1, truncated = true, editable = true, gaps = gap)
+        fun partial(children: List<NodeSnapshot>) = page(sampled("root", "FrameLayout", -1, children,
+            truncated = true)).copy(partialReason = ReadRejection.NODE_UNAVAILABLE,
+            windowRevisionAfterCapture = 1L, windowRevisionAtDeliveryCheck = 1L)
+        val snapshot = partial(listOf(pager, bottom, excluded))
+        val workspace = checkNotNull(messageInboxWorkspace(snapshot))
+        assertSame(list, workspace.first)
+        assertFalse(workspace.second.any { it.first === excluded })
+        assertNull(messageInboxWorkspace(snapshot.copy(windowRevisionAtDeliveryCheck = 2L)))
+        assertNull(messageInboxWorkspace(snapshot.copy(windowRevisionAfterCapture = null,
+            windowRevisionAtDeliveryCheck = null)))
+        assertNull(messageInboxWorkspace(snapshot.copy(partialReason = ReadRejection.STALE)))
+        val arbitrary = sampled("other", "FrameLayout", 2, count = 1, truncated = true, gaps = gap)
+        assertNull(messageInboxWorkspace(partial(listOf(pager, bottom, arbitrary))))
+        val rowGap = sampled("editor", "EditText", 0, count = 1, truncated = true, editable = true, gaps = gap)
+        val incompleteList = sampled("recyclerview", "RecyclerView", 0, listOf(rowGap), truncated = true)
+        val incompletePager = sampled("pagertabcontent", "ViewPager", 0, listOf(incompleteList), truncated = true)
+        assertNull(messageInboxWorkspace(partial(listOf(incompletePager, bottom, excluded))))
+        val duplicate = sampled("pagertabcontent", "ViewPager", 3, listOf(
+            sampled("recyclerview", "RecyclerView", 0)))
+        assertNull(messageInboxWorkspace(partial(listOf(pager, bottom, excluded, duplicate))))
+        val greeting = sampled("tablayout_id", "FrameLayout", 3, listOf(
+            sampled("tab_title", "TextView", 0, text = "招呼", selected = true)))
+        assertNull(messageInboxWorkspace(partial(listOf(pager, bottom, excluded, greeting))))
+    }
+
     @Test fun onlyExplicitNotDispatchedReopensAnActionStep() {
         val step = ActionStep()
         step.reserve()
@@ -183,6 +225,63 @@ class PublicTransactionTest {
         step.reserve()
         assertEquals(GestureStatus.NOT_DISPATCHED, step.reject(ActionResult.Reason.STALE_PAGE))
         assertFalse(step.submitted)
+    }
+
+    @Test fun navigationReadPreservesLastActualFailureWithoutPromotingPartial() {
+        val initial = profile()
+        val source = object : AccessibilityClient {
+            override fun status() = AccessibilityStatus(AccessibilityAuthorization.GRANTED, true, true, 0,
+                AccessibilityTarget(MOMO), 1, 1, true, 1)
+            override fun subscribe(observer: AccessibilityObserver): AccessibilityReadResult<AutoCloseable> =
+                AccessibilityReadResult.Success(AutoCloseable {})
+            override fun eventStats(): AccessibilityReadResult<EventDeliveryStats> = error("not used")
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> = AccessibilityReadResult.Success(initial.window)
+            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
+                AccessibilityReadResult.Success(initial.nodes)
+            override fun validateActionWindow(expected: WindowSnapshot, area: ScreenBounds): AccessibilityReadResult<Unit> =
+                error("Read must not dispatch")
+        }
+        PublicRuntimeImpl(source).use { runtime ->
+            val lease = AtomicReference<OperationLease?>()
+            val facts = java.util.concurrent.CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts += it }
+            val business = object : RuntimeBusiness {
+                override val id = "reader"
+                override fun admissionRejection(page: PageSnapshot): String? = null
+                override fun execute(authorization: OperationLease): Long? {
+                    lease.compareAndSet(null, authorization)
+                    return null
+                }
+            }
+            assertTrue(runtime.register(business))
+            runtime.start()
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (lease.get() == null && System.nanoTime() < deadline) Thread.sleep(10)
+            val auth = checkNotNull(lease.get())
+            val current = checkNotNull(runtime.currentPage(auth))
+            val failures = listOf(
+                AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
+                AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "ADMISSION"),
+                AccessibilityReadResult.Partial(current.copy(partialReason = ReadRejection.BUDGET_NODES),
+                    ReadRejection.BUDGET_NODES, queryStage = "TREE_TRAVERSAL"),
+                AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "PAGE_CAPTURE_WAIT_DEADLINE"),
+                AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "PAGE_CAPTURE_WAIT_DEADLINE")
+            )
+            var reads = 0
+            val gateway = object : PublicRuntime by runtime {
+                override fun refreshPage(): AccessibilityReadResult<PageSnapshot> = failures[reads++]
+            }
+            assertNull(Navigation(gateway).read(auth) { error("Partial/rejected read is not a confirmed page") })
+            assertEquals(5, reads)
+            val issue = facts.single { it.kind == RuntimeFactKind.PAGE_ISSUE &&
+                it.reason == "PAGE_READ_REJECTED_BUDGET_TIME_PAGE_CAPTURE_WAIT_DEADLINE" }
+            assertFalse(issue.faultConfirmed)
+            assertFalse(facts.any { it.kind == RuntimeFactKind.PAGE_ISSUE &&
+                it.reason == "PAGE_MATCH_UNCONFIRMED" })
+            assertSame(current, runtime.currentPage(auth))
+            assertTrue(runtime.isCurrent(auth))
+        }
     }
 
     @Test fun unknownReturnReceiptRecoversThroughRealRuntimeAndFreshPageControl() {
