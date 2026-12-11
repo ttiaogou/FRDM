@@ -504,10 +504,17 @@ class AccessibilityQueryTest {
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
                 result.get())
             assertEquals(1L, physicalEnded.count)
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+                queryStage = "TIMED_OUT_SLOT_OCCUPIED"),
                 admission.run<Int> { error("No second physical query") })
             assertEquals(AccessibilityReadResult.Success(2),
                 admission.run(screenshotRequest = true) { AccessibilityReadResult.Success(2) })
+            assertEquals(AccessibilityReadResult.Success(4),
+                admission.run(purpose = CapturePurpose.FAULT_EVIDENCE) { AccessibilityReadResult.Success(4) })
+            assertEquals(AccessibilityReadResult.Success(5),
+                admission.run(screenshotRequest = true, purpose = CapturePurpose.FAULT_EVIDENCE) {
+                    AccessibilityReadResult.Success(5)
+                })
         } finally {
             drain.countDown()
             caller.join(3000)
@@ -548,7 +555,8 @@ class AccessibilityQueryTest {
             assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
                 observed.get())
             assertEquals(1L, ended.count)
-            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY,
+                queryStage = "TIMED_OUT_SLOT_OCCUPIED"),
                 admission.run<Int>(operation = QueryOperation.ACTIVE_WINDOW) { error("Observation lane is still occupied") })
             assertEquals(AccessibilityReadResult.Success(2),
                 admission.run(operation = QueryOperation.ACTION_WINDOW) {
@@ -588,6 +596,8 @@ class AccessibilityQueryTest {
         }.apply { isDaemon = true; start() }
         try {
             assertTrue(entered.await(3, TimeUnit.SECONDS))
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.BUSY),
+                admission.run<Int> { error("Normal occupation must not be a deadline fault") })
             caller.interrupt()
             caller.join(2000)
             assertFalse(caller.isAlive)

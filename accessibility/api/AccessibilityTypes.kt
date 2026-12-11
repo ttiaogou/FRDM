@@ -223,13 +223,16 @@ sealed interface AccessibilityReadResult<out T> {
         val obstruction: WindowObstruction? = null,
         val captureStage: CaptureStage? = null,
         val screenshotErrorCode: Int? = null,
-        val queryStage: String? = null
+        val queryStage: String? = null,
+        /** Structural scope of a request refused by a still-held timed-out business slot.
+         * Authorization is UNKNOWN here; runtime must match its already checked authority. */
+        val queryBlockedScope: AccessibilityStatus? = null
     ) : AccessibilityReadResult<Nothing>
 }
 
 /** Fixed diagnostic codes, never business admission or permission. */
 internal enum class QueryOperation { ACTIVE_WINDOW, NODE_SNAPSHOT, ACTION_WINDOW, EDITOR }
-internal enum class QueryStage { ADMISSION, PRE_READ_SCOPE, WINDOW_SELECTION, ROOT_IDENTITY, TREE_TRAVERSAL, WINDOW_RECHECK, POST_READ_SCOPE, PLATFORM_CALL, QUERY, WAIT_DEADLINE, WAIT_INTERRUPTED }
+internal enum class QueryStage { ADMISSION, PRE_READ_SCOPE, WINDOW_SELECTION, ROOT_IDENTITY, TREE_TRAVERSAL, WINDOW_RECHECK, POST_READ_SCOPE, PLATFORM_CALL, QUERY, WAIT_DEADLINE, WAIT_INTERRUPTED, TIMED_OUT_SLOT_OCCUPIED }
 
 /** Read-only fault evidence is distinct from the existing business image contract. */
 enum class CapturePurpose { BUSINESS, FAULT_EVIDENCE }
@@ -287,7 +290,8 @@ sealed interface EditorOutcome {
     data object Unknown : EditorOutcome
 
     data class Rejected(
-        val reason: Reason
+        val reason: Reason,
+        val queryBlockedScope: AccessibilityStatus? = null
     ) : EditorOutcome
 
     enum class Reason { TARGET_LOST, CONTENT_CONFLICT, NOT_WRITTEN, CANCELLED, BUSY, UNAVAILABLE }
