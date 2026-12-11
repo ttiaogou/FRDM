@@ -23,6 +23,8 @@ import com.freedom.R
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityTarget
 import com.freedom.ui.components.dp
+import com.freedom.ui.components.dialogActions
+import com.freedom.ui.components.fitNumericText
 import com.freedom.ui.components.horizontal
 import com.freedom.ui.components.label
 import com.freedom.ui.components.line
@@ -189,7 +191,8 @@ class HomePage(
             addView(label(context, "选择目标应用", 11f, UiColors.muted), LayoutParams(-1, context.dp(22)))
             val row = horizontal(context).apply {
                 targetLabel = label(context, targetName, 26f, UiColors.forest, true)
-                addView(targetLabel, LayoutParams(0, context.dp(54), 1f))
+                targetLabel.minHeight = context.dp(54)
+                addView(targetLabel, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                 addView(
                     homeChevron(down = true),
                     LayoutParams(trailingWidth, context.dp(54))
@@ -242,7 +245,7 @@ class HomePage(
                 label(context, field.title, 14f, UiColors.forest, true),
                 LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
             )
-            val value = label(context, valueText(field), 20f, UiColors.forest, true, Gravity.CENTER)
+            val value = label(context, valueText(field), 20f, UiColors.forest, true, Gravity.CENTER).apply { fitNumericText(20) }
             value.contentDescription = "${field.title} ${valueText(field)}"
             valueLabels[field] = value
             value.background = context.roundedBackground(context.color(UiColors.surface), 9f)
@@ -402,7 +405,7 @@ class HomePage(
         val row = horizontal(context).apply {
             setPadding(metricInset, context.dp(7), metricInset, context.dp(2))
             addView(label(context, field.title, 13f, UiColors.panelMuted), LayoutParams(0, context.dp(40), 1f))
-            val number = label(context, valueText(field), 34f, UiColors.lime, false, Gravity.END)
+            val number = label(context, valueText(field), 34f, UiColors.lime, false, Gravity.END).apply { fitNumericText(34) }
             number.contentDescription = "${field.title} ${valueText(field)}"
             valueLabels[field] = number
             addView(number, LayoutParams(context.dp(54), context.dp(40)))
@@ -439,7 +442,7 @@ class HomePage(
     }
 
     private fun LinearLayout.addAgeValue(field: Field) {
-        val value = label(context, valueText(field), 15f, android.R.color.white, true, Gravity.CENTER)
+        val value = label(context, valueText(field), 15f, android.R.color.white, true, Gravity.CENTER).apply { fitNumericText(15) }
         value.background = context.roundedBackground(context.color(UiColors.ageInput), 8f, context.color(UiColors.ageStroke))
         value.contentDescription = "${field.title} ${valueText(field)} 岁"
         valueLabels[field] = value
@@ -540,9 +543,9 @@ class HomePage(
             imeOptions = EditorInfo.IME_ACTION_DONE
         }
         content.addView(input, LayoutParams(-1, context.dp(52)))
-        val error = label(context, "", 12f, UiColors.error)
-        content.addView(error, LayoutParams(-1, context.dp(28)))
-        val actions = actionRow("取消", "保存目标", onLeft = { windowDialog?.dismiss() }, onRight = {
+        val error = label(context, "", 12f, UiColors.error).apply { minHeight = context.dp(28) }
+        content.addView(error, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
+        val actions = dialogActions(context, "取消", "保存目标", onLeft = { windowDialog?.dismiss() }, onRight = {
             val candidate = input.text.toString().trim()
             if (!isAndroidPackageName(candidate)) {
                 error.text = "请输入有效的 Android 应用包名"
@@ -588,10 +591,10 @@ class HomePage(
                 Toast.makeText(context, "本阶段仅展示图片池，不会打开文件选择器", Toast.LENGTH_SHORT).show()
             }
         }
-        val error = label(context, "", 12f, UiColors.error)
-        content.addView(error, LayoutParams(-1, context.dp(28)))
+        val error = label(context, "", 12f, UiColors.error).apply { minHeight = context.dp(28) }
+        content.addView(error, LayoutParams(-1, LayoutParams.WRAP_CONTENT))
         content.addView(
-            actionRow("取消", "保存", onLeft = { windowDialog?.dismiss() }, onRight = {
+            dialogActions(context, "取消", "保存", onLeft = { windowDialog?.dismiss() }, onRight = {
                 val number = parseIntegerInput(input.text.toString())
                 val message = when {
                     number == null -> "请输入有效数字"
@@ -606,7 +609,7 @@ class HomePage(
                     if (setting != null) {
                         if (!greetingConfiguration.save(setting, number ?: 0)) {
                             error.text = "配置不可读取或保存失败"
-                            return@actionRow
+                            return@dialogActions
                         }
                         greetingSettings = greetingConfiguration.read()
                     } else {
@@ -646,32 +649,6 @@ class HomePage(
         setSingleLine(true)
         if (numeric) inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
     }
-
-    private fun actionRow(
-        left: String,
-        right: String,
-        onLeft: () -> Unit,
-        onRight: () -> Unit,
-        rightColor: Int = UiColors.accentDark
-    ): View =
-        horizontal(context).apply {
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            val cancel = label(context, left, 14f, UiColors.muted, gravity = Gravity.CENTER)
-            cancel.minWidth = context.dp(64)
-            cancel.minHeight = context.dp(44)
-            addView(cancel)
-            cancel.setOnClickListener { onLeft() }
-            val save = label(context, right, 14f, rightColor, true, Gravity.CENTER)
-            save.minWidth = context.dp(74)
-            save.minHeight = context.dp(44)
-            addView(
-                save,
-                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = context.dp(8)
-                }
-            )
-            save.setOnClickListener { onRight() }
-        }
 
     private fun marginParams(
         start: Int,

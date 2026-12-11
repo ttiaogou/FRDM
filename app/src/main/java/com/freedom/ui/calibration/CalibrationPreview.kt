@@ -7,6 +7,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
 import com.freedom.ui.components.dp
+import com.freedom.ui.components.filledAction
 import com.freedom.ui.components.horizontal
 import com.freedom.ui.components.label
 import com.freedom.ui.components.vertical
@@ -43,22 +44,19 @@ object CalibrationPreview {
                 LinearLayout.LayoutParams(-1, context.dp(38)).apply { topMargin = context.dp(8) }
             )
             addView(
-                label(context, "保持本页面前台，不触摸校准区域或切换应用。", 12f, UiColors.panelMuted),
-                LinearLayout.LayoutParams(-1, context.dp(42))
+                label(context, "保持本页面前台，不触摸校准区域或切换应用。", 12f, UiColors.panelMuted).apply { minHeight = context.dp(42) },
+                LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
             )
         }
         scroll.addView(content, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val actions = horizontal(context).apply {
-            val start = label(context, "开始自动采样", 13f, UiColors.forest, true, Gravity.CENTER).apply {
-                background = context.roundedBackground(context.color(UiColors.limeWash), 12f)
-                setOnClickListener {
-                    Toast.makeText(context, "本阶段仅展示校准界面，没有执行采样", Toast.LENGTH_SHORT).show()
-                }
+            val start = filledAction(context, "开始自动采样", pale = true) {
+                Toast.makeText(context, "本阶段仅展示校准界面，没有执行采样", Toast.LENGTH_SHORT).show()
             }
-            addView(start, LinearLayout.LayoutParams(0, context.dp(46), 1f))
+            addView(start, LinearLayout.LayoutParams(0, context.dp(48), 1f))
         }
-        root.addView(actions, LinearLayout.LayoutParams(-1, context.dp(46)).apply { topMargin = context.dp(8) })
+        root.addView(actions, LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) })
         return root
     }
 }

@@ -26,6 +26,7 @@ import android.widget.Toast
 import com.freedom.accessibility.api.AccessibilityAccess
 import com.freedom.accessibility.api.AccessibilityAuthorization
 import com.freedom.ui.components.dp
+import com.freedom.ui.components.backControl
 import com.freedom.ui.components.horizontal
 import com.freedom.ui.components.label
 import com.freedom.ui.components.line
@@ -378,11 +379,8 @@ class SettingsMenu(
                 )
             } else {
                 addView(
-                    label(context, "‹", 30f, UiColors.background, gravity = Gravity.CENTER).apply {
-                        contentDescription = "返回配置菜单"
-                        setOnClickListener { back() }
-                    },
-                    LinearLayout.LayoutParams(context.dp(36), context.dp(48))
+                    backControl(context, UiColors.background, "返回配置菜单", ::back),
+                    LinearLayout.LayoutParams(context.dp(48), context.dp(48))
                 )
             }
             addView(
@@ -420,12 +418,14 @@ class SettingsMenu(
             setPadding(0, context.dp(8), 0, context.dp(8))
             addView(
                 horizontal(context).apply {
-                    addView(label(context, title, 14f, UiColors.background, true), LinearLayout.LayoutParams(0, -1, 1f))
-                    addView(label(context, trailing, 13f, UiColors.lime), LinearLayout.LayoutParams(-2, -1))
+                    minimumHeight = context.dp(30)
+                    addView(label(context, title, 14f, UiColors.background, true), LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(label(context, trailing, 13f, UiColors.lime), LinearLayout.LayoutParams(-2, -2))
                 },
-                LinearLayout.LayoutParams(-1, context.dp(30))
+                LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
             )
-            addView(subtitle, LinearLayout.LayoutParams(-1, context.dp(24)))
+            subtitle.minHeight = context.dp(24)
+            addView(subtitle, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             minimumHeight = context.dp(66)
             isClickable = true
             setOnClickListener { onClick() }

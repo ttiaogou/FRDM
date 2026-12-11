@@ -9,9 +9,6 @@ import com.freedom.ai.api.AiSettings
 import com.freedom.ai.api.AiProvider
 import com.freedom.ai.api.ModelSettings
 import com.freedom.ai.api.KeyChange
-import android.os.Build
-import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -24,7 +21,8 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import com.freedom.ui.components.dp
-import com.freedom.ui.components.horizontal
+import com.freedom.ui.components.choiceBox
+import com.freedom.ui.components.dialogActions
 import com.freedom.ui.components.label
 import com.freedom.ui.components.showUiDialog
 import com.freedom.ui.components.vertical
@@ -134,13 +132,14 @@ class AiModelPage(
             val column = vertical(context).apply { setPadding(context.dp(20), context.dp(16), context.dp(20), context.dp(20)) }
 
             fun caption(parent: LinearLayout, value: String) {
-                parent.addView(label(context, value, 12f, UiColors.panelMuted), LinearLayout.LayoutParams(-1, context.dp(34)))
+                parent.addView(label(context, value, 12f, UiColors.panelMuted).apply { minHeight = context.dp(34) }, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             }
 
             fun field(value: String, action: () -> Unit): TextView =
                 valueBox(value).apply {
                     setOnClickListener { if (canEdit()) action() }
-                    column.addView(this, LinearLayout.LayoutParams(-1, context.dp(52)))
+                    minHeight = context.dp(52)
+                    column.addView(this, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
                 }
 
             fun save(address: String? = null, name: String? = null, key: KeyChange = KeyChange.Keep) {
@@ -153,7 +152,7 @@ class AiModelPage(
             column.addView(label(context, "模型服务", 14f, UiColors.background, true), LinearLayout.LayoutParams(-1, context.dp(30)))
             caption(column, "选择模型服务商")
             val providers = AiProvider.entries
-            val service = spinner(providers.map { it.label }, providers.indexOf(settings.model.provider))
+            val service = choiceBox(context, providers.map { it.label }, providers.indexOf(settings.model.provider), "选择模型服务商", ::canEdit)
             val serviceSelector = service.getChildAt(0) as Spinner
             selectors.add(serviceSelector)
             serviceSelector.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
@@ -170,7 +169,7 @@ class AiModelPage(
 
             val modelSection = vertical(context)
             caption(modelSection, "选择模型")
-            val chooser = spinner(emptyList(), 0)
+            val chooser = choiceBox(context, emptyList(), 0, "选择模型", ::canEdit)
             val modelSelector = chooser.getChildAt(0) as Spinner
             selectors.add(modelSelector)
             modelSection.addView(chooser, LinearLayout.LayoutParams(-1, context.dp(48)))
@@ -225,7 +224,7 @@ class AiModelPage(
                 if (modelSelector.selectedItemPosition != modelPosition) modelSelector.setSelection(modelPosition, false)
                 val addressText = model.address.ifBlank { "点击填写 HTTPS 地址" }
                 val nameText = model.model.ifBlank { "点击填写模型 ID" }
-                val keyText = "*".repeat(value.keyLength)
+                val keyText = "*".repeat(value.keyLength.coerceAtMost(24)) + if (value.keyLength > 24) "…" else ""
                 if (address.text.toString() != addressText) address.text = addressText
                 if (name.text.toString() != nameText) name.text = nameText
                 if (key.text.toString() != keyText) key.text = keyText
@@ -233,29 +232,6 @@ class AiModelPage(
             renderFields?.invoke(settings)
             addView(column, FrameLayout.LayoutParams(-1, FrameLayout.LayoutParams.WRAP_CONTENT))
         }
-
-    private fun spinner(
-        items: List<String>,
-        selected: Int
-    ) = FrameLayout(context).apply {
-        background = context.roundedBackground(context.color(UiColors.surface), 10f, context.color(UiColors.divider))
-        val spinner = Spinner(context).apply {
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, items).also {
-                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            }
-            setSelection(selected.coerceAtLeast(0), false)
-            background = ColorDrawable(Color.TRANSPARENT)
-            setPadding(context.dp(8), context.dp(2), context.dp(36), context.dp(2))
-        }
-        addView(spinner, FrameLayout.LayoutParams(-1, -1))
-        addView(
-            label(context, "⌄", 20f, UiColors.secondary, gravity = Gravity.CENTER),
-            FrameLayout.LayoutParams(context.dp(36), -1, Gravity.END).apply {
-                setMargins(0, 0, context.dp(6), 0)
-            }
-        )
-        getChildAt(1).setOnClickListener { if (canEdit() && spinner.isEnabled) spinner.performClick() }
-    }
 
     private fun valueBox(value: String) =
         label(context, value, 14f, UiColors.forest).apply {
@@ -293,31 +269,15 @@ class AiModelPage(
             )
         }
         content.addView(
-            horizontal(context).apply {
-                gravity = Gravity.END
-                addView(
-                    label(context, "取消", 14f, UiColors.muted, gravity = Gravity.CENTER).apply {
-                        minWidth = context.dp(68);
-                        minHeight = context.dp(44)
-                        setOnClickListener {
-                            input.text.clear();
-                            dialog?.dismiss()
-                        }
-                    }
-                )
-                addView(
-                    label(context, "保存", 14f, UiColors.accentDark, true, Gravity.CENTER).apply {
-                        minWidth = context.dp(72);
-                        minHeight = context.dp(44)
-                        setOnClickListener {
-                            val value = input.text.toString()
-                            input.text.clear()
-                            dialog?.dismiss()
-                            onSave(value.trim())
-                        }
-                    }
-                )
-            },
+            dialogActions(context, "取消", "保存", onLeft = {
+                input.text.clear()
+                dialog?.dismiss()
+            }, onRight = {
+                val value = input.text.toString()
+                input.text.clear()
+                dialog?.dismiss()
+                onSave(value.trim())
+            }),
             LinearLayout.LayoutParams(-1, context.dp(48))
         )
         dialog = showUiDialog(context, content)

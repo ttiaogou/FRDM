@@ -25,6 +25,8 @@ import com.freedom.ocr.OcrPluginInstallAction
 import com.freedom.ocr.OcrPluginInstaller
 import com.freedom.ocr.api.OcrOptions
 import com.freedom.ui.components.dp
+import com.freedom.ui.components.backControl
+import com.freedom.ui.components.filledAction
 import com.freedom.ui.components.horizontal
 import com.freedom.ui.components.label
 import com.freedom.ui.components.line
@@ -280,8 +282,8 @@ class OcrPreviewScreens(
             }
             addView(card, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(line(context, UiColors.panelDivider), LinearLayout.LayoutParams(-1, context.dp(1)).apply { topMargin = context.dp(10) })
-            managerStatus = label(context, "正在读取本机插件状态…", 12f, UiColors.panelMuted)
-            addView(managerStatus, LinearLayout.LayoutParams(-1, context.dp(42)))
+            managerStatus = label(context, "正在读取本机插件状态…", 12f, UiColors.panelMuted).apply { minHeight = context.dp(42) }
+            addView(managerStatus, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             displayedPlugins.clear()
             pluginRows = vertical(context)
             addView(pluginRows, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -291,16 +293,12 @@ class OcrPreviewScreens(
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(
             horizontal(context).apply {
-                val test = actionButton("测试 OCR", pale = true) {
-                    showTest()
-                }.apply { setTextColor(context.color(UiColors.forest)) }
-                val refresh = actionButton("刷新", pale = true) {
-                    refreshManager(loadCatalog = true)
-                }.apply { setTextColor(context.color(UiColors.forest)) }
-                addView(test, LinearLayout.LayoutParams(0, context.dp(44), 1f))
-                addView(refresh, LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) })
+                val test = filledAction(context, "测试 OCR", pale = true) { showTest() }
+                val refresh = filledAction(context, "刷新", pale = true) { refreshManager(loadCatalog = true) }
+                addView(test, LinearLayout.LayoutParams(0, context.dp(48), 1f))
+                addView(refresh, LinearLayout.LayoutParams(0, context.dp(48), 1f).apply { marginStart = context.dp(8) })
             },
-            LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(10) }
+            LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(10) }
         )
         managerView = root
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -356,15 +354,15 @@ class OcrPreviewScreens(
         root.addView(
             horizontal(context).apply {
                 addView(
-                    actionButton("全部删除", pale = false) { showDeletePreview() },
-                    LinearLayout.LayoutParams(0, context.dp(44), 1f)
+                    filledAction(context, "全部删除", pale = false) { showDeletePreview() },
+                    LinearLayout.LayoutParams(0, context.dp(48), 1f)
                 )
                 addView(
-                    actionButton("关闭", pale = false) { reviewDialog?.dismiss() },
-                    LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) }
+                    filledAction(context, "关闭", pale = false) { reviewDialog?.dismiss() },
+                    LinearLayout.LayoutParams(0, context.dp(48), 1f).apply { marginStart = context.dp(8) }
                 )
             },
-            LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(10) }
+            LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(10) }
         )
         val review = showUiDialog(context, root, 0.92f)
         reviewDialog = review
@@ -404,21 +402,21 @@ class OcrPreviewScreens(
         root.addView(
             horizontal(context).apply {
                 addView(
-                    actionButton("保存更正", pale = true) {
+                    filledAction(context, "保存更正", pale = true) {
                         Toast.makeText(context, "本阶段不会保存 OCR 更正", Toast.LENGTH_SHORT).show()
                     },
-                    LinearLayout.LayoutParams(0, context.dp(44), 1f)
+                    LinearLayout.LayoutParams(0, context.dp(48), 1f)
                 )
                 addView(
-                    actionButton("删除样本", pale = false) { showDeletePreview() },
-                    LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) }
+                    filledAction(context, "删除样本", pale = false) { showDeletePreview() },
+                    LinearLayout.LayoutParams(0, context.dp(48), 1f).apply { marginStart = context.dp(8) }
                 )
                 addView(
-                    actionButton("关闭", pale = false) { detailDialog?.dismiss() },
-                    LinearLayout.LayoutParams(0, context.dp(44), 1f).apply { marginStart = context.dp(8) }
+                    filledAction(context, "关闭", pale = false) { detailDialog?.dismiss() },
+                    LinearLayout.LayoutParams(0, context.dp(48), 1f).apply { marginStart = context.dp(8) }
                 )
             },
-            LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(10) }
+            LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(10) }
         )
         val detail = showUiDialog(context, root, 0.92f)
         detailDialog = detail
@@ -437,23 +435,25 @@ class OcrPreviewScreens(
         root.addView(header("OCR 独立测试") { closeTest() }, LinearLayout.LayoutParams(-1, context.dp(48)))
         root.addView(
             label(context, "选择本机图片后，通过已安装插件的本地 Binder 执行单图测试。", 12f, UiColors.muted),
-            LinearLayout.LayoutParams(-1, context.dp(44))
+            LinearLayout.LayoutParams(-1, context.dp(48))
         )
         selectedImageStatus = label(context, "尚未选择图片", 12f, UiColors.secondary)
-        root.addView(selectedImageStatus, LinearLayout.LayoutParams(-1, context.dp(38)))
+        selectedImageStatus?.minHeight = context.dp(38)
+        root.addView(selectedImageStatus, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
         testStatus = label(context, "图片只在本次测试中读取，不会上传或保存为样本。", 12f, UiColors.muted)
-        root.addView(testStatus, LinearLayout.LayoutParams(-1, context.dp(70)))
-        selectImageButton = actionButton("选择图片", pale = true) { beginImageSelection() }
-        root.addView(selectImageButton, LinearLayout.LayoutParams(-1, context.dp(44)))
-        connectionButton = actionButton("本地连接验证", pale = true) { verifyLocalConnection() }
-        root.addView(connectionButton, LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(8) })
-        recognizeButton = actionButton("开始 OCR 识别", pale = true) { recognizeSelectedImage() }
-        root.addView(recognizeButton, LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(8) })
-        cancelButton = actionButton("取消识别", pale = false) { cancelRecognition() }.apply { visibility = View.GONE }
-        root.addView(cancelButton, LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(8) })
+        testStatus?.minHeight = context.dp(70)
+        root.addView(testStatus, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+        selectImageButton = filledAction(context, "选择图片", pale = true) { beginImageSelection() }
+        root.addView(selectImageButton, LinearLayout.LayoutParams(-1, context.dp(48)))
+        connectionButton = filledAction(context, "本地连接验证", pale = true) { verifyLocalConnection() }
+        root.addView(connectionButton, LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) })
+        recognizeButton = filledAction(context, "开始 OCR 识别", pale = true) { recognizeSelectedImage() }
+        root.addView(recognizeButton, LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) })
+        cancelButton = filledAction(context, "取消识别", pale = false) { cancelRecognition() }.apply { visibility = View.GONE }
+        root.addView(cancelButton, LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) })
         root.addView(
-            actionButton("关闭", pale = false) { closeTest() },
-            LinearLayout.LayoutParams(-1, context.dp(44)).apply { topMargin = context.dp(8) }
+            filledAction(context, "关闭", pale = false) { closeTest() },
+            LinearLayout.LayoutParams(-1, context.dp(48)).apply { topMargin = context.dp(8) }
         )
         testDialog = showUiDialog(context, root, 0.92f)
         testDialog?.setOnCancelListener { closeTest() }
@@ -659,28 +659,29 @@ class OcrPreviewScreens(
         val status = label(context, "", 12f, UiColors.muted)
         pluginActionStatus = status
         root.addView(title, LinearLayout.LayoutParams(-1, context.dp(32)))
-        root.addView(status, LinearLayout.LayoutParams(-1, context.dp(72)))
+        status.minHeight = context.dp(72)
+        root.addView(status, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
         var installAction: String? = null
-        val installButton = actionButton("", pale = true) {
+        val installButton = filledAction(context, "", pale = true) {
             if (!operationBusy) installAction?.let { action ->
                 confirmPluginAction(action) { startPluginInstall(packageName) }
             }
         }
-        val uninstallButton = actionButton("卸载插件", pale = true) {
+        val uninstallButton = filledAction(context, "卸载插件", pale = true) {
             if (!operationBusy) confirmPluginAction("卸载 OCR 插件") { requestPluginUninstall(packageName) }
         }
         val identityNote = label(context, "安装身份未通过核验；如需卸载，请使用 Android 系统应用设置。", 11f, UiColors.muted)
         listOf(installButton, uninstallButton).forEach {
-            root.addView(it, LinearLayout.LayoutParams(-1, context.dp(44)).apply { bottomMargin = context.dp(8) })
+            root.addView(it, LinearLayout.LayoutParams(-1, context.dp(48)).apply { bottomMargin = context.dp(8) })
         }
         root.addView(identityNote, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
         root.addView(
-            actionButton("重新扫描", pale = true) { refreshManager(loadCatalog = true) },
-            LinearLayout.LayoutParams(-1, context.dp(44)).apply { bottomMargin = context.dp(8) }
+            filledAction(context, "重新扫描", pale = true) { refreshManager(loadCatalog = true) },
+            LinearLayout.LayoutParams(-1, context.dp(48)).apply { bottomMargin = context.dp(8) }
         )
         root.addView(
-            actionButton("关闭", pale = false) { closePluginActions() },
-            LinearLayout.LayoutParams(-1, context.dp(44))
+            filledAction(context, "关闭", pale = false) { closePluginActions() },
+            LinearLayout.LayoutParams(-1, context.dp(48))
         )
 
         renderPluginActionFields = { snapshot ->
@@ -721,7 +722,7 @@ class OcrPreviewScreens(
     ) {
         confirmationDialog?.dismiss()
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(10)) }
-        root.addView(label(context, action, 19f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(44)))
+        root.addView(label(context, action, 19f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(48)))
         root.addView(
             label(context, "系统将显示最终安装或卸载确认。", 12f, UiColors.muted),
             LinearLayout.LayoutParams(-1, context.dp(42))
@@ -729,13 +730,13 @@ class OcrPreviewScreens(
         root.addView(
             horizontal(context).apply {
                 gravity = Gravity.END
-                addView(actionButton("取消", pale = false) { confirmationDialog?.dismiss() })
+                addView(filledAction(context, "取消", pale = false) { confirmationDialog?.dismiss() })
                 addView(
-                    actionButton("确认", pale = true) {
+                    filledAction(context, "确认", pale = true) {
                         confirmationDialog?.dismiss()
                         confirm()
                     },
-                    LinearLayout.LayoutParams(-2, context.dp(44)).apply { marginStart = context.dp(8) }
+                    LinearLayout.LayoutParams(-2, context.dp(48)).apply { marginStart = context.dp(8) }
                 )
             },
             LinearLayout.LayoutParams(-1, context.dp(48))
@@ -802,7 +803,7 @@ class OcrPreviewScreens(
     private fun showDeletePreview() {
         confirmationDialog?.dismiss()
         val root = vertical(context).apply { setPadding(context.dp(18), context.dp(14), context.dp(18), context.dp(10)) }
-        root.addView(label(context, "删除 OCR 样本", 19f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(44)))
+        root.addView(label(context, "删除 OCR 样本", 19f, UiColors.forest, true), LinearLayout.LayoutParams(-1, context.dp(48)))
         root.addView(
             label(context, "合成样本仅用于界面预览，不会删除文件或数据。", 12f, UiColors.muted),
             LinearLayout.LayoutParams(-1, context.dp(42))
@@ -810,13 +811,13 @@ class OcrPreviewScreens(
         root.addView(
             horizontal(context).apply {
                 gravity = Gravity.END
-                addView(actionButton("取消", pale = false) { confirmationDialog?.dismiss() })
+                addView(filledAction(context, "取消", pale = false) { confirmationDialog?.dismiss() })
                 addView(
-                    actionButton("确认", pale = true) {
+                    filledAction(context, "确认", pale = true) {
                         confirmationDialog?.dismiss()
                         Toast.makeText(context, "没有执行删除操作", Toast.LENGTH_SHORT).show()
                     },
-                    LinearLayout.LayoutParams(-2, context.dp(44)).apply { marginStart = context.dp(8) }
+                    LinearLayout.LayoutParams(-2, context.dp(48)).apply { marginStart = context.dp(8) }
                 )
             },
             LinearLayout.LayoutParams(-1, context.dp(48))
@@ -859,24 +860,13 @@ class OcrPreviewScreens(
         onBack: () -> Unit
     ) = horizontal(context).apply {
         addView(
-            label(context, "‹", 28f, UiColors.forest, gravity = Gravity.CENTER).apply {
-                minWidth = context.dp(42);
-                setOnClickListener { onBack() }
-            }
+            backControl(context, UiColors.forest, "返回", onBack),
+            LinearLayout.LayoutParams(context.dp(48), context.dp(48))
         )
         addView(label(context, title, 19f, UiColors.forest, true), LinearLayout.LayoutParams(0, -1, 1f))
     }
 
-    private fun actionButton(
-        title: String,
-        pale: Boolean,
-        onClick: () -> Unit
-    ) = label(context, title, 13f, if (pale) UiColors.limeDark else UiColors.forest, pale, Gravity.CENTER).apply {
-        minHeight = context.dp(44)
-        background = if (pale) context.roundedBackground(context.color(UiColors.limeWash), 12f)
-        else context.roundedBackground(context.color(UiColors.surface), 12f, context.color(UiColors.divider))
-        setOnClickListener { onClick() }
-    }
+
 }
 
 internal const val MAX_PREVIEW_IMAGE_BYTES = 32L * 1024L * 1024L

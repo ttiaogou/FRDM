@@ -3,6 +3,10 @@ package com.freedom.ui.components
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Typeface
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.text.TextUtils
+import android.util.TypedValue
 import android.content.res.ColorStateList
 import android.graphics.drawable.StateListDrawable
 import android.widget.ImageView
@@ -11,6 +15,9 @@ import com.freedom.ui.theme.roundedBackground
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.ArrayAdapter
+import android.widget.FrameLayout
+import android.widget.Spinner
 import android.widget.TextView
 import android.view.WindowManager
 import com.freedom.R
@@ -50,6 +57,84 @@ fun label(
     if (bold) setTypeface(typeface, Typeface.BOLD)
     this.gravity = gravity or Gravity.CENTER_VERTICAL
     includeFontPadding = true
+}
+
+/** Shared return affordance; navigation ownership remains with the calling page. */
+fun backControl(context: Context, color: Int, description: String, onBack: () -> Unit) =
+    label(context, "‹", 30f, color, gravity = Gravity.CENTER).apply {
+        minWidth = context.dp(48)
+        minHeight = context.dp(48)
+        contentDescription = description
+        isFocusable = true
+        setOnClickListener { onBack() }
+    }
+
+/** Shared light selector surface used in both light and dark forms. */
+fun choiceBox(
+    context: Context,
+    items: List<String>,
+    selected: Int,
+    description: String,
+    canOpen: () -> Boolean
+) = FrameLayout(context).apply {
+    background = context.roundedBackground(context.color(UiColors.surface), 10f, context.color(UiColors.divider))
+    val selector = Spinner(context).apply {
+        adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, items).also {
+            it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        if (selected in items.indices) setSelection(selected, false)
+        contentDescription = description
+        background = ColorDrawable(Color.TRANSPARENT)
+        setPadding(context.dp(8), context.dp(2), context.dp(36), context.dp(2))
+        dropDownVerticalOffset = context.dp(4)
+        setPopupBackgroundDrawable(
+            context.roundedBackground(context.color(UiColors.surface), 10f, context.color(UiColors.divider))
+        )
+    }
+    addView(selector, FrameLayout.LayoutParams(-1, -1))
+    val arrow = label(context, "⌄", 20f, UiColors.secondary, gravity = Gravity.CENTER)
+    arrow.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    arrow.setOnClickListener { if (selector.isEnabled && canOpen()) selector.performClick() }
+    addView(arrow, FrameLayout.LayoutParams(context.dp(36), -1, Gravity.END))
+}
+
+fun dialogActions(
+    context: Context,
+    left: String,
+    right: String,
+    onLeft: () -> Unit,
+    onRight: () -> Unit,
+    rightColor: Int = UiColors.accentDark
+) = horizontal(context).apply {
+    gravity = Gravity.END or Gravity.CENTER_VERTICAL
+    addView(label(context, left, 14f, UiColors.secondary, gravity = Gravity.CENTER).apply {
+        minWidth = context.dp(68)
+        minHeight = context.dp(48)
+        isFocusable = true
+        setOnClickListener { onLeft() }
+    })
+    addView(label(context, right, 14f, rightColor, true, Gravity.CENTER).apply {
+        minWidth = context.dp(74)
+        minHeight = context.dp(48)
+        isFocusable = true
+        setOnClickListener { onRight() }
+    }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = context.dp(8) })
+}
+
+fun filledAction(context: Context, title: String, pale: Boolean, onClick: () -> Unit) =
+    label(context, title, 13f, UiColors.forest, pale, Gravity.CENTER).apply {
+        minHeight = context.dp(48)
+        setPadding(context.dp(8), 0, context.dp(8), 0)
+        background = if (pale) context.roundedBackground(context.color(UiColors.limeWash), 12f)
+        else context.roundedBackground(context.color(UiColors.surface), 12f, context.color(UiColors.divider))
+        isFocusable = true
+        setOnClickListener { if (isEnabled) onClick() }
+    }
+
+fun TextView.fitNumericText(maxSp: Int) {
+    maxLines = 1
+    ellipsize = TextUtils.TruncateAt.END
+    setAutoSizeTextTypeUniformWithConfiguration(8, maxSp, 1, TypedValue.COMPLEX_UNIT_SP)
 }
 
 fun line(

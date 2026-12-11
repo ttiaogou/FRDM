@@ -5,23 +5,21 @@ import com.freedom.ai.api.AiSettings
 import com.freedom.ai.api.Personalization
 import android.os.Handler
 import android.os.Looper
-import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
-import android.widget.ArrayAdapter
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.Toast
 import com.freedom.ui.components.dp
+import com.freedom.ui.components.backControl
+import com.freedom.ui.components.choiceBox
 import com.freedom.ui.components.label
 import com.freedom.ui.components.line
 import com.freedom.ui.components.vertical
 import com.freedom.ui.theme.UiColors
 import com.freedom.ui.theme.color
-import com.freedom.ui.theme.roundedBackground
 
 class PersonalizationPage(
     context: android.content.Context,
@@ -73,6 +71,7 @@ class PersonalizationPage(
                             restoreSelections()
                         }
                         spinners.forEach { it.isEnabled = true }
+                        if (saved) Toast.makeText(context, "配置已保存", Toast.LENGTH_SHORT).show()
                     }.onFailure {
                         failure.text = if (saved) "配置保存失败，点击重新读取" else "配置读取失败，点击重试"
                         failure.visibility = View.VISIBLE
@@ -131,12 +130,16 @@ class PersonalizationPage(
 
     private fun header(): View =
         FrameLayout(context).apply {
-            val back = label(context, "‹", 34f, UiColors.forest, gravity = Gravity.CENTER)
-            addView(back, FrameLayout.LayoutParams(context.dp(48), context.dp(54), Gravity.START or Gravity.TOP))
-            back.setOnClickListener { requestBack() }
             addView(
                 label(context, "个性化", 19f, UiColors.forest, true, Gravity.CENTER),
-                FrameLayout.LayoutParams(-1, context.dp(54))
+                FrameLayout.LayoutParams(-1, context.dp(54)).apply {
+                    marginStart = context.dp(48)
+                    marginEnd = context.dp(48)
+                }
+            )
+            addView(
+                backControl(context, UiColors.forest, "返回首页", ::requestBack),
+                FrameLayout.LayoutParams(context.dp(48), context.dp(54), Gravity.START or Gravity.TOP)
             )
         }
 
@@ -159,29 +162,13 @@ class PersonalizationPage(
         vertical(context).apply {
             setPadding(context.dp(2), context.dp(6), context.dp(2), context.dp(8))
             addView(
-                label(context, group.label, 13f, UiColors.secondary),
-                LinearLayout.LayoutParams(-1, context.dp(28))
+                label(context, group.label, 13f, UiColors.secondary).apply { minHeight = context.dp(28) },
+                LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT)
             )
-            val wrapper = FrameLayout(context).apply {
-                background = context.roundedBackground(
-                    context.color(UiColors.surface), 10f,
-                    context.color(UiColors.divider)
-                )
+            val wrapper = choiceBox(context, group.choices, selected[index], group.label) {
+                !busy && failure.visibility != View.VISIBLE
             }
-            val spinner = Spinner(context).apply {
-                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, group.choices).also {
-                    it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-                }
-                setSelection(selected[index], false)
-                background = ColorDrawable(Color.TRANSPARENT)
-                setPadding(context.dp(8), context.dp(2), context.dp(36), context.dp(2))
-                dropDownVerticalOffset = context.dp(4)
-                setPopupBackgroundDrawable(
-                    context.roundedBackground(
-                        context.color(UiColors.surface), 10f,
-                        context.color(UiColors.divider)
-                    )
-                )
+            val spinner = (wrapper.getChildAt(0) as Spinner).apply {
                 onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(
                         parent: android.widget.AdapterView<*>?,
@@ -202,10 +189,6 @@ class PersonalizationPage(
                 }
             }
             spinners.add(spinner)
-            wrapper.addView(spinner, FrameLayout.LayoutParams(-1, context.dp(48)))
-            val arrow = label(context, "⌄", 20f, UiColors.secondary, gravity = Gravity.CENTER)
-            wrapper.addView(arrow, FrameLayout.LayoutParams(context.dp(36), context.dp(48), Gravity.END))
-            arrow.setOnClickListener { if (spinner.isEnabled && !busy) spinner.performClick() }
             addView(wrapper, LinearLayout.LayoutParams(-1, context.dp(48)))
             addView(line(context), LinearLayout.LayoutParams(-1, context.dp(1)).apply { topMargin = context.dp(8) })
         }
