@@ -319,6 +319,92 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun capturePreservesRejectedQueryDetailsAtEveryReadBoundary() {
+        val cases = listOf(
+            1 to AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "WAIT_DEADLINE"),
+            2 to AccessibilityReadResult.Rejected(ReadRejection.BUDGET_TIME, queryStage = "TREE_TRAVERSAL"),
+            3 to AccessibilityReadResult.Rejected(ReadRejection.BUSY, queryStage = "ADMISSION"),
+            1 to AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR, queryStage = "PLATFORM_CALL"),
+            2 to AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR, queryStage = "PLATFORM_CALL"),
+            3 to AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR, queryStage = "PLATFORM_CALL"),
+            3 to AccessibilityReadResult.Rejected(ReadRejection.STALE, queryStage = "POST_READ_SCOPE"),
+            2 to AccessibilityReadResult.Rejected(ReadRejection.NOT_TARGET,
+                obstruction = WindowObstruction(9, 1, 2, ScreenBounds(0, 0, 100, 100),
+                    ScreenBounds(10, 10, 20, 20), WindowObstruction.Owner.OTHER, false, false, false),
+                queryStage = "WINDOW_SELECTION")
+        )
+        for ((boundary, rejection) in cases) {
+            val source = Source()
+            val caller = Thread.currentThread()
+            var armed = false
+            var windows = 0
+            val gateway = object : AccessibilityClient by source {
+                override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                    if (Thread.currentThread() === caller && armed) {
+                        windows++
+                        if (boundary == 1 && windows == 1 || boundary == 3 && windows == 2)
+                            return rejection
+                    }
+                    return source.activeWindow()
+                }
+                override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                          onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> {
+                    if (Thread.currentThread() === caller && armed && boundary == 2) return rejection
+                    return source.nodeSnapshot(windowId, includeText, purpose, onWindowSelected)
+                }
+            }
+            PublicRuntimeImpl(gateway).use { runtime ->
+                val facts = CopyOnWriteArrayList<RuntimeFact>()
+                runtime.installObservationSink { facts += it }
+                val consumer = Consumer("reader")
+                runtime.register(consumer)
+                runtime.start()
+                await { consumer.pages.isNotEmpty() }
+                runtime.requestAdmission(consumer.id) as Admission.Granted
+                armed = true
+                val result = runtime.refreshPage()
+                armed = false
+                assertEquals(rejection, result)
+                val failures = facts.filter { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
+                    it.reason == rejection.reason.name }
+                assertEquals(1, failures.size)
+                assertEquals(rejection.reason == ReadRejection.PLATFORM_ERROR, failures.single().faultConfirmed)
+            }
+        }
+    }
+
+    @Test fun finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges() {
+        val source = Source()
+        val caller = Thread.currentThread()
+        var armed = false
+        var windows = 0
+        val gateway = object : AccessibilityClient by source {
+            override fun activeWindow(): AccessibilityReadResult<WindowSnapshot> {
+                if (Thread.currentThread() === caller && armed && ++windows == 2) {
+                    source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+                    return AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR, queryStage = "PLATFORM_CALL")
+                }
+                return source.activeWindow()
+            }
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts += it }
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            val original = consumer.pages.last()
+            armed = true
+            assertEquals(AccessibilityReadResult.Rejected(ReadRejection.STALE), runtime.refreshPage())
+            armed = false
+            assertFalse(runtime.isPageCurrent(lease, original))
+            assertFalse(facts.any { it.kind == RuntimeFactKind.PAGE_UNAVAILABLE &&
+                it.reason == ReadRejection.PLATFORM_ERROR.name && it.faultConfirmed })
+        }
+    }
+
     @Test fun unknownInvalidationReportsOriginalEvidenceWithoutChangingRecovery() {
         val source = Source()
         val facts = CopyOnWriteArrayList<RuntimeFact>()
