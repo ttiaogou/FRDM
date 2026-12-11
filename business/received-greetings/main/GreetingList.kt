@@ -109,13 +109,21 @@ internal class GreetingList(
             if (page.partialReason != null) {
                 if (page.partialReason != ReadRejection.BUDGET_FIELD || page.sampledRevisionsUnchanged != true ||
                     page.nodes.subtreeStructureComplete != true || nodes.any {
-                        it.childGaps.isNotEmpty() || it.classNameRead != FieldRead.COMPLETE || it.viewIdRead != FieldRead.COMPLETE
-                    } || nodes.none { it.textRead == FieldRead.TRUNCATED || it.contentDescriptionRead == FieldRead.TRUNCATED }
+                        it.childGaps.isNotEmpty() || it.viewIdRead != FieldRead.COMPLETE
+                    } || nodes.none { it.classNameRead == FieldRead.TRUNCATED ||
+                        it.textRead == FieldRead.TRUNCATED || it.contentDescriptionRead == FieldRead.TRUNCATED }
                 ) return null
             } else if (nodes.any { it.truncated }) return null
             val bar = nodes.singleOrNull { it.id("appbar_id") && it.usable(window.bounds) } ?: return null
+            if (page.partialReason != null && (bar.nodes().any {
+                    it.id("toolbar_id") && it.usable(bar.bounds) && it.classNameRead != FieldRead.COMPLETE
+                } || nodes.any { it.id("listview") && it.usable(window.bounds) && it.classNameRead != FieldRead.COMPLETE })
+            ) return null
             val toolbar = bar.nodes().singleOrNull { it.id("toolbar_id") && it.kind("ViewGroup") &&
                 it.usable(bar.bounds) } ?: return null
+            if (page.partialReason != null && toolbar.nodes().any {
+                    it.usable(toolbar.bounds) && it.classNameRead != FieldRead.COMPLETE
+                }) return null
             val titles = toolbar.nodes().filter { it.kind("TextView") && it.usable(toolbar.bounds) }.toList()
             if (page.partialReason != null && titles.any {
                     it.textRead != FieldRead.COMPLETE || it.contentDescriptionRead != FieldRead.COMPLETE
@@ -137,10 +145,21 @@ internal class GreetingList(
 
         fun read(page: PageSnapshot): GreetingList? {
             val (list, toolbar) = workspace(page) ?: return null
-            // Row data and unread/bottom decisions require their original full text scope.
-            if (page.partialReason != null && list.nodes().any {
-                    it.textRead != FieldRead.COMPLETE || it.contentDescriptionRead != FieldRead.COMPLETE
-                }) return null
+            // All list types can affect nested-list, holder or loading detection.
+            // Text is consumed only by named row fields and potential age labels.
+            if (page.partialReason != null) {
+                val nodes = list.nodes().toList()
+                if (nodes.any { it.classNameRead != FieldRead.COMPLETE }) return null
+                fun unknownLabel(node: NodeSnapshot) = node.textRead != FieldRead.COMPLETE ||
+                    node.contentDescriptionRead != FieldRead.COMPLETE
+                if (nodes.any {
+                        (it.id("userlist_item_tv_name") || it.id("hilist_tv_msgcontent") ||
+                            it.id("hilist_tv_distance") || it.id("hi_message_timestamp") ||
+                            it.id("hilist_tv_red")) && unknownLabel(it)
+                    } || nodes.filter { it.id("view_badge") }.any { badge ->
+                        badge.nodes().any { it.kind("TextView") && unknownLabel(it) }
+                    }) return null
+            }
             val back = back(toolbar)
             val rows = list.children.mapNotNull { holder ->
                 if (!holder.kind("ViewGroup") || !holder.clickable || !holder.visibleToUser ||

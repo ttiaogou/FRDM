@@ -23,7 +23,7 @@ internal fun profileShell(page: PageSnapshot, requireText: Boolean = true): Prof
     // Identity, labels and scrolling consume visible, non-protected text.
     // Off-screen text does not participate in these original searches.
     if (requireText && page.partialReason != null && v.any {
-            !it.node.editable && !it.node.password &&
+            tree.window.contains(it.node.bounds) && !it.node.editable && !it.node.password &&
                 (it.node.textRead != FieldRead.COMPLETE || it.node.contentDescriptionRead != FieldRead.COMPLETE)
         }
     ) return null

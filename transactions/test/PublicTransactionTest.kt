@@ -204,12 +204,14 @@ class PublicTransactionTest {
                     count: Int = children.size, truncated: Boolean = false, editable: Boolean = false,
                     password: Boolean = false, gaps: List<NodeSnapshot.ChildGap> = emptyList(),
                     text: String? = null, bounds: ScreenBounds = screen, click: Boolean = false,
-                    idRead: NodeSnapshot.FieldRead = NodeSnapshot.FieldRead.COMPLETE): NodeSnapshot =
+                    idRead: NodeSnapshot.FieldRead = NodeSnapshot.FieldRead.COMPLETE,
+                    textRead: NodeSnapshot.FieldRead = if (editable || password) NodeSnapshot.FieldRead.SUPPRESSED
+                        else NodeSnapshot.FieldRead.COMPLETE): NodeSnapshot =
             NodeSnapshot("android.widget.$kind", "$MOMO:id/$id", text, null, bounds, true, click,
                 children, truncated, editable = editable, enabled = true, password = password,
                 originalChildCount = count, indexInParent = index,
                 classNameRead = NodeSnapshot.FieldRead.COMPLETE, viewIdRead = idRead,
-                textRead = if (editable || password) NodeSnapshot.FieldRead.SUPPRESSED else NodeSnapshot.FieldRead.COMPLETE,
+                textRead = textRead,
                 contentDescriptionRead = if (editable || password) NodeSnapshot.FieldRead.SUPPRESSED else NodeSnapshot.FieldRead.COMPLETE,
                 childGaps = gaps)
         val bar = sampled("appbar_layout", "LinearLayout", 0)
@@ -227,6 +229,13 @@ class PublicTransactionTest {
         val surface = checkNotNull(profileSurface(snapshot))
         assertEquals(back.bounds, backControl(surface.tree, ReturnSource.PROFILE))
         assertEquals("12345678", profileId(surface).value)
+        val offWindow = sampled("decoration", "TextView", 5, truncated = true, text = "prefix",
+            bounds = ScreenBounds(-10, 20, 50, 60), textRead = NodeSnapshot.FieldRead.TRUNCATED)
+        assertEquals("12345678", profileId(checkNotNull(profileSurface(partial(editor, listOf(offWindow))))).value)
+        val relevant = sampled("decoration", "TextView", 5, truncated = true, text = "prefix",
+            bounds = ScreenBounds(10, 20, 50, 60), textRead = NodeSnapshot.FieldRead.TRUNCATED)
+        assertNull(profileSurface(partial(editor, listOf(relevant))))
+        assertNotNull(profileSurface(partial(editor, listOf(relevant)), requireText = false))
         val editorEntry = surface.tree.entries.single { it.node === editor }
         assertFalse(surface.tree.usable(editorEntry))
         val protected = sampled("password", "EditText", 4, count = 1, truncated = true, password = true, gaps = gap)

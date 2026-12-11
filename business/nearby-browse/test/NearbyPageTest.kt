@@ -688,15 +688,17 @@ class NearbyPageTest {
         check(business.admissionRejection(page(root, partial = ReadRejection.BUDGET_NODES)) != null)
         check(business.admissionRejection(page(node("FrameLayout", truncated = true,
             children = listOf(root)))) != null)
-        fun sampled(root: NodeSnapshot, cut: (NodeSnapshot) -> Boolean, unknown: Boolean = false): PageSnapshot {
+        fun sampled(root: NodeSnapshot, cut: (NodeSnapshot) -> Boolean, unknown: Boolean = false,
+                    classCut: Boolean = false, unrelatedClass: Boolean = false): PageSnapshot {
             val field = NodeSnapshot.FieldRead.COMPLETE
             fun copy(n: NodeSnapshot, index: Int): NodeSnapshot {
                 val children = n.children.mapIndexed { i, child -> copy(child, i) }.toMutableList()
                 if (index == -1) children += NodeSnapshot("android.widget.TextView", "unrelated", "prefix", null,
                     ScreenBounds(0, 0, 1, 1), false, false, emptyList(), true,
-                    originalChildCount = 0, indexInParent = children.size, classNameRead = field,
+                    originalChildCount = 0, indexInParent = children.size,
+                    classNameRead = if (unrelatedClass) NodeSnapshot.FieldRead.TRUNCATED else field,
                     viewIdRead = if (unknown) NodeSnapshot.FieldRead.UNKNOWN else field,
-                    textRead = NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = field)
+                    textRead = if (unrelatedClass) field else NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = field)
                 val omitted = cut(n)
                 val protected = n.editable || n.password
                 return NodeSnapshot(n.className, n.viewId, n.text.takeUnless { protected },
@@ -705,9 +707,10 @@ class NearbyPageTest {
                     enabled = n.enabled, password = n.password, longClickable = n.longClickable,
                     scrollable = n.scrollable, selected = n.selected, canScrollForward = n.canScrollForward,
                     canScrollBackward = n.canScrollBackward, focusable = n.focusable, hasClickAction = n.hasClickAction,
-                    originalChildCount = children.size, indexInParent = index, classNameRead = field, viewIdRead = field,
+                    originalChildCount = children.size, indexInParent = index,
+                    classNameRead = if (omitted && classCut) NodeSnapshot.FieldRead.TRUNCATED else field, viewIdRead = field,
                     textRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED
-                        else if (omitted) NodeSnapshot.FieldRead.TRUNCATED else field,
+                        else if (omitted && !classCut) NodeSnapshot.FieldRead.TRUNCATED else field,
                     contentDescriptionRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED else field)
             }
             return page(copy(root, -1), partial = ReadRejection.BUDGET_FIELD)
@@ -715,6 +718,13 @@ class NearbyPageTest {
         }
         val local = sampled(root, { false })
         check(business.admissionRejection(local) == null && NearbyPage.read(local) != null)
+        val classOutside = sampled(root, { false }, unrelatedClass = true)
+        check(business.admissionRejection(classOutside) == null && NearbyPage.read(classOutside) != null)
+        val classList = sampled(root, { it.className?.endsWith(".RecyclerView") == true }, classCut = true)
+        check(!NearbyPage.matches(classList))
+        val classRow = sampled(root, { it.className?.endsWith(".TextView") == true && it.viewId?.endsWith("/tab_title") != true }, classCut = true)
+        check(NearbyPage.matches(classRow) && NearbyPage.read(classRow) == null)
+        check(!NearbyPage.matches(sampled(root, { it.selected && it.viewId?.endsWith("/tab_title") == true }, classCut = true)))
         check(business.admissionRejection(sampled(nearby(active = "动态"), { false })) == "NEARBY_HOME_UNCONFIRMED")
         val unknownTitle = sampled(root, { it.selected && it.viewId?.endsWith("/tab_title") == true })
         check(business.admissionRejection(unknownTitle) == com.freedom.runtime.api.RuntimeBusiness.ADMISSION_EVIDENCE_UNKNOWN)

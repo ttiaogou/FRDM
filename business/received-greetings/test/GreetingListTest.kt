@@ -64,15 +64,17 @@ class GreetingListTest {
         check(list.rows[1].facts.distanceKm == 0.26 && list.rows[1].age != 1)
         check(list.rows.last().badge.status == Unread.UNKNOWN && list.rows.last().target == null)
         check(list.rows.count { it.rejection(GreetingSettings()) == null } == 3)
-        fun sampled(root: NodeSnapshot, cut: (NodeSnapshot) -> Boolean, unknown: Boolean = false): PageSnapshot {
+        fun sampled(root: NodeSnapshot, cut: (NodeSnapshot) -> Boolean, unknown: Boolean = false,
+                    classCut: Boolean = false, unrelatedClass: Boolean = false): PageSnapshot {
             val field = NodeSnapshot.FieldRead.COMPLETE
             fun copy(n: NodeSnapshot, index: Int): NodeSnapshot {
                 val children = n.children.mapIndexed { i, child -> copy(child, i) }.toMutableList()
                 if (index == -1) children += NodeSnapshot("android.widget.TextView", "unrelated", "prefix", null,
                     ScreenBounds(0, 0, 1, 1), false, false, emptyList(), true,
-                    originalChildCount = 0, indexInParent = children.size, classNameRead = field,
+                    originalChildCount = 0, indexInParent = children.size,
+                    classNameRead = if (unrelatedClass) NodeSnapshot.FieldRead.TRUNCATED else field,
                     viewIdRead = if (unknown) NodeSnapshot.FieldRead.UNKNOWN else field,
-                    textRead = NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = field)
+                    textRead = if (unrelatedClass) field else NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = field)
                 val omitted = cut(n)
                 val protected = n.editable || n.password
                 return NodeSnapshot(n.className, n.viewId, n.text.takeUnless { protected },
@@ -81,9 +83,10 @@ class GreetingListTest {
                     enabled = n.enabled, password = n.password, longClickable = n.longClickable,
                     scrollable = n.scrollable, selected = n.selected, canScrollForward = n.canScrollForward,
                     canScrollBackward = n.canScrollBackward, focusable = n.focusable, hasClickAction = n.hasClickAction,
-                    originalChildCount = children.size, indexInParent = index, classNameRead = field, viewIdRead = field,
+                    originalChildCount = children.size, indexInParent = index,
+                    classNameRead = if (omitted && classCut) NodeSnapshot.FieldRead.TRUNCATED else field, viewIdRead = field,
                     textRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED
-                        else if (omitted) NodeSnapshot.FieldRead.TRUNCATED else field,
+                        else if (omitted && !classCut) NodeSnapshot.FieldRead.TRUNCATED else field,
                     contentDescriptionRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED else field)
             }
             return page(copy(root, -1), partial = ReadRejection.BUDGET_FIELD)
@@ -91,6 +94,11 @@ class GreetingListTest {
         }
         val raw = fixture("greeting-list")
         val local = sampled(raw, { false })
+        val classOutside = sampled(raw, { false }, unrelatedClass = true)
+        check(GreetingList.matches(classOutside) && GreetingList.read(classOutside) != null)
+        val classRow = sampled(raw, { it.viewId?.endsWith("/hilist_tv_msgcontent") == true }, classCut = true)
+        check(GreetingList.matches(classRow) && GreetingList.read(classRow) == null)
+        check(!GreetingList.matches(sampled(raw, { it.text?.startsWith("收到的招呼") == true }, classCut = true)))
         val localRows = checkNotNull(GreetingList.read(local)).rows
         check(GreetingList.matches(local) && localRows.map { it.rowKey to it.badge } == list.rows.map { it.rowKey to it.badge })
         check(localRows.map { it.targetRegion } == list.rows.map { it.targetRegion })

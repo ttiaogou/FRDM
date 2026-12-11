@@ -42,7 +42,9 @@ data class PageSnapshot(
     val windowRevisionAfterCapture: Long? = null,
     /** Revision at the most recent delivery check for this returned observation.
      * Null means unrecorded; neither equality nor topology alone grants current-use authority. */
-    val windowRevisionAtDeliveryCheck: Long? = windowRevisionAfterCapture
+    val windowRevisionAtDeliveryCheck: Long? = windowRevisionAfterCapture,
+    /** Original read limitation stage, not a new currentness or authorization condition. */
+    val queryStage: String? = null
 ) {
     /** Only the observed content-revision interval of this detached sample.
      * False means a recorded revision differs; null means insufficient revision

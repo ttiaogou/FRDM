@@ -65,12 +65,23 @@ fun messageInboxWorkspace(
             return true
         }
         if (partial && (n.directChildrenComplete != true || n.childGaps.isNotEmpty() ||
-                n.classNameRead != FieldRead.COMPLETE || n.viewIdRead != FieldRead.COMPLETE)
+                n.viewIdRead != FieldRead.COMPLETE)
         ) return false
+        if (partial && n.classNameRead != FieldRead.COMPLETE) {
+            // Identity uses type only for the list and selected-title candidates.
+            // Raw row consumers also inspect arbitrary classes inside the list.
+            if (n.id("recyclerview") || n.id("tab_title") && n.selected ||
+                requireRows && parents.any { it.id("recyclerview") }
+            ) return false
+            if (n.classNameRead == FieldRead.TRUNCATED) localOmission = true
+        }
         if (partial && (n.textRead != FieldRead.COMPLETE || n.contentDescriptionRead != FieldRead.COMPLETE)) {
             // The raw list supplies row text only to row consumers. Identity
             // and return use selected tab labels and structural anchors.
-            if (requireRows && (n.id("recyclerview") || parents.any { it.id("recyclerview") }) ||
+            val rowLabel = n.id("chatlist_item_tv_name") || n.id("chatlist_item_tv_content") ||
+                n.id("chatlist_item_tv_timestamp") || n.id("chatlist_item_tv_status_new") ||
+                n.id("chatlist_item_iv_status_point")
+            if (requireRows && rowLabel && parents.any { it.id("recyclerview") } ||
                 n.id("tab_title") && n.selected
             ) return false
             if (n.textRead !in setOf(FieldRead.COMPLETE, FieldRead.TRUNCATED) ||
@@ -94,7 +105,7 @@ fun messageInboxWorkspace(
     }?.first ?: return reject("INBOX_LIST_STRUCTURE")
     // This function also returns the original list for row consumers. Its raw
     // subtree must be complete, not only the filtered workspace entries.
-    if (partial && (requireRows && list.truncated || list.subtreeStructureComplete != true))
+    if (partial && list.subtreeStructureComplete != true)
         return reject("INBOX_PARTIAL_TREE")
 
     // PP-DEV's three independent routes, using the actual Main snapshot hierarchy.

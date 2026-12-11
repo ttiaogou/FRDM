@@ -112,15 +112,17 @@ class DynamicFeedTest {
         check(DynamicFeed.read(snapshot(wrongTab)) == null)
         check(DynamicFeed.nearbySelected(snapshot(wrongTab)))
         check(DynamicFeed.read(snapshot(fixture("feed"), partial = ReadRejection.BUDGET_NODES)) == null)
-        fun sampled(root: NodeSnapshot, cut: (NodeSnapshot) -> Boolean, unknown: Boolean = false): PageSnapshot {
+        fun sampled(root: NodeSnapshot, cut: (NodeSnapshot) -> Boolean, unknown: Boolean = false,
+                    classCut: Boolean = false, unrelatedClass: Boolean = false): PageSnapshot {
             val field = NodeSnapshot.FieldRead.COMPLETE
             fun copy(n: NodeSnapshot, index: Int): NodeSnapshot {
                 val children = n.children.mapIndexed { i, child -> copy(child, i) }.toMutableList()
                 if (index == -1) children += NodeSnapshot("android.widget.TextView", "unrelated", "prefix", null,
                     ScreenBounds(0, 0, 1, 1), false, false, emptyList(), true,
-                    originalChildCount = 0, indexInParent = children.size, classNameRead = field,
+                    originalChildCount = 0, indexInParent = children.size,
+                    classNameRead = if (unrelatedClass) NodeSnapshot.FieldRead.TRUNCATED else field,
                     viewIdRead = if (unknown) NodeSnapshot.FieldRead.UNKNOWN else field,
-                    textRead = NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = field)
+                    textRead = if (unrelatedClass) field else NodeSnapshot.FieldRead.TRUNCATED, contentDescriptionRead = field)
                 val omitted = cut(n)
                 val protected = n.editable || n.password
                 return NodeSnapshot(n.className, n.viewId, n.text.takeUnless { protected },
@@ -129,9 +131,10 @@ class DynamicFeedTest {
                     enabled = n.enabled, password = n.password, longClickable = n.longClickable,
                     scrollable = n.scrollable, selected = n.selected, canScrollForward = n.canScrollForward,
                     canScrollBackward = n.canScrollBackward, focusable = n.focusable, hasClickAction = n.hasClickAction,
-                    originalChildCount = children.size, indexInParent = index, classNameRead = field, viewIdRead = field,
+                    originalChildCount = children.size, indexInParent = index,
+                    classNameRead = if (omitted && classCut) NodeSnapshot.FieldRead.TRUNCATED else field, viewIdRead = field,
                     textRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED
-                        else if (omitted) NodeSnapshot.FieldRead.TRUNCATED else field,
+                        else if (omitted && !classCut) NodeSnapshot.FieldRead.TRUNCATED else field,
                     contentDescriptionRead = if (protected) NodeSnapshot.FieldRead.SUPPRESSED else field)
             }
             return snapshot(copy(root, -1), partial = ReadRejection.BUDGET_FIELD)
@@ -140,6 +143,13 @@ class DynamicFeedTest {
         val raw = fixture("feed")
         val local = sampled(raw, { false })
         check(DynamicFeed.matches(local) && DynamicFeed.read(local) != null)
+        val classOutside = sampled(raw, { false }, unrelatedClass = true)
+        check(DynamicFeed.matches(classOutside) && DynamicFeed.read(classOutside) != null)
+        val classPager = sampled(raw, { it.viewId?.endsWith("/pagertabcontent") == true }, classCut = true)
+        check(!DynamicFeed.matches(classPager))
+        val classList = sampled(raw, { it.isList() }, classCut = true)
+        check(DynamicFeed.matches(classList) && DynamicFeed.read(classList) == null)
+        check(!DynamicFeed.matches(sampled(raw, { it.selected && it.viewId?.endsWith("/tab_title") == true }, classCut = true)))
         val foreign = sampled(wrongTab, { false })
         check(!DynamicFeed.matches(foreign) && DynamicFeed.nearbySelected(foreign))
         val partialTitle = sampled(raw, { it.selected && it.viewId?.endsWith("/tab_title") == true })

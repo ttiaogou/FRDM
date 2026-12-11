@@ -4,6 +4,10 @@ import com.freedom.accessibility.api.*
 import com.freedom.observation.api.Observation
 import com.freedom.observation.api.ObservationSubmission
 import com.freedom.observation.api.ObservationFaultNode
+import com.freedom.observation.api.ObservationFaultScene
+import com.freedom.observation.api.ObservationExportStatus
+import com.freedom.observation.api.ObservationExportResult
+import java.util.zip.ZipFile
 import com.freedom.input.api.InputStatus
 import com.freedom.observation.event.*
 import com.freedom.runtime.api.*
@@ -41,6 +45,23 @@ class RuntimeObservationContractTest {
         assertEquals("SUPPRESSED", node.contentDescriptionRead)
         assertEquals(listOf(ObservationFaultNode.ChildGap(0, 1, "NODE_UNAVAILABLE"),
             ObservationFaultNode.ChildGap(1, 3, "BUDGET_NODES")), node.childGaps)
+        val toScene = host.getDeclaredMethod("toObservationScene", AccessibilityFaultNodes::class.java)
+            .apply { isAccessible = true }
+        val window = WindowSnapshot(3, "com.example.target", 1, bounds, true, true)
+        val scene = toScene.invoke(null, AccessibilityFaultNodes(window,
+            AccessibilityReadResult.Partial(source, ReadRejection.BUDGET_FIELD, "TREE_TRAVERSAL"),
+            1, 1, 1)) as ObservationFaultScene
+        assertEquals("BUDGET_FIELD", scene.nodeReason)
+        assertEquals("TREE_TRAVERSAL", scene.nodeStage)
+        assertTrue(scene.nodePartial)
+        assertEquals(node, checkNotNull(scene.nodes).invoke())
+        val rejected = toScene.invoke(null, AccessibilityFaultNodes(window,
+            AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR, queryStage = "PLATFORM_CALL"),
+            2, 1, 1)) as ObservationFaultScene
+        assertEquals("PLATFORM_ERROR", rejected.nodeReason)
+        assertEquals("PLATFORM_CALL", rejected.nodeStage)
+        assertNull(rejected.nodes)
+        assertFalse(rejected.nodePartial)
         val inputRecord = host.declaredMethods.single { it.name == "inputObservationRecord" }
             .apply { isAccessible = true }
         val record = inputRecord.invoke(null, "private-messages/1/task", "request", 2, 0, 0, false,
@@ -50,6 +71,45 @@ class RuntimeObservationContractTest {
         assertEquals("EDITOR_REFRESH", record.attributes["query_stage"])
         assertEquals(ObservationResult.UNKNOWN, record.result)
         assertNull(record.faultClass)
+
+        // Pass the actual host-created record through the installed persistence
+        // and export path; no duplicate mapping of the source failure in the test.
+        val directory = Files.createTempDirectory("host-read-reason-export").toFile()
+        val observation = Observation::class.java.getDeclaredConstructor(File::class.java)
+            .apply { isAccessible = true }.newInstance(directory)
+        try {
+            val submitted = observation.submit(record) as ObservationSubmission.Accepted
+            val stats = Observation::class.java.declaredMethods.single {
+                it.name.startsWith("stats") && it.parameterCount == 0
+            }.apply { isAccessible = true }
+            fun processed(): Long {
+                val actual = stats.invoke(observation)
+                return actual.javaClass.getMethod("getProcessed").invoke(actual) as Long
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+            while (processed() < submitted.sequence && System.nanoTime() < deadline) Thread.sleep(10)
+            assertTrue(processed() >= submitted.sequence)
+            val done = CountDownLatch(1)
+            val exported = AtomicReference<ObservationExportResult>()
+            observation.export { exported.set(it); done.countDown() }
+            assertTrue(done.await(10, TimeUnit.SECONDS))
+            assertEquals(ObservationExportStatus.SUCCESS, exported.get().status)
+            ZipFile(checkNotNull(exported.get().file)).use { zip ->
+                val lines = zip.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".jsonl") }
+                    .flatMap { entry -> zip.getInputStream(entry).bufferedReader().use { it.readLines() }.asSequence() }
+                val actual = lines.single { it.contains(submitted.eventId) }
+                assertTrue(actual.contains("BUDGET_TIME"))
+                assertTrue(actual.contains("EDITOR_REFRESH"))
+                assertTrue(actual.contains("READ_UNAVAILABLE"))
+            }
+        } finally {
+            observation.close()
+            val terminated = Observation::class.java.declaredMethods.single {
+                it.name.startsWith("awaitTermination") && it.parameterCount == 1
+            }.apply { isAccessible = true }
+            assertEquals(true, terminated.invoke(observation, 5_000L))
+            directory.deleteRecursively()
+        }
     }
 
     @Test fun runtimeStopRestartAndNewExecutionDoNotAwaitIncidentAssociation() {

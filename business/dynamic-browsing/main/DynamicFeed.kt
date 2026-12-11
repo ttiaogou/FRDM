@@ -58,14 +58,22 @@ internal data class DynamicFeed(
             if (page.partialReason != null) {
                 if (page.partialReason != ReadRejection.BUDGET_FIELD || page.sampledRevisionsUnchanged != true ||
                     page.nodes.subtreeStructureComplete != true || nodes.any {
-                        it.childGaps.isNotEmpty() || it.classNameRead != FieldRead.COMPLETE || it.viewIdRead != FieldRead.COMPLETE
-                    } || nodes.none { it.textRead == FieldRead.TRUNCATED || it.contentDescriptionRead == FieldRead.TRUNCATED }
+                        it.childGaps.isNotEmpty() || it.viewIdRead != FieldRead.COMPLETE
+                    } || nodes.none { it.classNameRead == FieldRead.TRUNCATED ||
+                        it.textRead == FieldRead.TRUNCATED || it.contentDescriptionRead == FieldRead.TRUNCATED }
                 ) return null
             } else if (nodes.any { it.truncated }) return null
+            if (page.partialReason != null && nodes.any {
+                    it.id("home_page_layout") && it.classNameRead != FieldRead.COMPLETE
+                }) return null
             val home = nodes.singleOrNull { it.id("home_page_layout") && it.kind("ViewGroup") } ?: return null
             val mainTab = nodes.singleOrNull { it.id("maintab_layout_nearby") } ?: return null
             if (!mainTab.selected) return null
             val tabs = home.nodes().singleOrNull { it.id("tablayout_id") } ?: return null
+            if (page.partialReason != null && (tabs.nodes().any {
+                    it.id("tab_title") && it.selected && it.classNameRead != FieldRead.COMPLETE
+                } || home.nodes().any { it.id("pagertabcontent") && it.classNameRead != FieldRead.COMPLETE })
+            ) return null
             val titles = tabs.nodes().filter { it.id("tab_title") && it.kind("TextView") }.toList()
             val active = titles.singleOrNull { it.selected } ?: return null
             if (page.partialReason != null && active.textRead != FieldRead.COMPLETE) return null
@@ -91,7 +99,8 @@ internal data class DynamicFeed(
             val home = page.nodes.nodes().singleOrNull { it.id("home_page_layout") } ?: return null
             val tabs = home.nodes().singleOrNull { it.id("tablayout_id") && it.usable() } ?: return null
             if (page.partialReason != null && tabs.nodes().any {
-                    it.id("tab_title") && it.kind("TextView") && it.textRead != FieldRead.COMPLETE
+                    it.classNameRead != FieldRead.COMPLETE ||
+                        it.id("tab_title") && it.kind("TextView") && it.textRead != FieldRead.COMPLETE
                 }) return null
             val tab = tabs.nodes().singleOrNull { candidate ->
                 candidate.kind("ActionBar\$Tab") && candidate.usable() && candidate.clickable &&
@@ -112,6 +121,9 @@ internal data class DynamicFeed(
         /** Operational geometry; absence never revokes the structural page identity. */
         fun read(page: PageSnapshot): DynamicFeed? {
             val pager = homePager(page) ?: return null
+            // The outer-list search, card roles and viewport projection actually
+            // consume types throughout the pager. They do not consume other branches' classes.
+            if (page.partialReason != null && pager.nodes().any { it.classNameRead != FieldRead.COMPLETE }) return null
             val root = page.nodes
             val w = page.window.bounds.takeIf(ScreenBounds::valid) ?: return null
             val visible = pager.bounds.intersect(w) ?: return null

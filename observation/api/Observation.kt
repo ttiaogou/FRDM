@@ -20,6 +20,7 @@ import android.graphics.Paint
 import com.google.gson.stream.JsonWriter
 import java.io.ByteArrayOutputStream
 import java.io.OutputStreamWriter
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ArrayBlockingQueue
@@ -311,22 +312,30 @@ class Observation internal constructor(
             }
             if (part == "NODES" && scene?.nodePartial == true)
                 scene.nodeReason?.let { attributes["node_read"] = it }
+            var encodingFailure = "NODE_ENCODING_FAILED"
+            fun encodeNodes(read: () -> ObservationFaultNode): ByteArray? = try {
+                sceneNodes(read())
+            } catch (_: NodeAttachmentBudgetExceeded) {
+                encodingFailure = "ATTACHMENT_BUDGET"
+                null
+            } catch (_: Exception) {
+                encodingFailure = "NODE_ENCODING_FAILED"
+                null
+            }
             val image = scene?.image
             try {
                 val nodes = scene?.nodes?.takeIf { part == "NODES" || image != null }
                     ?.let { runCatching { it() }.getOrNull() }
                 if (part == "NODES") {
-                    val nodeBytes = nodes?.let { runCatching { sceneNodes(it) }.getOrNull() }
+                    val nodeBytes = nodes?.let { node -> encodeNodes { node } }
                     add("node-tree", "node-tree.json", "application/json", nodeBytes,
-                        if (scene?.nodes != null) {
-                            "NODE_ENCODING_FAILED"
-                        } else scene?.nodeReason ?: missing)
+                        if (scene?.nodes != null) encodingFailure else scene?.nodeReason ?: missing)
                 }
                 if (part == "SCREENSHOT" && unknownEvent && (scene?.priorNodes != null || scene?.nodes == null)) {
                     val prior = scene?.priorNodes
-                    val priorBytes = prior?.let { runCatching { sceneNodes(it()) }.getOrNull() }
+                    val priorBytes = prior?.let { encodeNodes(it) }
                     add("prior-node-tree", "prior-node-tree.json", "application/json", priorBytes,
-                        if (prior != null) "NODE_ENCODING_FAILED" else "NO_PRIOR_SNAPSHOT")
+                        if (prior != null) encodingFailure else "NO_PRIOR_SNAPSHOT")
                 }
                 if (part == "SCREENSHOT") {
                     val maskNodes = nodes?.takeIf {
@@ -507,15 +516,31 @@ class Observation internal constructor(
             .digest(bytes)
             .joinToString("") { "%02x".format(it) }
 
+    internal class NodeAttachmentBudgetExceeded : IllegalArgumentException("Node attachment exceeds 4 MiB")
+
     /** Preserve diagnostic attributes and hierarchy; never persist editable/password
      * values or explicit credential/contact identifiers in the diagnostic attachment. */
     internal fun sceneNodes(root: ObservationFaultNode): ByteArray {
         val output = ByteArrayOutputStream()
+        // Bound the original UTF-8 output while encoding, not after allocating
+        // an oversized tree. Never return a truncated JSON document as evidence.
+        val limit = MAX_NODE_ATTACHMENT_BYTES
+        val bounded = object : OutputStream() {
+            override fun write(b: Int) {
+                if (output.size() >= limit) throw NodeAttachmentBudgetExceeded()
+                output.write(b)
+            }
+
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (len > limit - output.size()) throw NodeAttachmentBudgetExceeded()
+                output.write(b, off, len)
+            }
+        }
         val classCode = Regex("[A-Za-z_][A-Za-z0-9_.]{0,127}")
         val resourceCode = Regex("[A-Za-z_][A-Za-z0-9_.]{0,127}:id/[A-Za-z0-9_]{1,96}")
         val fieldReadCodes = setOf("COMPLETE", "TRUNCATED", "NOT_REQUESTED", "SUPPRESSED", "UNKNOWN")
         val reasonCode = Regex("[A-Z][A-Z0-9_]{0,47}")
-        JsonWriter(OutputStreamWriter(output, Charsets.UTF_8)).use { writer ->
+        JsonWriter(OutputStreamWriter(bounded, Charsets.UTF_8)).use { writer ->
             fun node(n: ObservationFaultNode, sensitiveParent: Boolean = false) {
                 val sensitive = sensitiveParent || n.editable || n.password
                 writer.beginObject()
@@ -611,7 +636,7 @@ class Observation internal constructor(
             }
             node(root)
         }
-        return output.toByteArray().also { require(it.size <= 4 * 1024 * 1024) }
+        return output.toByteArray()
     }
 
     /** Encode actual captured-region pixels independently of tree availability. Mask known
@@ -727,6 +752,7 @@ class Observation internal constructor(
             java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date(wallTimeMillis)) + ".zip"
         /** Maximum combined attachment bytes per event, also used by the producer and reader. */
         const val MAX_ATTACHMENT_BYTES = 6L * 1024 * 1024
+        internal const val MAX_NODE_ATTACHMENT_BYTES = 4 * 1024 * 1024
         private var processObservation: Observation? = null
 
         /** One observation session per Android process, never owned by an Activity. */

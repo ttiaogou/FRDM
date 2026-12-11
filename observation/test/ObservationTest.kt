@@ -1523,6 +1523,120 @@ class ObservationTest {
         }
     }
 
+    @Test fun nodeMetadataCapacityKeepsActualReadReasonAndReportsAttachmentBudgetInExport() {
+        val directory = Files.createTempDirectory("obs-node-attachment-limit").toFile()
+        val observation = Observation(directory, FakeClock())
+        try {
+            val bounds = com.freedom.observation.api.ObservationFaultBounds(0, 0, 100, 100)
+            val bare = com.freedom.observation.api.ObservationFaultNode(
+                "android.widget.TextView", "com.example.target:id/body", bounds,
+                true, false, emptyList(), true, false, true, false,
+                false, false, false, null, null, null, null,
+                text = "甲".repeat(350), originalChildCount = 1)
+            val rich = bare.copy(classNameRead = "COMPLETE", viewIdRead = "COMPLETE",
+                textRead = "COMPLETE", contentDescriptionRead = "NOT_REQUESTED",
+                childGaps = listOf(com.freedom.observation.api.ObservationFaultNode.ChildGap(0, 1, "NODE_UNAVAILABLE")))
+            val limit = 4 * 1024 * 1024
+            val bareSize = observation.sceneNodes(bare).size
+            val richBytes = observation.sceneNodes(rich)
+            assertTrue(richBytes.size > bareSize)
+            // Use actual production UTF-8 byte counts, not node-count heuristics.
+            // The same near-limit tree fits with unrecorded metadata but exceeds
+            // the unchanged limit with complete source metadata and child gaps.
+            val count = (limit - 1024) / (bareSize + 1)
+            assertTrue(count in 1..4999)
+            val base = bare.copy(text = null, originalChildCount = count, children = List(count) { bare })
+            val oldBytes = observation.sceneNodes(base)
+            assertTrue(oldBytes.size in (limit - 8192)..limit)
+            val oversized = base.copy(children = List(count) { rich })
+            val overflow = runCatching { observation.sceneNodes(oversized) }.exceptionOrNull()
+            assertTrue(overflow is IllegalArgumentException)
+            assertEquals("Node attachment exceeds 4 MiB", overflow?.message)
+            // Ordinary page evidence also uses the real asynchronous node writer.
+            val normal = observation.submit(ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                "PAGE_SNAPSHOT", ObservationResult.UNKNOWN, reason = "EVIDENCE_UNKNOWN",
+                stage = "NODE_TRUNCATION_REASON_UNKNOWN",
+                correlation = ObservationCorrelation(runId = "run-1", generation = 1,
+                    pageIdentity = "page-1", windowIdentity = "window-3"),
+                nonSensitiveContentConfirmed = true), nodes = { oversized }) as ObservationSubmission.Accepted
+            val normalDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
+            fun ordinary() = observation.recent().singleOrNull { it.eventId == normal.eventId &&
+                it.attachments.singleOrNull()?.missingReason == "ATTACHMENT_BUDGET" }
+            while (ordinary() == null && System.nanoTime() < normalDeadline) Thread.sleep(10)
+            assertEquals("EVIDENCE_UNKNOWN", checkNotNull(ordinary()).reason)
+            assertEquals("NODE_TRUNCATION_REASON_UNKNOWN", checkNotNull(ordinary()).stage)
+
+            val nodeWorker = AtomicReference<Thread>()
+            val screenshotWorker = AtomicReference<Thread>()
+            val next = AtomicReference(rich)
+            observation.installSceneSource(nodeReader = { _, _ ->
+                nodeWorker.set(Thread.currentThread())
+                val actual = next.get()
+                ObservationFaultScene(windowId = 3, nodes = { actual }, nodePartial = true,
+                    nodeReason = "NODE_UNAVAILABLE", nodeStage = "TREE_TRAVERSAL")
+            }) { _, _ ->
+                screenshotWorker.set(Thread.currentThread())
+                ObservationFaultScene(screenshotReason = "PLATFORM_ERROR")
+            }
+            fun capture(index: Int): ObservationEvent {
+                val trigger = ObservationRecord(ObservationLevel.WARN, "runtime.foundation",
+                    "PAGE_FAULT", ObservationResult.FAILURE, reason = "PLATFORM_ERROR",
+                    correlation = ObservationCorrelation(runId = "run-1", generation = 1,
+                        taskId = "task-$index", transactionId = "leaf-$index", actionId = "action-$index"),
+                    faultClass = ObservationFailureClass.UNKNOWN, nonSensitiveContentConfirmed = true)
+                val parent = observation.submit(trigger, ObservationFaultRequest(System.nanoTime())) as ObservationSubmission.Accepted
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
+                fun scenes() = observation.recent().filter { it.correlation.parentEventId == parent.eventId }
+                while ((scenes().size < 2 || !awaitingCaptureTask(nodeWorker.get()) ||
+                        !awaitingCaptureTask(screenshotWorker.get())) && System.nanoTime() < deadline) Thread.sleep(10)
+                val scenes = scenes()
+                assertEquals(setOf("NODES", "SCREENSHOT"), scenes.map { it.attributes["scene_part"] }.toSet())
+                val actual = scenes.single { it.attributes["scene_part"] == "NODES" }
+                assertEquals("NODE_UNAVAILABLE", actual.attributes["node_read"])
+                assertEquals("TREE_TRAVERSAL", actual.attributes["node_stage"])
+                assertEquals(ObservationResult.UNKNOWN, actual.result)
+                return actual
+            }
+            val available = capture(1)
+            assertEquals(AttachmentAvailability.AVAILABLE, available.attachments.single().availability)
+            next.set(oversized)
+            val refused = capture(2)
+            assertEquals(AttachmentAvailability.NOT_AVAILABLE, refused.attachments.single().availability)
+            assertEquals("ATTACHMENT_BUDGET", refused.attachments.single().missingReason)
+            assertEquals(0L, refused.attachments.single().sizeBytes)
+            val done = CountDownLatch(1)
+            val exported = AtomicReference<com.freedom.observation.api.ObservationExportResult>()
+            observation.export { exported.set(it); done.countDown() }
+            assertTrue(done.await(15, TimeUnit.SECONDS))
+            assertEquals(ObservationExportStatus.SUCCESS, exported.get().status)
+            ZipFile(checkNotNull(exported.get().file)).use { zip ->
+                val events = archiveLines(zip).map(ObservationCodec::decode)
+                val normalExport = events.single { it.eventId == normal.eventId }
+                assertEquals("EVIDENCE_UNKNOWN", normalExport.reason)
+                assertEquals("NODE_TRUNCATION_REASON_UNKNOWN", normalExport.stage)
+                assertEquals("ATTACHMENT_BUDGET", normalExport.attachments.single().missingReason)
+                val kept = events.single { it.eventId == available.eventId }
+                val missing = events.single { it.eventId == refused.eventId }
+                assertEquals("NODE_UNAVAILABLE", kept.attributes["node_read"])
+                assertEquals("TREE_TRAVERSAL", kept.attributes["node_stage"])
+                assertEquals("NODE_UNAVAILABLE", missing.attributes["node_read"])
+                assertEquals("TREE_TRAVERSAL", missing.attributes["node_stage"])
+                assertEquals("ATTACHMENT_BUDGET", missing.attachments.single().missingReason)
+                assertNull(missing.attachments.single().path)
+                val entry = zip.getEntry(checkNotNull(kept.attachments.single().path))
+                assertNotNull(entry)
+                assertArrayEquals(richBytes, zip.getInputStream(entry).readBytes())
+                val json = com.google.gson.JsonParser.parseString(richBytes.toString(Charsets.UTF_8)).asJsonObject
+                assertEquals("COMPLETE", json["textRead"].asString)
+                assertEquals("NODE_UNAVAILABLE", json["childGaps"].asJsonArray[0].asJsonObject["reason"].asString)
+            }
+        } finally {
+            observation.close()
+            assertTrue(observation.awaitTermination())
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun generatedIncidentUuidDoesNotBecomeSensitivePhoneText() {
         val dir = Files.createTempDirectory("obs-incident-uuid").toFile()
         try {

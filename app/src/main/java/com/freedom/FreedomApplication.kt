@@ -587,6 +587,7 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
             pageVersion = pageVersion, nodes = exact?.let { snapshot -> { snapshot.nodes.toObservationNode() } },
             nodeReason = exact?.partialReason?.name ?: if (exact == null) "NO_EXACT_PRIOR_NODE" else null,
             nodePartial = exact?.partialReason != null,
+            nodeStage = exact?.queryStage,
             image = image?.let { ObservationFaultImage(it.bitmap, it.bounds.toObservationBounds(), it::close) },
             screenshotReason = rejected?.reason?.name
                 ?: (imageResult as? AccessibilityReadResult.Partial)?.reason?.name,

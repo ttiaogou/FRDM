@@ -803,15 +803,19 @@ internal class ObservationPipeline(
                 }
                 // Conversion is outside both the ordinary log lock and the store lock.
                 val started = clock.elapsedTimeNanos()
-                val bytes = runCatching { node.encode() }.getOrNull()
+                val encoded = runCatching { node.encode() }
+                val bytes = encoded.getOrNull()
                 val encodeDuration = (clock.elapsedTimeNanos() - started).coerceAtLeast(0L) / 1_000_000.0
-                val attachment = if (bytes != null && bytes.isNotEmpty() && bytes.size <= 4 * 1024 * 1024) {
+                val attachment = if (bytes != null && bytes.isNotEmpty() && bytes.size <= Observation.MAX_NODE_ATTACHMENT_BYTES) {
                     val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
                         .joinToString("") { "%02x".format(it) }
                     ObservationAttachment("node-tree", "node-tree.json", "application/json", bytes.size.toLong(),
                         hash, AttachmentAvailability.NOT_AVAILABLE, "PENDING_PERSISTENCE")
                 } else ObservationAttachment("node-tree", "node-tree.json", "application/json", 0,
-                    availability = AttachmentAvailability.NOT_AVAILABLE, missingReason = "NODE_ENCODING_FAILED")
+                    availability = AttachmentAvailability.NOT_AVAILABLE,
+                    missingReason = if (encoded.exceptionOrNull() is Observation.NodeAttachmentBudgetExceeded ||
+                        bytes != null && bytes.size > Observation.MAX_NODE_ATTACHMENT_BYTES
+                    ) "ATTACHMENT_BUDGET" else "NODE_ENCODING_FAILED")
                 val event = node.event.copy(attachments = listOf(attachment),
                     metric = ObservationMetric("node_encode_duration", encodeDuration, "ms"))
                 persistNodeEvent(node, event,

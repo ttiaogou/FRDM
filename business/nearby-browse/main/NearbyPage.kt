@@ -26,10 +26,14 @@ internal object NearbyPage {
         if (page.partialReason != null) {
             if (page.partialReason != ReadRejection.BUDGET_FIELD || page.sampledRevisionsUnchanged != true ||
                 page.nodes.subtreeStructureComplete != true || nodes.any {
-                    it.childGaps.isNotEmpty() || it.classNameRead != FieldRead.COMPLETE || it.viewIdRead != FieldRead.COMPLETE
-                } || nodes.none { it.textRead == FieldRead.TRUNCATED || it.contentDescriptionRead == FieldRead.TRUNCATED }
+                    it.childGaps.isNotEmpty() || it.viewIdRead != FieldRead.COMPLETE
+                } || nodes.none { it.classNameRead == FieldRead.TRUNCATED ||
+                        it.textRead == FieldRead.TRUNCATED || it.contentDescriptionRead == FieldRead.TRUNCATED }
             ) return null
         } else if (nodes.any { it.truncated }) return null
+        if (page.partialReason != null && nodes.any {
+                (it.id("home_page_layout") || it.id("maintab_layout_nearby")) && it.classNameRead != FieldRead.COMPLETE
+            }) return null
         val home = nodes.singleOrNull { it.id("home_page_layout") && it.kind("ViewGroup") } ?: return null
         val mainTab = nodes.singleOrNull { it.id("maintab_layout_nearby") && it.kind("FrameLayout") }
             ?: return null
@@ -37,6 +41,9 @@ internal object NearbyPage {
 
         val appBar = home.nodes().singleOrNull { it.id("appbar_id") } ?: return null
         val tabs = appBar.nodes().singleOrNull { it.id("tablayout_id") } ?: return null
+        if (page.partialReason != null && tabs.nodes().any {
+                it.id("tab_title") && it.selected && it.classNameRead != FieldRead.COMPLETE
+            }) return null
         val selected = tabs.nodes().singleOrNull {
             it.id("tab_title") && it.kind("TextView") && it.selected
         } ?: return null
@@ -49,17 +56,31 @@ internal object NearbyPage {
 
     private fun listRoot(page: PageSnapshot): NodeSnapshot? {
         val home = homeCategory(page, "附近") ?: return null
+        if (page.partialReason != null && home.nodes().any {
+                it.id("pagertabcontent") && it.classNameRead != FieldRead.COMPLETE
+            }) return null
         val pager = home.nodes().singleOrNull { it.id("pagertabcontent") && it.kind("ViewPager") }
             ?: return null
+        if (page.partialReason != null && pager.children.any {
+                it.id("view_root") && it.classNameRead != FieldRead.COMPLETE
+            }) return null
         val listRoot = pager.children.singleOrNull { it.id("view_root") && it.kind("FrameLayout") }
             ?: return null
 
-        return listRoot.takeIf { outerLists(it).singleOrNull() != null }
+        // A proved outer list is the terminal branch of the original search.
+        // Its internal row types are not evidence for the page's identity.
+        return listRoot.takeIf { outerLists(it, page.partialReason != null)?.singleOrNull() != null }
     }
 
-    private fun outerLists(node: NodeSnapshot): Sequence<NodeSnapshot> = sequence {
-        if (node.kind("RecyclerView")) yield(node)
-        else for (child in node.children) yieldAll(outerLists(child))
+    private fun outerLists(node: NodeSnapshot, requireClass: Boolean = false): List<NodeSnapshot>? {
+        val lists = ArrayList<NodeSnapshot>()
+        fun visit(current: NodeSnapshot): Boolean {
+            if (requireClass && current.classNameRead != FieldRead.COMPLETE) return false
+            if (current.kind("RecyclerView")) lists += current
+            else if (!current.children.all(::visit)) return false
+            return true
+        }
+        return lists.takeIf { visit(node) }
     }
 
     private fun ScreenBounds.valid() = left < right && top < bottom
@@ -76,7 +97,8 @@ internal object NearbyPage {
         val home = page.nodes.nodes().singleOrNull { it.id("home_page_layout") } ?: return null
         val tabs = home.nodes().singleOrNull { it.id("tablayout_id") } ?: return null
         if (page.partialReason != null && tabs.nodes().any {
-                it.id("tab_title") && it.textRead != FieldRead.COMPLETE
+                it.classNameRead != FieldRead.COMPLETE ||
+                    it.id("tab_title") && it.textRead != FieldRead.COMPLETE
             }) return null
         val tab = tabs.nodes().singleOrNull { it.kind("ActionBar\$Tab") && it.clickable && it.usable() &&
             it.nodes().any { title -> title.id("tab_title") && title.text == "动态" && title.visibleToUser }
@@ -98,7 +120,10 @@ internal object NearbyPage {
             ?: return null
         if (selected.text != "动态") return null
         val bottom = page.nodes.nodes().singleOrNull { it.id("maintab_bottom_container") } ?: return null
-        if (partial && bottom.nodes().any { it.id("tab_item_tv_label") && it.textRead != FieldRead.COMPLETE }) return null
+        if (partial && bottom.nodes().any {
+                it.id("maintab_layout_nearby") && it.classNameRead != FieldRead.COMPLETE ||
+                    it.id("tab_item_tv_label") && it.textRead != FieldRead.COMPLETE
+            }) return null
         val control = bottom.nodes().singleOrNull { it.id("maintab_layout_nearby") && it.kind("FrameLayout") &&
             it.selected && it.clickable && it.usable() &&
             it.nodes().any { label -> label.id("tab_item_tv_label") && label.text == "首页" && label.visibleToUser }
@@ -128,8 +153,13 @@ internal object NearbyPage {
     }
 
     private fun advertisement(root: NodeSnapshot, window: ScreenBounds, partial: Boolean = false): Advertisement? {
-        val listNodes = outerLists(root).flatMap { it.nodes() }.toSet()
-        val outside = root.nodes().filter { it !in listNodes && it.visibleToUser }.toList()
+        val lists = outerLists(root, partial) ?: return Advertisement(null)
+        val listNodes = lists.flatMap { it.nodes() }.toSet()
+        val outsideList = root.nodes().filter { it !in listNodes }.toList()
+        // Ad layout recognition also inspects raw child roles, even when a child
+        // is not visible. A missing type cannot prove absence of an obstruction.
+        if (partial && outsideList.any { it.classNameRead != FieldRead.COMPLETE }) return Advertisement(null)
+        val outside = outsideList.filter { it.visibleToUser }
         // Unknown advertising labels must not become a proof of absence.
         if (partial && outside.any { it.textRead != FieldRead.COMPLETE })
             return Advertisement(null)
@@ -149,6 +179,9 @@ internal object NearbyPage {
                     candidate.children[2].bounds.left >= candidate.children[1].bounds.right
             }) return null
         val label = labels.singleOrNull { it.text == "帮我找" } ?: return Advertisement(null)
+        if (partial && candidates.any { candidate ->
+                candidate.children[1].nodes().any { it.textRead != FieldRead.COMPLETE }
+            }) return Advertisement(null)
         val ad = candidates.singleOrNull { candidate ->
             candidate.children[1].nodes().any { it === label } &&
                 candidate.children[1].nodes().any { it.text == "还没有找合适的？" } &&
@@ -173,9 +206,9 @@ internal object NearbyPage {
         val content = read(page) ?: return null
         if (bounds !in content.people) return null
         val root = listRoot(page) ?: return null
-        val body = outerLists(root).single().children.mapNotNull {
+        val body = outerLists(root, page.partialReason != null)?.singleOrNull()?.children?.mapNotNull {
             it.children.singleOrNull()?.children?.singleOrNull()
-        }.singleOrNull { it.bounds == bounds } ?: return null
+        }?.singleOrNull { it.bounds == bounds } ?: return null
         val fields = body.children[1].nodes().filter { it.kind("TextView") && it.visibleToUser }.toList()
         if (page.partialReason != null && fields.any { it.textRead != FieldRead.COMPLETE }) return null
         val labels = fields.mapNotNull { it.text?.takeIf(String::isNotBlank) }
@@ -185,7 +218,8 @@ internal object NearbyPage {
     /** Positive one-body person structure. Never read names or special-entry labels. */
     fun read(page: PageSnapshot): ListContent? {
         val root = listRoot(page) ?: return null
-        val list = outerLists(root).single()
+        val list = outerLists(root, page.partialReason != null)?.singleOrNull() ?: return null
+        if (page.partialReason != null && list.nodes().any { it.classNameRead != FieldRead.COMPLETE }) return null
         val viewport = list.bounds.takeIf { list.visibleToUser && page.window.bounds.contains(it) }
             ?: return null
         val ad = advertisement(page)

@@ -97,7 +97,7 @@ class PrivateMessagesBusinessTest {
     }
     @Test fun partialInboxAdmissionConsumesOnlyProvenRelevantFields() {
         val complete = NodeSnapshot.FieldRead.COMPLETE
-        fun sampled(snapshot: PageSnapshot, truncateId: String): PageSnapshot {
+        fun sampled(snapshot: PageSnapshot, truncateId: String, classCut: Boolean = false): PageSnapshot {
             fun sample(n: NodeSnapshot, index: Int): NodeSnapshot {
                 val children = n.children.mapIndexed { i, child -> sample(child, i) }
                 val truncated = n.viewId == "com.immomo.momo:id/$truncateId"
@@ -108,8 +108,9 @@ class PrivateMessagesBusinessTest {
                     canScrollForward = n.canScrollForward, canScrollBackward = n.canScrollBackward,
                     focusable = n.focusable, hasClickAction = n.hasClickAction,
                     originalChildCount = children.size, indexInParent = index,
-                    classNameRead = complete, viewIdRead = complete,
-                    textRead = if (truncated) NodeSnapshot.FieldRead.TRUNCATED else complete,
+                    classNameRead = if (truncated && classCut) NodeSnapshot.FieldRead.TRUNCATED else complete,
+                    viewIdRead = complete,
+                    textRead = if (truncated && !classCut) NodeSnapshot.FieldRead.TRUNCATED else complete,
                     contentDescriptionRead = complete)
             }
             return snapshot.copy(nodes = sample(snapshot.nodes, -1),
@@ -122,6 +123,14 @@ class PrivateMessagesBusinessTest {
         val inbox = checkNotNull(Inbox.read(local))
         assertTrue(inbox.hasFullRow)
         assertEquals(Badge(Unread.UNREAD, 1), inbox.rows.single().badge)
+        val unrelatedClass = sampled(full, "unrelated_text", classCut = true)
+        assertEquals(inbox.rows.single().hint, checkNotNull(Inbox.read(unrelatedClass)).rows.single().hint)
+        assertFalse(Inbox.matches(sampled(full, "tab_title", classCut = true)))
+        assertFalse(Inbox.matches(sampled(full, "recyclerview", classCut = true)))
+        assertNull(Inbox.read(sampled(full, "chatlist_item_tv_name", classCut = true)))
+        assertTrue(Inbox.matches(sampled(full, "chatlist_item_tv_name", classCut = true)))
+        val decorated = page(row(200, extra = listOf(node("unrelated_row", "TextView", text = "长文字"))), top = "消息")
+        assertEquals(inbox.rows.single().badge, checkNotNull(Inbox.read(sampled(decorated, "unrelated_row"))).rows.single().badge)
         assertEquals(false, local.nodes.viewIdPresence("com.immomo.momo:id/home_page_layout"))
         assertEquals(false, local.nodes.viewIdPresence("com.immomo.momo:id/listview"))
         val missingRow = sampled(full, "chatlist_item_tv_content")

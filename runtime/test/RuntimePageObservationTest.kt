@@ -387,6 +387,49 @@ class RuntimePageObservationTest {
         }
     }
 
+    @Test fun unknownTruncationCannotBecomeBudgetFailureOrCurrentAuthority() {
+        val source = Source()
+        val caller = Thread.currentThread()
+        val truncated = NodeSnapshot("root", "root-id", null, null, source.window.bounds,
+            true, false, emptyList(), true)
+        var armed = false
+        val gateway = object : AccessibilityClient by source {
+            override fun nodeSnapshot(windowId: Int?, includeText: Boolean, purpose: CapturePurpose,
+                                      onWindowSelected: ((WindowSnapshot) -> Unit)?): AccessibilityReadResult<NodeSnapshot> =
+                if (Thread.currentThread() === caller && armed)
+                    AccessibilityReadResult.Success(truncated)
+                else source.nodeSnapshot(windowId, includeText, purpose, onWindowSelected)
+        }
+        PublicRuntimeImpl(gateway).use { runtime ->
+            val facts = CopyOnWriteArrayList<RuntimeFact>()
+            runtime.installObservationSink { facts += it }
+            val consumer = Consumer("reader")
+            runtime.register(consumer)
+            runtime.start()
+            await { consumer.pages.isNotEmpty() }
+            val lease = (runtime.requestAdmission(consumer.id) as Admission.Granted).lease
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            armed = true
+            val partial = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            armed = false
+            assertEquals(ReadRejection.EVIDENCE_UNKNOWN, partial.reason)
+            assertEquals(ReadRejection.EVIDENCE_UNKNOWN, partial.value.partialReason)
+            assertEquals("NODE_TRUNCATION_REASON_UNKNOWN", partial.queryStage)
+            assertEquals(partial.queryStage, partial.value.queryStage)
+            assertSame(truncated, partial.value.nodes)
+            assertFalse(runtime.isPageCurrent(lease, partial.value))
+            assertTrue(consumer.pages.none { it.nodes === truncated })
+            val captured = facts.single { it.kind == RuntimeFactKind.PAGE_SNAPSHOT && it.pageSnapshot?.nodes === truncated }
+            assertEquals(ReadRejection.EVIDENCE_UNKNOWN.name, captured.reason)
+            assertEquals(partial.queryStage, captured.queryStage)
+            assertEquals("NODE_SNAPSHOT", captured.pageReadBoundary)
+            assertFalse(captured.faultConfirmed)
+            assertTrue(facts.none { it.pageSnapshot?.nodes === truncated && it.reason == ReadRejection.BUDGET_EXCEEDED.name })
+            assertTrue(runtime.refreshPage() is AccessibilityReadResult.Success)
+            assertTrue(runtime.isCurrent(lease))
+        }
+    }
+
     @Test fun finalWindowFailureCannotConfirmFaultAfterCaptureScopeChanges() {
         val source = Source()
         val caller = Thread.currentThread()

@@ -144,7 +144,7 @@ class PublicRuntimeImpl(
     private var pending: ScheduledFuture<*>? = null
     private var scheduleEpoch = 0L
     private var retry = 0
-    private var lastUnavailable: ReadRejection? = null
+    private var lastUnavailable: Triple<ReadRejection, String?, String?>? = null
     private val retryDelays = longArrayOf(500, 1000, 2000, 5000, 10000, 30000)
 
     /** Composition only. The sink must be nonblocking; failures cannot govern the runtime. */
@@ -921,7 +921,7 @@ class PublicRuntimeImpl(
                 // A tick can have become redundant since it first checked the page.
                 if (scheduled && !needsScheduledCaptureLocked(expected))
                     return currentEvidenceLocked()?.let { evidence ->
-                        evidence.partialReason?.let { AccessibilityReadResult.Partial(evidence, it) }
+                        evidence.partialReason?.let { AccessibilityReadResult.Partial(evidence, it, queryStage = evidence.queryStage) }
                             ?: AccessibilityReadResult.Success(evidence)
                     } ?: AccessibilityReadResult.Rejected(ReadRejection.BUSY)
                 PageCapture(expected, Thread.currentThread()).also { capturing = it } to true
@@ -988,7 +988,8 @@ class PublicRuntimeImpl(
             return AccessibilityReadResult.Partial(
                 evidence.copy(
                     partialReason = ReadRejection.STALE,
-                    windowRevisionAtDeliveryCheck = now.windowRevision
+                    windowRevisionAtDeliveryCheck = now.windowRevision,
+                    queryStage = "PAGE_DELIVERY_CONTENT_CHANGED"
                 ),
                 ReadRejection.STALE, queryStage = "PAGE_DELIVERY_CONTENT_CHANGED"
             )
@@ -1079,8 +1080,12 @@ class PublicRuntimeImpl(
                 is AccessibilityReadResult.Partial -> nodeRead.value
                 is AccessibilityReadResult.Rejected -> return reject(nodeRead, "NODE_SNAPSHOT")
             }
+            // A truncated tree delivered as Success violates the source result
+            // contract. Its aggregate cause is unknown, not a proved budget limit.
             val nodePartial = (nodeRead as? AccessibilityReadResult.Partial)?.reason
-                ?: ReadRejection.BUDGET_EXCEEDED.takeIf { nodes.truncated }
+                ?: ReadRejection.EVIDENCE_UNKNOWN.takeIf { nodes.truncated }
+            val nodeStage = (nodeRead as? AccessibilityReadResult.Partial)?.queryStage
+                ?: "NODE_TRUNCATION_REASON_UNKNOWN".takeIf { nodeRead is AccessibilityReadResult.Success && nodes.truncated }
             val afterWindow = accessibility.activeWindow()
             recordIndicatorWindow(expected, nodeScope, afterWindow)
             val result: AccessibilityReadResult<PageSnapshot> = synchronized(lock) {
@@ -1114,7 +1119,7 @@ class PublicRuntimeImpl(
                     after.windowRevision != nodeScope.windowRevision
                 }
                 val partialStage = if (nodePartial != null)
-                    (nodeRead as? AccessibilityReadResult.Partial)?.queryStage
+                    nodeStage
                 else "PAGE_CAPTURE_CONTENT_CHANGED".takeIf { partial != null }
                 val partialBoundary = if (nodePartial != null) "NODE_SNAPSHOT"
                     else "FINAL_PAGE_CHECK".takeIf { partial != null }
@@ -1125,7 +1130,8 @@ class PublicRuntimeImpl(
                 val next = PageSnapshot(
                     ++version, expected, before.connectionGeneration, before.configurationGeneration,
                     window, System.nanoTime() / 1_000_000L, nodes, nodeScope.windowRevision, partial,
-                    windowRevisionAfterCapture = after.windowRevision
+                    windowRevisionAfterCapture = after.windowRevision,
+                    queryStage = partialStage
                 ).also {
                     // Every accepted normal read, including a partial tree, is observed once.
                     // This uses the same immutable evidence returned to the caller.
@@ -1208,7 +1214,8 @@ class PublicRuntimeImpl(
                 return AccessibilityReadResult.Partial(
                     evidence.copy(
                         partialReason = ReadRejection.STALE,
-                        windowRevisionAtDeliveryCheck = now.windowRevision
+                        windowRevisionAtDeliveryCheck = now.windowRevision,
+                        queryStage = "PAGE_CANDIDATE_CONTENT_CHANGED"
                     ),
                     ReadRejection.STALE, queryStage = "PAGE_CANDIDATE_CONTENT_CHANGED"
                 )
@@ -1393,7 +1400,9 @@ class PublicRuntimeImpl(
     ) {
         val recipients = synchronized(lock) {
             if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
-            val repeated = lastUnavailable == reason
+            val failure = Triple(reason, queryStage, pageReadBoundary)
+            val repeated = lastUnavailable?.first == reason
+            val repeatedFact = lastUnavailable == failure
             val budgetFault = reason.isReadBudgetLimit()
             // A partial node read has already passed both target-window checks.
             // NOT_TARGET there may be an omitted foreign child, not a rejected
@@ -1404,7 +1413,7 @@ class PublicRuntimeImpl(
             // Return the failed/partial fresh read to its caller, never substitute old data.
             if (page != null) {
                 if (budgetFault || reason == ReadRejection.BUSY ||
-                    reason == ReadRejection.NODE_UNAVAILABLE || localTargetOmission
+                    reason == ReadRejection.NODE_UNAVAILABLE || reason == ReadRejection.EVIDENCE_UNKNOWN || localTargetOmission
                 ) {
                     reconcileLocked(accessibility.status())
                     if (!currentRun(expected) || (epoch != null && evidenceEpoch != epoch)) return
@@ -1425,8 +1434,8 @@ class PublicRuntimeImpl(
                 platform?.let { queryBlockedInScope(queryBlockedScope, it) } == true
             val platformFault = reason == ReadRejection.PLATFORM_ERROR || queryFault
             val recordRepeated = platformFault || lease != null && (budgetFault || reason == ReadRejection.NODE_UNAVAILABLE)
-            if (repeated && !recordRepeated) return
-            lastUnavailable = reason
+            if (repeatedFact && !recordRepeated) return
+            lastUnavailable = failure
             factLocked(
                 RuntimeFactKind.PAGE_UNAVAILABLE,
                 if (platformFault) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN,

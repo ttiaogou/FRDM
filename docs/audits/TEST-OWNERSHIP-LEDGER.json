@@ -83,6 +83,7 @@
       "report": "observation/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.observation.ObservationTest",
       "cases": [
+        "nodeMetadataCapacityKeepsActualReadReasonAndReportsAttachmentBudgetInExport",
         "rollingPageSnapshotsKeepOrderBoundCapacityAndExportActualNodes",
         "nodeWriterRetainsLatestPendingWhileLogsContinueAndExportKeepsLateNode",
         "repeatedNodeBytesSharePhysicalStorageAndSurviveRollingAndExportPrefixCleanup",
@@ -246,6 +247,7 @@
       "report": "runtime/build/test-results/testDebugUnitTest",
       "suite": "com.freedom.runtime.RuntimePageObservationTest",
       "cases": [
+        "unknownTruncationCannotBecomeBudgetFailureOrCurrentAuthority",
         "sharedNodeEvidenceAndOwnedDistribution",
         "failedReadInvalidatesOldPageAndRecoversFromEvent",
         "reconnectionReplacesSubscriptionAndRejectsOldLease",
