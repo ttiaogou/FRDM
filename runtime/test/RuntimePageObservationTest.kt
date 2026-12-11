@@ -781,6 +781,39 @@ class RuntimePageObservationTest {
             assertNull(runtime.currentPage(child))
             assertSame(original, runtime.currentPage(root))
             assertEquals(reads, source.reads.get())
+
+            // A bounded failed observation must not revoke still-current complete
+            // evidence, nor grant authority based on the partial result itself.
+            source.normalPartial = ReadRejection.BUDGET_NODES
+            val partial = runtime.refreshPage() as AccessibilityReadResult.Partial<PageSnapshot>
+            assertEquals(ReadRejection.BUDGET_NODES, partial.reason)
+            assertFalse(runtime.isPageCurrent(root, partial.value))
+            assertSame(original, runtime.currentPage(root))
+            val nextChild = checkNotNull(runtime.authorizeChild(root, original.version,
+                object : RuntimeTransaction {
+                    override val id = "child-after-local-budget"
+                }) { _, _ -> })
+            assertNull(runtime.currentPage(root))
+            assertSame(original, runtime.currentPage(nextChild))
+
+            // Once the actual content revision changes, the earlier evidence
+            // cannot prove a returned result even though child ownership survives.
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            assertTrue(runtime.isCurrent(nextChild))
+            assertNull(runtime.currentPage(nextChild))
+            assertFalse(runtime.completeChild(nextChild, original.version,
+                ChildResult(ChildResult.Status.COMPLETED, true)))
+            assertFalse(runtime.isCurrent(root))
+
+            source.normalPartial = null
+            source.event(revision = source.state.windowRevision)
+            await { runtime.currentPage(nextChild) != null }
+            val recovered = checkNotNull(runtime.currentPage(nextChild))
+            assertTrue(recovered.version > original.version)
+            assertTrue(runtime.completeChild(nextChild, recovered.version,
+                ChildResult(ChildResult.Status.COMPLETED, true)))
+            assertNull(runtime.currentPage(nextChild))
+            assertSame(recovered, runtime.currentPage(root))
         }
     }
 
