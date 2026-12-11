@@ -1,5 +1,11 @@
 # Main 检查点
 
+## T01 首候选 CI 修复｜测试归属登记（CI_PENDING）
+
+- 基线 86834930361e1868ad9c7cbe91b6f7de787c219e，CI48700852586 failure；原始job149699775416 日志：Gradle BUILD SUCCESSFUL，随后 Require actual registered test results / verify.py --gradle-results 报 BLOCKED: Unregistered executed case: com.freedom.accessibility.AccessibilityQueryTest.completedPartialResultIsNotReclassifiedWhenCallerResumesAfterDeadline。架构检查、app/OCR APK构建通过，APK发布因门禁失败跳过。原测试报告artifact16482076473。
+- 原 TEST-OWNERSHIP-LEDGER.json 的 AccessibilityQueryTest A04 登记补齐上述已执行用例，逐名核对源码17项与登记17项一致；仅登记一个用例，原测试、生产、规范和检测器均不改。原T01设计缺陷、期限数值及其他延期事项保持原范围。复验CI_PENDING，设备NOT_RUN，不核销。
+
+
 ## T01｜已确定查询期限设计缺陷：第一候选 / CI_PENDING
 
 - 基线 aeac5c0328101a06834e05fdaf056660618f32a6，S05 CI48697933585 success；Main 9cbd4a7253547206e96163883e71f718ac72a6f5 不动。用户授权只治理剩余技术问题、先做源码及自动化可确定事项，具体期限数值留真机。Q01–Q11原位实施：QueryAdmission 将完成时限判定移至生产者完成边界，移除等待线程取回结果后再次按当前时刻否定结果；保留真实超时、迟到拒绝、中断、物理排空和原线程/槽。Client.readCurrent 明确区分等待退出与平台作用域拒绝，原平台工作及编辑器写入继续受二者共同限制，作用域/授权核验不放宽。WindowQuery 动作遮挡预算超限直接返回实际预算原因，编辑器预算不足映射原UNAVAILABLE而非TARGET_LOST，仍拒绝写入，沿原InputExecution处理（未验证写入仍UNKNOWN）。
