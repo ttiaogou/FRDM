@@ -23,6 +23,7 @@ import com.freedom.ocr.OcrRecognition
 import com.freedom.runtime.api.RuntimeActionReceipt
 import com.freedom.runtime.api.RuntimeRoundOutcome
 import com.freedom.runtime.api.RuntimeGeneration
+import com.freedom.runtime.api.RuntimeFactNature
 import org.junit.Test
 import java.lang.reflect.Proxy
 import kotlin.random.Random
@@ -319,7 +320,7 @@ class DynamicReadingTest {
                 }
                 "reportPageFact" -> {
                     faults += args[1] as String
-                    if (args[2] == true) confirmedFaults += args[1] as String
+                    if (args[2] == RuntimeFactNature.FAULT) confirmedFaults += args[1] as String
                     Unit
                 }
                 "reportWaitFact" -> Unit
@@ -1020,7 +1021,7 @@ class DynamicReadingTest {
                     outcome = args[2] as ChildResult
                     true
                 }
-                "reportPageFact" -> { if (args[2] == true) faults += args[1] as String; Unit }
+                "reportPageFact" -> { if (args[2] == RuntimeFactNature.FAULT) faults += args[1] as String; Unit }
                 "reportWaitFact" -> Unit
                 else -> error("Unexpected personal runtime call: ${method.name}")
             }

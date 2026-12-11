@@ -1,6 +1,14 @@
 # Main 检查点
 
-## 五候选整合第二批｜观测核心与源端退役联合候选（CI_PENDING / 设备 NOT_RUN）
+## 公共运行及业务事件性质唯一化（候选 CI_PENDING / 设备 NOT_RUN）
+
+- 唯一授权分支 integration/five-candidates-20261211，施工基线 58f3ad8f7415ca30f65f06210a3b26a401dfbd96；实查 CI48880030922 completed/success（架构、全模块测试、真实编译反证、双APK签名构建、发布通过；CodeQL skipped），Main 42a6b3c7a9c598ab0034d257e9952c1b7d592e15 未移动。读取 AGENTS、必读00及01/02/03/04/11/12/13/14/15、治理和业务保护规范。后续按完整调用链/独立技术问题施工，历史批次仅追溯。
+- 根因及迁移：原 FreedomApplication.runtimeNonFaultNature 与 ObservationRecord.fromRuntime 各维护相同的12种正常延期/安全拒绝/取消原因及失败手势/未知事件分类。现 RuntimeFactNature 为 runtime/api 的不可变责任源事实；RuntimeFact.faultConfirmed 为其派生只读值，无第二权威字段；原 PublicRuntime.reportPageFact 接收显式 nature（取代布尔），保留原授权来源、历史scope、原因校验及结果/故障上下文合同。私聊遍历实际 Deferred 传递 nature；招呼、附近、会话、动态、个人动态、消息、导航、资料原上报点明确 nature。运行层自己的未知入口、编辑器未确认、物理手势回执、平台失败及回调故障在实际发生位置确定性质，故障优先且失败结果不自动等同故障。12项正常原因保持旧性质，其他原 PAGE_ISSUE 保持 ANOMALY；不改任何业务判断、重试、授权、动作、发送、数据或时间规则。宿主同一 fact.nature 分别按 enum 名映射 UI 与归档，不依赖 archive 是否存在；归档工厂仅按传入性质映射 faultClass/nonFaultNature，删除两份业务原因分类；UI 视觉规则及归档生命周期独立，不合并状态机。无新生产文件、模块依赖、线程、队列、补偿。
+- 回归：原 RuntimeAuthorizationTest 强化同一原因、不同显式性质及有效授权不变；RuntimePageObservationTest 强化真实 UNKNOWN；PrivateMessagesBusinessTest 保留原实际滚动回执正反例，NearbyPageTest / DynamicReadingTest 迁移原 proxy 第三个参数并保留断言；RuntimeObservationContractTest 按真实 fact.nature 映射、保持异步验证隔离及结果证据；ObservationTest 原 fromRuntime 场景、归档、容量、隐私、真实导出、来源语义断言全部保留，夹具显式声明原性质，并加同名安全延期可为异常、无历史原因清单的新正常事实反证。verify.observation 原门禁增加两消费者同一性质及工厂保留事实断言，原 test_observation_semantic_factories_preserve_host_submission_boundary 逐个变异验证新增门禁，测试文件/具名用例数和归属登记不变。候选待实际 CI 验证，不宣称本地Android构建。
+- 11项自检（源码候选）：1原位去重复事实分类；2责任源确认、runtime传递、UI展示、观测归档；3无新增业务阻塞，历史短接纳锁仍待专项；4无新业务前置；5依赖方向不变；6权威业务状态不改，消费者仅接收；7保持原故障/未知/延期及捕获原因；8完整源码链及回归迁移，CI/设备/最终剥离待；9旧两份分类退役、故障布尔派生而非平行状态；10无预留/额外调度；11原必要校验保留、直接传递性质。MAIN-OBS-001、RUN-AUDIT-01、FLOAT-01、UI-R3均不核销。
+- 恢复点：先实查本提交完整 CI，失败按实际日志根因原位修复，不放宽原断言。通过后进入 AI 事件性质唯一化；OCR、输入、事务身份/消息事实、同步接纳、手势分段、最终残留退役/五候选冲突闭合各独立施工，不重复本链。最终整合树严格物理剥离、完整回归、必要真机未完成，禁止提前合 Main。
+
+## 五候选整合第二批｜观测核心与源端退役联合候选（历史 CI_PASS / 设备 NOT_RUN）
 
 - 本轮起点82aa2b41f5d80088d7194ddeb57f8fc7e324bda0，CI48876280645 completed/success：架构150305747335、动作安全和业务闭环150305746985、App APK150305926672、OCR APK150305926639、发布150307529440 success；CodeQL150305930258 skipped。Main仍42a6b3c7a9c598ab0034d257e9952c1b7d592e15，整合授权分支integration/five-candidates-20261211；已实际读取AGENTS、00/01/02/03/09/10/11/12/13/14/15及治理/业务保护规范。
 - 以固定观测候选b17d4a595cbf6caa0ce531d6cebf35b8aeb04973（CI48864491702和剥离48864499917 success）逐文件比对375b07c8共同基线及实际82aa2b41树。观测API/Codec/Pipeline/ObservationTest在观测候选上原样应用run的真实字段/childGaps、4MiB写入前容量治理、ATTACHMENT_BUDGET、原因/阶段与实际导出测试全部独立增量；ObservationEvent工厂加入runtime queryStage及input readReason/queryStage，保持既有验证/隐私/容量规则；历史快照queryStage随已证明的原快照关联进入既有withPriorSnapshot，不引入取证门禁。原厂提交路径runtimeHandoff=true交给现有writer完整校验/精确字节/Incident关联/归档，生产者仍只承担最小受控接纳及真实事实构造；不能声称完全无同步锁或wait-free。

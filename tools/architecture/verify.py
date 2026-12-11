@@ -721,6 +721,13 @@ def observation(root):
     visual = host_code.split("private fun publishRuntimeVisual(", 1)[1].split("internal fun isRunningFromFloating", 1)[0]
     assert "fact.faultSeries" not in visual and "fact.faultBoundary" not in visual and "ObservationRecord" not in visual, "Presentation consumes source facts, not archive lifecycle metadata"
     assert "val record = ObservationRecord.fromRuntime(" in runtime_callback, "Missing runtime fact mapping"
+    assert "publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))" in runtime_callback, "Runtime UI must use source event nature"
+    assert "nature = ObservationNature.valueOf(fact.nature.name)" in runtime_callback, "Runtime archive must use the same source event nature"
+    assert "runtimeNonFaultNature" not in host_code, "Retired host runtime event classifier"
+    event_code = code_without_comments((module / "event/ObservationEvent.kt").read_text(encoding="utf-8"))
+    runtime_factory = event_code.split("fun fromRuntime(", 1)[1].split("fun fromAccessibility(", 1)[0]
+    assert "nonFaultNature = nature.takeUnless { it == ObservationNature.FAULT }" in runtime_factory, "Runtime archive must preserve source event nature"
+    assert "faultClass = ObservationFailureClass.UNKNOWN.takeIf { nature == ObservationNature.FAULT }" in runtime_factory, "Only explicit runtime source faults declare archive faults"
     assert re.search(r"source\.submit\(\s*record\s*,", runtime_callback), "Missing runtime fact submission"
     assert "runtimeHandoff = true" in runtime_callback, "Runtime producer must use deferred validation"
     assert re.search(r"source\.submit\(\s*ObservationRecord\.fromAccessibility\(", platform_callback), "Missing accessibility fact submission"

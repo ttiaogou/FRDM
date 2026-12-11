@@ -250,7 +250,7 @@ internal class ConversationTransactionImpl(
                     val tree = PageTree.read(page, requireText = false) ?: return retry("SOURCE_INCOMPLETE")
                     val region = selected.entryBounds(page, tree)
                     if (region == null) {
-                        runtime.reportPageFact(auth, "SELECTED_ROW_NOT_ACTIONABLE", faultConfirmed = false)
+                        runtime.reportPageFact(auth, "SELECTED_ROW_NOT_ACTIONABLE", RuntimeFactNature.NORMAL)
                         final = retry("SELECTED_ROW_NOT_ACTIONABLE")
                     } else {
                         val status = nav.tap(auth, page, region, entry) { fresh ->
@@ -268,7 +268,7 @@ internal class ConversationTransactionImpl(
                         ?: return retry("CHAT_ARRIVAL_UNCONFIRMED")
                     if (selected.sourceMatches(page)) {
                         runtime.reportPageFact(auth, "ENTRY_NO_PROGRESS",
-                            faultConfirmed = entry.status == GestureStatus.COMPLETED)
+                            if (entry.status == GestureStatus.COMPLETED) RuntimeFactNature.FAULT else RuntimeFactNature.ANOMALY)
                         final = retry("ENTRY_NO_PROGRESS")
                     } else {
                         val surface = checkNotNull(sameChat(page))
@@ -351,7 +351,7 @@ internal class ConversationTransactionImpl(
             Thread.currentThread().interrupt()
             return ConversationResult(ConversationOutcome.CANCELLED, "INTERRUPTED")
         } catch (_: RuntimeException) {
-            runCatching { runtime.reportPageFact(auth, "TRANSACTION_EXECUTION_UNCONFIRMED", faultConfirmed = true) }
+            runCatching { runtime.reportPageFact(auth, "TRANSACTION_EXECUTION_UNCONFIRMED", RuntimeFactNature.FAULT) }
             return retry("TRANSACTION_EXECUTION_UNCONFIRMED")
         } finally {
             busy.set(false)

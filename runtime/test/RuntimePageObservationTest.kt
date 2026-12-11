@@ -156,7 +156,7 @@ class RuntimePageObservationTest {
                 AccessibilityReadResult.Rejected(ReadRejection.PLATFORM_ERROR,
                     captureStage = CaptureStage.PLATFORM_CALLBACK, screenshotErrorCode = 6)
             }
-            runtime.reportPageFact(lease, "TEST_FAULT", faultConfirmed = true)
+            runtime.reportPageFact(lease, "TEST_FAULT", RuntimeFactNature.FAULT)
             val readsBeforeFault = source.reads.get()
             val scene = source.readFaultScreenshot(requireNotNull(facts.last { it.kind == RuntimeFactKind.PAGE_FAULT }.faultContext))
             assertEquals(readsBeforeFault, source.reads.get())
@@ -535,6 +535,7 @@ class RuntimePageObservationTest {
             val unknown = facts.single { it.kind == RuntimeFactKind.UNKNOWN_EVENT }
             assertEquals(event, unknown.unknownEvent)
             assertEquals(RuntimeFactOutcome.UNKNOWN, unknown.outcome)
+            assertEquals(RuntimeFactNature.UNKNOWN, unknown.nature)
             assertFalse(unknown.faultConfirmed)
             assertEquals("INVALIDATION_ONLY", unknown.reason)
             assertEquals(lease.rootTaskId, unknown.taskId)

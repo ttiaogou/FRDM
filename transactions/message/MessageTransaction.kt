@@ -771,7 +771,8 @@ internal class MessageTransactionImpl(
                         // The actual receipt-verification boundary owns the failure fact.
                         // Preserve cancellation as an unknown outcome rather than declaring a new fault.
                         runCatching {
-                            runtime.reportPageFact(auth, "SEND_NOT_CONFIRMED", faultConfirmed = active(auth))
+                            runtime.reportPageFact(auth, "SEND_NOT_CONFIRMED",
+                                if (active(auth)) RuntimeFactNature.FAULT else RuntimeFactNature.ANOMALY)
                         }
                         return@execution MessageResult(MessageOutcome.SEND_UNKNOWN, "SEND_NOT_CONFIRMED", confirmedCount)
                     }
@@ -806,7 +807,7 @@ internal class MessageTransactionImpl(
             // exceptions are reported here, before task cleanup or handoff.
             if (e !is ConversationDataException) {
                 runCatching {
-                    runtime.reportPageFact(auth, "MESSAGE_EXECUTION_EXCEPTION", faultConfirmed = true)
+                    runtime.reportPageFact(auth, "MESSAGE_EXECUTION_EXCEPTION", RuntimeFactNature.FAULT)
                 }
             }
             result = if (dispatched) MessageResult(MessageOutcome.SEND_UNKNOWN, "RESERVATION_OR_SEND_UNCERTAIN", confirmedCount)
@@ -821,16 +822,17 @@ internal class MessageTransactionImpl(
         try {
             // Local safety refusals and recovery waits are not new faults. Input execution
             // owns its result and fault declaration; send verification reports at its boundary.
-            if (result.reason in setOf(
-                    "LATEST_IDENTITY_NOT_PROVEN", "COMPOSER_UNAVAILABLE", "REMAINDER_CHECKPOINT_NOT_PROVEN",
-                    "LATEST_UNREAD_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT",
-                    "BEFORE_INPUT_UNAVAILABLE", "CONVERSATION_CHANGED", "INPUT_CONTENT_CONFLICT",
-                    "BEFORE_SEND_UNAVAILABLE", "SEND_CONTROL_UNAVAILABLE", "COORDINATES_UNAVAILABLE",
-                    "FINAL_INPUT_NOT_VERIFIED", "FINAL_EVIDENCE_STALE",
-                    "READ_ONLY_RECOVERY_UNCONFIRMED"
-                )
-            ) {
-                runCatching { runtime.reportPageFact(auth, result.reason, faultConfirmed = false) }
+            val pageNature = when (result.reason) {
+                "BEFORE_INPUT_UNAVAILABLE", "CONVERSATION_CHANGED", "BEFORE_SEND_UNAVAILABLE",
+                "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE" -> RuntimeFactNature.NORMAL
+                "LATEST_IDENTITY_NOT_PROVEN", "COMPOSER_UNAVAILABLE", "REMAINDER_CHECKPOINT_NOT_PROVEN",
+                "LATEST_UNREAD_TEXT_NOT_PROVEN", "CONTEXT_NOT_CURRENT", "INPUT_CONTENT_CONFLICT",
+                "SEND_CONTROL_UNAVAILABLE", "FINAL_INPUT_NOT_VERIFIED",
+                "READ_ONLY_RECOVERY_UNCONFIRMED" -> RuntimeFactNature.ANOMALY
+                else -> null
+            }
+            if (pageNature != null) {
+                runCatching { runtime.reportPageFact(auth, result.reason, pageNature) }
             }
             // Report the actual result before the parent consumes it; handoff is a separate fact.
             observe?.let { sink ->

@@ -314,7 +314,7 @@ internal class ReceivedGreetingsBusiness(
         // considered only after the old physical channel drained and stable source proof.
         scroll = null
         runtime.reportPageFact(pending.root, "GREETINGS_SCROLL_NO_PROGRESS",
-            faultConfirmed = pending.status == GestureStatus.COMPLETED)
+            if (pending.status == GestureStatus.COMPLETED) RuntimeFactNature.FAULT else RuntimeFactNature.ANOMALY)
         return false
     }
 
@@ -403,7 +403,7 @@ internal class ReceivedGreetingsBusiness(
         if (!runtime.isPageCurrent(lease, page) || !settleScroll(list, page) || list.loading) return null
         if (work.capacityReached) {
             work.defer()
-            runtime.reportPageFact(lease, "GREETINGS_ROUND_CAPACITY", faultConfirmed = false)
+            runtime.reportPageFact(lease, "GREETINGS_ROUND_CAPACITY", RuntimeFactNature.NORMAL)
             return null
         }
         val pending = runCatching { visits.pendingVisits(id, "com.immomo.momo") }.getOrNull()

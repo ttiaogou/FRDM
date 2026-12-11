@@ -51,7 +51,7 @@ internal sealed interface Decision {
         val absent: List<VisitCheckpoint>
     ) : Decision
 
-    data class Deferred(val reason: String, val faultConfirmed: Boolean = false) : Decision
+    data class Deferred(val reason: String, val nature: RuntimeFactNature = RuntimeFactNature.NORMAL) : Decision
 
     data object Done : Decision
 }
@@ -373,7 +373,8 @@ internal class PrivateMessagesBusiness(
                 return Decision.Wait("SCROLL_SETTLING")
             // The channel is drained and two fresh views show no progress. End this round
             // without calling the action successful or replaying the old gesture.
-            return Decision.Deferred("SCROLL_NO_PROGRESS", faultConfirmed = status == GestureStatus.COMPLETED)
+            return Decision.Deferred("SCROLL_NO_PROGRESS",
+                nature = if (status == GestureStatus.COMPLETED) RuntimeFactNature.FAULT else RuntimeFactNature.ANOMALY)
         }
     }
 
@@ -443,11 +444,11 @@ internal class PrivateMessagesBusiness(
     }
 
     private fun finishRound(auth: OperationLease, inbox: Inbox, reason: String? = null,
-                            faultConfirmed: Boolean = false): Boolean {
+                            nature: RuntimeFactNature = RuntimeFactNature.NORMAL): Boolean {
         if (reason != null) traversal.defer()
         if (!runtime.isPageCurrent(auth, inbox.page)) return false
         if (reason?.startsWith("SCROLL_") == true)
-            runtime.reportPageFact(auth, reason, faultConfirmed = faultConfirmed)
+            runtime.reportPageFact(auth, reason, nature)
         val outcome = if (!traversal.deferred && runCatching { visits().isEmpty() }.getOrDefault(false))
             RuntimeRoundOutcome.COMPLETE else RuntimeRoundOutcome.DEFERRED
         val previous = completed
@@ -494,7 +495,7 @@ internal class PrivateMessagesBusiness(
             if (!runtime.isPageCurrent(auth, page)) return false
             when (val settled = settleScroll(inbox)) {
                 is Decision.Wait -> return false
-                is Decision.Deferred -> return finishRound(auth, inbox, settled.reason, settled.faultConfirmed)
+                is Decision.Deferred -> return finishRound(auth, inbox, settled.reason, settled.nature)
                 else -> Unit
             }
             val history = try { visits() } catch (_: RuntimeException) {
@@ -503,7 +504,7 @@ internal class PrivateMessagesBusiness(
             if (traversal.selection == null) {
                 when (val next = traversal.next(inbox, history)) {
                     is Decision.Wait -> return false
-                    is Decision.Deferred -> return finishRound(auth, inbox, next.reason)
+                    is Decision.Deferred -> return finishRound(auth, inbox, next.reason, next.nature)
                     is Decision.Scroll -> return submitScroll(auth, inbox, next)
                     is Decision.HistoryExhausted -> {
                         for (visit in next.absent) {

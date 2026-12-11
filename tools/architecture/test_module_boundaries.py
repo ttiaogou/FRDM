@@ -754,6 +754,8 @@ class ModuleBoundariesTest(unittest.TestCase):
             ("val observation = source ?: return@result", "val observation = requireNotNull(source)"),
             ("val source = observationOwner ?: return@createMessageTransaction", "val source = requireNotNull(observationOwner)"),
             ("publishRuntimeVisual(fact,", "removedRuntimeVisual(fact,"),
+            ("SourceEventNature.valueOf(fact.nature.name)", "SourceEventNature.NORMAL"),
+            ("ObservationNature.valueOf(fact.nature.name)", "ObservationNature.NORMAL"),
             ("val record = ObservationRecord.fromRuntime(", "val record = removedRuntimeMapping("),
             ("source.submit(record, fact.faultContext", "source.removedSubmit(record, fact.faultContext"),
             ("ObservationRecord.fromAccessibility(", "removedAccessibilityMapping("),
@@ -774,7 +776,19 @@ class ModuleBoundariesTest(unittest.TestCase):
             verify.observation(self.root)
         activity.write_text(original_activity, encoding="utf-8")
         event = self.root / "observation/event/ObservationEvent.kt"
-        event.write_text(event.read_text(encoding="utf-8") +
+        original_event = event.read_text(encoding="utf-8")
+        for before, after in (
+            ("nonFaultNature = nature.takeUnless { it == ObservationNature.FAULT }",
+             "nonFaultNature = ObservationNature.NORMAL"),
+            ("faultClass = ObservationFailureClass.UNKNOWN.takeIf { nature == ObservationNature.FAULT }",
+             "faultClass = ObservationFailureClass.UNKNOWN"),
+        ):
+            self.assertIn(before, original_event)
+            event.write_text(original_event.replace(before, after, 1), encoding="utf-8")
+            with self.subTest(removed=before), self.assertRaises(AssertionError):
+                verify.observation(self.root)
+        event.write_text(original_event +
+
                          "\nimport com.freedom.runtime.api.RuntimeFact\n", encoding="utf-8")
         with self.assertRaisesRegex(AssertionError, "Observation reverse dependency"):
             verify.observation(self.root)

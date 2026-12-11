@@ -78,7 +78,7 @@ class ObservationTest {
             ObservationRecord.fromUi("export.path", false, "No destination selected", cancelled = true),
             ObservationRecord.fromFloating("permission.denied", false, "OVERLAY_PERMISSION_REQUIRED"),
             ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null, owner, emptyMap(),
-                false, null, businessId = "private-messages")
+                ObservationNature.NORMAL, null, businessId = "private-messages")
         ) + grouped + listOf(
             ObservationRecord.fromInput(scope, inputRequest, 6, 0, 0, false, started = true),
             ObservationRecord.fromInput(scope, inputRequest, 6, 3, 1, false),
@@ -88,14 +88,14 @@ class ObservationTest {
                 "BEFORE_INPUT", 1, null, 2).inRound(scope),
             ObservationRecord.fromMessage("SENT", "SEND_CONFIRMED", owner, null, null, null, null).inRound(scope),
             ObservationRecord.fromRuntime("OWNERSHIP_RELEASED", "SUCCESS", null, owner, emptyMap(),
-                false, null, businessId = "private-messages", roundOutcome = "COMPLETE"),
+                ObservationNature.NORMAL, null, businessId = "private-messages", roundOutcome = "COMPLETE"),
             ObservationRecord.fromStorage("CAPACITY_REACHED", ObservationCorrelation(taskId = "storage-task"), false),
             ObservationRecord.fromAccessibility("QUERY_REJECTED", "PLATFORM_ERROR",
                 ObservationCorrelation(generation = 1),
                 mapOf("configuration_generation" to "2", "count" to "1"), false),
             ObservationRecord.fromRuntime("UNKNOWN_EVENT", "UNKNOWN", "INVALIDATION_ONLY",
                 ObservationCorrelation(runId = "run-8", generation = 8, taskId = "other-task", transactionId = "other-leaf"),
-                mapOf("event_origin" to "UNKNOWN"), false, null)
+                mapOf("event_origin" to "UNKNOWN"), ObservationNature.UNKNOWN, null)
         ) + faultGroups
         try {
             val admitted = facts.map { fact ->
@@ -551,22 +551,29 @@ class ObservationTest {
                     "SCROLL_REGION_UNAVAILABLE", "SCROLL_CAPABILITY_UNCONFIRMED", "SELECTED_ROW_NOT_ACTIONABLE",
                     "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE", "CONVERSATION_CHANGED",
                     "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE", "DYNAMIC_OCR_REQUEST_CANCELLED")) {
-                    check(ObservationRecord.fromRuntime("PAGE_ISSUE", "UNKNOWN", reason, scope, emptyMap(), false, null),
+                    check(ObservationRecord.fromRuntime("PAGE_ISSUE", "UNKNOWN", reason, scope, emptyMap(), ObservationNature.NORMAL, null),
                         ObservationNature.NORMAL, ObservationResult.UNKNOWN, ObservationLevel.WARN)
                 }
-                check(ObservationRecord.fromRuntime("PAGE_ISSUE", "FAILURE", "PAGE_CHANGED", scope, emptyMap(), false, null),
+                check(ObservationRecord.fromRuntime("PAGE_ISSUE", "FAILURE", "PAGE_CHANGED", scope, emptyMap(), ObservationNature.ANOMALY, null),
                     ObservationNature.ANOMALY, ObservationResult.FAILURE, ObservationLevel.WARN)
-                check(ObservationRecord.fromRuntime("ACTION_RESULT", "FAILURE", "ENGINE_FAILURE", scope, emptyMap(), false, "FAILED"),
+                check(ObservationRecord.fromRuntime("ACTION_RESULT", "FAILURE", "ENGINE_FAILURE", scope, emptyMap(), ObservationNature.ANOMALY, "FAILED"),
                     ObservationNature.ANOMALY, ObservationResult.FAILURE, ObservationLevel.WARN)
                 check(ObservationRecord.fromRuntime("UNKNOWN_EVENT", "UNKNOWN", "INVALIDATION_ONLY", scope,
-                    mapOf("event_origin" to "UNKNOWN"), false, null),
+                    mapOf("event_origin" to "UNKNOWN"), ObservationNature.UNKNOWN, null),
                     ObservationNature.UNKNOWN, ObservationResult.UNKNOWN, ObservationLevel.WARN)
-                check(ObservationRecord.fromRuntime("PAGE_ISSUE", "FAILURE", "PROFILE_ID_MISSING", scope, emptyMap(), true, null),
+                check(ObservationRecord.fromRuntime("PAGE_ISSUE", "FAILURE", "PROFILE_ID_MISSING", scope, emptyMap(), ObservationNature.FAULT, null),
                     ObservationNature.FAULT, ObservationResult.FAILURE, ObservationLevel.WARN)
+                // Neither a familiar deferral reason nor a failed outcome may override the source nature.
+                check(ObservationRecord.fromRuntime("PAGE_ISSUE", "UNKNOWN", "BEFORE_INPUT_UNAVAILABLE",
+                    scope, emptyMap(), ObservationNature.ANOMALY, null),
+                    ObservationNature.ANOMALY, ObservationResult.UNKNOWN, ObservationLevel.WARN)
+                check(ObservationRecord.fromRuntime("PAGE_ISSUE", "UNKNOWN", "SOURCE_DEFERRAL",
+                    scope, emptyMap(), ObservationNature.NORMAL, null),
+                    ObservationNature.NORMAL, ObservationResult.UNKNOWN, ObservationLevel.WARN)
                 for ((phase, result) in listOf(ObservationCyclePhase.ABORT to ObservationResult.CANCELLED,
                     ObservationCyclePhase.DEFERRED to ObservationResult.UNKNOWN)) {
                     check(ObservationRecord.fromRuntime("OWNERSHIP_RELEASED", "SUCCESS", "RELEASED", scope,
-                        emptyMap(), false, null, businessId = "business",
+                        emptyMap(), ObservationNature.NORMAL, null, businessId = "business",
                         roundOutcome = if (phase == ObservationCyclePhase.DEFERRED) "DEFERRED" else null),
                         ObservationNature.NORMAL, result, ObservationLevel.INFO)
                 }
@@ -600,7 +607,7 @@ class ObservationTest {
                     // Independent source identities avoid cross-case incident association.
                     val scope = owner.copy(runId = "run-${index + 1}", generation = index + 1L)
                     val record = ObservationRecord.fromRuntime(item.kind, item.outcome, null,
-                        scope, platform, item.fault, null)
+                        scope, platform, if (item.fault) ObservationNature.FAULT else ObservationNature.NORMAL, null)
                     val accepted = observation.submit(record) as ObservationSubmission.Accepted
                     val event = observation.recent().single { it.eventId == accepted.eventId }
                     assertEquals(scope, event.correlation)
@@ -626,7 +633,7 @@ class ObservationTest {
         fun fact(kind: String, outcome: String = "SUCCESS", reason: String? = null,
                  owner: ObservationCorrelation = action, waitObject: String? = null,
                  limit: Long? = null, round: String? = null, childResult: String? = null) =
-            ObservationRecord.fromRuntime(kind, outcome, reason, owner, emptyMap(), false, null,
+            ObservationRecord.fromRuntime(kind, outcome, reason, owner, emptyMap(), ObservationNature.NORMAL, null,
                 businessId = "dynamic-browsing", roundOutcome = round, childResultStatus = childResult,
                 waitObject = waitObject, waitLimitMs = limit)
         try {
@@ -679,7 +686,7 @@ class ObservationTest {
                 assertTrue(fact("WAIT_STARTED", "UNKNOWN", "REQUESTED", leaf, "AI_GENERATION", 9000).attributes.isEmpty())
                 assertTrue(fact("ACTION_REQUESTED", owner = action.copy(transactionId = null)).attributes.isEmpty())
                 val partial = ObservationRecord.fromRuntime("ACTION_RESULT", "UNKNOWN", null,
-                    action, emptyMap(), false, "UNKNOWN", generatedGestureStart = 20f to 30f)
+                    action, emptyMap(), ObservationNature.NORMAL, "UNKNOWN", generatedGestureStart = 20f to 30f)
                 assertEquals("20.0,30.0", partial.attributes["generated_gesture_start_px"])
                 assertNull(partial.attributes["generated_gesture_end_px"])
                 assertNull(partial.attributes["generated_gesture_dx_px"])
@@ -1370,8 +1377,8 @@ class ObservationTest {
             ObservationRecord.fromInput("private-messages/7/" + "a".repeat(64) + "/" + "b".repeat(64),
                 "input-1", 6, 3, 2, true, status, fault)
         fun runtime(kind: String, owner: ObservationCorrelation, reason: String? = "SOURCE_ISSUE",
-                    fault: Boolean = false, gestureStatus: String? = null) =
-            ObservationRecord.fromRuntime(kind, "UNKNOWN", reason, owner, emptyMap(), fault, gestureStatus)
+                    nature: ObservationNature = ObservationNature.ANOMALY, gestureStatus: String? = null) =
+            ObservationRecord.fromRuntime(kind, "UNKNOWN", reason, owner, emptyMap(), nature, gestureStatus)
         val ocr = ObservationRecord(ObservationLevel.WARN, "ocr.host", "OCR_CLIENT_REQUEST_FINISHED",
             ObservationResult.FAILURE, reason = "BIND_REJECTED", correlation = scope,
             nonFaultNature = ObservationNature.ANOMALY, nonSensitiveContentConfirmed = true)
@@ -1392,11 +1399,11 @@ class ObservationTest {
             runtime("PAGE_ISSUE", empty.copy(taskId = "task-1")) to true,
             runtime("PAGE_ISSUE", empty.copy(pageIdentity = "page-3")) to true,
             runtime("PAGE_ISSUE", empty.copy(windowIdentity = "window-3")) to false,
-            runtime("PAGE_ISSUE", scope, "BEFORE_INPUT_UNAVAILABLE") to false,
+            runtime("PAGE_ISSUE", scope, "BEFORE_INPUT_UNAVAILABLE", ObservationNature.NORMAL) to false,
             runtime("ACTION_RESULT", scope, gestureStatus = "FAILED") to true,
             runtime("ACTION_RESULT", empty, gestureStatus = "FAILED") to false,
-            runtime("PAGE_ISSUE", scope, fault = true) to false,
-            runtime("ADMISSION", scope, fault = true) to false,
+            runtime("PAGE_ISSUE", scope, nature = ObservationNature.FAULT) to false,
+            runtime("ADMISSION", scope, nature = ObservationNature.FAULT) to false,
             ocr.copy(component = "ai.generation") to false
         )
         for ((fact, expected) in cases) {
@@ -1775,7 +1782,7 @@ class ObservationTest {
         val facts = listOf(access, ai, inputStart, inputProgress, inputEnd, message, ui, lifecycle, floating)
         try {
             val admission = observation.submit(ObservationRecord.fromRuntime("ADMISSION", "SUCCESS",
-                null, owner, emptyMap(), false, null, businessId = "private-messages"), runtimeHandoff = true)
+                null, owner, emptyMap(), ObservationNature.NORMAL, null, businessId = "private-messages"), runtimeHandoff = true)
                 as ObservationSubmission.Accepted
             assertNull(admission.association.get(5, TimeUnit.SECONDS).rejection)
             val first = access.copy(attributes = object : Map<String, String> by access.attributes {
@@ -1845,8 +1852,8 @@ class ObservationTest {
         val request = leaf.copy(requestId = "wait-1")
         fun fact(kind: String, owner: ObservationCorrelation, outcome: String = "SUCCESS",
                  reason: String? = null, fields: Map<String, String> = emptyMap(),
-                 waitObject: String? = null) = ObservationRecord.fromRuntime(
-            kind, outcome, reason, owner, fields, false, null, waitObject = waitObject)
+                 waitObject: String? = null, nature: ObservationNature = ObservationNature.NORMAL) = ObservationRecord.fromRuntime(
+            kind, outcome, reason, owner, fields, nature, null, waitObject = waitObject)
         fun handoff(record: ObservationRecord) = pipeline.submit(record, runtimeHandoff = true)
         fun validated(receipt: ObservationSubmission.Accepted) {
             assertNull(receipt.association.get(5, TimeUnit.SECONDS).rejection)
@@ -1879,7 +1886,7 @@ class ObservationTest {
             val ended = handoff(fact("WAIT_ENDED", request, reason = "RESULT_RECEIVED"))
             assertEquals(ObservationRejectReason.QUEUE_FULL, (ended as ObservationSubmission.Rejected).reason)
             val unknown = handoff(fact("UNKNOWN_EVENT", leaf, "UNKNOWN", "INVALIDATION_ONLY",
-                mapOf("event_origin" to "UNKNOWN"))) as ObservationSubmission.Accepted
+                mapOf("event_origin" to "UNKNOWN"), nature = ObservationNature.UNKNOWN)) as ObservationSubmission.Accepted
             assertEquals(3, pipeline.stats().queueDepth)
             assertEquals(1L, pipeline.stats().queueDrops)
             assertEquals(4, pipeline.stats().eventQueueCapacity)
@@ -1897,7 +1904,7 @@ class ObservationTest {
             assertEquals(ObservationRejectReason.SENSITIVE_INPUT,
                 (unsafeWait as ObservationSubmission.Rejected).reason)
             val noUnsafeContext = handoff(fact("UNKNOWN_EVENT", leaf, "UNKNOWN", "INVALIDATION_ONLY",
-                mapOf("event_origin" to "UNKNOWN"))) as ObservationSubmission.Accepted
+                mapOf("event_origin" to "UNKNOWN"), nature = ObservationNature.UNKNOWN)) as ObservationSubmission.Accepted
             validated(noUnsafeContext)
             assertNull(pipeline.recent(0, 256).single { it.eventId == noUnsafeContext.eventId }
                 .attributes["observed_object"])
@@ -1933,7 +1940,7 @@ class ObservationTest {
             true, false, emptyList(), false, false, true, false, false, false, false,
             null, null, null, null, text = "live target")
         val ordinary = ObservationRecord.fromRuntime("EXECUTION_STARTED", "UNKNOWN",
-            "DRIVER_INVOCATION_STARTED", scope, mapOf("window_revision" to "1"), false, null)
+            "DRIVER_INVOCATION_STARTED", scope, mapOf("window_revision" to "1"), ObservationNature.NORMAL, null)
         val fields = ordinary.attributes
         val stalled = ordinary.copy(attributes = object : Map<String, String> by fields {
             override val entries: Set<Map.Entry<String, String>>
@@ -1959,7 +1966,7 @@ class ObservationTest {
             val waiting = observation.submit(stalled, runtimeHandoff = true) as ObservationSubmission.Accepted
             assertTrue("Existing writer must reach actual validation", entered.await(5, TimeUnit.SECONDS))
             val trigger = ObservationRecord.fromRuntime("PAGE_ISSUE", "UNKNOWN", "SCROLL_NO_PROGRESS",
-                scope, mapOf("message_body" to "synthetic-private-value"), false, null)
+                scope, mapOf("message_body" to "synthetic-private-value"), ObservationNature.ANOMALY, null)
             assertEquals(ObservationNature.ANOMALY, trigger.nature)
             val parent = observation.submit(trigger, occurredAtNanos = System.nanoTime(),
                 runtimeHandoff = true) as ObservationSubmission.Accepted
@@ -2011,7 +2018,7 @@ class ObservationTest {
         val scope = ObservationCorrelation(runId = "run-1", generation = 1,
             pageIdentity = "page-1", windowIdentity = "window-3")
         val valid = ObservationRecord.fromRuntime("PAGE_SNAPSHOT", "SUCCESS", null, scope,
-            mapOf("window_revision" to "1"), false, null)
+            mapOf("window_revision" to "1"), ObservationNature.NORMAL, null)
         fun node(): com.freedom.observation.api.ObservationFaultNode {
             reads.incrementAndGet()
             return com.freedom.observation.api.ObservationFaultNode(
@@ -3842,12 +3849,12 @@ class ObservationTest {
                         correlation = correlation, attributes = attributes, cycle = cycle,
                         nonSensitiveContentConfirmed = true)
                 val start = ObservationRecord.fromRuntime("ACTION_REQUESTED", "SUCCESS", null,
-                    action, scope, false, null, businessId = "dynamic-browsing",
+                    action, scope, ObservationNature.NORMAL, null, businessId = "dynamic-browsing",
                     gestureKind = "HORIZONTAL_PAGING", gestureDirection = "LEFT",
                     gestureBounds = com.freedom.observation.api.ObservationFaultBounds(0, 100, 1000, 1800),
                     gestureDurationMs = 300)
                 val end = ObservationRecord.fromRuntime("ACTION_RESULT", "SUCCESS", "COMPLETED",
-                    action, scope, false, "COMPLETED", businessId = "dynamic-browsing",
+                    action, scope, ObservationNature.NORMAL, "COMPLETED", businessId = "dynamic-browsing",
                     gestureKind = "HORIZONTAL_PAGING", gestureDirection = "LEFT",
                     gestureBounds = com.freedom.observation.api.ObservationFaultBounds(0, 100, 1000, 1800),
                     gestureDurationMs = 300, gestureReason = "completed",
@@ -3865,12 +3872,12 @@ class ObservationTest {
                     faultClass = ObservationFailureClass.UNKNOWN,
                     attributes = end.attributes + ("scene_state" to "REQUESTED")), submitting = true))
                 val admission = ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null,
-                    leaf, emptyMap(), false, null, businessId = "dynamic-browsing")
+                    leaf, emptyMap(), ObservationNature.NORMAL, null, businessId = "dynamic-browsing")
                 assertEquals(cycle.copy(phase = ObservationCyclePhase.START), admission.cycle)
                 assertTrue(pipeline.submit(admission) is ObservationSubmission.Accepted)
                 assertTrue(pipeline.submit(start) is ObservationSubmission.Accepted)
                 val waiting = ObservationRecord.fromRuntime("ACTION_RECEIPT_WAIT_STARTED", "SUCCESS", null,
-                    action, scope, false, null, businessId = "dynamic-browsing", waitLimitMs = 3000)
+                    action, scope, ObservationNature.NORMAL, null, businessId = "dynamic-browsing", waitLimitMs = 3000)
                 assertEquals(scope + mapOf("wait_phase" to "CHANGED", "wait_stage" to "PLATFORM_CALLBACK_WAIT",
                     "wait_limit_ms" to "3000"), waiting.attributes)
                 assertTrue(pipeline.submit(waiting) is ObservationSubmission.Accepted)

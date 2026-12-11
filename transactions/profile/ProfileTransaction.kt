@@ -288,7 +288,7 @@ internal class ProfileTransaction(
                     val source = nav.readExistingOrFresh(auth, origin) ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     val target = avatar(source)
                     if (target == null) {
-                        runtime.reportPageFact(auth, "PROFILE_AVATAR_UNAVAILABLE", faultConfirmed = false)
+                        runtime.reportPageFact(auth, "PROFILE_AVATAR_UNAVAILABLE", RuntimeFactNature.NORMAL)
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
                         val status = nav.tap(auth, source, target, entry) { fresh ->
@@ -306,7 +306,7 @@ internal class ProfileTransaction(
                     } ?: return ProfileResult(ProfileOutcome.RETRYABLE)
                     if (origin(current)) {
                         if (entry.status == GestureStatus.COMPLETED)
-                            runtime.reportPageFact(auth, "PROFILE_ENTRY_NO_PROGRESS", faultConfirmed = true)
+                            runtime.reportPageFact(auth, "PROFILE_ENTRY_NO_PROGRESS", RuntimeFactNature.FAULT)
                         readout = ProfileResult(ProfileOutcome.MISSING)
                     } else {
                         profileWindow = current.window.windowId
@@ -317,7 +317,7 @@ internal class ProfileTransaction(
                         if (found.value == null && !found.conflict && !scroll.submitted) {
                             val viewport = profileViewport(surface)
                             if (viewport == null) {
-                                runtime.reportPageFact(auth, "PROFILE_VIEWPORT_UNAVAILABLE", faultConfirmed = false)
+                                runtime.reportPageFact(auth, "PROFILE_VIEWPORT_UNAVAILABLE", RuntimeFactNature.ANOMALY)
                             } else {
                                 val status = nav.swipeUp(auth, current, viewport, scroll) { fresh ->
                                     if (fresh.window.windowId != current.window.windowId || origin(fresh)) null
@@ -382,7 +382,8 @@ internal class ProfileTransaction(
             }
             val result = checkNotNull(resultFor(auth))
             if (result.outcome in setOf(ProfileOutcome.CONFLICT, ProfileOutcome.MISSING))
-                runCatching { runtime.reportPageFact(auth, "PROFILE_ID_" + result.outcome.name, faultConfirmed = false) }
+                runCatching { runtime.reportPageFact(auth, "PROFILE_ID_" + result.outcome.name,
+                    if (result.outcome == ProfileOutcome.MISSING) RuntimeFactNature.NORMAL else RuntimeFactNature.ANOMALY) }
             val returned = nav.returnTo(
                 auth, ReturnSource.PROFILE, back,
                 { it.window.windowId == profileWindow && profileSurface(it, requireText = false) != null }, origin
@@ -394,7 +395,7 @@ internal class ProfileTransaction(
             Thread.currentThread().interrupt()
             return ProfileResult(ProfileOutcome.CANCELLED)
         } catch (_: RuntimeException) {
-            runCatching { runtime.reportPageFact(auth, "PROFILE_EXECUTION_EXCEPTION", faultConfirmed = true) }
+            runCatching { runtime.reportPageFact(auth, "PROFILE_EXECUTION_EXCEPTION", RuntimeFactNature.FAULT) }
             return ProfileResult(ProfileOutcome.RETRYABLE)
         } finally {
             busy.set(false)

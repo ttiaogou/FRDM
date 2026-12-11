@@ -6,6 +6,7 @@ import com.freedom.accessibility.api.ScreenBounds
 import com.freedom.accessibility.api.WindowSnapshot
 import com.freedom.runtime.api.PageSnapshot
 import com.freedom.runtime.api.RuntimeGeneration
+import com.freedom.runtime.api.RuntimeFactNature
 import com.freedom.runtime.api.PublicRuntime
 import com.freedom.accessibility.api.AccessibilityReadResult
 import com.freedom.runtime.api.OperationLease
@@ -238,7 +239,7 @@ class NearbyPageTest {
                     ActionResult.Submitted(request.id)
                 }
                 "reportPageFact" -> {
-                    check(args[0] === lease && args[2] == false)
+                    check(args[0] === lease && args[2] == RuntimeFactNature.ANOMALY)
                     facts += args[1] as String
                     Unit
                 }
@@ -431,7 +432,7 @@ class NearbyPageTest {
                 "refreshPage" -> AccessibilityReadResult.Success(snapshot)
                 "gestureCoordinates" -> GestureCoordinateContext(0, 720, 1600, 1f, 0)
                 "reportPageFact" -> {
-                    check(args[0] === lease && args[2] == false)
+                    check(args[0] === lease && args[2] == RuntimeFactNature.ANOMALY)
                     endingFacts++
                     Unit
                 }

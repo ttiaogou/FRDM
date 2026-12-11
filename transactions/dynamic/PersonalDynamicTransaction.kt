@@ -176,7 +176,7 @@ internal class PersonalDynamicTransaction(
                 val status = entry.status ?: GestureStatus.UNKNOWN
                 failureReason = "PERSONAL_DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
                 runtime.reportPageFact(auth, "PERSONAL_DYNAMIC_ENTRY_NO_PROGRESS",
-                    faultConfirmed = status == GestureStatus.COMPLETED)
+                    if (status == GestureStatus.COMPLETED) RuntimeFactNature.FAULT else RuntimeFactNature.ANOMALY)
                 ending = true
                 finish(auth)
                 return

@@ -235,6 +235,9 @@ enum class RuntimeFactKind {
 
 enum class RuntimeFactOutcome { SUCCESS, FAILURE, CANCELLED, UNKNOWN }
 
+/** Source-owned event nature; independent of the operation outcome. */
+enum class RuntimeFactNature { NORMAL, UNKNOWN, ANOMALY, FAULT }
+
 /** The business reports its own round result; a plain release does not imply completion. */
 enum class RuntimeRoundOutcome { COMPLETE, DEFERRED }
 
@@ -258,8 +261,8 @@ data class RuntimeFact(
     val obstruction: WindowObstruction? = null,
     val parentTransactionId: String? = null,
     val childResultStatus: ChildResult.Status? = null,
-    /** A responsibility owner explicitly confirmed a fault, independent of the outcome. */
-    val faultConfirmed: Boolean = false,
+    /** The responsibility owner's event classification, independent of the outcome. */
+    val nature: RuntimeFactNature = RuntimeFactNature.NORMAL,
     /** The detached result of a completed normal read; never a new query capability. */
     val pageSnapshot: PageSnapshot? = null,
     val waitRequestId: String? = null,
@@ -279,7 +282,9 @@ data class RuntimeFact(
     /** Actual read limitation stage and its runtime read boundary, not inferred causes. */
     val queryStage: String? = null,
     val pageReadBoundary: String? = null
-)
+) {
+    val faultConfirmed: Boolean get() = nature == RuntimeFactNature.FAULT
+}
 
 /** User-facing run intent only. No business registration or action authority. */
 interface RuntimeControl {
@@ -371,7 +376,7 @@ interface PublicRuntime : PageAccess {
     fun reportPageFact(
         authorization: OperationAuthorization,
         reason: String,
-        faultConfirmed: Boolean
+        nature: RuntimeFactNature
     )
 
     /** Source-owned waiting facts only. Suppliers describe already obtained facts,

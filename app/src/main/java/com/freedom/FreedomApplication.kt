@@ -48,6 +48,7 @@ import com.freedom.ui.floating.FloatingRunFeedback
 import com.freedom.ui.floating.FloatingFactScope
 import com.freedom.ui.floating.SourceEventNature
 import com.freedom.observation.event.ObservationRecord
+import com.freedom.observation.event.ObservationNature
 import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrManagement
 import com.freedom.ocr.OcrDiagnosticEvent
@@ -322,8 +323,7 @@ class FreedomApplication : Application() {
                 .toObservationScene(null)
         }
         runtimeImpl.installObservationSink { fact ->
-            val nonFaultNature = runtimeNonFaultNature(fact)
-            publishRuntimeVisual(fact, sourceNature(fact.faultConfirmed, nonFaultNature))
+            publishRuntimeVisual(fact, SourceEventNature.valueOf(fact.nature.name))
             val source = observation ?: return@installObservationSink
             val occurredAt = System.nanoTime()
             val attributes = mutableMapOf<String, String>()
@@ -365,7 +365,7 @@ class FreedomApplication : Application() {
                     windowIdentity = fact.windowId?.let { "window-" + it }
                 ),
                 attributes = attributes,
-                faultConfirmed = fact.faultConfirmed, gestureStatus = fact.gestureStatus?.name,
+                nature = ObservationNature.valueOf(fact.nature.name), gestureStatus = fact.gestureStatus?.name,
                 businessId = fact.businessId, roundOutcome = fact.roundOutcome?.name,
                 childResultStatus = fact.childResultStatus?.name,
                 waitObject = fact.waitObject, waitLimitMs = fact.waitLimitMs,
@@ -528,23 +528,6 @@ private fun AccessibilityFaultScreenshot.toObservationScene(
 
 private fun sourceNature(faultConfirmed: Boolean, nonFaultNature: SourceEventNature?): SourceEventNature =
     if (faultConfirmed) SourceEventNature.FAULT else nonFaultNature ?: SourceEventNature.NORMAL
-
-// The existing source classifications are shared by presentation and observation conversion.
-private fun runtimeNonFaultNature(fact: RuntimeFact): SourceEventNature? =
-    when {
-        fact.kind == RuntimeFactKind.PAGE_ISSUE && fact.reason in setOf(
-            "GREETINGS_ROUND_CAPACITY", "PROFILE_ID_MISSING", "PROFILE_AVATAR_UNAVAILABLE",
-            "SCROLL_REGION_UNAVAILABLE", "SCROLL_CAPABILITY_UNCONFIRMED",
-            "SELECTED_ROW_NOT_ACTIONABLE", "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE",
-            "CONVERSATION_CHANGED", "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE",
-            "DYNAMIC_OCR_REQUEST_CANCELLED"
-        ) -> SourceEventNature.NORMAL // explicit deferral, safety refusal or cancellation
-        fact.kind == RuntimeFactKind.ACTION_RESULT &&
-            fact.gestureStatus == com.freedom.gesture.api.GestureStatus.FAILED -> SourceEventNature.ANOMALY
-        fact.kind == RuntimeFactKind.UNKNOWN_EVENT -> SourceEventNature.UNKNOWN
-        fact.kind == RuntimeFactKind.PAGE_ISSUE -> SourceEventNature.ANOMALY
-        else -> null
-    }
 
 private fun inputNonFaultNature(status: InputStatus?): SourceEventNature? = when (status) {
     InputStatus.PARTIAL, InputStatus.CONTENT_CONFLICT -> SourceEventNature.ANOMALY

@@ -13,6 +13,7 @@ import com.freedom.reading.ImageDirection
 import com.freedom.reading.ReadingContent
 import com.freedom.reading.ReadingPolicy
 import com.freedom.reading.TimedSwipe
+import com.freedom.runtime.api.RuntimeFactNature
 import com.freedom.runtime.api.ActionResult
 import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.ChildResult
@@ -140,7 +141,7 @@ internal class DynamicReadingTransaction(
                             else -> "DYNAMIC_ENTRY_${status.name}_NO_PROGRESS"
                         }
                         if (regions?.isNotEmpty() == true) runtime.reportPageFact(auth, "DYNAMIC_ENTRY_NO_PROGRESS",
-                            faultConfirmed = status == GestureStatus.COMPLETED)
+                            if (status == GestureStatus.COMPLETED) RuntimeFactNature.FAULT else RuntimeFactNature.ANOMALY)
                         pending = null
                         returnRequested = true
                     }
@@ -179,7 +180,7 @@ internal class DynamicReadingTransaction(
                                     surface.position == p.before?.position
                                 else surface.progress == p.before?.progress
                                 if (unchanged) runtime.reportPageFact(auth,
-                                    "DYNAMIC_${p.kind.name}_NO_PROGRESS", faultConfirmed = true)
+                                    "DYNAMIC_${p.kind.name}_NO_PROGRESS", RuntimeFactNature.FAULT)
                             }
                         }
                         // A changed image outside the intended adjacent turn is not a
@@ -213,7 +214,7 @@ internal class DynamicReadingTransaction(
                             p.commentSourceWindow = null
                         if (status != GestureStatus.NOT_DISPATCHED && !stable(p, page)) return 500L
                         if (status == GestureStatus.COMPLETED && p.commentSourceWindow != null)
-                            runtime.reportPageFact(auth, "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS", faultConfirmed = true)
+                            runtime.reportPageFact(auth, "DYNAMIC_COMMENT_ENTRY_NO_PROGRESS", RuntimeFactNature.FAULT)
                         pending = null
                         returnRequested = true
                     }
@@ -330,7 +331,8 @@ internal class DynamicReadingTransaction(
 
     private fun plan(auth: ChildAuthorization, page: PageSnapshot, surface: ReadingSurface): Boolean {
         val (body, comments) = text.count(auth, page, surface.body, surface.comments) { reason ->
-            runtime.reportPageFact(auth, reason, faultConfirmed = false)
+            runtime.reportPageFact(auth, reason,
+                if (reason == "DYNAMIC_OCR_REQUEST_CANCELLED") RuntimeFactNature.NORMAL else RuntimeFactNature.ANOMALY)
         }
         if (!active(auth)) return false
         // The approved reading interval starts after content preparation, not before OCR.
@@ -425,7 +427,7 @@ internal class DynamicReadingTransaction(
     }
 
     private fun pageUnconfirmed(auth: ChildAuthorization, code: String): Long? {
-        runtime.reportPageFact(auth, code, faultConfirmed = false)
+        runtime.reportPageFact(auth, code, RuntimeFactNature.ANOMALY)
         return null
     }
 

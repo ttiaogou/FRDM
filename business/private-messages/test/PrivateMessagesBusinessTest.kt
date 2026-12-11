@@ -567,7 +567,7 @@ class PrivateMessagesBusinessTest {
         assertTrue(pending.check(first) is Decision.Wait)
         assertTrue(pending.check(inbox(row(200), version = 2, time = 1600)) is Decision.Wait)
         assertTrue(pending.check(inbox(row(200), version = 2, time = 2400)) is Decision.Wait)
-        assertEquals(Decision.Deferred("SCROLL_NO_PROGRESS"),
+        assertEquals(Decision.Deferred("SCROLL_NO_PROGRESS", RuntimeFactNature.ANOMALY),
             pending.check(inbox(row(200), version = 3, time = 2400)))
         assertNull(pending.check(inbox(row(200, "已变化"), version = 4, time = 3000)))
         assertNull(pending.check(inbox(row(200), version = 4, time = 3000, forward = false)))
@@ -579,7 +579,8 @@ class PrivateMessagesBusinessTest {
             val pending = PrivateMessagesBusiness.Pending(1, "scroll", first.position, VerticalSwipeDirection.UP)
             pending.status = status
             assertTrue(pending.check(inbox(row(200), version = 2, time = 1600)) is Decision.Wait)
-            assertEquals(Decision.Deferred("SCROLL_NO_PROGRESS", faultConfirmed = status == GestureStatus.COMPLETED),
+            assertEquals(Decision.Deferred("SCROLL_NO_PROGRESS",
+                nature = if (status == GestureStatus.COMPLETED) RuntimeFactNature.FAULT else RuntimeFactNature.ANOMALY),
                 pending.check(inbox(row(200), version = 3, time = 2400)))
         }
         val completed = PrivateMessagesBusiness.Pending(1, "scroll", first.position, VerticalSwipeDirection.UP)

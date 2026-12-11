@@ -169,7 +169,7 @@ class PublicRuntimeImpl(
         roundOutcome: RuntimeRoundOutcome? = null,
         obstruction: WindowObstruction? = null,
         childResultStatus: ChildResult.Status? = null,
-        faultConfirmed: Boolean = false,
+        nature: RuntimeFactNature = RuntimeFactNature.NORMAL,
         waitRequestId: String? = null,
         waitObject: String? = null,
         waitLimitMs: Long? = null,
@@ -192,7 +192,7 @@ class PublicRuntimeImpl(
                     it.connectionGeneration == unknownEvent.connectionGeneration &&
                         it.configurationGeneration == unknownEvent.configurationGeneration
                 }
-                faultConfirmed -> fallback
+                nature == RuntimeFactNature.FAULT -> fallback
                 else -> null
             }
             val exactPage = evidence?.takeIf { value ->
@@ -201,7 +201,7 @@ class PublicRuntimeImpl(
                     value.configurationGeneration == scope.configurationGeneration &&
                     value.windowRevision == scope.windowRevision
             }?.version
-            val context = if (faultConfirmed || unknownEvent != null) AccessibilityFaultContext(
+            val context = if (nature == RuntimeFactNature.FAULT || unknownEvent != null) AccessibilityFaultContext(
                 scope, evidence?.window?.takeIf { window ->
                     scope != null && scope.target?.packageName == window.packageName &&
                         evidence.connectionGeneration == scope.connectionGeneration &&
@@ -234,7 +234,7 @@ class PublicRuntimeImpl(
                     (owner as? ChildAuthorization)?.parentToken?.takeIf {
                         kind in setOf(RuntimeFactKind.CHILD_AUTHORIZED, RuntimeFactKind.CHILD_RESULT_CONSUMED,
                             RuntimeFactKind.CHILD_RESULT_REJECTED)
-                    }?.let(::diagnosticId), childResultStatus, faultConfirmed,
+                    }?.let(::diagnosticId), childResultStatus, nature,
                     evidence.takeIf { kind == RuntimeFactKind.PAGE_SNAPSHOT || unknownEvent != null ||
                         (context != null && exactPage == it?.version) },
                     waitRequestId = waitRequestId, waitObject = waitObject, waitLimitMs = waitLimitMs,
@@ -277,7 +277,7 @@ class PublicRuntimeImpl(
     override fun reportPageFact(
         authorization: OperationAuthorization,
         reason: String,
-        faultConfirmed: Boolean
+        nature: RuntimeFactNature
     ) {
         if (observationSink == null || !reason.matches(Regex("[A-Z][A-Z0-9_]{0,95}"))) return
         synchronized(lock) {
@@ -290,10 +290,10 @@ class PublicRuntimeImpl(
             // another transaction's current page.
             val evidence = currentEvidenceLocked()?.takeIf { currentAuthorizationLocked() === authorization }
             factLocked(
-                if (faultConfirmed) RuntimeFactKind.PAGE_FAULT else RuntimeFactKind.PAGE_ISSUE,
-                if (faultConfirmed) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN,
+                if (nature == RuntimeFactNature.FAULT) RuntimeFactKind.PAGE_FAULT else RuntimeFactKind.PAGE_ISSUE,
+                if (nature == RuntimeFactNature.FAULT) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN,
                 reason, evidence = evidence, owner = authorization,
-                faultConfirmed = faultConfirmed
+                nature = nature
             )
         }
     }
@@ -338,8 +338,14 @@ class PublicRuntimeImpl(
     ) = factLocked(
         kind, outcome, reason, action.page, action.authorization, action.taskId,
         action.request.id, action.authorization.generation.value,
-        obstruction = obstruction, faultConfirmed = faultConfirmed, waitLimitMs = waitLimitMs,
-        gestureRequest = action.request, gestureResult = gestureResult
+        obstruction = obstruction,
+        nature = when {
+            faultConfirmed -> RuntimeFactNature.FAULT
+            kind == RuntimeFactKind.ACTION_RESULT && gestureResult?.status == GestureStatus.FAILED ->
+                RuntimeFactNature.ANOMALY
+            else -> RuntimeFactNature.NORMAL
+        },
+        waitLimitMs = waitLimitMs, gestureRequest = action.request, gestureResult = gestureResult
     )
 
     private fun rejectAdmission(
@@ -693,7 +699,7 @@ class PublicRuntimeImpl(
                             factLocked(
                                 RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
                                 "BUSINESS_STEP_INTERRUPTED", owner = invocationOwner ?: issued,
-                                faultConfirmed = true
+                                nature = RuntimeFactNature.FAULT
                             )
                             RuntimeFactOutcome.FAILURE
                         }
@@ -703,7 +709,7 @@ class PublicRuntimeImpl(
                         if (currentRun(expected) && lease === issued) {
                             factLocked(
                                 RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
-                                "BUSINESS_STEP_FAILED", owner = issued, faultConfirmed = true
+                                "BUSINESS_STEP_FAILED", owner = issued, nature = RuntimeFactNature.FAULT
                             )
                         }
                     }
@@ -804,7 +810,7 @@ class PublicRuntimeImpl(
                         factLocked(RuntimeFactKind.UNKNOWN_EVENT, RuntimeFactOutcome.UNKNOWN,
                             unknownReason, owner = owner, taskId = owner?.rootTaskId,
                             actionId = pendingAction?.takeIf { it.authorization === owner }?.request?.id,
-                            evidence = page, unknownEvent = event)
+                            evidence = page, unknownEvent = event, nature = RuntimeFactNature.UNKNOWN)
                     }
                     if (revision != null && previous != null &&
                         previous.connectionGeneration == event.connectionGeneration &&
@@ -1273,7 +1279,7 @@ class PublicRuntimeImpl(
                 if (callbackFailed) {
                     factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
                         stage, evidence = evidence, owner = null, taskId = null,
-                        faultConfirmed = true)
+                        nature = RuntimeFactNature.FAULT)
                 } else {
                     factLocked(RuntimeFactKind.ADMISSION, RuntimeFactOutcome.UNKNOWN,
                         stage, evidence = evidence, owner = null, taskId = null)
@@ -1322,7 +1328,7 @@ class PublicRuntimeImpl(
                 synchronized(lock) {
                     factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
                         "ROUND_OUTCOME_CALLBACK_FAILED", evidence = evidence, owner = owner,
-                        faultConfirmed = true)
+                        nature = RuntimeFactNature.FAULT)
                 }
             }.getOrNull()
         } else null
@@ -1414,7 +1420,7 @@ class PublicRuntimeImpl(
                 RuntimeFactKind.PAGE_UNAVAILABLE,
                 if (platformFault) RuntimeFactOutcome.FAILURE else RuntimeFactOutcome.UNKNOWN,
                 if (queryFault) "QUERY_SLOT_BLOCKED_AFTER_DEADLINE" else reason.name,
-                evidence = null, faultConfirmed = platformFault,
+                evidence = null, nature = if (platformFault) RuntimeFactNature.FAULT else RuntimeFactNature.NORMAL,
                 queryStage = queryStage, pageReadBoundary = pageReadBoundary
             )
             if (repeated) return
@@ -1451,7 +1457,7 @@ class PublicRuntimeImpl(
                 synchronized(lock) {
                     factLocked(RuntimeFactKind.CALLBACK_FAILED, RuntimeFactOutcome.FAILURE,
                         "ADMISSION_CALLBACK_FAILED", evidence = currentPage, owner = null, taskId = null,
-                        faultConfirmed = true)
+                        nature = RuntimeFactNature.FAULT)
                 }
                 return rejectAdmission(Admission.Reason.CALLBACK_FAILED, currentPage)
             }
@@ -1575,7 +1581,7 @@ class PublicRuntimeImpl(
                 },
                 reason = if (consumed) result.reason ?: result.status.name else "PARENT_CONSUMER_FAILED",
                 owner = child, childResultStatus = result.status,
-                faultConfirmed = !consumed
+                nature = if (consumed) RuntimeFactNature.NORMAL else RuntimeFactNature.FAULT
             )
             val textBefore = needsPageTextLocked()
             if (consumed) children.removeAt(children.lastIndex)
@@ -1951,7 +1957,7 @@ class PublicRuntimeImpl(
                     platform?.scope() == checkedStatus.scope() && validLocked(checkedStatus)
                 ) factLocked(RuntimeFactKind.PAGE_FAULT, RuntimeFactOutcome.FAILURE,
                     "EDITOR_QUERY_SLOT_BLOCKED_AFTER_DEADLINE", evidence = evidence,
-                    owner = authorization, faultConfirmed = true)
+                    owner = authorization, nature = RuntimeFactNature.FAULT)
             }
             // Keep the editor's existing business result; the extra fact is diagnostic only.
             return result.copy(queryBlockedScope = null)
@@ -2006,7 +2012,7 @@ class PublicRuntimeImpl(
                     ).joinToString("_")
                     // Associate the original proven request, never a later page or a copied capability.
                     factLocked(RuntimeFactKind.PAGE_ISSUE, RuntimeFactOutcome.UNKNOWN, reason,
-                        evidence = verifiedPage, owner = authorization)
+                        evidence = verifiedPage, owner = authorization, nature = RuntimeFactNature.ANOMALY)
                 }
             }
             return failure

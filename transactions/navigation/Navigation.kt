@@ -284,7 +284,7 @@ internal class Navigation(
             }
             if (index < 4) Thread.sleep(Random.nextLong(500, 701))
         }
-        if (active(auth)) runtime.reportPageFact(auth, lastReason, faultConfirmed = false)
+        if (active(auth)) runtime.reportPageFact(auth, lastReason, RuntimeFactNature.ANOMALY)
         return null
     }
 
@@ -401,7 +401,7 @@ internal class Navigation(
                 p.result.get(limitMs, TimeUnit.MILLISECONDS).also { received = it }
             } catch (_: TimeoutException) {
                 endReason = "ACTION_RECEIPT_TIMEOUT"
-                if (active(auth)) runtime.reportPageFact(auth, "ACTION_RECEIPT_TIMEOUT", faultConfirmed = true)
+                if (active(auth)) runtime.reportPageFact(auth, "ACTION_RECEIPT_TIMEOUT", RuntimeFactNature.FAULT)
                 GestureStatus.UNKNOWN
             } catch (interrupted: InterruptedException) {
                 endReason = "INTERRUPTED"
@@ -463,14 +463,14 @@ internal class Navigation(
                 completed
             }
             if (completedWithoutReturn)
-                runtime.reportPageFact(auth, "RETURN_NO_PROGRESS", faultConfirmed = true)
+                runtime.reportPageFact(auth, "RETURN_NO_PROGRESS", RuntimeFactNature.FAULT)
         }
         if (PageTree.read(page, requireText = false) == null) {
-            runtime.reportPageFact(auth, "RETURN_TREE_UNAVAILABLE", faultConfirmed = false)
+            runtime.reportPageFact(auth, "RETURN_TREE_UNAVAILABLE", RuntimeFactNature.ANOMALY)
             return null
         }
         val target = control(page) ?: run {
-            runtime.reportPageFact(auth, "RETURN_CONTROL_UNAVAILABLE", faultConfirmed = false)
+            runtime.reportPageFact(auth, "RETURN_CONTROL_UNAVAILABLE", RuntimeFactNature.ANOMALY)
             return null
         }
         val status = tap(auth, page, target, step) { fresh ->

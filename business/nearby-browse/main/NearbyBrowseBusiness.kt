@@ -8,6 +8,7 @@ import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.gesture.api.GestureStatus
+import com.freedom.runtime.api.RuntimeFactNature
 import com.freedom.runtime.api.ActionResult
 import com.freedom.runtime.api.ChildAuthorization
 import com.freedom.runtime.api.ChildResult
@@ -125,11 +126,11 @@ internal class NearbyBrowseBusiness(
             closing = null
             when {
                 status == GestureStatus.NOT_DISPATCHED ->
-                    runtime.reportPageFact(lease, "NEARBY_AD_CLOSE_NOT_DISPATCHED", faultConfirmed = false)
+                    runtime.reportPageFact(lease, "NEARBY_AD_CLOSE_NOT_DISPATCHED", RuntimeFactNature.ANOMALY)
                 ad != null && ad.bounds == null ->
-                    runtime.reportPageFact(lease, "NEARBY_AD_CLOSE_UNCONFIRMED", faultConfirmed = false)
+                    runtime.reportPageFact(lease, "NEARBY_AD_CLOSE_UNCONFIRMED", RuntimeFactNature.ANOMALY)
                 ad != null ->
-                    runtime.reportPageFact(lease, "NEARBY_AD_STILL_PRESENT_AFTER_CLOSE", faultConfirmed = false)
+                    runtime.reportPageFact(lease, "NEARBY_AD_STILL_PRESENT_AFTER_CLOSE", RuntimeFactNature.ANOMALY)
                 // The current complete page no longer contains the known component.
                 // Its observed absence is not a successful physical receipt.
                 else -> Unit

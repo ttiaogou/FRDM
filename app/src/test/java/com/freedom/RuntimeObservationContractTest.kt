@@ -208,7 +208,7 @@ class RuntimeObservationContractTest {
                     ObservationCorrelation(runId = "run-${fact.generation}",
                         generation = fact.generation, taskId = fact.taskId, transactionId = fact.transactionId),
                     fact.pageReadBoundary?.let { mapOf("page_read_boundary" to it) }.orEmpty(),
-                    fact.faultConfirmed, fact.gestureStatus?.name, queryStage = fact.queryStage)
+                    ObservationNature.valueOf(fact.nature.name), fact.gestureStatus?.name, queryStage = fact.queryStage)
                 mapped.add(record)
                 receipts.add(fact to observation.submit(record, runtimeHandoff = true))
             }
@@ -508,7 +508,7 @@ class RuntimeObservationContractTest {
                         taskId = fact.taskId, transactionId = fact.transactionId, requestId = fact.waitRequestId,
                         pageIdentity = fact.pageVersion?.let { "page-$it" },
                         windowIdentity = fact.windowId?.let { "window-$it" }),
-                    attributes, fact.faultConfirmed, fact.gestureStatus?.name,
+                    attributes, ObservationNature.valueOf(fact.nature.name), fact.gestureStatus?.name,
                     businessId = fact.businessId, roundOutcome = fact.roundOutcome?.name)
                 val reported = if (fact.kind == RuntimeFactKind.PAGE_ISSUE &&
                     fact.reason == "BEFORE_INPUT_UNAVAILABLE") {
@@ -544,7 +544,7 @@ class RuntimeObservationContractTest {
             }
         }))
         val reporter = Thread {
-            runtime.reportPageFact(checkNotNull(oldLease.get()), "BEFORE_INPUT_UNAVAILABLE", false)
+            runtime.reportPageFact(checkNotNull(oldLease.get()), "BEFORE_INPUT_UNAVAILABLE", RuntimeFactNature.NORMAL)
         }
         val restartEntered = CountDownLatch(1)
         val restarted = CountDownLatch(1)
@@ -600,6 +600,7 @@ class RuntimeObservationContractTest {
                 it.first.taskId == replacement.rootTaskId && it.first.outcome == RuntimeFactOutcome.SUCCESS }
             val execution = receipts.first { it.first.kind == RuntimeFactKind.EXECUTION_STARTED &&
                 it.first.taskId == replacement.rootTaskId }
+            assertEquals(RuntimeFactNature.NORMAL, report.first.nature)
             assertEquals(firstGeneration, report.first.generation)
             assertEquals(original.rootTaskId, report.first.taskId)
             assertEquals(admission.first.transactionId, execution.first.transactionId)
@@ -684,7 +685,7 @@ class RuntimeObservationContractTest {
                         transactionId = fact.transactionId, actionId = fact.actionId,
                         requestId = fact.waitRequestId, pageIdentity = fact.pageVersion?.let { "page-$it" },
                         windowIdentity = fact.windowId?.let { "window-$it" }),
-                    attributes, fact.faultConfirmed, fact.gestureStatus?.name,
+                    attributes, ObservationNature.valueOf(fact.nature.name), fact.gestureStatus?.name,
                     businessId = fact.businessId, roundOutcome = fact.roundOutcome?.name,
                     childResultStatus = fact.childResultStatus?.name, waitObject = fact.waitObject,
                     waitLimitMs = fact.waitLimitMs, gestureKind = fact.gestureKind,
@@ -1122,7 +1123,7 @@ class RuntimeObservationContractTest {
         try {
             assertValidated(observation.submit(ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null,
                 ObservationCorrelation(runId = "run-7", generation = 7, taskId = rootId, transactionId = leaf),
-                emptyMap(), false, null, businessId = "private-messages"), runtimeHandoff = true))
+                emptyMap(), ObservationNature.NORMAL, null, businessId = "private-messages"), runtimeHandoff = true))
             val completed = executor.submit<InputResult> {
                 (enter.invoke(input, "editor", "", text, null, started, progress, cancelled) as InputResult)
                     .also { result ->
@@ -1304,7 +1305,7 @@ class RuntimeObservationContractTest {
             val scope = "private-messages/7/$rootId/$leaf"
             assertValidated(probe.observation.submit(ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null,
                 ObservationCorrelation(runId = "run-7", generation = 7, taskId = rootId, transactionId = leaf),
-                emptyMap(), false, null, businessId = "private-messages"), runtimeHandoff = true))
+                emptyMap(), ObservationNature.NORMAL, null, businessId = "private-messages"), runtimeHandoff = true))
             fun request(id: String) = AiRequest(id, "task-$id", listOf(AiMessage(AiRole.USER, "今天开心吗")),
                 diagnosticScope = { scope }) { active.get() }
             val generated = probe.executor.submit<AiResult> { model.generate(request("success")) }
@@ -1444,7 +1445,7 @@ class RuntimeObservationContractTest {
                 assertValidated(probe.observation.submit(ObservationRecord.fromRuntime("ADMISSION", "SUCCESS", null,
                     ObservationCorrelation(runId = "run-"+parent.generation.value,
                         generation = parent.generation.value, taskId = parent.rootTaskId),
-                    emptyMap(), false, null, businessId = parent.businessId), runtimeHandoff = true))
+                    emptyMap(), ObservationNature.NORMAL, null, businessId = parent.businessId), runtimeHandoff = true))
                 val messageFacts = ConcurrentLinkedQueue<MessageFact>()
                 val consumed = ConcurrentLinkedQueue<Pair<ChildResult, MessageResult>>()
                 val writes = mutableListOf<String>()

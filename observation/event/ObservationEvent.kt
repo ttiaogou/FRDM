@@ -506,7 +506,7 @@ data class ObservationRecord(
             reason: String?,
             correlation: ObservationCorrelation,
             attributes: Map<String, String>,
-            faultConfirmed: Boolean,
+            nature: ObservationNature,
             gestureStatus: String?,
             businessId: String? = null,
             roundOutcome: String? = null,
@@ -596,7 +596,7 @@ data class ObservationRecord(
                         put("fault_series", "PAGE_SUPPLY")
                         put("fault_boundary", "SERIES_RECOVERED")
                     }
-                    "PAGE_UNAVAILABLE" -> if (faultConfirmed) put("fault_series", "PAGE_SUPPLY")
+                    "PAGE_UNAVAILABLE" -> if (nature == ObservationNature.FAULT) put("fault_series", "PAGE_SUPPLY")
                     "CHILD_RESULT_CONSUMED" -> put("fault_boundary", "TRANSACTION_ENDED")
                     "ACTION_CHANNEL_RELEASED" -> put("fault_boundary", "ACTION_ENDED")
                     "STOPPED" -> put("fault_boundary", "RUN_ENDED")
@@ -613,18 +613,8 @@ data class ObservationRecord(
                 reason = reason, correlation = correlation, attributes = fields,
                 stage = queryStage,
                 nonSensitiveContentConfirmed = true, cycle = cycle,
-                faultClass = ObservationFailureClass.UNKNOWN.takeIf { faultConfirmed },
-                nonFaultNature = when {
-                    kind == "PAGE_ISSUE" && reason in setOf(
-                        "GREETINGS_ROUND_CAPACITY", "PROFILE_ID_MISSING", "PROFILE_AVATAR_UNAVAILABLE",
-                        "SCROLL_REGION_UNAVAILABLE", "SCROLL_CAPABILITY_UNCONFIRMED",
-                        "SELECTED_ROW_NOT_ACTIONABLE", "BEFORE_INPUT_UNAVAILABLE", "BEFORE_SEND_UNAVAILABLE",
-                        "CONVERSATION_CHANGED", "COORDINATES_UNAVAILABLE", "FINAL_EVIDENCE_STALE",
-                        "DYNAMIC_OCR_REQUEST_CANCELLED"
-                    ) -> ObservationNature.NORMAL
-                    kind == "ACTION_RESULT" && gestureStatus == "FAILED" -> ObservationNature.ANOMALY
-                    else -> null
-                }
+                faultClass = ObservationFailureClass.UNKNOWN.takeIf { nature == ObservationNature.FAULT },
+                nonFaultNature = nature.takeUnless { it == ObservationNature.FAULT }
             )
         }
 
