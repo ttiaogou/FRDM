@@ -788,4 +788,37 @@ class RuntimePageObservationTest {
         }
     }
 
+
+    @Test fun runIndicatorUsesExistingForegroundProofWithoutBusinessAdmission() {
+        val source = Source()
+        source.state = source.state.copy(bound = false)
+        PublicRuntimeImpl(source).use { runtime ->
+            assertEquals(RunIndicator.STOPPED, runtime.runIndicator())
+            val before = source.activeWindowQueries.get()
+            repeat(100) { assertEquals(RunIndicator.STOPPED, runtime.runIndicator()) }
+            assertEquals(before, source.activeWindowQueries.get())
+            runtime.start()
+            assertEquals(RunIndicator.WAITING, runtime.runIndicator())
+            source.normalPartial = ReadRejection.BUDGET_NODES
+            source.state = source.state.copy(bound = true, connectionGeneration = 2)
+            await { runtime.runIndicator() == RunIndicator.READY }
+            assertEquals(Admission.Rejected(Admission.Reason.NO_PAGE), runtime.requestAdmission("none"))
+            assertEquals(RunIndicator.READY, runtime.runIndicator())
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1)
+            source.event(revision = source.state.windowRevision)
+            assertEquals(RunIndicator.READY, runtime.runIndicator())
+            source.failure = ReadRejection.NOT_TARGET
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1,
+                windowTopologyRevision = source.state.windowTopologyRevision + 1)
+            source.event(revision = source.state.windowRevision)
+            await { runtime.runIndicator() == RunIndicator.WAITING }
+            source.failure = null
+            source.state = source.state.copy(windowRevision = source.state.windowRevision + 1,
+                windowTopologyRevision = source.state.windowTopologyRevision + 1)
+            source.event(revision = source.state.windowRevision)
+            await { runtime.runIndicator() == RunIndicator.READY }
+            runtime.stop()
+            assertEquals(RunIndicator.STOPPED, runtime.runIndicator())
+        }
+    }
 }

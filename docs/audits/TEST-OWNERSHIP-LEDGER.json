@@ -238,6 +238,7 @@
       "suite": "com.freedom.runtime.RuntimePageObservationTest",
       "cases": [
         "sharedNodeEvidenceAndOwnedDistribution",
+        "runIndicatorUsesExistingForegroundProofWithoutBusinessAdmission",
         "failedReadInvalidatesOldPageAndRecoversFromEvent",
         "reconnectionReplacesSubscriptionAndRejectsOldLease",
         "faultEvidenceUsesReadOnlyPurposeAndPreservesPlatformFailureStage",

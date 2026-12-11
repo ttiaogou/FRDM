@@ -135,7 +135,7 @@ def execution_public_symbols(path, source):
         "runtime/api/RuntimeTypes.kt": {"RuntimeGeneration", "PageSnapshot", "RuntimeTransaction", "RuntimeBusiness",
             "Admission", "OperationAuthorization", "OperationLease", "ChildAuthorization", "ChildResult",
             "RuntimeActionReceipt", "ActionResult", "RuntimeEvent", "RuntimeFactKind", "RuntimeFactOutcome",
-            "RuntimeRoundOutcome", "RuntimeFact", "RuntimeControl", "PageEvidence",
+            "RuntimeRoundOutcome", "RuntimeFact", "RuntimeControl", "RunIndicator", "PageEvidence",
             "PageAccess", "EditorRuntime", "CaptureRuntime", "PublicRuntime"},
         "runtime/control/PublicRuntimeImpl.kt": {"PublicRuntimeImpl"},
         "ai/api/AiModelSystem.kt": {"AiReplyGenerator", "AiConfiguration", "AiModelSystem"},
@@ -733,7 +733,7 @@ def runtime_capability_boundary(root, paths):
     api_path = "runtime/api/RuntimeTypes.kt"
     api = code_without_comments((root / api_path).read_text(encoding="utf-8"))
     for contract, allowed in {
-        "RuntimeControl": {"start", "stop", "isRunning"},
+        "RuntimeControl": {"start", "stop", "isRunning", "runIndicator"},
         "PageEvidence": {"isPageCurrent"},
         "PageAccess": {"refreshPage", "isCurrent"},
         "EditorRuntime": {"operateEditor"},
@@ -758,7 +758,7 @@ def runtime_capability_boundary(root, paths):
         if path != RUNTIME_HOST:
             assert not re.search(r"\bPublicRuntimeImpl\b|com\.freedom\.runtime\.control\.", code), f"Runtime host bypass: {path}"
         if path != RUNTIME_HOST and not path.startswith("app/src/main/"):
-            assert not re.search(r"\bRuntimeControl\b", code), f"User run-control bypass: {path}"
+            assert not re.search(r"\b(?:RuntimeControl|RunIndicator|runIndicator)\b", code), f"User run-control bypass: {path}"
         if path != RUNTIME_HOST and not path.startswith("input/"):
             assert not re.search(r"\bEditorRuntime\b", code), f"Editor capability bypass: {path}"
         if path not in {RUNTIME_HOST, "transactions/message/MessageTransaction.kt", "transactions/dynamic/DynamicText.kt", "transactions/dynamic/DynamicReadingTransaction.kt", "business/dynamic-browsing/main/DynamicBrowsingBusiness.kt"} and not path.startswith("message/"):

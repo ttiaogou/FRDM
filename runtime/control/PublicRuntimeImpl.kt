@@ -40,6 +40,9 @@ class PublicRuntimeImpl(
     private var capturing: PageCapture? = null
     private var generation = 0L
     private var running = false
+    // Display-only projection of existing active-window results; never consumed by execution.
+    private var targetForeground = false
+    @Volatile private var indicator = RunIndicator.STOPPED
     private var closed = false
     private var page: PageSnapshot? = null
     private var version = 0L
@@ -381,6 +384,8 @@ class PublicRuntimeImpl(
             check(!closed) { "Runtime is closed" }
             if (!running) {
                 running = true
+                targetForeground = false
+                indicator = RunIndicator.WAITING
                 generation++
                 invalidateLocked()
                 clearOwnershipLocked()
@@ -398,6 +403,8 @@ class PublicRuntimeImpl(
     private fun stopLocked(reason: String) {
         if (running) factLocked(RuntimeFactKind.STOPPED, reason = reason)
         running = false
+        targetForeground = false
+        indicator = RunIndicator.STOPPED
         clearOwnershipLocked(reason)
         invalidateLocked()
         generation++
@@ -409,6 +416,33 @@ class PublicRuntimeImpl(
     }
 
     override fun isRunning() = synchronized(lock) { running }
+
+    override fun runIndicator(): RunIndicator = indicator
+
+    private fun updateIndicatorLocked() {
+        indicator = when {
+            !running -> RunIndicator.STOPPED
+            targetForeground && platform?.rejection() == null && platform != null -> RunIndicator.READY
+            else -> RunIndicator.WAITING
+        }
+    }
+
+    // Reuse the existing target-window query, independently of node completeness and leases.
+    private fun recordIndicatorWindow(
+        expected: RuntimeGeneration,
+        checked: AccessibilityStatus,
+        result: AccessibilityReadResult<WindowSnapshot>
+    ) = synchronized(lock) {
+        if (!currentRun(expected) || platform?.scope() != checked.scope() ||
+            platform?.windowTopologyRevision != checked.windowTopologyRevision) return@synchronized
+        targetForeground = when (result) {
+            is AccessibilityReadResult.Success -> result.value.isActive &&
+                result.value.packageName == checked.target?.packageName
+            is AccessibilityReadResult.Partial -> false
+            is AccessibilityReadResult.Rejected -> result.reason == ReadRejection.BUSY && targetForeground
+        }
+        updateIndicatorLocked()
+    }
 
     fun register(business: RuntimeBusiness): Boolean =
         synchronized(lock) {
@@ -517,6 +551,10 @@ class PublicRuntimeImpl(
     /** Platform scope changes revoke old evidence/lease, ordinary page changes do not. */
     private fun reconcileLocked(now: AccessibilityStatus) {
         val previous = platform
+        if (previous?.scope() != now.scope() || now.rejection() != null ||
+            previous?.windowTopologyRevision != now.windowTopologyRevision) {
+            targetForeground = false
+        }
         if (previous?.scope() != now.scope() || now.rejection() != null) {
             if (previous != now || subscription != null || lease != null) {
                 invalidateLocked()
@@ -527,6 +565,7 @@ class PublicRuntimeImpl(
             invalidateLocked()
         }
         platform = now
+        updateIndicatorLocked()
         if (closingNavigation?.expired() == true) {
             clearOwnershipLocked("CLOSING_NAVIGATION_EXPIRED", RuntimeRoundOutcome.DEFERRED)
             invalidateLocked()
@@ -582,6 +621,8 @@ class PublicRuntimeImpl(
                 clearOwnershipLocked()
                 unsubscribeLocked()
                 platform = null
+                targetForeground = false
+                updateIndicatorLocked()
             }
             reportUnavailable(expected, ReadRejection.PLATFORM_ERROR)
             ReadRejection.PLATFORM_ERROR
@@ -914,7 +955,9 @@ class PublicRuntimeImpl(
                 reject(AccessibilityReadResult.Rejected(reason))
             before.rejection()?.let { return reject(it) }
             if (!capture.third) return reject(ReadRejection.BUSY)
-            val window = when (val read = accessibility.activeWindow()) {
+            val windowRead = accessibility.activeWindow()
+            recordIndicatorWindow(expected, before, windowRead)
+            val window = when (val read = windowRead) {
                 is AccessibilityReadResult.Success -> read.value
                 is AccessibilityReadResult.Partial -> return reject(read.reason)
                 is AccessibilityReadResult.Rejected -> return reject(read)
@@ -930,6 +973,7 @@ class PublicRuntimeImpl(
             val partial = (nodeRead as? AccessibilityReadResult.Partial)?.reason
                 ?: ReadRejection.BUDGET_EXCEEDED.takeIf { nodes.truncated }
             val afterWindow = accessibility.activeWindow()
+            recordIndicatorWindow(expected, before, afterWindow)
             var recheckFailure: AccessibilityReadResult.Rejected? = null
             val next = synchronized(lock) {
                 if (!currentRun(expected)) return AccessibilityReadResult.Rejected(ReadRejection.STALE)
