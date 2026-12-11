@@ -268,7 +268,9 @@ internal class GestureEngine(
         runCatching {
             entry.listener.onResult(GestureResult(entry.request.id, status, reason, faultConfirmed,
                 generatedStart = start?.let { it.x to it.y },
-                generatedEnd = end?.let { it.x to it.y }))
+                generatedEnd = end?.let { it.x to it.y },
+                generatedRegionWidthPx = entry.command?.validationRegion?.let { it.right - it.left },
+                generatedDurationMs = spec?.let { it.durationMs + it.additionalStrokes.sumOf { stroke -> stroke.durationMs } }))
         }
     }
 
